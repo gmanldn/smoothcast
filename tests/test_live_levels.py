@@ -209,7 +209,8 @@ def test_dynamics_are_aligned_measured_fields_not_invented_compressor_reduction(
     meter.update(sample, now=0)
     assert meter.payload(now=0)["dynamics"] == {
         "in_l": -36.0, "in_r": -30.0, "out_l": -24.0, "out_r": -18.0,
-        "net_gain_db": 12.0}
+        "net_gain_db": 12.0,
+        "capabilities": {"net_gain_db": True, "gain_reduction_db": False}}
     sample.out_rms = -40
     meter.update(sample, now=1)
     assert meter.payload(now=1)["dynamics"]["net_gain_db"] == -8.0
@@ -247,3 +248,38 @@ def test_held_peak_does_not_refresh_clip_latch_on_quiet_windows():
     assert meter.payload(now=1)["clip"]
     meter.update(_sample(-24, -24, peak=-20), now=2.6)
     assert not meter.payload(now=2.6)["clip"]
+
+
+def test_gain_reduction_is_compressor_attenuation_only_and_needs_a_declared_stage():
+    meter = live_levels.Meter()
+    sample = _sample(-24, -24)
+    sample.in_l, sample.in_r, sample.in_rms, sample.out_rms = -20, -20, -20, -17
+    # 6 dB makeup + 2 dB output gain, net +3 dB => the compressor removed 5 dB.
+    meter.update(sample, now=0, stage={"makeup_db": 6, "output_gain_db": 2})
+    dyn = meter.payload(now=0)["dynamics"]
+    assert dyn["gain_reduction_db"] == 5.0 and dyn["net_gain_db"] == 3.0
+    assert dyn["capabilities"] == {"net_gain_db": True, "gain_reduction_db": True}
+    meter.update(sample, now=1)                       # no stage declared: never invented
+    dyn = meter.payload(now=1)["dynamics"]
+    assert "gain_reduction_db" not in dyn and dyn["capabilities"]["gain_reduction_db"] is False
+    meter.update(sample, now=2, stage={"makeup_db": "x", "output_gain_db": 0})
+    assert "gain_reduction_db" not in meter.payload(now=2)["dynamics"]
+    meter.update(sample, now=3, stage={"makeup_db": 0, "output_gain_db": 0})
+    assert meter.payload(now=3)["dynamics"]["gain_reduction_db"] == 0.0  # never negative
+
+
+def test_dynamics_carry_source_position_and_generation_fences():
+    levels = live_levels.Levels(monitor_factory=_FakeMonitor)
+    assert levels.start("a.mkv", ["acompressor"], stage={"makeup_db": 0, "output_gain_db": 0})
+    sample = _sample(-24, -18)
+    sample.in_l, sample.in_r, sample.in_rms, sample.out_rms = -30, -30, -30, -34
+    levels._sampler.monitor.sample = sample
+    first = levels.payload(1.234, now=0)["dynamics"]
+    assert first["gain_reduction_db"] == 4.0 and first["position"] == 1.23
+    assert levels.start("a.mkv", ["acompressor"])      # same source keeps the generation
+    assert levels.payload(2, now=0.1)["dynamics"]["generation"] == first["generation"]
+    assert levels.start("b.mkv", ["acompressor"])
+    levels._sampler.monitor.sample = sample
+    second = levels.payload(2, now=1)["dynamics"]
+    assert second["generation"] == first["generation"] + 1 and second["source"] != first["source"]
+    assert "gain_reduction_db" not in second           # new source declared no stage

@@ -8,6 +8,7 @@ playback thread. A missing meter is a normal answer, never a delay.
 """
 from __future__ import annotations
 
+import hashlib
 import math
 import time
 
@@ -27,6 +28,24 @@ def _clamp(value: object, floor: float) -> float:
     if number != number or number == float("-inf"):
         return floor
     return max(floor, min(0.0, number))
+
+
+def _gain_reduction(net_db: float, stage: object) -> float | None:
+    """Compressor-stage attenuation (dB, >= 0), separate from net gain and makeup.
+
+    Net chain gain is ``makeup + output gain - attenuation`` for a compressor-only
+    chain, so the attenuation is what is left after removing the declared static gain.
+    None when the caller declared no (or an invalid) stage: never invented.
+    """
+    if not isinstance(stage, dict):
+        return None
+    try:
+        static = float(stage["makeup_db"]) + float(stage["output_gain_db"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    if not math.isfinite(static):
+        return None
+    return round(max(0.0, min(-FLOOR_DB, static - net_db)), 1)
 
 
 class Meter:
@@ -49,8 +68,14 @@ class Meter:
         self._updated: float | None = None
         self._dynamics: dict | None = None
 
-    def update(self, sample: object, now: float | None = None) -> bool:
-        """Fold one analysed window in; False when there is nothing usable."""
+    def update(self, sample: object, now: float | None = None, *,
+               fence: dict | None = None, stage: dict | None = None) -> bool:
+        """Fold one analysed window in; False when there is nothing usable.
+
+        ``stage`` declares the static gain applied after a compressor-only chain
+        (``makeup_db``, ``output_gain_db``); only then is ``gain_reduction_db``
+        published. ``fence`` (source/position/generation) rides in ``dynamics``.
+        """
         if sample is None:
             return False
         moment = self._clock() if now is None else now
@@ -70,6 +95,13 @@ class Meter:
                 self._dynamics = {"in_l": round(in_l, 1), "in_r": round(in_r, 1),
                                   "out_l": round(out_l, 1), "out_r": round(out_r, 1),
                                   "net_gain_db": round(out_rms - in_rms, 1)}
+                self._dynamics["capabilities"] = {"net_gain_db": True, "gain_reduction_db": False}
+                reduction = _gain_reduction(out_rms - in_rms, stage)
+                if reduction is not None:
+                    self._dynamics["gain_reduction_db"] = reduction
+                    self._dynamics["capabilities"]["gain_reduction_db"] = True
+                if fence:
+                    self._dynamics.update(fence)
         peak_l, peak_r = max(peak, left), max(peak, right)
         # A real hold: a quieter window keeps the tick until PEAK_HOLD_S passes;
         # only a louder one (or an expired hold) moves it and restarts the hold.
@@ -130,14 +162,18 @@ class Sampler:
         self._factory = monitor_factory
         self.monitor = None
         self._key: tuple | None = None
+        self.generation = 0
+        self.stage: dict | None = None
 
     def ensure(self, path: object, chain: object, *, offset: float = 0.0,
-               audio_track_index: int = 0) -> bool:
+               audio_track_index: int = 0, stage: dict | None = None) -> bool:
         """Start (or keep) the monitor for this exact source; False if it cannot."""
         key = (str(path), tuple(chain or ()), int(audio_track_index), round(float(offset), 2))
         if key == self._key and self.monitor is not None:
+            self.stage = stage
             return True
         self.stop()
+        self.generation += 1
         self.meter.reset()  # a prior source/chain/track must never appear live
         if self._factory is None:
             from audio_monitor import AudioMonitor
@@ -150,6 +186,7 @@ class Sampler:
             self.monitor, self._key = None, None
             return False
         self.monitor, self._key = monitor, key
+        self.stage = stage
         return True
 
     def sample(self, position: object, now: float | None = None) -> bool:
@@ -157,7 +194,11 @@ class Sampler:
         if self.monitor is None or isinstance(position, bool) or not isinstance(position, (int, float)):
             return False
         try:
-            return self.meter.update(self.monitor.sample_at(float(position)), now)
+            source = hashlib.sha1(repr(self._key).encode()).hexdigest()[:12]
+            fence = {"source": source, "position": round(float(position), 2),
+                     "generation": self.generation}
+            return self.meter.update(self.monitor.sample_at(float(position)), now,
+                                     fence=fence, stage=self.stage)
         except (OSError, ValueError):
             return False
 
@@ -182,10 +223,10 @@ class Levels:
         return self._sampler.monitor is not None
 
     def start(self, path: object, chain: object, *, offset: float = 0.0,
-              audio_track_index: int = 0) -> bool:
+              audio_track_index: int = 0, stage: dict | None = None) -> bool:
         """Begin (or keep) metering this source; False when it cannot be metered."""
         return self._sampler.ensure(path, chain, offset=offset,
-                                    audio_track_index=audio_track_index)
+                                    audio_track_index=audio_track_index, stage=stage)
 
     def stop(self) -> None:
         self._sampler.stop()
