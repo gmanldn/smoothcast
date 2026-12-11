@@ -1931,7 +1931,17 @@ class Session:
             duration_ms = max(0, int((time.time() - started) * 1000)) if started else 0
             _record_transcode_event("transcode_stop", "stopped", duration_ms=duration_ms)
         self._stop_sampler()
+        # #5575: the receiver STOP must not wait behind slow local teardown (each
+        # _terminate can wait 4 s). A load helper still running is ended first so
+        # it cannot LOAD again after the STOP; encoder and server follow.
         _terminate(self.caster)
+        remote_error: BaseException | None = None
+        if send_stop:
+            try:
+                remote_stopped, _message = castctl.stop(device)
+                remote_stopped = bool(remote_stopped)
+            except Exception as exc:  # noqa: BLE001 - local teardown must finish; re-raised below
+                remote_error = exc
         _terminate(self.ffmpeg)
         _terminate(self.server)
         if self._growing_input_path is not None:
@@ -1945,9 +1955,6 @@ class Session:
             ):
                 if type(created) in (int, float) and math.isfinite(created) and created > 0:
                     _terminate_pid(pid, role, created)
-        if send_stop:
-            remote_stopped, _message = castctl.stop(device)
-            remote_stopped = bool(remote_stopped)
         clear_session()
         # Revoke this session's generation so a kept-alive server stops
         # answering for a cast that has ended (#228) -- but only if the policy
@@ -1973,6 +1980,8 @@ class Session:
         self.ffmpeg = None
         self.server = None
         self.caster = None
+        if remote_error is not None:
+            raise remote_error
         return remote_stopped
 
     def _start_server(self, bind_ip: str | None = None,
