@@ -704,7 +704,7 @@ target-version = "py310"
 line-length = 100
 
 [tool.ruff.lint]
-select = ["E4", "E7", "E9", "F", "B025", "B904", "PLE2502", "PLE2515"]
+select = ["E4", "E7", "E9", "F", "B017", "B025", "B904", "PLE2502", "PLE2515"]
 ignore = [
     # sys.path.insert(0, ".../src") before the import is the repo-wide test and
     # script idiom; imports cannot precede it.

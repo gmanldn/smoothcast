@@ -93,7 +93,7 @@ def test_best_skips_unusable_even_when_it_is_the_route():
 def test_candidate_is_frozen_and_hashable():
     c = Candidate("eth0", "10.0.0.1")
     assert c.up is True and hash(c) == hash(Candidate("eth0", "10.0.0.1"))
-    with pytest.raises(Exception):
+    with pytest.raises(AttributeError):
         c.up = False  # type: ignore[misc]
 
 
