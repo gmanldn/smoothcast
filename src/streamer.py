@@ -1659,6 +1659,12 @@ class _ReceiverUpdates:
                 self._changed.wait(timeout)
 
 
+# How long a cancelled LOAD waits for its own media status before giving up the STOP (#6200).
+# The receiver's status trails the LOAD on a separate connection and a loaded host stretches it;
+# stays inside the daemon's 5 s exit budget (headless_lifecycle.STOP_WAIT).
+CANCELLED_LOAD_SETTLE = 3.5
+
+
 class Session:
     """A live casting session: HLS transcode (or direct play) plus cast."""
 
@@ -1941,7 +1947,7 @@ class Session:
         active content identity, or send a STOP without exact ownership.
         """
         try:
-            deadline = time.monotonic() + 2.0 if settle else 0.0
+            deadline = time.monotonic() + CANCELLED_LOAD_SETTLE if settle else 0.0
             while True:
                 remaining = deadline - time.monotonic() if settle else 2.0
                 if remaining <= 0:
