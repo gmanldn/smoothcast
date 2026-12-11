@@ -52,7 +52,7 @@ class HeadlessOpsMixin:
             self._early_cast_keys[upload_id] = (payload.get("_portal_auth_key"), payload.get("name"))
         try:
             return portal_cast_upload.cast_upload(self, payload)
-        except Exception:
+        except Exception:  # noqa: BLE001 - undo the early-cast bookkeeping, then re-raise
             if early:
                 self._early_cast_keys.pop(upload_id, None)
             raise
