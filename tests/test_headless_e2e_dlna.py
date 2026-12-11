@@ -90,7 +90,7 @@ def test_select_a_dlna_renderer_then_play_pause_seek_stop_through_the_portal(ser
     publish()  # the daemon publishes after every local-API command
     queued = client.queue_ids()[0]
 
-    client.action("queue_play", id=queued)
+    client.play_queue_item(queued)
     assert until(lambda: tv.state == "PLAYING"), "the renderer never started"
     assert tv.uri.startswith("http://127.0.0.1:")
     state = client.state()
@@ -119,7 +119,7 @@ def test_a_renderer_that_refuses_the_media_is_reported_not_silent(service):
     owner.handle("queue.add", {"media": clip})
     publish()
     tv.fail("SetAVTransportURI", upnp_code=716)
-    client.action("queue_play", id=client.queue_ids()[0])
+    client.play_queue_item(client.queue_ids()[0])
     assert until(lambda: owner.last_error != "")
     assert owner.room.snapshot()["playback"]["owner"] is None
     assert tv.calls_of("Stop") == []
