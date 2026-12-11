@@ -37,6 +37,9 @@ MARKER = "install-marker.json"  # written by the installer (#3106)
 TERMINAL = {"acked", "settled", "rolled_back", "aborted"}
 MAX_JSON = 1 << 20
 DEFAULT_ACK_SECONDS = 300.0
+# No lease this module writes outlives this; a lease expiring further ahead was stamped by a
+# wrong (later corrected) clock and must not wedge activation and recovery.
+MAX_LEASE_SECONDS = 3600.0
 
 
 class ActivationError(RuntimeError):
@@ -313,13 +316,16 @@ def _lease_live(root: Path, now: float) -> bool:
     if not _finite_time(now):
         raise ActivationError("Invalid activation clock")
     lease = _validated_lease(root)
-    return lease is not None and lease["expires"] > now
+    return (lease is not None and lease["expires"] > now
+            and lease["expires"] - now <= MAX_LEASE_SECONDS)
 
 
 def _take_lease(root: Path, txn: str, now: float, ttl: float, hook) -> None:
     """Exclusive acquire: a complete lease file is hard-linked into place, so
     exactly one concurrent caller wins and no reader sees a partial lease. An
     EXPIRED lease is first renamed away (only one caller can win that rename)."""
+    if ttl > MAX_LEASE_SECONDS:
+        raise ActivationError("Invalid activation lease duration or clock")
     lease = {"txn": txn, "uid": os.getuid() if os.name != "nt" else 0, "expires": now + ttl}
     scratch = root / f".{LEASE}.{secrets.token_hex(6)}.tmp"
     _atomic_write(scratch, lease, hook)
