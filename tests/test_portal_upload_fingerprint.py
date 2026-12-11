@@ -7,7 +7,7 @@ import subprocess
 
 import pytest
 
-SOURCE = "\n".join((Path(__file__).resolve().parents[1] / "src" / n).read_text("utf-8") for n in ("portal.py", "portal_page_js.py"))
+SOURCE = "\n".join((Path(__file__).resolve().parents[1] / "src" / n).read_text("utf-8") for n in ("portal.py", "portal_page_js.py", "portal_page_upload_js.py"))
 
 
 def _js() -> str:

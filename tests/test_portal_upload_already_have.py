@@ -21,7 +21,7 @@ const KEY="qh:"+"a".repeat(32);
 let csrf="tok",cancelUpload=false,queueRevision=3,queueCommandSeq=0,clientHeaders={},texts={},hashCalls=0,keyResult=KEY;
 const monitorText=(id,v)=>{if(texts[id]!==v)texts[id]=v};
 const scQuickKey=async()=>{hashCalls++;return keyResult};
-let fetches=[],reply=null,actions=[],actionFails=false;
+let fetches=[],reply=null,actions=[],actionFails=false,batchCastTarget="";
 function fetch(url,opts){
   fetches.push({url,opts});
   if(reply instanceof Error)return Promise.reject(reply);
@@ -60,8 +60,12 @@ const eq=(a,b,m)=>{if(JSON.stringify(a)!==JSON.stringify(b))throw Error(m+": "+J
   // Redeem: queue vs play, and failure falls back (false) rather than throwing.
   if(!await redeemAlreadyHave({tier:"library",key:KEY},true,"tok"))throw Error("queue redeem");
   if(actions[0].body.action!=="queue_add_key"||actions[0].body.key!==KEY)throw Error("queue action");
+  // Play needs the confirmed cast target (#5510); without one it falls back to the upload.
+  if(await redeemAlreadyHave({tier:"mesh",key:KEY},false,"tok")!==false)throw Error("play redeem without a cast target");
+  if(actions.length!==1)throw Error("play without a target must not post");
+  batchCastTarget="c".repeat(64);
   if(!await redeemAlreadyHave({tier:"mesh",key:KEY},false,"tok"))throw Error("play redeem");
-  if(actions[1].body.action!=="play_key")throw Error("play action");
+  if(actions[1].body.action!=="play_key"||actions[1].body.cast_target!==batchCastTarget)throw Error("play action");
   actionFails=true;
   if(await redeemAlreadyHave({tier:"mesh",key:KEY},true,"tok")!==false)throw Error("failed redeem must fall back");
   actionFails=false;
