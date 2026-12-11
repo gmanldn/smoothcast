@@ -1,6 +1,7 @@
 """Headless cast / pause / resume / stop / seek / status (issue #268); no GTK, no receiver."""
 from __future__ import annotations
 
+import contextlib
 import io
 import json
 import os
@@ -223,6 +224,27 @@ class SeekTests(unittest.TestCase):
              mock.patch.object(streamer, "ffprobe", return_value=mock.Mock(duration=600.0)), \
              mock.patch.object(streamer, "Session"):
             self.assertEqual(as_json("seek", "99999", "-d", DEVICE)[1]["position"], 599.0)
+
+    def test_failed_restart_retires_the_half_started_session(self):
+        for failure in (streamer.StreamError("encoder died"), OSError("boom")):
+            with self.subTest(failure=type(failure).__name__), \
+                 mock.patch.object(streamer, "load_session", return_value=state()), \
+                 mock.patch.object(streamer, "ffprobe", return_value=mock.Mock(duration=600.0)), \
+                 mock.patch.object(streamer, "Session") as session_class:
+                instance = session_class.return_value
+                instance.start_transcode.side_effect = failure
+                with contextlib.suppress(OSError, ValueError):
+                    as_json("seek", "10", "-d", DEVICE)
+                # once before the restart, once to retire the failed start
+                self.assertEqual(instance.stop.call_args_list,
+                                 [mock.call(DEVICE, send_stop=False)] * 2)
+
+    def test_successful_restart_is_not_stopped_again(self):
+        with mock.patch.object(streamer, "load_session", return_value=state()), \
+             mock.patch.object(streamer, "ffprobe", return_value=mock.Mock(duration=600.0)), \
+             mock.patch.object(streamer, "Session") as session_class:
+            as_json("seek", "10", "-d", DEVICE)
+        self.assertEqual(session_class.return_value.stop.call_count, 1)
 
     def test_restart_failures_have_the_right_codes(self):
         with mock.patch.object(streamer, "load_session", return_value=state()), \
