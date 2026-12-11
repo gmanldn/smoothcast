@@ -641,7 +641,7 @@ def test_local_preparation_cancellation_and_generation_fences(action):
     import portal_local_preview as local
 
     generation = "a"*64
-    prepares, streams = [], []
+    prepares, tracks, streams = [], [], []
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
         try:
@@ -654,6 +654,10 @@ def test_local_preparation_cancellation_and_generation_fences(action):
                     request.fulfill(content_type="text/html", body=local.panel_html())
                 elif url.endswith("?preview=1"):
                     request.fulfill(status=415, json={"ok": False})
+                elif "&tracks=1" in url:
+                    tracks.append(url)
+                    assert "&generation=" + generation in url
+                    request.fulfill(json={"ok": True, "generation": generation, "audio_tracks": []})
                 elif "&prepare=1" in url:
                     prepares.append(url)
                     if len(prepares) == 1:
@@ -670,7 +674,9 @@ def test_local_preparation_cancellation_and_generation_fences(action):
             page.evaluate("""window.sample={active:false,queue:[
                 {id:'sample',title:'Synthetic film',media_kind:'video'}]};
                 scLocalPreview.update(sample,'session')""")
-            page.locator("#localPreviewPlay").click()
+            with page.expect_response(lambda response: "&prepare=1" in response.url) as pending:
+                page.locator("#localPreviewPlay").click()
+            assert pending.value.status == 202
             page.wait_for_function("document.querySelector('#localPreviewStatus').textContent.includes('Preparing')")
             # The first request must finish before stopping the polling loop.
             page.wait_for_function("scLocalPreview.active()")
@@ -687,7 +693,9 @@ def test_local_preparation_cancellation_and_generation_fences(action):
             page.clock.run_for(5000)
             assert not sc_active(page)
             assert not page.locator("#localPreviewVideo").get_attribute("src")
-            assert not streams
+            assert not streams  # descriptors and track metadata are not media bytes
+            assert len(tracks) <= 1
+            assert all(url == f"http://localhost/api/media/sample?preview=1&tracks=1&generation={generation}" for url in tracks)
             assert len(prepares) <= (2 if action == "stale_generation" else 1)
         finally:
             browser.close()
@@ -1099,7 +1107,10 @@ def test_local_transport_reports_metadata_buffering_and_seek_state():
             page.locator("#localPreviewStop").click()
             stopped = page.locator("#localPreviewStatus").text_content()
             assert page.evaluate("drive({ended:false,paused:false},'waiting')") == stopped
-            assert page.evaluate("calls") == ["/api/media/a?preview=1"]
+            assert page.evaluate("calls") == [
+                "/api/media/a?preview=1",
+                "/api/media/a?preview=1&tracks=1&generation=" + "a"*64,
+            ]
         finally:
             browser.close()
 
@@ -1177,5 +1188,65 @@ def test_timeout_late_success_clears_pending():
             assert page.locator(".lp-card span").text_content() == "External media"
             page.clock.run_for(60_000)
             assert page.evaluate("requests.length") == 1
+        finally:
+            browser.close()
+
+
+@pytest.mark.skipif(not OPT_IN, reason="explicit opt-in: installed Playwright Chromium")
+def test_local_track_discovery_is_cancelled_and_source_scoped():
+    from playwright.sync_api import sync_playwright
+    import portal_local_preview as local
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+        try:
+            page = browser.new_page()
+            page.route("**/*", lambda route: route.abort())
+            page.set_content(local.HTML)
+            page.evaluate("""() => {
+                const video=document.getElementById("localPreviewVideo");
+                video.play=async()=>{};video.pause=()=>{};video.load=()=>{};
+                window.trackCalls=[];window.cancelled=0;
+                window.fetch=async(url,options)=>{
+                    const generation=url.includes("/a?")?"a".repeat(64):"b".repeat(64);
+                    if(!url.includes("&tracks=1"))return {
+                        status:200,json:async()=>({ok:true,generation,mime:"audio/wav"})};
+                    return new Promise(resolve=>{
+                        options.signal.addEventListener("abort",()=>{
+                            cancelled++;resolve({status:503,json:async()=>({ok:false})});
+                        },{once:true});
+                        trackCalls.push({url,finish:(echo,rows)=>resolve({
+                            status:200,json:async()=>({ok:true,generation:echo,audio_tracks:rows})})});
+                    });
+                };
+                window.selectSource=id=>scLocalPreview.update({active:false,
+                    queue:[{id,title:id,media_kind:"audio"}]},"auth");
+                window.rows=[{index:1,label:"English",available:true},
+                             {index:2,label:"French",available:true}];
+            }""")
+            page.add_script_tag(content=local.SCRIPT)
+            page.evaluate("selectSource('a')")
+            page.locator("#localPreviewPlay").click()
+            page.wait_for_function("trackCalls.length===1")
+            page.locator("#localPreviewStop").click()
+            assert page.evaluate("cancelled") == 1
+            page.evaluate("selectSource('b')")
+            page.locator("#localPreviewPlay").click()
+            page.wait_for_function("trackCalls.length===2")
+            # A successful HTTP response for another generation is not a valid menu.
+            page.evaluate("trackCalls[1].finish('a'.repeat(64),rows)")
+            page.evaluate("async()=>{await new Promise(resolve=>setTimeout(resolve,0))}")
+            assert page.locator("#localPreviewAudio option").count() <= 1
+            assert page.locator("#localPreviewAudioRow").is_hidden()
+            page.locator("#localPreviewStop").click()
+            page.evaluate("selectSource('a')")
+            page.locator("#localPreviewPlay").click()
+            page.wait_for_function("trackCalls.length===3")
+            page.evaluate("trackCalls[2].finish('a'.repeat(64),rows)")
+            page.locator("#localPreviewAudio option[value='2']").wait_for(state="attached")
+            assert page.locator("#localPreviewAudioRow").is_visible()
+            page.locator("#localPreviewStop").click()
+            assert page.locator("#localPreviewAudio option").count() == 1
+            assert page.locator("#localPreviewAudioRow").is_hidden()
         finally:
             browser.close()
