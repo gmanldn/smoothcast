@@ -309,7 +309,7 @@ def test_disk_knowledge_reads_never_use_writer_connection(tmp_path, monkeypatch)
     import sqlite3
     import pytest
 
-    path = tmp_path / "media #? knowledge.sqlite3"
+    path = tmp_path / "media # % knowledge.sqlite3"
     cache = MediaKnowledge(path)
     query = ("film", "example", 2020, 0)
     key = identity_key(query=query)
