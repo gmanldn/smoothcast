@@ -117,7 +117,7 @@ const fetch=(path,options)=>{fetches.push(String(path));return new Promise(()=>{
   const remote={node_id:"remote",name:"Office <img src=x onerror=alert(1)>",role:"Primary",platform:"Linux",version:"2.7.0",uptime:"Not reported",
     headline:"v2.7.0",capabilities:["relay"],addresses:[],ports:"mesh 7002",targets:["TV (dlna, ready)"],clients:["controller (controller)"],sources:[],links:[]};
   const leaving={node_id:"leaving",name:"Test bench",role:"Leaving",platform:"Windows",version:"2.7.1",uptime:"Unknown",
-    headline:"Leaving",capabilities:["relay","browser"],addresses:[],ports:"Not reported",targets:[],clients:[],sources:[],links:[]};
+    headline:"Leaving",capabilities:["browser","sync"],addresses:[],ports:"Not reported",targets:[],clients:[],sources:[],links:[]};
   window.scRenderMeshProfiles([remote,leaving,local]);
   const search=elements.netNodeSearch,select=elements.netNodeSelect;
   const detail=document.getElementById("netNodeDetail");
