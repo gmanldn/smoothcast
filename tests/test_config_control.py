@@ -356,3 +356,28 @@ def test_room_name_confirmation_checks_durable_exact_value(tmp_path, monkeypatch
     assert persistence.confirm_room_name("Widget")
     monkeypatch.setattr(persistence, "flush_config", lambda: False)
     assert not persistence.confirm_room_name("Widget")
+
+
+def test_per_file_maps_keep_the_newest_entries_past_the_limit():
+    """Past 512 films the oldest entries go, not the newest ones (#5979)."""
+    limit = config_control._MAX_ITEMS
+    films = [f"/media/film{i}.mkv" for i in range(limit + 40)]
+    raw = {
+        "positions": {path: float(i + 1) for i, path in enumerate(films)},
+        "audio_track_by_file": {path: i % 3 for i, path in enumerate(films)},
+        "subtitle_track_by_file": {path: 0 for path in films},
+    }
+    cfg = config_control.sanitise_config(raw, config_defaults.DEFAULTS)
+    for key in ("positions", "audio_track_by_file", "subtitle_track_by_file"):
+        kept = cfg[key]
+        assert len(kept) == limit, key
+        assert films[-1] in kept and films[40] in kept, key
+        assert films[0] not in kept and films[39] not in kept, key
+    assert cfg["positions"][films[-1]] == float(len(films))
+
+
+def test_per_file_maps_below_the_limit_are_untouched():
+    films = [f"/media/f{i}.mkv" for i in range(5)]
+    raw = {"positions": {path: float(i) for i, path in enumerate(films)}}
+    cfg = config_control.sanitise_config(raw, config_defaults.DEFAULTS)
+    assert list(cfg["positions"]) == films

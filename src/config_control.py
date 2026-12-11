@@ -5,10 +5,10 @@ One malformed value must not discard other valid settings.
 """
 from __future__ import annotations
 
+from collections import deque
 from copy import deepcopy
 from contextlib import contextmanager
 import errno
-from itertools import islice
 import json
 import math
 import os
@@ -124,7 +124,7 @@ def sanitise_config(raw: object, defaults: dict) -> dict:
         elif key in _LIMITED_MAPS:
             if isinstance(value, dict):
                 clean: dict = {}
-                for path, selection in islice(value.items(), _MAX_ITEMS):
+                for path, selection in deque(value.items(), maxlen=_MAX_ITEMS):  # newest kept (#5979)
                     if not isinstance(path, str) or not 0 < len(path) <= _MAX_PATH:
                         continue
                     if key in {"positions", "device_last_used"}:
