@@ -63,14 +63,19 @@ class Observation:
         cache = self.knowledge
         video_key = identity_key(youtube_id) if youtube_id else None
         seconds = cache.get(video_key) if cache is not None and video_key else None
+        seconds_source = "youtube_cache" if _valid_duration(seconds) else None
         if not _valid_duration(seconds) and cache is not None and video_key and finite_hint and not cancelled():
             seconds = cache.remembered_video_duration(video_key)
+            if _valid_duration(seconds):
+                seconds_source = "youtube_observation"
         if (not _valid_duration(seconds) and youtube_id and not cancelled()
                 and callable(getattr(self.provider, "youtube_duration", None))):
             try:
                 seconds = self.provider.youtube_duration(youtube_id, cancelled)
                 if cache is not None and _valid_duration(seconds) and not cancelled():
                     cache.put(video_key, seconds)
+                if _valid_duration(seconds):
+                    seconds_source = "youtube_provider"
             except (OSError, ValueError, TimeoutError):
                 pass  # provider failure must not prevent the next qualified stage
         local = getattr(self.provider, "library_duration", None)
@@ -78,10 +83,19 @@ class Observation:
                 and callable(local) and not cancelled()):
             try:
                 seconds = local(query, cancelled)  # local library: no third party, no consent
+                if _valid_duration(seconds):
+                    seconds_source = "local_library"
             except (OSError, ValueError, TimeoutError):
                 pass
-        rich = self.metadata_cache.get(query) if self.metadata_cache is not None and query else None
-        if rich is None and network and query and not cancelled():
+        cached_rich = self.metadata_cache.get(query) if self.metadata_cache is not None and query else None
+        refresh_cached = isinstance(cached_rich, dict) and cached_rich.get("refresh_required") is True
+        rich = cached_rich
+        if rich is None or refresh_cached:
+            previous_rich = rich
+            rich = None
+        else:
+            previous_rich = None
+        if (rich is None and network and query and not cancelled()):
             lookup = getattr(self.provider, "title_metadata", None)
             base = getattr(self.provider, "base", self.provider)
             if not callable(lookup):
@@ -99,11 +113,23 @@ class Observation:
                 rich = clean_record(rich)
             if rich and self.metadata_cache is not None and not cancelled():
                 self.metadata_cache.put(query, rich)
+        if not rich and previous_rich is not None:
+            # Keep a usable prior positive if networking is disabled, cancelled,
+            # or its refresh failed; the next eligible lookup can refresh again.
+            rich = {key: value for key, value in previous_rich.items() if key != "refresh_required"}
         if (not _valid_duration(seconds) and isinstance(rich, dict)
                 and _valid_duration(rich.get("runtime"))):
             seconds = rich["runtime"]
-            if cache is not None and query[0] != "music" and not cancelled():
-                cache.put_title(query, seconds)
+            seconds_source = "catalogue_metadata"
+        if (seconds_source is None and _valid_duration(seconds)):
+            seconds_source = "catalogue_duration"
+        if (cache is not None and isinstance(rich, dict)
+                and isinstance(rich.get("identity_id"), str)
+                and _valid_duration(seconds)
+                and seconds_source in {"catalogue_metadata", "catalogue_duration"}
+                and not cancelled()):
+            # The provider estimate belongs to the resolved catalogue identity.
+            cache.put(rich["identity_id"], seconds)
         if (not _valid_duration(seconds) and query and query[0] != "music"
                 and cache is not None and not cancelled()):
             seconds = cache.title_duration(query)
@@ -112,8 +138,12 @@ class Observation:
             lookup = getattr(self.provider, "title_duration", None)
             if callable(lookup):
                 seconds = lookup(query, cancelled)
-                if cache is not None and _valid_duration(seconds) and not cancelled():
-                    cache.put_title(query, seconds)
+                if _valid_duration(seconds):
+                    seconds_source = "catalogue_duration"
+                if (cache is not None and isinstance(rich, dict)
+                        and isinstance(rich.get("identity_id"), str)
+                        and _valid_duration(seconds) and not cancelled()):
+                    cache.put(rich["identity_id"], seconds)
         if (not _valid_duration(seconds) and not rich) or cancelled():
             return None
         return ExternalDuration(identity, generation, seconds if _valid_duration(seconds) else 0.0, rich)

@@ -21,6 +21,7 @@ from external_identity import _EPISODE_MARKER
 
 MAX_TEXT = 120
 MAX_SECONDS = 7 * 86400
+MIN_IDENTITY_CONFIDENCE = 0.90
 _YEAR = r"(?:19[2-9]|20[0-4])\d"
 _SIMILAR = 0.72
 
@@ -66,6 +67,26 @@ def _genres(value):
 
 def _imdb(value):
     return value if isinstance(value, str) and re.fullmatch(r"tt[0-9]{7,10}", value) else None
+
+
+def canonical_identity(record):
+    """Stable public identity, derived only from a catalogue ID or IMDb cross-ID."""
+    if not isinstance(record, dict):
+        return None
+    provider, kind, provider_id = record.get("provider"), record.get("kind"), record.get("provider_id")
+    if type(provider_id) is int and 0 < provider_id <= 2**53 - 1:
+        if provider == "Apple" and kind == "film":
+            return f"apple:movie:{provider_id}"
+        if provider == "Apple" and kind == "music":
+            return f"apple:song:{provider_id}"
+        if provider == "TVmaze" and kind == "series":
+            return f"tvmaze:show:{provider_id}"
+        if provider == "TVmaze" and kind == "episode":
+            season, episode = record.get("season"), record.get("episode")
+            if type(season) is int and 0 <= season <= 99 and type(episode) is int and 1 <= episode <= 999:
+                return f"tvmaze:episode:{provider_id}:s{season:02d}e{episode:03d}"
+    imdb_id = _imdb(record.get("imdb_id"))
+    return f"imdb:title:{imdb_id}" if imdb_id else None
 
 
 def _normal(value) -> str:
@@ -158,6 +179,10 @@ def _films(name, year, fetch, cancelled) -> list[tuple[float, dict]]:
                      "provider": "Apple", "provider_id": provider_id,
                      "description": _summary(row.get("longDescription") or row.get("shortDescription")),
                      "genres": _genres(row.get("genres") or row.get("primaryGenreName"))}
+            entry["artwork"] = (row.get("artworkUrl600") or row.get("artworkUrl512")
+                                or row.get("artworkUrl100"))
+            if not isinstance(entry["artwork"], str):
+                entry["artwork"] = None
             # Earlier storefront rows are the catalogue's own best matches.
             if key not in found:
                 found[key] = (score - order * 0.001, entry)
@@ -210,15 +235,19 @@ def _shows(name, year, season, episode, fetch, cancelled) -> list[tuple[float, d
             continue
         series = show["title"].casefold() + (f" ({show['year']})" if show["year"] else "")
         episode_externals = row.get("externals") if isinstance(row.get("externals"), dict) else {}
+        episode_image = row.get("image") if isinstance(row.get("image"), dict) else {}
         episodes.append((score + 0.1, {
             "kind": "episode", "title": f"{show['title']} S{season:02d}E{episode:02d}",
             "episode_title": _display(row.get("name")), "year": show["year"],
             "runtime": _seconds(row.get("runtime"), 60) or show["runtime"],
             "provider": "TVmaze", "provider_id": show["id"],
+            "season": season, "episode": episode,
             "imdb_id": show.get("imdb_id") or _imdb(episode_externals.get("imdb")),
             "description": _summary(row.get("summary") or show.get("description")),
             "genres": list(show.get("genres") or []),
-            "query": ("episode", series, season, episode), "artwork": None}))
+            "query": ("episode", series, season, episode),
+            "artwork": (episode_image.get("original") or episode_image.get("medium"))
+            if episode_image else show.get("artwork")}))
     return episodes
 
 
@@ -285,6 +314,8 @@ def _music_metadata(title, artist, album, fetch, cancelled):
                       if type(row.get("collectionId")) is int and 0 < row["collectionId"] <= 2**53 - 1}
     genre_values = [row.get("primaryGenreName") for row in matches]
     genres = _genres(genre_values)
+    artwork = next((row.get("artworkUrl100") for row in matches
+                    if isinstance(row.get("artworkUrl100"), str)), None)
     if cancelled():
         return None
     provider_id = track_id
@@ -303,19 +334,27 @@ def _music_metadata(title, artist, album, fetch, cancelled):
         provenance["genres"] = "Apple"
     if album_name:
         provenance["album"] = "Apple"
+    if artwork:
+        provenance["artwork"] = "Apple"
     return {"kind": "music", "title": title, "artist": artist, "album": album_name,
             "year": year, "runtime": runtime, "description": None, "genres": genres,
             "provider": "Apple", "provider_id": provider_id, "collection_id": collection_id,
-            "imdb_id": None, "provenance": provenance}
+            "artwork": artwork, "imdb_id": None, "provenance": provenance}
 
 
-def metadata(query, fetch, cancelled=lambda: False, *, film_fallback=None) -> dict | None:
-    """Return one exact film/episode/show record; reject fuzzy or colliding titles."""
+def identify(query, fetch, cancelled=lambda: False, *, film_fallback=None) -> dict | None:
+    """Resolve one exact catalogue identity before its metadata is published."""
     if not isinstance(query, tuple) or len(query) != 4 or cancelled():
         return None
     kind, name, first, second = query
     if kind == "music" and len(query) == 4:
-        return _music_metadata(name, first, second or None, fetch, cancelled)
+        record = _music_metadata(name, first, second or None, fetch, cancelled)
+        if record is None:
+            return None
+        record.update(confidence=0.99,
+                      match_basis=("exact_title_artist_album" if second else "exact_title_artist_unique_track"))
+        record["identity_id"] = canonical_identity(record)
+        return record
     if not isinstance(name, str) or len(name) > 200:
         return None
     if kind == "film":
@@ -356,8 +395,12 @@ def metadata(query, fetch, cancelled=lambda: False, *, film_fallback=None) -> di
                     or candidate_kind == "series" and _normal(candidate.get("title")) != wanted
                     or candidate_kind == "episode"):
                 continue
-        identity = (candidate_kind, _normal(candidate.get("title")), year,
-                    (candidate.get("query") or ())[2:] if candidate.get("query") else ())
+        # Display fields are not identities: two catalogue entries can have the
+        # same title and year while describing different works. Only collapse
+        # duplicate search rows that point at the same stable catalogue ID.
+        identity = canonical_identity(candidate)
+        if identity is None:
+            continue
         if identity not in {item[0] for item in exact}:
             exact.append((identity, candidate))
     if not exact and film_fallback is not None and kind in {"film", "programme"} and not cancelled():
@@ -365,22 +408,69 @@ def metadata(query, fetch, cancelled=lambda: False, *, film_fallback=None) -> di
             fallback = film_fallback(name, first if kind == "film" else None, fetch, cancelled)
         except (OSError, ValueError, TimeoutError):
             fallback = None
-        return fallback if not cancelled() else None
+        if not isinstance(fallback, dict) or cancelled():
+            return None
+        fallback.update(confidence=0.99, match_basis="exact_title_year_unique")
+        fallback["identity_id"] = canonical_identity(fallback)
+        return fallback
     if len(exact) != 1 or cancelled():
         return None
     candidate = exact[0][1]
     if candidate.get("ambiguous") is True:
         return None
+    basis = ("exact_series_episode_unique" if kind == "episode" else
+             "exact_title_year_unique" if candidate.get("year") is not None else
+             "exact_title_unique_provider_id")
+    confidence = 0.99 if kind in {"film", "episode"} or candidate.get("year") is not None else 0.93
+    candidate = dict(candidate)
+    candidate["confidence"] = confidence
+    candidate["match_basis"] = basis
+    candidate["identity_id"] = canonical_identity(candidate)
+    return candidate
+
+
+def harvest(identity, cancelled=lambda: False) -> dict | None:
+    """Project catalogue facts only after a unique, high-confidence identity exists."""
+    if (not isinstance(identity, dict) or cancelled()
+            or type(identity.get("confidence")) not in (int, float)
+            or not MIN_IDENTITY_CONFIDENCE <= identity["confidence"] <= 1.0):
+        return None
+    identity_id = canonical_identity(identity)
+    if identity_id is None or (identity.get("identity_id") not in (None, identity_id)):
+        return None
+    if identity.get("kind") == "music":
+        record = dict(identity)
+        record["identity_id"] = identity_id
+        if record.get("artwork"):
+            record.setdefault("provenance", {})["artwork"] = record.get("provider")
+        return record if not cancelled() else None
+    candidate = identity
     provider = candidate.get("provider")
+    provenance = candidate.get("provenance")
+    provenance = dict(provenance) if isinstance(provenance, dict) else {}
+    for field in ("title", "year", "runtime", "description", "genres", "artwork"):
+        if candidate.get(field) not in (None, [], ""):
+            provenance.setdefault(field, provider)
+    if candidate.get("imdb_id"):
+        provenance.setdefault("imdb_id", provider)
     record = {
         "kind": candidate["kind"], "title": candidate["title"],
         "year": candidate.get("year"), "runtime": candidate.get("runtime"),
         "description": candidate.get("description"), "genres": candidate.get("genres", []),
         "provider": provider, "provider_id": candidate.get("provider_id"),
         "imdb_id": candidate.get("imdb_id"),
-        "provenance": {field: provider for field in ("title", "year", "runtime", "description", "genres")
-                       if candidate.get(field) is not None},
+        "artwork": candidate.get("artwork"),
+        "identity_id": identity_id,
+        "confidence": candidate.get("confidence"),
+        "match_basis": candidate.get("match_basis"),
+        "provenance": provenance,
     }
-    if record["imdb_id"]:
-        record["provenance"]["imdb_id"] = "TVmaze"
-    return record
+    if candidate.get("kind") == "episode":
+        record["season"], record["episode"] = candidate.get("season"), candidate.get("episode")
+    return record if not cancelled() else None
+
+
+def metadata(query, fetch, cancelled=lambda: False, *, film_fallback=None) -> dict | None:
+    """Compatibility wrapper for the two-stage identity and metadata harvest."""
+    identity = identify(query, fetch, cancelled, film_fallback=film_fallback)
+    return harvest(identity, cancelled)

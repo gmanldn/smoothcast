@@ -113,6 +113,29 @@ class MediaKnowledge:
         return sqlite3.connect(self.path.absolute().as_uri() + "?mode=ro",
                                uri=True, timeout=0.15)
 
+    @staticmethod
+    def _external_family(db, identity, now):
+        """Resolve a title alias to one canonical provider ID, if it is unambiguous."""
+        if not isinstance(identity, str):
+            return (identity,), False
+        names = {row[0] for row in db.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name IN "
+            "('external_metadata_aliases_v1', 'external_metadata_alias_conflicts_v1')")}
+        if "external_metadata_aliases_v1" not in names:
+            return (identity,), False
+        if "external_metadata_alias_conflicts_v1" in names:
+            conflict = db.execute("SELECT 1 FROM external_metadata_alias_conflicts_v1 "
+                                  "WHERE alias=? AND expires_at>?", (identity, now)).fetchone()
+            if conflict:
+                return (identity,), True
+        row = db.execute("SELECT identity_id FROM external_metadata_aliases_v1 "
+                          "WHERE alias=? AND expires_at>?", (identity, now)).fetchone()
+        canonical = row[0] if row else identity
+        aliases = [item[0] for item in db.execute(
+            "SELECT alias FROM external_metadata_aliases_v1 WHERE identity_id=? AND expires_at>? "
+            "ORDER BY observed_at DESC, alias LIMIT 64", (canonical, now))]
+        return tuple(dict.fromkeys((canonical, identity, *aliases))), False
+
     def statistics(self):
         """Local aggregate counters; no titles, IDs or playback history."""
         with self._lock:
@@ -146,27 +169,47 @@ class MediaKnowledge:
             return None
         with db_metrics.operation("knowledge_get", self._lock):
             now = self.clock()
-            cached = self._hot.get(key)
+            lookup_key, external_alias, ambiguous = key, key.startswith("["), False
+            if external_alias and self.path.is_file():
+                try:
+                    with closing(self._read_connect()) as db:
+                        family, ambiguous = self._external_family(db, key, now)
+                    lookup_key = family[0]
+                except (sqlite3.Error, OSError, ValueError, TypeError):
+                    lookup_key = key
+            if ambiguous:
+                db_metrics.cache_result("miss")
+                self._counts["misses"] += 1
+                return None
+            cached = self._hot.get(lookup_key)
+            if cached is None and lookup_key == key:
+                cached = self._hot.get(key)
             if cached is not None:
                 seconds, observed, loaded = cached
                 if 0 <= now - observed < TTL and 0 <= now - loaded < HOT_TTL:
-                    self._hot.move_to_end(key)
+                    self._hot.move_to_end(lookup_key)
                     db_metrics.cache_result("ram_hit")
                     self._counts["ram_hits"] += 1
                     return seconds
-                self._hot.pop(key, None)
+                self._hot.pop(lookup_key, None)
             try:
                 if self.path.is_file():
                     with closing(self._read_connect()) as db:
-                        row = db.execute(
-                            "SELECT seconds, observed_at FROM estimates_v1 "
-                            "WHERE identity=? AND schema=? AND provenance='provider'",
-                            (key, SCHEMA)).fetchone()
-                    if row and valid(row[0]) and 0 <= now - row[1] < TTL:
-                        self._remember(key, row[0], row[1], now)
+                        family, ambiguous = self._external_family(db, key, now) if external_alias else ((key,), False)
+                        if ambiguous:
+                            row = None
+                        else:
+                            placeholders = ",".join("?" for _ in family)
+                            row = db.execute(
+                                "SELECT identity, seconds, observed_at FROM estimates_v1 WHERE identity IN ("
+                                + placeholders + ") AND schema=? AND provenance='provider' "
+                                "ORDER BY CASE WHEN identity=? THEN 0 ELSE 1 END LIMIT 1",
+                                (*family, SCHEMA, family[0])).fetchone()
+                    if row and valid(row[1]) and 0 <= now - row[2] < TTL:
+                        self._remember(row[0], row[1], row[2], now)
                         db_metrics.cache_result("disk_hit")
                         self._counts["disk_hits"] += 1
-                        return float(row[0])
+                        return float(row[1])
             except (sqlite3.Error, OSError, ValueError, TypeError) as exc:
                 self._quarantine_if_corrupt(exc)
                 db_metrics.cache_result("error")
@@ -254,15 +297,21 @@ class MediaKnowledge:
                 candidates = set()
                 file_estimates = set()
                 releases = set()
+                lookup_identity = bare or exact
+                family, ambiguous = self._external_family(db, lookup_identity, now)
+                if ambiguous:
+                    return None
+                family = tuple(dict.fromkeys((family[0], lookup_identity)))
+                placeholders = ",".join("?" for _ in family)
                 if bare:
                     name = json.loads(bare)[1]
                     prefix = json.dumps(("film", name), ensure_ascii=True)[:-1] + ", "
                     # Prefix interval over the existing identity primary keys.
                     low, high = prefix, prefix[:-1] + "!"
-                    where = "(identity=? OR (identity>=? AND identity<?))"
-                    args = (bare, low, high)
+                    where = "(identity IN (" + placeholders + ") OR (identity>=? AND identity<?))"
+                    args = (*family, low, high)
                 else:
-                    where, args = "identity=?", (exact,)
+                    where, args = "identity IN (" + placeholders + ")", family
                 estimates = db.execute(
                     "SELECT identity, seconds FROM estimates_v1 WHERE " + where
                     + " AND schema=? AND provenance='provider' AND observed_at>? AND observed_at<=? LIMIT 65",
@@ -316,6 +365,11 @@ class MediaKnowledge:
         try:
             now = self.clock()
             with closing(self._connect()) as db, db:
+                family, ambiguous = self._external_family(db, identity, now)
+                if ambiguous:
+                    # Conflicting title aliases must not attach telemetry to either item.
+                    return True
+                identity = family[0]
                 db.execute("""CREATE TABLE IF NOT EXISTS receiver_facts_v1 (
                     identity TEXT NOT NULL, facts TEXT NOT NULL, observed_at REAL NOT NULL,
                     PRIMARY KEY(identity, facts))""")
@@ -341,10 +395,38 @@ class MediaKnowledge:
         if not isinstance(identity, str) or not self.path.is_file():
             return []
         try:
+            now = self.clock()
             with closing(self._read_connect()) as db:
+                family, ambiguous = self._external_family(db, identity, now)
+                if ambiguous:
+                    return []
+                placeholders = ",".join("?" for _ in family)
                 rows = db.execute(
-                    "SELECT facts, observed_at FROM receiver_facts_v1 WHERE identity=? "
-                    "ORDER BY observed_at DESC LIMIT 8", (identity,)).fetchall()
-            return [json.loads(raw) for raw, stamp in rows if 0 <= self.clock() - stamp < TTL]
+                    "SELECT facts, observed_at FROM receiver_facts_v1 WHERE identity IN (" + placeholders + ") "
+                    "ORDER BY observed_at DESC LIMIT 512", family).fetchall()
+            found = []
+            seen = set()
+            for raw, stamp in rows:
+                if not 0 <= now - stamp < TTL or raw in seen:
+                    continue
+                seen.add(raw)
+                facts = json.loads(raw)
+                if isinstance(facts, dict):
+                    found.append(facts)
+                if len(found) == 8:
+                    break
+            return found
         except (sqlite3.Error, OSError, ValueError, TypeError):
             return []
+
+    def search_media(self, text, *, limit=20):
+        """Search rich external metadata and return its safe indexed telemetry."""
+        from external_metadata_cache import MetadataCache
+        records = MetadataCache(self.path, clock=self.clock).search(text, limit=limit)
+        for record in records:
+            identity = record.get("identity_id")
+            record["telemetry"] = {
+                "runtime_seconds": self.get(identity) if isinstance(identity, str) else None,
+                "receiver_observations": self.observations(identity) if isinstance(identity, str) else [],
+            }
+        return records
