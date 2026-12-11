@@ -186,8 +186,9 @@ def test_native_cast_observes_external_session_without_taking_control():
         assert [call for call in observed if call not in READ_ONLY] == expected_changes
 
 
-def test_native_cast_reports_unsupported_profile_load_without_mutating_media():
-    with FakeCastReceiver(profile="chromecast-gen2", advertise=False) as receiver:
+@pytest.mark.parametrize("profile", PROFILE_IDS)
+def test_native_cast_load_acceptance_matches_every_profile(profile):
+    with FakeCastReceiver(profile=profile, advertise=False) as receiver:
         cast = pychromecast.get_chromecast_from_host(
             (receiver.host, receiver.port, uuid.uuid4(), receiver.profile, "Virtual Cast"),
             tries=1, retry_wait=.1, timeout=1,
@@ -205,22 +206,32 @@ def test_native_cast_reports_unsupported_profile_load_without_mutating_media():
             cast.wait(timeout=2)
             unsubscribe = backend.subscribe("Virtual Cast", updates.append)
             cast.media_controller.play_media(
-                "http://127.0.0.1/unsupported-synthetic.mp4", "video/mp4",
-                title="Unsupported synthetic media",
+                "http://127.0.0.1/profile-synthetic.mp4", "video/mp4",
+                title="Profile synthetic media",
                 media_info={"customData": {"fakeStream": {
-                    "codec": "h264", "profile": "high", "level": "4.1",
-                    "width": 1920, "height": 1080, "fps": 60,
+                    "codec": "unsupported", "profile": "none", "level": "99.0",
+                    "width": 7680, "height": 4320, "fps": 120,
                 }}},
             )
 
-            assert wait_for(lambda: any(
-                status.get("error_code") == MEDIA_SRC_NOT_SUPPORTED
-                and status.get("idle_reason") == "ERROR"
-                for status in updates
-            )), updates
+            if profile == "generic":
+                assert wait_for(lambda: any(
+                    status.get("content_id") == "http://127.0.0.1/profile-synthetic.mp4"
+                    and status.get("player_state") == "PLAYING"
+                    for status in updates
+                )), updates
+            else:
+                assert wait_for(lambda: any(
+                    status.get("error_code") == MEDIA_SRC_NOT_SUPPORTED
+                    and status.get("idle_reason") == "ERROR"
+                    for status in updates
+                )), updates
             with receiver._lock:
-                assert receiver._media_state == "IDLE"
-                assert receiver._content_id == "http://127.0.0.1/fake.mp4"
+                assert receiver._media_state == ("PLAYING" if profile == "generic" else "IDLE")
+                assert receiver._content_id == (
+                    "http://127.0.0.1/profile-synthetic.mp4"
+                    if profile == "generic" else "http://127.0.0.1/fake.mp4"
+                )
                 assert receiver._current_time == 0.0
         finally:
             if unsubscribe is not None:
