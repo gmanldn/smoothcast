@@ -141,6 +141,13 @@ def test_status_is_the_runners_own_message_cleaned_and_bounded():
         "Status"] == "Update did not finish"
 
 
+@pytest.mark.parametrize("state", sorted(details._SHOWN))
+@pytest.mark.parametrize("can_start", [True, False])
+def test_summary_is_the_next_step_for_the_collapsed_strip(state, can_start):
+    result = details.details({"state": state}, identity=IDENTITY, can_start=can_start)
+    assert result["summary"] == rows(result)["Next"] and len(result["summary"]) <= 300
+
+
 def test_key_changes_with_state_or_candidate_but_not_with_the_reason():
     base = {"state": "deferred", "target_version": "2.7.232", "casting": True, "bounce_blocked": "uptime"}
     key = details.details(base, identity=IDENTITY, can_start=True)["key"]
@@ -227,6 +234,12 @@ def test_panel_styles_use_shared_tokens_and_a_real_touch_target():
     css = page.CSS
     assert not re.search(r"(?:gap|margin|padding|border-radius):[^;}]*\d+px", css.replace("1px solid", "")), css
     assert "min-width:44px;min-height:44px" in css
+    assert ".update-details-body[hidden]{display:none}" in css
+    # The page's generic button rule (0,2,1) outranked a bare class and painted
+    # "Hide" in the on-accent colour on a transparent button: near invisible.
+    assert "#updateDetails .update-details-more,#updateDetails .update-details-hide{background:transparent;color:var(--text)}" in css
+    assert not re.search(r"(?<!#updateDetails )\.update-details-(?:more|hide)[^{]*\{[^}]*\bcolor:", css.replace("border-color", ""))
+    assert "@media(prefers-reduced-motion:reduce)" in css
     assert ".update-details[hidden]{display:none}" in css
     assert "@media(forced-colors:active)" in css and ":focus-visible" in css
 
@@ -248,10 +261,11 @@ const window={};
 let clock=new Date(2026,11,10,23,5,9).getTime();
 Date.now=()=>clock;
 const D=(state,version,extra={})=>({ok:true,state,details:{key:state+"|"+version,state,tone:"warn",headline:"Update ready, waiting to install",
+  summary:"Installs by itself.",
   rows:[["Installed","v2.7.231"],["New version",version],["Status","Waiting for playback."],["Next","Installs by itself."]],...extra}});
 const push=(d,at=clock)=>{window.scUpdateSnapshot={at,d}};
 SCRIPT
-const panel=placed[0],[head,list,seen]=panel.children,[title,hide]=head.children;
+const panel=placed[0],[head,body]=panel.children,[title,summary,more,hide]=head.children,[list,seen]=body.children;
 const text=()=>list.children.map(n=>n.tag+":"+n.textContent);
 """
 
@@ -281,6 +295,52 @@ assert.equal(seen.textContent,"Status read at 23:05:09");
 assert.deepEqual(window.scUpdateSnapshot.d.state,"deferred","the update control still reads back what it wrote");
 push({ok:true,state:"current",details:null});
 assert.equal(panel.hidden,true,"and it goes away when the update has landed");
+""")
+
+
+def test_strip_is_one_line_until_details_are_asked_for():
+    """A routine wait must not push the room down the page (owner report, 2026-12-11)."""
+    _node(r"""
+assert.equal(body.hidden,true);assert.equal(body.id,"updateDetailsBody");
+assert.equal(more.type,"button");assert.equal(more.textContent,"Details");
+assert.equal(more.attrs["aria-controls"],"updateDetailsBody");assert.equal(more.attrs["aria-expanded"],"false");
+push(D("deferred","2.7.232"));
+assert.equal(panel.hidden,false);assert.equal(body.hidden,true,"routine waiting stays collapsed");
+assert.equal(summary.textContent,"Installs by itself.","the one line still says what happens next");
+assert.equal(panel.dataset.open,undefined);
+more.onclick();
+assert.equal(body.hidden,false);assert.equal(more.textContent,"Less");
+assert.equal(more.attrs["aria-expanded"],"true");assert.equal(panel.dataset.open,"1");
+clock+=5000;push(D("deferred","2.7.233"));push(D("restarting","2.7.233"));
+assert.equal(body.hidden,false,"the viewer's choice survives new status");
+more.onclick();
+assert.equal(body.hidden,true);assert.equal(more.textContent,"Details");
+assert.equal(more.attrs["aria-expanded"],"false");assert.equal(panel.dataset.open,undefined);
+""")
+
+
+def test_a_problem_that_needs_a_person_opens_by_itself_unless_closed():
+    _node(r"""
+push(D("failed","2.7.232",{tone:"bad"}));
+assert.equal(body.hidden,false,"a failed update is not tucked away");
+assert.equal(more.textContent,"Less");
+push(D("deferred","2.7.232"));
+assert.equal(body.hidden,true,"and routine waiting collapses again");
+push(D("blocked","2.7.232",{tone:"bad"}));more.onclick();
+assert.equal(body.hidden,true);
+push(D("failed","2.7.233",{tone:"bad"}));
+assert.equal(body.hidden,true,"an explicit Less is respected");
+""")
+
+
+def test_summary_is_optional_bounded_text():
+    _node(r"""
+for(const bad of [undefined,7,{},"s".repeat(301)]){
+  push(D("deferred","2.7.232",{summary:bad}));
+  assert.equal(panel.hidden,false);assert.equal(summary.textContent,"");
+}
+push(D("deferred","2.7.232",{summary:"<b>soon</b>"}));
+assert.equal(summary.textContent,"<b>soon</b>","only ever text");
 """)
 
 

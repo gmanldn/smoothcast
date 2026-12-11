@@ -343,7 +343,7 @@ def test_external_cast_survives_silent_version_change_in_same_document(external_
     assert button.is_enabled() is can_start
     assert button.get_attribute("data-update-action") == ("check" if can_start else None)
     assert button.get_attribute("data-update-ready") == "queued"
-    assert button.text_content() == ("Update ready — recheck" if can_start else "Update ready")
+    assert button.text_content() == "Update ready"
     # A queued host action may check only; neither role may autonomously POST.
     assert not (writes or navigation or room.actions)
     assert "v2.6.901" in page.locator("#updateBtn").get_attribute("title")
