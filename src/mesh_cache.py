@@ -25,6 +25,7 @@ import time
 
 import mesh_model as mm
 from mesh_state import MeshView
+from sqlite_busy import connect_bounded
 from store import is_sqlite_corruption
 
 SCHEMA_VERSION = 1
@@ -134,7 +135,7 @@ class MeshCache:
                     self._db = None
 
     def _connect(self) -> sqlite3.Connection:
-        db = sqlite3.connect(self.path, check_same_thread=False, timeout=5.0)
+        db = connect_bounded(self.path, "background", check_same_thread=False)
         try:
             db.execute("PRAGMA journal_mode=WAL")
             db.execute("PRAGMA synchronous=NORMAL")
