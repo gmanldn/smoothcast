@@ -1058,7 +1058,8 @@ def _loc_ledger(tmp_path, entries):
 
 
 def _loc_entries():
-    d = lambda tests, ts=1: {"verdict": "deferred", "ts": ts, "tests": tests, "files": ["src/x.py"]}
+    def d(tests, ts=1):
+        return {"verdict": "deferred", "ts": ts, "tests": tests, "files": ["src/x.py"]}
     return {"a" * 40: d(["tests/test_u1.py", "tests/test_u2.py"]),
             "b" * 40: d(["tests/test_u1.py"]),
             "c" * 40: d(["tests/test_u3.py", "tests/test_hosted_ok.py"]),
@@ -1119,7 +1120,7 @@ def test_local_runs_bounded_batches_and_keeps_progress_when_a_later_batch_times_
     data = json.loads(ledger.read_text())
     assert data["b" * 40]["verdict"] == "certified"           # first batch's progress kept
     assert data["a" * 40]["tests"] == ["tests/test_u2.py"]    # nothing overwritten by the timeout
-    assert data["c" * 40]["verdict"] == "deferred" and any("incomplete" in l for l in lines)
+    assert data["c" * 40]["verdict"] == "deferred" and any("incomplete" in ln for ln in lines)
 
 
 def test_local_red_file_keeps_its_entries_deferred_and_is_reported(tmp_path):
@@ -1130,18 +1131,18 @@ def test_local_red_file_keeps_its_entries_deferred_and_is_reported(tmp_path):
                                  host_ok=lambda: True, out=lines.append, now=50)
     assert res["red"] == ["tests/test_u1.py"] and res["passed"] == []
     assert json.loads(ledger.read_text())["b" * 40]["verdict"] == "deferred"
-    assert any("RED" in l for l in lines)
+    assert any("RED" in ln for ln in lines)
 
 
 def test_local_run_respects_the_host_load_gate_and_the_file_cap(tmp_path):
     ledger = _loc_ledger(tmp_path, _loc_entries())
     runner = _fake_runner()
     busy = bc.run_local_uncovered(ledger, ["tests/test_u1.py"], runner=runner, tip="t", is_on_develop=lambda s: True,
-                                  max_files=5, batch=2, host_ok=lambda: False, out=lambda l: None, now=1)
+                                  max_files=5, batch=2, host_ok=lambda: False, out=lambda ln: None, now=1)
     assert busy["status"] == "busy" and runner.calls == []
     capped = bc.run_local_uncovered(ledger, ["tests/test_u1.py", "tests/test_u2.py", "tests/test_u3.py"], runner=runner,
                                     tip="t" * 40, is_on_develop=lambda s: True, max_files=2, batch=2,
-                                    host_ok=lambda: True, out=lambda l: None, now=1)
+                                    host_ok=lambda: True, out=lambda ln: None, now=1)
     assert runner.calls == [["tests/test_u1.py", "tests/test_u2.py"]] and capped["status"] == "ok"
 
 
