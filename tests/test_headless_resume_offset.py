@@ -37,7 +37,7 @@ def make_port(monkeypatch, duration=3600.0):
     monkeypatch.setattr(cast_receiver_port.streamer, "ffprobe",
                         lambda path: SimpleNamespace(duration=duration))
     monkeypatch.setattr(cast_receiver_port.castctl, "command",
-                        lambda device, *args: commands.append(args) or (True, ""))
+                        lambda device, *args, **_kw: commands.append(args) or (True, ""))
     return port, log, commands
 
 

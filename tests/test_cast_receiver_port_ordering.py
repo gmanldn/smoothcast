@@ -20,7 +20,7 @@ def test_command_waits_for_the_pending_load(monkeypatch):
 
     monkeypatch.setattr(port, "_load", slow_load)
     monkeypatch.setattr(cast_receiver_port.castctl, "command",
-                        lambda *a: (seen.append(a[1]) or True, ""))
+                        lambda *a, **_kw: (seen.append(a[1]) or True, ""))
     port.begin_load()
     worker = threading.Thread(target=port.load, args=("m",))
     worker.start()
@@ -38,7 +38,7 @@ def test_volume_level_is_sent_as_the_whole_percent_castctl_expects(monkeypatch):
     port._device = "dev"
     sent = []
     monkeypatch.setattr(cast_receiver_port.castctl, "command",
-                        lambda *a: (sent.append(a[1:]) or True, ""))
+                        lambda *a, **_kw: (sent.append(a[1:]) or True, ""))
     assert port.set_volume(0.25) and port.set_volume(1.7)
     assert port.set_volume(float("nan")) is False
     assert sent == [("volume", "25"), ("volume", "100")]
@@ -56,7 +56,7 @@ def test_transport_timeout_does_not_send_to_unsettled_receiver(monkeypatch):
     monkeypatch.setattr(cast_receiver_port, "LOAD_SETTLE_TIMEOUT", 0)
     sent = []
     monkeypatch.setattr(cast_receiver_port.castctl, "command",
-                        lambda *a: (sent.append(a) or True, ""))
+                        lambda *a, **_kw: (sent.append(a) or True, ""))
     assert port.pause() is False
     assert port.seek(5) is False
     assert port.set_volume(0.5) is False
@@ -85,7 +85,7 @@ def test_stop_uses_session_verdict_once_without_a_second_wire_command(monkeypatc
     port._device = "dev"
     sent = []
     monkeypatch.setattr(cast_receiver_port.castctl, "command",
-                        lambda *args: (sent.append(args) or True, ""))
+                        lambda *args, **_kw: (sent.append(args) or True, ""))
 
     class Session:
         def __init__(self, result):
@@ -142,3 +142,101 @@ def test_cast_helper_test_context_refuses_real_destination(monkeypatch, capsys):
         ]) == 1
     assert not calls
     assert "refuses non-loopback" in capsys.readouterr().err
+
+
+# #5502: one hung receiver call must not hold the room's single control lane for 12 s.
+
+def _settled_port(monkeypatch, reply=(True, "")):
+    port = cast_receiver_port.CastReceiverPort("127.0.0.1:1")
+    port._device = "dev"
+    calls = []
+
+    def command(device, *args, **kwargs):
+        calls.append((device, args, kwargs))
+        return reply() if callable(reply) else reply
+
+    monkeypatch.setattr(cast_receiver_port.castctl, "command", command)
+    return port, calls
+
+
+def test_transport_timeout_is_shorter_than_the_http_wait_and_the_backend_default():
+    import inspect
+
+    import portal_dispatch
+
+    assert 0 < cast_receiver_port.TRANSPORT_TIMEOUT < 4  # portal_dispatch waits 4 s for the owner
+    assert "completed.wait(4)" in inspect.getsource(portal_dispatch.dispatch)
+    backend_default = inspect.signature(cast_receiver_port.castctl.command).parameters["timeout"].default
+    assert cast_receiver_port.TRANSPORT_TIMEOUT < backend_default == 12
+
+
+def test_every_interactive_transport_command_carries_the_short_timeout(monkeypatch):
+    port, calls = _settled_port(monkeypatch)
+    monkeypatch.setattr(port.clock, "stream_time", lambda position: position)
+    assert port.pause() and port.resume() and port.seek(42.0)
+    assert port.set_volume(0.5) and port.set_muted(True)
+    assert port.stop()
+    assert [args[0] for _device, args, _kw in calls] == ["pause", "play", "seek", "volume", "volumemute", "stop"]
+    assert all(kw == {"timeout": cast_receiver_port.TRANSPORT_TIMEOUT} for _device, _args, kw in calls)
+    assert all(device == "dev" for device, _args, _kw in calls)
+
+
+def test_a_receiver_that_does_not_answer_in_time_is_a_refusal_not_a_stall(monkeypatch):
+    port, calls = _settled_port(monkeypatch, reply=(False, cast_receiver_port.castctl.COMMAND_TIMEOUT_MESSAGE))
+    monkeypatch.setattr(port.clock, "stream_time", lambda position: position)
+    transported = []
+    monkeypatch.setattr(port.clock, "transport", lambda *a: transported.append(a))
+    assert port.pause() is False and port.resume() is False and port.seek(10.0) is False
+    assert len(calls) == 3  # one bounded attempt each: no blind retry holding the lane
+    assert not transported  # an unacknowledged command never moves the local clock
+
+
+def test_the_next_command_runs_as_soon_as_a_timed_out_one_returns(monkeypatch):
+    """The stall seen on the install: a hung play/pause made the seek behind it wait."""
+    replies = iter([(False, cast_receiver_port.castctl.COMMAND_TIMEOUT_MESSAGE), (True, "")])
+    port, calls = _settled_port(monkeypatch, reply=lambda: next(replies))
+    monkeypatch.setattr(port.clock, "stream_time", lambda position: position)
+    assert port.pause() is False
+    assert port.seek(30.0) is True
+    assert [args for _device, args, _kw in calls] == [("pause",), ("seek", "30.0")]
+
+
+def test_real_castctl_passes_the_short_timeout_down_to_the_backend(monkeypatch):
+    port = cast_receiver_port.CastReceiverPort("127.0.0.1:1")
+    port._device = "dev"
+    seen = []
+
+    class Backend:
+        def command(self, device, *args, timeout):
+            seen.append((device, args, timeout))
+            return True, ""
+
+    monkeypatch.setattr(cast_receiver_port.castctl, "_backend", Backend())
+    assert port.pause()
+    assert seen == [("dev", ("pause",), cast_receiver_port.TRANSPORT_TIMEOUT)]
+
+
+def test_another_apps_media_is_controlled_with_the_same_short_timeout(monkeypatch):
+    port = cast_receiver_port.CastReceiverPort("127.0.0.1:1")
+    port._device = "dev"
+    seen = []
+
+    def own_backend(name):
+        assert name == "command"
+        return lambda device, *args, **kwargs: seen.append((device, args, kwargs)) or (True, "")
+
+    monkeypatch.setattr(port, "_own_backend", own_backend)
+    assert port.control_external("pause") and port.control_external("resume")
+    assert seen == [("dev", ("pause",), {"timeout": cast_receiver_port.TRANSPORT_TIMEOUT}),
+                    ("dev", ("play",), {"timeout": cast_receiver_port.TRANSPORT_TIMEOUT})]
+
+
+def test_a_backend_that_raises_is_still_a_refusal_for_external_media(monkeypatch):
+    port = cast_receiver_port.CastReceiverPort("127.0.0.1:1")
+    port._device = "dev"
+
+    def boom(*_a, **_kw):
+        raise OSError("receiver went away")
+
+    monkeypatch.setattr(port, "_own_backend", lambda name: boom)
+    assert port.control_external("pause") is False
