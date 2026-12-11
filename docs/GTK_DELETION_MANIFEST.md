@@ -342,7 +342,7 @@ read the native source files directly (B2) and must be deleted in the cutover PR
 | `.github/workflows/verify.yml` | line 25 comment; 81 and 410 step names "Check Python syntax without GTK"; 101-102 test_gtk_ci_deps.py (removed); 110 comment about "headless GTK policy"; 320-321 "Install GTK bindings (system Python)"; 439-440 `SMOOTHCAST_GUI_TEST_ISOLATED` + test_gui_test_safety (deleted); 541 `tests/test_block_gui_launch.py`; 211 test_interaction_latency_benchmark (deleted) |
 | `.github/workflows/portal-security.yml` | job `gtk-portal-smoke` lines 141-164 (apt GTK, `.portal-gtk-venv`, `scripts/test_gui_isolated.py`, gui_checks.py (deleted)); line 123 selects `tests/test_portal_activity.py::test_portal_mutation_and_snapshot_publication_stay_on_gtk_thread`: keep that test id or update the selector in the same PR |
 | `.github/workflows/package.yml` | Linux apt line 56-59 (`python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-gstreamer-1.0 libgtk-4-media-gstreamer`); macOS line 82-84 (`brew install ... pygobject3 gtk4 libadwaita gstreamer`); Windows MSYS2 `install:` lines 117-123 (`python-gobject`, `gtk4`, `libadwaita`, `gstreamer`) |
-| `.github/workflows/qualify-test.yml:47`, `.github/workflows/flatpak.yml`, `.github/workflows/agent-control-plane.yml`, `.github/PULL_REQUEST_TEMPLATE.md:15` | comment "(real GTK on Linux)"; Flatpak smoke; module names in a scope list; "Isolated GTK (Xvfb)" checkbox |
+| `.github/workflows/qualify-test.yml:47`, `.github/workflows/flatpak.yml`, `.github/workflows/agent-control-plane.yml`, `.github/pull_request_template.md:35` | comment "(real GTK on Linux)"; Flatpak smoke; module names in a scope list; "Isolated GTK" (historical) checkbox |
 
 ## D. Packaging and launch
 
