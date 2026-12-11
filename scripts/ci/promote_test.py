@@ -76,8 +76,9 @@ class PromoteError(Exception):
 
 # ---------------------------------------------------------------- decisions
 
-def plan(sha: str, develop: str, test: Optional[str], is_ancestor: Ancestor) -> tuple[bool, str]:
-    """Should this push be qualified? Returns (qualify, reason). Pure."""
+def plan(sha: str, develop: str, test: Optional[str], is_ancestor: Ancestor, *,
+         latest_push: bool = False) -> tuple[bool, str]:
+    """Should this snapshot be qualified? Returns (qualify, reason). Pure."""
     if test is None:
         raise PromoteError("the test branch does not exist; the owner must seed it")
     if is_ancestor(sha, test):
@@ -86,6 +87,8 @@ def plan(sha: str, develop: str, test: Optional[str], is_ancestor: Ancestor) -> 
         raise PromoteError("test is not an ancestor of this commit; refusing a non-fast-forward")
     if not is_ancestor(sha, develop):
         raise PromoteError("snapshot is no longer on develop")
+    if latest_push and sha != develop:
+        return False, "superseded push snapshot; newest develop head will be queued"
     if sha != develop:
         # High commit velocity must not starve qualification: the scheduled
         # event pins a valid ancestor even if develop advanced during checkout.
@@ -689,12 +692,13 @@ def cmd_plan(args) -> int:
     develop, test = remote_tip(DEVELOP), remote_tip(TEST)
     if develop is None:
         raise PromoteError("develop does not exist")
-    qualify, reason = plan(sha, develop, test, is_ancestor)
+    event = os.environ.get("GITHUB_EVENT_NAME", "")
+    if event == "workflow_dispatch" and os.environ.get("SC_QUALIFICATION_CONTINUATION") == "true":
+        event = "push"  # internal dispatch is not an owner retry
+    qualify, reason = plan(sha, develop, test, is_ancestor,
+                           latest_push=args.cadence and event == "push")
     if qualify and args.cadence:
         run_id = os.environ.get("GITHUB_RUN_ID", "")
-        event = os.environ.get("GITHUB_EVENT_NAME", "")
-        if event == "workflow_dispatch" and os.environ.get("SC_QUALIFICATION_CONTINUATION") == "true":
-            event = "push"  # internal dispatch is not an owner retry
         if not run_id.isdecimal() or event not in (*AUTOMATIC_EVENTS, "workflow_dispatch"):
             raise PromoteError("missing scheduled qualification identity")
         if args.guard_active or args.recovery_from is not None:
