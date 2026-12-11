@@ -339,6 +339,24 @@ def test_an_exception_in_a_mesh_callback_does_not_stop_the_mesh(tmp_path):
     s.stop()
 
 
+def test_primary_listener_errors_reach_mesh_error_callback_and_continue(tmp_path):
+    errors = []
+    delivered = []
+    service = make(tmp_path, "listener-error", on_error=errors.append)
+    change = svc.mesh_roles.PrimaryChanged(None, "peer", "first")
+
+    def broken_listener(_change):
+        raise RuntimeError("primary listener failed")
+
+    service.primary_listeners.extend([broken_listener, delivered.append])
+    service._on_primary(change)
+
+    assert service.errors == 1
+    assert service.error == "RuntimeError: primary listener failed"
+    assert len(errors) == 1 and isinstance(errors[0], RuntimeError)
+    assert delivered == [change]
+
+
 def test_restart_on_a_new_interface_address_keeps_the_identity(tmp_path):
     s = make(tmp_path, "mover")
     assert s.start()
