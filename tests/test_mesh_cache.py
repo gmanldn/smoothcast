@@ -213,6 +213,7 @@ def test_non_corruption_failures_keep_a_healthy_cache(tmp_path, monkeypatch, mes
         cache.open()
     assert not cache.recovered
     assert not list(tmp_path.glob("c.sqlite.corrupt-*"))
+    assert path.read_bytes() == before
     monkeypatch.setattr(mc.MeshCache, "_connect", real)
     again = mc.MeshCache(path).open()
     assert not again.recovered and again.counts()["peers"] == 1
