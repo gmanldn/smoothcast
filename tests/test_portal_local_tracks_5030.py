@@ -559,7 +559,8 @@ function syncControls(){}
 function prepareLocal(generation,position,audio){
   prepares.push([generation,position,audio]);return Promise.resolve()}
 async function descriptor(url){urls.push(url);return replies.shift()||{status:202,data:{ok:true}}}
-const setTimeout=(fn)=>{fn();return 1};
+const setTimeout=(fn)=>{Promise.resolve().then(fn);return 1}; // asynchronous like a real timer
+const clearTimeout=()=>{};
 """
 
 JS_SCENARIO = r"""
@@ -588,7 +589,7 @@ JS_SCENARIO = r"""
   audioPick.listeners.change();
   assert.equal(prepares.length,1);
   // Track evidence is generation-bound, CSRF-signed and polled, not guessed.
-  replies=[{status:202,data:{ok:true,state:"verifying"}},
+  replies=[{status:202,data:{ok:true,state:"verifying",generation:"a".repeat(64)}},
            {status:200,data:{ok:true,generation:"a".repeat(64),
              audio_tracks:[{index:4,label:"Late track",available:true,reason:""}]}}];
   await loadTracks("a".repeat(64),epoch);
@@ -610,6 +611,10 @@ def test_soundtrack_picker_rules_and_requests():
     import portal_local_preview as preview
     script = preview.SCRIPT
     block = script[script.index("let audioTracks="):script.index("function clear(){")]
+    # loadTracks calls shared helpers declared elsewhere in the script.
+    helpers = (script[script.index("const validGeneration="):].split("\n", 1)[0] + "\n"
+               + script[script.index("function waitPoll("):script.index("function failLocal(")])
+    block = helpers + "\n" + block
     result = subprocess.run(["node", "-"], input=JS_HARNESS + block + JS_SCENARIO,
                             capture_output=True, text=True, timeout=20)
     assert result.returncode == 0 and result.stdout.strip() == "ok", result.stderr + result.stdout
