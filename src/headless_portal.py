@@ -358,7 +358,10 @@ class HostedPortal:
         if write is not None:
             write(self.url, pin)
         else:
-            daemon_launch.write_endpoint(self.url, pin, build=portal.page_build())
+            local_bound = (str(self.server.server_address[0]) == "127.0.0.1"
+                           or any(str(m.server_address[0]) == "127.0.0.1" for m in self.loopback))
+            local = f"http://127.0.0.1:{self.port}/" if local_bound else None
+            daemon_launch.write_endpoint(self.url, pin, build=portal.page_build(), owner_url=local)
 
     def _pin_rotated(self, pin: str) -> None:
         self.pin = pin
