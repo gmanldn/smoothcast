@@ -40,12 +40,11 @@ on:
 permissions:
   contents: read
 
-# Coalesce manual requests per ref, retain tag-specific release builds.
-# Only a superseded standalone develop push is cancelled: the newer push rebuilds a tree
-# that contains the earlier change. Qualification, Windows-only and tag runs always finish.
+# Coalesce manual requests per ref and keep tag builds separate.
+# Only superseded standalone pushes to develop may cancel an in-progress package run.
 concurrency:
-  group: smoothcast-package-${{ github.event_name }}-${{ github.ref }}-${{ inputs.qualification && format('qualify-{0}', github.run_id) || inputs.windows_only && github.sha || 'standalone' }}
-  cancel-in-progress: ${{ github.event_name == 'push' && !inputs.qualification && !inputs.windows_only }}
+  group: smoothcast-package-${{ github.event_name }}-${{ github.ref }}-${{ inputs.qualification && format('qualify-{0}', github.run_id) || inputs.windows_only && format('windows-{0}-{1}', github.sha, github.run_id) || 'standalone' }}
+  cancel-in-progress: ${{ github.event_name == 'push' && github.ref == 'refs/heads/develop' && !inputs.qualification && !inputs.windows_only }}
 
 # Never start the actual GUI or contact a receiver during artifact checks.
 env:
