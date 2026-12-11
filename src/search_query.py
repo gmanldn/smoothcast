@@ -24,6 +24,8 @@ class Query:
 def normalise(text: object) -> str:
     """NFKC, casefold, accents stripped, whitespace collapsed, length capped."""
     value = unicodedata.normalize("NFKC", str(text or ""))[:MAX_QUERY]
+    if value.isascii():  # no combining marks to strip: skip the per-character NFD walk
+        return " ".join(value.casefold().split())
     value = "".join(ch for ch in unicodedata.normalize("NFD", value.casefold())
                     if not unicodedata.combining(ch))
     return " ".join(value.split())
