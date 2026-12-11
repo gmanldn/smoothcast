@@ -1,17 +1,13 @@
-"""HTTP listeners that bind without a name lookup (#4052). GTK-free, stdlib only.
+"""DNS-free HTTP binding and interruptible idle accept loops (#4052, #5609).
 
-``http.server.HTTPServer.server_bind`` fills ``server_name`` with
-``socket.getfqdn(host)``: a reverse DNS lookup of the bound address (or of this
-host's own name for a wildcard bind). Nothing in SmoothCast reads ``server_name``,
-but on hosted macOS that lookup stalled about 35 s in each fresh process, so the
-headless daemon's portal, the HLS server and every loopback helper came up late or
-missed their startup budgets. Every SmoothCast HTTP listener uses these classes so a
-bind is only a bind; ``server_name`` is the literal bound address.
+Literal bound addresses avoid macOS reverse-DNS startup stalls. A private
+socketpair wakes the accept loop on shutdown, without a helper thread or
+a synthetic client request.
 """
 from __future__ import annotations
 
-import functools
 import http.server
+import selectors
 import socket
 import socketserver
 import threading
@@ -27,45 +23,56 @@ class _NoLookupBind:
         self.server_port = int(port)
 
 
-# An idle accept loop only needs to wake to notice a stop request. Polling a
-# stop flag every 50-100 ms costs 600-1200 wakeups a minute per listener on an
-# idle daemon (#5609), so the loop sleeps long and ``shutdown`` wakes it itself.
+# Keep idle wakeups low; a private socketpair wakes the selector on shutdown.
 IDLE_POLL_SECONDS = 2.0
-_WAKE_RETRY_SECONDS = 0.2
 
 
 class _PromptShutdown:
-    """Long idle poll in ``serve_forever``; ``shutdown`` wakes the accept loop."""
+    """Single-use listener lifecycle, including a stop racing initial startup."""
 
-    _accept_loop_running = False
+    def __init__(self, *args, **kwargs):
+        self._stop_lock = threading.Lock()
+        self._stopping = threading.Event()
+        self._stopped = threading.Event()
+        self._stopped.set()
+        self._wake = None
+        super().__init__(*args, **kwargs)
 
     def serve_forever(self, poll_interval: float = 0.5) -> None:
-        self._accept_loop_running = True
+        with self._stop_lock:
+            if self._stopping.is_set():
+                return
+            if self._wake is not None:
+                raise RuntimeError("listener already serving")
+            reader, writer = socket.socketpair()
+            self._wake = writer
+            self._stopped.clear()
         try:
-            super().serve_forever(max(float(poll_interval), IDLE_POLL_SECONDS))  # type: ignore[misc]
+            with selectors.DefaultSelector() as selector:
+                selector.register(self, selectors.EVENT_READ)
+                selector.register(reader, selectors.EVENT_READ)
+                while not self._stopping.is_set():
+                    ready = selector.select(max(float(poll_interval), IDLE_POLL_SECONDS))
+                    if self._stopping.is_set():
+                        break
+                    if any(key.fileobj is self for key, _ in ready):
+                        self._handle_request_noblock()
+                    self.service_actions()
         finally:
-            self._accept_loop_running = False
-
-    def _wake_accept_loop(self) -> None:
-        host, port = self.server_address[:2]  # type: ignore[attr-defined]
-        if host in ("", "0.0.0.0"):
-            host = "127.0.0.1"
-        elif host == "::":
-            host = "::1"
-        try:
-            socket.create_connection((host, port), timeout=0.5).close()
-        except OSError:
-            return  # the long poll still ends the loop; shutdown is merely slower
+            with self._stop_lock:
+                self._wake = None
+                reader.close()
+                writer.close()
+                self._stopped.set()
 
     def shutdown(self) -> None:
-        stopper = threading.Thread(
-            target=functools.partial(super().shutdown), name="http-listener-stop", daemon=True)  # type: ignore[misc]
-        stopper.start()
-        stopper.join(0.02)  # normally the flag is set by now: one wake is enough
-        while stopper.is_alive():
-            if self._accept_loop_running:
-                self._wake_accept_loop()
-            stopper.join(_WAKE_RETRY_SECONDS)
+        # Like socketserver.shutdown, call from outside the serving thread.
+        with self._stop_lock:
+            if not self._stopping.is_set():
+                self._stopping.set()
+                if self._wake is not None:
+                    self._wake.send(b"x")
+        self._stopped.wait()
 
 
 class HTTPServer(_PromptShutdown, _NoLookupBind, http.server.HTTPServer):
