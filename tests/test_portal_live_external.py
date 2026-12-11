@@ -874,7 +874,6 @@ def test_external_acquisition_deadline_covers_headers_body_and_retry():
     fixture = r"""
 const assert=require("node:assert/strict");
 let timer,clearCount=0,mode="headers",signal,listener;
-const nativeSetTimeout=global.setTimeout;
 global.setTimeout=(fn,ms)=>{assert.equal(ms,5000);timer=fn;return 1};
 global.clearTimeout=id=>{assert.equal(id,1);clearCount++;timer=null};
 const status={hidden:true,textContent:""};
@@ -933,3 +932,40 @@ const fetch=async(url,options)=>{
 })().catch(e=>{console.error(e);process.exitCode=1});
 """
     subprocess.run(["node", "-"], input=fixture+source+checks, text=True, check=True, timeout=10)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
+def test_link_job_timeout_reports_ambiguous_outcome_and_keeps_request_identity():
+    start = SCRIPT.index("async function post(path,body){")
+    end = SCRIPT.index('\nconst keepScreenOn=', start)
+    fixture = r"""
+const assert=require("node:assert/strict");
+let timer=null,cleared=0,calls=[];
+const stalePage=false,csrf="session-a",clientHeaders={};
+global.setTimeout=(fn,ms)=>{assert.equal(ms,10000);timer=fn;return 1};
+global.clearTimeout=id=>{assert.equal(id,1);cleared++;timer=null};
+const fetch=async(path,options)=>{
+  assert.equal(path,"/api/link-jobs");
+  assert.equal(options.headers["X-CSRF-Token"],csrf);
+  calls.push(JSON.parse(options.body));
+  if(calls.length===1)return {ok:true,json:()=>new Promise((resolve,reject)=>{
+    options.signal.addEventListener("abort",()=>reject(new DOMException("aborted","AbortError")),{once:true});
+  })};
+  return {ok:true,json:async()=>({message:"accepted"})};
+};
+"""
+    checks = r"""
+(async()=>{
+  const body={url:"https://example.invalid/synthetic",request_id:"same-id",authorised:true};
+  const pending=post("/api/link-jobs",body);
+  await Promise.resolve();
+  timer();
+  await assert.rejects(pending,/check Queue.*may have succeeded/i);
+  assert.equal(timer,null);
+  assert.deepEqual(await post("/api/link-jobs",body),{message:"accepted"});
+  assert.deepEqual(calls,[body,body]);
+  assert.equal(timer,null);assert.equal(cleared,2);
+})().catch(e=>{console.error(e);process.exitCode=1});
+"""
+    subprocess.run(["node", "-"], input=fixture+SCRIPT[start:end]+checks,
+                   text=True, check=True, timeout=10)
