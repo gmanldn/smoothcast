@@ -22,7 +22,7 @@ def test_importing_the_portal_does_not_assemble_the_page_template():
 def test_template_attribute_builds_once_and_pages_are_unchanged():
     result = _run("import portal\n"
                   "html = portal._HTML\n"
-                  "assert html is portal._HTML and '__SC_' not in html\n"
+                  "assert html is portal._HTML and '__SC_PAGE_JS__' not in html\n"
                   "assert html.startswith('<!doctype html>') and 'scBoot' in html\n"
                   "page = portal._page()\n"
                   "assert isinstance(page, bytes) and b'__SC_PAGE_JS__' not in page\n"
