@@ -1173,6 +1173,25 @@ def cmd_fleet(a: argparse.Namespace) -> int:
     return 0
 
 
+FROZEN_RELEASE, NEXT_RELEASE = "release-2.8.0", "release-2.9.0"
+FREEZE_EXEMPT = frozenset({"bug", "regression", "2.8-must-ship"})
+
+
+def frozen_scope_labels(labels: str) -> list[str]:
+    """Labels for a new ticket under the 2.8 scope freeze (#5617).
+
+    2.8 takes only regressions and release blockers: a new ticket asking for
+    the frozen release without a ``bug``, ``regression`` or ``2.8-must-ship``
+    label is filed against the next release instead. Nothing existing moves.
+    """
+    wanted = list(dict.fromkeys(filter(None, (part.strip() for part in labels.split(",")))))
+    if FROZEN_RELEASE in wanted and not FREEZE_EXEMPT & set(wanted):
+        wanted = [NEXT_RELEASE if label == FROZEN_RELEASE else label for label in wanted]
+        print(f"2.8 scope is frozen (#5617): filed against {NEXT_RELEASE}; "
+              "label it bug or regression if it blocks the release")
+    return wanted
+
+
 def create_issue(title: str, labels: str = "P1") -> int:
     """File an ad-hoc task issue (#2341) and return its number; SystemExit on failure."""
     title = " ".join(title.split())
@@ -1180,7 +1199,7 @@ def create_issue(title: str, labels: str = "P1") -> int:
         raise SystemExit("start --new needs a non-empty title")
     body = "Ad-hoc owner-directed task created by `agent.py start --new`. Scope and acceptance are in the first comment."
     cmd = ["issue", "create", "--title", title, "--body", body]
-    for label in filter(None, (part.strip() for part in labels.split(","))):
+    for label in frozen_scope_labels(labels):
         cmd += ["--label", label]
     result = gh_cli(*cmd)
     match = re.search(r"/issues/(\d+)\s*$", (result.stdout or "").strip())
