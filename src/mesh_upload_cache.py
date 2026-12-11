@@ -21,6 +21,7 @@ import cache_privacy
 import error_log
 import fingerprint
 import room_checkpoint
+import task_runtime
 from store import promote_file
 
 _LOG = logging.getLogger(__name__)
@@ -80,8 +81,7 @@ def store(path: Path, directory: Path, limit_bytes: int, *,
         return "unavailable"
 
 
-def offer(server, path: object, *, limit: Callable[[], int] | None = None,
-          start: bool = True) -> threading.Thread | None:
+def offer(server, path: object, *, limit: Callable[[], int] | None = None) -> threading.Thread | None:
     """Cache a finished upload in the background; never blocks or raises."""
     directory = cache_dir_for(server)
     if directory is None or not isinstance(path, (str, os.PathLike)):
@@ -89,7 +89,7 @@ def offer(server, path: object, *, limit: Callable[[], int] | None = None,
     if not _waiting.acquire(blocking=False):
         return None  # enough copies already waiting; this one is simply not cached
 
-    def run() -> None:
+    def run(_scope: task_runtime.Scope) -> None:
         try:
             with _serial:
                 outcome = store(Path(path), directory,
@@ -102,9 +102,10 @@ def offer(server, path: object, *, limit: Callable[[], int] | None = None,
         finally:
             _waiting.release()
 
-    worker = threading.Thread(target=run, name="mesh-upload-cache", daemon=True)
-    if start:
-        worker.start()
+    runtime = task_runtime.shared()
+    worker = runtime.spawn_daemon("mesh-upload-cache", runtime.scope(), run, thread_name="mesh-upload-cache")
+    if worker is None:
+        _waiting.release()  # the runtime is closing: this copy is simply not cached
     return worker
 
 
