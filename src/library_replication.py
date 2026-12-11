@@ -191,8 +191,11 @@ class Replication:
         """This node's verified rendition identity for a just-revalidated shared entry."""
         if len(wanted) != 64 or any(c not in "0123456789abcdef" for c in wanted):
             return None
+        offer = self.rendition
+        if offer is None:
+            return None
         try:
             path = self.indexer.resolve_path(key)
-            return None if path is None else self.rendition(path, wanted)
+            return None if path is None else offer(path, wanted)
         except Exception:  # noqa: BLE001 - an optional offer must not break entry revalidation
             return None
