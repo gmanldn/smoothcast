@@ -7,11 +7,12 @@ newest ``keep`` verified snapshots.
 """
 from __future__ import annotations
 
-import os
 import sqlite3
 import time
 from collections.abc import Callable
 from pathlib import Path
+
+from store import promote_file
 
 SUFFIX = ".bak"
 
@@ -60,9 +61,7 @@ def backup_database(source: Path | str, backup_dir: Path | str, *, keep: int = 3
             src.close()
         if not _verify(partial):
             raise sqlite3.DatabaseError("backup failed integrity check")
-        if os.name == "posix":
-            os.chmod(partial, 0o600)
-        os.replace(partial, final)
+        promote_file(partial, final, mode=0o600)
     except (sqlite3.Error, OSError):
         partial.unlink(missing_ok=True)
         return None
