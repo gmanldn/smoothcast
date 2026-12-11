@@ -277,7 +277,7 @@ def test_library_add_replies_before_slow_indexer_repoint_runs(home, monkeypatch)
     assert len(changed) == 1 and [f.label for f in changed[0]] == ["Movies", "Music"]  # latest wins
 
 
-def test_library_repoint_failure_is_logged_and_does_not_stop_later_repoints(home, monkeypatch):
+def test_library_repoint_transient_failure_retries_without_terminal_log(home, monkeypatch):
     import config_persistence
     monkeypatch.setattr(config_persistence, "save_config", lambda cfg: None)
     logged = []
@@ -293,7 +293,7 @@ def test_library_repoint_failure_is_logged_and_does_not_stop_later_repoints(home
     w.on_library_folders_changed = flaky
     _call(w, op="library_add", path=str(home / "Films"))
     _call(w, op="library_add", path=str(home / "Music"))
-    assert calls == [1, 2] and logged == ["runtime.background_job_failed"]
+    assert calls == [1, 1, 2] and logged == []
 
 
 def test_library_add_retry_of_applied_folder_is_success(home, monkeypatch):
