@@ -163,3 +163,39 @@ def test_receiver_change_mid_playback_is_refused_everywhere_then_applies_once_st
             ben.assert_clean()
     finally:
         room.close()
+
+
+def test_a_guest_stops_while_another_is_on_queue_which_keeps_its_rows_and_restarts_from_there():
+    songs = [f"/private/up-next/song{i}.mp3" for i in range(2)]
+    room = Room(songs)
+    room.app._cast_path(songs[0], 30.0)
+    try:
+        with chromium() as browser:
+            ann = Guest(browser, room, "Ann", (390, 844))
+            ben = Guest(browser, room, "Ben", (1280, 900))
+            ben.open("queuePanel")
+            playing = ben.page.locator("#queue .queue-item").filter(has_text=shown(songs[0])).locator(
+                ".chip", has_text="Playing now")
+            playing.wait_for(timeout=10000)
+
+            # Ann stops from Home: Ben's Queue keeps both rows and loses only the playing marker.
+            ann.page.get_by_role("button", name="Stop", exact=True).click()
+            wait_until(lambda: room.app.now_playing is None and room.app.state == "STOPPED",
+                       "the guest stop", pump=ann.page)
+            playing.wait_for(state="detached", timeout=10000)
+            for song in songs:
+                ben.page.locator("#queue .queue-item").filter(has_text=shown(song)).wait_for()
+            assert room.app.queue == songs, "stopping must not edit Up Next"
+
+            # Ben restarts from the Queue pane and Ann's Home follows.
+            ben.page.get_by_role("button", name=f"Play {shown(songs[0])} now").click()
+            wait_until(lambda: room.app.now_playing == songs[0] and room.app.state == "PLAYING",
+                       "the restart from Queue", pump=ben.page)
+            assert room.app.queue == songs
+            playing.wait_for(timeout=10000)
+            ann.page.locator("#state").filter(has_text="Playing").wait_for(state="attached", timeout=8000)
+            ann.page.locator("#title").filter(has_text="song0.mp3").wait_for(state="attached", timeout=8000)
+            ann.assert_clean()
+            ben.assert_clean()
+    finally:
+        room.close()
