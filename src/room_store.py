@@ -11,6 +11,15 @@ from dataclasses import dataclass, field
 
 ADD, REMOVE, MOVE, CLEAR = "add", "remove", "move", "clear"
 
+# Retry horizon (#6043): the store answers a repeated command key from memory for the
+# most recent MAX_SEEN_KEYS keys, accepted or rejected, so memory stays bounded however
+# long the process runs. A client retries within seconds, so it would have to send this
+# many distinct commands between an attempt and its retry to fall outside. Beyond the
+# horizon a repeat is treated as a new command: the revision fence (base_revision) and
+# the queue's own checks (unknown or duplicate item) still reject a stale one, while
+# an unfenced CLEAR is applied afresh. The event log and journal are not affected.
+MAX_SEEN_KEYS = 10_000
+
 
 @dataclass(frozen=True)
 class Command:
@@ -161,6 +170,12 @@ class RoomStore:
         """Rebuild idempotency answers from a recovered durable prefix (#1231)."""
         for event, key in records:
             self._seen.setdefault(key, event)
+        self._trim_seen()
+
+    def _trim_seen(self) -> None:
+        """Forget the oldest keys beyond the retry horizon (dicts keep insertion order)."""
+        while len(self._seen) > MAX_SEEN_KEYS:
+            del self._seen[next(iter(self._seen))]
 
     def submit(self, cmd: Command) -> Result:
         if cmd.key in self._seen:                      # retry: same answer, no second effect
@@ -171,6 +186,7 @@ class RoomStore:
         result = self._decide(cmd)
         if not result.ok:
             self._seen[cmd.key] = result
+            self._trim_seen()
         return result
 
     def submit_batch(self, key: str, kind: str, paths: list[str], direction: str = "",
@@ -216,6 +232,7 @@ class RoomStore:
             raise RuntimeError("Atomic journal batch commit is unavailable")
         self.events.extend(planned)
         self._seen[key] = planned[-1]
+        self._trim_seen()
         return tuple(planned)
 
     def _decide(self, cmd: Command) -> Result:
@@ -241,6 +258,7 @@ class RoomStore:
             return Result(False, "journal_unavailable")
         self.events.append(event)
         self._seen[cmd.key] = event
+        self._trim_seen()
         return Result(True, event=event)
 
 
