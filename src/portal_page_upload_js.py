@@ -185,7 +185,8 @@ async function sendChunk(path,file,offset,end){
       if(error.code==="upload.disk_full"||(error.status&&error.status<500&&![408,409,429].includes(error.status)))throw error;
       if(attempt===4||cancelUpload||!csrf)throw error;
       if(typeof transferEvent==="function")transferEvent("Retry "+(attempt+1)+" of 4 — checking the saved host offset");
-      showError("uploadStatus","Connection interrupted. Retrying…");
+      // A 429 is the host pacing a fast sender, not a lost connection (#5510).
+      showError("uploadStatus",error.status===429?"Sending as fast as the host allows…":"Connection interrupted. Retrying…");
       await new Promise(resolve=>setTimeout(resolve,Math.max(250*2**attempt,(error.status===429?error.retryAfter:0)*1000)));
       if(cancelUpload)throw Error("Upload cancelled");
       if(pauseRequested)throw Error("Transfer paused");
@@ -693,6 +694,83 @@ function updateUploadControls(){
   $("cancelUpload").disabled=cancelUpload;
 }
 let batchCastTarget=null,batchCastTargetName=null,quickCastIntent=false;
+// A native confirm() can be suppressed by the browser (after a file picker, inside an
+// installed web app, or once its "don't ask again" box is ticked). It then answers "no"
+// without appearing, and Cast Now silently became a plain upload (#5510). Ask in the page.
+function castConfirmDialog(){
+  if(typeof document==="undefined"||typeof HTMLDialogElement==="undefined"||!document.body)return null;
+  let dialog=document.getElementById("castConfirm");
+  if(dialog)return dialog;
+  const make=(tag,id,text)=>{const node=document.createElement(tag);node.id=id;if(text)node.textContent=text;return node};
+  dialog=make("dialog","castConfirm");
+  dialog.setAttribute("aria-labelledby","castConfirmHeading");
+  dialog.setAttribute("aria-describedby","castConfirmDetail");
+  const form=document.createElement("form"),actions=document.createElement("div");
+  form.method="dialog";actions.className="actions";
+  const yes=make("button","castConfirmYes","Cast now"),no=make("button","castConfirmNo","Not now");
+  yes.value="cast";yes.className="primary-action";no.value="";no.className="secondary";
+  actions.append(yes,no);
+  form.append(make("h2","castConfirmHeading"),make("p","castConfirmDetail"),actions);
+  dialog.append(form);
+  document.body.append(dialog);
+  return dialog;
+}
+// Resolves true only when the guest pressed "Cast now" for this exact question.
+function askCast(receiver,detail){
+  const question="Cast to "+receiver+"?",dialog=castConfirmDialog();
+  if(!dialog||typeof dialog.showModal!=="function")
+    return Promise.resolve(!!window.confirm(question+(detail?" "+detail:"")));
+  if(dialog.open)return Promise.resolve(false);
+  $("castConfirmHeading").textContent=question;
+  $("castConfirmDetail").textContent=detail||"";
+  return new Promise(resolve=>{
+    dialog.returnValue="";
+    dialog.addEventListener("close",()=>resolve(dialog.returnValue==="cast"),{once:true});
+    dialog.showModal();
+    $("castConfirmYes").focus();
+  });
+}
+// The guest stays on Live after Cast Now, so every transfer status line is repeated
+// there, next to Now Playing, until the TV or speaker takes over (#5510).
+let quickCastFlow=false,quickCastLiveTimer=0,quickCastTarget="";
+function quickCastLive(text){
+  if(typeof document==="undefined"||!document.body)return;
+  let node=document.getElementById("quickCastLive");
+  if(!node){
+    const anchor=document.getElementById("quickCastStatus");
+    if(!anchor||typeof anchor.insertAdjacentElement!=="function")return;
+    node=document.createElement("p");
+    node.id="quickCastLive";
+    node.setAttribute("role","status");
+    node.setAttribute("aria-live","polite");
+    anchor.insertAdjacentElement("afterend",node);
+  }
+  if(node.textContent!==(text||""))node.textContent=text||"";
+  node.hidden=!text;
+}
+function quickCastLiveCopy(){
+  const text=($("uploadStatus")?.textContent||"").trim();
+  return text?(quickCastTarget?"Casting to "+quickCastTarget+" · ":"")+text:"";
+}
+function beginQuickCastFlow(){
+  clearTimeout(quickCastLiveTimer);
+  quickCastFlow=true;quickCastTarget="";
+  quickCastLive("Choose one video to cast.");
+}
+function endQuickCastFlow(keepFor){
+  if(!quickCastFlow)return;
+  quickCastFlow=false;
+  clearTimeout(quickCastLiveTimer);
+  // The observer runs after this task, so copy the closing line (the outcome) now.
+  quickCastLive(keepFor>0?quickCastLiveCopy():"");
+  quickCastTarget="";
+  if(keepFor>0)quickCastLiveTimer=setTimeout(()=>quickCastLive(""),keepFor);
+}
+// Choosing Up Next instead is not a cast: stop repeating its progress on Live.
+for(const id of ["homeUpload","openUploadEntry","queueAddNext"])$(id)?.addEventListener("click",()=>endQuickCastFlow(0));
+if(typeof MutationObserver!=="undefined"&&typeof document!=="undefined"&&document.getElementById?.("uploadStatus"))
+  new MutationObserver(()=>{if(quickCastFlow)quickCastLive(quickCastLiveCopy())})
+    .observe(document.getElementById("uploadStatus"),{childList:true,characterData:true,subtree:true});
 function chooseQueueUpload(){
   if(uploading||pendingUpload||batchFiles){
     showError("uploadStatus","Finish or cancel your existing transfer first.");
@@ -718,10 +796,10 @@ function recoverUnstartedCast(error){
 $("uploadCastNow").addEventListener("click",()=>{
   if(uploading||pendingUpload||batchFiles){location.hash="#uploadCard";showError("uploadStatus","Finish or cancel your existing transfer first.");return}
   quickCastIntent=true;
-  location.hash="#uploadCard";
+  beginQuickCastFlow();  // stay on Live: the question and all progress appear here
   $("videoFile").click();
 });
-$("videoFile").addEventListener("cancel",()=>{quickCastIntent=false;});
+$("videoFile").addEventListener("cancel",()=>{quickCastIntent=false;endQuickCastFlow(0);});
 function resetUploadBatch(){
   batchCastTarget=null;batchCastTargetName=null;quickCastIntent=false;
   resetTransferMonitor();
@@ -749,6 +827,7 @@ function announceBatch(files,from){
 }
 function finishUpload(){
   uploading=false;
+  endQuickCastFlow(pendingUpload||batchFiles?0:30000);
   if(!batchFiles&&csrf)announceBatch([],0);
   cancelUpload=false;
   if(csrf)updateUploadControls();
@@ -794,18 +873,22 @@ $("uploadButton").addEventListener("click",async()=>{
       if(!session||csrf!==session)return;
       const queueIntent=pendingUpload?.queueOnly??$("uploadQueue").checked;
       if(!pendingUpload&&!queueIntent){
-        showError("uploadStatus","Checking the pnode's selected receiver…");
+        showError("uploadStatus","Checking the TV or speaker…");
         const target=await uploadRequest("POST","/api/uploads/target",JSON.stringify({}),json);
         if(!session||csrf!==session||cancelUpload)return;
         if(typeof target.receiver!=="string"||!target.receiver||!(/^[0-9a-f]{64}$/.test(target.target_id||"")))
           throw Error("No reachable casting target. Choose Add to Up Next instead.");
-        if(!window.confirm("Stream this upload via SmoothCast to "+target.receiver+"?"+(target.active?" This replaces current playback.":""))){
+        const agreed=await askCast(target.receiver,(selected.length===1?selected[0].name+". ":"")+
+          (target.active?"This replaces what is playing now.":"The upload starts straight away."));
+        if(!session||csrf!==session||cancelUpload)return;
+        if(!agreed){
           $("uploadQueue").checked=true;
           showError("uploadStatus","Not sent. Choose Upload and add to keep it in Up Next.");
           return;
         }
         batchCastTarget=target.target_id;
         batchCastTargetName=target.receiver;
+        if(quickCastFlow)quickCastTarget=target.receiver;
       }
       batchFiles=selected;
       batchIndex=0;
