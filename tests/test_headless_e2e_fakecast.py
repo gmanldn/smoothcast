@@ -230,6 +230,18 @@ def auto_advance_service():
         service.close()
 
 
+@pytest.fixture
+def refused_load_service():
+    """Use a short confirmation window for the deliberate fake receiver refusal."""
+    service = Service(extra_env={"SMOOTHCAST_TEST_RECEIVER_CONFIRM_TIMEOUT": "2"})
+    try:
+        service.spawn()
+        assert service.ready(), service.stderr()
+        yield service
+    finally:
+        service.close()
+
+
 # -- 1: refusal before an owner is attached ------------------------------------------------
 
 def test_scenario1_gi_is_blocked_and_commands_refuse_without_an_owner(fleet):
@@ -522,10 +534,10 @@ def test_scenario5_finish_auto_advances_and_stop_releases_with_no_leaked_ffmpeg(
     assert until(lambda: not own_processes(service.sandbox.root, "ffmpeg"), 5), "ffmpeg leaked"
 
 
-def test_scenario6_refused_load_and_receiver_drop_are_reported_not_silent(auto_advance_service):
+def test_scenario6_refused_load_and_receiver_drop_are_reported_not_silent(refused_load_service):
     # A previous scenario can exhaust the same-media recovery budget. This
     # journey injects its own first refusal and destroys its own receiver.
-    main = auto_advance_service
+    main = refused_load_service
     portal = e2e.PortalClient(main.sandbox.portal_port)
     portal.login("Host")
 
@@ -536,15 +548,15 @@ def test_scenario6_refused_load_and_receiver_drop_are_reported_not_silent(auto_a
             return {}
 
     main.receiver.error_command("LOAD", "fake refusal")
-    # LOAD runs on the owner's worker (#3343): play is accepted, the refusal is reported after
-    # the engine's receiver-confirmation window (up to 40 s) and shows in the portal status.
+    # LOAD runs on the owner's worker (#3343): play is accepted, then the
+    # shortened test-only receiver-confirmation window reports the refusal.
     assert main.play(main.media[0])["accepted"] is True
 
     def refusal():
         state = portal_state()
         return state if state.get("last_error") and not state["active"] else None
 
-    reported = until(refusal, 75, 1.0)
+    reported = until(refusal, 10, 0.2)
     assert reported, "a refused LOAD was not reported in the portal status"
     assert main.status()["room"]["playback"]["owner"] is None, "ownership held for failed media"
     assert reported["cast_recovery"], "a refused LOAD offered no one-click recovery"
