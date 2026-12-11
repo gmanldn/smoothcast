@@ -21,6 +21,17 @@ def served(tmp_path):
     srv.close()
 
 
+@pytest.fixture
+def served_short_wait(tmp_path):
+    # Same server with a short read wait so stall tests do not spend the
+    # production-length wait in real time.
+    g = Growing(str(tmp_path / "p.partial"), len(DATA), "id")
+    srv = GrowingServer(wait=0.2, stall=0.3)
+    srv.start()
+    yield g, srv, srv.add(g)
+    srv.close()
+
+
 def _get(url, rng=None):
     req = urllib.request.Request(url, headers={"Range": rng} if rng else {})
     return urllib.request.urlopen(req, timeout=10)
@@ -58,8 +69,8 @@ def test_unknown_token_and_bad_range(served):
         _get(url)
 
 
-def test_stalled_upload_ends_body_short_not_silently_complete(served):
-    g, _srv, url = served
+def test_stalled_upload_ends_body_short_not_silently_complete(served_short_wait):
+    g, _srv, url = served_short_wait
     g.append(DATA[:1000], 0, "id")
     r = _get(url)
     with pytest.raises(http.client.IncompleteRead) as exc:
