@@ -276,8 +276,10 @@ const event=type=>input.dispatchEvent(new Event(type));
       assert.equal($("magnetResults").querySelectorAll(".queue-item").length,1);
     }
   }
-  calls=[];mode="delay";
+  calls=[];mode="delay";linkCapabilities.youtube_search=true;resolveOld=undefined;
   event("sc-find-submit");event("sc-local-miss");await tick();
+  assert.deepEqual(calls,[["/api/search/youtube","Open film"]]);
+  assert.equal(typeof resolveOld,"function");
   input.value="Another film";event("input");event("sc-find-submit");event("sc-local-miss");
   mode="empty";resolveOld({results:[]});await tick();await tick();
   assert.deepEqual(calls,[["/api/search/youtube","Open film"],["/api/search/youtube","Another film"],["/api/search/magnets","Another film"]]);
