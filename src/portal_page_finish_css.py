@@ -411,3 +411,25 @@ CSS += r"""
 #dashboard #findPanel #smartFindHint{margin:var(--sc-space-xs) 0 var(--sc-space-sm);font-size:.8rem}
 #dashboard #findPanel #findEmpty{padding:0;border:0;background:transparent;box-shadow:none}
 """
+
+
+# Live room identity: exact navigation outline, snapped to measured button edges.
+CSS += r"""
+#dashboard #homePanel>.room-heading{margin:2px 0 0;align-items:center;gap:var(--sc-space-sm)}
+#dashboard #roomIdentityBox{
+  position:relative;display:flex;flex:0 0 auto;align-items:baseline;flex-wrap:nowrap;
+  gap:var(--sc-space-sm);box-sizing:border-box;max-width:100%;min-width:0;min-height:44px;
+  padding:var(--sc-space-sm) var(--sc-space-md);border:1px solid var(--nav-outline);
+  border-radius:var(--sc-radius-sm);background:var(--nav);
+  box-shadow:0 0 3px var(--nav-outline),0 0 10px color-mix(in srgb,var(--nav-active) 52%,transparent),inset 0 0 9px color-mix(in srgb,var(--nav-active) 14%,transparent)
+}
+#dashboard #roomIdentityPrefix{flex:none;font-size:1rem;font-weight:400;color:var(--on-nav);white-space:nowrap}
+#dashboard #homePanel #homeHeading{margin:0;min-width:0;font-size:clamp(1.3rem,2.8vw,1.75rem);font-weight:850;line-height:1.2;overflow-wrap:anywhere}
+#dashboard #roomRenameLink{position:absolute;inset:0;display:block;border-radius:inherit;cursor:pointer;text-decoration:none}
+#dashboard #roomRenameLink[hidden]{display:none}
+#dashboard #roomRenameLink:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+#dashboard #homePanel .home-lead{min-width:0;overflow-wrap:anywhere}
+@media(prefers-contrast:more),(forced-colors:active){
+ #dashboard #roomIdentityBox{border-color:var(--text);box-shadow:none}
+}
+"""
