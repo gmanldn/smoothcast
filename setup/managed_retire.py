@@ -22,6 +22,7 @@ import managed_activation as ma
 
 _COMMIT = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
 DEFAULT_KEEP = 5
+STAGED_GRACE_S = 6 * 3600.0  # a newer-than-current generation this young may still be about to activate
 
 
 def _generations(root: Path) -> dict[str, float]:
@@ -89,7 +90,8 @@ def live_generations(root: Path, proc: Path = Path("/proc")) -> set[str] | None:
     return live
 
 
-def retirement_candidates(root: Path, *, live: set[str], keep: int = DEFAULT_KEEP) -> list[str]:
+def retirement_candidates(root: Path, *, live: set[str], keep: int = DEFAULT_KEEP,
+                          now: float | None = None) -> list[str]:
     """Generations safe to delete, oldest first. Pure given its inputs."""
     generations = _generations(root)
     active = ma.read_active(Path(root))
@@ -102,7 +104,12 @@ def retirement_candidates(root: Path, *, live: set[str], keep: int = DEFAULT_KEE
         protected.update(str(journal.get(k)) for k in ("to", "from") if journal.get(k))
     current_time = generations.get(active["current"] or "")
     if current_time is not None:
-        protected.update(c for c, t in generations.items() if t > current_time)
+        # Staged-but-unactivated builds are kept while fresh. Older ones are not
+        # blanket-protected: when activation stalls, every develop tip stages a new
+        # generation above ``current`` and they would pile up forever (#5878).
+        import time
+        cutoff = (time.time() if now is None else now) - STAGED_GRACE_S
+        protected.update(c for c, t in generations.items() if t > current_time and t >= cutoff)
     newest = sorted(generations, key=lambda c: (generations[c], c), reverse=True)
     protected.update(newest[:max(0, keep)])
     return [c for c in sorted(generations, key=lambda c: (generations[c], c)) if c not in protected]
@@ -134,7 +141,8 @@ def retire_generations(root: Path, *, keep: int = DEFAULT_KEEP, live: set[str] |
     if live is None:
         return []
     try:
-        candidates = retirement_candidates(root, live=live, keep=keep)
+        candidates = retirement_candidates(
+            root, live=live, keep=keep, now=(clock or time.time)())
     except ma.ActivationError:
         return []  # a corrupt active reference means the keep set is unprovable
     for stale in releases.glob(".retired-*"):  # a crash between rename and delete
