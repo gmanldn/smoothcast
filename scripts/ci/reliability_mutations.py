@@ -26,6 +26,18 @@ class Mutation:
 
 
 MUTATIONS = (
+    Mutation("audio-source-change-keeps-stale-meter", "src/live_levels.py",
+             "        self.meter.reset()  # a prior source/chain/track must never appear live\n",
+             "",
+             "tests/test_live_levels.py::test_dynamics_and_output_never_survive_source_or_chain_change"),
+    Mutation("audio-peak-hold-refreshes-clip-latch", "src/live_levels.py",
+             "if max(peak_l, peak_r) >= CLIP_DB:",
+             "if max(self._peak_l, self._peak_r) >= CLIP_DB:",
+             "tests/test_live_levels.py::test_held_peak_does_not_refresh_clip_latch_on_quiet_windows"),
+    Mutation("audio-net-gain-reversed", "src/live_levels.py",
+             "round(out_rms - in_rms, 1)",
+             "round(in_rms - out_rms, 1)",
+             "tests/test_live_levels.py::test_dynamics_are_aligned_measured_fields_not_invented_compressor_reduction"),
     Mutation("rendition-cleanup-no-retry", "src/portal_local_rendition_cache.py",
              "for delay in (.025, .05, None):",
              "for delay in (None,):",
