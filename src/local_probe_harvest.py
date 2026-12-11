@@ -59,11 +59,13 @@ class LocalProbeHarvester:
                 key = recent[0] if recent is not None else self.key_of(path)
                 if key is None or file_identity(path) != identity:
                     return
-                if summary is not None:
-                    previous = self.index.get(key)
-                    saved = previous == summary or self.index.put(key, summary)
+                previous = self.index.get(key) if summary is not None else None
+                if summary is not None and previous is None:
+                    saved = self.index.put(key, summary)
                 else:
-                    saved = self.index.put_facts(key, facts)
+                    # Enrich technical fields without replacing established
+                    # timeline evidence from the unchanged file.
+                    saved = not facts or self.index.put_facts(key, facts)
                 if saved:
                     saved = False
                     # Read the actual accumulated, validated evidence after a
