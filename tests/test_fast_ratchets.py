@@ -1,5 +1,6 @@
 """Fast architectural feedback uses the actual existing assertion oracles."""
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -26,6 +27,8 @@ def test_fast_ratchets_collect_all_failures_and_keep_exact_oracles(tmp_path, cap
     assert "first defect" in captured.out and "last defect" in captured.out
     for selector in selectors:
         assert selector in captured.out
+    for selector in (selectors[0], selectors[-1]):
+        assert re.search(rf"FAIL [^\n]*::{selector}:.*\(\d+\.\d{{3}}s\)", captured.out)
     assert fast.CHECKS == {
         "test_complexity_budget.py": ("test_repository_stays_within_the_committed_baseline",),
         "test_no_silent_swallow.py": (
@@ -42,7 +45,20 @@ def test_fast_ratchets_green_and_missing_selector(tmp_path, capsys):
     file = root / "tests/test_no_silent_swallow.py"
     file.write_text("def other(): pass\n", encoding="utf-8")
     assert fast.run(root) == 1
-    assert "test_broad_silent_handlers_across_src_only_shrink" in capsys.readouterr().out
+    output = capsys.readouterr().out
+    assert "test_broad_silent_handlers_across_src_only_shrink" in output
+    assert "missing or non-callable guard" in output
+
+
+def test_fast_ratchets_reports_each_selector_when_module_import_fails(tmp_path, capsys):
+    root = fixture(tmp_path, {})
+    (root / "tests/test_complexity_budget.py").write_text("def (:\n", encoding="utf-8")
+    assert fast.run(root) == 1
+    output = capsys.readouterr().out
+    assert "guard module failed to load" in output
+    assert "test_repository_stays_within_the_committed_baseline" in output
+    assert "SyntaxError" in output and re.search(r"\(\d+\.\d{3}s\)", output)
+    assert "PASS test_no_silent_swallow.py::test_no_new_silent_exception_swallowing_on_playback_paths" in output
 
 
 def test_fast_ratchets_rejects_optimized_python():

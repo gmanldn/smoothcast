@@ -15,25 +15,48 @@ CHECKS = {
 }
 
 
+def _describe(exc: BaseException) -> str:
+    """Keep diagnostics useful even for exceptions with an empty message."""
+    message = str(exc).strip()
+    return f"{type(exc).__name__}: {message}" if message else type(exc).__name__
+
+
 def run(root: Path = ROOT) -> int:
     if not __debug__:
         print("Fast ratchets refused: Python assertions are disabled")
         return 1
     failed = False
     for file, selectors in CHECKS.items():
+        path = root / "tests" / file
+        load_started = time.monotonic()
         try:
-            namespace = runpy.run_path(str(root / "tests" / file))
-        except Exception as exc:  # report import/read failures, never pass them
-            print(f"FAIL {file}: {type(exc).__name__}: {exc}")
+            namespace = runpy.run_path(str(path))
+        except KeyboardInterrupt:
+            raise
+        except BaseException as exc:
+            elapsed = time.monotonic() - load_started
             failed = True
+            detail = f"guard module failed to load ({_describe(exc)})"
+            for selector in selectors:
+                print(f"FAIL {file}::{selector}: {detail} ({elapsed:.3f}s)")
             continue
+
         for selector in selectors:
-            started = time.monotonic()
             name = f"{file}::{selector}"
+            started = time.monotonic()
+            guard = namespace.get(selector)
+            if not callable(guard):
+                elapsed = time.monotonic() - started
+                print(f"FAIL {name}: missing or non-callable guard ({elapsed:.3f}s)")
+                failed = True
+                continue
             try:
-                namespace[selector]()
-            except Exception as exc:  # retain feedback from other independent guards
-                print(f"FAIL {name}: {type(exc).__name__}: {exc}")
+                guard()
+            except KeyboardInterrupt:
+                raise
+            except BaseException as exc:
+                elapsed = time.monotonic() - started
+                print(f"FAIL {name}: {_describe(exc)} ({elapsed:.3f}s)")
                 failed = True
             else:
                 print(f"PASS {name} ({time.monotonic() - started:.3f}s)")
