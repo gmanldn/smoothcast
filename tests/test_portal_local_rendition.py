@@ -1,4 +1,5 @@
 """Local rendition worker tests: no receiver or network, synthetic media only."""
+# pytest-lane: heavy
 import hashlib
 from pathlib import Path
 import shutil
