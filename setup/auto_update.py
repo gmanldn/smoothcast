@@ -2472,22 +2472,53 @@ def request_primary_quit(pid: int, *, run=subprocess.run, kill=None, daemon_chec
         return False
 
 
+SLOW_START_CAP_FACTOR = 5          # hard cap = 5 x timeout = 300 s, the ack-lease length (derived, not measured)
+SLOW_START_STALL_S = 60.0          # an extension ends after this long without CPU progress
+
+
+def _process_progress(pid: int, proc: Path = Path("/proc")):
+    """A token that changes while ``pid`` is doing work (utime+stime ticks), or None where unreadable."""
+    try:
+        fields = (Path(proc) / str(pid) / "stat").read_text(encoding="ascii", errors="replace")
+        rest = fields[fields.rindex(")") + 2:].split()
+        return int(rest[11]) + int(rest[12])
+    except (OSError, ValueError, IndexError):
+        return None
+
+
 def await_live_build(installed: Path, tip: str, *, timeout: float = 60.0,
-                     sleep=time.sleep, log=print) -> bool:
-    """Require a matching first-paint receipt, not just a successful Popen."""
+                     sleep=time.sleep, log=print, clock=time.monotonic, progress=_process_progress) -> bool:
+    """Require a matching first-paint receipt, not just a successful Popen.
+
+    A slow but healthy start is not rolled back (#5571): after ``timeout`` the wait continues
+    only while the one selected primary is alive AND still making progress (its CPU time
+    advanced within SLOW_START_STALL_S; where that is unreadable, alive is enough), up to
+    SLOW_START_CAP_FACTOR x ``timeout``. No primary, a different set of primaries, or a stalled
+    one ends the wait at the base deadline or the stall, as before.
+    """
     import launch
     import paths
     import version
-    deadline = time.monotonic() + timeout
+    started = clock()
+    deadline = started + timeout
+    cap = started + timeout * SLOW_START_CAP_FACTOR
+    last_token, last_moved = None, started
     # Re-resolve each poll: the launcher may still be settling the switch.
     while True:
         pids = launch.gui_instances(all_installations=True)
         selected = installation_primaries(installed)
+        now = clock()
         if len(pids) == 1 and pids == selected:
             if version.live_revision(paths.cache_dir(), pids[0], installed) == tip:
                 log(f"SmoothCast update: running build {tip[:12]} acknowledged first paint.")
                 return True
-        if time.monotonic() >= deadline:
+            token = progress(pids[0])
+            if token is None or token != last_token:
+                last_token, last_moved = token, now
+            if now >= deadline and now < cap and now - last_moved < SLOW_START_STALL_S:
+                sleep(0.5)
+                continue
+        if now >= deadline:
             log(f"SmoothCast update: build {tip[:12]} installed but live activation is unverified.")
             return False
         sleep(0.5)
