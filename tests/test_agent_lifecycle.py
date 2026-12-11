@@ -2573,18 +2573,20 @@ def _ship_rig(monkeypatch, tmp_path, guards):
     monkeypatch.delenv("SC_SHIP_LOCAL_TESTS", raising=False)   # the central default, not this file's opt-in
     remote, _first, worker = seed_git(tmp_path)
     monkeypatch.setattr(agent, "ROOT", worker)
+    monkeypatch.setattr(agent, "STATIC_GUARDS", tuple(guards))
+    for guard in guards:
+        commit(worker, guard, "def test_guard():\n    assert True\n")
+    commit(worker, "tests/test_feature.py", "import feature\n\ndef test_it():\n    assert True\n")
+    run(worker, "push", "-q", "origin", "develop")
+    assert run(worker, "rev-parse", "HEAD") == run(worker, "rev-parse", "origin/develop")
     task = ticket(worker)
+    assert run(worker, "diff", "--name-only", "origin/develop...HEAD") == ""
     monkeypatch.setattr(agent, "private_task", lambda: task)
     monkeypatch.setattr(agent, "gh", lambda *args: {"state": "open"})
     monkeypatch.setattr(agent, "ensure_live_task_claim", lambda task, *_a, **_k: True)
     monkeypatch.setattr(agent, "persist_private_task", lambda task: True)
     monkeypatch.setattr(agent, "publish_ship_handover", lambda *args: True)
     integrate = github_pr(monkeypatch, worker, remote)
-    monkeypatch.setattr(agent, "STATIC_GUARDS", tuple(guards))
-    for guard in guards:
-        commit(worker, guard, "def test_guard():\n    assert True\n")
-    commit(worker, "tests/test_feature.py", "import feature\n\ndef test_it():\n    assert True\n")
-    run(worker, "push", "-q", "origin", "develop")
     deferred, ran = [], []
     monkeypatch.setattr(agent.ship_impact, "defer_unverified",
                         lambda files, changed, issue=None: deferred.append((list(files), issue)) or "0123456789ab")
