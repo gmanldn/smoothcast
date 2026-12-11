@@ -23,8 +23,12 @@ def test_passive_known_duration_is_persisted_without_network(tmp_path):
     model.duration_cache = cache
     model.observe("tv", sample(), ours=False)
     model.observe("tv", sample(current_time=11), ours=False)
-    assert len(work) == 1 and not cache.path.exists()
-    work.pop()()
+    # The harvest persistence job plus the cached-metadata lookup queued for a
+    # receiver-reported length (enrichment since #4173); neither may touch disk yet.
+    assert len(work) == 2 and not cache.path.exists()
+    harvest = work.pop(0)
+    harvest()
+    work.clear()
     key = identity_key(query=("film", "example", 2020, 0))
     observations = MediaKnowledge(cache.path).observations(key)
     assert observations == [{"duration": 600, "content_type": "video/mp4",
@@ -33,7 +37,8 @@ def test_passive_known_duration_is_persisted_without_network(tmp_path):
     model.observe("tv", sample(current_time=12), ours=False)
     assert not work
     model.observe("tv", sample(duration=610), ours=False)
-    work.pop()()
+    work.pop(0)()
+    work.clear()
     assert len(cache.observations(key)) == 2
 
 
