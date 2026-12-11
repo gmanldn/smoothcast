@@ -191,7 +191,8 @@ def test_json_shaped_status_is_detached_without_generic_deepcopy(monkeypatch):
     def forbidden(value, *args):
         raise AssertionError("generic deepcopy used for a JSON-shaped tree")
 
-    monkeypatch.setattr(portal_status, "deepcopy", forbidden)
+    import status_clone
+    monkeypatch.setattr(status_clone, "deepcopy", forbidden)
     snapshot = portal_status.PublishedStatus()
     state = _json_status()
     assert snapshot.publish(state) == 1
