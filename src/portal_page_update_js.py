@@ -22,7 +22,7 @@ JS = r"""(function(){
   function show(d){
     if(!d||!d.ok){
       btn.hidden=false;btn.disabled=true;btn.dataset.statusTone="warn";btn.dataset.statusDetail="Reconnecting";
-      delete btn.dataset.updateAction;delete btn.dataset.updateReady;delete btn.dataset.stash;
+      delete btn.dataset.updateAction;delete btn.dataset.updateReady;delete btn.dataset.updateHint;delete btn.dataset.stash;
       name("Update status unavailable","Open Settings or retry after reconnecting.");
       btn.title="Update status unavailable. Open Settings or retry after reconnecting.";
       if(line)line.hidden=true;
@@ -52,7 +52,7 @@ JS = r"""(function(){
     if(line&&d.state==="current"&&d.display_identity?.applied===true)line.hidden=true;
     btn.title=d.message||"";
     btn.dataset.updateState=d.state||"";
-    delete btn.dataset.updateAction;delete btn.dataset.updateReady;btn.removeAttribute?.("aria-label");
+    delete btn.dataset.updateAction;delete btn.dataset.updateReady;delete btn.dataset.updateHint;btn.removeAttribute?.("aria-label");
     // #1976: a candidate whose scope is determined "none" needs no restart, so
     // the host applies it quietly in the background. The page then shows the
     // headline only - no control at all. "core" and unknown keep the button.
@@ -62,16 +62,19 @@ JS = r"""(function(){
     // The installed supervisor already retries at idle. A host may request
     // a fresh check, but cannot bypass the playback/transfer fence here.
     else if(d.state==="deferred"&&(d.auto_restart===true||(d.needs_restart===true&&d.restart_armed===true))){
-      // "Update ready — recheck" still fires a manual check: without this window the
-      // label never changed, so a click looked like it did nothing (#3987).
+      // The label states what is happening, never an instruction: this update
+      // installs by itself, so "recheck" beside it read as a step still owed.
+      // Pressing it still fires a manual check, announced in the tooltip and
+      // accessible name; the bounded window acknowledges the click (#3987).
       btn.hidden=false;btn.disabled=busy||!d.can_start||manualChecking;btn.dataset.updateReady="queued";
       if(d.can_start)btn.dataset.updateAction="check";
       const detail=d.message||"Applies automatically when the room is ready";
       const pending=d.bounce_blocked==="restart_unproven"?"Verifying update":
         d.needs_restart===false?"Update pending":"Update ready";
-      name(manualChecking?"Checking updates…":pending+(d.can_start?" — recheck":""),
+      name(manualChecking?"Checking updates…":pending,
            manualChecking?"Asking the host for a fresh check":detail);
       btn.title=[d.candidate_label||d.target_version||"",detail,d.message||""].filter(Boolean).join(" — ");
+      if(d.can_start&&!manualChecking)btn.dataset.updateHint="Press to check again now";
       if(line)line.hidden=true;
     }
     else if(d.state==="deferred"&&d.can_start&&d.needs_restart===true&&d.casting===true){btn.hidden=false;btn.disabled=busy;btn.dataset.updateReady="cast";name("Update ready",d.message||"Applies automatically when the room is ready")}
@@ -114,8 +117,9 @@ JS = r"""(function(){
       btn.dataset.statusDetail="In progress";
     }else if(tone==="warn"){btn.dataset.statusDetail="See details";btn.dataset.statusTone="warn"}
     if(tone==="warn")btn.dataset.statusTone="warn";
-    btn.title=[btn.title,detail].filter(Boolean).filter((v,i,a)=>a.indexOf(v)===i).join(" — ");
-    if(detail)btn.setAttribute("aria-label",btn.textContent+". "+detail);
+    const hint=btn.dataset.updateHint||"";
+    btn.title=[btn.title,detail,hint].filter(Boolean).filter((v,i,a)=>a.indexOf(v)===i).join(" — ");
+    if(detail||hint)btn.setAttribute("aria-label",[btn.textContent,detail,hint].filter(Boolean).join(". "));
     if(line)line.hidden=true;
     const fast=(h&&h.busy)||Date.now()<checkUntil;if(fast&&!timer)timer=setInterval(load,3000);else if(!fast&&timer){clearInterval(timer);timer=0}
   }

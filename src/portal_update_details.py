@@ -3,7 +3,8 @@
 The header button has room for two short lines. While an update waits (often for
 a whole film) that hid which version is installed, which one is coming, why it
 is waiting and what happens next. ``details`` turns one runner ``snapshot()``
-into those four ordered rows. Routine states (up to date, checking, off) return
+into those four ordered rows, plus a one-line ``summary`` (the next step) for the
+collapsed strip. Routine states (up to date, checking, off) return
 ``None``: there is nothing to explain, so the page shows nothing.
 
 Every sentence here describes only what the snapshot already states. Nothing is
@@ -95,9 +96,10 @@ def details(snapshot: object, *, identity: object = None, can_start: bool = Fals
         return None
     incoming = _incoming(snap)
     status = _clean(snap.get("message")) or _HEADLINE[state]
+    following = _next(state, snap, can_start=can_start)
     rows = [["Installed", _installed(identity)], ["New version", incoming],
-            ["Status", status], ["Next", _next(state, snap, can_start=can_start)]]
+            ["Status", status], ["Next", following]]
     # The page remembers a dismissal per key: a new candidate or state shows again.
     key = f"{state}|{incoming}"
     return {"key": key, "state": state, "tone": _TONE[state],
-            "headline": _HEADLINE[state], "rows": rows}
+            "headline": _HEADLINE[state], "summary": following, "rows": rows}

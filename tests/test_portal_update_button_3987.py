@@ -253,7 +253,7 @@ async function tick(extra){payload={...base,...extra};now+=60001;window.updateTi
   assert.deepEqual(events,[]);
   // Persistent scheduling stays safe: an explicit recheck never applies or bounces.
   await tick({state:"deferred",needs_restart:true,casting:true,auto_restart:true,home:{state:"deferred",headline:"Update prepared"}});
-  assert.equal(btn.textContent,"Update ready — recheck");
+  assert.equal(btn.textContent,"Update ready");
   assert.equal(btn.hidden,false);
   assert.equal(btn.disabled,false);
   assert.equal(line.hidden,true);
@@ -274,7 +274,7 @@ async function tick(extra){payload={...base,...extra};now+=60001;window.updateTi
   await btn.click();
   assert.deepEqual(sent,[{}]);
   assert.deepEqual(events,[]);
-  assert.equal(btn.textContent,"Update ready — recheck");
+  assert.equal(btn.textContent,"Update ready");
   assert.equal(btn.hidden,false);
   assert.equal(btn.disabled,false);
   assert.equal(btn.dataset.updateAction,"check");
@@ -678,7 +678,7 @@ async function tick(extra){payload={...base,...extra};now+=60001;window.updateTi
 def test_queued_recheck_acknowledges_the_click_instead_of_looking_dead():
     """The prepared-update recheck must show it did something (#3987).
 
-    "Update ready — recheck" fires a real manual check, but the label used to be
+    "Update ready" fires a real manual check, but the label used to be
     re-set to the same words before the request could paint, so a click on the
     control the host sees after every prepared update looked like a no-op.
     """
@@ -689,7 +689,7 @@ async function tick(extra){payload={...base,...extra};now+=60001;window.updateTi
 (async()=>{
   const queued={state:"deferred",needs_restart:true,auto_restart:true};
   await tick(queued);
-  assert.equal(btn.textContent,"Update ready — recheck");
+  assert.equal(btn.textContent,"Update ready");
   assert.equal(btn.dataset.updateReady,"queued");
   assert.equal(btn.disabled,false);
   // The click is acknowledged before the request resolves.
@@ -705,7 +705,7 @@ async function tick(extra){payload={...base,...extra};now+=60001;window.updateTi
   assert.equal(btn.dataset.updateReady,"queued");
   // The queued label returns once the bounded window ends.
   await tick(queued);
-  assert.equal(btn.textContent,"Update ready — recheck");
+  assert.equal(btn.textContent,"Update ready");
   assert.equal(btn.disabled,false);
 })().catch(e=>{console.error(e);process.exitCode=1});
 """
@@ -782,3 +782,41 @@ BLOCK
 })().catch(e=>{console.error(e);process.exitCode=1});
 """.replace("BLOCK", block)
     subprocess.run(["node", "-e", harness], check=True, timeout=10)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node.js not installed")
+def test_queued_label_states_status_and_keeps_the_recheck_in_the_tooltip():
+    """An update that installs by itself must not read as a step still owed.
+
+    The header said "Update ready — recheck" throughout a rollover (owner
+    report, 2026-12-11). The label now only states what is happening; the manual
+    check stays available and is named in the tooltip and accessible name.
+    """
+    prefix = HARNESS.split("BLOCK", 1)[0]
+    script = r"""
+const base={ok:true,home:{state:"deferred",headline:"Update prepared",action:"check"}};
+async function tick(extra){payload={...base,...extra};now+=60001;window.updateTick();await new Promise(setImmediate)}
+(async()=>{
+  const queued={state:"deferred",needs_restart:true,auto_restart:true,message:"Checking that a restart is safe."};
+  for(const extra of [{},{needs_restart:false},{bounce_blocked:"restart_unproven"}]){
+    await tick({...queued,...extra,can_start:true});
+    assert.ok(!/recheck/i.test(btn.textContent),btn.textContent);
+    assert.equal(btn.dataset.updateAction,"check");
+    assert.equal(btn.dataset.updateHint,"Press to check again now");
+    assert.ok(btn.title.endsWith("Press to check again now"),btn.title);
+  }
+  // A guest cannot check, so nothing invites them to.
+  await tick({...queued,can_start:false});
+  assert.equal(btn.textContent,"Update ready");
+  assert.equal(btn.dataset.updateHint,undefined);
+  assert.ok(!btn.title.includes("Press to check"),btn.title);
+  // The hint never outlives the queued state.
+  await tick({...queued,can_start:true});
+  await tick({state:"restarting",can_start:true});
+  assert.equal(btn.dataset.updateHint,undefined);
+  assert.ok(!btn.title.includes("Press to check"),btn.title);
+})().catch(e=>{console.error(e);process.exitCode=1});
+"""
+    result = subprocess.run(["node", "-"], input=prefix + _block() + script,
+                            text=True, capture_output=True, timeout=15)
+    assert result.returncode == 0, result.stderr
