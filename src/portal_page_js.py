@@ -1696,6 +1696,9 @@ function downFor(ms){const s=Math.max(0,Math.round(ms/1000));return s<60?s+" s":
 function renderRecoveryStrip(live,why){
   const strip=$("recoveryStrip");if(!strip)return;
   if(live){cancelRecoveryNotice();if(!strip.hidden)strip.hidden=true;return}
+  // #5499: a bounded update rollover is already explained by the header control
+  // or the update splash. The strip returns if that observation gives up.
+  if(typeof scReloadWhenBack==="function"&&scReloadWhenBack.pending){if(!strip.hidden)strip.hidden=true;return}
   // The startup splash is hidden after joining. Reuse the same strip and
   // listeners outside the pane selector, immediately before the dashboard.
   // During initial connection/rejoin it belongs back inside the splash.
