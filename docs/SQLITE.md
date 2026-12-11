@@ -28,7 +28,7 @@ Rules for new or changed connections:
 | `src/mesh_cache.py` | mesh cache | 5 s (`connect_bounded` background) | WAL, synchronous=NORMAL, observed |
 | `src/mesh_roles.py` | mesh roles | default | synchronous=EXTRA; budget to classify |
 | `src/replica_store.py` | mesh replica | 5 s | observed |
-| `src/library_index.py` | library index v1 | 5 s | busy_timeout=5000 |
+| `src/library_index.py` | library index v1 | 5 s (`connect_bounded` background) | busy_timeout=5000 |
 | `src/library_index_v2.py` | library index v2 | 5 s | busy_timeout=5000 |
 | `src/importers.py` | foreign DB import | default | read-only |
 | `src/diagnostics.py` | diagnostics probe | default | read-only / :memory: |

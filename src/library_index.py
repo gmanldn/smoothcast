@@ -19,6 +19,7 @@ import tempfile
 import uuid
 import media_tools
 import paths
+import sqlite_busy
 
 EXTENSIONS = frozenset({".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v", ".ts", ".mpeg", ".mpg", ".wmv"})
 CHUNK = 1024 * 1024
@@ -76,8 +77,7 @@ def _db_open(db: Path) -> sqlite3.Connection:
             os.fchmod(fd, 0o600)
     finally:
         os.close(fd)
-    connection = sqlite3.connect(db, timeout=5)
-    connection.execute("PRAGMA busy_timeout=5000")
+    connection = sqlite_busy.connect_bounded(db, "background")
     connection.execute("""CREATE TABLE IF NOT EXISTS media (
         path TEXT NOT NULL, root TEXT NOT NULL, size INTEGER NOT NULL,
         mtime_ns INTEGER NOT NULL, ctime_ns INTEGER NOT NULL, dev INTEGER NOT NULL, inode INTEGER NOT NULL,
