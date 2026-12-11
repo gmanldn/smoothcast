@@ -403,6 +403,7 @@ const document = {
   addEventListener(name, handler){listeners.set(name, [...(listeners.get(name) || []), handler])},
   getElementById: element,
   querySelectorAll(){return []},
+  querySelector(){return null}, // renderRoomIdentity reads #dashboard > nav
 };
 const fire = name => (listeners.get(name) || []).forEach(handler => handler());
 const window = {addEventListener(){}};
