@@ -914,7 +914,7 @@ def pid_alive(pid: int | None) -> bool:
         return False
     except PermissionError:
         return True
-    except (OSError, OverflowError, ValueError):
+    except OSError:
         # Out-of-range or otherwise invalid PID (e.g. from a corrupt state file).
         return False
 
