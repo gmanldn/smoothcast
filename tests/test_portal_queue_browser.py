@@ -620,9 +620,6 @@ def test_panes_are_isolated_at_every_width_and_nested_anchors_clear_navigation(w
                 for blade in PANES:
                     page.locator(f'nav a[href="#{blade}"]').click()
                     page.wait_for_function("id => document.getElementById('dashboard').dataset.roomBlade===id", arg=blade)
-                    # Screen capability discovery is separate from routing.
-                    if blade == "screensPanel":
-                        page.evaluate("document.getElementById('screensPanel').hidden=false")
                     page.locator(f"#{blade}").wait_for()
                     for message in ("", "Example status message"):
                         layout = page.evaluate("""message => {
@@ -651,8 +648,7 @@ def test_panes_are_isolated_at_every_width_and_nested_anchors_clear_navigation(w
                         "findPanel": ("findHeading", "findInput", "findSubmit"),
                         "mediaPanel": ("mediaHeading", "mediaSearch", "mediaTabVideo"),
                         "audioPanel": ("audioHeading", "audioVolume", "audioMute"),
-                        "meshPanel": ("meshTitle", "localLiveHeading"),
-                        "screensPanel": ("screensPanelHeading",),
+                        "meshPanel": ("meshTitle", "localLiveHeading", "screensPanelHeading"),
                         "peoplePanel": ("peopleHeading",),
                         "advancedPanel": ("roomSettingsHeading", "displayName"),
                     }

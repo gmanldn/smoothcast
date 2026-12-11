@@ -675,14 +675,19 @@ class _StatusMirror:
                 _request_passive_media_status(cc)
             except Exception as exc:  # noqa: BLE001 - a failed media status refresh is logged; polling continues
                 log_backend_failure(f"media status refresh failed: {exc}")
-            wait_until = min(deadline, time.monotonic() + 1.5)
+            # A connection that already saw this same app without a session knows
+            # the app is idle: waiting again (or reconnecting) every poll gains nothing.
+            idle_known = reused and getattr(cc, "_sc_idle_app", None) == app_id
+            wait_until = min(deadline, time.monotonic() + (0.0 if idle_known else 1.5))
             while (time.monotonic() < wait_until
                    and getattr(media.status, "media_session_id", None) is None):
                 time.sleep(0.05)
-            if reused and getattr(media.status, "media_session_id", None) is None:
-                # Alive but never joined the running app's media channel: only a
-                # fresh connection can recover it.
-                return None
+            if getattr(media.status, "media_session_id", None) is None:
+                if reused and not idle_known:
+                    # Alive but never joined the running app's media channel: only a
+                    # fresh connection can recover it.
+                    return None
+                cc._sc_idle_app = app_id  # a fresh join that found no session
         status = PyChromecastBackend._status_dict(
             cast(Any, None), media.status, cast_status)
         # A kept connection's last report ages; extrapolate like the receiver.

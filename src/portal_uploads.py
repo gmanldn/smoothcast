@@ -59,8 +59,8 @@ MAX_AUDIO_DURATION_SECONDS = 24 * 60 * 60
 MAX_ACTIVE_UPLOADS = 3
 MIN_FREE_BYTES = 512 * 1024 * 1024
 PARTIAL_TTL_SECONDS = 7 * 24 * 60 * 60
-# Age-only cleanup applies to unregistered legacy/orphan files, never to
-# verified catalogue media. Published media requires an explicit storage policy.
+# Finished uploads unused for this long are reclaimed unless queued or playing;
+# the catalogue then reports the record unavailable (see completed_media).
 COMPLETED_TTL_SECONDS = 14 * 24 * 60 * 60
 # Long-running hosts never restart, so the TTL is evaluated while serving rather
 # than only at start-up. Checking hourly bounds work while expiring promptly.
@@ -396,7 +396,10 @@ class UploadManager:
             retained = self._catalogue_pins()
             if retained is not None:
                 self._remove_expired_partials(pinned | retained)
-                self._remove_stale_completed(pinned | retained)
+                # Every finished upload is published to the catalogue, so a
+                # catalogue pin would exempt all of them forever. Completed
+                # files age out unless a queue, playback or pending pin holds them.
+                self._remove_stale_completed(pinned)
         finally:
             self._lock.release()
 

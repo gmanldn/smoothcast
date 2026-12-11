@@ -44,7 +44,7 @@ ROOM_SECTIONS = (
     {"key": "media", "label": "Media", "icon": "folder-videos-symbolic", "web": "mediaPanel", "gtk": None, "gap": "GTK has no pooled media view; it plays from the queue and Find"},
     {"key": "audio", "label": "Audio", "icon": "audio-volume-high-symbolic", "web": "audioPanel", "gtk": None, "gap": "GTK keeps audio in Preferences and Cast Control, no Audio tab"},
     {"key": "mesh", "label": "Mesh", "icon": "network-server-symbolic", "web": "meshPanel", "gtk": "room"},
-    {"key": "devices", "label": "Devices", "web_label": "Screens", "icon": "video-display-symbolic", "web": "screensPanel", "gtk": "devices"},
+    {"key": "devices", "label": "Devices", "web_label": "Screens", "icon": "video-display-symbolic", "web": "screensPanel", "web_nav": False, "gtk": "devices"},
     {"key": "people", "label": "Room", "icon": "network-workgroup-symbolic", "web": "peoplePanel", "gtk": "room"},
     {"key": "settings", "label": "Settings", "icon": "preferences-system-symbolic", "web": "advancedPanel", "gtk": "settings"},
     {"key": "info", "label": "Info", "icon": "dialog-information-symbolic", "web": None, "gtk": "info", "gap": "browser has no Info pane"},

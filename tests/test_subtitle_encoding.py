@@ -210,3 +210,22 @@ class SubtitleSenderIntegrationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_cue_preview_survives_a_multibyte_character_split_at_the_read_limit(tmp_path):
+    """A 64 KiB read that cuts a UTF-8 character must not flip the file to cp1252 (#5962)."""
+    head = "1\n00:00:01,000 --> 00:00:02,000\nCafé crème\n\n".encode()
+    fill = 64 * 1024 - len(head) - 1
+    for name in ("a.srt", "a.vtt"):
+        body = head + b"a" * fill + "é".encode() + b" tail\n"
+        source = tmp_path / name
+        source.write_bytes(body if name.endswith("srt") else b"WEBVTT\n\n" + body.replace(b"1\n", b"", 1))
+        assert len(body) > 64 * 1024
+        assert subtitle_encoding.cue_preview(source) == "Café crème", name
+
+
+def test_cue_preview_still_reads_a_large_windows_1252_file(tmp_path):
+    head = "1\n00:00:01,000 --> 00:00:02,000\nCafé crème\n\n".encode("cp1252")
+    source = tmp_path / "w.srt"
+    source.write_bytes(head + b"a" * (70 * 1024))
+    assert subtitle_encoding.cue_preview(source) == "Café crème"

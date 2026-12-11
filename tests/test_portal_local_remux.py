@@ -126,3 +126,25 @@ def test_real_remux_preserves_selected_encoded_packets(tmp_path, kind, route, ex
         hashes = packet_hashes(source, original)
         assert hashes and hashes == packet_hashes(out, selected)
     assert hashlib.sha256(source.read_bytes()).hexdigest() == before
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"),
+                    reason="requires FFmpeg tools")
+def test_missing_explicit_soundtrack_is_not_published_as_silent_video(tmp_path):
+    import portal_media
+
+    source = tmp_path / "one-track.mkv"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                    "testsrc2=size=160x90:rate=10", "-f", "lavfi", "-i",
+                    "sine=frequency=440:sample_rate=48000", "-t", "1",
+                    "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac",
+                    "-threads", "2", str(source)], check=True, timeout=30)
+    original = hashlib.sha256(source.read_bytes()).hexdigest()
+    jobs = tmp_path / "jobs"
+    jobs.mkdir()
+    with pytest.raises(portal_media.MediaError) as exc:
+        worker.prepare(source, jobs, "video", worker._generation(source),
+                       max_bytes=8*1024**2, timeout=30, route=Route("transcode", 0, 2))
+    assert exc.value.status == 422
+    assert not list(jobs.iterdir()), "failed output must not be retained"
+    assert hashlib.sha256(source.read_bytes()).hexdigest() == original

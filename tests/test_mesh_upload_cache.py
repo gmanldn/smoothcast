@@ -6,6 +6,7 @@ import cache_policy
 import config_control
 import fingerprint
 import house_fetch
+import mesh_cache_forget as mcf
 import mesh_upload_cache as muc
 import settings_catalog
 
@@ -114,7 +115,7 @@ def test_forget_leaves_a_queued_copy(tmp_path, monkeypatch):
     key = muc.key_of(source)
     copy = house_fetch.cache_path(cache, key, ".mkv")
     state = SimpleNamespace(error=None, items=[str(copy)])
-    monkeypatch.setattr(muc.room_checkpoint, "load_checkpoint", lambda _p: state)
+    monkeypatch.setattr(mcf.room_checkpoint, "load_checkpoint", lambda _p: state)
     server = SimpleNamespace(library_browser=SimpleNamespace(cache_dir=cache),
                              uploads=SimpleNamespace(_checkpoint=tmp_path / "cp.json",
                                                      _active_playback_path=None))
@@ -219,3 +220,61 @@ def test_unexpected_copy_exception_leaves_no_partial(tmp_path, monkeypatch):
     except RuntimeError:
         pass
     assert not list(cache.glob("*.part"))
+
+def test_full_cache_outcome_reaches_the_media_pane_row(tmp_path):
+    import portal_pool
+    import share_ledger
+    source, cache = _upload(tmp_path), tmp_path / "house"
+    server = SimpleNamespace(library_browser=SimpleNamespace(cache_dir=cache),
+                             uploads=SimpleNamespace(root=tmp_path / "uploads", by_id=lambda _i: None),
+                             room=SimpleNamespace(snapshot=lambda: {"participants": []}))
+    upload_id = source.stem
+    ledger = server.share_ledger = share_ledger.ShareLedger(tmp_path / "uploads")
+    ledger.note_started(upload_id, "film.mkv", source.stat().st_size, "Sam", "p1")
+    ledger.note_complete(upload_id)
+    muc.offer(server, source, limit=lambda: 0,
+              on_outcome=lambda o: muc.note_outcome(server, upload_id, o)).join(10)
+    rows, _ = portal_pool._shared_rows(server, "p1")
+    assert rows[0]["note"] == "Uploaded to this computer · not cached: mesh cache full"
+    muc.note_outcome(server, upload_id, "cached")
+    rows, _ = portal_pool._shared_rows(server, "p1")
+    assert rows[0]["note"] == "Uploaded to this computer"
+
+
+def test_copy_in_use_is_deleted_once_its_use_ends(tmp_path):
+    source, cache = _upload(tmp_path), tmp_path / "house"
+    assert muc.store(source, cache, GB) == "cached"
+    key = muc.key_of(source)
+    copy = house_fetch.cache_path(cache, key, ".mkv")
+    playing = [str(copy)]
+    server = SimpleNamespace(library_browser=SimpleNamespace(cache_dir=cache),
+                             uploads=SimpleNamespace(_checkpoint=None,
+                                                     _active_playback_path=lambda: playing[0]))
+    assert muc.sweep(server) == 0
+    assert muc.forget(server, key) == 0 and copy.is_file()
+    assert muc.sweep(server) == 0 and copy.is_file()      # still playing
+    playing[0] = None
+    assert muc.sweep(server) == 1 and not copy.exists()
+    assert server.mesh_cache_pending == set()
+    assert muc.sweep(server) == 0
+
+
+def test_pending_delete_is_cancelled_when_the_content_is_cached_again(tmp_path):
+    source, cache = _upload(tmp_path), tmp_path / "house"
+    assert muc.store(source, cache, GB) == "cached"
+    key = muc.key_of(source)
+    copy = house_fetch.cache_path(cache, key, ".mkv")
+    server = SimpleNamespace(library_browser=SimpleNamespace(cache_dir=cache),
+                             uploads=SimpleNamespace(_checkpoint=None,
+                                                     _active_playback_path=lambda: str(copy)))
+    muc.forget(server, key)
+    muc.unremember(server, key)
+    server.uploads._active_playback_path = lambda: None
+    assert muc.sweep(server) == 0 and copy.is_file()
+
+
+def test_pending_deletes_are_bounded(tmp_path):
+    server = SimpleNamespace()
+    for n in range(mcf.PENDING_LIMIT + 10):
+        mcf.remember(server, f"k{n}")
+    assert len(server.mesh_cache_pending) == mcf.PENDING_LIMIT

@@ -1,9 +1,12 @@
 """Cross-machine integration lease and resource back-off (#2313). Local git only, no network."""
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import subprocess
 import sys
+import threading
+import time
 
 import pytest
 
@@ -1001,3 +1004,124 @@ def test_integrate_stops_on_incorrect_publication(monkeypatch, timeout):
     monkeypatch.setattr(q, "exact_merge_readback", readback)
     with pytest.raises(q.MutationUncertain, match="published merge differs"):
         q.integrate(42, True, "holder")
+
+
+# -- re-exec in place on a trusted helper change (service mode) ---------------------------
+def _service(monkeypatch, tmp_path, *, reload_first=False, reexeced=False, launcher=True):
+    from contextlib import contextmanager
+
+    events = []
+    root = tmp_path / "integration" / "repo"
+    root.mkdir(parents=True)
+    if launcher:
+        (root.parent / "launch.py").write_text("# launcher\n")
+    monkeypatch.setattr(sys, "argv", ["integration_queue.py", "--apply", "--watch"])
+    monkeypatch.setenv("SC_INTEGRATION_SERVICE_REFRESH", "1")
+    monkeypatch.setenv(q.REEXEC_ENV, "1")  # registers restoration of whatever restart_in_place sets
+    if not reexeced:
+        monkeypatch.delenv(q.REEXEC_ENV)
+
+    @contextmanager
+    def exclusive():
+        events.append("lock")
+        try:
+            yield
+        finally:
+            events.append("unlock")
+
+    def git(*args):
+        return str(root) if args[:2] == ("rev-parse", "--show-toplevel") else f"https://github.com/{q.REPO}"
+
+    monkeypatch.setattr(q, "exclusive", exclusive)
+    monkeypatch.setattr(q, "git", git)
+    monkeypatch.setattr(q, "resolve_state_path", lambda: None)
+    monkeypatch.setattr(q.os, "nice", lambda n: None, raising=False)
+    monkeypatch.setattr(q, "pressure", lambda: "")
+    monkeypatch.setattr(q, "queued_numbers", lambda: [])
+    monkeypatch.setattr(q, "conflicts_load", lambda: {})
+    monkeypatch.setattr(q, "lease_acquire", lambda holder: True)
+    monkeypatch.setattr(q, "lease_release", lambda holder: events.append("release"))
+    real_sleep = time.sleep
+
+    def sleep(delay):  # q.time is the global module: only the coordinator thread must not idle
+        if threading.current_thread() is threading.main_thread():
+            pytest.fail("must not idle")
+        real_sleep(delay)
+
+    monkeypatch.setattr(q.time, "sleep", sleep)
+
+    class Runtime:
+        def needed(self):
+            return not reload_first
+
+    monkeypatch.setattr(q, "RuntimeRefresh", Runtime)
+
+    def sweep(*args, **kwargs):
+        if reload_first:
+            raise q.RuntimeReload("helpers changed")
+        return False
+
+    monkeypatch.setattr(q, "sweep", sweep)
+    return events, root
+
+
+@pytest.mark.timeout(30)
+def test_helper_change_re_executes_the_launcher_after_lease_and_lock_are_released(monkeypatch, tmp_path):
+    events, root = _service(monkeypatch, tmp_path)
+    calls = []
+
+    def fake_exec(exe, argv):  # the real execv never returns; record the env the new image inherits
+        events.append("exec")
+        calls.append((exe, argv, os.environ.get(q.REEXEC_ENV)))
+
+    monkeypatch.setattr(q.os, "execv", fake_exec)
+    assert q.main() == 0
+    assert events == ["lock", "release", "unlock", "exec"]
+    assert calls == [(sys.executable, [sys.executable, "-u", str(root.parent / "launch.py"), "--run"], "1")]
+
+
+@pytest.mark.timeout(30)
+def test_a_reload_raised_mid_sweep_also_leaves_the_lease_before_exec(monkeypatch, tmp_path):
+    events, root = _service(monkeypatch, tmp_path, reload_first=True)
+    monkeypatch.setattr(q.os, "execv", lambda exe, argv: events.append("exec"))
+    assert q.main() == 0
+    assert events == ["lock", "release", "unlock", "exec"]
+
+
+@pytest.mark.timeout(30)
+def test_exec_failure_falls_back_to_the_exit_path(monkeypatch, tmp_path):
+    events, root = _service(monkeypatch, tmp_path)
+
+    def broken(exe, argv):
+        raise OSError("exec format error")
+
+    monkeypatch.setattr(q.os, "execv", broken)
+    assert q.main() == 0
+    assert events == ["lock", "release", "unlock"]
+    assert q.REEXEC_ENV not in os.environ
+
+
+@pytest.mark.timeout(30)
+def test_a_reexeced_image_that_needs_another_reload_before_a_pass_exits_instead(monkeypatch, tmp_path):
+    events, root = _service(monkeypatch, tmp_path, reload_first=True, reexeced=True)
+    monkeypatch.setattr(q.os, "execv", lambda exe, argv: pytest.fail("loop guard: no second exec"))
+    assert q.main() == 0
+    assert events == ["lock", "release", "unlock"]
+    assert q.REEXEC_ENV not in os.environ
+
+
+@pytest.mark.timeout(30)
+def test_a_reexeced_image_may_reexec_again_after_one_completed_pass(monkeypatch, tmp_path):
+    events, root = _service(monkeypatch, tmp_path, reexeced=True)
+    monkeypatch.setattr(q.os, "execv", lambda exe, argv: events.append("exec"))
+    assert q.main() == 0
+    assert events[-1] == "exec"
+
+
+@pytest.mark.timeout(30)
+def test_no_exec_without_the_service_marker_or_launcher(monkeypatch, tmp_path):
+    events, root = _service(monkeypatch, tmp_path, launcher=False)
+    monkeypatch.setattr(q.os, "execv", lambda exe, argv: pytest.fail("no launcher: no exec"))
+    assert q.main() == 0
+    monkeypatch.setenv("SC_INTEGRATION_SERVICE_REFRESH", "0")
+    assert q.restart_in_place(healthy=True, execv=lambda *a: pytest.fail("not a service")) == 0

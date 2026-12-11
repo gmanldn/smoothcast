@@ -281,6 +281,23 @@ def test_leaked_snapshot_temp_dir_never_evicts_a_real_snapshot(tmp_path):
     assert not leaked.exists() and (root / ("a" * 40)).is_dir()
 
 
+def test_future_stamped_snapshots_never_evict_the_fresh_rollback_copy(tmp_path):
+    root = tmp_path / "rollback"
+    for index, name in enumerate(("a" * 40, "b" * 40, "c" * 40)):
+        (root / name).mkdir(parents=True)
+        os.utime(root / name, (9000 + index, 9000 + index))   # made while the clock ran ahead
+    fresh = root / ("d" * 40)
+    fresh.mkdir()
+    os.utime(fresh, (1000, 1000))
+    leaked = root / ".snapshot-future"
+    leaked.mkdir()
+    os.utime(leaked, (90000, 90000))
+    A._prune_snapshots(root, now=1001, protect=fresh)
+    assert fresh.is_dir() and len([p for p in root.iterdir() if not p.name.startswith(".")]) == 2
+    A._prune_snapshots(root, now=90000 - A.STALE_SNAPSHOT_TEMP_S - 1, protect=fresh)
+    assert not leaked.exists() and fresh.is_dir()
+
+
 def test_prune_stays_bounded(tmp_path):
     root = tmp_path / "rollback"
     for index in range(6):
@@ -395,6 +412,26 @@ def test_prune_keeps_newest_two(tmp_path):
         os.utime(d, (1000 + i, 1000 + i))
     A.prune(tmp_path)
     assert sorted(p.name for p in tmp_path.iterdir()) == ["b", "c"]
+
+
+def test_prune_sweeps_stale_scratch_of_every_kind_but_keeps_fresh_and_symlinks(tmp_path):
+    now = time.time()
+    stale = [".fetch-old", ".stage-old", ".cache-rebuild-old", ".cache-rebuild-future"]
+    for name in stale + [".cache-rebuild-fresh", ".stage-future-fresh"]:
+        (tmp_path / name).mkdir()
+    for name in stale[:3]:
+        os.utime(tmp_path / name, (now - 7200, now - 7200))
+    os.utime(tmp_path / ".cache-rebuild-future", (now + 86400, now + 86400))
+    elsewhere = tmp_path.parent / (tmp_path.name + "-elsewhere")
+    elsewhere.mkdir()
+    (elsewhere / "keep").write_text("x")
+    os.symlink(elsewhere, tmp_path / ".cache-rebuild-link")
+    os.utime(tmp_path / ".cache-rebuild-link", (now - 7200, now - 7200), follow_symlinks=False)
+    (tmp_path / ".cache.git").mkdir()
+    A.prune(tmp_path, now=now)
+    left = sorted(p.name for p in tmp_path.iterdir())
+    assert left == sorted([".cache-rebuild-fresh", ".stage-future-fresh", ".cache-rebuild-link", ".cache.git"])
+    assert (elsewhere / "keep").is_file()
 
 
 def test_transfers_busy_uses_recent_partial_files(tmp_path):

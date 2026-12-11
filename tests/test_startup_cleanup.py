@@ -126,6 +126,31 @@ class StartupCleanupTests(unittest.TestCase):
             self.assertTrue((root / "ffmpeg.log").exists())
             self.assertTrue((root / "init-user.mp4").exists())
 
+    def test_crash_leftover_font_directories_are_swept_but_not_look_alikes(self):
+        with TemporaryDirectory() as d:
+            root = Path(d)
+            stale = root / ("fonts-" + "a" * 32)
+            stale.mkdir()
+            (stale / "font-0.ttf").write_text("font")
+            user = root / "fonts-user"
+            user.mkdir()
+            (user / "keep.ttf").write_text("keep")
+            outside = root / "outside"
+            outside.mkdir()
+            (outside / "keep.txt").write_text("keep")
+            link = root / ("fonts-" + "b" * 32)
+            link.symlink_to(outside, target_is_directory=True)
+            with mock.patch.object(cleanup, "discover", return_value=[]), \
+                 mock.patch.object(streamer, "load_session", return_value=None), \
+                 mock.patch.object(streamer, "ROOT", root), \
+                 mock.patch.object(streamer, "SESSION_FILE", root / "session.json"), \
+                 mock.patch.object(streamer, "PROGRESS_FILE", root / "progress.log"), \
+                 mock.patch.object(cleanup, "_stop_orphans"):
+                cleanup.cleanup_before_window(keep_streaming=False, temp_root=root)
+            self.assertFalse(stale.exists())
+            self.assertTrue((user / "keep.ttf").exists())
+            self.assertTrue((outside / "keep.txt").exists())
+
     def test_abandoned_staged_captions_cleaned_but_saved_direct_captions_kept(self):
         with TemporaryDirectory() as folder:
             root = Path(folder)

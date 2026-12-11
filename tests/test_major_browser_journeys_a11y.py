@@ -29,7 +29,7 @@ pytestmark = [pytest.mark.e2e, pytest.mark.major_browser,
 
 TRACKS = [f"/private/a11y-journey/track{i}.mp3" for i in range(3)]
 PANELS = ("homePanel", "queuePanel", "findPanel", "mediaPanel", "audioPanel", "peoplePanel",
-          "screensPanel", "meshPanel", "advancedPanel")
+          "meshPanel", "advancedPanel")
 # Shrink-only exemptions: control id -> reason. A stale entry fails.
 REACH_EXEMPT: dict[str, str] = {}
 CONTRAST_EXEMPT: dict[str, str] = {}
@@ -398,7 +398,6 @@ def test_room_text_meets_aa_contrast_in_every_section_and_state(scheme, viewport
             ann = Guest(browser, room, "Ann", viewport)
             page = ann.page
             page.emulate_media(color_scheme=scheme)
-            page.evaluate("localStorage.setItem('sc_magnet_fallback','0')")
             _start(room, ann)
             _lib(page)
             for panel in PANELS:

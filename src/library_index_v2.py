@@ -32,6 +32,7 @@ VIDEO_EXT = {".mkv", ".mp4", ".mov", ".avi", ".webm", ".m4v", ".ts", ".mpeg", ".
 AUDIO_EXT = {".mp3", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".wav", ".aif", ".aiff", ".wma",
              ".oga", ".mka"}
 MAX_ENTRIES = 200_000
+SCAN_COMMIT_BATCH = 100  # each commit is a disk sync: a first scan must not pay one per file
 MAX_STRING = 512
 MISSING_GRACE_SECONDS = 24 * 3600
 CHANGELOG_KEEP_ROWS = 100_000
@@ -428,8 +429,11 @@ class LibraryIndexer:
                 (folder.id,))}
         found, complete = self._walk(root)
         seen: set[str] = set()
+        pending = 0
         for rel, info in found:
             if self._stop.is_set():
+                with self._lock:
+                    self._conn.commit()  # a stopped scan keeps what it indexed
                 return result
             try:
                 rel.encode("utf-8")
@@ -464,9 +468,13 @@ class LibraryIndexer:
                 if unchanged:
                     self._conn.execute("UPDATE entries SET technical_facts=? WHERE content_key=?",
                                        (entry["technical_facts"], key))
-                    self._conn.commit()
+                    pending += 1
                 else:
-                    self._upsert(entry, old[3] if old else None)
+                    self._upsert(entry, old[3] if old else None, batched=True)
+                    pending += 1
+                if pending >= SCAN_COMMIT_BATCH:
+                    self._conn.commit()
+                    pending = 0
             result["skipped" if unchanged else "added"] += 1
         if complete:
             with self._lock:
@@ -478,14 +486,14 @@ class LibraryIndexer:
                 self._conn.commit()
         return result
 
-    def _upsert(self, entry: dict, old_key: str | None) -> None:
+    def _upsert(self, entry: dict, old_key: str | None, *, batched: bool = False) -> None:
         try:
-            self._upsert_locked(entry, old_key)
+            self._upsert_locked(entry, old_key, batched=batched)
         except BaseException:  # noqa: BLE001 - roll back then re-raise
             self._conn.rollback()  # entry and changelog row commit together or not at all
             raise
 
-    def _upsert_locked(self, entry: dict, old_key: str | None) -> None:
+    def _upsert_locked(self, entry: dict, old_key: str | None, *, batched: bool = False) -> None:
         if old_key and old_key != entry["content_key"]:
             self._conn.execute("DELETE FROM entries WHERE content_key=?", (old_key,))
             self._log(old_key, "delete", entry["folder_id"])
@@ -493,14 +501,16 @@ class LibraryIndexer:
             "SELECT folder_id, rel_path FROM entries WHERE content_key=?", (entry["content_key"],)).fetchone()
         if incumbent and tuple(incumbent) != (entry["folder_id"], entry["rel_path"]) \
                 and tuple(incumbent) < (entry["folder_id"], entry["rel_path"]):
-            self._conn.commit()
+            if not batched:
+                self._conn.commit()
             return  # identical bytes elsewhere: the lowest path keeps the entry
         seq = self._log(entry["content_key"], "upsert", entry["folder_id"])
         columns = (*ENTRY_COLUMNS, "updated_seq", "technical_facts")
         self._conn.execute(
             f"INSERT OR REPLACE INTO entries({','.join(columns)}) VALUES({','.join('?' * len(columns))})",
             (*[entry[c] for c in ENTRY_COLUMNS], seq, entry.get("technical_facts")))
-        self._conn.commit()
+        if not batched:
+            self._conn.commit()
 
     # -- service ----------------------------------------------------------
     def start(self) -> None:

@@ -70,7 +70,7 @@ main{max-width:none;padding:clamp(var(--sc-space-md),3vw,28px)}
 #recoveryBanner[data-level="warn"]{color:var(--warn)}#recoveryBanner[data-level="info"]{color:var(--info)}#recoveryBanner[data-level="error"]{color:var(--danger)}
 #dashboard{display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
 #dashboard>section,#dashboard>details,#dashboard>.welcome,#dashboard>p{margin:0;min-width:0}
-#dashboard>nav,#dashboard>.welcome,#dashboard>#errorDash,#dashboard>#advancedPanel,#dashboard>#castEntry,#dashboard>#screensPanel,#dashboard>#meshPanel{grid-column:1/-1}
+#dashboard>nav,#dashboard>.welcome,#dashboard>#errorDash,#dashboard>#advancedPanel,#dashboard>#castEntry,#dashboard>#meshPanel{grid-column:1/-1}
 #dashboard nav{position:sticky;top:0;z-index:10;display:flex;flex-wrap:nowrap;overflow-x:auto;gap:6px;margin:0;padding:var(--sc-space-sm) 0;background:var(--bg);scrollbar-width:thin}
 #dashboard nav a{white-space:nowrap;flex:none}
 .welcome{background:var(--card);border:1px solid var(--line);border-radius:var(--sc-radius-md);padding:var(--sc-space-lg) 20px}
@@ -93,10 +93,10 @@ main{max-width:none;padding:clamp(var(--sc-space-md),3vw,28px)}
 #findPanel .find-intro{display:flex;justify-content:space-between;gap:var(--sc-space-md);align-items:baseline;flex-wrap:wrap}
 #findPanel .find-intro h2{margin:0}
 #findPanel .find-search{background:var(--input);border:1px solid var(--line);border-radius:var(--sc-radius-md);padding:clamp(var(--sc-space-md),2.5vw,var(--sc-space-xl));margin:14px 0 18px;min-width:0}
-#findPanel .find-field{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:var(--sc-space-sm);align-items:center}
+#findPanel .find-field{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--sc-space-sm);align-items:center}
 #findPanel #findInput{min-width:0;margin:0;font-size:1.05rem;min-height:48px;background:var(--card)}
 #findPanel #findClear,#findPanel #findSubmit{min-height:48px;padding-inline:var(--sc-space-md)}
-#findPanel .find-sources{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:var(--sc-space-sm);margin-top:var(--sc-space-md)}
+#findPanel .find-sources{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--sc-space-sm);margin-top:var(--sc-space-sm);align-items:start}
 #findPanel .find-source{padding:var(--sc-space-md);border:1px solid var(--line);border-radius:var(--sc-radius-sm);background:var(--card);min-width:0}
 #findPanel .find-source button{width:100%;min-height:44px}
 #findPanel .find-source p{margin:6px 0 0}
@@ -126,7 +126,7 @@ main{max-width:none;padding:clamp(var(--sc-space-md),3vw,28px)}
 #findPanel #libraries{margin-top:var(--sc-space-lg)}
 #findPanel #findEmpty{padding:18px;text-align:left}
 #findPanel #findEmpty p{margin:5px 0}
-@media(max-width:360px){#findPanel .find-field{grid-template-columns:minmax(0,1fr)}#findPanel #findClear{width:100%}}
+@media(max-width:360px){#findPanel .find-field{grid-template-columns:minmax(0,1fr) auto}#findPanel #findClear{padding-inline:var(--sc-space-sm)}}
 #findChips button[aria-pressed="true"]{outline:2px solid var(--focus);outline-offset:1px}
 #queuePanel{border-top:3px solid var(--accent)}
 #queuePanel .contribute{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sc-space-sm);margin:0 0 var(--sc-space-sm);padding:0 0 var(--sc-space-sm);border-bottom:var(--hair);min-width:0}
@@ -213,7 +213,7 @@ main{max-width:none;padding:clamp(var(--sc-space-md),3vw,28px)}
 
 @media(min-width:820px){
   #dashboard{grid-template-columns:minmax(0,1.1fr) minmax(0,.9fr)}
-  #dashboard>nav,#dashboard>.welcome,#dashboard>#errorDash,#dashboard>#advancedPanel,#dashboard>#castEntry,#dashboard>#screensPanel,#dashboard>#meshPanel{grid-column:1/-1}
+  #dashboard>nav,#dashboard>.welcome,#dashboard>#errorDash,#dashboard>#advancedPanel,#dashboard>#castEntry,#dashboard>#meshPanel{grid-column:1/-1}
   #dashboard>#playback{grid-column:1}
   #dashboard>#findPanel{grid-column:2}
   #dashboard>#queuePanel{grid-column:1/-1}
@@ -272,7 +272,6 @@ main{padding-top:6px}
 #dashboard[data-room-blade="homePanel"]>:not(nav):not(#errorDash):not(#homePanel),
 #dashboard[data-room-blade="queuePanel"]>:not(nav):not(#errorDash):not(#queuePanel),
 #dashboard[data-room-blade="peoplePanel"]>:not(nav):not(#errorDash):not(#peoplePanel),
-#dashboard[data-room-blade="screensPanel"]>:not(nav):not(#errorDash):not(#screensPanel),
 #dashboard[data-room-blade="meshPanel"]>:not(nav):not(#errorDash):not(#meshPanel),
 #dashboard[data-room-blade="findPanel"]>:not(nav):not(#errorDash):not(#findPanel),
 #dashboard[data-room-blade="mediaPanel"]>:not(nav):not(#errorDash):not(#mediaPanel),
@@ -281,7 +280,7 @@ main{padding-top:6px}
 #dashboard:not([data-room-blade])>:not(nav):not(#errorDash):not(#homePanel){display:none!important}
 #dashboard[data-room-blade]>#findPanel,#dashboard[data-room-blade]>#advancedPanel{grid-column:1/-1}
 #dashboard[data-room-blade]>#queuePanel{grid-column:1/-1}
-#dashboard[data-room-blade]>#homePanel,#dashboard[data-room-blade]>#peoplePanel,#dashboard[data-room-blade]>#screensPanel,#dashboard[data-room-blade]>#meshPanel{grid-column:1/-1}
+#dashboard[data-room-blade]>#homePanel,#dashboard[data-room-blade]>#peoplePanel,#dashboard[data-room-blade]>#meshPanel{grid-column:1/-1}
 #dashboard>#mediaPanel{grid-column:1/-1}
 #dashboard>#audioPanel{grid-column:1/-1}
 #dashboard nav a[aria-current="page"]{border-color:var(--accent);font-weight:750}

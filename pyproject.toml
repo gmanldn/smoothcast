@@ -322,6 +322,7 @@ py-modules = [
     "mesh_authority",
     "mesh_beacon",
     "mesh_cache",
+    "mesh_cache_forget",
     "mesh_cast_planner",
     "mesh_clients",
     "mesh_diagram",

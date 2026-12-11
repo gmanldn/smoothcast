@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import os
 import pathlib
+import re
 
 import pytest
+expect = pytest.importorskip("playwright.sync_api").expect
 
 import ab_repeat
 import browser_journeys
@@ -93,10 +95,10 @@ def test_skip_30_buttons_send_the_fenced_seek(room):
         g = Guest(browser, room, "Ann", (1280, 900))
         g.open("homePanel")
         g.page.locator("#title").filter(has_text="a-rather-long").wait_for(timeout=8000)
+        g.page.locator("#npFine > summary").click()  # the 30 s buttons live under Playback options
         back, fwd = g.page.locator("#seekBackThirty"), g.page.locator("#seekForwardThirty")
         wait_until(fwd.is_enabled, "+30 s enabled", pump=g.page)
-        g.page.wait_for_function("Math.abs(Number(document.getElementById('seek').value) - 100) < 3",
-                                 timeout=15000)
+        expect(g.page.locator("#seek")).to_have_value(re.compile(r"^(9[7-9]|10[0-2])(\.|$)"), timeout=15000)
         fwd.click()
         wait_until(lambda: room.app.actions.count("seek") == 1, "a seek command on host",
                    timeout=15.0, pump=g.page)
@@ -112,6 +114,8 @@ def test_skip_30_buttons_send_the_fenced_seek(room):
 def test_ab_loop_buttons_mark_and_clear(room):
     with chromium() as browser:
         g = Guest(browser, room, "Ann", (1280, 900))
+        g.open("homePanel")
+        g.page.locator("#npFine > summary").click()  # the A-B loop lives under Playback options
         mark_a, mark_b, clear = (g.page.locator(i) for i in ("#abMarkA", "#abMarkB", "#abClear"))
         wait_until(mark_a.is_enabled, "Mark A enabled", pump=g.page)
         mark_a.click()
@@ -167,28 +171,39 @@ def test_now_playing_card_and_timeline_fit_the_viewport(room, name, size):
         g.assert_clean()
 
 
-def test_update_status_line_shows_staged_restart_needed(room, monkeypatch):
-    """The page must render the install block's staged/restart-needed state (#2285).
+@pytest.mark.parametrize("width", [320, 1280])
+def test_update_details_are_on_demand_and_never_move_the_room(room, width):
+    class PendingRunner(_Runner):
+        def snapshot(self):
+            return {"state": "deferred", "message": "Waiting for playback.",
+                    "target_version": "3.0.1", "auto_restart": True,
+                    "needs_restart": True, "casting": True}
 
-    The block is injected (the real builder is unit-tested against real markers);
-    this proves the browser turns it into the visible status line.
-    """
-    import portal_update_install
-    block = {"available": True, "settings": {"channel": "develop", "check_release_updates": True,
-                                             "channels": ["develop", "main"]},
-             "state": "ready", "headline": "Update ready",
-             "detail": "Restart SmoothCast to use 3.0.1", "running_line": "", "channel_line": "",
-             "tone": "info", "restart_needed": True}
-    monkeypatch.setattr(portal_update_install, "install_status", lambda *a, **k: block)
-    room.server.update_runner = _Runner()
+    room.server.update_runner = PendingRunner()
     with chromium() as browser:
-        g = Guest(browser, room, "Ann", (1280, 900))
+        g = Guest(browser, room, "Ann", (width, 900))
         g.open("homePanel")
-        line = g.page.locator("#updateStatus")
-        line.filter(has_text="Update ready").wait_for(state="visible", timeout=15000)
-        _shot(g.page, "update-status")
-        assert line.get_attribute("data-tone") == "info"
-        assert "Restart SmoothCast" in line.inner_text()
+        page = g.page
+        button = page.locator("#updateBtn")
+        tooltip = page.locator("#updateDetails")
+        expect(button).to_have_attribute("aria-describedby", "updateDetails")
+        assert tooltip.is_hidden()
+        assert page.locator("#updateStatus").is_hidden()
+        before = page.locator("#homePanel").bounding_box()
+        button.hover(force=True)
+        tooltip.wait_for(state="visible")
+        assert tooltip.get_attribute("role") == "tooltip"
+        assert "3.0.1" in tooltip.inner_text()
+        assert "Waiting for playback" in tooltip.inner_text()
+        assert "Installs and restarts by itself" in tooltip.inner_text()
+        assert page.locator("#homePanel").bounding_box() == before
+        bounds = tooltip.bounding_box()
+        assert bounds["x"] >= 0 and bounds["x"] + bounds["width"] <= width + 1
+        _shot(page, "update-tooltip")
+        page.keyboard.press("Escape")
+        assert tooltip.is_hidden()
+        assert page.locator("#homePanel").bounding_box() == before
+
 
 
 def test_first_run_card_lists_found_receivers_and_health_line(room):

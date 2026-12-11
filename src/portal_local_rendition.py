@@ -63,7 +63,8 @@ def rendition_key(content_sha256: str, kind: str, *, route=None) -> str:
         route_args(route, kind)
         profile = (f"local-remux-mp4-v1:{route.video_index}:{route.audio_index}"
                    if route.mode == "remux" else
-                   f"local-transcode-mp4-v1:{route.video_index}:{route.audio_index}")
+                   f"local-transcode-mp4-v{2 if route.audio_index is not None else 1}:"
+                   f"{route.video_index}:{route.audio_index}")
     return hashlib.sha256(f"{profile}:{kind}:{content_sha256}".encode("ascii")).hexdigest()
 
 
