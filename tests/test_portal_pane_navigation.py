@@ -86,7 +86,9 @@ def test_settings_jump_targets_all_live_in_the_settings_pane():
 
 def _settings_iife(js: str | None = None) -> str:
     js = js or portal._HTML
-    return js[js.index("// Settings sub-navigation"):js.index("function renderRoomIdentity(")]
+    start = js.index("// Settings sub-navigation")
+    # Only the sub-navigation IIFE: later page scripts need their own globals.
+    return js[start:js.index("\n})();\n", start) + len("\n})();\n")]
 
 
 def test_settings_subnav_never_rewrites_hidden_unchanged():
