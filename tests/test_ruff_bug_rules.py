@@ -1,10 +1,14 @@
 """The high-signal Ruff bug rules stay on and clean (#5831)."""
 import shutil
 import subprocess
-import tomllib
 from pathlib import Path
 
 import pytest
+
+try:  # tomllib is 3.11+; Python 3.10 uses tomli when present
+    import tomllib
+except ModuleNotFoundError:
+    tomllib = pytest.importorskip("tomli", reason="no TOML parser on this Python")
 
 ROOT = Path(__file__).resolve().parents[1]
 RULES = {"B025", "B904", "PLE2502", "PLE2515"}
