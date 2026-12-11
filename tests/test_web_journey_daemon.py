@@ -176,11 +176,16 @@ def test_first_run_to_restart_as_a_web_only_user(journey):
     go(host, "Live")
     assert until(play.is_enabled, 10), "Play stays disabled with Up Next queued and nothing playing"
     assert "Press Play to start Up Next" in host.locator("#idleHint").inner_text()
+    # The control socket answers before the host's first receiver poll finishes (#6132); until
+    # the page knows the TV, Play truthfully has nowhere to go. Wait for the TV, then press Play.
+    assert until(lambda: host.evaluate("() => !!(shortcutState && shortcutState.receiver)"), 60, 0.5), \
+        "the page never learned which TV to play to; " + host.locator("#homePanel").inner_text()[:300]
     play.click()
     loaded = until(lambda: j.receiver._content_id != FAKE_DEFAULT and j.receiver._content_id, LOAD_WAIT, 1.0)
     assert loaded and ".m3u8" in loaded, (
         f"the fake TV never received a LOAD; dialogs {j.dialogs}; state "
         f"{host.locator('#state').inner_text(timeout=2000)!r}; "
+        f"home {host.locator('#homePanel').inner_text(timeout=2000)[:400]!r}; "
         f"problems {j.problems}")
     go(host, "Live")
     assert until(lambda: "Alpha" in host.locator("#title").inner_text(), 60, 1.0), \
