@@ -37,6 +37,8 @@ class Known:
         if self.path:
             try:
                 d = json.loads(self.path.read_text("utf-8"))
+                if not isinstance(d, dict):
+                    raise ValueError("known nodes file is not an object")
                 if d.get("version") == VERSION and isinstance(d.get("nodes"), dict):
                     for k, v in d["nodes"].items():
                         if len(self.nodes) >= MAX_NODES:
@@ -49,8 +51,12 @@ class Known:
                                 or not isinstance(name, str)):
                             continue
                         self.nodes[k] = {"fp": fp.lower(), "first_seen": seen, "name": name[:60]}
-            except (OSError, ValueError, AttributeError):
-                pass
+            except (OSError, AttributeError):
+                pass  # missing or transiently unreadable: leave the file alone
+            except ValueError:
+                # Garbage or truncated: keep the bytes for inspection, never overwrite
+                # every pinned identity silently with the next join.
+                store.quarantine(self.path, ".bad")
 
     def observe(self, node_id: str, fp: str, name: str = "", compatible: bool = True, auto_join: bool = True) -> dict:
         """-> {action: join|pending|identity_changed|reject, node_id (effective id), message?}."""
