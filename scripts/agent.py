@@ -506,13 +506,8 @@ def _sweep_feed_tmp(directory: Path) -> None:
         try:
             if not pid.isdigit() or time.time() - path.stat().st_mtime < FEED_TMP_STALE_S:
                 continue
-            try:
-                os.kill(int(pid), 0)
+            if agent_leases.pid_alive(int(pid)):
                 continue                    # the writer is still alive (or not ours to signal)
-            except ProcessLookupError:
-                pass
-            except PermissionError:
-                continue
             path.unlink()
         except (OSError, ValueError):
             continue
@@ -522,27 +517,51 @@ def _locked_feed_cache(directory: Path):
     """Exclusive advisory lock on the cache; yields False when it cannot be taken in time."""
     from contextlib import contextmanager
 
+    def try_lock(handle) -> bool:
+        """One non-blocking exclusive attempt: fcntl.flock on POSIX, msvcrt.locking on Windows."""
+        try:
+            import fcntl
+        except ImportError:
+            import msvcrt
+            try:
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                return True
+            except OSError:
+                return False
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except OSError:
+            return False
+
+    def unlock(handle) -> None:
+        try:
+            import msvcrt
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+        except (ImportError, OSError, ValueError):
+            pass        # POSIX releases on close; a failed Windows unlock releases on close too
+
     @contextmanager
     def lock():
         try:
-            import fcntl
             directory.mkdir(parents=True, exist_ok=True)
             handle = open(directory / "sc-feed-cache.lock", "a+")
-        except (ImportError, OSError):
+        except OSError:
             yield False
             return
         try:
             deadline = time.monotonic() + 30
-            while True:
-                try:
-                    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    break
-                except OSError:
-                    if time.monotonic() >= deadline:
-                        yield False
-                        return
-                    time.sleep(0.05)
-            yield True
+            while not try_lock(handle):
+                if time.monotonic() >= deadline:
+                    yield False
+                    return
+                time.sleep(0.05)
+            try:
+                yield True
+            finally:
+                unlock(handle)
         finally:
             handle.close()
     return lock()
