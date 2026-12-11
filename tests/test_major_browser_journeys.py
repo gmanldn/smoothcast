@@ -375,6 +375,55 @@ def test_host_setting_saves_to_the_host_and_survives_a_reload():
         room.close()
 
 
+def test_settings_and_profile_edits_mid_playback_leave_playback_and_queue_alone():
+    """Cross-pane (#5914): while a track plays, one guest saves a host setting in Settings and
+    another renames themself in People; Live and Up Next on both must keep the same playback,
+    position and queue, and the host must see no transport or queue command."""
+    room = Room(TRACKS)
+    try:
+        room.app.now_playing, room.app.state, room.app.position = TRACKS[0], "PLAYING", 77.0
+        room.app._changed()
+        with chromium() as browser:
+            host = Guest(browser, room, "Host", (1280, 900))
+            peer = Guest(browser, room, "Peer", (390, 844))
+            peer.open("peoplePanel")
+            peer.page.locator("#people").filter(has_text="Host").wait_for(timeout=8000)
+            cursor = len(room.app.actions)
+
+            host.open("advancedPanel")
+            _open_settings_section(host.page)
+            box = host.page.locator("#hostSetting-auto_crop")
+            box.wait_for(state="attached")
+            wait_until(box.is_enabled, "host settings to load")
+            before = room.app.settings["auto_crop"]
+            box.set_checked(not before)
+            wait_until(lambda: room.app.settings["auto_crop"] is (not before),
+                       "the host to store auto_crop")
+
+            peer.open("advancedPanel")
+            peer.page.locator("#displayName").fill("Peer renamed")
+            peer.page.locator("#saveDisplayName").click()
+            peer.page.locator("#profileStatus").filter(has_text="Display name updated").wait_for(timeout=8000)
+            host.open("peoplePanel")
+            host.page.locator("#people").filter(has_text="Peer renamed").wait_for(timeout=8000)
+
+            for guest in (host, peer):
+                guest.open("homePanel")
+                guest.page.locator("#state").filter(has_text="Playing").wait_for(timeout=8000)
+                guest.page.locator("#title").filter(has_text="track0.mp3").wait_for()
+                guest.open("queuePanel")
+                for track in TRACKS:
+                    guest.page.locator("#queue").filter(has_text=shown(track)).wait_for(timeout=8000)
+                guest.assert_clean()
+            assert room.app.now_playing == TRACKS[0] and room.app.state == "PLAYING"
+            assert room.app.position == 77.0 and room.app.queue == TRACKS
+            assert set(room.app.actions[cursor:]) <= {
+                "settings_read", "settings_update", "host_playback", "host_folders",
+                "host_receivers", "upload_target"}, room.app.actions[cursor:]
+    finally:
+        room.close()
+
+
 @pytest.mark.parametrize("width", [320, 390, 1440])
 def test_every_pane_fits_the_viewport_and_names_its_controls(width):
     room = Room(TRACKS)
