@@ -1,4 +1,6 @@
 """Automatic direct probe harvest uses the same queue index and no decoder."""
+import pytest
+
 from local_probe_harvest import LocalProbeHarvester, file_identity
 from media_index import MediaIndexStore, run_probe
 
@@ -146,3 +148,52 @@ def test_file_replaced_during_hash_cannot_inherit_probe(tmp_path):
     assert index.get("qh:example") is None
     assert not index.get_facts("qh:example")
     assert identity not in harvester._pending and identity not in harvester._recent
+
+
+@pytest.mark.parametrize("partial_first", [True, False])
+def test_finite_summary_retains_complementary_partial_facts(tmp_path, partial_first):
+    index = MediaIndexStore(tmp_path)
+    key = "qh:example"
+    summary = run_probe("example", runner=lambda p, cancel: {
+        "format": {"duration": "120", "size": "12", "tags": {"title": "Measured title"}},
+        "streams": [{"index": 0, "codec_type": "video", "codec_name": "hevc"}],
+    })
+    partial = {"size": 99, "bit_rate": 1000000, "tags": {"title": "Conflicting title", "genre": "Drama"},
+               "streams": [{"index": 0, "codec_type": "audio", "codec_name": "aac"}]}
+    if partial_first:
+        assert index.put_facts(key, partial)
+        assert index.put(key, summary)
+    else:
+        assert index.put(key, summary)
+        assert index.put_facts(key, partial)
+    assert index.put_facts(key, {"format_name": "matroska", "tags": {"artist": "Performer"}})
+    reopened = MediaIndexStore(tmp_path)
+    assert reopened.get(key) == summary
+    assert reopened.get_facts(key) == {
+        "size": 12, "bit_rate": 1000000, "format_name": "matroska",
+        "tags": {"title": "Measured title", "genre": "Drama", "artist": "Performer"},
+        "streams": [{"index": 0, "codec_type": "video", "codec_name": "hevc"}],
+    }
+    sidecar = index._facts_file(key)
+    before = sidecar.stat().st_mtime_ns
+    assert index.put_facts(key, partial)
+    assert sidecar.stat().st_mtime_ns == before
+
+
+def test_partial_facts_accumulate_without_inventing_tracks_or_accepting_bad_schema(tmp_path):
+    index = MediaIndexStore(tmp_path)
+    key = "qh:example"
+    assert index.put_facts(key, {"size": 12, "tags": {"title": "Film"}})
+    assert index.put_facts(key, {"bit_rate": 8000, "tags": {"genre": "Drama", "title": "Other"},
+                                 "streams": [{"codec_type": "video", "codec_name": "hevc"}]})
+    assert index.get(key) is None
+    assert index.get_facts(key) == {
+        "size": 12, "bit_rate": 8000, "tags": {"title": "Film", "genre": "Drama"},
+        "streams": [{"codec_type": "video", "codec_name": "hevc"}],
+    }
+    index._facts_file(key).write_text('{"schema":999,"facts":{"size":999}}', encoding="utf-8")
+    assert index.get_facts(key) == {}
+    index._facts_file(key).write_text('{broken', encoding="utf-8")
+    assert index.get_facts(key) == {}
+    assert index.put_facts(key, {"size": 12})
+    assert index.get_facts(key) == {"size": 12}
