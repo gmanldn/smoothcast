@@ -65,6 +65,16 @@ jobs:
           restore-keys: pip-${{ runner.os }}-package-
       - name: Install Python and media prerequisites
         run: |
+          # The hosted runner image may include a Microsoft apt feed that
+          # returns 403. This job only needs Ubuntu packages, so remove that
+          # unrelated feed before updating the signed Ubuntu repositories.
+          for source in /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+            [ -f "$source" ] || continue
+            if grep -qF 'packages.microsoft.com' "$source"; then
+              echo "Removing unavailable hosted-runner apt source: $source"
+              sudo rm -- "$source"
+            fi
+          done
           sudo apt-get update
           sudo apt-get install -y python3-venv ffmpeg
       - name: Build and smoke native package without a desktop
@@ -372,6 +382,15 @@ jobs:
       - name: Provision Wine and isolated virtual display
         run: |
           sudo dpkg --add-architecture i386
+          # The Wine lane also uses only Ubuntu packages; avoid an unrelated
+          # hosted-runner Microsoft feed blocking apt update with HTTP 403.
+          for source in /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+            [ -f "$source" ] || continue
+            if grep -qF 'packages.microsoft.com' "$source"; then
+              echo "Removing unavailable hosted-runner apt source: $source"
+              sudo rm -- "$source"
+            fi
+          done
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends wine wine64 wine32:i386 xvfb xauth
       - name: Run actual Windows MSI and installed CLI under Wine
