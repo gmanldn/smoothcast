@@ -197,3 +197,65 @@ def test_partial_facts_accumulate_without_inventing_tracks_or_accepting_bad_sche
     assert index.get_facts(key) == {}
     assert index.put_facts(key, {"size": 12})
     assert index.get_facts(key) == {"size": 12}
+
+
+def test_complementary_probe_observations_are_admitted_before_and_after_finite_timeline(tmp_path):
+    path = tmp_path / "film.mkv"
+    path.write_bytes(b"a" * 12)
+    index = MediaIndexStore(tmp_path / "index")
+    work, hashes = [], []
+    harvester = LocalProbeHarvester(index=index, submit=lambda fn: work.append(fn) or True,
+                                   key_of=lambda p: hashes.append(p) or "qh:example")
+    identity = file_identity(path)
+    first = probe("N/A")
+    first["format"]["tags"] = {"title": "Measured title"}
+    second = probe("N/A")
+    second["format"]["tags"] = {"genre": "Drama"}
+    finite = probe()
+    final = probe("999")
+    final["format"]["tags"] = {"artist": "Performer"}
+    for n, sample in enumerate((first, second, finite, final), 1):
+        harvester.observe(path, identity, sample)
+        harvester.observe(path, identity, sample)
+        assert len(work) == 1
+        work.pop()()
+        harvester.observe(path, identity, sample)
+        assert not work and len(hashes) == n
+    reopened = MediaIndexStore(index.root)
+    assert reopened.get("qh:example").duration == 120
+    assert reopened.get_facts("qh:example")["tags"] == {
+        "title": "Measured title", "genre": "Drama", "artist": "Performer"}
+    assert reopened.get_facts("qh:example")["streams"][0]["codec_name"] == "hevc"
+
+
+def test_novel_probe_failed_persistence_is_retryable_and_signature_memory_is_bounded(tmp_path, monkeypatch):
+    from local_probe_harvest import MAX_SIGNATURES
+
+    path = tmp_path / "film.mkv"
+    path.write_bytes(b"a" * 12)
+    index = MediaIndexStore(tmp_path / "index")
+    work = []
+    harvester = LocalProbeHarvester(index=index, submit=lambda fn: work.append(fn) or True,
+                                   key_of=lambda p: "qh:example")
+    identity = file_identity(path)
+    harvester.observe(path, identity, probe())
+    work.pop()()
+    enriched = probe("N/A")
+    enriched["format"]["tags"] = {"title": "New title"}
+    put = index.put_facts
+    monkeypatch.setattr(index, "put_facts", lambda *_: False)
+    harvester.observe(path, identity, enriched)
+    work.pop()()
+    monkeypatch.setattr(index, "put_facts", put)
+    harvester.observe(path, identity, enriched)
+    assert len(work) == 1
+    work.pop()()
+    assert index.get_facts("qh:example")["tags"]["title"] == "New title"
+    for n in range(MAX_SIGNATURES * 2):
+        sample = probe("N/A")
+        sample["format"]["bit_rate"] = 1000 + n
+        harvester.observe(path, identity, sample)
+        work.pop()()
+    assert len(harvester._recent[identity][1]) == MAX_SIGNATURES
+    assert index.get("qh:example").duration == 120
+    assert index.get_facts("qh:example")["bit_rate"] == 1000
