@@ -2579,6 +2579,8 @@ class Portal:
                 goodbye = task_runtime.shared().submit(
                     "network", task_runtime.shared().scope(), lambda _scope: self._unadvertise())
             except Exception:  # noqa: BLE001 - fall back to the serial goodbye
+                error_log.log_throttled("portal.goodbye.submit", "Portal mDNS goodbye could not start",
+                                        code="discovery.cleanup_failed")
                 goodbye = None
             if goodbye is None:
                 self._unadvertise()
@@ -2596,7 +2598,8 @@ class Portal:
             try:
                 goodbye.result(timeout=1.0)
             except Exception:  # noqa: BLE001 - the goodbye is a courtesy; never block or fail exit
-                pass
+                error_log.log_throttled("portal.goodbye.wait", "Portal mDNS goodbye did not finish",
+                                        code="discovery.cleanup_failed")
 
 
 # Fallback computer list (#591): same tokens and permanent Home control as the room.
