@@ -177,6 +177,10 @@ def _restart_transcode(state: streamer.SessionState, target: float) -> float:
             embedded_subtitle_index=(None if state.embedded_subtitle_index < 0
                                      else state.embedded_subtitle_index),
             audio_track_index=state.audio_track_index,
+            aspect_mode=state.aspect_mode,
+            subtitle_delay_ms=state.subtitle_delay_ms,
+            audio_delay_ms=state.audio_delay_ms,
+            music_autogain=state.music_autogain,
         )
     except streamer.StreamError as exc:
         raise CliError(EXIT_FAILED, str(exc)) from exc
