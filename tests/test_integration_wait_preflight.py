@@ -62,11 +62,57 @@ def test_pending_candidate_preserved_while_younger_prs_preflight(monkeypatch):
     monkeypatch.setattr(q, "pressure", lambda: "")
     monkeypatch.setattr(q, "integrate_with_retry", lambda n, *args: seen.append(n) or False)
     monkeypatch.setattr(q, "preflight_waiting", lambda rows: seen.append(tuple(rows)))
+    monkeypatch.setattr(q, "preview_chain", lambda rows: seen.append(("preview", tuple(rows))))
     assert q.sweep(True, 10, "holder", rows=[1, 2, 3])
-    assert seen == [1, (2, 3)]
+    assert seen == [1, (2, 3), ("preview", (1, 2, 3))]
     seen.clear()
     assert q.sweep(False, 10, rows=[1, 2, 3])
     assert seen == [1]
+
+
+def test_chain_preview_is_off_by_default(monkeypatch):
+    monkeypatch.delenv("SC_INTEGRATION_SPECULATIVE_DEPTH", raising=False)
+    monkeypatch.setattr(q, "inspect", lambda n: (_ for _ in ()).throw(AssertionError("remote read")))
+    q.preview_chain([1, 2])
+
+
+def test_chain_preview_counts_only_a_clean_ordered_prefix(monkeypatch, capsys):
+    base = "a" * 40
+    heads = {1: "b" * 40, 2: "c" * 40, 3: "d" * 40, 4: "e" * 40}
+    merges, commits = [], []
+    monkeypatch.setenv("SC_INTEGRATION_SPECULATIVE_DEPTH", "4")
+    monkeypatch.setattr(q, "pressure", lambda: "")
+    monkeypatch.setattr(q, "inspect", lambda n: {
+        "headRefName": f"sc/issue-{n}-work", "headRefOid": heads[n]})
+    monkeypatch.setattr(q, "refresh_ticket", lambda branch, head: base)
+    monkeypatch.setattr(q, "remote_base", lambda: base)
+    monkeypatch.setattr(q, "validate", lambda *args: None)
+    def merge(parent, head):
+        merges.append((parent, head))
+        if head == heads[4]:
+            raise q.Conflict(["shared.py"])
+        return "f" * 40
+    monkeypatch.setattr(q, "merge_tree", merge)
+    def commit(tree, parents, message):
+        commits.append((tree, parents, message))
+        return str(len(commits)) * 40
+    monkeypatch.setattr(q, "commit_tree", commit)
+    q.preview_chain([1, 2, 3, 4])
+    assert merges == [(heads[1], heads[2]), ("1" * 40, heads[3]),
+                      ("2" * 40, heads[4])]
+    assert len(commits) == 2
+    assert "would chain 2 younger PR(s); advisory only" in capsys.readouterr().out
+
+
+def test_chain_preview_refuses_an_unvalidated_pending_head(monkeypatch):
+    monkeypatch.setenv("SC_INTEGRATION_SPECULATIVE_DEPTH", "2")
+    monkeypatch.setattr(q, "pressure", lambda: "")
+    monkeypatch.setattr(q, "inspect", lambda n: {
+        "headRefName": f"sc/issue-{n}-work", "headRefOid": "b" * 40})
+    monkeypatch.setattr(q, "refresh_ticket", lambda branch, head: "a" * 40)
+    monkeypatch.setattr(q, "validate", lambda *args: (_ for _ in ()).throw(q.Refused("not published")))
+    monkeypatch.setattr(q, "merge_tree", lambda *args: (_ for _ in ()).throw(AssertionError("merged")))
+    q.preview_chain([1, 2])
 
 
 def test_advisory_polling_cooldown_and_new_arrival(monkeypatch):
