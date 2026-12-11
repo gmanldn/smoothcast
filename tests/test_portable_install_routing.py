@@ -530,7 +530,14 @@ def test_launch_is_held_during_snapshot_restore_and_rollback(tmp_path, monkeypat
     import checkout_refresh
     import install_location
     dest = tmp_path / "installed"
-    snapshot = _tiny_source(tmp_path)
+    source = _tiny_source(tmp_path)
+    previous = "a" * 40
+    (source / "src" / ".smoothcast-build").write_text(previous + "\n", encoding="ascii")
+    monkeypatch.setattr(checkout_refresh, "installed_revision", lambda _p: previous)
+    snapshot = auto_update.snapshot_install(source, tmp_path / "cache", log=lambda *_: None)
+    assert snapshot is not None
+    receipt = snapshot / auto_update.SNAPSHOT_DIGEST
+    recorded = receipt.read_bytes()
     seen = []
     real = install_location.installed_sources
 
@@ -543,12 +550,21 @@ def test_launch_is_held_during_snapshot_restore_and_rollback(tmp_path, monkeypat
             yield
 
     monkeypatch.setattr(install_location, "installed_sources", spy)
-    monkeypatch.setattr(auto_update, "_snapshot_revision", lambda _p: "prev")
-    monkeypatch.setattr(auto_update, "_read_build_marker", lambda _p: "prev\n")
-    monkeypatch.setattr(checkout_refresh, "installed_revision", lambda _p: "prev")
     with install_location.update_lock(dest):
-        assert auto_update.restore_install(dest, snapshot, "prev", log=lambda *_: None)
+        # A missing receipt and a changed source must both fail before copying.
+        receipt.unlink()
+        assert not auto_update.restore_install(dest, snapshot, previous, log=lambda *_: None)
+        receipt.write_bytes(recorded)
+        example = snapshot / "src" / "example.py"
+        original = example.read_bytes()
+        example.write_bytes(b"changed\n")
+        assert not auto_update.restore_install(dest, snapshot, previous, log=lambda *_: None)
+        assert seen == []
+        example.write_bytes(original)
+        assert auto_update.restore_install(dest, snapshot, previous, log=lambda *_: None)
     assert seen == [True]
+    assert (dest / "src" / "example.py").read_bytes() == original
+    assert (dest / "src" / ".smoothcast-build").read_text(encoding="ascii").strip() == previous
 
 
 def test_launch_is_held_during_updater_repair_copy(tmp_path, monkeypatch):
