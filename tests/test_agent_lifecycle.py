@@ -2663,3 +2663,9 @@ def test_opting_in_runs_the_selected_suites_locally_as_before(monkeypatch, tmp_p
     assert any("pytest" in cmd and "tests/test_feature.py" in cmd for cmd in ran)
     assert "central certification" not in capsys.readouterr().out
     assert "central certification" not in task["pending_pr"]["verification"]
+
+
+def test_repo_relative_test_keys_use_forward_slashes_even_for_windows_paths():
+    from pathlib import PureWindowsPath
+    key = agent._repo_rel(PureWindowsPath("C:/repo/tests/test_author.py"), PureWindowsPath("C:/repo"))
+    assert key == "tests/test_author.py"       # git reports changed files this way; a backslash key never matches
