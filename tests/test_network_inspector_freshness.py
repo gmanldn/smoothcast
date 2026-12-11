@@ -1,7 +1,13 @@
 """Network inspector: observed sample age, bounded read and session ownership."""
+import json
 import shutil
 import subprocess
 
+import mesh_acquisition_activity
+import mesh_model
+import network_activity
+import peer_discovery
+import portal_screens
 import pytest
 from portal_network_panel import panel_html
 
@@ -92,13 +98,26 @@ const age=()=>elements.netLinkAge.textContent;
 
 def test_mesh_node_inspector_search_selection_and_session_privacy():
     script = panel_html().split("<script>", 1)[1].split("</script>", 1)[0]
-    harness = r"""
+    caps = {
+        "nodes": mesh_model.MAX_NODES,
+        "targets": mesh_model.MAX_TARGETS,
+        "unjoined": peer_discovery.MAX_PEERS,
+        "activeReceivers": network_activity.MAX_RECEIVERS,
+        "screens": portal_screens.MAX_SCREENS,
+        "jobs": mesh_acquisition_activity.MAX_VISIBLE_JOBS,
+        "eventChanges": 64,
+    }
+    harness = (
+        r"""
 const assert=require("node:assert/strict");
+const caps=__CAPS__;
+let createdElements=0;
 let now=100000,csrf="room-one",blade="meshPanel",next=0,observer;
 Date.now=()=>now;
 const elements={},fetches=[];
 class Element {
   constructor(tag="div"){
+    createdElements++;
     this.tagName=tag;this.children=[];this.dataset={};this.style={};this.attributes={};
     this.listeners={};this.namespaceURI=tag==="svg"?"svg":null;this.hidden=false;
     this.disabled=false;this.value="";this.scrollWidth=0;this.clientWidth=0;this.scrollLeft=0;
@@ -220,5 +239,36 @@ const fetch=(path,options)=>{fetches.push(String(path));return new Promise(()=>{
   assert.doesNotMatch(detail.textContent,/Office renamed|Sam \(room participant\)/,
     "a new room session clears prior node details");
 })().catch(error=>{console.error(error);process.exitCode=1});
+""")
+    harness = harness.replace("__CAPS__", json.dumps(caps))
+    budget = r"""
+const targetLabels=Array.from({length:caps.targets},(_,i)=>`Target ${i} (cast, ready)`);
+const maxProfiles=Array.from({length:caps.nodes},(_,i)=>({
+  node_id:i===0?"local":i===1?"remote":"mesh-"+i,
+  name:i===0?"Living room":i===1?"Office renamed":"Mesh node "+i,
+  role:i===0?"This device":i===1?"Primary":"Member",platform:"Linux",version:"2.8.0",uptime:"1 min",
+  headline:"v2.8.0",capabilities:["cast"],addresses:[],ports:"mesh 7001",targets:targetLabels,clients:[],sources:[],links:[]
+}));
+const foundPeers=Array.from({length:caps.unjoined},(_,i)=>({id:"found-"+i,name:"Found node "+i,joined:false,compatible:true,version:"2.8.0"}));
+const activeReceivers=Array.from({length:caps.activeReceivers},(_,i)=>({receiver:"Active receiver "+i,protocol:"Cast",title:"Media "+i,state:"PLAYING"}));
+const screens=Array.from({length:caps.screens},(_,i)=>({name:"Browser screen "+i,state:"connected"}));
+const jobs=Array.from({length:caps.jobs},(_,i)=>({node:maxProfiles[i].node_id,name:"Mesh node "+i,freshness:"live",
+  jobs:[{id:"job-"+i,kind:"youtube",stage:"downloading",received:1,total:2,rate:1}]}));
+const transfers=Array.from({length:24},(_,i)=>({id:"transfer-"+i,stage:"receiving"}));
+window.scRenderNetwork({peers:foundPeers,network_activity:activeReceivers,screens,room_transfers:transfers,
+  mesh_link_activity:{available:true,nodes:jobs}});
+createdElements=0;
+window.scRenderMeshProfiles(maxProfiles);
+const rowBudget=1+(caps.nodes-1)+caps.unjoined+caps.targets+caps.activeReceivers+caps.screens;
+assert.equal(elements.netMachines.children.length,rowBudget,"the list represents joined nodes, found peers and local receivers once each");
+assert.equal(elements.netNodeSelect.children.length,caps.nodes,"the inspector exposes every supported mesh profile");
+assert.equal(elements.netNodeFacts.children.length,16,"selection detail remains compact at maximum target count");
+assert.ok(createdElements<2000,`maximum profile snapshot created ${createdElements} elements (budget: 2,000)`);
+
+createdElements=0;
+const burst=Array.from({length:caps.eventChanges},(_,i)=>({kind:"added",node_id:"burst-"+i,node:{node_id:"burst-"+i}}));
+window.scRenderMeshEvents({type:"delta",changes:burst},"max-event-burst");
+assert.equal(elements.netNodeEvents.children.length,24,"the timeline retains only the newest 24 events");
+assert.ok(createdElements<=caps.eventChanges*3,`maximum event delta created ${createdElements} elements`);
 """
-    subprocess.run(["node", "-e", harness], check=True, timeout=10)
+    subprocess.run(["node", "-e", harness + budget], check=True, timeout=10)
