@@ -98,7 +98,13 @@ def test_native_cast_passive_observation_never_claims_receiver(profile, state):
             backend.close()
         # An allowlist, not a subset of forbidden commands. Unexpected
         # namespaces or mutation types fail even if the fake ignores them.
-        observed = {(namespace, data.get("type")) for namespace, data in receiver.calls}
+        # close() returns before the receiver has read the sender's last frames.
+        # The fake drains every buffered frame before it drops a client, so no
+        # connected client means every teardown frame it received is recorded.
+        assert wait_for(lambda: not receiver._clients), "sender still connected"
+        with receiver._lock:
+            calls = list(receiver.calls)
+        observed = {(namespace, data.get("type")) for namespace, data in calls}
         assert (NS_RECEIVER, "GET_STATUS") in observed
         if active:
             assert (NS_MEDIA, "GET_STATUS") in observed
