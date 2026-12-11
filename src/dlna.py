@@ -194,7 +194,7 @@ def parse_renderer(xml: bytes, location: str, sender_host: str) -> Renderer:
         raise DlnaError("Renderer description exceeds safe size limit")
     try:
         root = ET.fromstring(xml)
-    except ET.ParseError as exc:
+    except (ET.ParseError, LookupError) as exc:
         raise errors.coded(DlnaError("Invalid DLNA receiver XML"), "dlna.description_invalid") from exc
     devices = [node for node in root.iter() if _local(node.tag) == "device"]
     device = next((d for d in devices
@@ -364,7 +364,7 @@ def _upnp_fault(data: bytes) -> str:
     """Extract one bounded, human-readable UPnP fault; never expose raw XML."""
     try:
         root = ET.fromstring(data)
-    except ET.ParseError:
+    except (ET.ParseError, LookupError):  # LookupError: unknown declared encoding
         return ""
     error = next((node for node in root.iter() if _local(node.tag) == "UPnPError"), None)
     if error is None:
@@ -465,7 +465,7 @@ def _soap(renderer: Renderer, action: str, params: dict[str, str],
             if fault:
                 raise errors.coded(DlnaError(f"DLNA {action} failed ({fault})"), "dlna.command_failed")
             return root
-        except ET.ParseError as exc:
+        except (ET.ParseError, LookupError) as exc:
             raise DlnaError(f"DLNA {action} returned invalid XML") from exc
         except (OSError, HTTPException) as exc:
             if (attempt + 1 < attempts
