@@ -52,6 +52,7 @@ import portal_room
 import portal_host_receivers
 import portal_live_poster
 import portal_local_preview
+import portal_open_local
 import portal_brand_scene
 import portal_toasts
 import portal_page_css
@@ -1099,6 +1100,8 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Security-Policy",
                          "default-src 'self'; style-src 'unsafe-inline'; "
                          "script-src 'unsafe-inline'; worker-src 'self' blob:; connect-src 'self'; "
+                         # A file opened on this device plays from an object URL (#5586): media only.
+                         "media-src 'self' blob:; "
                          "base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
         if cookie:
             self.send_header("Set-Cookie", cookie)
@@ -2687,7 +2690,7 @@ __SC_ROOM_NAV__
 <p id="recoveryBanner" role="status" aria-live="polite" hidden></p><button type="button" id="recoverCast" class="secondary" hidden></button>
 <div id="quickCastCard" role="group" aria-labelledby="quickCastHeading">
 <h3 id="quickCastHeading">Cast &amp; add</h3>
-<div class="actions"><button id="uploadCastNow" class="primary-action" type="button" aria-describedby="quickCastStatus" title="Choose a local media file, then confirm the destination before requesting immediate playback.">Choose a file to cast</button><a href="#screensPanel" id="homeChooseScreen" title="Open Screens to inspect and select the room's playback destination.">Choose a TV or speaker</a><button id="homeAddToggle" class="secondary" type="button" aria-expanded="false" aria-controls="homeActions" title="Add files, links or media from the library to Up Next">Add to Up Next</button><button id="identifyExternal" class="secondary" type="button" aria-describedby="externalAcquireStatus" disabled title="Identify the media playing from another app and find an exact available copy or authorised download; choose a match if more than one is possible.">ID External Stream &amp; Download Automatically</button></div>
+<div class="actions"><button id="uploadCastNow" class="primary-action" type="button" aria-describedby="quickCastStatus" title="Choose a local media file, then confirm the destination before requesting immediate playback.">Choose a file to cast</button>__SC_OPEN_LOCAL_BUTTON__<a href="#screensPanel" id="homeChooseScreen" title="Open Screens to inspect and select the room's playback destination.">Choose a TV or speaker</a><button id="homeAddToggle" class="secondary" type="button" aria-expanded="false" aria-controls="homeActions" title="Add files, links or media from the library to Up Next">Add to Up Next</button><button id="identifyExternal" class="secondary" type="button" aria-describedby="externalAcquireStatus" disabled title="Identify the media playing from another app and find an exact available copy or authorised download; choose a match if more than one is possible.">ID External Stream &amp; Download Automatically</button></div>
 <p id="externalAcquireStatus" class="field-hint" role="status" aria-live="polite" hidden title="Result of identifying media from another app or requesting a download; this does not confirm the download is complete."></p>
 <p id="quickCastStatus" class="field-hint" role="status" aria-live="polite" title="The selected destination is checked before a file is sent.">Choose a file or add media. Casting confirms the destination before sending.</p>
 </div>
@@ -2697,6 +2700,7 @@ __SC_ROOM_NAV__
 <a class="home-action" id="homeMagnet" href="#queuePanel" data-home-link="magnet" title="Open the add-link box to paste a magnet link"><span class="home-icon" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><path d="M10 14a4 4 0 0 0 5.7 0l3-3A4 4 0 0 0 13 5.3l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3A4 4 0 0 0 11 18.7l1-1"/></svg></span><strong>Cast a magnet link</strong><span>Paste a torrent magnet link</span></a>
 <a class="home-action" id="homeFind" href="#findPanel" title="Search the house libraries and YouTube"><span class="home-icon" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg></span><strong>Find something</strong><span>Search the house and YouTube</span></a>
 </div>
+__SC_OPEN_LOCAL__
 <div class="np-overview"><div class="np-description"><p id="title" class="big" title="Current media identity reported or resolved by SmoothCast.">Nothing playing</p><p id="nowSummary" hidden title="Reported release year and known or estimated runtime."></p><p id="nowTech" hidden title="Technical release tags reported in the media filename"></p><p id="nowFilename" hidden title="Original media identity as reported by the source"></p><p id="nowApp" class="np-app" hidden></p><p id="receiver" title="Current playback destination as reported by the room.">Playing on: —</p><p id="nowDetails" class="muted" hidden title="Known source, duration or media details. Missing evidence is not guessed."></p><p id="idleHint" class="field-hint">Find media or cast a file to get started.</p></div><figure id="livePoster" hidden></figure>__SC_LIVE_POSTER__<img id="nowArt" class="np-art" width="320" height="180" alt="" decoding="async" hidden>__SC_LOCAL_PREVIEW__</div>
 <div class="np-timeline">
 <div class="row np-time-labels"><span><small>Start</small><strong id="timelineStart" title="Zero-based origin of a known source timeline.">—</strong></span><span><small>Position</small><strong id="elapsed" title="Current playback position, updated from the TV or speaker and estimated between updates.">0:00</strong></span><span><small>End / length</small><strong id="duration" title="Known or estimated running time; unavailable values are not fabricated.">—</strong></span></div>
@@ -2880,6 +2884,8 @@ _HTML = (_HTML.replace("__SC_PAGE_JS__", portal_page_js.JS.strip("\n"))
          .replace("__SC_PEOPLE_ACCESS__", portal_room_access.people_html())
          .replace("__SC_LIVE_POSTER__", portal_live_poster.panel_html() + portal_toasts.panel_html())
          .replace("__SC_LOCAL_PREVIEW__", portal_local_preview.panel_html())
+         .replace("__SC_OPEN_LOCAL_BUTTON__", portal_open_local.BUTTON)
+         .replace("__SC_OPEN_LOCAL__", portal_open_local.panel_html())
          .replace("<!--SC_REDUCE_MOTION-->", portal_reduce_motion.panel_html())
          .replace("__SC_ROOM_NAV__", ui_tokens.web_room_nav_html())
          .replace("__SC_ROOM_GLANCE__", ui_tokens.web_glance_html())
