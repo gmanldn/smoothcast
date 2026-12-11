@@ -56,8 +56,13 @@ class Meter:
         right = _clamp(getattr(sample, "out_r", self._floor), self._floor)
         peak = _clamp(getattr(sample, "out_peak", max(left, right)), self._floor)
         self._l, self._r = left, right
-        self._peak_l, self._peak_r = max(peak, left), max(peak, right)
-        self._peak_at = moment
+        peak_l, peak_r = max(peak, left), max(peak, right)
+        # A real hold: a quieter window keeps the tick until PEAK_HOLD_S passes;
+        # only a louder one (or an expired hold) moves it and restarts the hold.
+        if (moment - self._peak_at > PEAK_HOLD_S
+                or max(peak_l, peak_r) >= max(self._peak_l, self._peak_r)):
+            self._peak_l, self._peak_r = peak_l, peak_r
+            self._peak_at = moment
         if max(self._peak_l, self._peak_r) >= CLIP_DB:
             self._clip_at = moment
         self._updated = moment
@@ -65,6 +70,18 @@ class Meter:
 
     def reset(self) -> None:
         self._reset_state()
+
+    def rest(self, now: float | None = None) -> bool:
+        """Settle a metered source at the floor (paused output is silence).
+
+        False when no window was ever analysed: silence is never invented for a
+        source that could not be metered.
+        """
+        if self._updated is None:
+            return False
+        self._reset_state()
+        self._updated = self._clock() if now is None else now
+        return True
 
     def payload(self, now: float | None = None) -> dict | None:
         """The bounded meter payload, or None when there is no fresh data."""
@@ -163,10 +180,13 @@ class Levels:
         self._sampler.sample(position, now)
         return self.meter.payload(now)
 
+    def resting(self, now: float | None = None) -> dict | None:
+        """The paused payload: the floor for a metered source, else None.
 
-    def pause(self) -> None:
-        """Stop the background pass but keep the analysed windows for a resume."""
-        self._sampler.stop()
+        The monitor and its analysed windows are kept, so resuming meters again
+        from the same bounded pass.
+        """
+        return self.meter.payload(now) if self.meter.rest(now) else None
 
 
 def status_payload(host: object, position: object) -> dict | None:
@@ -179,4 +199,7 @@ def status_payload(host: object, position: object) -> dict | None:
     levels = getattr(host, "_live_levels", None)
     if not isinstance(levels, Levels):
         return None
+    tracker = getattr(host, "tracker", None)
+    if getattr(tracker, "known", False) and not getattr(tracker, "playing", True):
+        return levels.resting()  # paused: the room is silent, so the bars rest
     return levels.payload(position)
