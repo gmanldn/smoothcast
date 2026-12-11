@@ -42,7 +42,7 @@ def image_url(value):
     return None
 
 
-def catalogue_url(query, fetch, cancelled, *, film_fallback=None):
+def catalogue_url(query, fetch, cancelled, *, film_fallback=None, qualified_film=None):
     """Exact film/year or unique series/episode only; never first result guesses."""
     kind, name, first, second = query
     if cancelled():
@@ -67,7 +67,8 @@ def catalogue_url(query, fetch, cancelled, *, film_fallback=None):
                 # Do not guess an arbitrary bare programme or bypass a
                 # positive same-title series result.
                 reference = reference_film(query)
-                return catalogue_url(reference[0], fetch, cancelled) if reference and not cancelled() else None
+                return (catalogue_url(reference[0], fetch, cancelled, film_fallback=film_fallback,
+                                      qualified_film=qualified_film) if reference and not cancelled() else None)
             if (len(shows) >= 50 or cancelled()
                     or any(not isinstance(row, dict) or not isinstance(row.get("show"), dict)
                            or not _normal(row["show"].get("name")) for row in shows)
@@ -107,11 +108,23 @@ def catalogue_url(query, fetch, cancelled, *, film_fallback=None):
                           if (url := image_url(r.get(field)))), None) for r in matches}
             if kind == "film":
                 urls.discard(None)
-            if len(urls) > 1:
+            if len(urls) > 1 or cancelled():
                 return None
+            if kind == "programme":
+                # TV search ruled out a same-title show, and the complete
+                # movie response identified exactly one release year.
+                year = int(next(iter(years)))
+                if qualified_film is not None:
+                    qualified_film(name, year)
+                if urls == {None}:
+                    return film_fallback(name, year, fetch, cancelled) if film_fallback else None
             if urls:
-                return next(iter(urls)) if not cancelled() else None
+                if kind == "film" and qualified_film is not None:
+                    qualified_film(name, first)
+                return next(iter(urls))
         if kind == "film" and film_fallback is not None and not cancelled():
+            if qualified_film is not None:
+                qualified_film(name, first)
             return film_fallback(name, first, fetch, cancelled)
         return None
     if kind != "episode":
@@ -223,7 +236,7 @@ def resolve(query, provider, cancelled, *, cache=None, fetch=None, fetch_image=N
         if not isolated and os.environ.get("SMOOTHCAST_LINK_SANDBOX"):
             return None
         from wikimedia_duration import film_image_url
-        deadline = time.monotonic() + (22 if query[0] == "film" else 12)
+        deadline = time.monotonic() + (22 if query[0] in {"film", "programme"} else 12)
         def get(url):
             catalogue_https.endpoint(url)
             end = min(deadline, time.monotonic() + (2 if url.startswith("https://itunes.apple.com/") else 3))
@@ -249,7 +262,9 @@ def resolve(query, provider, cancelled, *, cache=None, fetch=None, fetch_image=N
                                       **({"user_agent": catalogue_https.USER_AGENT} if commons else {}))
             return _pinned_image(url, cancelled, end)
         metadata = fetch or get
-        url = catalogue_url(query, metadata, cancelled, film_fallback=film_image_url)
+        qualified = []
+        url = catalogue_url(query, metadata, cancelled, film_fallback=film_image_url,
+                            qualified_film=lambda name, year: qualified.append((name, year)))
         if not url or cancelled():
             return None
 
@@ -268,9 +283,10 @@ def resolve(query, provider, cancelled, *, cache=None, fetch=None, fetch_image=N
             return None
 
         result = acquire(url)
-        if (result is None and query[0] == "film" and not cancelled()
+        if (result is None and qualified and not cancelled()
                 and not url.startswith("https://upload.wikimedia.org/") and time.monotonic() < deadline):
-            alternative = film_image_url(query[1], query[2], metadata, cancelled)
+            name, year = qualified[-1]
+            alternative = film_image_url(name, year, metadata, cancelled)
             if alternative:
                 result = acquire(alternative)
         return result
