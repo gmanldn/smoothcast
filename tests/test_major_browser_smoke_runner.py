@@ -394,16 +394,18 @@ def test_timing_history_is_optional_and_bounded(monkeypatch):
     assert smoke.timing_weights(" " * 16385) == {}
 
 
-def test_timing_export_includes_red_costs_but_excludes_skipped_modules(tmp_path):
+def test_timing_export_uses_only_fully_passing_modules(tmp_path):
     import json
 
     report = tmp_path / "combined.xml"
-    report.write_text('<testsuite tests="3" failures="1" errors="0" skipped="1">'
+    report.write_text('<testsuite tests="5" failures="1" errors="1" skipped="1">'
                       '<testcase classname="tests.test_green" name="test_ok" time="12.5"/>'
                       '<testcase classname="tests.test_red" name="test_bad" time="0.1"><failure/></testcase>'
                       '<testcase classname="tests.test_skip" name="test_skip" time="0"><skipped/></testcase>'
+                      '<testcase classname="tests.test_mixed" name="test_ok" time="2"/>'
+                      '<testcase classname="tests.test_mixed" name="test_bad" time="0.5"><error/></testcase>'
                       '</testsuite>', encoding="utf-8")
-    assert json.loads(smoke.export_timings(report)) == {"test_green": 12.5, "test_red": 0.1}
+    assert json.loads(smoke.export_timings(report)) == {"test_green": 12.5}
 
 
 @pytest.mark.parametrize("targets, argv, parallel", [
