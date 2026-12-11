@@ -301,6 +301,12 @@ def test_accepted_connection_is_closed_when_no_worker_takes_it(monkeypatch, spaw
     else:
         srv._serve()
     conn.close.assert_called_once_with()
+    # A rejected worker must not permanently consume one client slot.
+    for _ in range(transport.MAX_CLIENTS):
+        assert srv._client_slots.acquire(blocking=False)
+    assert not srv._client_slots.acquire(blocking=False)
+    for _ in range(transport.MAX_CLIENTS):
+        srv._client_slots.release()
 
 
 def test_cancelled_scope_still_runs_cleanup_of_an_accepted_client(monkeypatch):
@@ -337,3 +343,51 @@ def test_cancelled_client_never_reads_peer_input(monkeypatch):
         assert client.fileno() == -1
     finally:
         remote.close()
+
+
+def test_client_admission_is_bounded_and_recovers(short_ipc_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    import threading
+
+    monkeypatch.setattr(transport, "MAX_CLIENTS", 2, raising=False)
+    both_entered, release = threading.Event(), threading.Event()
+    calls = []
+    lock = threading.Lock()
+
+    def handler(command, args):
+        with lock:
+            calls.append(command)
+            if len(calls) == 2:
+                both_entered.set()
+        if command == "play":
+            assert release.wait(5)
+        return command
+
+    path = short_ipc_path / "bounded" / "core.sock"
+    srv = transport.LocalApiServer(path, handler).start()
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            held = [pool.submit(transport.request, path, "play", {"media": "test"}) for _ in range(2)]
+            try:
+                assert both_entered.wait(2)
+                with pytest.raises((OSError, ConnectionError)):
+                    transport.request(path, "status", timeout=1)
+                assert calls == ["play", "play"]
+            finally:
+                release.set()
+            assert all(f.result(timeout=2)["ok"] for f in held)
+        # The response can reach the caller just before the worker's finally.
+        # Wait for admission retirement, then verify a fresh real request.
+        import time
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline:
+            try:
+                assert transport.request(path, "status", timeout=0.5)["ok"]
+                break
+            except (OSError, ConnectionError):
+                time.sleep(0.01)
+        else:
+            pytest.fail("IPC admission never recovered")
+    finally:
+        release.set()
+        srv.close()
