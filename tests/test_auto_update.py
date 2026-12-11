@@ -247,6 +247,26 @@ def test_snapshot_without_a_digest_is_not_trusted(tmp_path):
     assert A.restore_install(installed, snapshot, previous, log=lambda _m: None) is False
 
 
+def test_existing_digestless_snapshot_is_rebuilt_without_a_gap(tmp_path, monkeypatch):
+    previous = "b" * 40
+    installed, snapshot = _snap(tmp_path)
+    (snapshot / A.SNAPSHOT_DIGEST).unlink()          # a copy made before digests existed
+    seen = []
+    real_rename = Path.rename
+
+    def watching(self, target):
+        seen.append(any((snapshot.parent / n).is_dir() for n in os.listdir(snapshot.parent)
+                        if n == previous or n.startswith(".snapshot-old-")))
+        return real_rename(self, target)
+    monkeypatch.setattr(Path, "rename", watching)
+    again = A.snapshot_install(installed, tmp_path / "cache", log=lambda _m: None)
+    monkeypatch.undo()
+    assert seen and all(seen)                         # a rollback copy existed before every rename
+    assert again == snapshot and A._snapshot_intact(snapshot, previous)
+    assert A.restore_install(installed, snapshot, previous, log=lambda _m: None)
+    assert not [p for p in snapshot.parent.iterdir() if p.name.startswith(".snapshot-")]
+
+
 def test_leaked_snapshot_temp_dir_never_evicts_a_real_snapshot(tmp_path):
     root = tmp_path / "rollback"
     for index, name in enumerate(("a" * 40, "b" * 40)):

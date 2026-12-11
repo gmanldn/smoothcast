@@ -2112,11 +2112,20 @@ def snapshot_install(installed: Path, cache_root: Path, *, log=print) -> Path | 
             if _snapshot_intact(destination, previous):   # a concurrent updater won the race
                 shutil.rmtree(temporary, ignore_errors=True)
                 return destination
-            log("SmoothCast update: replacing a damaged rollback copy.")
-            if destination.is_symlink() or not destination.is_dir():
-                destination.unlink()
-            else:
-                shutil.rmtree(destination)
+            # Replace, never delete first: rename the old copy aside, move the new one in,
+            # then drop the old one, so a crash leaves a rollback copy at every moment.
+            log("SmoothCast update: replacing an unverified rollback copy.")
+            aside = root / f".snapshot-old-{os.getpid()}-{previous[:12]}"
+            shutil.rmtree(aside, ignore_errors=True)
+            destination.rename(aside)
+            try:
+                temporary.rename(destination)
+            except OSError:
+                aside.rename(destination)
+                raise
+            _prune_snapshots(root)
+            shutil.rmtree(aside, ignore_errors=True)
+            return destination
         temporary.rename(destination)
         _prune_snapshots(root)
         return destination
