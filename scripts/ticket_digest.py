@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 """Bounded, read-only GitHub Issue digest for SmoothCast agents.
 
-GitHub Issues remain the only backlog authority. This command prints compact
-metadata so an agent can choose one issue without downloading every body or
-comment. It never creates, edits, assigns, comments on or closes an issue, and
-it does not keep a committed cache that could become a second backlog.
+GitHub Issues are the sole backlog authority. Compact metadata helps select
+one issue without downloading all bodies and comments. Read-only; no committed
+backlog cache or issue mutations.
 
 Typical use:
     python3 scripts/ticket_digest.py --next
