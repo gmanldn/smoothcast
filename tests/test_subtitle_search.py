@@ -42,6 +42,63 @@ def test_language_preference_ranks_tagged_sidecars(tmp_path):
     assert subtitle_search.find_subtitle(film, [tmp_path], ["en"]) == english
 
 
+def test_stored_language_preferences_select_the_matching_sidecar(tmp_path):
+    """Config stores ISO 639-2/T codes; sidecar suffixes use short tags (#5133)."""
+    import language_prefs
+    import subtitle_search
+    film = _film(tmp_path, "Film.mkv")
+    german = _sidecar(tmp_path, "Film.de.srt")
+    french = _sidecar(tmp_path, "Film.fr.srt")
+    # The user's "fr" is stored as "fra"; both must still match Film.fr.srt.
+    assert language_prefs.clean_languages(["fr"]) == ["fra"]
+    assert subtitle_search.find_subtitle(film, [tmp_path], ["fra"]) == french
+    assert subtitle_search.find_subtitle(film, [tmp_path], ["deu"]) == german
+    # A preference matching nothing keeps the established name order, never None.
+    assert subtitle_search.find_subtitle(film, [tmp_path], ["eng"]) == german
+
+
+def test_preferred_language_order_decides_among_tagged_sidecars(tmp_path):
+    """The first preferred language wins, not the alphabetically first file."""
+    import language_prefs
+    import subtitle_search
+    film = _film(tmp_path, "Film.mkv")
+    _sidecar(tmp_path, "Film.de.srt")
+    french = _sidecar(tmp_path, "Film.fr.srt")
+    stored = language_prefs.clean_languages(["fr", "de"])
+    assert stored == ["fra", "deu"]
+    assert subtitle_search.find_subtitle(film, [tmp_path], stored) == french
+    assert subtitle_search.find_subtitle(
+        film, [tmp_path], language_prefs.clean_languages(["de", "fr"])
+    ) == tmp_path / "Film.de.srt"
+
+
+def test_next_to_video_sidecar_follows_stored_language_preference(tmp_path):
+    """``streamer.find_subtitles`` must not rank tagged sidecars by file name."""
+    import language_prefs
+    import streamer
+    video = _film(tmp_path, "Film.mkv")
+    _sidecar(tmp_path, "Film.de.srt")
+    french = _sidecar(tmp_path, "Film.fr.srt")
+    # No preference keeps the exact pre-existing order.
+    assert streamer.find_subtitles(video) == (tmp_path / "Film.de.srt").resolve()
+    preferred = language_prefs.clean_languages(["French"])
+    assert preferred == ["fra"]
+    assert streamer.find_subtitles(video, preferred) == french.resolve()
+    assert streamer.find_subtitles(video, language_prefs.clean_languages(["de"])) == \
+        (tmp_path / "Film.de.srt").resolve()
+
+
+def test_next_to_video_sidecar_prefers_matching_tag_over_untagged(tmp_path):
+    import subtitle_search
+    import streamer
+    video = _film(tmp_path, "Film.mkv")
+    _sidecar(tmp_path, "Film.srt")
+    french = _sidecar(tmp_path, "Film.fr.srt")
+    assert streamer.find_subtitles(video) == (tmp_path / "Film.srt").resolve()
+    assert streamer.find_subtitles(video, ["fra"]) == french.resolve()
+    assert subtitle_search.preferred_codes(["fr", "fr", 7, None, "eng"]) == ["fra", "eng"]
+
+
 def test_scan_is_depth_limited_and_skips_symlinks(tmp_path):
     import subtitle_search
     film = _film(tmp_path, "Film.mkv")
