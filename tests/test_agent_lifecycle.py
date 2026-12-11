@@ -687,6 +687,67 @@ def test_failed_gate_discards_generated_commits_so_a_fix_can_ship_next(monkeypat
     assert run(worker, "show", "HEAD:fix.txt") == "now green"
 
 
+def _ship_contract_setup(monkeypatch, tmp_path):
+    """A ship whose base already holds an importer's test (tests/test_widget.py)."""
+    remote, first, worker = seed_git(tmp_path)
+    monkeypatch.setattr(agent, "ROOT", worker)
+    task = ticket(worker)
+    monkeypatch.setattr(agent, "private_task", lambda: task)
+    monkeypatch.setattr(agent, "gh", lambda *args: {"state": "open"})
+    monkeypatch.setattr(agent, "ensure_live_task_claim", lambda task, *_a, **_k: True)
+    monkeypatch.setattr(agent, "persist_private_task", lambda task: True)
+    monkeypatch.setattr(agent, "publish_ship_handover", lambda *args: True)
+    state = queue_pr(monkeypatch, remote, task)
+    commit(first, "tests/test_widget.py", "import widget\n\ndef test_widget():\n    assert False\n")
+    run(first, "push", "-q", "origin", "develop")
+    ledger = tmp_path / "ledger.json"
+    monkeypatch.setattr(agent.ship_impact.bc, "ledger_path", lambda: ledger)
+    ran = []
+
+    def check(cmd, timeout=180):
+        ran.append(cmd)
+        red = "pytest" in cmd and any(str(t).endswith("test_mine.py") for t in cmd)
+        return subprocess.CompletedProcess(
+            cmd, 1 if red else 0, stdout="FAILED tests/test_mine.py::test_mine\n" if red else "",
+            stderr=""), ""
+
+    monkeypatch.setattr(agent, "mypy_gated", lambda: set())  # the seed repo has no pyproject.toml
+    monkeypatch.setattr(agent, "run_headless_check", check)
+    monkeypatch.setattr(agent, "attribute_failures", lambda ids, out: {
+        i: {"verdict": "new", "reason": "passes at base"} for i in ids})
+    run(worker, "pull", "-q", "origin", "develop")
+    return state, ran, ledger, worker, task
+
+
+def test_ship_blocks_on_a_red_own_test_and_never_runs_the_impacted_importer(monkeypatch, tmp_path):
+    """Owner direction 2026-12-11: only the author's changed test files run, and a red one blocks."""
+    state, ran, ledger, worker, task = _ship_contract_setup(monkeypatch, tmp_path)
+    commit(worker, "src/widget.py", "VALUE = 1\n")
+    commit(worker, "tests/test_mine.py", "import widget\n\ndef test_mine():\n    assert False\n")
+    args = agent.build_parser().parse_args(["ship", "--next", "none"])
+    assert agent.cmd_ship(args) == 1
+    assert state["creates"] == 0 and "pending_pr" not in task
+    pytest_cmds = [c for c in ran if "pytest" in c]
+    assert pytest_cmds and all("tests/test_widget.py" not in c for c in pytest_cmds)
+    assert any("tests/test_mine.py" in c for c in pytest_cmds)
+    # The impacted importer is owed to batch certification even though the ship was blocked.
+    owed = [t for v in json.loads(ledger.read_text()).values() for t in v.get("tests", [])]
+    assert "tests/test_widget.py" in owed and "tests/test_mine.py" not in owed
+
+
+def test_ship_with_no_test_edit_runs_zero_pytest_and_owes_the_red_importer(monkeypatch, tmp_path):
+    """An impacted but unedited test that would be red does not block, and is in the ledger."""
+    state, ran, ledger, worker, task = _ship_contract_setup(monkeypatch, tmp_path)
+    commit(worker, "src/widget.py", "VALUE = 1\n")
+    args = agent.build_parser().parse_args(["ship", "--next", "none"])
+    assert agent.cmd_ship(args) == 7
+    assert state["creates"] == 1
+    assert not any("pytest" in c for c in ran)  # static checks only
+    entries = json.loads(ledger.read_text())
+    owed = next(v for v in entries.values() if v.get("verdict") == "deferred")
+    assert "tests/test_widget.py" in owed["tests"] and owed.get("issue") == 584
+
+
 def test_private_auto_commit_only_tracks_known_files(monkeypatch, tmp_path):
     work = tmp_path / "work"
     work.mkdir()

@@ -2004,9 +2004,20 @@ def mypy_gated() -> set[str]:
     return set(files)
 
 
-def plan_checks(changed: list[str], tests: dict[str, str], extra: list[str] = (),
-                skip: list[str] = ()) -> list[tuple[str, list[str]]]:
-    """Checks for *changed*; *skip* drops test files already proven unchanged (ship reuse)."""
+def own_tests(changed: list[str], tests: dict[str, str]) -> list[str]:
+    """Test files the change itself adds or edits: the only tests a ship runs before develop.
+
+    Owner direction 2026-12-11: develop merges are fast, test execution is throttled at
+    test-branch promotion. Every other impacted test is owed to batch certification.
+    """
+    return sorted(f for f in changed if re.fullmatch(r"tests/test_[^/]+\.py", f) and f in tests)
+
+
+def plan_checks(changed: list[str], tests: dict[str, str], skip: list[str] = ()
+                ) -> list[tuple[str, list[str]]]:
+    """Static checks for *changed* plus the author's own test files (a red one blocks).
+
+    *skip* drops own test files already proven unchanged (ship reuse)."""
     py = [f for f in changed if f.endswith(".py") and (ROOT / f).exists()]
     steps: list[tuple[str, list[str]]] = []
     if py:
@@ -2015,8 +2026,7 @@ def plan_checks(changed: list[str], tests: dict[str, str], extra: list[str] = ()
     if any(f in mypy_gated() for f in changed):
         steps.append(("mypy", ["mypy"]))
     skipped = set(skip)
-    chosen = [t for t in tests_for(changed, tests) if t not in skipped]
-    chosen += [t for t in extra if t not in chosen and t not in skipped]
+    chosen = [t for t in own_tests(changed, tests) if t not in skipped]
     if chosen:
         xdist = ["-n", "auto"] if len(chosen) > 3 else []
         steps.append((f"pytest ({len(chosen)} files)", [sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", *xdist, *chosen]))
@@ -3226,17 +3236,17 @@ def _cmd_ship(a: argparse.Namespace) -> int:
         if not a.skip_checks and recheck:
             tests = {str(p.relative_to(ROOT)): p.read_text(errors="replace")
                      for p in (ROOT / "tests").glob("test_*.py")}
-            near, note = ship_impact.extra_tests(changed, tests_for(changed, tests))
+            own = own_tests(changed, tests)
+            owed, note = ship_impact.defer_impacted(
+                changed, own, tests_for(changed, tests), issue=(task or {}).get("issue"))
             if note:
                 print(f"  {note}")
-            selected = tests_for(changed, tests)
-            selected += [t for t in near if t not in selected]
-            proven, to_run, reuse_note = ship_impact.reuse(selected)
+            proven, to_run, reuse_note = ship_impact.reuse(own)
             if reuse_note:
                 print(f"  {reuse_note}")
             if proven and not to_run:
                 print(f"  pytest (0 files): {len(proven)} proven unchanged test file(s) reused")
-            for label, cmd in plan_checks(changed, tests, near, skip=proven):
+            for label, cmd in plan_checks(changed, tests, skip=proven):
                 started = time.time()
                 res, unavailable = run_headless_check(cmd)
                 if res is None:

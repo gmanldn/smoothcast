@@ -155,7 +155,10 @@ or `unverified`. A passing claim requires exact source `sha`, actual
 For nonpassing evidence, give a concrete `reason`; do not count it as green.
 An applicable check with mixed pass/skip results is not a clean pass. Retain
 actual counts and platform gaps in the human-readable evidence. The existing
-rules still refuse new/unclassified failures in checked shipments.
+rules still refuse new/unclassified failures in checked shipments. At ship
+only the test files the change adds or edits run; all other impacted tests are
+owed to batch certification and test promotion (owner direction 2026-12-11),
+so declare them `unverified`, never `passed`.
 
 Each changed path appears exactly once. For every deleted Python test file,
 `retired_tests` maps its path to `{"reason":"...", "replacements":["tests/test_new.py"]}`.

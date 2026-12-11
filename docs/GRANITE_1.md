@@ -170,7 +170,9 @@ contract and qualification remain authoritative.
    outcomes, baseline failures, skips and gaps. A checked box is not proof.
    Never report unexecuted tests or simulations as native/hardware proof.
 8. Submit source-only via the canonical serial coordinator. Run risk-weighted
-   focused checks; deferred checks stay UNVERIFIED. Only exact-SHA
+   checks: static checks plus the tests your change adds or edits; every
+   other impacted test is owed to batch certification and test promotion and
+   stays UNVERIFIED (owner direction 2026-12-11). Only exact-SHA
    qualification and applicable passing acceptance evidence permit promotion
    and closure under the existing rules. Do not hold a lease waiting for
    optional CI. No change to release authority.

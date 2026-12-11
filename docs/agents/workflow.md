@@ -11,10 +11,8 @@ push to `develop`.
 Follow [Granite 1](../GRANITE_1.md): before coding, state preserved behaviour and acceptance; add or identify tests. Before shipping, declare test impact, evidence, unverified checks and intentional test replacements.
 
 Put the [structured test-impact declaration](../TEST_IMPACT.md) in the PR body,
-bound to the final source-only head and actual merge-base (not a self-SHA
-commit). Run optional preflight in native checkouts; hosted agents declare
-unverified tests explicitly. Never invent evidence. Only the coordinator
-integrates; exact-SHA qualification governs acceptance.
+bound to the final source-only head and actual merge-base. Hosted agents declare unverified tests explicitly. Never invent evidence.
+Only the coordinator integrates; exact-SHA qualification governs acceptance.
 
 ## Start and work
 
@@ -22,10 +20,8 @@ integrates; exact-SHA qualification governs acceptance.
    a private worktree from current `origin/develop`. Use unique
    `start --worker-slot N` (1–40): disjoint scopes first, distinct overlapping
    tickets next, at most one unknown-scope lane. Set concrete advisory scope
-   before editing. `agent.py fleet` previews slots. A shared 10-second ranking
-   snapshot never replaces live claim, pending PR and shipment fences.
-   Explicit issue or `--files` overrides advice; unmatched paths suggest
-   `start --new "title" --files a,b` (exit 3).
+   before editing. `agent.py fleet` previews slots. A shared ranking snapshot never replaces live fences.
+   Explicit issue or `--files` overrides advice; unmatched paths: `start --new "title" --files a,b` (exit 3).
    `agent.py scope-check a,b` is read-only; exit 1 means exclusive overlap.
    Legacy/manual exclusive locks are respected; advisory scopes never block
    distinct tickets. Retry definite contention in the assigned lane at most
@@ -34,9 +30,10 @@ integrates; exact-SHA qualification governs acceptance.
    Never set `SMOOTHCAST_PYTEST_PERMIT=0` except for nested runs; it bypasses the host-wide test permit (#3271).
 2. Stage a small change's **named files** and ship via
    `python3 scripts/agent.py ship --message "fix: concrete outcome (Refs #N)"`.
-   **Lazy, risk-weighted CI**: skip optional checks that delay a coherent slice
-   and report them UNVERIFIED; correctness, safety and mandatory integrity
-   checks stay required. A reproduced baseline failure is recorded (with its
+   **Develop merges are fast**: ship runs static checks and
+   your own changed tests; other impacted tests are owed to batch certification.
+   **Lazy, risk-weighted CI**: report skipped optional checks UNVERIFIED;
+   correctness, safety and mandatory integrity checks stay required. A reproduced baseline failure is recorded (with its
    test ID) but does not block unrelated integration; new or unclassified
    failures still do, and nothing red counts as acceptance. A failing check
    prints a bounded summary; full output stays private in
@@ -104,8 +101,8 @@ Windows JUnit; missing, skipped or failed cases block closure. Sweep order, sele
 Canonical SemVer lives in `src/version.py`; `scripts/ci/sync_pyproject.py`
 mirrors it into packaging. Every ticket PR advances exactly one PATCH relative
 to current develop; private work-in-progress commits allocate no public version
-and source work never edits release metadata. `ship` rebases, runs optional
-checks, then appends one version-only commit with subject
+and source work never edits release metadata. `ship` rebases, runs static
+checks and your own changed tests, then appends one version-only commit with subject
 `chore(version): advance shipment PATCH [sc-auto-patch]`
 (`scripts/ci/ship_patch.py:shipment_source`), bound to the preceding source SHA
 by BUILD_ALLOCATION; same-PATCH candidates conflict, never merge silently.

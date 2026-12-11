@@ -56,9 +56,9 @@ Elegance first: simplest coherent design, explicit ownership, bounded work;
 protect correctness and efficiency with tests.
 [Design principle](docs/GRANITE_1.md#elegance-before-optimisation).
 
-Small PRs; skipped checks UNVERIFIED. `worddone` means integrated, not
-CI/hardware passed. Record baseline red; new regressions block checked
-shipments; MINOR/MAJOR need full regression. Lease/branch/version guards apply. **Never launch the real GUI or control real
+Ship: static checks + your own tests; other impacted tests owed to batch certification. `worddone` means integrated, not
+CI/hardware passed. Record baseline red; new regressions block;
+MINOR/MAJOR need full regression. Lease/branch/version guards apply. **Never launch the real GUI or control real
 receivers in tests.** Use `scripts/test_gui_isolated.py`; full suite
 `python3 -m pytest -q tests`. [Granite 1 rules](docs/GRANITE_1.md) · [Testing](docs/agents/testing.md).
 Follow [Ponytail](.kilo/skills/ponytail/SKILL.md) and
