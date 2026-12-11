@@ -80,5 +80,5 @@ def test_failed_queue_delivery_is_logged_with_a_code(tmp_path, monkeypatch):
     worker.join(10)
     row = jobs.snapshot("o")[0]
     assert row["stage"] == "delivery_uncertain"
-    assert logged == [("Link download queue delivery failed", "runtime.background_job_failed")]
+    assert logged == [("[site:link_delivery] Link download queue delivery failed", "runtime.background_job_failed")]
     jobs.close()

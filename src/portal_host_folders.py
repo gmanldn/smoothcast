@@ -208,7 +208,8 @@ class _Repoint:
     def _abandon(self, error: BaseException) -> None:
         with self._lock:
             self._pending, self._running = None, False
-        error_log.log(f"Library indexer re-point did not run: {error}", code="runtime.background_job_failed")
+        error_log.log(error_log.site_tag("library_repoint_abandoned")
+                      + f"Library indexer re-point did not run: {error}", code="runtime.background_job_failed")
 
     def _drain(self) -> None:
         while True:
@@ -220,7 +221,8 @@ class _Repoint:
             try:
                 job[0](job[1])
             except Exception:  # noqa: BLE001 - re-point failure is logged; the saved folders stay
-                error_log.log("Library indexer re-point failed after a folder change",
+                error_log.log(error_log.site_tag("library_repoint")
+                              + "Library indexer re-point failed after a folder change",
                               exc_info=True, code="runtime.background_job_failed")
 
 

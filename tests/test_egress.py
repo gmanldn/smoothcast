@@ -165,7 +165,7 @@ def test_rfc1918_predicate_is_strict_and_native_peer_uses_it():
 UNMIGRATED_REASONS = {
     "house_cli.py": "operator-typed target of their own SmoothCast server (name or localhost); no remote content is fetched on a third party's behalf",
     "mesh_http.py": "peers are numeric LAN literals gated by mesh_model.is_lan_address (shared egress predicate); no names, no redirects followed",
-    "mesh_acquisition_transfer.py": "worker endpoint is a numeric LAN literal gated by mesh_model.is_lan_address (shared predicate); no redirects followed",
+    "mesh_acquisition_fetch.py": "worker endpoint is a numeric LAN literal gated by mesh_model.is_lan_address (shared predicate); no redirects followed",
     "mesh_transport.py": "pinned-certificate native peers; endpoint restricted by egress.is_rfc1918, no redirects",
     "cast_discovery.py": "mDNS/zeroconf browse only; discovers devices and opens no URL or HTTP connection (audited #2890)",
     "dlna.py": "renderer URLs must be strict RFC 1918 IPv4 literals (egress.is_rfc1918), http only, no credentials, host pinned to the SSDP sender, http.client follows no redirects",

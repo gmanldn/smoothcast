@@ -216,6 +216,14 @@ LIVE_CSS += r"""
 #dashboard #homePanel #playback #quickCastCard .primary-action,#dashboard #homePanel #playback #quickCastCard #identifyExternal{grid-column:auto;min-width:0;min-height:44px;font-size:.85rem;white-space:normal;overflow-wrap:anywhere}
 #dashboard #homePanel #playback #quickCastCard .actions a,#dashboard #homePanel #playback #quickCastCard .actions button{min-width:0;font-size:.85rem;white-space:normal}
 #playback #quickCastStatus,#playback #externalAcquireStatus{margin:var(--sc-space-xs) 0 0}
+#playback #quickCastLive{grid-column:1/-1;margin:var(--sc-space-xs) 0 0;padding:var(--sc-space-xs) var(--sc-space-sm);border-left:3px solid var(--nav-outline);border-radius:var(--sc-radius-sm);background:color-mix(in srgb,var(--info) 9%,var(--card));color:var(--text);font-size:.86rem;font-weight:600;overflow-wrap:anywhere}
+#playback #quickCastLive[hidden]{display:none}
+dialog#castConfirm{background:var(--card);color:var(--text);border:1px solid var(--nav-outline);border-radius:var(--sc-radius-md);max-width:min(92vw,440px);width:100%;padding:var(--sc-space-lg)}
+dialog#castConfirm::backdrop{background:var(--scrim)}
+dialog#castConfirm h2{margin:0 0 var(--sc-space-sm);font-size:1.15rem;color:var(--info);overflow-wrap:anywhere}
+dialog#castConfirm p{margin:0 0 var(--sc-space-md);color:var(--muted);overflow-wrap:anywhere}
+dialog#castConfirm .actions{display:grid;grid-template-columns:1fr 1fr;gap:var(--sc-space-sm);margin:0}
+dialog#castConfirm .actions button{min-height:48px;min-width:0}
 #dashboard #homePanel #playback .home-actions{grid-template-columns:repeat(4,minmax(0,1fr));margin:0 0 var(--sc-space-sm);gap:var(--sc-space-xs)}
 #dashboard #homePanel #playback .home-actions[hidden]{display:none}
 #dashboard #homePanel #playback .home-actions .home-action{min-width:0;background:var(--input);padding:var(--sc-space-xs) var(--sc-space-sm);box-shadow:none}

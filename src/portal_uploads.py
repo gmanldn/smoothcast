@@ -18,13 +18,15 @@ import sqlite3
 import stat
 import threading
 import time
-import unicodedata
 from typing import BinaryIO, Callable
 
 import cache_privacy
 import early_cast_policy
 import growing_http
 import media_catalogue
+from portal_upload_identity import (  # noqa: F401 - re-exported
+    FINGERPRINT_SAMPLE_BYTES, _SAMPLE_FINGERPRINT, _cached_content_stat, _content_stat, sampled_fingerprint)
+from portal_upload_names import AUDIO_SUFFIXES, VIDEO_SUFFIXES, UploadError, _safe_name  # noqa: F401
 from portal_upload_mp4 import _Mp4IndexCursor, _mp4_index_at_front, _mp4_index_state  # noqa: F401
 from portal_upload_sidecar import discard_examined_sidecar, sidecar_identity
 import room_checkpoint
@@ -72,12 +74,6 @@ _STORAGE_PARTIAL_SUFFIX = ".storage-partial"
 
 ANNOUNCE_TTL_SECONDS = 15 * 60
 ANNOUNCE_MAX = 100
-VIDEO_SUFFIXES = frozenset({
-    ".mp4", ".m4v", ".mkv", ".mov", ".avi", ".webm", ".ts", ".mpeg", ".mpg", ".wmv",
-})
-AUDIO_SUFFIXES = frozenset({
-    ".mp3", ".aac", ".m4a", ".flac", ".ogg", ".opus", ".wav", ".aiff", ".aif",
-})
 # Start casting while a large upload is still arriving, once this much is
 # buffered. FFmpeg transcodes with ``-readrate``, so on a LAN the transfer
 # stays well ahead of playback and never catches the end of the file.
@@ -97,48 +93,8 @@ _INDEXED_SUFFIXES = frozenset({".mp4", ".m4v", ".mov"})
 _CONTENT_RANGE = re.compile(r"bytes ([0-9]{1,13})-([0-9]{1,13})/([0-9]{1,13})\Z")
 _UPLOAD_ID = re.compile(r"[A-Za-z0-9_-]{32}\Z")
 _SESSION_OWNER_TOKEN = re.compile(r"[A-Za-z0-9_-]{43}\Z")
-# Browser v3 recognition sample (``firstChunkHash``): first, middle and last
-# 64 KiB blocks. Not a content digest; a reuse match is confirmed against the
-# stored file's verified full SHA-256 identity (#4014).
-FINGERPRINT_SAMPLE_BYTES = 64 * 1024
-_SAMPLE_FINGERPRINT = re.compile(r"[0-9a-f]{16}\Z")
 # At most this many stored files wait for a background SHA-256 re-check.
 MAX_PENDING_VERIFICATIONS = 16
-
-
-def sampled_fingerprint(path: Path, size: int) -> str:
-    """Python twin of the browser's v3 ``firstChunkHash``; reads at most 192 KiB."""
-    mask = 0xFFFFFFFF
-    width = min(size, FINGERPRINT_SAMPLE_BYTES)
-    offsets = list(dict.fromkeys((0, (size - width) // 2, size - width)))
-    a, b = 0x811C9DC5, 0x9E3779B9
-    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | _O_BINARY)
-    with os.fdopen(fd, "rb") as source:
-        if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
-            raise ValueError("fingerprint source must be a regular file")
-        for offset in offsets:
-            n = offset
-            while n > 0:
-                byte = n % 256
-                a = ((a ^ byte) * 0x01000193) & mask
-                b = ((b ^ byte) * 0x85EBCA6B) & mask
-                n //= 256
-            source.seek(offset)
-            block = source.read(width)
-            if len(block) != width:
-                raise ValueError("stored file is shorter than its recorded size")
-            for byte in block:
-                a = ((a ^ byte) * 0x01000193) & mask
-                b = ((b ^ byte) * 0x85EBCA6B) & mask
-    return f"{a:08x}{b:08x}"
-
-
-def _content_stat(path: Path) -> tuple[int, int, int]:
-    """Cheap identity of a stored regular file: size, mtime_ns and inode."""
-    info = path.lstat()
-    if not stat.S_ISREG(info.st_mode):
-        raise ValueError("stored media must be a regular file")
-    return (info.st_size, info.st_mtime_ns, info.st_ino)
 
 
 def is_progressively_castable(name: str, path: Path) -> bool:
@@ -177,16 +133,6 @@ def negotiate_chunk_size(rtt_ms: object = None, throughput_bps: object = None) -
     return max(MIN_CHUNK_SIZE, min(CHUNK_SIZE, size))
 
 
-class UploadError(ValueError):
-    """A safe rejection from the authenticated portal upload protocol."""
-
-    def __init__(self, status: int, message: str, *, code: str | None = None) -> None:
-        super().__init__(message)
-        self.status = status
-        self.message = message
-        self.code = code
-
-
 def default_upload_root() -> Path:
     cache = os.environ.get("XDG_CACHE_HOME") or str(paths.home() / ".cache")
     default = Path(cache) / paths.APP_DIR / "portal-uploads"
@@ -196,23 +142,6 @@ def default_upload_root() -> Path:
     import storage_folder
     selected = storage_folder.configured(Path(__file__).resolve().parents[1])
     return selected / "portal-uploads" if selected is not None else default
-
-
-def _safe_name(value: object) -> tuple[str, str, bool]:
-    if not isinstance(value, str):
-        raise UploadError(400, "Choose an audio or video file to upload")
-    name = unicodedata.normalize("NFC", value.strip()).replace("\\", "/").rsplit("/", 1)[-1]
-    try:
-        too_long = len(name.encode("utf-8")) > 240
-    except UnicodeEncodeError:  # lone surrogate (JSON \ud800 escape)
-        too_long = True
-    if (not name or too_long
-            or any(ord(char) < 32 or ord(char) == 127 for char in name)):
-        raise UploadError(400, "Rename this file and try uploading it again.")
-    suffix = Path(name).suffix.lower()
-    if suffix not in VIDEO_SUFFIXES | AUDIO_SUFFIXES:
-        raise UploadError(422, "Choose a supported audio or video file")
-    return name, suffix, suffix in AUDIO_SUFFIXES
 
 
 @dataclass
@@ -273,19 +202,6 @@ class _Upload:
     # A failed metadata publication can leave either durable offset on disk.
     # Preserve the fsynced suffix until the old checkpoint is durably restored.
     checkpoint_uncertain: bool = False
-
-
-def _cached_content_stat(value: object, digest: str, path: Path) -> tuple[int, int, int] | None:
-    """Trust a persisted SHA-256 identity only while the file's stat still matches."""
-    if (not isinstance(value, dict) or value.get("sha256") != digest
-            or not isinstance(value.get("stat"), list) or len(value["stat"]) != 3
-            or any(type(part) is not int for part in value["stat"])):
-        return None
-    cached = tuple(value["stat"])
-    try:
-        return cached if _content_stat(path) == cached else None
-    except (OSError, ValueError):
-        return None
 
 
 def _cancel_progress(upload: _Upload) -> None:

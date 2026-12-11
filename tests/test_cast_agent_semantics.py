@@ -635,7 +635,8 @@ def test_state_events_are_journalled_in_order_and_samples_are_not(tmp_path):
     assert [m["event"] for m in lines] == ["loaded", "finished", "ended"]
     assert [m["seq"] for m in lines] == sorted(m["seq"] for m in lines)
     assert all(m["data"]["session"] == sid for m in lines)
-    assert (path.stat().st_mode & 0o777) == 0o600
+    if sys.platform != "win32":                      # Windows has no POSIX permission bits
+        assert (path.stat().st_mode & 0o777) == 0o600
 
 
 def test_the_journal_rotates_once_and_stays_bounded(tmp_path):
@@ -806,3 +807,13 @@ def test_random_command_storms_keep_every_invariant(seed):
     assert seqs == sorted(set(seqs))
     for message in rig.agent.ring:
         proto.parse_event(proto.decode(proto.encode(message)))
+
+
+def test_the_journal_appends_where_os_has_no_o_cloexec(tmp_path, monkeypatch):
+    """Windows' os module has no O_CLOEXEC (and needs O_BINARY): the flag is optional, not required."""
+    monkeypatch.delattr(cast_agent.os, "O_CLOEXEC", raising=False)
+    path = tmp_path / "j"
+    journal = cast_agent.Journal(path)
+    journal.append(b"one\n")
+    journal.append(b"two\n")
+    assert path.read_bytes() == b"one\ntwo\n" and journal.errors == 0

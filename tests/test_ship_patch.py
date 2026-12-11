@@ -234,6 +234,14 @@ class PatchShipTests(unittest.TestCase):
         self.addCleanup(os.chdir, previous_cwd)
         self.assertEqual(first_parent_peak(base), (1, 2, 51))
         self.assertEqual(recovery_version(base), (1, 2, 52))
+        # #5535: historical blobs are parsed once per process; a repeat costs
+        # only the current revision, and still reports the same high-water.
+        import check_version_history
+        from unittest import mock
+        with mock.patch.object(check_version_history, "parse_version",
+                               wraps=check_version_history.parse_version) as parse:
+            self.assertEqual(first_parent_peak(base), (1, 2, 51))
+        self.assertEqual(parse.call_count, 1)
         with self.assertRaises(VersionHistoryError):
             first_parent_peak(missing)  # current base must still have a version
         path.write_text("invalid version source!", encoding="utf-8")
