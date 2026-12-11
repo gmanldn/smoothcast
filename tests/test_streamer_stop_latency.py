@@ -9,7 +9,7 @@ import streamer
 
 _SLOW = (
     "import signal, sys, time\n"
-    "signal.signal(signal.SIGTERM, lambda *a: (time.sleep(0.5), sys.exit(0)))\n"
+    "signal.signal(signal.SIGTERM, lambda *a: (time.sleep(1.0), sys.exit(0)))\n"
     "print('ready', flush=True)\n"
     "time.sleep(60)\n"
 )
@@ -44,7 +44,7 @@ def test_stop_overlaps_encoder_and_server_shutdown(monkeypatch, tmp_path):
     session.stop("dev", send_stop=False)
     elapsed = time.monotonic() - started
     assert all(child.poll() is not None for child in children)
-    assert elapsed < 0.85, f"serial shutdown took {elapsed:.2f}s"
+    assert elapsed < 1.7, f"serial shutdown took {elapsed:.2f}s"
 
 
 def test_stop_still_kills_and_reaps_a_child_that_ignores_the_signal(monkeypatch, tmp_path):

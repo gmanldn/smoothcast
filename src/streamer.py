@@ -1050,8 +1050,8 @@ def _terminate_all(*procs) -> None:
         try:
             _signal_group_or_proc(proc, getattr(signal, "SIGKILL", signal.SIGTERM))
             proc.wait(timeout=2)   # reap: never leave the killed child a zombie
-        except (OSError, subprocess.SubprocessError):
-            pass
+        except (OSError, subprocess.SubprocessError) as exc:
+            _ATTEMPT_LOG.debug("child did not exit after SIGKILL: %s", exc)
 
 
 # Plan (#822): record transcode start/stop/failure as typed local activity at
