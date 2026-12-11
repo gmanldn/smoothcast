@@ -22,6 +22,9 @@ from pathlib import Path
 import platform
 import re
 import shutil
+import sqlite3
+import stat
+from contextlib import closing
 import subprocess
 import sys
 import time
@@ -232,6 +235,88 @@ def background_job_site_counts(lines: list[str]) -> dict[str, int]:
     return _error_log.group_by_site([ln for ln in lines if _ENTRY_START.match(ln)])
 
 
+def _sqlite_file_bytes(path: Path, *, missing=None) -> int | None:
+    """Stat only a regular file; never follow a final-component symlink."""
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return missing
+    if not stat.S_ISREG(info.st_mode):
+        raise OSError("not a regular database file")
+    return info.st_size
+
+
+def sqlite_storage(path: Path) -> dict:
+    """Bounded read-only storage metadata, never a repair or integrity scan.
+
+    File sizes are sampled separately from the SQLite transaction. A read-only
+    WAL connection may participate in SQLite shared-memory bookkeeping.
+    """
+    result: dict = {"status": "unavailable", "main_bytes": None,
+                    "wal_bytes": None, "journal_bytes": None,
+                    "page_size": None, "page_count": None, "free_pages": None,
+                    "free_bytes": None, "journal_mode": None, "schema_version": None}
+    try:
+        result["main_bytes"] = _sqlite_file_bytes(path)
+        if result["main_bytes"] is None:
+            result["status"] = "missing"
+            return result
+        for suffix, key in (("-wal", "wal_bytes"), ("-journal", "journal_bytes")):
+            result[key] = _sqlite_file_bytes(path.with_name(path.name + suffix), missing=0)
+        _sqlite_file_bytes(path.with_name(path.name + "-shm"))
+        with closing(sqlite3.connect(path.absolute().as_uri() + "?mode=ro",
+                                    uri=True, timeout=0.05, isolation_level=None)) as db:
+            db.execute("PRAGMA query_only=ON")
+            db.execute("PRAGMA trusted_schema=OFF")
+            db.execute("BEGIN")
+            facts = {name: db.execute("PRAGMA " + pragma).fetchone()[0]
+                     for name, pragma in (("page_size", "page_size"), ("page_count", "page_count"),
+                                          ("free_pages", "freelist_count"),
+                                          ("journal_mode", "journal_mode"),
+                                          ("schema_version", "user_version"))}
+            db.rollback()
+        if facts["journal_mode"] not in {"delete", "truncate", "persist", "wal", "memory", "off"}:
+            facts["journal_mode"] = None
+        facts["free_bytes"] = facts["free_pages"] * facts["page_size"]
+        result.update(facts, status="available")
+    except sqlite3.Error as exc:
+        code = getattr(exc, "sqlite_errorcode", None)
+        if store.is_sqlite_corruption(exc):
+            result["status"] = "corrupt"
+        elif ((isinstance(code, int) and code & 0xff in (5, 6))
+              or (code is None and str(exc) in ("database is locked", "database table is locked"))):
+            result["status"] = "busy"
+    except (OSError, ValueError):
+        pass  # never publish a path, raw exception or false zero
+    return result
+
+
+def sqlite_diagnostics(home: Path) -> dict:
+    """Actual runtime capability and fixed customer database inventory."""
+    capabilities: dict = {"fts5": None, "trigram": None}
+    try:
+        with closing(sqlite3.connect(":memory:")) as db:
+            for name, tokenizer in (("fts5", "unicode61"), ("trigram", "trigram")):
+                try:
+                    db.execute(f"CREATE VIRTUAL TABLE {name} USING fts5(text, tokenize='{tokenizer}')")
+                    capabilities[name] = True
+                except sqlite3.Error as exc:
+                    # Only an explicit missing module/tokenizer proves unsupported.
+                    if str(exc) in ("no such module: fts5", "no such tokenizer: trigram"):
+                        capabilities[name] = False
+    except sqlite3.Error:
+        pass
+    cache = paths.legacy_cache_dir(home)
+    data = paths.data_dir(home)
+    return {"runtime_version": sqlite3.sqlite_version, "capabilities": capabilities,
+            "coverage": "default paths only; storage metadata, not integrity or latency proof",
+            "databases": {
+                "library": sqlite_storage(cache / "library_v2.sqlite3"),
+                "replicas": sqlite_storage(cache / "replicas.sqlite3"),
+                "media_knowledge": sqlite_storage(data / "media-knowledge" / "metadata.sqlite3"),
+            }}
+
+
 def collect(*, error_log=None, activity=None, config=None, home=None, server_log=None,
             receiver=None, reliability=None, receiver_learning=None, supervisor=None) -> dict:
     """Assemble the redacted diagnostic document over known-safe inputs."""
@@ -255,6 +340,7 @@ def collect(*, error_log=None, activity=None, config=None, home=None, server_log
         "platform": redact(platform.platform(), home=home_value),
         "machine": platform.machine(),
         "tools": {},
+        "sqlite": sqlite_diagnostics(Path(home_value)),
         "errors": [redact(line, home=home_value) for line in error_lines],
         # Counts per stable [code:X] tag; uncoded entries stay visible (#694).
         "error_groups": error_code_counts(error_lines),
