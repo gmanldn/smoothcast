@@ -231,4 +231,4 @@ def test_report_breaks_blocked_age_down_by_reason_separately_from_latency(monkey
     assert "  2 x draft; review blocker before admission: max 50 min" in out
     assert "  2 x queued; coordinator outcome not established: max 7 min" in out
     assert "  1 x not queued; review handoff: max 9 min" in out
-    assert any(l.startswith("integration latency") and "max 40 min" in l for l in out)
+    assert any(line.startswith("integration latency") and "max 40 min" in line for line in out)
