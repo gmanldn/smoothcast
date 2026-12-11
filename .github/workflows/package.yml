@@ -10,6 +10,10 @@ on:
         description: Run only Windows packaging and lifecycle qualification
         type: boolean
         default: false
+      qualification:
+        description: Keep the full qualification run isolated from standalone builds
+        type: boolean
+        default: false
   push:
     branches: [develop]
     paths:
@@ -38,7 +42,7 @@ permissions:
 
 # Coalesce manual requests per ref, retain tag-specific release builds.
 concurrency:
-  group: smoothcast-package-${{ github.event_name }}-${{ github.ref }}-${{ inputs.windows_only && github.sha || 'standalone' }}
+  group: smoothcast-package-${{ github.event_name }}-${{ github.ref }}-${{ inputs.qualification && format('qualify-{0}', github.run_id) || inputs.windows_only && github.sha || 'standalone' }}
   cancel-in-progress: false
 
 # Never start the actual GUI or contact a receiver during artifact checks.
@@ -64,12 +68,15 @@ jobs:
           .packaging-venv/bin/python -m pytest -q tests/test_frozen_runtime.py
           .packaging-venv/bin/python scripts/build_release.py
           .packaging-venv/bin/python scripts/ci/archive_frozen_artifact.py
+          test -s dist/smoothcast-linux.tar.gz
+          test -s dist/smoothcast-linux.tar.gz.sha256
+          (cd dist && sha256sum -c smoothcast-linux.tar.gz.sha256)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: smoothcast-linux
           path: |
-            dist/*.tar.gz
-            dist/*.sha256
+            dist/smoothcast-linux.tar.gz
+            dist/smoothcast-linux.tar.gz.sha256
           if-no-files-found: error
 
   macos:
@@ -91,13 +98,19 @@ jobs:
           .packaging-venv/bin/python scripts/build_release.py
           .packaging-venv/bin/python scripts/ci/archive_frozen_artifact.py
           .packaging-venv/bin/python scripts/ci/build_macos_dmg.py
+          test -s dist/smoothcast-darwin.tar.gz
+          test -s dist/smoothcast-darwin.tar.gz.sha256
+          test -s dist/smoothcast-macos.dmg
+          test -s dist/smoothcast-macos.dmg.sha256
+          (cd dist && shasum -a 256 -c smoothcast-darwin.tar.gz.sha256 && shasum -a 256 -c smoothcast-macos.dmg.sha256)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: smoothcast-macos
           path: |
-            dist/*.tar.gz
-            dist/*.sha256
-            dist/*.dmg
+            dist/smoothcast-darwin.tar.gz
+            dist/smoothcast-darwin.tar.gz.sha256
+            dist/smoothcast-macos.dmg
+            dist/smoothcast-macos.dmg.sha256
           if-no-files-found: error
 
   windows:

@@ -1,0 +1,32 @@
+{
+  "widths": [
+    320,
+    1440
+  ],
+  "height": 900,
+  "panes": [
+    "homePanel",
+    "queuePanel",
+    "mediaPanel",
+    "peoplePanel",
+    "findPanel",
+    "meshPanel",
+    "screensPanel",
+    "advancedPanel"
+  ],
+  "themes": {
+    "dark": {
+      "outline": "rgb(135, 188, 232)",
+      "active": "rgb(180, 218, 250)"
+    },
+    "light": {
+      "outline": "rgb(55, 107, 153)",
+      "active": "rgb(23, 75, 122)"
+    }
+  },
+  "geometry_tolerance_px": 2,
+  "nav_min_weight": 750,
+  "nav_min_font_px": 16,
+  "touch_min_px": 44,
+  "pixel_baseline_status": "pending_review"
+}

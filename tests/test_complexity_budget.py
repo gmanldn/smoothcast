@@ -77,3 +77,40 @@ def test_ticket_digest_bytes_measured_only_with_explicit_opt_in(tmp_path, monkey
         lambda *args, **kwargs: type("Result", (), {"returncode": 1, "stdout": b""})(),
     )
     assert cr.measure(root, with_git=False, with_issue_digest=True)["ticket_digest_next_bytes"] is None
+
+
+def test_room_page_asset_fragments_remain_in_served_order():
+    from portal_page_css import CSS
+    from portal_page_finish_css import CSS as finish_css
+    from portal_page_js import JS
+    from portal_page_live_css import LIVE_CSS
+    from portal_page_update_js import JS as update_js
+    import portal_first_run
+    import portal_launcher_tab
+    import portal_music_folder
+
+    assert CSS.endswith(LIVE_CSS + finish_css)
+    assert CSS.count(finish_css) == 1
+    assert JS.endswith(update_js + portal_launcher_tab.SCRIPT + portal_music_folder.SCRIPT
+                       + portal_first_run.SCRIPT)
+    assert JS.count(update_js) == 1
+    assert 'id="updateBtn"' not in update_js  # JS binds the existing button, not a new one
+
+
+def test_upload_pipeline_is_present_once_and_in_original_execution_order():
+    from portal_page_js import JS
+
+    markers = (
+        '$("musicAutogain").addEventListener',
+        "// A bounded, in-page diagnostic trail.",
+        "function monitorText(id,value){",
+        "async function runBrowserRangeSource(",
+        "function scQuickKey(",
+        "async function restoreUpload(",
+        '$("pauseUpload").addEventListener',
+        "// Smart Upload is storage-only;",
+        "function resetSmartUpload(",
+    )
+    assert all(JS.count(marker) == 1 for marker in markers)
+    positions = [JS.index(marker) for marker in markers]
+    assert positions == sorted(positions)

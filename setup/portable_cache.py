@@ -12,15 +12,18 @@ mirror or a rolled-back answer cannot downgrade the user. Stdlib only.
 """
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import threading
+import urllib.error
 from dataclasses import dataclass
 from pathlib import Path
 
 import managed_fetch as mf
 
 BUDGET_S = 20.0
+INSTALL_BUDGET_S = 180.0  # explicit maintenance, not a responsive portable launch
 BUDGET_ENV = "SMOOTHCAST_PORTABLE_BUDGET_S"
 DISABLE_ENV = "SMOOTHCAST_PORTABLE_LATEST"       # "0" runs the checkout as before
 IN_CACHE_ENV = "SMOOTHCAST_PORTABLE_TREE"        # set in the child so it never re-resolves
@@ -106,7 +109,8 @@ def _marker(tree: Path) -> tuple[str, str] | None:
     return sha, date
 
 
-def _bounded_tip(trees: Path, state: dict, opener, budget: float) -> tuple[Path | None, str]:
+def _bounded_tip(trees: Path, state: dict, opener, budget: float, *,
+                 strict: bool = False) -> tuple[Path | None, str]:
     """Resolve and fetch the tip within ``budget`` seconds; (tree, "") or (None, reason).
 
     The work runs on a daemon thread: when the budget expires the launch simply moves on, and a
@@ -115,30 +119,48 @@ def _bounded_tip(trees: Path, state: dict, opener, budget: float) -> tuple[Path 
     out: dict = {}
 
     def work() -> None:
-        try:
-            tip = mf.latest_tip(opener)
-            if tip is None:
-                out["reason"] = "could not reach GitHub"
+        for attempt in range(2 if strict else 1):
+            try:
+                tip = mf.latest_tip_checked(opener) if strict else mf.latest_tip(opener)
+                if tip is None:
+                    out["reason"] = "could not reach GitHub"
+                    return
+                last = state.get("sha") if isinstance(state.get("sha"), str) else None
+                if not mf.is_forward(last, tip, opener):
+                    out["reason"] = "latest develop is not newer than the last run"
+                    return
+                tree = mf.fetch_stage(trees, tip, opener)
+                if _marker(tree) is None:
+                    out["reason"] = "fetched tree failed verification"
+                    return
+                out["tree"] = tree
                 return
-            last = state.get("sha") if isinstance(state.get("sha"), str) else None
-            if not mf.is_forward(last, tip, opener):
-                out["reason"] = "latest develop is not newer than the last run"
+            except mf.FetchError as exc:
+                out["reason"] = _short(exc)
+                if strict:
+                    out["error"] = exc
+                cause = exc.__cause__
+                # Retry a transient transport failure once, never a signature,
+                # archive validation, disk, rate-limit or permission refusal.
+                transient = (
+                    isinstance(cause, (TimeoutError, http.client.HTTPException))
+                    or isinstance(cause, urllib.error.HTTPError) and 500 <= cause.code < 600
+                    or isinstance(cause, urllib.error.URLError)
+                    and isinstance(cause.reason, TimeoutError)
+                )
+                if not (strict and attempt == 0 and transient):
+                    return
+            except Exception as exc:  # noqa: BLE001 - a launch never dies on the update check
+                out["reason"] = type(exc).__name__
                 return
-            tree = mf.fetch_stage(trees, tip, opener)
-            if _marker(tree) is None:
-                out["reason"] = "fetched tree failed verification"
-                return
-            out["tree"] = tree
-        except mf.FetchError as exc:
-            out["reason"] = _short(exc)
-        except Exception as exc:  # noqa: BLE001 - a launch never dies on the update check
-            out["reason"] = type(exc).__name__
 
     thread = threading.Thread(target=work, name="portable-fetch", daemon=True)
     thread.start()
     thread.join(budget)
     if thread.is_alive():
         return None, f"update check exceeded {budget:g}s"
+    if strict and not out.get("tree") and "error" in out:
+        raise out["error"]
     return out.get("tree"), out.get("reason", "update check failed")
 
 
@@ -211,3 +233,20 @@ def resolve(cache_root: Path, checkout: Path, *, opener=None, budget_s: float | 
     except Exception as exc:  # noqa: BLE001 - fail open to the checkout
         reason = reason or type(exc).__name__
     return Choice(Path(checkout), "checkout", None, _short(reason or "no cached build"))
+
+
+def resolve_install(cache_root: Path, *, opener=None, budget_s: float | None = None) -> Choice:
+    """Strict installer acquisition; no portable fallback, floor, state writes or pruning.
+
+    The operator installer independently proves ancestry of the actual installed
+    revision before any process is stopped. A previous portable run is not that
+    authority. The maintenance budget is independent of interactive launch knobs.
+    """
+    budget = INSTALL_BUDGET_S if budget_s is None else budget_s
+    tree, reason = _bounded_tip(Path(cache_root) / TREES, {}, opener, budget, strict=True)
+    if tree is None:
+        raise mf.FetchError(reason or "official develop acquisition failed")
+    marker = _marker(tree)
+    if marker is None:
+        raise mf.FetchError("official develop stage failed verification")
+    return Choice(tree, "fresh", marker[0])

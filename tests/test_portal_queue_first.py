@@ -5,6 +5,8 @@ import subprocess
 
 import pytest
 import portal
+from test_portal_pane_contract import PANES
+from test_portal_pane_navigation import _hidden_by_css
 
 
 class Layout(HTMLParser):
@@ -27,7 +29,7 @@ def test_queue_is_first_and_links_remain_discoverable():
     # Home pane leads (now playing), then Up Next, then Find (#324).
     assert ids.index("homePanel") < ids.index("playback") < ids.index("queuePanel")
     assert ids.index("queuePanel") < ids.index("findPanel")
-    assert ids.index("queue") < ids.index("linkAcquisition")
+    assert ids.index("queueAddToolbar") < ids.index("linkAcquisition") < ids.index("queue")
     assert page.ids["queueHeading"]["tabindex"] == "-1"
     assert "disabled" not in page.ids["linkInput"]
     assert "disabled" in page.ids["linkSubmit"]
@@ -84,8 +86,10 @@ def test_destination_and_link_controls_without_receiver_or_provider():
     if not shutil.which("node"):
         pytest.skip("Node.js needed for headless browser checks")
     html = portal._HTML
+    # Only the destination renderer is exercised; stop before the transport rollback
+    # helpers (they call playhead/toggle helpers this harness never defines).
     target = html[html.index("function playbackFeedback("):
-                  html.index("function applyStatus(")]
+                  html.index("let networkActivityKey")]
     links = html[html.index("function updateLinkControls("):
                  html.index("function renderLinkJobs(")]
     harness = """
@@ -127,45 +131,56 @@ assert.equal($("linkSubmit").disabled,true);
 
 
 def test_find_and_now_playing_have_exclusive_full_width_blades():
+    # Updated for the current routing (#3990/#4001/#4041): the page CSS hides every other pane
+    # with per-blade `display:none!important` rules, `mediaPanel` is a blade, and syncRoomBlade
+    # keys scrolling on `lastNavigatedHash` and only moves focus for blade/queue/upload/playback
+    # targets. Intent unchanged: each blade is exclusive and full width. The per-pane CSS
+    # contract is also asserted in test_portal_pane_contract.py / test_portal_pane_navigation.py.
     html = portal._HTML
-    for blade in ("homePanel", "queuePanel", "peoplePanel", "screensPanel", "meshPanel",
-                  "findPanel", "advancedPanel"):
+    for blade in PANES:
         assert (f'#dashboard[data-room-blade="{blade}"]>:not(nav):not(#errorDash):not(#{blade})'
                 in html), blade
+        hidden = _hidden_by_css(blade)
+        assert blade not in hidden and hidden == set(PANES) - {blade}, blade
+    assert _hidden_by_css(None) == set(PANES) - {"homePanel"}
     assert ('#dashboard:not([data-room-blade])>:not(nav):not(#errorDash):not(#homePanel)'
-            '{display:none}') in html
+            '{display:none!important}') in html
     assert ('#dashboard[data-room-blade]>#findPanel,#dashboard[data-room-blade]>#advancedPanel'
             '{grid-column:1/-1}') in html
     assert ('#dashboard[data-room-blade]>#homePanel,#dashboard[data-room-blade]>#peoplePanel,'
             '#dashboard[data-room-blade]>#screensPanel,#dashboard[data-room-blade]>#meshPanel'
             '{grid-column:1/-1}') in html
+    assert '#dashboard[data-room-blade]>#queuePanel{grid-column:1/-1}' in html
     assert 'id="findHeading" tabindex="-1"' in html
     assert 'id="roomSettingsHeading" tabindex="-1"' in html
     assert 'id="localLiveHeading" tabindex="-1"' in html
-    assert 'syncRoomBlade();\n    window.scrollTo' in html
+    assert 'syncRoomBlade();\n    lastNavigatedHash=location.hash;\n    window.scrollTo' in html
     if not shutil.which("node"):
         pytest.skip("Node.js needed for blade navigation checks")
-    router = html[html.index("  function syncRoomBlade("):
+    router = html[html.index("  let lastNavigatedHash=null;"):
                   html.index('  window.addEventListener("hashchange",()=>syncRoomBlade(true));')]
     harness = r"""
 const location={hash:""},document={activeElement:null};
-globalThis.window=globalThis.window||{scrollTo(){}};
-const make=id=>({id,attrs:{},scrolls:0,focuses:0,parent:null,closest(){return null},
+const window={scrolls:0,scrollTo(){this.scrolls++}};
+const make=id=>({id,attrs:{},scrolls:0,focuses:0,parent:null,parentElement:null,owner:null,hidden:false,
+  closest(){return this.owner},getClientRects(){return [1]},
   contains(x){return x===this||x?.parent===this},scrollIntoView(){this.scrolls++},
   focus(){this.focuses++;document.activeElement=this},setAttribute(k,v){this.attrs[k]=v},
   removeAttribute(k){delete this.attrs[k]},getAttribute(k){return this.attrs[k]??null}});
-const panels=["homePanel","queuePanel","findPanel","peoplePanel","screensPanel","meshPanel","advancedPanel"];
+const dash=make("dashboard");
+const panels=["homePanel","queuePanel","findPanel","mediaPanel","peoplePanel","screensPanel","meshPanel","advancedPanel"];
 const elements={};
-for(const id of [...panels,"queuePanel","playback","localLivePanel","uploadCard","findInput"])elements[id]=make(id);
-for(const id of panels)elements[id].closest=()=>elements[id];
-elements.findInput.parent=elements.findPanel;elements.findInput.closest=()=>elements.findPanel;
+for(const id of panels){const p=make(id);p.parentElement=dash;p.owner=p;elements[id]=p}
+// Inner elements as shipped: playback lives in Home, uploadCard in Queue, localLivePanel in Mesh.
+for(const [id,pane] of Object.entries({playback:"homePanel",uploadCard:"queuePanel",
+  localLivePanel:"meshPanel",findInput:"findPanel"})){
+  const e=make(id);e.parent=elements[pane];e.owner=elements[pane];elements[id]=e}
 for(const [head,parent] of Object.entries({queueHeading:"queuePanel",uploadHeading:"uploadCard",
   playbackHeading:"playback",homeHeading:"homePanel",findHeading:"findPanel",peopleHeading:"peoplePanel",
   screensPanelHeading:"screensPanel",meshTitle:"meshPanel",roomSettingsHeading:"advancedPanel",
   localLiveHeading:"localLivePanel"})){elements[head]=make(head);elements[head].parent=elements[parent];}
 const links=panels.map(id=>{const a=make(id);a.attrs.href="#"+id;return a});
-const dash=make("dashboard");dash.hidden=false;
-dash.contains=x=>Object.values(elements).includes(x);dash.querySelectorAll=()=>links;
+dash.contains=x=>!!x&&x!==dash&&Object.values(elements).includes(x);dash.querySelectorAll=()=>links;
 const $=id=>elements[id]||null;
 const check=(ok,msg)=>{if(!ok)throw Error(msg)};
 const current=()=>links.filter(a=>a.getAttribute("aria-current")==="page").map(a=>a.id).join(",");
@@ -176,26 +191,24 @@ check(!dash.getAttribute("data-room-blade"),"no blade at rest");
 check(current()==="homePanel","home link is current when no blade is selected");
 location.hash="#findPanel";syncRoomBlade(true);
 check(dash.getAttribute("data-room-blade")==="findPanel"&&current()==="findPanel"
-  &&elements.findHeading.focuses===1,"find blade");
+  &&elements.findHeading.focuses===1&&window.scrolls===1,"find blade");
 location.hash="#advancedPanel";syncRoomBlade(true);
 check(dash.getAttribute("data-room-blade")==="advancedPanel"&&current()==="advancedPanel"
   &&elements.roomSettingsHeading.focuses===1,"settings blade");
 location.hash="#queuePanel";syncRoomBlade(true);
-check(dash.getAttribute("data-room-blade")==="queuePanel"&&current()==="queuePanel"&&elements.queuePanel.scrolls===1
-  &&elements.queueHeading.focuses===1,"queue scrolls and focuses its heading");
+check(dash.getAttribute("data-room-blade")==="queuePanel"&&current()==="queuePanel"
+  &&window.scrolls===3&&elements.queueHeading.focuses===1,"queue scrolls to top and focuses its heading");
 location.hash="#playback";syncRoomBlade(true);
-check(!dash.getAttribute("data-room-blade")&&elements.playback.scrolls===1
-  &&elements.playbackHeading.focuses===1,
-  "leaving a blade for the playback anchor scrolls to it and focuses its heading");
-location.hash="";syncRoomBlade(true);
-location.hash="#playback";syncRoomBlade(true);
-check(elements.playback.scrolls===1&&elements.playbackHeading.focuses===1,
-  "playback from the overview does not move focus (no blade selected yet)");
+check(dash.getAttribute("data-room-blade")==="homePanel"&&current()==="homePanel"
+  &&elements.playback.scrolls===1&&elements.playbackHeading.focuses===1,
+  "playback lives in the Home blade: selects it, scrolls to it and focuses its heading");
 document.activeElement=elements.findInput;location.hash="#findInput";syncRoomBlade(true);
 check(dash.getAttribute("data-room-blade")==="findPanel"&&elements.findInput.scrolls===1
-  &&elements.findHeading.focuses===1,"a deep link keeps the focused input");
+  &&elements.findHeading.focuses===1&&document.activeElement===elements.findInput,
+  "a deep link keeps the focused input");
 location.hash="#localLivePanel";syncRoomBlade(true);
-check(!dash.getAttribute("data-room-blade"),"the live panel lives inside the mesh blade");
+check(dash.getAttribute("data-room-blade")==="meshPanel"&&elements.localLivePanel.scrolls===1
+  &&elements.localLiveHeading.focuses===0,"the live panel lives inside the mesh blade and is scrolled to");
 location.hash="#homePanel";dash.hidden=true;syncRoomBlade(true);
 check(elements.homeHeading.focuses===0,"a signed-out page does not steal focus");
 dash.hidden=false;syncRoomBlade(true);
@@ -205,3 +218,63 @@ check(!dash.getAttribute("data-room-blade")&&current()==="homePanel","home clear
 """
     subprocess.run(["node", "-"], input=harness + router + checks,
                    text=True, check=True, timeout=30)
+
+
+def test_queue_workspace_consolidates_controls_without_losing_routes():
+    html = portal._HTML
+    page = Layout()
+    page.feed(html)
+    ids = list(page.ids)
+    assert ids.index("queueAddToolbar") < ids.index("queueContribution") < ids.index("queue") < ids.index("queueManagement")
+    assert ids.index("queueManagement") < ids.index("queueMeshLink") < ids.index("queueFeedback")
+    assert ids.index("queueAddToolbar") < ids.index("openUploadEntry") < ids.index("queueHeading") < ids.index("queue")
+    assert ids.index("queueContribution") < ids.index("uploadCard")
+    assert ids.index("uploadCard") < ids.index("linkAcquisition") < ids.index("queueTransferSummary") < ids.index("queueHelp") < ids.index("queue")
+    assert "open" not in page.ids["queueHelp"]
+    assert "How uploads and Play now work" not in html
+    assert 'class="upload-view-queue"' not in html
+    for control in ("selectVisibleQueue", "clearQueueSelection", "moveSelectedEarlier",
+                    "moveSelectedLater", "removeSelectedQueue", "clearQueue", "videoFile",
+                    "uploadQueue", "uploadButton", "pauseUpload", "cancelUpload",
+                    "transferJourney", "transferRate", "transferEta", "transferTech",
+                    "linkInput", "linkSubmit", "openFindEntry"):
+        assert control in page.ids
+    assert page.ids["openUploadEntry"]["href"] == "#uploadCard"
+    assert page.ids["openLinkAcquisition"]["href"] == "#linkAcquisition"
+    assert page.ids["openFindEntry"]["href"] == "#findPanel"
+    assert page.ids["queueAddToolbar"]["aria-labelledby"] == "contributeHeading"
+    assert page.ids["queueShareFolder"]["aria-label"] == "Add a library folder as a mesh shared source"
+    for ident in ("openUploadEntry", "queueAddNext", "openLinkAcquisition", "openFindEntry", "queueShareFolder"):
+        assert page.ids[ident]["title"]
+    assert "main:has(#dashboard:not([hidden])){width:100%;max-width:none;" in html
+
+
+def test_queue_feedback_has_no_idle_approval_message():
+    html = portal._HTML
+    page = Layout()
+    page.feed(html)
+    assert page.ids["queueFeedback"]["role"] == "status"
+    assert page.ids["queueFeedback"]["aria-live"] == "polite"
+    assert 'id="queueFeedback" class="field-hint" role="status" aria-live="polite"></p>' in html
+    assert "#queuePanel #queueFeedback:empty{" in html
+    assert "Changes are confirmed by the room." not in html
+
+
+def test_queue_adaptive_detail_has_all_contribution_routes():
+    page = Layout()
+    page.feed(portal._HTML)
+    for ident, target in (("openUploadEntry", "#uploadCard"), ("queueAddNext", "#uploadCard"),
+                          ("openLinkAcquisition", "#linkAcquisition"), ("openFindEntry", "#findPanel"),
+                          ("queueShareFolder", "#hostFolders")):
+        assert page.ids[ident]["href"] == target
+    assert "hidden" in page.ids["queueShareFolder"]
+    assert "open" not in page.ids["queueTransferDiagnostics"]
+
+
+def test_idle_queue_review_is_hidden_until_media_selection():
+    page = Layout()
+    page.feed(portal._HTML)
+    assert page.ids["uploadCard"]["data-review"] == "idle"
+    assert '#uploadCard[data-review="idle"]>:is(#videoFile,#uploadSelectionHint,#uploadSelectionSummary,.toggle,.actions){display:none}' in portal._HTML
+    assert "card.dataset.review=files.length||pendingUpload||batchFiles||uploading" in portal._HTML
+    assert 'document.querySelector("#queueHelp .help-body")' in portal._HTML

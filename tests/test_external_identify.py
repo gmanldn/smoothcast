@@ -1,0 +1,234 @@
+"""Typed title for an unrecognised external stream (#4241): search, confirm, show.
+
+Catalogue answers are canned; every generated URL must still pass the pinned
+catalogue allowlist. The journey runs in real Chromium against a loopback room.
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+import catalogue_https
+import external_identify
+from headless_external import ExternalPlayback
+from test_portal import decode, login
+from test_sender_companion import MIRROR, _live_shows, journey, room  # noqa: F401 - fixtures
+
+FILMS = {"results": [
+    {"kind": "feature-movie", "trackName": "Field of Dreams", "releaseDate": "1989-05-05T07:00:00Z",
+     "trackTimeMillis": 6412000},
+    {"kind": "feature-movie", "trackName": "Field of Dreams 2: Lockout", "releaseDate": "2011-01-01T08:00:00Z",
+     "trackTimeMillis": 5400000},
+    {"kind": "feature-movie", "trackName": "Dreams", "releaseDate": "1990-05-11T07:00:00Z"},
+    {"kind": "song", "trackName": "Field of Dreams", "releaseDate": "2001-01-01T00:00:00Z"},
+]}
+SHOWS = [
+    {"show": {"id": 1255, "name": "Curb Your Enthusiasm", "premiered": "2000-10-15", "averageRuntime": 30,
+              "image": {"original": "https://static.tvmaze.com/uploads/images/original_untouched/1/2.jpg"}}},
+    {"show": {"id": 9, "name": "Unrelated Programme", "premiered": "2010-01-01"}},
+]
+EPISODE = {"season": 5, "number": 9, "name": "The Korean Bookie", "runtime": 28}
+
+
+def catalogue(url):
+    catalogue_https.endpoint(url)  # only allowlisted catalogue routes are ever requested
+    if url.startswith("https://itunes.apple.com/search?"):
+        return FILMS
+    if "/episodebynumber?" in url:
+        return EPISODE if "/shows/1255/" in url else None
+    return SHOWS if "q=curb" in url.lower() else []
+
+
+@pytest.mark.parametrize("typed,expected", [
+    ("Field of Dreams", ("Field of Dreams", None, None, None)),
+    ("  field of dreams (1989) ", ("field of dreams", 1989, None, None)),
+    ("Field of Dreams 1989", ("Field of Dreams", 1989, None, None)),
+    ("curb your enthusiasm s05e09", ("curb your enthusiasm", None, 5, 9)),
+    ("2001", ("2001", None, None, None)),
+])
+def test_parse_reads_title_year_and_episode(typed, expected):
+    assert external_identify.parse(typed) == expected
+
+
+@pytest.mark.parametrize("typed", ["", " ", "x", None, 7, "a" * 121, "Show S01E00", "//@@::"])
+def test_parse_refuses_text_with_nothing_to_search(typed):
+    assert external_identify.parse(typed) is None
+
+
+def test_film_candidates_rank_the_exact_title_first_and_tolerate_a_typo():
+    found = external_identify.candidates("field of dreams", catalogue)
+    assert [c["label"] for c in found] == ["Movie: Field of Dreams (1989)", "Movie: Field of Dreams 2: Lockout (2011)"]
+    assert found[0]["runtime"] == 6412.0 and found[0]["query"] == ("film", "field of dreams", 1989, 0)
+    assert external_identify.candidates("feild of dreems", catalogue)[0]["label"] == "Movie: Field of Dreams (1989)"
+    assert external_identify.candidates("field of dreams 2011", catalogue)[0]["year"] == 2011  # a typed year decides
+    assert external_identify.candidates("zzzz qqqq", catalogue) == []
+
+
+def test_episode_and_series_candidates_come_from_the_tv_catalogue():
+    episode = external_identify.candidates("Curb Your Enthusiasm S05E09", catalogue)
+    assert [c["label"] for c in episode] == ["Episode: Curb Your Enthusiasm S05E09 – The Korean Bookie"]
+    assert episode[0]["runtime"] == 28 * 60
+    assert episode[0]["query"] == ("episode", "curb your enthusiasm (2000)", 5, 9)
+    series = external_identify.candidates("curb your enthusiasm", catalogue)[0]
+    assert series["label"] == "TV series: Curb Your Enthusiasm (2000)" and series["runtime"] == 1800
+    assert series["artwork"].startswith("https://static.tvmaze.com/")
+
+
+def test_a_failing_or_cancelled_catalogue_yields_no_guess():
+    def broken(_url):
+        raise OSError("offline")
+
+    assert external_identify.candidates("field of dreams", broken) == []
+    assert external_identify.candidates("field of dreams", catalogue, lambda: True) == []
+
+
+def _model(now):
+    model = ExternalPlayback(clock=lambda: now[0], cfg=lambda: {
+        "external_duration_lookup": False, "external_title_duration_lookup": False})
+    model.observe("Living Room TV", {**MIRROR, "current_time": 409}, ours=False)
+    return model
+
+
+def test_confirmed_identity_gives_title_length_and_an_estimated_playhead_for_this_stream_only():
+    now = [100.0]
+    model = _model(now)
+    view = model.snapshot()
+    assert view["needs_identity"] and not view["identified"] and view["title"] == "Title unavailable"
+    session = model.identity_session()
+    assert not model.confirm_identity("other", "X", None, 60.0)
+    assert model.confirm_identity(session, "Field of Dreams", ("film", "field of dreams", 1989, 0), 6412.0)
+    view = model.snapshot()
+    assert (view["title"], view["duration"], view["duration_label"]) == ("Field of Dreams", 6412.0, "1:46:52 (estimated)")
+    assert view["catalogue_identity"] == ("film", "field of dreams", 1989, 0)
+    assert view["identified"] and not view["needs_identity"] and view["can_seek"] is False
+    assert view["duration_provenance"] == "provider" and view["position"] == 409  # counted from the cast start
+    now[0] += 10
+    assert model.snapshot()["position"] == 419
+
+    assert model.confirm_identity(session, "Field of Dreams", None, 6412.0, position=3750)  # "now at 1:02:30"
+    assert model.snapshot()["position"] == 3750
+    now[0] += 5
+    assert model.snapshot()["position"] == 3755
+    now[0] += 7000
+    assert model.snapshot()["position"] == 6412.0  # never past the end
+
+    model.forget_identity()
+    assert model.snapshot()["needs_identity"] and model.snapshot()["title"] == "Title unavailable"
+    assert model.confirm_identity(session, "Field of Dreams", None, 6412.0)
+    model.observe("Living Room TV", {**MIRROR, "receiver_session_id": "session-b"}, ours=False)
+    view = model.snapshot()
+    assert view["title"] == "Title unavailable" and view["needs_identity"]  # another cast starts clean
+
+
+def test_recognised_streams_and_paired_tabs_are_never_asked():
+    model = ExternalPlayback(cfg=lambda: {"external_duration_lookup": False,
+                                          "external_title_duration_lookup": False})
+    model.observe("TV", {"player_state": "PLAYING", "title": "Almost Famous (2000)", "current_time": 4,
+                         "display_name": "Default Media Receiver", "duration": 7300,
+                         "media_session_id": 3}, ours=False)
+    assert not model.snapshot()["needs_identity"]
+    model.observe("TV", MIRROR, ours=False)
+    assert model.snapshot()["needs_identity"]
+    token = model.bind_sender()
+    assert model.report_sender(token, 1, {"title": "Shared tab", "duration": 60, "position": 1,
+                                          "paused": False, "rate": 1})
+    assert not model.snapshot()["needs_identity"]
+
+
+def _call(room, path, body, cookie, csrf):  # noqa: F811
+    status, raw, _ = room.rig.request("POST", path, body, cookie=cookie, csrf=csrf,
+                                      origin=f"http://{room.rig.host}")
+    return status, decode(raw)
+
+
+def test_routes_search_confirm_and_forget_only_what_the_catalogue_returned(room):  # noqa: F811
+    server = room.rig.server
+    server.request_limiter.retry_after = lambda *_args: 0.0  # this case is not about the rate limit
+    searched = []
+    server.external_identify_search = lambda text: searched.append(text) or external_identify.candidates(text, catalogue)
+    _, joined, cookie = login(room.rig)
+    csrf = joined["csrf"]
+    assert _call(room, "/api/external/identify", {"query": "field of dreams"}, cookie, "wrong")[0] == 403
+    status, data = _call(room, "/api/external/identify", {"query": "field of dreams"}, cookie, csrf)
+    assert (status, data["code"]) == (409, "portal.external_none") and not searched  # nothing playing: no lookup
+
+    room.model.observe("Living Room TV", MIRROR, ours=False)
+    assert _call(room, "/api/external/identify", {"query": "x"}, cookie, csrf)[0] == 400
+    room.cfg["external_title_duration_lookup"] = False
+    status, data = _call(room, "/api/external/identify", {"query": "field of dreams"}, cookie, csrf)
+    assert (status, data["code"]) == (403, "portal.external_lookup_off") and not searched  # owner's switch wins
+    room.cfg.clear()
+    status, data = _call(room, "/api/external/identify", {"query": "zzzz qqqq"}, cookie, csrf)
+    assert (status, data["code"]) == (404, "portal.external_no_match")
+    assert _call(room, "/api/external/confirm", {"choice": 0}, cookie, csrf)[0] == 409  # nothing to confirm
+
+    status, data = _call(room, "/api/external/identify", {"query": "field of dreams"}, cookie, csrf)
+    assert status == 200 and data["candidates"][0] == {
+        "label": "Movie: Field of Dreams (1989)", "kind": "film", "title": "Field of Dreams",
+        "year": 1989, "runtime": 6412.0}
+    for bad in ({"choice": 9}, {"choice": "0"}, {"choice": 0, "position": -1}, {"choice": 0, "position": "1"}):
+        assert _call(room, "/api/external/confirm", bad, cookie, csrf)[0] in (400, 409), bad
+    assert room.model.snapshot()["title"] == "Title unavailable"
+    assert _call(room, "/api/external/confirm", {"choice": 0, "position": 3750}, cookie, csrf)[0] == 200
+    view = room.model.snapshot()
+    assert view["title"] == "Field of Dreams" and view["duration"] == 6412.0 and 3750 <= view["position"] < 3760
+    assert _call(room, "/api/external/confirm", {"choice": 0}, cookie, csrf)[0] == 409  # one use
+    assert _call(room, "/api/external/forget", {}, cookie, csrf)[0] == 200
+    assert room.model.snapshot()["needs_identity"]
+
+    _call(room, "/api/external/identify", {"query": "field of dreams"}, cookie, csrf)
+    room.model.observe("Living Room TV", {**MIRROR, "receiver_session_id": "session-b"}, ours=False)
+    status, data = _call(room, "/api/external/confirm", {"choice": 0}, cookie, csrf)
+    assert (status, data["code"]) == (409, "portal.external_changed")  # a new cast never inherits the answer
+    assert room.model.snapshot()["title"] == "Title unavailable"
+
+
+def test_live_box_asks_proposes_and_applies_the_confirmed_film(journey):  # noqa: F811
+    from playwright.sync_api import expect
+    live, room = journey.live, journey.room  # noqa: F811
+    room.rig.server.external_identify_search = lambda text: external_identify.candidates(text, catalogue)
+    expect(live.locator("#identifyBox")).to_be_hidden()  # nothing unrecognised is playing yet
+    room.model.observe("Living Room TV", MIRROR, ours=False)
+    live.evaluate("refresh()")
+    expect(live.locator("#identifyBox")).to_be_visible()
+    live.evaluate("window.identifyJourney = document.querySelector('#playback')")
+
+    live.locator("#identifyTitle").fill("field of dreams")
+    live.locator("#identifyTitle").press("Enter")
+    expect(live.locator("#identifyLabel")).to_have_text("Movie: Field of Dreams (1989)?")
+    expect(live.locator("#identifyLength")).to_have_text("1:46:52")
+    expect(live.locator("#identifyBox")).to_be_hidden()
+    live.evaluate("refresh()")  # a status update must not disturb the question
+    expect(live.locator("#identifyLabel")).to_have_text("Movie: Field of Dreams (1989)?")
+    live.locator("#identifyNo").click()
+    expect(live.locator("#identifyLabel")).to_have_text("Movie: Field of Dreams 2: Lockout (2011)?")
+    live.locator("#identifyNo").click()
+    expect(live.locator("#identifyStatus")).to_have_text("No other match. Check the spelling, or add the year.")
+    expect(live.locator("#identifyBox")).to_be_visible()
+    assert room.model.snapshot()["title"] == "Title unavailable"  # nothing applied without a Yes
+
+    live.locator("#identifyFind").click()
+    expect(live.locator("#identifyLabel")).to_have_text("Movie: Field of Dreams (1989)?")
+    live.locator("#identifyAt").fill("soon")
+    live.locator("#identifyYes").click()
+    expect(live.locator("#identifyStatus")).to_have_text("Write the time like 1:02:30.")
+    live.locator("#identifyAt").fill("1:02:30")
+    live.locator("#identifyYes").click()
+    expect(live.locator("#title")).to_have_text("Field of Dreams")
+    expect(live.locator("#duration")).to_have_text("1:46:52 (estimated)")
+    assert live.locator("#elapsed").text_content().startswith("1:02:3")
+    expect(live.locator("#identifyBox")).to_be_hidden()
+    expect(live.locator("#identifyGuess")).to_be_hidden()
+    expect(live.locator("#identifyDone")).to_be_visible()
+    assert live.locator("#seek").is_hidden()  # an estimate never grants seeking
+    assert room.model.snapshot()["catalogue_identity"] == ("film", "field of dreams", 1989, 0)
+
+    live.locator("#identifyForget").click()
+    expect(live.locator("#title")).to_have_text("Title unavailable")
+    expect(live.locator("#identifyBox")).to_be_visible()
+    expect(live.locator("#identifyDone")).to_be_hidden()
+    assert live.evaluate("window.identifyJourney === document.querySelector('#playback')")  # no reload
+    assert not room.actions  # and no receiver command

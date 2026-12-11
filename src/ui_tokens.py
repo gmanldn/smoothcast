@@ -13,7 +13,7 @@ from html import escape
 RADIUS = {"sm": 10, "md": 14, "lg": 22, "pill": 999}
 SPACING = {"xs": 4, "sm": 8, "md": 12, "lg": 16, "xl": 22}
 TYPE = {"body": "16px", "caption": ".9em", "eyebrow": ".8em", "hero": "1.65rem"}
-FONT_FAMILY = 'ui-rounded,"SF Pro Rounded","Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,sans-serif'
+FONT_FAMILY = 'system-ui,-apple-system,"Segoe UI Variable Text","Segoe UI",sans-serif'
 # A semantic palette bridge keeps component intent common while preserving
 # each platform's contrast and user appearance controls.
 COLOR = {
@@ -64,11 +64,30 @@ def gtk_panel_tabs() -> tuple[tuple[str, str, str], ...]:
     return tuple(tabs)
 
 
+# Monochrome marks on a shared 24-unit grid, inheriting the text colour.
+_NAV_PATHS = {
+    "home": "M8 5l12 7-12 7z",
+    "queue": "M9 6h12M9 12h12M9 18h12M3 6h2M3 12h2M3 18h2",
+    "people": "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M22 21v-2a4 4 0 0 0-3-4M16 3a4 4 0 0 1 0 8",
+    "find": "M21 21l-4.5-4.5M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0z",
+    "media": "M3 5h18v14H3zM7 5v14M17 5v14M3 10h4M17 10h4M3 14h4M17 14h4",
+    "mesh": "M12 7v4M5 17l5-4M19 17l-5-4M12 3a2 2 0 1 0 0 4 2 2 0 0 0 0-4M5 17a2 2 0 1 0 0 4 2 2 0 0 0 0-4M19 17a2 2 0 1 0 0 4 2 2 0 0 0 0-4M12 11a2 2 0 1 0 0 4 2 2 0 0 0 0-4",
+    "devices": "M3 4h18v13H3zM12 17v4M8 21h8",
+    "settings": "M4 6h16M4 12h16M4 18h16M8 4v4M15 10v4M10 16v4",
+}
+
+
+def _nav_icon(key: str) -> str:
+    return ('<svg class="sc-nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" '
+            'fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" '
+            f'stroke-linejoin="round"><path d="{_NAV_PATHS[key]}"/></svg>')
+
+
 def web_room_nav_html() -> str:
     """Generate browser room navigation from the shared room-section model."""
     links = []
     # Browser order is owner-defined; leave the legacy GTK sequence intact.
-    order = ("home", "queue", "people", "find", "media", "mesh", "devices", "settings")
+    order = ("home", "queue", "media", "people", "find", "mesh", "devices", "settings")
     sections = {item["key"]: item for item in ROOM_SECTIONS}
     for key in order:
         item = sections[key]
@@ -77,7 +96,7 @@ def web_room_nav_html() -> str:
             continue
         label = escape(item.get("web_label", item["label"]))
         link_id = ' id="meshNavLink"' if item["key"] == "mesh" else ""
-        links.append(f'<a{link_id} href="#{escape(target, quote=True)}">{label}</a>')
+        links.append(f'<a{link_id} href="#{escape(target, quote=True)}">{_nav_icon(key)}{label}</a>')
     return '<nav aria-label="Jump to room section">' + "".join(links) + "</nav>"
 
 

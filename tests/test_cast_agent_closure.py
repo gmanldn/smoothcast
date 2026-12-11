@@ -111,3 +111,9 @@ def test_protocol_is_a_stdlib_only_leaf():
     assert not (_imports("cast_agent_protocol") & _src_modules())
     loaded = modules_loaded_by_import("cast_agent_protocol")
     assert not (loaded - {"cast_agent_protocol"}) & _src_modules(), loaded
+
+
+def test_external_art_policy_is_a_stdlib_only_leaf():
+    assert not (_imports("external_art_policy") & _src_modules())
+    assert "external_art_policy" in _imports("pychromecast_backend")
+    assert "portal_cover_external" not in _imports("pychromecast_backend")

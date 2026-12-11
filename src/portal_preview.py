@@ -42,8 +42,9 @@ def eligible_source(window, state, *, is_arriving):
 class PreviewBridge:
     """One lazy cache per room, generation-fenced, no decoder on publish."""
 
-    def __init__(self, start, *, decoder=None):
-        self._cache = ScrubPreview(start, **({} if decoder is None else {"decoder": decoder}))
+    def __init__(self, start, *, decoder=None, still_lookup=None):
+        kwargs = {} if decoder is None else {"decoder": decoder}
+        self._cache = ScrubPreview(start, still_lookup=still_lookup, **kwargs)
         self._lock = Lock()
         self._source = None
         self._token = None

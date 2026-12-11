@@ -133,7 +133,7 @@ def test_coalescing_dispatcher_keeps_draining_after_a_callback_error():
     dispatcher(lambda: seen.append("still delivered"))
     scheduled.pop()()
     assert seen == ["still delivered"]
-    assert [str(error) for error in dispatcher.errors] == ["bad UI callback"]
+    assert list(dispatcher.errors) == [("ui-callback", "ValueError")]
 
 
 def test_errors_reach_the_owner_not_the_void():
@@ -358,7 +358,7 @@ def test_dying_daemon_is_recorded_and_cancel_is_not_an_error():
 
     rt.spawn_daemon("boom", rt.scope(), boom).join(1)
     rt.spawn_daemon("polite", rt.scope(), polite).join(1)
-    assert [(n, type(e).__name__) for n, e in rt.errors] == [("boom", "ValueError")]
+    assert list(rt.errors) == [("boom", "ValueError")]
 
 
 def test_spawn_after_shutdown_or_cancel_is_refused():
@@ -538,3 +538,146 @@ def test_shutdown_under_load_cancels_every_scope_within_budget():
         time.sleep(0.01)
     assert not [t.name for t in threading.enumerate()
                 if t.ident not in baseline and t.is_alive() and t.name.startswith("sc-")]
+
+
+def test_update_checks_and_network_work_have_independent_capacity():
+    """Real executors: a saturated network cannot delay checks, or vice versa."""
+    import threading
+    from types import SimpleNamespace
+    import task_runtime
+    import portal_update_status as pus
+
+    assert task_runtime.LIMITS["update"] == 1
+    rt = task_runtime.Runtime(limits={"network": 1, "update": 1})
+    network_entered, network_release = threading.Event(), threading.Event()
+    update_entered, update_release = threading.Event(), threading.Event()
+    calls = []
+
+    def network_work(_scope):
+        network_entered.set()
+        network_release.wait(10)
+
+    def check():
+        calls.append("check")
+        update_entered.set()
+        update_release.wait(10)
+
+    runner = SimpleNamespace(check=check)
+    try:
+        network = rt.submit("network", rt.scope(), network_work)
+        assert network_entered.wait(3)
+        assert pus.request_check(runner, {"state": "idle"}, manual=True, runtime=rt) == "scheduled"
+        assert update_entered.wait(3), "shared network saturation starved update work"
+        assert pus.request_check(runner, {"state": "idle"}, manual=True, runtime=rt) == "in_progress"
+        assert calls == ["check"]
+        # The update is still running, but ordinary network work must proceed.
+        network_release.set()
+        network.result(3)
+        ordinary = rt.submit("network", rt.scope(), lambda _scope: "network ready")
+        assert ordinary.result(3) == "network ready"
+        assert not runner._portal_check_request[1].done()
+        update_release.set()
+        runner._portal_check_request[1].result(3)
+    finally:
+        network_release.set()
+        update_release.set()
+        assert rt.shutdown(budget=3)
+
+
+def test_error_journal_releases_payloads_even_before_eviction():
+    import gc
+    import weakref
+
+    class Payload:
+        pass
+
+    class UnprintableError(Exception):
+        def __str__(self):
+            raise AssertionError("diagnostics must not format raw exceptions")
+
+    refs = []
+    rt = tr.Runtime()
+
+    def fail(_scope):
+        payload = Payload()
+        refs.append(weakref.ref(payload))
+        try:
+            raise ValueError(payload)
+        except ValueError as cause:
+            raise UnprintableError(payload) from cause
+
+    try:
+        thread = rt.spawn_daemon("payload", rt.scope(), fail)
+        thread.join(2)
+        assert not thread.is_alive()
+        gc.collect()
+        assert len(refs) == 1 and refs[0]() is None
+        assert rt.errors.snapshot() == (1, 0, (("payload", "UnprintableError"),))
+    finally:
+        rt.shutdown()
+
+
+def test_error_journal_bounds_concurrent_writers_and_consistent_snapshots():
+    from concurrent.futures import ThreadPoolExecutor
+
+    journal = tr.ErrorJournal()
+
+    def fail_many(worker):
+        for index in range(200):
+            journal.append((f"worker-{worker}", ValueError(index)))
+            total, dropped, recent = journal.snapshot()
+            assert dropped == total - len(recent)
+            assert len(recent) <= journal.CAPACITY
+            assert all(kind == "ValueError" for _, kind in recent)
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(fail_many, range(4)))
+    assert journal.snapshot()[:2] == (800, 736)
+    assert len(journal) == 64
+    assert "800" in repr(journal)
+    journal.append(("x" * 10000, ValueError("private raw message")))
+    assert len(list(journal)[-1][0]) == 96
+    assert "private raw message" not in repr(journal)
+
+
+def test_dispatcher_releases_failed_callback_frames_and_bounds_diagnostics():
+    import gc
+    import weakref
+
+    class Payload:
+        pass
+
+    refs, scheduled, seen = [], [], []
+    dispatcher = CoalescingDispatcher(scheduled.append, clock=lambda: 0.0)
+
+    def fail():
+        payload = Payload()
+        refs.append(weakref.ref(payload))
+        raise RuntimeError(payload)
+
+    for _ in range(100):
+        dispatcher(fail)
+    dispatcher(lambda: seen.append("healthy"))
+    while scheduled:
+        scheduled.pop(0)()
+    gc.collect()
+    assert len(refs) == 100 and all(ref() is None for ref in refs)
+    assert seen == ["healthy"]
+    assert dispatcher.errors.snapshot() == (
+        100, 36, (("ui-callback", "RuntimeError"),) * 64)
+
+
+def test_runtime_error_journal_does_not_change_direct_error_delivery():
+    rt = tr.Runtime()
+    seen = []
+    original = ValueError("direct result")
+
+    def fail(_scope):
+        raise original
+
+    try:
+        rt.submit("cpu", rt.scope(), fail, lambda _result, error: seen.append(error)).result(2)
+        assert seen == [original]
+        assert not rt.errors
+    finally:
+        rt.shutdown()

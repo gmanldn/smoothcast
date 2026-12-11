@@ -85,5 +85,10 @@ jobs:
             git show "$BASE:scripts/ci/$file" > "$guard/$file"
           done
           python3 "$guard/check_pr_identity.py" --base "$BASE" --head "$HEAD" --branch "$BRANCH"
+          # The candidate already contains BASE. The actual synthetic merge
+          # must be byte-identical; no merge resolution may replace version.py
+          # or other source after exact-head validation.
+          test "$(git rev-parse HEAD^{tree})" = "$(git rev-parse "$HEAD^{tree}")"
+          test "$(git ls-remote --exit-code --refs origin refs/heads/develop)" = "$remote_base"
           # A strict required up-to-date check must also fence base changes
           # after this job finishes; a green job alone is not an atomic fence.

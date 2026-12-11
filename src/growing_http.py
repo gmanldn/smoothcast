@@ -7,12 +7,13 @@ is random, per source, and never sent to the browser.
 """
 from __future__ import annotations
 
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 import re
 import secrets
 import threading
 
 from growing_file import Cancelled, Stalled, Superseded
+from http_listener import ThreadingHTTPServer
 import task_runtime
 
 _RANGE = re.compile(r"bytes=(\d{1,15})-(\d{0,15})\Z")

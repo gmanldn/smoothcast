@@ -274,6 +274,7 @@ let applied=0,scheduled=0;
 const document={hidden:false};
 const roomEvents={start(){}};
 function scheduleRefresh(){scheduled++}
+function reportRoomInterruption(){throw Error("successful refresh must not report an interruption")}
 function applyStatus(d){assert.equal(d.state.queue_revision,17);applied++;return true}
 const fetch=async()=>({status:200,ok:true,json:async()=>({state:{queue_revision:17}})});
 """
@@ -394,6 +395,152 @@ async function fetch(path,options){
   assert.equal(await runBrowserRangeSource(file,sourceId,new AbortController().signal),
                "source-ended");
   assert.equal(calls,2);
+})().catch(e=>{console.error(e);process.exitCode=1});
+"""
+    subprocess.run(["node", "-"], input=harness+helper+checks,
+                   check=True, timeout=30, text=True)
+
+
+def test_fully_received_queue_upload_recovers_without_source_file():
+    """Run the real recovery helper; no file access and no receiver required."""
+    if not shutil.which("node"):
+        pytest.skip("Node.js needed for browser upload recovery contract")
+    script = portal._HTML
+    start = script.index("function savedUploadMatchesStatus(")
+    end = script.index("async function restoreUpload(", start)
+    progress = script[script.index("function validUploadProgress("):
+                      script.index("function validSavedUpload(")]
+    harness = r"""
+const assert=require("node:assert/strict");
+let csrf="session",calls=[],fail=false,change=false;
+const record={id:"A".repeat(32),name:"film.mkv",size:100};
+const state={id:record.id,name:record.name,size:100,received:100,committed:100,
+  queue_only:true,ready_to_cast:false,receipt_saved:false,dispatch_state:"not_submitted",complete:false};
+let result={...state,receipt_saved:true,dispatch_state:"accepted",complete:true};
+async function completeUpload(path,queue,headers,session){
+  calls.push(["complete",path,queue,session]);
+  if(fail)throw Error("disk full");
+  if(change)csrf="new-session";
+}
+async function uploadRequest(method,path){calls.push([method,path]);return result}
+"""
+    checks = r"""
+(async()=>{
+  assert.equal(await recoverFullQueueUpload(record,state,"session"),result);
+  assert.equal(calls.length,2); assert.equal(calls[0][2],true);
+  assert(savedUploadMatchesStatus({...record,name:"  cafe\u0301.mkv "},{...state,name:"café.mkv"}));
+  for(const invalid of [{received:99},{size:101},{id:"B".repeat(32)},
+      {name:"other.mkv"},{queue_only:false},{ready_to_cast:true},{receipt_saved:undefined}]){
+    calls=[];
+    assert.equal(await recoverFullQueueUpload(record,{...state,...invalid},"session"),null);
+    assert.equal(calls.length,0);
+  }
+  calls=[];fail=true;
+  await assert.rejects(recoverFullQueueUpload(record,state,"session"),/disk full/);
+  assert.equal(calls.length,1);fail=false;
+  result={...result,receipt_saved:false};calls=[];
+  await assert.rejects(recoverFullQueueUpload(record,state,"session"),/not confirmed/);
+  assert.equal(calls.length,2);
+  calls=[];change=true;
+  await assert.rejects(recoverFullQueueUpload(record,state,"session"),/access changed/);
+  assert.equal(calls.length,1);
+})().catch(e=>{console.error(e);process.exitCode=1});
+"""
+    subprocess.run(["node", "-"], input=harness+progress+script[start:end]+checks,
+                   text=True, check=True, timeout=30)
+
+
+def test_restore_keeps_checkpoint_when_current_node_cannot_find_it():
+    """A node-local miss must leave the checkpoint available for a later reconnect."""
+    if not shutil.which("node"):
+        pytest.skip("Node.js needed for browser upload recovery contract")
+    script = portal._HTML
+    restore = script[script.index("async function restoreUpload("):
+                     script.index("function updateUploadControls(", script.index("async function restoreUpload("))]
+    harness = r"""
+const assert=require("node:assert/strict");
+let csrf="session",uploading=false,pendingUpload=null,stalePage=false;
+const first={id:"A".repeat(32),name:"offline.mkv",size:100,started:2};
+const second={id:"B".repeat(32),name:"reachable.mkv",size:100,started:1};
+const records=[first,second], requested=[], deleted=[], messages=[];
+let originalNode=false;
+function updateUploadControls(){}
+function finishUpload(){uploading=false}
+function validSavedUpload(){return true}
+function savedUploadMatchesStatus(){return true}
+function savedUploadReceipt(){return false}
+function validUploadChunkSize(){return true}
+function initialUploadChunkSize(){return 1024}
+function monitorText(){}
+function transferEvent(){}
+function transferView(){}
+function setLocalUploads(){}
+function showError(field,message){messages.push(message)}
+const checkbox={};
+function $(){return checkbox}
+async function uploadStorage(mode,operation){
+  return operation({getAll:()=>records,delete:id=>deleted.push(id)});
+}
+async function uploadRequest(method,path){
+  requested.push(path);
+  if(path.endsWith(first.id)&&!originalNode)throw Object.assign(Error("Missing"),{status:404});
+  return {received:42,chunk_size:1024,queue_only:true};
+}
+(async()=>{
+  await restoreUpload();
+  assert.equal(requested.length,2);
+  assert.deepEqual(deleted,[]);
+  assert.equal(pendingUpload.id,second.id);
+  assert(!messages.some(message=>message.includes(first.name)));
+  originalNode=true;
+  pendingUpload=null;
+  await restoreUpload();
+  assert.equal(pendingUpload.id,first.id);
+  assert.equal(pendingUpload.received,42);
+})().catch(e=>{console.error(e);process.exitCode=1});
+"""
+    subprocess.run(["node", "-"], input=restore+harness, text=True, check=True, timeout=30)
+
+
+def test_status_401_reconciles_cookie_without_masking_joined_room():
+    if not shutil.which("node"):
+        pytest.skip("Node.js needed for headless browser contract")
+    script = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
+    helper = script[script.index("async function refresh()"):
+                    script.index("function initials(")]
+    harness = r"""
+const assert=require("node:assert/strict");
+let csrf="session",stalePage=false,busy=false,statusRequest=null,statusTimer=null;
+let statusFailures=0,rejoining=false,scheduled=0,stops=0,splashes=0,expired=0,probes=0;
+let result=true,dashboard={hidden:false};
+const document={hidden:false},$=id=>dashboard;
+const window={scBootShow(){splashes++}};
+const roomEvents={stop(){stops++}};
+const stale=[],notices=[];
+function scheduleRefresh(){scheduled++}
+function reloadForChangedBuild(){return false}
+function rejoinName(){return ""}  // PIN room: never a passwordless new login.
+function setRoomLive(live,why){stale.push(live)}
+function reportRoomInterruption(why,message){notices.push(message)}
+async function rejoinAfterRestart(saved){assert.equal(saved,"");probes++;return result}
+function expireSession(){expired++}
+function applyStatus(){throw Error("401 response must not apply a room snapshot")}
+function retryAfterSeconds(){throw Error("401 response must not enter rate-limit handling")}
+const fetch=async()=>({status:401,ok:false,json:async()=>({error:"expired"})});
+"""
+    checks = r"""
+(async()=>{
+  await refresh();
+  assert.equal(probes,1);assert.equal(expired,0);assert.equal(splashes,0);
+  assert.equal(stops,1);assert.deepEqual(stale,[false]);assert.equal(statusFailures,1);
+  result=null;await refresh();
+  assert.equal(probes,2);assert.equal(expired,0);assert.equal(splashes,0);
+  assert.equal(notices.length,1);assert.equal(statusFailures,2);
+  result=false;await refresh();
+  assert.equal(expired,1);assert.equal(splashes,0);
+  assert.equal(scheduled,3);assert.equal(statusRequest,null);
+  dashboard.hidden=true;result=null;await refresh();
+  assert.equal(splashes,1);assert.equal(expired,1);
 })().catch(e=>{console.error(e);process.exitCode=1});
 """
     subprocess.run(["node", "-"], input=harness+helper+checks,

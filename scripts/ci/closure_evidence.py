@@ -31,10 +31,43 @@ _FILE = re.compile(r"tests/(?:[A-Za-z0-9_]+/)*[A-Za-z0-9_]+\.py")
 
 # Opt-in browser journeys (#3595). The portable lanes always skip them, so a selector
 # naming one is proved only when the receipt scopes it to ``linux:``, against the JUnit
-# that qualify-test's advisory browser-journeys job uploads for the same run.
+# that qualify-test's browser-journeys job uploads for the same run.
 BROWSER = "browser"
-BROWSER_JOB = "Browser journeys (advisory evidence)"
+BROWSER_JOB = "Browser journeys (release evidence)"
+# Historical qualification receipts retain their original job name. These lanes
+# do not independently decide portable ticket evidence; strict staging separately
+# requires a successful promotion job and strict verdict.
+STAGING_ADVISORIES = frozenset({"Close verified tickets (advisory)", BROWSER_JOB,
+                                "Browser journeys (advisory evidence)",
+                                *(f"Browser shard ({index})" for index in range(1, 5)),
+                                "Early portable rejection proof", "Dispatch recovery for definitively red candidate",
+                                "Strict release qualification verdict",
+                                "Queue newest develop after qualification"})
 BROWSER_XML = "browser-journeys.xml"
+BROWSER_IDENTITY = "browser-identity.txt"
+
+
+class SnapshotReports(dict):
+    """Parsed reports from one exact qualification attempt, including lazy browser evidence."""
+
+    def __init__(self, attempt: int, *, repository: str, sha: str, run_id: int):
+        super().__init__()
+        if (not isinstance(repository, str)
+                or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository)
+                or not isinstance(sha, str) or not _SHA.fullmatch(sha)
+                or type(run_id) is not int or run_id <= 0
+                or type(attempt) is not int or attempt <= 0):
+            raise EvidenceError("invalid snapshot report identity")
+        self._identity = (repository, sha, run_id, attempt)
+
+    @property
+    def attempt(self) -> int:
+        return self._identity[3]
+
+    def require_identity(self, repository: str, sha: str, run_id: int, attempt: int) -> None:
+        if (type(run_id) is not int or type(attempt) is not int
+                or self._identity != (repository, sha, run_id, attempt)):
+            raise EvidenceError("mismatched snapshot report identity (repository, SHA, run or attempt)")
 
 
 @functools.lru_cache(maxsize=1)
@@ -295,6 +328,34 @@ def _cached_reports(repository, sha, run_id, root, run):
     return result
 
 
+def require_browser_identity(path: Path, sha: str, run_id: int, attempt: int) -> None:
+    """Reject a missing or stale aggregate receipt even if its XML passes."""
+    try:
+        if (not path.is_file() or path.is_symlink() or path.stat().st_size > 128
+                or path.read_text(encoding="ascii").strip() != f"{sha} {run_id} {attempt}"):
+            raise EvidenceError("browser aggregate identity mismatch")
+    except (OSError, UnicodeError) as exc:
+        raise EvidenceError("browser aggregate identity unavailable") from exc
+
+
+def _browser_attempt(repository: str, sha: str, run_id: int, run) -> int:
+    endpoint = f"repos/{repository}/actions/runs/{run_id}"
+    try:
+        proc = run(["gh", "api", endpoint], capture_output=True, timeout=30, check=False)
+        if proc.returncode:
+            raise EvidenceError("browser run metadata unavailable")
+        row = json.loads(proc.stdout)
+        attempt = row.get("run_attempt")
+        if (row.get("id") != run_id or row.get("head_sha") != sha
+                or row.get("head_branch") != "develop"
+                or not str(row.get("path")).endswith(".github/workflows/qualify-test.yml")
+                or type(attempt) is not int or attempt <= 0):
+            raise EvidenceError("browser run identity mismatch")
+        return attempt
+    except (OSError, subprocess.TimeoutExpired, ValueError, AttributeError, TypeError) as exc:
+        raise EvidenceError("browser run metadata unavailable") from exc
+
+
 def add_browser_report(reports: dict, repository: str, sha: str, run_id: int, required: str, *,
                        run=subprocess.run) -> None:
     """Fetch the run's browser-journeys JUnit once, only if *required* names a linux: journey.
@@ -302,6 +363,8 @@ def add_browser_report(reports: dict, repository: str, sha: str, run_id: int, re
     A missing or unreadable artifact is recorded as None, so ``check`` refuses with the
     reason instead of trying again per ticket. It never replaces a portable report.
     """
+    if isinstance(reports, SnapshotReports):
+        reports.require_identity(repository, sha, run_id, reports.attempt)
     if BROWSER in reports or not any(platforms == ("linux",) and is_browser_journey(module)
                                      for platforms, module, _node in selectors(required)):
         return
@@ -311,16 +374,20 @@ def add_browser_report(reports: dict, repository: str, sha: str, run_id: int, re
     reports[BROWSER] = None
     with tempfile.TemporaryDirectory(prefix="sc-closure-browser-") as scratch:
         try:
+            attempt = _browser_attempt(repository, sha, run_id, run)
+            if isinstance(reports, SnapshotReports) and attempt != reports.attempt:
+                raise EvidenceError("browser attempt differs from portable snapshot")
             proc = run(["gh", "run", "download", str(run_id), "--repo", repository,
                         "--name", f"browser-journeys-{sha}", "--dir", scratch],
                        capture_output=True, timeout=90, check=False)
-        except (OSError, subprocess.TimeoutExpired):
-            return
-        if proc.returncode:
-            return
-        try:
-            reports[BROWSER] = load_report(Path(scratch) / BROWSER_XML)
-        except EvidenceError:
+            if proc.returncode:
+                return
+            require_browser_identity(Path(scratch) / BROWSER_IDENTITY, sha, run_id, attempt)
+            parsed = load_report(Path(scratch) / BROWSER_XML)
+            if _browser_attempt(repository, sha, run_id, run) != attempt:
+                raise EvidenceError("browser attempt changed during download")
+            reports[BROWSER] = parsed
+        except (OSError, subprocess.TimeoutExpired, EvidenceError):
             return
 
 
@@ -358,3 +425,105 @@ def fetch_reports(repository: str, sha: str, run_id: int, *, run=subprocess.run,
                 raise EvidenceError(f"{platform}: exact-run artifact unavailable")
             result[platform] = load_report(destination / "regression-results.xml")
         return result
+
+
+
+def fetch_snapshot_reports(repository: str, sha: str, run_id: int, *, run=subprocess.run):
+    """Retain each completed platform independently for ticket acceptance only.
+
+    Interrupted suites may emit deceptively green partial XML. Require the
+    ordinary pytest exit receipt to agree with the exact run's job conclusion.
+    Missing evidence is omitted, never counted as passing. Strict release
+    qualification and the ordinary full-report reader remain unchanged.
+    """
+    if (not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository)
+            or not _SHA.fullmatch(sha) or type(run_id) is not int or run_id <= 0):
+        raise EvidenceError("invalid exact run identity")
+    endpoint = f"repos/{repository}/actions/runs/{run_id}"
+    try:
+        meta = run(["gh", "api", endpoint], capture_output=True, timeout=30, check=False)
+        if meta.returncode:
+            raise EvidenceError("snapshot metadata unavailable")
+        identity = json.loads(meta.stdout)
+        attempt = identity.get("run_attempt")
+        if type(attempt) is not int or attempt <= 0:
+            raise EvidenceError("snapshot attempt identity unavailable")
+        jobs = run(["gh", "api", endpoint + f"/attempts/{attempt}/jobs?per_page=100"],
+                   capture_output=True, timeout=30, check=False)
+        if jobs.returncode:
+            raise EvidenceError("snapshot jobs unavailable")
+        payload = json.loads(jobs.stdout)
+        rows = payload["jobs"]
+        if (identity["id"] != run_id or identity["head_sha"] != sha
+                or identity["head_branch"] != "develop"
+                or identity.get("event") not in ("push", "schedule", "workflow_dispatch")
+                or not str(identity["path"]).endswith(".github/workflows/qualify-test.yml")
+                or not isinstance(rows, list) or len(rows) >= 100
+                or payload["total_count"] != len(rows)):
+            raise EvidenceError("snapshot identity or job list mismatch")
+    except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise EvidenceError("snapshot metadata unavailable") from exc
+    by_name = {}
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get("name"), str):
+            raise EvidenceError("invalid snapshot job")
+        if row["name"] in by_name:
+            raise EvidenceError("ambiguous snapshot job")
+        by_name[row["name"]] = (row.get("status"), row.get("conclusion"))
+    result = SnapshotReports(attempt, repository=repository, sha=sha, run_id=run_id)
+    # The browser aggregate is usable only if every shard completed normally;
+    # add_browser_report will still require the complete combined artifact.
+    browser_states = [by_name.get(f"Browser shard ({i})") for i in range(1, 9)]
+    complete = {("completed", "success"), ("completed", "failure")}
+    if (by_name.get(BROWSER_JOB) not in complete
+            or any(state not in complete for state in browser_states)):
+        result[BROWSER] = None
+    with tempfile.TemporaryDirectory(prefix="sc-snapshot-") as scratch:
+        for platform, runner in PLATFORMS.items():
+            state = by_name.get(f"Regressions / Regression suite ({runner})")
+            if platform == "macos":
+                advisory = by_name.get("Regressions / Native macOS advisory (2.7.0)")
+                if advisory is not None:
+                    # Only independent positive ticket evidence, never a
+                    # required native release verdict. A continued-on-error
+                    # success alone proves nothing: the receipt and XML below
+                    # must establish an actual successful suite.
+                    if state is not None or advisory != ("completed", "success"):
+                        continue
+                    state = advisory
+            if state not in complete:
+                continue
+            expected = "0" if state[1] == "success" else "1"
+            destination = Path(scratch) / platform
+            destination.mkdir()
+            try:
+                proc = run(["gh", "run", "download", str(run_id), "--repo", repository,
+                            "--name", f"regressions-{sha}-{runner}", "--dir", str(destination)],
+                           capture_output=True, timeout=90, check=False)
+                receipt = destination / "regression-exit.txt"
+                provenance = destination / "regression-identity.txt"
+                if (proc.returncode or not provenance.is_file() or provenance.is_symlink()
+                        or provenance.stat().st_size > 128
+                        or provenance.read_text(encoding="ascii").strip() != f"{sha} {run_id} {attempt}"
+                        or not receipt.is_file() or receipt.is_symlink()
+                        or receipt.stat().st_size > 16
+                        or receipt.read_text(encoding="ascii").strip() != expected):
+                    continue
+                report = load_report(destination / "regression-results.xml")
+                if any(case[2] in ("failure", "error") for case in report) != (expected == "1"):
+                    continue
+                result[platform] = report
+            except (OSError, UnicodeError, subprocess.TimeoutExpired, EvidenceError):
+                continue
+    # Recheck after all downloads: a concurrently started rerun invalidates the
+    # entire snapshot review rather than mixing attempts under the same run ID.
+    try:
+        latest = run(["gh", "api", endpoint], capture_output=True, timeout=30, check=False)
+        if latest.returncode:
+            raise EvidenceError("snapshot attempt recheck unavailable")
+        current = json.loads(latest.stdout)
+        if (current.get("id"), current.get("head_sha"), current.get("run_attempt")) != (run_id, sha, attempt):
+            raise EvidenceError("snapshot attempt changed during review")
+    except (OSError, subprocess.TimeoutExpired, ValueError, AttributeError, TypeError) as exc:
+        raise EvidenceError("snapshot attempt recheck unavailable") from exc
+    return result

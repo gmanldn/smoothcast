@@ -1,6 +1,7 @@
 """Extra branch coverage for the plain-words update status (#2285); no I/O."""
 from __future__ import annotations
 
+from concurrent.futures import Future
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -41,16 +42,18 @@ def test_available_headline_uses_candidate_label_then_target_version():
                            can_start=True)["headline"] == "SmoothCast is up to date"
 
 
-@pytest.mark.parametrize("scope,label,restarts", [
-    ("none", "Install update", False),
-    ("controls", "Install update and restart controls", True),
-    (None, "Install update and restart controls", True),
-    ("", "Install update and restart controls", True),
+@pytest.mark.parametrize("scope,action,label,restarts", [
+    # #1976: a determined no-restart scope is applied silently, so the page offers
+    # no control at all. "core" and unknown keep today's actionable "update".
+    ("none", None, "", False),
+    ("controls", "update", "Install update and restart controls", True),
+    (None, "update", "Install update and restart controls", True),
+    ("", "update", "Install update and restart controls", True),
 ])
-def test_install_action_wording_depends_on_restart_scope(scope, label, restarts):
+def test_install_action_wording_depends_on_restart_scope(scope, action, label, restarts):
     snap = {"state": "available", "restart_scope": scope}
     out = pus.home_status(snap, can_start=True)
-    assert (out["action"], out["action_label"], out["restarts"]) == ("update", label, restarts)
+    assert (out["action"], out["action_label"], out["restarts"]) == (action, label, restarts)
 
 
 def test_restart_flag_only_for_states_that_restart():
@@ -111,14 +114,14 @@ def test_start_first_check_skips_busy_or_blocked_states(monkeypatch, state):
     assert rt.submitted == []
 
 
-def test_start_first_check_submits_a_bounded_network_job_that_runs_check(monkeypatch):
+def test_start_first_check_submits_a_bounded_update_job_that_runs_check(monkeypatch):
     rt = _Runtime(object())
     _patch_runtime(monkeypatch, rt)
     calls = []
     runner = SimpleNamespace(check=lambda: calls.append("check"))
     assert pus.start_first_check(runner, {"state": "idle"}) is True
     work_class, scope, fn = rt.submitted[0]
-    assert (work_class, scope) == ("network", ("scope", 120.0)) and calls == []
+    assert (work_class, scope) == ("update", ("scope", 120.0)) and calls == []
     fn(None)
     assert calls == ["check"]
 
@@ -126,3 +129,15 @@ def test_start_first_check_submits_a_bounded_network_job_that_runs_check(monkeyp
 def test_start_first_check_reports_refused_submission(monkeypatch):
     _patch_runtime(monkeypatch, _Runtime(None))
     assert pus.start_first_check(SimpleNamespace(check=lambda: None), {"state": "idle"}) is False
+
+
+def test_repeated_status_polls_keep_one_update_job(monkeypatch):
+    future = Future()
+    rt = _Runtime(future)
+    _patch_runtime(monkeypatch, rt)
+    runner = SimpleNamespace(check=lambda: None)
+    assert pus.start_first_check(runner, {"state": "idle"}) is True
+    for _ in range(100):
+        assert pus.start_first_check(runner, {"state": "idle"}) is False
+    assert len(rt.submitted) == 1
+    assert rt.submitted[0][:2] == ("update", ("scope", 120.0))

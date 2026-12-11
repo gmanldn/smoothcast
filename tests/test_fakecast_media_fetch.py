@@ -77,6 +77,109 @@ def test_fetches_playlist_and_byte_range_segments_with_cast_mime_and_no_cors(med
     assert elapsed >= 0.02
 
 
+def test_fetch_network_error_preserves_reason_type_without_raw_message(monkeypatch):
+    from urllib.error import URLError
+
+    fetcher = HlsFetcher()
+
+    def refused(*_args, **_kwargs):
+        raise URLError(ConnectionRefusedError(111, "private diagnostic text"))
+
+    monkeypatch.setattr(fetcher._opener, "open", refused)
+    with pytest.raises(MediaFetchError) as raised:
+        fetcher._get("http://127.0.0.1:12345/test.m3u8")
+    assert str(raised.value) == "HTTP fetch failed (network: URLError/ConnectionRefusedError errno=111)"
+
+
+def test_failed_segment_context_distinguishes_live_server_loss_from_initial_bind(media_endpoint, monkeypatch):
+    from urllib.error import URLError
+
+    fetcher = HlsFetcher()
+    real_open = fetcher._opener.open
+
+    def refuse_segment(request, **kwargs):
+        if request.full_url.endswith(".ts"):
+            raise URLError(ConnectionRefusedError(111, "private diagnostic text"))
+        return real_open(request, **kwargs)
+
+    monkeypatch.setattr(fetcher._opener, "open", refuse_segment)
+    with pytest.raises(MediaFetchError, match="ConnectionRefusedError"):
+        fetcher.fetch(media_endpoint)
+    context = fetcher.failure_context()
+    assert "phase=media segment" in context
+    assert "successful_requests=1" in context
+    assert "completed_segments=0" in context
+    assert fetcher.bytes_received > 0
+    assert media_endpoint not in context and "private diagnostic text" not in context
+
+
+def test_initial_playlist_refusal_context_is_distinct(monkeypatch):
+    from urllib.error import URLError
+
+    fetcher = HlsFetcher()
+    def refuse(*args, **kwargs):
+        raise URLError(ConnectionRefusedError(111, "private diagnostic text"))
+
+    monkeypatch.setattr(fetcher._opener, "open", refuse)
+    with pytest.raises(MediaFetchError, match="ConnectionRefusedError"):
+        fetcher.fetch("http://127.0.0.1:12345/test.m3u8")
+    assert fetcher.failure_context() == (
+        "phase=playlist; successful_requests=0; bytes=0; completed_segments=0")
+
+
+def test_transient_network_error_retries_once_then_succeeds(media_endpoint, monkeypatch):
+    from urllib.error import URLError
+
+    fetcher = HlsFetcher()
+    real_open = fetcher._opener.open
+    calls: list[tuple] = []
+
+    def flaky(*args, **kwargs):
+        calls.append(args)
+        if len(calls) == 1:
+            raise URLError(ConnectionResetError(104, "transient reset"))
+        return real_open(*args, **kwargs)
+
+    monkeypatch.setattr(fetcher._opener, "open", flaky)
+    body, content_type, _cors = fetcher._get(media_endpoint)
+    assert content_type == "application/vnd.apple.mpegurl"
+    assert body  # the retried request returned the real playlist
+    assert len(calls) == 2  # one transient abort plus exactly one retry
+
+
+def test_persistent_network_error_surfaces_after_one_retry(monkeypatch):
+    from urllib.error import URLError
+
+    fetcher = HlsFetcher()
+    calls: list[int] = []
+
+    def refused(*_args, **_kwargs):
+        calls.append(1)
+        raise URLError(ConnectionRefusedError(111, "private diagnostic text"))
+
+    monkeypatch.setattr(fetcher._opener, "open", refused)
+    with pytest.raises(MediaFetchError) as raised:
+        fetcher._get("http://127.0.0.1:12345/test.m3u8")
+    assert len(calls) == 2  # one bounded retry, then an honest failure
+    assert str(raised.value) == "HTTP fetch failed (network: URLError/ConnectionRefusedError errno=111)"
+
+
+def test_http_status_error_is_never_retried(monkeypatch):
+    from urllib.error import HTTPError
+
+    fetcher = HlsFetcher()
+    calls: list[int] = []
+
+    def not_found(*_args, **_kwargs):
+        calls.append(1)
+        raise HTTPError("http://127.0.0.1:12345/test.m3u8", 404, "Not Found", {}, None)
+
+    monkeypatch.setattr(fetcher._opener, "open", not_found)
+    with pytest.raises(MediaFetchError, match="404"):
+        fetcher._get("http://127.0.0.1:12345/test.m3u8")
+    assert len(calls) == 1  # a responder status is a result, not a transient abort
+
+
 def test_rejects_non_loopback_segment_before_network_access(media_endpoint):
     playlist_url = media_endpoint
     body, _content_type, _cors = HlsFetcher()._get(playlist_url)

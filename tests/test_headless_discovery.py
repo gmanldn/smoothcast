@@ -127,27 +127,31 @@ def test_restore_by_uuid_after_scan_and_by_saved_ipv4_without_scan():
     assert not owner.has_receiver
 
 
-def test_refresh_queues_one_scan_and_runs_off_thread():
-    gate, started = threading.Event(), threading.Event()
+def test_refresh_queues_one_scan_and_runs_off_thread(isolated_headless_runtime):
+    gate, started, completed = threading.Event(), threading.Event(), threading.Event()
     seen = []
+    caller = threading.get_ident()
 
     def source():
         started.set()
         gate.wait(5)
-        seen.append(1)
+        seen.append(threading.get_ident())
         return [TV], []
 
     d, *_ = make()
     d._source, d._run = source, hd._background
-    for _ in range(3):
-        d.refresh()  # returns immediately while blocked
-    assert started.wait(5) and d.scan_busy
-    gate.set()
-    for _ in range(200):
-        if len(seen) == 2 and not d.scan_busy:
-            break
-        threading.Event().wait(0.02)
-    assert len(seen) == 2
+    d._on_change = lambda: completed.set() if not d.scan_busy else None
+    try:
+        for _ in range(3):
+            d.refresh()  # returns immediately while blocked
+        assert started.wait(5) and d.scan_busy
+        gate.set()
+        assert completed.wait(15), (seen, isolated_headless_runtime.errors)
+        assert len(seen) == 2 and all(tid != caller for tid in seen)
+        assert not d.scan_busy and d.rows()[0]["name"] == "Living Room"
+    finally:
+        gate.set()
+        d.close()
 
 
 def test_env_source_is_hermetic_under_test_context(tmp_path):
@@ -164,16 +168,17 @@ def host(**kw):
                                  save=lambda c: None, **kw)
 
 
-def test_status_publishes_receivers_and_host_ops_select_through_apply():
+def test_status_publishes_receivers_and_host_ops_select_through_apply(isolated_headless_runtime):
     h = host(scan_source=lambda: ([TV], []), port_factory=lambda a: FakePort(a))
     h._portal = SimpleNamespace(server=SimpleNamespace(session_key_is_host=lambda k: k == KEY, session_key_active=lambda k: True))
     assert h.status()["receivers"] == []
     out = h._portal_handle("host_receivers", {"op": "scan", "_portal_auth_key": KEY})
     assert out == {"scanning": True}
-    for _ in range(200):
+    for _ in range(750):
         if h.status()["receivers"]:
             break
         threading.Event().wait(0.02)
+    assert h.status()["receivers"], isolated_headless_runtime.errors
     assert h.status()["receivers"][0]["name"] == "Living Room"
     h._portal_handle("host_receivers", {"op": "select", "id": "cast:192.168.1.20:8009",
                                         "_portal_auth_key": KEY})
@@ -272,7 +277,7 @@ def test_pending_load_refuses_receiver_switch_without_persisting():
     assert err.value.status == 409
     assert owner.snapshot()["receiver"] == "192.168.1.20:8009"
     assert cfg["device"] == "Living Room" and len(saved) == 1
-    assert not ports[0].closed and len(work) == 1
+    assert not ports[0].closed and ports[1].closed and len(work) == 1
     work.pop()()
 
 
@@ -287,6 +292,36 @@ def test_detach_during_receiver_cleanup_cancels_replacement():
     assert err.value.status == 409
     assert not owner.has_receiver
     assert cfg["device"] == "Living Room" and len(saved) == 1
+    assert ports[1].closed
+
+
+@pytest.mark.parametrize("manual", [True, False])
+def test_rejected_restore_retires_only_candidate_without_stop(monkeypatch, manual):
+    cfg = {"device": "192.168.1.40" if manual else "Living Room",
+           "device_uuid": "" if manual else "u-1"}
+    d, owner, _, saved, ports = make(devices=((), ()) if manual else ((TV,), ()), cfg=cfg)
+    winner = FakePort("192.168.1.99:8009")
+    real_attach = owner.attach
+    retired = []
+
+    def lose_race(candidate):
+        assert real_attach(winner)
+        return False
+
+    factory = d._port_factory
+
+    def make_candidate(address):
+        candidate = factory(address)
+        candidate.close_idle = lambda: retired.append(candidate.name)
+        candidate.close = lambda: pytest.fail("rejected candidate must not send STOP")
+        return candidate
+
+    monkeypatch.setattr(owner, "attach", lose_race)
+    d._port_factory = make_candidate
+    d.restore()
+    assert retired == [ports[0].name]
+    assert owner.snapshot()["receiver"] == winner.name
+    assert not winner.closed and not saved
 
 
 def test_saved_dlna_receiver_is_rebound_by_name_after_a_scan():
@@ -447,3 +482,144 @@ def test_saved_uuid_never_falls_back_to_different_same_named_receiver():
     d._source = lambda: ([TV, renamed], [])
     d.refresh()
     assert owner.snapshot()["receiver"] == "192.168.1.21:8009"
+
+
+def test_saved_device_address_is_a_manual_row_only_without_a_bound_uuid():
+    d, *_ = make(devices=((), ()), cfg={"device": "192.168.1.50", "device_uuid": ""})
+    d.restore()
+    assert [row["id"] for row in d.rows()] == ["cast:192.168.1.50:8009"]
+    bound, *_ = make(devices=((), ()), cfg={"device": "192.168.1.50", "device_uuid": "u-9"})
+    bound.restore()
+    assert bound.rows() == []
+
+
+def test_manual_selection_persists_address_with_no_uuid():
+    cfg = {"device": "", "device_uuid": "stale-uuid", "cast_targets": ["192.168.1.40"]}
+    d, owner, cfg, saved, _ports = make(devices=((), ()), cfg=cfg)
+    assert d.select("cast:192.168.1.40:8009") == {"selected": "192.168.1.40"}
+    assert saved[-1]["device"] == "192.168.1.40" and saved[-1]["device_uuid"] == ""
+    assert owner.snapshot()["receiver"] == "192.168.1.40:8009"
+
+
+def test_empty_scans_never_extend_the_grace_for_a_missing_receiver():
+    now = [1000.0]
+    scans = [([TV], []), ([], []), ([], []), ([], [])]
+    d, *_ = make(clock=lambda: now[0])
+    d._source = lambda: scans.pop(0)
+    d.refresh()
+    assert d.rows()[0]["name"] == "Living Room"
+    for _ in range(2):
+        now[0] += hd.STALE_AFTER
+        d.refresh_if_stale()
+        assert d.rows()[0]["name"] == "Living Room"
+    now[0] += hd.STALE_AFTER  # EMPTY_GRACE after the last sighting
+    d.refresh_if_stale()
+    assert d.rows() == []
+
+
+def test_failed_protocol_scans_are_not_evidence_for_or_against_a_receiver():
+    now = [1000.0]
+    scans = [([TV], []), (None, []), (None, []), (None, []), (None, []), ([], [])]
+    d, *_ = make(clock=lambda: now[0])
+    d._source = lambda: scans.pop(0)
+    d.refresh()
+    for _ in range(4):
+        now[0] += hd.STALE_AFTER
+        d.refresh_if_stale()
+        assert d.rows()[0]["name"] == "Living Room"  # outage keeps the last rows
+    now[0] += hd.STALE_AFTER
+    d.refresh_if_stale()  # first real empty answer, long after the last sighting
+    assert d.rows() == []
+
+
+@pytest.mark.parametrize("late", ["success", "failure"])
+def test_old_scan_callback_cannot_release_or_replace_new_reservation(late):
+    d, *_ = make()
+    jobs = []
+    d._run = lambda work, done, failed, domain: jobs.append((done, failed))
+    d.refresh()
+    d.refresh()
+    assert len(jobs) == 1
+    jobs[0][0](([TV], []))
+    assert len(jobs) == 2 and d.scan_busy
+    newer = cast_contract.Device("New TV", "192.168.1.21", 8009)
+    if late == "success":
+        jobs[0][0](([newer], []))
+    else:
+        jobs[0][1]("late failure")
+    assert d.scan_busy and len(jobs) == 2
+    assert d.rows()[0]["name"] == "Living Room"
+    jobs[1][0](([newer], []))
+    jobs[0][0](([TV], []))
+    assert not d.scan_busy and d.rows()[0]["name"] == "New TV"
+
+
+def test_dispatch_exception_after_callback_cannot_complete_next_scan():
+    d, *_ = make()
+    jobs = []
+
+    def dispatch(work, done, failed, domain):
+        jobs.append((done, failed))
+        if len(jobs) == 1:
+            d.refresh()
+            done(([TV], []))
+            raise RuntimeError("dispatch raised after delivery")
+
+    d._run = dispatch
+    d.refresh()
+    assert len(jobs) == 2 and d.scan_busy
+    jobs[1][0](([TV], []))
+    assert not d.scan_busy
+
+
+@pytest.mark.parametrize("late", ["success", "failure"])
+def test_close_invalidates_pending_discovery_and_queued_refresh(late):
+    d, *_ = make()
+    jobs = []
+    published = []
+    d._on_change = lambda: published.append(True)
+    d._run = lambda work, done, failed, domain: jobs.append((done, failed))
+    d.refresh()
+    d.refresh()
+    d.close()
+    assert not d.scan_busy
+    if late == "success":
+        jobs[0][0](([TV], []))
+    else:
+        jobs[0][1]("late failure")
+    d.refresh()
+    assert len(jobs) == 1 and d.rows() == [] and not published
+
+
+@pytest.mark.parametrize("manual", [True, False])
+@pytest.mark.parametrize("invalidate", ["close", "identity"])
+def test_restore_rechecks_saved_identity_and_lifetime_after_port_creation(manual, invalidate):
+    cfg = {"device": "192.168.1.40" if manual else "Living Room",
+           "device_uuid": "" if manual else "u-1"}
+    d, owner, _, saved, ports = make(devices=((), ()) if manual else ((TV,), ()), cfg=cfg)
+    factory = d._port_factory
+    retired = []
+
+    def make_candidate(address):
+        candidate = factory(address)
+        candidate.close_idle = lambda: retired.append(candidate.name)
+        candidate.close = lambda: pytest.fail("unattached candidate must not send STOP")
+        if invalidate == "close":
+            d.close()
+        else:
+            cfg.update(device="Different receiver", device_uuid="u-other")
+        return candidate
+
+    d._port_factory = make_candidate
+    d.restore()
+    assert len(ports) == 1
+    assert retired == [ports[0].name]
+    assert not owner.has_receiver and not saved
+
+
+def test_restore_after_directory_close_does_not_construct_manual_receiver():
+    d, owner, _, saved, ports = make(
+        devices=((), ()), cfg={"device": "192.168.1.40", "device_uuid": ""})
+    d.close()
+    d.restore()
+    assert not ports and not owner.has_receiver and not saved

@@ -33,6 +33,7 @@ from pathlib import Path
 import sys
 
 ACCEPTANCE_STATES = ("completed", "failed", "abandoned", "in_progress", "blocked")
+MIN_VERIFIED_SAMPLE = 5
 REQUIRED_TEXT_FIELDS = ("attempt_id", "model", "provider", "sha")
 REQUIRED_INT_FIELDS = ("input_tokens", "output_tokens")
 OPTIONAL_INT_FIELDS = ("cached_input_tokens", "cache_write_tokens",
@@ -350,6 +351,30 @@ def _cohort_brief(report: dict) -> dict:
     }
 
 
+def _comparability(baseline: dict, candidate: dict) -> dict:
+    """Confounders and the 50% verified-token target, from supplied records only."""
+    base_models = {(m["model"], m["provider"]) for m in baseline["by_model"]}
+    cand_models = {(m["model"], m["provider"]) for m in candidate["by_model"]}
+    notes: list[str] = []
+    if base_models != cand_models:
+        notes.append("model mix differs between windows")
+    for side, report in (("baseline", baseline), ("candidate", candidate)):
+        if report["outcomes"]["verified_tickets"] < MIN_VERIFIED_SAMPLE:
+            notes.append(f"{side} has fewer than {MIN_VERIFIED_SAMPLE} verified tickets")
+        if any(report["unavailable"].values()):
+            notes.append(f"{side} has missing provider data")
+    base = baseline["outcomes"]["tokens_per_verified_ticket"]
+    cand = candidate["outcomes"]["tokens_per_verified_ticket"]
+    reduction = None if not base or cand is None else 1 - cand / base
+    return {
+        "models_only_baseline": sorted(f"{m}/{p}" for m, p in base_models - cand_models),
+        "models_only_candidate": sorted(f"{m}/{p}" for m, p in cand_models - base_models),
+        "verified_token_reduction": reduction,
+        "target_50pct_met": None if reduction is None or notes else reduction >= 0.5,
+        "confounders": notes,
+    }
+
+
 def compare(baseline: dict, candidate: dict) -> dict:
     """Deterministic before/after deltas for two aggregate reports (#1818).
 
@@ -368,6 +393,7 @@ def compare(baseline: dict, candidate: dict) -> dict:
     return {
         "baseline": _cohort_brief(baseline),
         "candidate": _cohort_brief(candidate),
+        "comparability": _comparability(baseline, candidate),
         "delta": {
             "attempts": candidate["attempts"] - baseline["attempts"],
             "issues": candidate["issues"] - baseline["issues"],

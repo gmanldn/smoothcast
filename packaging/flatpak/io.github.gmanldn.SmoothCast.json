@@ -1,19 +1,49 @@
 {
   "id": "io.github.gmanldn.SmoothCast",
-  "runtime": "org.gnome.Platform",
-  "runtime-version": "51",
-  "sdk": "org.gnome.Sdk",
-  "command": "smoothcast",
+  "runtime": "org.freedesktop.Platform",
+  "runtime-version": "26.08",
+  "sdk": "org.freedesktop.Sdk",
+  "command": "smoothcast-flatpak",
   "finish-args": [
     "--share=network",
     "--share=ipc",
-    "--socket=wayland",
-    "--socket=fallback-x11",
-    "--socket=pulseaudio",
     "--device=dri",
-    "--filesystem=home:ro"
+    "--filesystem=xdg-music:ro",
+    "--filesystem=xdg-videos:ro",
+    "--own-name=org.mpris.MediaPlayer2.smoothcast"
   ],
   "modules": [
+    {
+      "name": "python3",
+      "buildsystem": "autotools",
+      "config-opts": [
+        "--enable-shared",
+        "--with-ensurepip=install",
+        "--disable-test-modules",
+        "--without-doc-strings"
+      ],
+      "build-options": {
+        "env": {
+          "LDFLAGS": "-Wl,-rpath,/app/lib"
+        }
+      },
+      "post-install": [
+        "ln -sf python3 /app/bin/python"
+      ],
+      "cleanup": [
+        "/include",
+        "/lib/pkgconfig",
+        "/share/man",
+        "__pycache__"
+      ],
+      "sources": [
+        {
+          "type": "archive",
+          "url": "https://www.python.org/ftp/python/3.13.18/Python-3.13.18.tar.xz",
+          "sha256": "abb0102e6d4ae027509bcb82327d9dd85515b44a3ba8ad538cfc5e9847029f68"
+        }
+      ]
+    },
     "python3-deps.json",
     {
       "name": "x264",
@@ -42,7 +72,6 @@
         "--enable-gpl",
         "--enable-libx264",
         "--enable-vaapi",
-        "--enable-ffplay",
         "--enable-shared",
         "--disable-static",
         "--disable-doc",
@@ -67,11 +96,12 @@
       "buildsystem": "simple",
       "build-commands": [
         "pip3 install --verbose --no-index --no-deps --no-build-isolation --prefix=${FLATPAK_DEST} .",
+        "install -Dm755 packaging/flatpak/smoothcast-flatpak-launcher /app/bin/smoothcast-flatpak",
         "install -Dm644 packaging/flatpak/io.github.gmanldn.SmoothCast.desktop /app/share/applications/io.github.gmanldn.SmoothCast.desktop",
         "install -Dm644 data/cast-control.png /app/share/icons/hicolor/128x128/apps/io.github.gmanldn.SmoothCast.png",
-        "python3 -c 'import cli, catt, pychromecast, zeroconf, psutil, segno, sc_core_daemon'",
+        "python3 -c 'import sys, cli, catt, pychromecast, zeroconf, psutil, segno, dbus_fast, sc_core_daemon; assert sys.prefix == \"/app\", sys.prefix'",
         "cd /tmp && python3 -I -c 'import importlib.util, pathlib, smoothcast_assets; names = (\"portal\", \"portal_room\", \"portal_screen_page\", \"portal_media\", \"portal_mesh_http\", \"portal_update_http\", \"portal_mesh_panel\", \"portal_screens_http\", \"portal_uploads\", \"portal_commands\"); assert all((s := importlib.util.find_spec(n)) and s.origin and pathlib.Path(s.origin).is_relative_to(\"/app\") for n in names), \"Missing installed portal module\"; icon = smoothcast_assets.icon_path(); assert icon.is_relative_to(\"/app\") and icon.read_bytes()[:8] == bytes.fromhex(\"89504e470d0a1a0a\"), \"Missing installed icon\"'",
-        "command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null && command -v ffplay >/dev/null",
+        "command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null",
         "ffmpeg -hide_banner -encoders | grep -q libx264 && ffmpeg -hide_banner -encoders | grep -q h264_vaapi"
       ],
       "sources": [

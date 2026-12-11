@@ -328,3 +328,31 @@ def test_ready_receipt_validation():
                 {k: v for k, v in READY.items() if k != "sampled_at"}):
         with pytest.raises(p.ProtocolError):
             p.parse_ready(bad)
+
+
+@pytest.mark.parametrize("raw", [
+    b'{"v":1,"v":2,"id":1,"cmd":"sessions","args":{}}',
+    b'{"cmd":"sessions","cmd":"stop"}',
+    b'{"args":{"send_stop":false,"send_stop":true}}',
+    b'{"args":{"future":{"x":1,"x":2}}}',
+    b'{"x":NaN}', b'{"x":Infinity}', b'{"x":-Infinity}',
+    b'{"x":1e999}', b'{"x":-1e999}', b'{"future":[{"x":1e999}]}',
+])
+def test_ambiguous_or_nonfinite_json_is_rejected_at_framing_boundary(raw):
+    with pytest.raises(p.ProtocolError) as exc:
+        p.decode(raw)
+    assert exc.value.code == "bad_request"
+
+
+def test_valid_unknown_nested_fields_and_finite_numbers_survive_decode():
+    msg = {"v": 1, "id": 4, "cmd": "sessions", "args": {"future": {"x": [1, -2.5, 1e100]}}}
+    assert p.decode(p.encode(msg)) == msg
+    assert p.parse_request(p.decode(p.encode(msg))) == ("sessions", {}, 4)
+
+
+@pytest.mark.parametrize("low,high", [
+    (True, 1), (1, True), (1.0, 1), (1, 1.0), (None, 1),
+    (1, "1"), (0, 1), (-1, 1), (2, 1), (1, 1 << 63),
+])
+def test_negotiation_rejects_invalid_ranges_without_throwing(low, high):
+    assert p.negotiate(low, high) is None

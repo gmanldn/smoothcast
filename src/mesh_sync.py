@@ -28,7 +28,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 import random
-from typing import Any
+from typing import Any, Callable
 
 import mesh_beacon as mb
 import mesh_membership as mem
@@ -40,6 +40,7 @@ from mesh_state import Accept, MeshState, ViewPublisher
 
 MAX_REPLY_BYTES = 100 * 1024
 MAX_SYNC_ROUNDS = 16
+MAX_RECOVERED_LINKS_PER_REPAIR = 4
 
 
 @dataclass
@@ -100,8 +101,12 @@ def _wire_records(records: list[mm.NodeRecord], budget: int) -> tuple[list[dict[
 class Replicator:
     def __init__(self, *, clock: Clock, rpc: RpcRouter, rng: random.Random,
                  beacon: mb.Beacon, membership: mem.Membership, state: MeshState,
-                 publisher: ViewPublisher, config: SyncConfig | None = None) -> None:
+                 publisher: ViewPublisher, config: SyncConfig | None = None,
+                 schedule_push: Callable[[float, Callable[[], None]], TimerHandle] | None = None,
+                 schedule_repair: Callable[[float, Callable[[], None]], TimerHandle] | None = None) -> None:
         self._clock = clock
+        self._schedule_push_timer = schedule_push or clock.call_later
+        self._schedule_repair_timer = schedule_repair or clock.call_later
         self._rpc = rpc
         self._rng = rng
         self._beacon = beacon
@@ -163,17 +168,20 @@ class Replicator:
         if self._closed:
             return
         if isinstance(event, mem.NodeUp):
+            # A new membership generation must not inherit in-flight work,
+            # compatibility agreements, or retry delays from the previous boot.
+            held = self._state.get(event.node_id)
+            if held is not None and held.boot_id != event.boot_id:
+                self._state.drop(event.node_id, held.boot_id)
             self._state.revive(event.node_id, event.boot_id)
-            link = self._link(event.node_id)
-            link.want_sync = link.want_push = True
-            link.failures = 0
-            self._pump(link)
+            self._restart_link(event.node_id)
             self._publisher.changed()
         elif isinstance(event, mem.NodeDown):
             self._drop_link(event.node_id)
             self._state.drop(event.node_id, event.boot_id)
             self._publisher.changed()
         elif isinstance(event, mem.NodeMoved):
+            self._restart_link(event.node_id)
             self._publisher.changed()
 
     def on_beacon_event(self, event: mb.BeaconEvent) -> None:
@@ -214,19 +222,32 @@ class Replicator:
         if link is not None and link.timer is not None:
             link.timer.cancel()
 
+    def _restart_link(self, node_id: str) -> None:
+        self._drop_link(node_id)
+        link = self._link(node_id)
+        link.want_sync = link.want_push = True
+        self._pump(link)
+
+    def _current_link(self, link: _Link) -> bool:
+        return not self._closed and self._links.get(link.node_id) is link
+
     def _address(self, node_id: str) -> str | None:
         member = self._membership.member(node_id)
         return None if member is None else member.endpoint
 
     def _pump(self, link: _Link) -> None:
         """Start the next queued request for *link* if allowed."""
-        if self._closed or link.inflight:
+        if not self._current_link(link) or link.inflight:
             return
         now = self._clock.monotonic()
         if now < link.next_ok:
-            if link.timer is None:
-                link.timer = self._clock.call_later(link.next_ok - now + 0.002,
-                                                     lambda: self._wake(link))
+            if link.timer is None and (link.want_sync or link.want_push):
+                timer = self._clock.call_later(link.next_ok - now + 0.002,
+                                                lambda: self._wake(link))
+                # An unadmitted wake must not block future attempts. Periodic
+                # repair also recovers due links without external activity.
+                if not getattr(timer, "cancelled", False):
+                    link.timer = timer
             return
         address = self._address(link.node_id)
         if address is None:
@@ -264,11 +285,15 @@ class Replicator:
         if self._push_timer is not None or self._closed:
             return
         low, high = self.config.push_delay_s
-        self._push_timer = self._clock.call_later(
+        timer = self._schedule_push_timer(
             low + (high - low) * self._rng.random(), self._push_all)
+        if not getattr(timer, "cancelled", False):
+            self._push_timer = timer
 
     def _push_all(self) -> None:
         self._push_timer = None
+        if self._closed:
+            return
         for member in self._membership.members():
             link = self._link(member.node_id)
             link.want_push = True
@@ -276,20 +301,41 @@ class Replicator:
 
     def _schedule_repair(self) -> None:
         low, high = self.config.repair_s
-        self._repair_timer = self._clock.call_later(
+        timer = self._schedule_repair_timer(
             low + (high - low) * self._rng.random(), self._repair)
+        self._repair_timer = None if getattr(timer, "cancelled", False) else timer
 
     def _repair(self) -> None:
+        self._repair_timer = None
         if self._closed:
             return
-        self.refresh_incarnation()
-        peers = self._membership.members()
-        if peers:
-            member = self._rng.choice(peers)
-            link = self._link(member.node_id)
-            link.want_sync = True
-            self._pump(link)
-        self._schedule_repair()
+        try:
+            self.refresh_incarnation()
+            if self._closed:
+                return
+            now = self._clock.monotonic()
+            # Only pending due links with no wake handle need recovery. Bound the
+            # burst and prefer oldest deadlines so repeated failures cannot hog it.
+            due = sorted((link for link in self._links.values()
+                          if not link.inflight and link.timer is None
+                          and (link.want_sync or link.want_push) and link.next_ok <= now),
+                         key=lambda link: (link.next_ok, link.node_id))
+            recovered = due[:MAX_RECOVERED_LINKS_PER_REPAIR]
+            for link in recovered:
+                self._pump(link)
+                if self._closed:
+                    return
+            recovered_ids = {link.node_id for link in recovered}
+            peers = [member for member in self._membership.members()
+                     if member.node_id not in recovered_ids]
+            if peers:
+                member = self._rng.choice(peers)
+                link = self._link(member.node_id)
+                link.want_sync = True
+                self._pump(link)
+        finally:
+            if not self._closed:
+                self._schedule_repair()
 
     # -- protocol compatibility -----------------------------------------------------------
     def _agree(self, message: dict[str, Any], *, node_id: str = "") -> pp.Agreement:
@@ -328,11 +374,11 @@ class Replicator:
         link.inflight = True
         self.stats.syncs += 1
         digest = self._state.digest()
-        body = {"hello": self.hello.wire(), "hash": mm.digest_hash(digest),
+        body = {"hello": self.hello.wire(), "hash": self._state.digest_hash(),
                 "digest": _digest_wire(digest)}
 
         def reply(value: dict[str, Any] | None, error: str | None) -> None:
-            if self._closed or link.node_id not in self._links:
+            if not self._current_link(link):
                 return
             if value is None:
                 self._failed(link, resync=True)
@@ -372,7 +418,7 @@ class Replicator:
         rest = records[len(packed):] if more else []
 
         def reply(value: dict[str, Any] | None, error: str | None) -> None:
-            if self._closed or link.node_id not in self._links:
+            if not self._current_link(link):
                 return
             if value is None:
                 self._failed(link, resync=True)
@@ -421,9 +467,9 @@ class Replicator:
             self._agree(body)
         except pp.PeerCompatibilityError:
             return self._refused()
-        mine = self._state.digest()
-        if body.get("hash") == mm.digest_hash(mine):
+        if body.get("hash") == self._state.digest_hash():
             return {"same": True, "hello": self.hello.wire()}
+        mine = self._state.digest()
         try:
             remote = mm.parse_digest(body.get("digest", {}))
         except mm.MeshModelError:

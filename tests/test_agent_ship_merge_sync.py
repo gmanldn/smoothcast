@@ -169,21 +169,39 @@ def test_unconfirmed_push_is_verified_with_ls_remote(monkeypatch, tmp_path):
     monkeypatch.setattr(agent, "ensure_live_task_claim", lambda task, *_a, **_k: True)
     monkeypatch.setattr(agent, "persist_private_task", lambda task: True)
     monkeypatch.setattr(agent, "publish_ship_handover", lambda *args: True)
-    github_pr(monkeypatch, worker, remote)
+    integrate = github_pr(monkeypatch, worker, remote)
+    source = lc_run(worker, "rev-parse", "HEAD")
+    develop = lc_run(remote, "rev-parse", "develop")
     real_run = subprocess.run
+    pushes, probes = [], []
     state = {"pushed": False}
 
     def lossy(command, **kwargs):
         if command[:2] == ["git", "push"]:
             assert real_run(command, **kwargs).returncode == 0
             state["pushed"] = True
+            pushes.append(command)
             return subprocess.CompletedProcess(command, 1, stdout="", stderr="ack lost")
         if command[:2] == ["git", "fetch"] and state["pushed"]:
             real_run(["git", "update-ref", "-d", f"refs/remotes/origin/{task['branch']}"],
                      cwd=worker, capture_output=True)  # tracking ref stays stale
             return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
+        if command[:2] == ["git", "ls-remote"] and state["pushed"]:
+            probes.append(command)
         return real_run(command, **kwargs)
 
     monkeypatch.setattr(agent.subprocess, "run", lossy)
-    assert agent.cmd_ship(agent.build_parser().parse_args(["ship", "--skip-checks"])) == 0
-    assert lc_run(worker, "rev-parse", "HEAD") == lc_run(worker, "rev-parse", "origin/develop")
+    args = agent.build_parser().parse_args(["ship", "--skip-checks"])
+    assert agent.cmd_ship(args) == 7  # ambiguous ACK: durable queued receipt
+    assert task["pending_pr"]["sha"] == source
+    assert lc_run(remote, "rev-parse", "develop") == develop
+    assert agent.cmd_ship(args) == 7  # verify remote SHA; submit source-only PR
+    assert len(pushes) == 1 and probes
+    assert task["pending_pr"]["pr"] == 9
+    assert lc_run(remote, "rev-parse", f"refs/heads/{task['branch']}") == source
+    assert lc_run(remote, "rev-parse", "develop") == develop
+    monkeypatch.setattr(agent.subprocess, "run", real_run)
+    merge = integrate()
+    assert agent.cmd_ship(args) == 0
+    assert "pending_pr" not in task
+    assert lc_run(worker, "rev-parse", "HEAD") == lc_run(worker, "rev-parse", "origin/develop") == merge

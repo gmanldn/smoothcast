@@ -61,13 +61,13 @@ def _qualify_builtin(provider, launcher: str) -> tuple[bool, str]:
     return True, "Qualified search tools: " + ", ".join(sorted(engines)) + "."
 
 
-def prepare_room(provider) -> tuple[bool, str]:
+def prepare_room(provider, *, metadata=False) -> tuple[bool, str]:
     """Prepare bundled isolation without changing any owner permission switches.
 
     Run off the UI thread. Respect explicit custom launchers; never replace or
     automatically execute them. A failed probe leaves capability gates closed.
     """
-    if not provider.kinds:
+    if not provider.kinds and not metadata:
         return False, "External search disabled by owner."
     if os.environ.get("SMOOTHCAST_LINK_SANDBOX"):
         return bool(provider.search_available() or provider.magnet_search_available()), (

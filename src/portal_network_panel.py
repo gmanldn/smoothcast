@@ -91,7 +91,12 @@ _PANEL = r"""
 <div><dt>Sending</dt><dd id="netUp">—</dd></div>
 <div><dt>Wi-Fi signal</dt><dd id="netSignal">—</dd><div id="netSignalBar" hidden><i></i></div></div>
 <div><dt>Devices heard lately</dt><dd id="netNeighbours">—</dd></div>
+<div><dt>Background transfers</dt><dd id="netBackgroundActive">—</dd></div>
+<div><dt>Background payload sent</dt><dd id="netBackgroundBytes">—</dd></div>
+<div><dt>Last pacing ceiling</dt><dd id="netBackgroundRate">—</dd></div>
+<div><dt>Total pacing wait</dt><dd id="netBackgroundWait">—</dd></div>
 </dl>
+<p class="field-hint">Local background acquisition only · <span id="netBackgroundState">Unavailable</span>. Totals since the worker started; ceiling is not measured throughput.</p>
 <p id="netVerdict" role="status" aria-live="polite">Measuring this computer's link…</p>
 <p class="field-hint">Read from this computer's own counters every few seconds while this pane is open. Nothing is pinged or scanned, and a dash means the system did not report that reading.</p></section>
 </div></div>
@@ -101,7 +106,7 @@ _PANEL = r"""
   if(!map||!dash||!map.namespaceURI)return;
   const NS=map.namespaceURI,$=id=>document.getElementById(id);
   const put=(id,text)=>{const n=$(id);if(n&&n.textContent!==String(text))n.textContent=String(text)};
-  let room=null,profiles=null,net=null,timer=null,request=null,drawn="";
+  let room=null,profiles=null,net=null,netAt=null,netSession=null,timer=null,request=null,drawn="";
   const visible=()=>!dash.hidden&&dash.getAttribute("data-room-blade")==="meshPanel";
   const svg=(tag,attrs,text)=>{const n=document.createElementNS(NS,tag);for(const k in attrs)n.setAttribute(k,attrs[k]);if(text!==undefined)n.textContent=text;return n};
   const el=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n};
@@ -205,9 +210,23 @@ _PANEL = r"""
     const away=m.others.filter(n=>!n.joined).length;
     put("netMachineCount",plural(rows.length,"machine")+(away?" · "+away+" not joined":""));
   }
+  function drawBackground(){
+    const b=net&&net.background_transfer;
+    const count=b&&b.active_transfers,bytes=b&&b.bytes_sent,ceiling=b&&b.rate_bytes_s,wait=b&&b.pacing_wait_s;
+    put("netBackgroundActive",Number.isFinite(count)&&count>=0?String(count):"—");
+    put("netBackgroundBytes",Number.isFinite(bytes)&&bytes>=0?(bytes/1048576).toFixed(2)+" MiB":"—");
+    put("netBackgroundRate",Number.isFinite(ceiling)&&ceiling>0?rate(ceiling*8):"—");
+    put("netBackgroundWait",Number.isFinite(wait)&&wait>=0?wait.toFixed(2)+" s":"—");
+    put("netBackgroundState",!b?"Unavailable":failures>0||Date.now()-netAt>15000?"Last known":"Current sample");
+  }
   function drawLink(){
+    drawBackground();
     const link=net&&net.link;
-    if(!link){put("netVerdict","Measuring this computer's link…");return}
+    if(!link){
+      for(const id of ["netKind","netAddress","netDown","netUp","netSignal","netNeighbours"])put(id,"—");
+      $("netSignalBar").hidden=true;
+      put("netLinkAge","");put("netVerdict","Measuring this computer's link…");return
+    }
     put("netKind",!link.available?"—":(link.kind==="wifi"?"Wi-Fi":link.kind==="wired"?"Wired":"Network")+(link.speed_mbps?" · "+(link.speed_mbps>=1000?(link.speed_mbps/1000)+" Gb/s":link.speed_mbps+" Mb/s"):""));
     put("netAddress",link.address+(link.network?"\n"+link.network:""));$("netAddress").style.whiteSpace="pre-line";
     put("netDown",rate(link.rx_bps));put("netUp",rate(link.tx_bps));
@@ -216,11 +235,13 @@ _PANEL = r"""
     bar.hidden=!(wifi&&Number.isFinite(wifi.quality_percent));
     if(!bar.hidden)bar.firstElementChild.style.width=wifi.quality_percent+"%";
     put("netNeighbours",Number.isFinite(link.neighbours)?String(link.neighbours):"—");
-    put("netVerdict",link.summary||"");
-    put("netLinkAge","Updated "+new Date().toLocaleTimeString());
+    const stale=failures>0||Date.now()-netAt>15000;
+    put("netVerdict",(stale?"Last known · ":"")+(link.summary||""));
+    put("netLinkAge",(stale?"Last measured ":"Updated ")+new Date(netAt).toLocaleTimeString());
   }
   function draw(){
     if(!visible())return;
+    if(netSession!==null&&(typeof csrf==="undefined"||netSession!==csrf)){net=null;netAt=null;netSession=null}
     const m=model(),signature=JSON.stringify([m.roomName,m.people,m.receivers,m.others,m.casting,m.mine&&m.mine.headline,net&&net.link&&[net.link.interface,net.link.address,net.link.kind]]);
     if(signature!==drawn){drawn=signature;drawMap(m);drawMachines(m)}
     put("netLiveText",m.meshRunning?"Live · mesh running":"Live · mesh service off, showing this room and discovery");
@@ -231,15 +252,20 @@ _PANEL = r"""
   async function poll(){
     if(request||!visible()||typeof csrf==="undefined"||!csrf||Date.now()<retryAt)return;
     const controller=request=new AbortController(),session=csrf;
-    const failed=()=>{failures=Math.min(failures+1,4);retryAt=Date.now()+Math.min(60000,5000*2**failures)};
+    let expired=false;
+    const current=()=>request===controller&&csrf===session&&visible();
+    const failed=()=>{if(current()){failures=Math.min(failures+1,4);retryAt=Date.now()+Math.min(60000,5000*2**failures);draw()}};
+    const deadline=setTimeout(()=>{expired=true;controller.abort()},8000);
     try{
       const r=await fetch("/api/network",{credentials:"same-origin",cache:"no-store",signal:controller.signal});
+      if(!current()||controller.signal.aborted)return;
       if(!r.ok){failed();return}
-      failures=0;retryAt=0;
-      if(csrf!==session)return;
-      net=await r.json();draw();
-    }catch(error){if(error&&error.name!=="AbortError")failed()/* the map keeps its last facts */}
-    finally{if(request===controller)request=null}
+      const sample=await r.json();
+      if(!current()||controller.signal.aborted)return;
+      if(!sample||typeof sample!=="object"||Array.isArray(sample)){failed();return}
+      failures=0;retryAt=0;net=sample;netAt=Date.now();netSession=session;draw();
+    }catch(error){if(expired||(error&&error.name!=="AbortError"))failed()/* retain last known facts */}
+    finally{clearTimeout(deadline);if(request===controller)request=null}
   }
   window.scRenderNetwork=function(state){if(state&&typeof state==="object"){room=state;draw()}};
   window.scRenderMeshProfiles=function(nodes){profiles=Array.isArray(nodes)?nodes:null;draw()};

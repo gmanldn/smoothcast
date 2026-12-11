@@ -40,9 +40,12 @@ def test_clean_folders_non_sequence_is_empty(value):
 
 def test_clean_folders_filters_dedupes_and_accepts_pathlike(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
     rows = [str(tmp_path / "a"), str(tmp_path / "a") + "/", str(tmp_path / "x" / ".." / "a"), tmp_path / "b",
             "  ", "", "relative/dir", 7, None, "/" + "p" * ss.MAX_PATH, "~/c"]
-    assert ss.clean_folders(rows) == [str(tmp_path / "a"), str(tmp_path / "b"), str(tmp_path / "c")]
+    assert [Path(folder) for folder in ss.clean_folders(rows)] == [
+        tmp_path / "a", tmp_path / "b", tmp_path / "c",
+    ]
     assert ss.clean_folders(tuple([str(tmp_path)])) == [str(tmp_path)]
 
 
@@ -59,21 +62,85 @@ def test_scan_entry_budget_stops_early(tmp_path, monkeypatch):
     assert len(list(ss._scan(str(tmp_path), "film"))) == 3
 
 
-def test_scan_skips_hidden_dirs_unsupported_ext_and_non_files(tmp_path):
+def test_scan_skips_hidden_dirs_unsupported_ext_and_non_files(tmp_path, monkeypatch):
     touch(tmp_path / ".hidden", "Film.srt")
     touch(tmp_path, "Film.txt")
     touch(tmp_path, "Film.mkv")
-    os.mkfifo(tmp_path / "Film.vtt")                    # exists but is not a regular file
     ok = touch(tmp_path / "sub", "FILM.EN.SRT")
+    if hasattr(os, "mkfifo"):
+        os.mkfifo(tmp_path / "Film.vtt")  # actual nonregular file on POSIX
+    else:
+        # Windows has no mkfifo; retain the nonregular-entry exclusion check
+        # at the scandir seam without requiring privileged symlink creation.
+        real_scan = os.scandir
+
+        class Nonregular:
+            name = "Film.vtt"
+            path = str(tmp_path / name)
+
+            def is_symlink(self):
+                return False
+
+            def is_dir(self, *, follow_symlinks):
+                assert not follow_symlinks
+                return False
+
+            def is_file(self, *, follow_symlinks):
+                assert not follow_symlinks
+                return False
+
+        class Scan:
+            """Like os.scandir: the context manager is itself the iterator."""
+
+            def __init__(self, entries):
+                self.entries = entries
+                self.items = iter([Nonregular(), *entries])
+
+            def __iter__(self):
+                return self
+
+            def __next__(self):
+                return next(self.items)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_exc):
+                self.close()
+
+            def close(self):
+                self.entries.close()
+
+        def scan(directory):
+            entries = real_scan(directory)
+            return Scan(entries) if Path(directory) == tmp_path else entries
+
+        monkeypatch.setattr(ss.os, "scandir", scan)
     assert list(ss._scan(str(tmp_path), "film")) == [ok]
 
 
-def test_scan_survives_entry_oserror(tmp_path, monkeypatch):
+@pytest.mark.parametrize("failed_method", ["is_symlink", "is_dir", "is_file"])
+def test_scan_survives_entry_oserror(tmp_path, monkeypatch, failed_method):
+    ok = touch(tmp_path, "Film.en.srt")
+
     class Bad:
-        name, path = "Film.srt", "/nowhere/Film.srt"
+        name, path = "Film.srt", str(tmp_path / "Film.srt")
+
+        def _check(self, method):
+            if method == failed_method:
+                raise OSError("vanished")
+            return False
 
         def is_symlink(self):
-            raise OSError("vanished")
+            return self._check("is_symlink")
+
+        def is_dir(self, *, follow_symlinks):
+            assert follow_symlinks is False
+            return self._check("is_dir")
+
+        def is_file(self, *, follow_symlinks):
+            assert follow_symlinks is False
+            return self._check("is_file")
 
     class Scan:
         def __enter__(self):
@@ -83,10 +150,16 @@ def test_scan_survives_entry_oserror(tmp_path, monkeypatch):
             return False
 
         def __iter__(self):
-            return iter([Bad()])
+            return iter([Bad(), *good_entries])
 
-    monkeypatch.setattr(ss.os, "scandir", lambda d: Scan())
-    assert list(ss._scan(str(tmp_path), "film")) == []
+    # Capture a genuine directory entry for the next file. A disappearing
+    # entry must not suppress other legitimate subtitles in the same folder.
+    with os.scandir(tmp_path) as entries:
+        good_entries = list(entries)
+    with monkeypatch.context() as patch:
+        patch.setattr(ss.os, "scandir", lambda d: Scan())
+        result = list(ss._scan(str(tmp_path), "film"))
+    assert result == [ok]
 
 
 def test_rank_orders_language_exact_stem_cast_format_srt_then_name(tmp_path):

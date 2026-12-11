@@ -70,7 +70,7 @@ def snapshot(
     cast_devices: list[castctl.Device],
     dlna_renderers: list[dlna.Renderer],
     *,
-    cast_status: Callable[..., ReceiverInfo | dict | None] = castctl.info,
+    cast_status: Callable[..., ReceiverInfo | dict | None] = castctl.observe_discovered,
     dlna_status: Callable[[dlna.Renderer], ReceiverInfo | dict | None] | None = None,
 ) -> list[dict]:
     """Poll at most 32 discovered receivers with four concurrent read-only calls.

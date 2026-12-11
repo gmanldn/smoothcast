@@ -176,7 +176,7 @@ def test_update_status_line_shows_staged_restart_needed(room, monkeypatch):
     import portal_update_install
     block = {"available": True, "settings": {"channel": "develop", "check_release_updates": True,
                                              "channels": ["develop", "main"]},
-             "state": "ready", "headline": "Update staged, not yet running",
+             "state": "ready", "headline": "Update ready",
              "detail": "Restart SmoothCast to use 3.0.1", "running_line": "", "channel_line": "",
              "tone": "info", "restart_needed": True}
     monkeypatch.setattr(portal_update_install, "install_status", lambda *a, **k: block)
@@ -185,7 +185,7 @@ def test_update_status_line_shows_staged_restart_needed(room, monkeypatch):
         g = Guest(browser, room, "Ann", (1280, 900))
         g.open("homePanel")
         line = g.page.locator("#updateStatus")
-        line.filter(has_text="not yet running").wait_for(state="visible", timeout=15000)
+        line.filter(has_text="Update ready").wait_for(state="visible", timeout=15000)
         _shot(g.page, "update-status")
         assert line.get_attribute("data-tone") == "info"
         assert "Restart SmoothCast" in line.inner_text()
@@ -219,3 +219,46 @@ def test_first_run_card_lists_found_receivers_and_health_line(room):
         # Keyboard reachable: the link is a real focusable anchor.
         target.locator("a", has_text="Add one by its IP address").focus()
         assert g.page.evaluate("document.activeElement.textContent").startswith("Add one")
+
+
+@pytest.mark.parametrize("size", [(390, 844), (1440, 900)])
+def test_queue_has_visible_order_and_compact_header(room, size):
+    room.app.queue.extend(["/private/web-controls/second.mp3",
+                           "/private/web-controls/third.mp3"])
+    room.app._changed()
+    with chromium() as browser:
+        g = Guest(browser, room, "Ann", size)
+        g.open("queuePanel")
+        rows = g.page.locator("#queue > [data-queue-id]")
+        rows.nth(2).wait_for(timeout=8000)
+        assert rows.locator(".queue-position").all_text_contents() == ["01", "02", "03"]
+        assert rows.nth(0).get_attribute("aria-posinset") == "1"
+        assert rows.nth(1).get_attribute("aria-posinset") == "2"
+        assert g.page.locator("#queueHeading").text_content() == "Queue"
+        assert g.page.locator("#queueHeading").evaluate(
+            "(el) => getComputedStyle(el).position === 'absolute' && el.offsetHeight <= 1"
+        )
+        assert g.page.locator("#queueAddToolbar #queueCount").count() == 1
+        assert g.page.locator("#queue").evaluate(
+            "(e) => !!(e.compareDocumentPosition(document.getElementById('selectVisibleQueue')) & 4)"
+        )
+        assert rows.nth(1).evaluate("(e) => parseFloat(getComputedStyle(e).borderTopWidth) > 0")
+        assert rows.nth(1).locator(".queue-position").get_attribute("draggable") == "true"
+        assert rows.nth(1).locator(".queue-position").get_attribute("data-queue-drag") == "1"
+        assert rows.nth(1).locator(".chip").is_visible()
+        for action, caption in (("move-earlier", "Move up"), ("move-later", "Move down"),
+                                ("remove", "Remove")):
+            button = rows.nth(1).locator(f'[data-queue-action="{action}"]')
+            assert caption in button.inner_text()
+            assert button.is_visible() and len(button.get_attribute("title")) > 25
+        assert rows.first.locator('[data-queue-action="move-earlier"]').is_disabled()
+        assert rows.last.locator('[data-queue-action="move-later"]').is_disabled()
+        for ident in ("selectVisibleQueue", "clearQueue", "openUploadEntry", "openLinkAcquisition",
+                      "openFindEntry", "uploadQueue", "cancelUpload", "linkAuthorised"):
+            assert len(g.page.locator("#" + ident).get_attribute("title")) > 25
+        assert rows.nth(1).locator('[data-queue-action="play"]').is_visible()
+        assert rows.nth(1).locator('[data-queue-action="next"]').is_visible()
+        assert rows.nth(1).locator('[data-queue-action="remove"]').is_visible()
+        assert rows.nth(1).locator(".queue-select").is_visible()
+        assert g.page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1")
+        g.assert_clean()

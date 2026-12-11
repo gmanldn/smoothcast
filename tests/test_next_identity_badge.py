@@ -127,16 +127,19 @@ def test_hostile_identity_is_dropped_on_the_read_side(tmp_path):
 # The GTK header badge (update_button) was deleted with the window (#2007); the web
 # update card reads the same candidate label from the update snapshot below.
 
-def test_update_installed_snapshot_carries_the_label_off_thread():
+def test_update_installed_snapshot_carries_the_label_off_thread(tmp_path):
     from update_installed import InstalledRunner
-    runner = InstalledRunner.__new__(InstalledRunner)
-    import threading
-    runner._lock = threading.Lock()
-    runner.state, runner.message, runner.behind, runner.tip = "available", "ready", 1, SHA
-    runner.channel = "develop"
-    runner.target_version, runner.candidate_label = "v2.4.41+g" + SHA[:12], "v2.4.41 - 2026-12-01 1234 - swift-axe"
-    runner._outcome_path, runner._last_attempt = None, None
-    assert runner.snapshot()["candidate_label"] == "v2.4.41 - 2026-12-01 1234 - swift-axe"
+    def unexpected(*args, **kwargs):
+        raise AssertionError("snapshot must not fetch or stage a candidate")
+    runner = InstalledRunner(
+        tmp_path, stage_root=tmp_path / "stage", installed_rev=unexpected,
+        latest=unexpected, stage=unexpected, spawn_apply=unexpected)
+    label = "v2.4.41 - 2026-12-01 1234 - swift-axe"
+    runner._set("available", "ready", 1, SHA, "v2.4.41+g" + SHA[:12],
+                label, restart_scope="none")
+    snap = runner.snapshot()
+    assert snap["candidate_label"] == label
+    assert snap["restart_scope"] == "none"
 
 
 def test_source_runner_snapshot_has_no_next_label():

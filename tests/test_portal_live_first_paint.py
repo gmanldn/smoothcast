@@ -31,17 +31,18 @@ FAKE_DOM = r"""
 const assert=require("node:assert/strict");
 class El{constructor(id){this.id=id;this.textContent="";this.hidden=false;this.title="";this.value=0;this.max=1;this.disabled=false;
   this.dataset={};this.attrs={};const c=new Set();this.classList={add:x=>c.add(x),remove:x=>c.delete(x),contains:x=>c.has(x)}}
+  replaceChildren(...nodes){this.children=nodes;this.textContent=nodes.map(n=>n.textContent).join("")}
   setAttribute(k,v){this.attrs[k]=String(v)}getAttribute(k){return k in this.attrs?this.attrs[k]:null}}
 const els={};const $=id=>els[id]||(els[id]=new El(id));
 const buttons=["previous","play_pause","next","stop"].map(a=>{const b=new El(a);b.dataset.action=a;return b});
 const posterCalls=[];
 globalThis.window={scLivePoster:{update:(...a)=>posterCalls.push(a)}};
-globalThis.document={querySelector:sel=>buttons.find(b=>sel.includes('"'+b.dataset.action+'"'))||null,
+globalThis.document={createElement:tag=>new El(tag),querySelector:sel=>buttons.find(b=>sel.includes('"'+b.dataset.action+'"'))||null,
   querySelectorAll:sel=>sel==="[data-action]"?buttons:[]};
 const LIVE_SNAPSHOT_MAX_AGE_MS=86400000;
 """
 
-LIFTED = ("clock", "nowPlayingTitle", "mediaKindLabel", "monitorText", "playbackToggleCopy", "upNextStart",
+LIFTED = ("clock", "nowPlayingTitle", "renderNowIdentity", "mediaKindLabel", "monitorText", "playbackToggleCopy", "upNextStart",
           "renderPlaybackToggle", "liveSnapshotOf", "readLiveSnapshot", "paintLiveSnapshot",
           "clearLiveSnapshotMarker")
 
@@ -61,6 +62,7 @@ assert.equal($("playback").dataset.stale,"1");
 assert.match($("state").textContent,/^Last known · Playing · updating…$/);
 assert.equal($("title").textContent,"Big Buck Bunny");
 assert.equal($("receiver").textContent,"Playing on: Lounge TV · Video");
+assert.equal($("timelineStart").textContent,"0:00","cached known timeline starts at zero");
 assert.equal($("elapsed").textContent,"1:02","the clock is frozen at the last known position");
 assert.equal($("duration").textContent,"9:56");
 assert.equal($("seek").hidden,false);assert.equal($("progress").hidden,true);assert.equal($("seek").disabled,true);
@@ -129,7 +131,7 @@ def test_rejected_transport_rolls_back_optimistic_ui_in_node():
 def test_snapshot_wiring_is_bounded_private_and_reconciles():
     enter = _function("enterRoom")
     # Painted only after /api/session admitted us, and only before the first status.
-    assert "if(!lastRoomStatusAt)" in enter and enter.index("paintLiveSnapshot") < enter.index("refresh();")
+    assert "if(!lastRoomStatusAt&&liveRoute)" in enter and enter.index("paintLiveSnapshot") < enter.index("refresh();")
     status = _function("applyStatus")
     assert status.index("if(busy)return true;") < status.index("clearLiveSnapshotMarker();") < status.index("renderPlaybackToggle(s.state)")
     assert "noteRecovery({live:[s,position]});" in status
@@ -197,12 +199,20 @@ def test_browser_live_renders_snapshot_then_reconciles_without_layout_shift():
             assert page.locator("#state").text_content().startswith("Last known")
             assert page.locator('[data-action="play_pause"]').is_disabled()
             before = page.locator("#playback").bounding_box()
+            heading_before = page.locator("#playback .room-heading").bounding_box()
+            assert page.locator("#timelineStart").text_content() == "0:00"
             release.set()
-            page.wait_for_function("!document.getElementById('playback').classList.contains('is-stale')", timeout=10000)
+            # Locator polling works with the production CSP, unlike a bare
+            # JavaScript expression passed to wait_for_function (uses eval).
+            page.locator("#playback:not(.is-stale)").wait_for(state="visible", timeout=10000)
+            page.locator("#playback.is-stale").wait_for(state="detached", timeout=10000)
             assert page.locator("#title").text_content() == "Big Buck Bunny"
             assert not page.locator('[data-action="play_pause"]').is_disabled()
             after = page.locator("#playback").bounding_box()
+            heading_after = page.locator("#playback .room-heading").bounding_box()
+            assert abs(heading_after["height"] - heading_before["height"]) < 2, (heading_before, heading_after)
             assert abs(after["height"] - before["height"]) < 2, (before, after)
+            assert page.locator("#timelineStart").text_content() == "0:00"
             assert not errors, errors
             browser.close()
     finally:

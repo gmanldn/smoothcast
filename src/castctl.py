@@ -335,6 +335,17 @@ class CattBackend:
             self._verified_hosts[device] = (host, now)
         return host
 
+    def observe_discovered(self, host: str, timeout: float = 8) -> ReceiverInfo | None:
+        """Background observation uses only the shared read-only mirror."""
+        target = _private_ipv4(host)
+        if target is None or timeout < 0.5:
+            return None
+        return self._mirror.info(target, min(timeout, 4.0))
+
+    def passive_reachable(self, host: str, port: int) -> bool:
+        """Read existing compatibility status evidence, without network I/O."""
+        return port == 8009 and self._mirror.passive_reachable(host)
+
     def reset_status_route(self, device: str) -> None:
         """Forget the kept status connection so the next read reconnects."""
         host = self._mirror_routes.pop(device, None)
@@ -583,6 +594,7 @@ class _StatusMirror:
         self._host_locks = tuple(threading.RLock() for _ in range(8))
         self._closed = False
         self._casts: dict[str, object] = {}
+        self._reachability: dict[str, tuple[object, float]] = {}
 
     def info(self, host: str, timeout: float) -> ReceiverInfo | None:
         with self._host_lock(host):
@@ -622,6 +634,10 @@ class _StatusMirror:
                 _info_failed(host, f"direct status connection failed: {type(exc).__name__}")
                 return None
             if status is not None:
+                if reused:
+                    with self._lock:
+                        if not self._closed and self._casts.get(host) is chromecast:
+                            self._reachability[host] = (chromecast, time.monotonic())
                 return status
             self._drop(host)
             if deadline - time.monotonic() < 1.0:
@@ -632,7 +648,7 @@ class _StatusMirror:
     @staticmethod
     def _observe(cc: Any, deadline: float, *, reused: bool) -> ReceiverInfo | None:
         """Current status, or None when a *reused* connection proved stale."""
-        from pychromecast_backend import PyChromecastBackend
+        from pychromecast_backend import PyChromecastBackend, _request_passive_media_status
 
         cc.wait(timeout=max(0.1, deadline - time.monotonic()))
         client = getattr(cc, "socket_client", None)
@@ -656,7 +672,7 @@ class _StatusMirror:
             # A freshly joined media app reports its session shortly after. Apps
             # without a media channel (backdrop, launcher) never will: do not wait.
             try:
-                media.update_status()
+                _request_passive_media_status(cc)
             except Exception as exc:  # noqa: BLE001 - a failed media status refresh is logged; polling continues
                 log_backend_failure(f"media status refresh failed: {exc}")
             wait_until = min(deadline, time.monotonic() + 1.5)
@@ -691,6 +707,17 @@ class _StatusMirror:
         except Exception as exc:  # noqa: BLE001 - a failed disconnect is logged
             log_backend_failure(f"receiver disconnect failed: {exc}")
 
+    def passive_reachable(self, host: str) -> bool:
+        """Recent acknowledged status on the current socket, without waiting on I/O."""
+        with self._lock:
+            evidence = self._reachability.get(host)
+            if (self._closed or evidence is None
+                    or self._casts.get(host) is not evidence[0]
+                    or not 0 <= time.monotonic() - evidence[1] <= 30.0):
+                return False
+            client = getattr(evidence[0], "socket_client", None)
+            return getattr(client, "is_connected", False) is True
+
     def connected(self, host: str) -> bool:
         """True only while the kept socket is live; stale caches never answer."""
         with self._host_lock(host):
@@ -709,6 +736,7 @@ class _StatusMirror:
         with self._host_lock(host):
             with self._lock:
                 chromecast = self._casts.pop(host, None)
+                self._reachability.pop(host, None)
             if chromecast is not None:
                 try:
                     cast(Any, chromecast).disconnect(timeout=1)
@@ -721,6 +749,7 @@ class _StatusMirror:
     def close(self) -> None:
         with self._lock:
             self._closed = True
+            self._reachability.clear()
             hosts = list(self._casts)
         for host in hosts:
             self._drop(host)
@@ -762,6 +791,20 @@ def configure_backend(name: str | None = None) -> None:
         use_pychromecast_backend()
     else:
         raise ValueError("SMOOTHCAST_CAST_BACKEND must be 'catt' or 'pychromecast'")
+
+
+def observe_discovered(host: str, timeout: float = 8) -> ReceiverInfo | None:
+    """Read discovered receiver status without compatibility helper fallback."""
+    reader = getattr(_backend, "observe_discovered", None)
+    if callable(reader):
+        return reader(host, timeout=timeout)
+    return _backend.info(host, timeout=timeout)
+
+
+def passive_reachable(host: str, port: int) -> bool:
+    """Optional backend-local evidence; never connect or issue a command."""
+    reader = getattr(_backend, "passive_reachable", None)
+    return callable(reader) and reader(host, port) is True
 
 
 def supports_push_status() -> bool:

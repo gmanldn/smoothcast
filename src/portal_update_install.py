@@ -9,7 +9,7 @@ import settings as app_settings
 
 
 _INSTALL_TONES = {
-    "ready": "info", "awaiting_idle": "info", "waiting_checks": "busy", "available": "info",
+    "ready": "info", "awaiting_idle": "info", "settlement_pending": "info", "waiting_checks": "busy", "available": "info",
     "preparing": "busy", "confirming": "busy", "checking": "busy", "verifying": "busy",
     "fault": "warn", "untrusted": "warn", "rolled_back": "warn", "unconfirmed": "warn",
     "activation_mismatch": "warn", "off": "info",

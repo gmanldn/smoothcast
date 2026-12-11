@@ -301,3 +301,31 @@ def test_encoding_cookie_that_changes_code_semantics_requires_core():
     old = ("# coding: utf-8\n" + VERSION_OLD + "\nmessage = 'café'\n").encode()
     new = old.replace(b"coding: utf-8", b"coding: latin-1")
     assert not rs.version_identity_only(old, new)
+
+
+@pytest.mark.parametrize("error", [OSError, ValueError, TypeError, RecursionError])
+@pytest.mark.parametrize("side", ["old", "new"])
+def test_unreadable_version_is_not_positive_restart_proof(error, side):
+    def broken(_path):
+        raise error("unavailable")
+    old = manifest(**{VERSION_PATH: DIG_A})
+    new = manifest(**{VERSION_PATH: DIG_B})
+    verdict = rs.classify(old, new,
+                          read_old=broken if side == "old" else lambda _: VERSION_OLD.encode(),
+                          read_new=broken if side == "new" else lambda _: VERSION_IDENTITY_NEW.encode())
+    assert verdict.scope == rs.SCOPE_CORE
+    assert verdict.reason == "unreadable_version"
+    assert verdict.core_paths == (VERSION_PATH,)
+
+
+def test_missing_version_bytes_do_not_supply_positive_restart_proof():
+    verdict = classify(manifest(**{VERSION_PATH: DIG_A}),
+                       manifest(**{VERSION_PATH: DIG_B}), VERSION_OLD.encode(), None)
+    assert verdict.reason == "unreadable_version"
+
+
+def test_ast_comparison_recursion_fails_closed(monkeypatch):
+    def too_deep(*args, **kwargs):
+        raise RecursionError("deep AST")
+    monkeypatch.setattr(rs.ast, "dump", too_deep)
+    assert not rs.version_identity_only(VERSION_OLD.encode(), VERSION_IDENTITY_NEW.encode())

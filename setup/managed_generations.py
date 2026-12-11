@@ -113,7 +113,7 @@ def _manifest(entries: object) -> list[tuple[str, int, str]]:
     return sorted(planned)
 
 
-def _open_source_file(source: Path) -> int:
+def _open_source_file(source: Path, *, single_link: bool = True) -> int:
     """Open one ordinary source file without following its final link.
 
     POSIX uses ``O_NOFOLLOW``. Windows opens the reparse point itself and
@@ -154,7 +154,7 @@ def _open_source_file(source: Path) -> int:
     invalid = ctypes.c_void_p(-1).value
     if handle == invalid:
         error = ctypes.get_last_error()
-        raise OSError(error, os.strerror(error), str(source))
+        raise ctypes.WinError(error)
 
     try:
         information = _ByHandleFileInformation()
@@ -164,8 +164,8 @@ def _open_source_file(source: Path) -> int:
         get_information.restype = wintypes.BOOL
         if not get_information(handle, ctypes.byref(information)):
             error = ctypes.get_last_error()
-            raise OSError(error, os.strerror(error), str(source))
-        if information.attributes & 0x400 or information.links != 1:
+            raise ctypes.WinError(error)
+        if information.attributes & 0x400 or (single_link and information.links != 1):
             raise StageError("Source is a reparse point or hard link")
         return msvcrt.open_osfhandle(int(handle), os.O_RDONLY | getattr(os, "O_BINARY", 0))
     except BaseException:
@@ -235,8 +235,7 @@ def stage_local_snapshot(root: Path, source: Path, commit: str, entries: object,
     ``commit_date`` ("YYYY-MM-DD HHMMSS", legacy HHMM accepted) is recorded beside the SHA so the running
     app can show the commit time; anything malformed is dropped, never invented.
     """
-    # Do not silently weaken race-resistant source handles on Windows.
-    # Win32 FILE_FLAG_OPEN_REPARSE_POINT verification is a later #580 gate.
+    # Require a race-resistant final-component open on every platform.
     if os.name != "nt" and not hasattr(os, "O_NOFOLLOW"):
         raise StageError("Secure source staging requires no-follow file handles")
     if not isinstance(commit, str) or not _COMMIT.fullmatch(commit):
@@ -245,11 +244,13 @@ def stage_local_snapshot(root: Path, source: Path, commit: str, entries: object,
     stamp = commit_date if isinstance(commit_date, str) and _DISPLAY_DATE.fullmatch(commit_date) else None
     marker = (commit + "\n" + (stamp + "\n" if stamp else "")).encode("ascii")
     marker_entry = (len(marker), hashlib.sha256(marker).hexdigest())
-    # A downloaded archive stage already carries the exact marker this function would
-    # write (#2834). Only a byte-identical copy is dropped (it is regenerated below);
-    # any other candidate-supplied marker is still refused as forged.
+    # Older Windows archive writers translated LF to CRLF. Accept only the
+    # exact same SHA/date encoded with those line endings, then regenerate
+    # the canonical LF marker. Every other supplied marker remains forbidden.
+    legacy_marker = marker.replace(b"\n", b"\r\n")
+    legacy_entry = (len(legacy_marker), hashlib.sha256(legacy_marker).hexdigest())
     planned = [item for item in planned
-               if not (item[0] == BUILD_MARKER and item[1:] == marker_entry)]
+               if not (item[0] == BUILD_MARKER and item[1:] in (marker_entry, legacy_entry))]
     for name, _size, _digest in planned:
         folded = name.casefold()
         if (folded == BUILD_MARKER or folded.startswith(BUILD_MARKER + "/")

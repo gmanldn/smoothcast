@@ -48,7 +48,11 @@ def test_page_wires_projection_to_a_timer_without_overwriting_scrubs():
     paint = next(line for line in html.splitlines() if line.startswith("function paintPlayhead("))
     # The seek control is painted only when the guest is not editing it.
     assert 'if(!editingControls.has("seek")){' in paint
-    assert '$("seek").value' in paint
+    # The real timer/DOM contract below executes this function and verifies
+    # that a local scrub is not overwritten. Keep the binding check independent
+    # of the local variable used for the seek element.
+    assert 'seek=$("seek")' in paint
+    assert 'seek.value=value' in paint
     assert "trackPlayhead(s)" in html
 
 
@@ -236,7 +240,12 @@ def test_scrub_wiring_previews_without_network_and_cancels_escape():
     assert 'function commitSeekPreview(){' in html
     assert 'function cancelSeekPreview(){' in html
     assert '"seek").addEventListener("input",()=>{' in html
-    assert 'if(!seekCanceled)$("elapsed").textContent=clock(' in html
+    start = html.index('$("seek").addEventListener("input",()=>{')
+    end = html.index('$("seek").addEventListener("pointercancel"', start)
+    input_handler = html[start:end]
+    assert 'if(!seekCanceled){' in input_handler
+    assert '$("elapsed").textContent=clock(value)' in input_handler
+    assert 'act(' not in input_handler and 'post(' not in input_handler
     assert '"seek").addEventListener("pointercancel",cancelSeekPreview)' in html
     assert 'event.key==="Escape"' in html
     assert '"seek").addEventListener("change",commitSeekPreview)' in html
@@ -430,6 +439,8 @@ assert.equal(nowPlayingTitle("Curb.Your.Enthusiasm.S04E05.1080p.WEBRip.x265-RARB
 assert.equal(nowPlayingTitle("Mr. Robot"),"Mr. Robot");
 assert.equal(nowPlayingTitle("A.B.S01E02.Documentary"),"A.B.S01E02.Documentary");
 assert.equal(nowPlayingTitle("Nothing playing"),"Nothing playing");
+assert.equal(nowPlayingTitle("Promising Young Woman 2020 1080p BluRay DDP 5 1 10bit H 265-iVy.mkv"),"Promising Young Woman (2020)");
+assert.equal(nowPlayingTitle("2001 A Space Odyssey 1968 2160p BluRay.mkv"),"2001 A Space Odyssey (1968)");
 // Episode titles between the episode number and the quality tag are kept, not dropped.
 assert.equal(nowPlayingTitle("The.Expanse.S02E05.Home.1080p.AMZN.WEB-DL.DDP5.1.H.264-NTb[eztv].mkv"),
              "The Expanse · S02 E05 · Home");
@@ -459,7 +470,7 @@ def test_now_playing_uses_one_timeline_and_keeps_diagnostics_available():
 @pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
 def test_external_view_freezes_buffering_and_projects_reported_rate():
     source = portal._HTML
-    view = source[source.index("function liveView("):source.index("function projectPosition(")]
+    view = source[source.index("function liveView("):source.index("function renderNowIdentity(")]
     scenario = r"""
 const assert=require("node:assert/strict");
 const raw={state:"EXTERNAL",external:{title:"Film",position:60,duration:600,rate:2,buffering:true}};

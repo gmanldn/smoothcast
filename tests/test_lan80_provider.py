@@ -82,3 +82,31 @@ def test_node_helper_availability_requires_new_trusted_abi(monkeypatch):
     monkeypatch.setattr(lan80_provider, "trusted_helper",
                         lambda path: path == lan80_provider.LEGACY_HELPER)
     assert not lan80_provider.node_helper_available("192.168.1.9")
+
+
+def test_hung_helper_is_killed_within_bounded_time(monkeypatch, tmp_path):
+    import time
+    helper = tmp_path / "hung-helper"
+    helper.write_text("#!/bin/sh\nexec sleep 30\n")
+    helper.chmod(0o700)
+    monkeypatch.setattr(lan80_provider, "HELPER", helper)
+    monkeypatch.setattr(lan80_provider, "trusted_helper", lambda path: path == helper)
+    started = time.monotonic()
+    assert lan80_provider.bind_private_port("192.168.1.9", 666, timeout=10) is None
+    assert time.monotonic() - started < 4.0
+    started = time.monotonic()
+    assert lan80_provider.bind_private_port("192.168.1.9", 666, timeout=0.5) is None
+    assert time.monotonic() - started < 1.5
+
+
+def test_helper_timeout_is_swallowed_and_capped(monkeypatch):
+    seen = []
+
+    def run(*args, **kwargs):
+        seen.append(kwargs["timeout"])
+        raise lan80_provider.subprocess.TimeoutExpired(args[0], kwargs["timeout"])
+
+    monkeypatch.setattr(lan80_provider, "trusted_helper", lambda path: path == lan80_provider.HELPER)
+    monkeypatch.setattr(lan80_provider.subprocess, "run", run)
+    assert lan80_provider.bind_private_port("192.168.1.9", 666, timeout=100) is None
+    assert seen and seen[0] <= 2.0

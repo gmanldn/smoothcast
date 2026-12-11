@@ -40,7 +40,12 @@ def test_desktop_entry_passes_web_flag_only_when_supported(tmp_path):
     assert b" --web " not in installer.desktop_entry(root / "sc.py")
     (root / "setup" / "launch.py").write_text('"--web"\n')
     entry = installer.desktop_entry(root / "sc.py").decode()
-    assert f'Exec="{(root / "sc.py").resolve()}" --web %F\n' in entry
+    # Desktop Entry quoting escapes backslashes (including native Windows
+    # separators) and reserved characters independently of the host OS.
+    path = str((root / "sc.py").resolve())
+    escaped = path.translate(str.maketrans({"\\": "\\\\", '"': '\\"', "$": "\\$",
+                                           chr(96): "\\" + chr(96), "%": "%%"}))
+    assert f'Exec="{escaped}" --web %F\n' in entry
 
 
 def test_batch_launcher_gates_web_flag_and_forwards_it():

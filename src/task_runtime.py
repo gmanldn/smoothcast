@@ -8,6 +8,7 @@ on one coalescing path. GTK-free.
 """
 from __future__ import annotations
 
+from collections import deque
 import threading
 import time
 import weakref
@@ -19,7 +20,9 @@ from typing import Callable
 # GET may hold a worker for the whole scan budget, so keep the former network
 # width (4): a 2-wide lane let two slow renderers starve a fast one (#3872).
 LIMITS = {"network": 4, "network_probe": 2, "discovery_protocol": 2,
-          "discovery_detail": 4, "disk": 2, "cpu": 2, "media": 2}
+          "discovery_detail": 4, "disk": 2, "cpu": 2, "media": 2,
+          # Staging/verification must not consume ordinary network workers.
+          "update": 1}
 
 
 class Cancelled(Exception):
@@ -60,6 +63,47 @@ class Scope:
             raise Cancelled()
 
 
+class ErrorJournal:
+    """Bounded local diagnostic tail; never retain exception objects or messages.
+
+    Writers append (task label, exception); readers see immutable
+    (task label, exception type name) pairs. Direct result callbacks still
+    receive the original exception. Snapshot counters include evicted entries.
+    """
+
+    CAPACITY = 64
+
+    def __init__(self) -> None:
+        self._recent: deque[tuple[str, str]] = deque(maxlen=self.CAPACITY)
+        self._lock = threading.Lock()
+        self._total = 0
+
+    def append(self, entry: tuple[str, BaseException]) -> None:
+        label, exc = entry
+        # Never format exception arguments or copy its traceback, cause,
+        # context or custom attributes (which can retain arbitrary objects).
+        item = (label[:96] if type(label) is str else "unknown",
+                type(exc).__name__[:80])
+        with self._lock:
+            self._recent.append(item)
+            self._total += 1
+
+    def snapshot(self) -> tuple[int, int, tuple[tuple[str, str], ...]]:
+        with self._lock:
+            return self._total, self._total - len(self._recent), tuple(self._recent)
+
+    def __iter__(self):
+        return iter(self.snapshot()[2])
+
+    def __len__(self) -> int:
+        with self._lock:
+            return len(self._recent)
+
+    def __repr__(self) -> str:
+        total, dropped, recent = self.snapshot()
+        return f"ErrorJournal(total={total}, dropped={dropped}, recent={recent!r})"
+
+
 class Runtime:
     def __init__(self, deliver: Callable[[Callable[[], None]], None] | None = None,
                  limits: dict[str, int] | None = None):
@@ -72,7 +116,7 @@ class Runtime:
         self._future_labels: dict[Future, str] = {}
         self._lock = threading.Lock()
         self._closed = False
-        self.errors: list[tuple[str, BaseException]] = []
+        self.errors = ErrorJournal()
         # What was still running when the last shutdown budget expired, so a
         # budget miss names its offender instead of being anonymous (#1859).
         self.last_shutdown_overdue: tuple[str, ...] = ()

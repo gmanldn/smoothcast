@@ -65,6 +65,39 @@ TINY_MIB = 96
 TINY_MAX = 4
 
 
+# Advisory wakeups for threads in this process only. Filesystem tickets and
+# kernel locks remain the sole authority, including after another process dies.
+_local_changed = threading.Condition()
+_local_generation = 0
+
+
+def _reset_local_wakeups():
+    global _local_changed, _local_generation
+    _local_changed = threading.Condition()
+    _local_generation = 0
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_reset_local_wakeups)
+
+
+def _local_snapshot():
+    with _local_changed:
+        return _local_generation
+
+
+def _notify_local_change():
+    global _local_generation
+    with _local_changed:
+        _local_generation += 1
+        _local_changed.notify_all()
+
+
+def _wait_local_change(generation, timeout):
+    with _local_changed:
+        _local_changed.wait_for(lambda: _local_generation != generation, timeout)
+
+
 class BudgetWaitExceeded(TimeoutError):
     """No permit became free inside the bounded wait."""
 
@@ -244,6 +277,9 @@ class Permit:
         return tuple(index for _, index in self._handles)
 
     def release(self) -> None:
+        self._release(notify=True)
+
+    def _release(self, *, notify: bool) -> None:
         handles, self._handles = self._handles, []
         # Closing every file releases its kernel lock even if explicit unlock fails.
         error = None
@@ -252,6 +288,8 @@ class Permit:
                 _unlock(handle)
             except OSError as exc:
                 error = exc
+        if handles and notify:
+            _notify_local_change()
         if error is not None:
             raise error
 
@@ -263,6 +301,35 @@ class Permit:
 
 
 _TICKET_ATTEMPTS = 100
+_WINDOWS_TICKETS = os.name == "nt"
+_TICKET_NAMESPACE_WAIT = 10.0
+
+
+@contextlib.contextmanager
+def _ticket_namespace(root: Path):
+    """Windows cannot unlink open files. Serialize queue namespace changes there.
+
+    The guard is kernel-owned (released on crash) and never held while waiting
+    for a permit. POSIX keeps the existing lock-and-unlink algorithm.
+    """
+    if not _WINDOWS_TICKETS:
+        yield
+        return
+    handle = open(root / ".queue-namespace.lock", "a+b")
+    locked = False
+    try:
+        deadline = time.monotonic() + _TICKET_NAMESPACE_WAIT
+        while not (locked := _try_lock(handle)):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise BudgetWaitExceeded("timed out acquiring the ticket namespace guard")
+            time.sleep(min(0.01, remaining))
+        yield
+    finally:
+        if locked:
+            _unlock(handle)
+        else:
+            handle.close()
 
 
 def _is_same_file(handle, path: Path) -> bool:
@@ -287,46 +354,70 @@ class _Ticket:
         # concurrent is_head() may lock it and unlink it (#3598). Losing that race either
         # fails our lock (the reaper holds it) or leaves us holding an unlinked file; both
         # only mean "take a fresh ticket". Never queue on a file nobody else can see.
-        for _ in range(_TICKET_ATTEMPTS):
-            path = root / f"q-{time.time_ns():020d}-{os.getpid()}-{random.randrange(10**6):06d}"
-            handle = open(path, "a+b")
-            if not _try_lock(handle):
-                handle.close()
-                continue
-            if _is_same_file(handle, path):
-                self.path, self.handle = path, handle
-                return
-            _unlock(handle)
+        with _ticket_namespace(root):
+            for _ in range(_TICKET_ATTEMPTS):
+                path = root / f"q-{time.time_ns():020d}-{os.getpid()}-{random.randrange(10**6):06d}"
+                handle = open(path, "a+b")
+                if not _try_lock(handle):
+                    handle.close()
+                    continue
+                if _is_same_file(handle, path):
+                    self.path, self.handle = path, handle
+                    return
+                _unlock(handle)
         raise OSError(f"cannot take a queue ticket in {root} after {_TICKET_ATTEMPTS} attempts")
 
     def is_head(self, root: Path) -> bool:
-        for other in sorted(root.glob("q-*")):
-            if other == self.path:
-                return True
-            try:
-                probe = open(other, "a+b")
-            except OSError:
-                continue
-            if _try_lock(probe):  # owner is gone: reap it
+        with _ticket_namespace(root):
+            for other in sorted(root.glob("q-*")):
+                if other == self.path:
+                    return True
+                try:
+                    probe = open(other, "r+b")  # never recreate a vanished ticket
+                except FileNotFoundError:
+                    continue
+                except OSError:
+                    return False  # unable to prove this earlier waiter is dead
+                if not _try_lock(probe):
+                    probe.close()
+                    return False
+                if _WINDOWS_TICKETS:
+                    # No creator or reaper can enter the namespace until
+                    # this stale handle is closed AND its name is removed.
+                    _unlock(probe)
                 try:
                     other.unlink()
-                except OSError:
+                except FileNotFoundError:
                     pass
-                _unlock(probe)
-            else:
-                probe.close()
-                return False
+                except OSError:
+                    # Fail closed if another process still holds the file open.
+                    if _WINDOWS_TICKETS:
+                        return False
+                finally:
+                    if not _WINDOWS_TICKETS:
+                        _unlock(probe)
         return True
 
     def drop(self) -> None:
         try:
-            self.path.unlink()
+            with _ticket_namespace(self.path.parent):
+                if _WINDOWS_TICKETS:
+                    _unlock(self.handle)
+                try:
+                    self.path.unlink()
+                except OSError:
+                    pass
         except OSError:
+            # An unavailable namespace must not leak our ticket lock or
+            # discard the caller's newly acquired permit. A reaper can finish.
             pass
-        try:
-            _unlock(self.handle)
-        except OSError:
-            pass
+        finally:
+            if not self.handle.closed:
+                try:
+                    _unlock(self.handle)
+                except OSError:
+                    pass
+            _notify_local_change()
 
 
 def acquire(slots: int | None = None, wait: float = 60.0, root: Path | None = None,
@@ -377,11 +468,14 @@ def _acquire_in_order(ticket: _Ticket, slots: int, weight: int, deadline: float,
                       *, queue: Path | None = None, first: int = 0) -> Permit:
     delay = POLL_SECONDS
     while True:
+        # Snapshot before the authoritative checks: a release between checking
+        # and waiting must not be lost. Other processes still use polling.
+        generation = _local_snapshot()
         if not ticket.is_head(queue or root):
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise BudgetWaitExceeded(f"no {weight} free permit(s) among {slots} within the wait (queued)")
-            time.sleep(min(remaining, random.uniform(POLL_SECONDS / 2, POLL_SECONDS)))
+            _wait_local_change(generation, min(remaining, random.uniform(POLL_SECONDS / 2, POLL_SECONDS)))
             continue
         reservation = None
         complete = False
@@ -405,12 +499,14 @@ def _acquire_in_order(ticket: _Ticket, slots: int, weight: int, deadline: float,
                     return reservation
         finally:
             if reservation is not None and not complete:
-                reservation.release()
+                # A speculative partial acquisition never made capacity available
+                # to callers. Avoid waking ourselves and other waiters in a loop.
+                reservation._release(notify=False)
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise BudgetWaitExceeded(f"no {weight} free permit(s) among {slots} within the wait")
         # Desynchronise dozens of agents and avoid a constant open/flock storm.
-        time.sleep(min(remaining, random.uniform(delay / 2, delay)))
+        _wait_local_change(generation, min(remaining, random.uniform(delay / 2, delay)))
         delay = min(MAX_POLL_SECONDS, delay * 1.5)
 
 
@@ -467,8 +563,12 @@ def run_bounded(cmd: list[str], *, timeout: float, wait: float = 60.0, slots: in
     A caller that already holds a *permit* (a batch running several commands) passes it in:
     it is used, never re-queued for, and left held for the caller to release.
     With *rss_cap_mib* the process tree is sampled and killed above the cap (status
-    ``memory-cap``, never a pass or a test failure).
+    ``memory-cap``, never a pass or a test failure). If the Linux sampler is
+    unavailable, do not launch a child under an unenforceable cap; the caller
+    may retry under an ordinary heavy permit.
     """
+    if rss_cap_mib is not None and not os.path.isdir("/proc/self"):
+        return Result("memory-cap", None, "RSS accounting unavailable; capped worker not started\n")
     if permit is None:
         try:
             permit = acquire(slots, wait, root, weight=weight)
@@ -483,8 +583,10 @@ def run_bounded(cmd: list[str], *, timeout: float, wait: float = 60.0, slots: in
         proc = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 text=True, env={**temp_base.child_env(), PERMIT_HELD_ENV: "1"}, **flags)
         capped = threading.Event()
+        capped_detail: list[str] = []
         if rss_cap_mib is not None:
-            threading.Thread(target=_watch_rss, args=(proc, rss_cap_mib, capped), daemon=True).start()
+            threading.Thread(target=_watch_rss, args=(proc, rss_cap_mib, capped, capped_detail),
+                             daemon=True).start()
         try:
             out, _ = proc.communicate(timeout=timeout)
         except subprocess.TimeoutExpired as exc:
@@ -497,15 +599,32 @@ def run_bounded(cmd: list[str], *, timeout: float, wait: float = 60.0, slots: in
         if os.name == "posix":
             _kill_group(proc)
         if capped.is_set():
-            return Result("memory-cap", None, (out or "") + f"\nprocess tree exceeded {rss_cap_mib} MiB\n")
+            detail = capped_detail[0] if capped_detail else f"process tree exceeded {rss_cap_mib} MiB"
+            return Result("memory-cap", None, (out or "") + f"\n{detail}\n")
         return Result("ok" if proc.returncode == 0 else "failed", proc.returncode, out or "")
 
 
-def _watch_rss(proc: subprocess.Popen, cap_mib: int, capped: threading.Event) -> None:
+def _watch_rss(proc: subprocess.Popen, cap_mib: int, capped: threading.Event,
+               detail: list[str] | None = None) -> None:
+    """Kill the capped tree above *cap_mib*, or when accounting is lost mid-run.
+
+    A sampler failure must never escape this thread (pytest would report an
+    unhandled thread exception) and must never let a capped run pass unenforced.
+    """
+    def stop(reason: str) -> None:
+        if detail is not None:
+            detail.append(reason)
+        capped.set()
+        _kill_group(proc)
+
     while proc.poll() is None:
-        if _tree_rss_mib(proc.pid) > cap_mib:
-            capped.set()
-            _kill_group(proc)
+        try:
+            rss = _tree_rss_mib(proc.pid)
+        except (OSError, ValueError):
+            stop("RSS accounting unavailable mid-run; capped worker killed")
+            return
+        if rss > cap_mib:
+            stop(f"process tree exceeded {cap_mib} MiB")
             return
         time.sleep(MICRO_SAMPLE_SECONDS)
 

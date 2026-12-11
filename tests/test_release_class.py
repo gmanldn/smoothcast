@@ -121,7 +121,7 @@ def test_main_prints_class_then_major(monkeypatch, capsys):
 
 def test_only_batch_caller_runs_expensive_lanes_and_deferred_push_is_not_green():
     workflow = (ROOT / ".github/workflows/develop-regressions.yml").read_text("utf-8")
-    assert workflow.count("inputs.full == true && needs.classify.outputs.class == 'minor_major'") == 3
+    assert workflow.count("inputs.full == true && needs.classify.outputs.class == 'minor_major'") == 2
     assert 'if [ "$FORCE_FULL" != true ]; then' in workflow
     # The branch ends at the shell `fi` line, not at "fi" inside "qualification".
     deferred = re.split(r"\n\s*fi\n", workflow.split('if [ "$FORCE_FULL" != true ]; then', 1)[1], maxsplit=1)[0]

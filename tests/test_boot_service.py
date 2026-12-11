@@ -35,8 +35,10 @@ def test_registration_requires_linger_and_has_bounded_restart_policy(world):
     unit = boot_service.unit_path(config).read_text()
     assert "Type=exec" in unit and "Restart=on-failure" in unit
     assert "RestartPreventExitStatus=3" in unit and "KillMode=mixed" in unit
-    assert "RestartSec=2s" in unit and "StartLimitIntervalSec=60" in unit
-    assert "StartLimitBurst=8" in unit
+    lines = unit.splitlines()
+    assert "RestartSec=2s" in lines and "StartLimitIntervalSec=60" in lines
+    assert "StartLimitBurst=8" in lines
+    assert "Environment=PYTHONPATH=setup:src" in lines
     assert "SMOOTHCAST_BOOT_FOREGROUND=1" in unit
     assert "boot_service.py" in unit and "--run" in unit
     assert (root / install_location.BOOT_SERVICE_MARKER).read_bytes() == boot_service.MARKER
@@ -106,6 +108,30 @@ def test_unit_for_different_installation_never_overwritten(world):
     assert not calls and path.read_text() == "unrelated service"
 
 
+def test_unit_from_a_removed_installation_is_adopted(world, tmp_path):
+    # A clean reinstall at the default path must preserve registration when the
+    # previous unit points at a deleted legacy install (#3857).
+    root, config, calls, run = world
+    path = boot_service.unit_path(config)
+    path.parent.mkdir(parents=True)
+    path.write_text(f"{boot_service._ROOT_PREFIX}{tmp_path / 'removed'}\n")
+    boot_service.enable(root, config=config, python="/usr/bin/python3", run=run)
+    assert path.read_text().splitlines()[:1] == [f"{boot_service._ROOT_PREFIX}{root.resolve()}"]
+    assert install_location.boot_service_registered(root)
+
+
+def test_unit_for_a_live_installation_is_never_overwritten(world, tmp_path):
+    root, config, calls, run = world
+    other = tmp_path / "other"
+    other.mkdir()
+    path = boot_service.unit_path(config)
+    path.parent.mkdir(parents=True)
+    path.write_text(f"{boot_service._ROOT_PREFIX}{other}\n")
+    with pytest.raises(OSError, match="another installation"):
+        boot_service.enable(root, config=config, run=run)
+    assert not calls
+
+
 def test_registered_service_prevents_older_updater_dispatch(world, monkeypatch):
     import auto_update
 
@@ -166,6 +192,88 @@ def test_supervisor_only_activates_verified_cached_candidate(world, monkeypatch,
     assert events == ["switch", "rollback"]
 
 
+def _prepare_world(monkeypatch, tmp_path, root, events, *, probe_ok=True):
+    import auto_update as updater
+    import managed_activation
+    old, tip = "a" * 40, "b" * 40
+    stage_root = tmp_path / "stages"
+    stage_root.mkdir()
+    monkeypatch.setattr(updater, "setting_enabled", lambda _: True)
+    monkeypatch.setattr(updater, "service_stage_root", lambda: stage_root)
+    monkeypatch.setattr(updater, "_stage_state", lambda _: {"commit": tip})
+    monkeypatch.setattr(updater, "selected_revision", lambda _: old)
+    monkeypatch.setattr(updater, "automatic_retry_blocked", lambda *_: False)
+    monkeypatch.setattr(managed_activation, "pending_transaction", lambda _: None)
+    monkeypatch.setattr(managed_activation, "verify_release", lambda *_: events.append("verify"))
+    monkeypatch.setattr(updater, "latest_tip", lambda: tip)
+    monkeypatch.setattr(updater, "validate_staged", lambda *a, **kw: events.append("validate") or True)
+    monkeypatch.setattr(updater, "health_probe", lambda *a, **kw: events.append("probe") or probe_ok)
+    monkeypatch.setattr(updater, "prepare_generation", lambda *a, **kw: events.append("export") or True)
+    monkeypatch.setattr(updater, "install_generation", lambda *a, **kw: events.append("switch") or True)
+    monkeypatch.setattr(updater, "defer_managed_switch", lambda *a, **kw: events.append("defer") or True)
+    monkeypatch.setattr(updater, "rollback_managed_switch", lambda *a, **kw: events.append("rollback"))
+    return updater, stage_root, old, tip
+
+
+def test_restart_window_performs_no_staging_work_when_prepared(world, monkeypatch, tmp_path):
+    root, _, _, _ = world
+    events = []
+    updater, stage_root, old, tip = _prepare_world(monkeypatch, tmp_path, root, events)
+    assert updater.prepare_service_candidate(root, stage_root, tip)
+    assert events == ["validate", "probe", "export", "verify"]  # all before the bounce
+    events.clear()
+    assert updater.activate_service_stage(root)
+    # Only the cheap release verification and the generation switch remain.
+    assert events == ["verify", "switch", "defer"]
+    assert "export" not in events and "validate" not in events and "probe" not in events
+
+
+def test_unprepared_candidate_still_stages_in_window(world, monkeypatch, tmp_path):
+    root, _, _, _ = world
+    events = []
+    updater, stage_root, old, tip = _prepare_world(monkeypatch, tmp_path, root, events)
+    assert updater.activate_service_stage(root)
+    assert events == ["validate", "probe", "switch", "defer"]  # unchanged fallback, nothing skipped
+
+
+def test_prepared_receipt_for_another_baseline_or_tip_is_ignored(world, monkeypatch, tmp_path):
+    root, _, _, _ = world
+    events = []
+    updater, stage_root, old, tip = _prepare_world(monkeypatch, tmp_path, root, events)
+    assert updater.prepare_service_candidate(root, stage_root, tip)
+    events.clear()
+    monkeypatch.setattr(updater, "selected_revision", lambda _: "c" * 40)  # baseline moved
+    assert updater.activate_service_stage(root)
+    assert events[:2] == ["validate", "probe"]
+    import managed_activation
+    events.clear()
+    monkeypatch.setattr(updater, "selected_revision", lambda _: old)
+
+    def tampered(*_):
+        raise managed_activation.ActivationError("release changed")
+    monkeypatch.setattr(managed_activation, "verify_release", tampered)
+    assert updater.activate_service_stage(root)
+    assert events[:2] == ["validate", "probe"]  # unverifiable release: full work again
+
+
+def test_prepare_service_candidate_refuses_unsafe_or_failed_work(world, monkeypatch, tmp_path):
+    root, _, _, _ = world
+    events = []
+    updater, stage_root, old, tip = _prepare_world(monkeypatch, tmp_path, root, events, probe_ok=False)
+    assert not updater.prepare_service_candidate(root, stage_root, tip)
+    assert "export" not in events and not (stage_root / updater.PREPARED_RECEIPT).exists()
+    monkeypatch.setattr(updater, "health_probe", lambda *a, **kw: True)
+    monkeypatch.setattr(updater, "prepare_generation", lambda *a, **kw: False)
+    assert not updater.prepare_service_candidate(root, stage_root, tip)
+    monkeypatch.setattr(updater, "prepare_generation", lambda *a, **kw: True)
+    monkeypatch.setattr(updater, "setting_enabled", lambda _: False)
+    assert not updater.prepare_service_candidate(root, stage_root, tip)
+    monkeypatch.setattr(updater, "setting_enabled", lambda _: True)
+    monkeypatch.setattr(updater, "_stage_state", lambda _: {"commit": "d" * 40})
+    assert not updater.prepare_service_candidate(root, stage_root, tip)
+    assert not (stage_root / updater.PREPARED_RECEIPT).exists()
+
+
 def test_service_bounce_attempt_is_durable_and_rate_limited(world, monkeypatch, tmp_path):
     import auto_update as updater
     import managed_activation
@@ -197,3 +305,142 @@ def test_service_bounce_attempt_is_durable_and_rate_limited(world, monkeypatch, 
     enabled[0] = True
     assert updater.claim_service_bounce(root, stage, next_tip)
     assert not updater.claim_service_bounce(root, stage, next_tip)
+
+
+def _real_release_world(monkeypatch, tmp_path, root, events, *, real_export=False):
+    """_prepare_world with the real hash-verified release export instead of stubs (#4070 hardening)."""
+    import hashlib
+    import managed_activation
+    import managed_generations
+    import auto_update
+    real_verify, real_prepare = managed_activation.verify_release, auto_update.prepare_generation
+    updater, stage_root, old, tip = _prepare_world(monkeypatch, tmp_path, root, events)
+    monkeypatch.setattr(managed_activation, "verify_release", real_verify)
+    root.chmod(0o700)  # the release store requires a private installation root
+    source = tmp_path / "candidate"
+    (source / "src").mkdir(parents=True)
+    body = b"print('new generation')\n"
+    (source / "src" / "app.py").write_bytes(body)
+    entries = {"src/app.py": {"size": len(body), "sha256": hashlib.sha256(body).hexdigest()}}
+
+    def export(installed, stage, commit, log=print):
+        events.append("export")
+        managed_generations.stage_local_snapshot(installed, source, commit, entries)
+        return True
+    monkeypatch.setattr(updater, "prepare_generation", real_prepare if real_export else export)
+    return updater, stage_root, old, tip, root / "releases" / tip
+
+
+def test_tampered_prepared_release_forces_the_full_window_path(world, monkeypatch, tmp_path):
+    root, _, _, _ = world
+    events = []
+    updater, stage_root, old, tip, release = _real_release_world(monkeypatch, tmp_path, root, events)
+    assert updater.prepare_service_candidate(root, stage_root, tip)
+    release.joinpath("src", "app.py").chmod(0o600)
+    release.joinpath("src", "app.py").write_bytes(b"print('evil generation')\n")  # same size, other hash
+    events.clear()
+    assert updater.activate_service_stage(root)  # full path ran; tampered release is never trusted as prepared
+    assert events[:2] == ["validate", "probe"]
+    assert not updater._prepared_for_window(root, stage_root, tip, old)
+
+
+def test_extra_file_in_prepared_release_is_not_trusted(world, monkeypatch, tmp_path):
+    root, _, _, _ = world
+    events = []
+    updater, stage_root, old, tip, release = _real_release_world(monkeypatch, tmp_path, root, events)
+    assert updater.prepare_service_candidate(root, stage_root, tip)
+    release.joinpath("src", "extra.py").write_text("import os\n")
+    assert not updater._prepared_for_window(root, stage_root, tip, old)
+
+
+def test_partial_release_directory_is_never_reported_prepared(world, monkeypatch, tmp_path):
+    root, _, _, _ = world
+    events = []
+    updater, stage_root, old, tip, release = _real_release_world(monkeypatch, tmp_path, root, events, real_export=True)
+    (release / "src").mkdir(parents=True)  # an interrupted export left a directory with no manifest
+    (release / "src" / "app.py").write_text("half")
+    assert not updater.prepare_service_candidate(root, stage_root, tip)
+    assert not (stage_root / updater.PREPARED_RECEIPT).exists()
+    assert not updater._prepared_for_window(root, stage_root, tip, old)
+
+
+def test_disk_full_during_export_leaves_no_receipt_and_no_release(world, monkeypatch, tmp_path):
+    import errno
+    import managed_generations
+    root, _, _, _ = world
+    events = []
+    updater, stage_root, old, tip, release = _real_release_world(monkeypatch, tmp_path, root, events)
+
+    def full(*_a, **_k):
+        raise OSError(errno.ENOSPC, "No space left on device")
+    monkeypatch.setattr(managed_generations, "_copy_one", full)
+    assert not updater.prepare_service_candidate(root, stage_root, tip)
+    assert not (stage_root / updater.PREPARED_RECEIPT).exists()
+    assert not release.exists()
+    assert not list((root / "releases").glob("*"))  # no half-built staging directory left
+
+
+def test_stale_receipt_after_develop_moved_is_ignored(world, monkeypatch, tmp_path):
+    root, _, _, _ = world
+    events = []
+    updater, stage_root, old, tip = _prepare_world(monkeypatch, tmp_path, root, events)
+    assert updater.prepare_service_candidate(root, stage_root, tip)
+    newer = "e" * 40
+    monkeypatch.setattr(updater, "_stage_state", lambda _: {"commit": newer})
+    monkeypatch.setattr(updater, "latest_tip", lambda: newer)
+    events.clear()
+    assert updater.activate_service_stage(root)
+    assert events[:2] == ["validate", "probe"]  # a receipt for the older tip never short-cuts the newer one
+
+
+@pytest.mark.parametrize("case", ["already_running", "retry_blocked", "pending_transaction", "bad_sha"])
+def test_prepare_refuses_candidates_the_bounce_would_refuse(world, monkeypatch, tmp_path, case):
+    import managed_activation
+    root, _, _, _ = world
+    events = []
+    updater, stage_root, old, tip = _prepare_world(monkeypatch, tmp_path, root, events)
+    if case == "already_running":
+        monkeypatch.setattr(updater, "selected_revision", lambda _: tip)
+    elif case == "retry_blocked":
+        monkeypatch.setattr(updater, "automatic_retry_blocked", lambda *_: True)
+    elif case == "pending_transaction":
+        monkeypatch.setattr(managed_activation, "pending_transaction", lambda _: {"to": tip})
+    else:
+        tip = "not-a-sha"
+        monkeypatch.setattr(updater, "_stage_state", lambda _: {"commit": tip})
+    assert not updater.prepare_service_candidate(root, stage_root, tip)
+    assert not (stage_root / updater.PREPARED_RECEIPT).exists()
+    assert "export" not in events
+
+
+def test_export_failure_means_no_receipt_so_no_bounce(world, monkeypatch, tmp_path):
+    root, _, _, _ = world
+    events = []
+    updater, stage_root, old, tip = _prepare_world(monkeypatch, tmp_path, root, events)
+
+    def full(*_a, **_k):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(updater, "prepare_generation", full)
+    assert updater.prepare_service_candidate(root, stage_root, tip) is False
+    assert not (stage_root / updater.PREPARED_RECEIPT).exists()
+
+
+def test_boot_registration_retires_only_its_legacy_timer(world):
+    import auto_update
+    root, config, calls, run = world
+    auto_update.install_timer(root, home=config, python="py", enable=False)
+    boot_service.enable(root, config=config, run=run)
+    retire = ["systemctl", "--user", "disable", "--now", "smoothcast-update.timer"]
+    assert calls.count(retire) == 1
+    assert calls.index(retire) < calls.index(["systemctl", "--user", "enable", "--now", boot_service.UNIT])
+    assert auto_update.install_timer(root, home=config, run=run) == []
+    assert calls.count(retire) == 1
+
+
+def test_boot_registration_leaves_other_installations_timer_alone(world, tmp_path):
+    import auto_update
+    root, config, calls, run = world
+    other = tmp_path / "another-installation"
+    auto_update.install_timer(other, home=config, python="py", enable=False)
+    boot_service.enable(root, config=config, run=run)
+    assert ["systemctl", "--user", "disable", "--now", "smoothcast-update.timer"] not in calls

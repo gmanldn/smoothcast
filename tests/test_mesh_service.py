@@ -258,53 +258,54 @@ def test_repeated_start_stop_leaks_no_threads_or_sockets(tmp_path):
 
 def test_mesh_probe_uses_generation_runtime_and_delivers_on_loop(tmp_path, monkeypatch):
     service = make(tmp_path, "probe-runtime")
-    assert service.start()
-    runtime = service._probe_runtime
-    assert runtime is not None
-    result = (True, 7, "")
-    delivered, called = [], threading.Event()
-    monkeypatch.setattr(svc.mv, "connect_probe", lambda *_: result)
-    service._thread_prober(
-        mv.Discovered("probe", "cast", "Probe", time.monotonic(), probe=(LOOP, 8009)),
-        lambda value: (delivered.append(value), called.set()))
-    assert called.wait(2.0)
-    service.stop()
+    try:
+        assert service.start()
+        runtime = service._probe_runtime
+        assert runtime is not None
+        result = (True, 7, "")
+        delivered, called = [], threading.Event()
+        monkeypatch.setattr(svc.mv, "connect_probe", lambda *_: result)
+        future = service._thread_prober(
+            mv.Discovered("probe", "cast", "Probe", time.monotonic(), probe=(LOOP, 8009)),
+            lambda value: (delivered.append(value), called.set()))
+        assert future is not None and called.wait(2.0)
+        assert delivered == [result]
+    finally:
+        service.stop()
     assert service._probe_runtime is None
     assert runtime.shutdown(budget=0.1)
-    assert delivered == [result]
 
 
 def test_probe_rejection_releases_observer_slot(tmp_path, monkeypatch):
     service = make(tmp_path, "probe-rejected")
-    assert service.start()
-
-    class ClosedRuntime:
-        def scope(self, **_kw):
-            return object()
-
-        def submit(self, *_a, **_kw):
-            return None
-
-        def shutdown(self, **_kw):
-            return True
-
-    monkeypatch.setattr(service, "_probe_runtime", ClosedRuntime())
-    delivered, called = [], threading.Event()
-    service._thread_prober(
-        mv.Discovered("probe", "cast", "Probe", time.monotonic(), probe=(LOOP, 8009)),
-        lambda value: (delivered.append(value), called.set()))
-    assert called.wait(1.0)
-    assert delivered == [(False, None, "no_route")]
-    service.stop()
+    try:
+        assert service.start()
+        runtime = service._probe_runtime
+        assert runtime is not None
+        # Refuse admission without replacing the owned runtime: teardown must
+        # still shut down the actual generation even if an assertion fails.
+        with monkeypatch.context() as patch:
+            patch.setattr(runtime, "submit", lambda *_a, **_kw: None)
+            delivered = []
+            future = service._thread_prober(
+                mv.Discovered("probe", "cast", "Probe", time.monotonic(), probe=(LOOP, 8009)),
+                delivered.append)
+            assert future is None
+            assert delivered == [None]  # no observation, not a receiver failure
+    finally:
+        service.stop()
+    assert service._probe_runtime is None
+    assert runtime.shutdown(budget=0.1)
 
 
 def test_probe_without_runtime_delivers_immediately(tmp_path):
     service = make(tmp_path, "probe-idle")
     delivered = []
-    service._thread_prober(
+    future = service._thread_prober(
         mv.Discovered("probe", "cast", "Probe", time.monotonic(), probe=(LOOP, 8009)),
         delivered.append)
-    assert delivered == [(False, None, "no_route")]
+    assert future is None
+    assert delivered == [None]
 
 
 def test_startup_failures_are_contained(tmp_path):
@@ -475,16 +476,18 @@ def test_stop_cancels_pending_mesh_start_scope(monkeypatch, tmp_path):
             self.scopes.append(scope)
             return scope
 
-        def spawn_daemon(self, _name, scope, fn, *, thread_name):
-            assert thread_name == "smoothcast-mesh-start"
-            self.worker = fn
-            self.start_scope = scope
+        def spawn_daemon(self, _name, scope, fn, *, thread_name, run_after_cancel=False):
+            if run_after_cancel:
+                fn(scope)
+            else:
+                assert thread_name == "smoothcast-mesh-start"
+                self.worker = fn
+                self.start_scope = scope
             return object()
 
         @staticmethod
         def submit(_work_class, scope, fn):
-            fn(scope)
-            return object()
+            raise AssertionError("essential cleanup must not use the network pool")
 
     class Service:
         def __init__(self, _config):
@@ -649,6 +652,11 @@ def test_app_hook_wires_remote_acquisition_only_when_opted_in_and_restores_on_st
             assert hint is remote
             assert (service.acquisition_bridge is not None) is remote
             assert isinstance(jobs.provider, mesh_acquisition_app.CompositeProvider) is remote
+            background = service.diagnostics()["background_transfer"]
+            assert (background is not None) is remote
+            if remote:
+                assert background["bytes_sent"] == 0
+                assert background["rate_bytes_s"] is None
         finally:
             cast_mesh.stop(window)
             assert wait_for(lambda: not mesh_threads())
@@ -829,3 +837,138 @@ def test_restart_waits_for_retiring_heartbeat_generation(tmp_path, monkeypatch):
     assert service.start()
     assert service._retired_heartbeat is None
     assert builds == [True]
+
+
+@pytest.mark.parametrize("closed", [False, True])
+def test_mesh_cleanup_survives_cancelled_scope_and_closed_runtime(monkeypatch, closed):
+    import cast_mesh
+    import task_runtime
+    from types import SimpleNamespace
+
+    runtime = task_runtime.Runtime()
+    if closed:
+        assert runtime.shutdown()
+    else:
+        # Model cancellation before the cleanup thread's first instruction.
+        original = runtime.scope
+
+        def cancelled_scope(**kwargs):
+            scope = original(**kwargs)
+            scope.cancel()
+            return scope
+
+        monkeypatch.setattr(runtime, "scope", cancelled_scope)
+    monkeypatch.setattr(task_runtime, "shared", lambda: runtime)
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("ordinary network pool cannot own essential teardown")
+
+    monkeypatch.setattr(runtime, "submit", forbidden)
+    stopped, entry_closed, remote_closed = (threading.Event() for _ in range(3))
+
+    def remote_close():
+        remote_closed.set()
+        raise RuntimeError("injected independent close failure")
+
+    def stop(*, graceful):
+        assert not graceful
+        stopped.set()
+
+    owner = SimpleNamespace()
+    try:
+        cast_mesh._submit_mesh_cleanup(
+            owner, SimpleNamespace(close=remote_close),
+            SimpleNamespace(close=entry_closed.set), SimpleNamespace(stop=stop), False)
+        assert stopped.wait(2) and entry_closed.wait(2) and remote_closed.wait(2)
+        assert wait_for(lambda: any(name == "mesh-acquisition-stop" and error == "RuntimeError"
+                                    for name, error in runtime.errors))
+    finally:
+        runtime.shutdown()
+
+
+@pytest.mark.parametrize("stuck", [False, True])
+def test_restart_waits_for_retired_cache_without_overlapping(tmp_path, monkeypatch, stuck):
+    from types import SimpleNamespace
+
+    service = make(tmp_path, "retiring-cache")
+    joins, builds = [], []
+
+    class WriterThread:
+        alive = True
+
+        def is_alive(self):
+            return self.alive
+
+        def join(self, timeout):
+            joins.append(timeout)
+            if not stuck:
+                self.alive = False
+
+    writer = SimpleNamespace(thread=WriterThread())
+    monkeypatch.setattr(service, "stop", lambda **_: None)
+    service._retired_cache_writer = writer
+    service.state = "stopped"
+    monkeypatch.setattr(service, "_build", lambda: builds.append(True))
+
+    assert service.restart(LOOP) is not stuck
+    assert joins == [1.0]
+    assert builds == ([] if stuck else [True])
+    if stuck:
+        assert service._retired_cache_writer is writer
+        assert "cache is still stopping" in service.error
+    else:
+        assert service._retired_cache_writer is None
+
+
+def test_background_diagnostics_are_optional_live_and_redacted(pair):
+    a, _, _ = pair
+    assert a.diagnostics()["background_transfer"] is None
+    sample = {"active_transfers": 1, "bytes_sent": 65536,
+              "rate_bytes_s": 4194304, "pacing_wait_s": 0.25,
+              "token": "private", "path": "/private/media"}
+    a.config.background_diagnostics = lambda: sample
+    assert a.diagnostics()["background_transfer"] == {
+        "active_transfers": 1, "bytes_sent": 65536,
+        "rate_bytes_s": 4194304, "pacing_wait_s": 0.25}
+    sample["bytes_sent"] *= 2
+    sample["rate_bytes_s"] = None
+    assert a.diagnostics()["background_transfer"]["bytes_sent"] == 131072
+    assert a.diagnostics()["background_transfer"]["rate_bytes_s"] is None
+    for invalid in (True, -1, "1"):
+        sample["active_transfers"] = invalid
+        assert a.diagnostics()["background_transfer"] is None
+    sample["active_transfers"] = 1
+    sample["pacing_wait_s"] = float("nan")
+    assert a.diagnostics()["background_transfer"] is None
+
+    def broken():
+        raise RuntimeError("private")
+    a.config.background_diagnostics = broken
+    diag = a.diagnostics()
+    assert diag["background_transfer"] is None
+    assert diag["state"] == "running"
+
+
+def test_network_document_background_snapshot_follows_mesh_owner(pair):
+    import cast_mesh
+    import portal_pool
+    from types import SimpleNamespace
+    a, _, _ = pair
+    window = FakeWindow()
+    window._mesh = a
+    server = window._portal.server = SimpleNamespace(
+        mesh_feed=None, server_address=(LOOP, 8123),
+        network_sampler=SimpleNamespace(sample=lambda address: {"available": False}))
+    assert portal_pool.network_document(server)["background_transfer"] is None
+    a.config.background_diagnostics = lambda: {
+        "active_transfers": 2, "bytes_sent": 65536,
+        "rate_bytes_s": 4194304, "pacing_wait_s": 1.25, "token": "private"}
+    cast_mesh._attach_feed(window, a, window._portal)
+    assert portal_pool.network_document(server)["background_transfer"] == {
+        "active_transfers": 2, "bytes_sent": 65536,
+        "rate_bytes_s": 4194304, "pacing_wait_s": 1.25}
+    a.config.background_diagnostics = lambda: {"active_transfers": -1}
+    assert portal_pool.network_document(server)["background_transfer"] is None
+    cast_mesh.stop(window)
+    assert server.mesh_background_snapshot is None
+    assert portal_pool.network_document(server)["background_transfer"] is None

@@ -4,8 +4,11 @@ from __future__ import annotations
 import math
 import re
 
-MIB = 1024 * 1024
+from transfer_gate import (FAIRNESS_MIN as FAIRNESS_MIN, LATENCY_P95_MS as LATENCY_P95_MS,
+                           absolute_gate as absolute_gate, gate_coverage as gate_coverage,
+                           trend_line as trend_line)
 
+MIB = 1024 * 1024
 
 def percentile(values: list[float], p: float) -> float:
     """Nearest-rank percentile; empty -> 0."""

@@ -1157,3 +1157,47 @@ def test_early_cast_stops_retrying_after_bounded_refusals(tmp_path):
         assert uploads.status("owner", uid)["early_cast_state"] == "declined"
     finally:
         uploads.close()
+
+
+def test_concurrent_recovery_never_drops_a_sidecar_written_after_it_was_read(tmp_path):
+    """A recovering manager must not delete a newer sidecar from a live peer (#4118)."""
+    import json
+    live = manager(tmp_path)
+    created = live.create("session-one", "clip.mp4", 6)
+    live.append("session-one", created["id"], "bytes 0-2/6", 3, BytesIO(b"abc"))
+    sidecar = live.root / f"{created['id']}{portal_uploads._UPLOAD_META_SUFFIX}"
+    assert sidecar.is_file()
+    stale = json.loads(sidecar.read_text(encoding="utf-8"))
+    advanced = dict(stale, committed=6)
+    fired = []
+
+    def peer_advances_after_read(text, *args, **kwargs):
+        parsed = json.loads(text, *args, **kwargs)
+        if not fired and parsed.get("id") == created["id"]:
+            fired.append(True)
+            # The live peer finishes the upload: new sidecar, partial promoted.
+            portal_uploads.store.replace_bytes(
+                sidecar, json.dumps(advanced, separators=(",", ":")).encode("ascii"))
+            os.replace(live.root / f"{created['id']}.partial",
+                       live.root / f"{created['id']}.mp4")
+        return parsed
+
+    hooked = SimpleNamespace(loads=peer_advances_after_read, dumps=json.dumps)
+    with patch.object(portal_uploads, "json", hooked):
+        second = manager(tmp_path)
+    assert fired
+    assert sidecar.is_file(), "recovery deleted the peer's newer sidecar"
+    assert json.loads(sidecar.read_text(encoding="utf-8"))["committed"] == 6
+    second.close()
+    live.close()
+
+
+def test_recovery_still_discards_an_unchanged_invalid_sidecar(tmp_path):
+    root = tmp_path / "uploads"
+    root.mkdir()
+    sidecar = root / f"{'a' * 32}{portal_uploads._UPLOAD_META_SUFFIX}"
+    sidecar.write_text("{not json", encoding="utf-8")
+    uploads = manager(tmp_path)
+    assert not sidecar.exists()
+    assert not [p for p in root.iterdir() if ".claim-" in p.name]
+    uploads.close()

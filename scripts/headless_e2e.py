@@ -150,9 +150,14 @@ class Sandbox:
         self.home = self.root / "home"
         self.block = self.root / "block"
         self.media = self.root / "media"
-        for name in ("home", "block", "media", "run", "config", "data", "cache", "state"):
+        for name in ("home", "block", "media", "run", "config", "data", "cache", "state", "tmp"):
             (self.root / name).mkdir()
         (self.block / "gi.py").write_text(BLOCKED_GI, encoding="utf-8")
+        # Every sandbox, including callers that omit daemon_isolation.guarded,
+        # gets the non-bypassable receiver TCP/native catt fence by default.
+        shutil.copyfile(ROOT / "tests" / "receiver_test_fence.py", self.block / "receiver_test_fence.py")
+        (self.block / "sitecustomize.py").write_text(
+            "from receiver_test_fence import install\ninstall()\n", encoding="utf-8")
         self.portal_port = free_port()
         # A private HLS port: the engine otherwise reuses a healthy streamer on the
         # shared default port (another checkout's daemon), which 404s our media.
@@ -169,9 +174,20 @@ class Sandbox:
             start_new_session=True) if Path("/proc/self").exists() else None
 
     def env(self) -> dict[str, str]:
-        keep = {k: v for k, v in os.environ.items() if k in ("PATH", "LANG", "LC_ALL", "SYSTEMROOT")}
+        keep = {k: v for k, v in os.environ.items()
+                if k.upper() in ("PATH", "LANG", "LC_ALL", "SYSTEMROOT")}
+        windows = {}
+        if sys.platform == "win32":
+            # Path.home() on Windows deliberately ignores HOME. Keep the native
+            # profile and both application-data roots inside this test sandbox.
+            windows = {"USERPROFILE": str(self.home),
+                       "APPDATA": str(self.root / "config"),
+                       "LOCALAPPDATA": str(self.root / "data"),
+                       "TEMP": str(self.root / "tmp"),
+                       "TMP": str(self.root / "tmp")}
         return {
             **keep,
+            **windows,
             "HOME": str(self.home),
             "XDG_RUNTIME_DIR": str(self.root / "run"),
             "XDG_CONFIG_HOME": str(self.root / "config"),
@@ -194,6 +210,8 @@ class Sandbox:
 
     @property
     def socket_path(self) -> Path:
+        if sys.platform == "win32":
+            return self.root / "data" / "cast-control" / "runtime" / "core.sock"
         return self.root / "run" / "smoothcast" / "core.sock"
 
     def start_service(self, receiver_port: int) -> subprocess.Popen:
@@ -228,17 +246,31 @@ class Sandbox:
 
 def stop_process(proc: subprocess.Popen, timeout: float = 5.0) -> str:
     """Terminate the service and return what it wrote to stderr."""
-    import signal
-    for sig in (signal.SIGTERM, signal.SIGKILL):
-        try:
-            os.killpg(proc.pid, sig)
-        except (ProcessLookupError, PermissionError):
-            break
-        try:
-            proc.wait(timeout)
-            break
-        except subprocess.TimeoutExpired:
-            continue
+    if sys.platform == "win32":
+        # The sandbox owns this exact Popen, not every Python/FFmpeg process.
+        # Windows has neither SIGKILL nor killpg; terminate its child tree.
+        if proc.poll() is None:
+            taskkill = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "taskkill.exe"
+            try:
+                subprocess.run([str(taskkill), "/PID", str(proc.pid), "/T", "/F"],
+                               capture_output=True, timeout=timeout, check=False)
+            except (OSError, subprocess.TimeoutExpired):
+                pass  # still reap the directly owned process below
+            if proc.poll() is None:
+                proc.kill()
+        proc.wait(timeout)
+    else:
+        import signal
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            try:
+                os.killpg(proc.pid, sig)
+            except (ProcessLookupError, PermissionError):
+                break
+            try:
+                proc.wait(timeout)
+                break
+            except subprocess.TimeoutExpired:
+                continue
     path = getattr(proc, "err_path", None)
     return Path(path).read_text("utf-8", "replace") if path else ""
 
@@ -250,8 +282,19 @@ def describe_failure(sandbox: Sandbox, proc: subprocess.Popen, receiver) -> str:
     if err and Path(err).exists():
         parts.append("--- daemon stderr (tail) ---\n"
                      + Path(err).read_text("utf-8", "replace")[-3000:])
-    for log in sorted(sandbox.root.glob("cache/**/server.log"))[:3]:
-        parts.append(f"--- {log.name} (tail) ---\n" + log.read_text("utf-8", "replace")[-1500:])
+    # Windows' HLS cache can live under the isolated home instead of XDG_CACHE_HOME.
+    # The backend traceback is written to errors.log rather than stderr.
+    logs = [sandbox.root / "config" / "cast-control" / "errors.log"]
+    logs.extend(sorted(sandbox.root.rglob("server.log"))[:3])
+    for log in logs:
+        try:
+            with log.open("rb") as handle:
+                size = handle.seek(0, 2)
+                handle.seek(max(0, size - 6000))
+                tail = handle.read(6000).decode("utf-8", "replace")
+            parts.append(f"--- {log.relative_to(sandbox.root)} (tail) ---\n{tail}")
+        except OSError:
+            continue
     calls = [(ns, payload.get("type"), (payload.get("media") or {}).get("contentId"))
              for ns, payload in getattr(receiver, "calls", [])]
     parts.append(f"--- fakecast calls ---\n{calls}")

@@ -24,6 +24,13 @@ import portal_cast_upload
 
 PIN = "234567"
 
+# A hosted runner can abort a loopback connection under load (Windows WinError
+# 10053, raised as ConnectionAbortedError, or a reset). Reads and pre-dispatch
+# refusals are idempotent, so an opt-in caller may retry once; mutating calls
+# stay single-shot because a resent write is not idempotent.
+_TRANSIENT_CONNECTION_ERRORS = (ConnectionAbortedError, ConnectionResetError,
+                                BrokenPipeError, ConnectionRefusedError, TimeoutError)
+
 
 class PortalRig:
     def __init__(self, uploads=None, clock=None, queue=None):
@@ -61,7 +68,7 @@ class PortalRig:
         return f"127.0.0.1:{self.port}"
 
     def request(self, method, path, body=None, *, cookie=None, csrf=None, origin=None, host=None,
-                content_type=None, extra_headers=None):
+                content_type=None, extra_headers=None, retry_transient=False):
         headers = {"Host": host or self.host}
         if origin is not None:
             headers["Origin"] = origin
@@ -77,13 +84,22 @@ class PortalRig:
                 headers["Content-Type"] = content_type
         headers.update(extra_headers or {})
         # 30 s: completing an upload hashes and fsyncs, which is slow on loaded Windows runners.
-        conn = HTTPConnection("127.0.0.1", self.port, timeout=30)
-        try:
-            conn.request(method, path, body=body, headers=headers)
-            response = conn.getresponse()
-            return response.status, response.read(), dict(response.getheaders())
-        finally:
-            conn.close()
+        # ``retry_transient`` retries a transport abort once for an idempotent caller;
+        # a second abort still surfaces, so a genuine failure is never hidden.
+        attempts = 2 if retry_transient else 1
+        last_error: Exception | None = None
+        for _attempt in range(attempts):
+            conn = HTTPConnection("127.0.0.1", self.port, timeout=30)
+            try:
+                conn.request(method, path, body=body, headers=headers)
+                response = conn.getresponse()
+                return response.status, response.read(), dict(response.getheaders())
+            except _TRANSIENT_CONNECTION_ERRORS as exc:
+                last_error = exc
+            finally:
+                conn.close()
+        assert last_error is not None
+        raise last_error
 
     def close(self):
         self.server.shutdown()
@@ -96,6 +112,58 @@ def rig():
     value = PortalRig()
     yield value
     value.close()
+
+
+def test_request_without_retry_surfaces_a_transient_connection_abort(monkeypatch):
+    value = PortalRig()
+    try:
+        class _AlwaysAbort(HTTPConnection):
+            def getresponse(self, *_args, **_kwargs):
+                raise ConnectionAbortedError(10053, "aborted by the host machine")
+
+        monkeypatch.setitem(globals(), "HTTPConnection", _AlwaysAbort)
+        with pytest.raises(ConnectionAbortedError):
+            value.request("GET", "/api/status")
+    finally:
+        value.close()
+
+
+def test_request_retries_one_transient_connection_abort_then_succeeds(monkeypatch):
+    value = PortalRig()
+    try:
+        aborts: list[int] = []
+
+        class _AbortOnce(HTTPConnection):
+            def getresponse(self, *args, **kwargs):
+                aborts.append(1)
+                if len(aborts) == 1:
+                    raise ConnectionAbortedError(10053, "aborted by the host machine")
+                return super().getresponse(*args, **kwargs)
+
+        monkeypatch.setitem(globals(), "HTTPConnection", _AbortOnce)
+        status, _body, _headers = value.request("GET", "/api/status", retry_transient=True)
+        assert isinstance(status, int)
+        assert len(aborts) == 2  # the aborted attempt plus exactly one retry
+    finally:
+        value.close()
+
+
+def test_request_retries_once_then_surfaces_a_persistent_abort(monkeypatch):
+    value = PortalRig()
+    try:
+        aborts: list[int] = []
+
+        class _AlwaysAbort(HTTPConnection):
+            def getresponse(self, *_args, **_kwargs):
+                aborts.append(1)
+                raise ConnectionAbortedError(10053, "aborted by the host machine")
+
+        monkeypatch.setitem(globals(), "HTTPConnection", _AlwaysAbort)
+        with pytest.raises(ConnectionAbortedError):
+            value.request("GET", "/api/status", retry_transient=True)
+        assert len(aborts) == 2  # one bounded retry, then the real failure surfaces
+    finally:
+        value.close()
 
 
 def decode(body):
@@ -152,6 +220,9 @@ def test_portal_server_scope_is_cancelled_when_stopped():
 def test_up_next_render_preserves_focus_and_labels_queue_actions():
     source = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
     script = source[source.index("let queueRenderKey=null,queuePressed="):source.index("let statusRequest=null")]
+    script += source[source.index("function queueTransferFacts("):source.index("function paintIncoming(){")]
+    script += source[source.index("function fileUnits("):source.index("function transferView(")]
+    script += source[source.index("function clock(s)"):source.index("// Format only recognisable dot-separated")]
     harness = r"""
 const assert = require("node:assert/strict");
 let textWrites=0,attributeWrites=0,replacements=0;
@@ -235,6 +306,25 @@ assert.deepEqual(queue.children,retained);
 assert.equal(queue.children[100],showMore,"pagination control identity is stable");
 assert.equal(document.activeElement,focusedButton);
 assert.match(queue.children[42].children[0].children[1].textContent,/1 vote/);
+// The real production byte formatter must run for a durable completed upload.
+renderQueue([{id:"receipt",title:"Uploaded film",duration:90,media_kind:"video",
+  transfer_receipt:{stage:"ready",size:2048,received:2048,committed:2048,source:"Upload → room"}}]);
+const facts=Object.fromEntries(queue.children[0].children[2].children[0].children.map(
+  cell=>[cell.children[0].textContent,cell.children[1].textContent]));
+assert.equal(facts.Length,"1:30");
+assert.equal(facts.Size,"2.0 KiB");
+assert.equal(facts.Progress,"100% · 2.0 KiB");
+assert.equal(facts["Durable bytes"],"2.0 KiB");
+assert.equal(facts.Status,"Accepted by queue");
+// Crawl state is visible in the actual rendered row, not inferred from source strings.
+renderQueue([{id:"crawl",title:"Prepared film",crawl:{state:"indexing"}}]);
+const crawlRow=queue.children[0];
+assert.match(crawlRow.children[0].children[1].textContent,/Indexing/);
+assert.equal(crawlRow.dataset.expanded,"true");
+renderQueue([{id:"crawl",title:"Prepared film",crawl:{state:"ready"}}]);
+assert.equal(queue.children[0],crawlRow);
+assert.match(crawlRow.children[0].children[1].textContent,/Ready/);
+assert.equal(crawlRow.dataset.expanded,"false");
 serverQueue=[{id:"one",title:"First"},{id:"two",title:"Second"}];serverRevision=0;
 renderQueue(serverQueue,serverRevision);
 for(const row of queue.children){
@@ -262,12 +352,12 @@ const listeners = new Map(), timers = new Map();
 const elements = new Map();
 function element(id) {
   if(!elements.has(id)){
-    elements.set(id, {files: [], hidden: false, textContent: "", className: "", dataset: {},
+    elements.set(id, {files: [], value: "", options: [], hidden: false, textContent: "", className: "", dataset: {},
                       addEventListener(){}, focus(){this.focused=true},
                       getAttribute(){return null}, setAttribute(){}, removeAttribute(){},
-                      contains(){return false}, querySelectorAll(){return []},
+                      contains(){return false}, closest(){return null}, querySelectorAll(){return []},
                       getContext(){return {clearRect(){}, drawImage(){}}},
-                      classList: {add(){}, remove(){}, toggle(){}},
+                      classList: {add(){}, remove(){}, toggle(){}, contains(){return false}},
                       querySelector(){return element("loginButton")}});
   }
   return elements.get(id);
@@ -292,7 +382,7 @@ const clearTimeout = id => timers.delete(id);
 const setInterval = () => 0; // background pollers must not keep the harness alive
 const fetch = (_url, {signal}) => {
   if(_url==="/api/session")return Promise.resolve({status:401,ok:false,
-    json:async()=>({ok:false,error:"Session expired"})});
+    json:async()=>({ok:false,error:"Session expired",stream_epoch:"current-room-epoch"})});
   if(_url!=="/api/status")return Promise.resolve({status:404,ok:false,json:async()=>({})}); // other features' polls are not under test
   requests++;
   return new Promise((resolve, reject) => {
@@ -332,7 +422,10 @@ const fetch = (_url, {signal}) => {
   activeUploadController = new AbortController();
   document.getElementById("videoFile").value = "stale.wav";
   respond({status:401, ok:false, json:async()=>({error:"Session expired"})});
-  for(let index=0;index<3;index++)await Promise.resolve();
+  // The 401 now reconciles the existing cookie with /api/session before
+  // expiring it. Drain that complete promise chain, not a guessed microtask count.
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(statusRequest,null);
   assert.equal(csrf, "");
   assert.equal(timers.size, 0);
   assert.equal(element("dashboard").hidden, true);
@@ -469,7 +562,7 @@ def test_dashboard_html_is_local_and_contains_no_pin_or_status_data(rig):
     assert 'id="musicAutogain"' in page
     assert 'id="name"' in page and 'id="people"' in page and 'id="activity"' in page
     assert 'id="peers"' in page and "renderPeers(s.peers" in page
-    assert 'id="queue" aria-label="Shared Up Next queue" tabindex="-1"' in page
+    assert 'id="queue" aria-label="Playback queue" tabindex="-1"' in page
     assert 'id="removeSelectedQueue"' in page and "Remove selected (0)" in page
     assert "function renderQueue(items,revision=queueRevision)" in page and "renderQueue(s.queue,revision)" in page
     assert 'attr(button,"aria-label",labels[i])' in page
@@ -484,9 +577,14 @@ def test_room_settings_and_local_live_are_persistent(rig):
     status, body, _ = rig.request("GET", "/")
     assert status == 200
     page = body.decode()
-    nav = page.split('<nav aria-label="Jump to room section">', 1)[1].split("</nav>", 1)[0]
+    from test_portal_pane_contract import room_nav_links
+
     assert 'href="#localLivePanel"' in page
-    assert '<a href="#advancedPanel">Settings</a>' in nav
+    settings = [(attrs, label) for attrs, label, _ in room_nav_links(page)
+                if attrs.get("href") == "#advancedPanel"]
+    assert len(settings) == 1
+    assert settings[0][1] == "Settings"
+    assert "hidden" not in settings[0][0]
     assert '<section id="advancedPanel" aria-labelledby="roomSettingsHeading">' in page
     assert '<section id="localLivePanel" aria-labelledby="localLiveHeading">' in page
     for identity in ("nameForm", "lockControls", "musicAutogain", "activity",
@@ -1763,6 +1861,34 @@ def test_stale_browser_mutations_fail_before_dispatch(rig):
     assert len(rig.calls) == 1
 
 
+@pytest.mark.parametrize("method,delay,expected", [
+    ("POST", 1.5, ["drain", "reply"]),
+    ("PUT", 1.5, ["drain", "reply"]),
+    ("DELETE", 1.5, ["drain", "reply"]),
+    ("GET", 1.5, ["reply"]),
+    ("POST", 0, []),
+])
+def test_rate_limit_drains_small_mutation_before_reply(method, delay, expected):
+    events = []
+    handler = SimpleNamespace(
+        command=method,
+        server=SimpleNamespace(
+            session_participant=lambda token: "guest",
+            request_limiter=SimpleNamespace(retry_after=lambda *args: delay)),
+        _cookie_token=lambda: "token",
+        _discard_denied_body=lambda: events.append("drain"),
+        _send=mock.Mock(side_effect=lambda *args, **kwargs: events.append("reply")),
+    )
+    assert portal._Handler._throttle(handler, "mutation") is bool(delay)
+    assert events == expected
+    if delay:
+        assert handler._send.call_args.args[0] == 429
+        assert handler._send.call_args.kwargs["extra_headers"] == {"Retry-After": "2"}
+        assert handler._send.call_args.args[1]["code"] == "room.rate_limited"
+    else:
+        handler._send.assert_not_called()
+
+
 def test_authenticated_guest_flood_gets_429_and_other_guest_stays_responsive(rig):
     _status, first, first_cookie = login(rig, name="Noisy")
     _status, second, second_cookie = login(rig, name="Quiet")
@@ -1865,7 +1991,7 @@ let busy=false,csrf="session",stalePage=false,rateDelayUntil=0,statusFailures=0,
 let statusRequest=null;
 let release=null,refreshes=0;
 const refresh=()=>refreshes++;
-const optimisticTransport=()=>{},rollbackTransport=()=>{};let transportRollback=null;
+const optimisticTransport=()=>{},paintParkedSeek=()=>{},rollbackTransport=()=>{};let transportRollback=null;
 const post=async (url,body)=>{requests.push(body);return await new Promise(resolve=>{release=resolve})};
 """
     scenario = r"""
@@ -2196,7 +2322,7 @@ let busy=false,csrf="session",stalePage=false,rateDelayUntil=0,statusFailures=0,
 let statusRequest=null,refreshes=0,sequence=0,respond=null;
 const clientHeaders={},showError=(_id,value)=>messages.push(value),$=()=>({textContent:""});
 const refresh=()=>refreshes++;
-const optimisticTransport=()=>{},rollbackTransport=()=>{};let transportRollback=null;
+const optimisticTransport=()=>{},paintParkedSeek=()=>{},rollbackTransport=()=>{};let transportRollback=null;
 const setTimeout=(fn,ms)=>{timers.set(++sequence,{fn,ms});return sequence};
 const clearTimeout=id=>timers.delete(id);
 const fetch=(url,options)=>{
@@ -2297,7 +2423,12 @@ assert.equal(room.healthy(),false);
 assert.equal(fallbacks,1);
 assert.equal(timers.size,1);
 broken=false;
-room.start(); // A successful fallback poll may reconnect before the retry.
+room.start(); // Poll success must not bypass the independent SSE backoff.
+assert.equal(streams.length,1);
+assert.equal(timers.size,1);
+const [retryId,retry]=[...timers.entries()][0];
+assert.equal(retry.ms,1000);
+timers.delete(retryId);retry.fn();
 const second=streams[1];
 second.emit({state:{}});
 assert.equal(room.healthy(),true);
@@ -2357,7 +2488,8 @@ def test_concurrent_guest_uploads_visible_before_completion_without_private_hand
         rows = state["room_transfers"]
         assert [(row["title"], row["received"], row["media_kind"]) for row in rows] == [
             ("film.mkv", 0, "video"), ("music.mp3", 0, "audio")]
-        assert all(set(row) == {"id", "title", "media_kind", "received", "size", "intent", "stage"} for row in rows)
+        assert all(set(row) == {"id", "title", "media_kind", "received", "committed", "size", "intent", "stage"} for row in rows)
+        assert [row["committed"] for row in rows] == [0, 0]
         assert all(upload_id not in json.dumps(rows) for upload_id in ids)
         status, _, _ = rig.request("PUT", f"/api/uploads/{ids[0]}", b"abcd",
             cookie=a, csrf=first["csrf"], origin=origin, content_type="application/octet-stream",
@@ -2365,7 +2497,10 @@ def test_concurrent_guest_uploads_visible_before_completion_without_private_hand
         assert status == 200
         status, raw, _ = rig.request("GET", "/api/status", cookie=b)
         assert status == 200
-        assert [row["received"] for row in decode(raw)["state"]["room_transfers"]] == [4, 0]
+        rows = decode(raw)["state"]["room_transfers"]
+        assert [row["received"] for row in rows] == [4, 0]
+        assert all(type(row["committed"]) is int and 0 <= row["committed"] <= row["received"] for row in rows)
+        assert all(upload_id not in json.dumps(rows) for upload_id in ids)
         status, _, _ = rig.request("GET", f"/api/uploads/{ids[0]}", cookie=b)
         assert status == 404
         status, _, _ = rig.request("DELETE", f"/api/uploads/{ids[0]}",
@@ -2385,6 +2520,8 @@ def test_seek_preview_timestamp_survives_playhead_and_room_updates():
                    source.index("let queueRenderKey=")]
     status = source[source.index("function applyStatus(d)"):
                     source.index("let homePeopleKey=null;")]
+    identity_start = source.index("function renderNowIdentity(")
+    identity = source[identity_start:source.index("\n}", identity_start) + 2]
     harness = r"""
 const nodes=new Map();
 const $=id=>{if(!nodes.has(id))nodes.set(id,{value:0,textContent:"",dataset:{},scrollTop:0,clientHeight:0,scrollHeight:0,replaceChildren:()=>{}});return nodes.get(id)};
@@ -2403,7 +2540,7 @@ renderQueue=noop,renderHomeQueue=noop,renderRoomTransfers=noop,renderLibraryCopi
 renderLinkJobs=noop,renderRoom=noop,renderPeers=noop,renderNetworkActivity=noop,
 showError=noop,showJoinedRoom=noop,renderSharedQueue=noop,renderExtraTransport=noop,
 scRenderMeshRoom=noop,scRenderScreens=noop,renderStreamHealth=noop,upNextStart=()=>null,
-liveView=s=>s,renderExternalCast=noop,noteRecovery=noop,renderRecoveryStrip=noop,clearLiveSnapshotMarker=noop;
+liveView=s=>s,renderExternalCast=noop,syncExternalAcquire=noop,noteRecovery=noop,renderRecoveryStrip=noop,clearLiveSnapshotMarker=noop;
 """
     scenario = r"""
 const assert=require("node:assert/strict");
@@ -2430,7 +2567,7 @@ playhead.s.position=15;paintPlayhead();
 assert.equal($("seek").value,15);
 assert.equal($("elapsed").textContent,"15");
 """
-    subprocess.run(["node", "-"], input=harness + paint + status + scenario,
+    subprocess.run(["node", "-"], input=harness + identity + paint + status + scenario,
                    text=True, check=True, timeout=30)
 
 
@@ -2482,6 +2619,19 @@ def test_magnet_settings_are_host_only_csrf_validated_and_persistent(rig, tmp_pa
     status, body, _ = rig.request("GET", path, cookie=host_cookie)
     assert status == 200 and decode(body)["policy"] == policy
     assert set(decode(body)["health"]) == {"archive", "webtorrent"}
+    # The dedicated host route accepts the entire bounded tracker list, even
+    # when its JSON exceeds the generic action body limit.
+    many = [f"https://tracker{i}.example.org/" + "a" * 60 for i in range(32)]
+    full = {**policy, "trackers": many}
+    status, body, _ = rig.request("POST", path, full, cookie=host_cookie,
+                                  csrf=host_csrf, origin=origin)
+    assert status == 200 and decode(body)["policy"] == full
+    assert decode(body)["tracker_limit"] == 32
+    status, _, _ = rig.request("POST", path, {**full, "trackers": many + ["https://extra.example.org/announce"]},
+                               cookie=host_cookie, csrf=host_csrf, origin=origin)
+    assert status == 400
+    status, body, _ = rig.request("GET", path, cookie=host_cookie)
+    assert status == 200 and decode(body)["policy"] == full
 
 
 def test_qualified_discovery_without_download_jobs(rig):

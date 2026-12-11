@@ -14,6 +14,10 @@ the deferred (icebox) items and the rules for agents live in the strategy epic
 on *what to build next*, #511 wins. In short: quality and foundations first,
 then power-user features, then the household features marked below as deferred.
 
+## Owner directives — 9 December 2026
+
+Post-2.7 priorities: durable, resumable uploads across interruption and eligible failover (#1244); a compact Queue add toolbar beneath pane navigation and above the queue (#4347); evidence-qualified multilingual media identity, rich metadata and permitted artwork with persistent cache-first reuse (#4173, #4918); prominent Media **Smart Upload** from selection through verification and mesh catalogue registration (#4930). Preserve original and localised titles, distinguish content identity from catalogue identity, never guess duration or grant transport rights from metadata. Use authorised sources and privacy-preserving reuse, not unauthorised scraping. These are product direction, not completion claims. The owner has lifted the #4787 release freeze; sequence this work through normal prioritization.
+
 ## The goal
 
 SmoothCast is a **lightweight, universally available and responsive smart mesh**

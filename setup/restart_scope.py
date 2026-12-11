@@ -137,7 +137,10 @@ def version_identity_only(old_source: bytes, new_source: bytes) -> bool:
         if scrubbed is None:
             return False
         trees.append(scrubbed)
-    return ast.dump(trees[0]) == ast.dump(trees[1])
+    try:
+        return ast.dump(trees[0]) == ast.dump(trees[1])
+    except RecursionError:
+        return False
 
 
 def _validated(entries: object) -> dict[str, tuple[int, str]] | None:
@@ -196,11 +199,16 @@ def classify(old: Mapping, new: Mapping, *, read_old: ReadBytes,
             if change.kind != "modified":
                 core.append(change.path)
                 continue
-            old_source = read_old(_VERSION_PATH)
-            new_source = read_new(_VERSION_PATH)
+            try:
+                old_source = read_old(_VERSION_PATH)
+                new_source = read_new(_VERSION_PATH)
+            except (OSError, ValueError, TypeError, RecursionError):
+                old_source = new_source = None
             if old_source is None or new_source is None:
-                core.append(change.path)
-            elif not version_identity_only(old_source, new_source):
+                # Missing evidence is not proof of a necessary restart.
+                return _verdict(SCOPE_CORE, "unreadable_version", total,
+                                [change.path], [c.path for c in changes])
+            if not version_identity_only(old_source, new_source):
                 core.append(change.path)
         elif not _non_loaded(change.path):
             core.append(change.path)

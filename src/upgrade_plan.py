@@ -13,42 +13,7 @@ receiver, multi-voter quorum or verification fences.
 from __future__ import annotations
 
 from dataclasses import dataclass
-import re
-import math
-from typing import Literal
-
-Code = Literal[
-    "allowed", "unknown_node", "node_unhealthy", "sha_not_verified",
-    "quorum_at_risk", "active_receiver_owned", "sole_source",
-    "writer_needs_transfer", "schema_regression", "invalid_mesh_view", "drain_in_progress",
-    "service_unchanged", "service_not_isolated", "service_incompatible",
-    "casting_not_idle", "continuity_unproven", "buffer_unproven", "invalid_service_view",
-    "handoff_not_ready", "handoff_identity_changed", "handoff_expired",
-]
-_MESSAGES = {
-    "allowed": "The node may be drained and activated.",
-    "service_unchanged": "This service does not need restarting.",
-    "service_not_isolated": "The service has no proven independent restart boundary.",
-    "service_incompatible": "Mixed-generation compatibility has not been verified.",
-    "casting_not_idle": "Casting is active, loading or not positively idle; keep its process running.",
-    "continuity_unproven": "Playback, browser, room authority or transfer continuity is not proven.",
-    "buffer_unproven": "Fresh contiguous playable buffer does not cover the handoff budget.",
-    "invalid_service_view": "Service upgrade evidence is missing or malformed.",
-    "handoff_not_ready": "The casting owner has not acknowledged preparation.",
-    "handoff_identity_changed": "The prepared update or media session changed; prepare again.",
-    "handoff_expired": "The casting reservation cannot cover the complete handoff budget.",
-    "invalid_mesh_view": "The mesh membership view is invalid; refresh before updating.",
-    "unknown_node": "That node is not part of this mesh view.",
-    "drain_in_progress": "Wait for the current node to rejoin before updating another.",
-    "node_unhealthy": "Wait for the node to become healthy before updating it.",
-    "sha_not_verified": "The staged build has not been verified for this node.",
-    "quorum_at_risk": "Updating this node now would leave no committed majority.",
-    "active_receiver_owned": "This node owns the active receiver; hand playback over first.",
-    "sole_source": "This node is the only source for an active transfer.",
-    "writer_needs_transfer": "Transfer leadership to a healthy voter before updating the writer node.",
-    "schema_regression": "The staged build uses an older on-disk schema than the running build.",
-}
-
+from upgrade_contract import Admission as Admission, Code as Code, _MESSAGES, _valid_sha
 
 @dataclass(frozen=True)
 class NodeState:
@@ -79,10 +44,6 @@ def _valid_view(nodes: tuple[NodeState, ...]) -> bool:
     return sum(node.writer for node in nodes) <= 1
 
 
-def _valid_sha(value: object) -> bool:
-    return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{40}", value) is not None
-
-
 @dataclass(frozen=True)
 class Successor:
     node_id: str
@@ -107,13 +68,6 @@ def choose_successor(nodes: tuple[NodeState, ...], *, writer_id: str,
         return None
     best = min(eligible, key=lambda node: (-node.log_index, node.node_id))
     return Successor(best.node_id, best.log_index)
-
-
-@dataclass(frozen=True)
-class Admission:
-    allowed: bool
-    code: Code
-    message: str
 
 
 def _result(code: Code, *, allowed: bool = False) -> Admission:
@@ -163,166 +117,10 @@ def admit_step(nodes: tuple[NodeState, ...], target_id: str, *,
     return _result("allowed", allowed=True)
 
 
-@dataclass(frozen=True)
-class StagedBuild:
-    """A staged immutable build: its exact SHA and on-disk schema version."""
-
-    sha: str
-    schema: int
-
-
-def verify_staged(build: StagedBuild | None, *, expected_sha: str,
-                  committed_schema: int) -> Admission:
-    """Confirm a staged build before activation: exact SHA, then schema.
-
-    The staged build must match the exact qualified SHA and must not use an
-    older on-disk schema than the running build (which could not read forward
-    data). An equal or newer schema is allowed; migration happens on activation.
-    """
-    if (not _valid_sha(expected_sha)
-            or not isinstance(build, StagedBuild)
-            or not isinstance(build.sha, str) or build.sha != expected_sha
-            or type(build.schema) is not int or type(committed_schema) is not int
-            or build.schema < 0 or committed_schema < 0):
-        return _result("sha_not_verified")
-    if build.schema < committed_schema:
-        return _result("schema_regression")
-    return _result("allowed", allowed=True)
-
-
-# A service restart is distinct from the node drain above. Never call admit_step
-# with a fictional idle node to authorise a partial service replacement.
-@dataclass(frozen=True)
-class ServiceStep:
-    """Evidence for one affected service, supplied by the verified orchestrator.
-
-    All booleans are positive proofs, not configuration wishes. casting_idle
-    requires fenced absence of an active, loading, paused or buffering cast.
-    continuity means media process/session, browser session, committed room
-    authority and active transfers survive this exact replacement.
-    Buffer seconds are contiguous playable *wall-clock* seconds, not encoder
-    progress or disk bytes. A handoff budget includes recovery and margin.
-    """
-    candidate_sha: str
-    role: Literal["casting", "control", "background"]
-    changed: bool
-    isolated: bool
-    compatible: bool
-    casting_idle: bool | None
-    continuity: bool
-    requires_buffer: bool
-    buffered_s: float | None = None
-    buffer_age_s: float | None = None
-    handoff_budget_s: float | None = None
-
-
-def _finite_seconds(value: object) -> bool:
-    if type(value) not in (int, float):
-        return False
+def __getattr__(name: str):
+    """Service-step admission lives in ``upgrade_service_plan``; re-exported lazily."""
+    import upgrade_service_plan
     try:
-        return math.isfinite(value) and value >= 0
-    except OverflowError:
-        return False
-
-
-def admit_service_step(step: ServiceStep, *, expected_sha: str) -> Admission:
-    """Pure admission only; reserve, revalidate and acknowledge in the owner.
-
-    A casting process NEVER bounces during playback, even with ample buffer.
-    Independent compatible services can roll without waiting for casting idle.
-    Unverified boundaries cannot authorise a service or whole-node restart.
-    """
-    if (not isinstance(step, ServiceStep)
-            or not isinstance(step.role, str)
-            or step.role not in ("casting", "control", "background")
-            or any(type(flag) is not bool for flag in (
-                step.changed, step.isolated, step.compatible, step.continuity,
-                step.requires_buffer))
-            or (step.casting_idle is not None and type(step.casting_idle) is not bool)):
-        return _result("invalid_service_view")
-    if not _valid_sha(expected_sha) or step.candidate_sha != expected_sha:
-        return _result("sha_not_verified")
-    if not step.changed:
-        return _result("service_unchanged")
-    if step.role == "casting" and step.casting_idle is not True:
-        return _result("casting_not_idle")
-    if not step.isolated:
-        return _result("service_not_isolated")
-    if not step.compatible:
-        return _result("service_incompatible")
-    if not step.continuity:
-        return _result("continuity_unproven")
-    if step.requires_buffer:
-        values = (step.buffered_s, step.buffer_age_s, step.handoff_budget_s)
-        if (not all(_finite_seconds(value) for value in values)
-                or step.buffer_age_s > 2.0
-                or step.handoff_budget_s <= 0
-                or step.buffered_s - step.buffer_age_s <= step.handoff_budget_s):
-            return _result("buffer_unproven")
-    return Admission(True, "allowed", "The affected service may be replaced independently.")
-
-
-@dataclass(frozen=True)
-class MediaHandoff:
-    """One local monotonic-clock readiness acknowledgement from the media owner.
-
-    operation is a unique reservation nonce; media_epoch changes on LOAD,
-    seek, ownership change or worker replacement. The caller obtains live
-    identity under the same owner fence and consumes the reservation once.
-    No process operation or buffering is performed by this pure model.
-    """
-    candidate_sha: str
-    operation: str
-    service: str
-    media_epoch: str
-    worker_instance: str
-
-
-@dataclass(frozen=True)
-class MediaReady:
-    handoff: MediaHandoff
-    ready: bool
-    sampled_at: float
-    expires_at: float
-    buffered_s: float
-
-
-def admit_prepared_service(step: ServiceStep, *, expected: MediaHandoff,
-                           ack: MediaReady | None, now: float,
-                           handoff_budget_s: float) -> Admission:
-    """Require the current casting owner's explicit PREPARE acknowledgement.
-
-    Budget covers replacement, reconnect, rollback and margin. All timestamps
-    are in the same host monotonic clock domain. Revalidate immediately before
-    activation, under the reservation fence; do not interpret as restart
-    authority for the casting process or a whole node.
-    """
-    from dataclasses import replace
-
-    if (not isinstance(expected, MediaHandoff) or not _valid_sha(expected.candidate_sha)
-            or any(not isinstance(value, str) or not value or len(value) > 256
-                   for value in (expected.operation, expected.service,
-                                 expected.media_epoch, expected.worker_instance))):
-        return _result("handoff_identity_changed")
-    if not isinstance(step, ServiceStep) or type(step.requires_buffer) is not bool:
-        return _result("invalid_service_view")
-    # Preserve every existing structural fence; buffering is now sourced
-    # solely from the acknowledged reservation, not the caller's estimate.
-    base = admit_service_step(replace(step, requires_buffer=False),
-                              expected_sha=expected.candidate_sha)
-    if not base.allowed:
-        return base
-    if not isinstance(ack, MediaReady) or ack.ready is not True:
-        return _result("handoff_not_ready")
-    if ack.handoff != expected:
-        return _result("handoff_identity_changed")
-    if (not all(_finite_seconds(value) for value in
-                (now, ack.sampled_at, ack.expires_at, handoff_budget_s))
-            or handoff_budget_s <= 0 or ack.sampled_at > now
-            or ack.expires_at - now <= handoff_budget_s):
-        return _result("handoff_expired")
-    return admit_service_step(replace(step, requires_buffer=True,
-                                     buffered_s=ack.buffered_s,
-                                     buffer_age_s=now - ack.sampled_at,
-                                     handoff_budget_s=handoff_budget_s),
-                              expected_sha=expected.candidate_sha)
+        return getattr(upgrade_service_plan, name)
+    except AttributeError:
+        raise AttributeError(f"module 'upgrade_plan' has no attribute {name!r}") from None

@@ -5,8 +5,8 @@ The same Python entry point prepares the project runtime, registers the Linux
 desktop entry, starts (or attaches to) the windowless SmoothCast service and opens
 the web UI in the browser. There is no native window and no fallback to one (#2007).
 `setup/launch.py` is the internal startup helper, not a second user-facing launcher.
-`--clean` (alias `--fresh`) stops this user's stale service and helpers, clears stale
-stream state, then starts clean.
+`--clean` (alias `--fresh`) verifies official develop, stops this user's
+SmoothCast processes, rebuilds the installed runtime and verifies the restarted build.
 """
 from __future__ import annotations
 
@@ -99,6 +99,11 @@ def _missing_registered_root(target: str) -> Path | None:
     try:
         saved = Path(install_location.config_path(target).read_text(encoding="utf-8").strip()).expanduser()
         if saved.is_absolute() and not saved.exists() and not saved.is_symlink():
+            # Uninstalling the former capitalised default must not recreate it.
+            # A surviving registered custom installation is never renamed.
+            default = install_location.default_directory(target)
+            if saved.name == "SmoothCast" and saved.parent == default.parent:
+                return None
             return saved
     except (OSError, ValueError, RuntimeError):
         pass
@@ -136,10 +141,17 @@ def _installed_version(root: Path) -> str | None:
         }
         if len(live_revisions) == 1:
             revision = live_revisions.pop()
-            label = version.read_checkout_version(
-                root / "releases" / revision / "src" / "version.py")
-            if label:
-                return label
+            # The receipt identifies the loaded build, not the selected build.
+            # A flat installation can be live while a managed update is staged.
+            for tree in (root / "releases" / revision, root):
+                if version.read_checkout_revision(tree) == revision:
+                    label = version.read_checkout_version(tree / "src" / "version.py")
+                    if label:
+                        return label
+            # A newer on-disk version is not evidence of the running version.
+            return None
+        if live_revisions:
+            return None
 
         try:
             active = managed_activation.read_active(root)
@@ -344,8 +356,7 @@ def _main(argv: list[str] | None = None) -> int:
         # reset. Verify official sources before stopping any live owner.
         if (fresh and target is not None and not portable and not _headless(args)
                 and not os.environ.get("SMOOTHCAST_HANDOFF")
-                and not os.environ.get("SMOOTHCAST_UPDATE_APPLIED")
-                and _missing_registered_root(target) is None):
+                and not os.environ.get("SMOOTHCAST_UPDATE_APPLIED")):
             import operator_install
             return operator_install.run(target, ROOT, clean=True, launch_args=args)
 
@@ -404,6 +415,8 @@ def _main(argv: list[str] | None = None) -> int:
         if label:
             print(f"SmoothCast v{label}")
             return 0
+        print("SmoothCast: installed/running version could not be verified.", file=sys.stderr)
+        return 1
     # A new operator launch must not delegate freshness to a stale installed
     # updater or reactivate the old primary before selecting the remote build.
     # Internal activation/handoff children must never repeat this transaction.
@@ -478,6 +491,8 @@ def _main(argv: list[str] | None = None) -> int:
                     lan80_install.offer(installed, retry_declined=True)
                 else:
                     lan80_install.offer(installed)
+            import companion_offer
+            companion_offer.offer(installed)
             first_install.offer(installed, target)
             if install_location.boot_service_registered(installed):
                 return first_install.attach_registered(installed, args)

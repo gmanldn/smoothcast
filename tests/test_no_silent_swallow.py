@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 # Allow-list: best-effort cleanup where failure is genuinely harmless.
 ALLOWED = {
-    "cast_session.py": 2, "cast_path.py": 1, "streamer.py": 9, "dlna.py": 4,
+    "cast_session.py": 2, "cast_path.py": 1, "streamer.py": 6, "dlna.py": 4,
     "castctl.py": 0, "cast_contract.py": 1, "cast_av.py": 0, "preflight.py": 0,
     "ffmpeg_compat.py": 0,
 }
@@ -42,7 +42,7 @@ def test_allow_list_shrinks_with_the_code():
 # Whole-tree ratchet (#694): silent *broad* handlers (``except Exception: pass``,
 # ``BaseException`` or bare) anywhere in src/. Route new ones through
 # ``error_log.log(..., code=...)``. The number only goes down.
-BROAD_SILENT_LIMIT = 47
+BROAD_SILENT_LIMIT = 46
 
 
 def broad_silent_handlers() -> int:

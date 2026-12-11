@@ -32,7 +32,7 @@ def registration_root(*, installer_target: bool = False) -> Path:
     try:
         saved = pointer.read_text(encoding="utf-8").strip()
     except FileNotFoundError:
-        candidate = Path.home() / ".local" / "opt" / "SmoothCast"
+        candidate = Path.home() / ".local" / "opt" / "smoothcast"
         if not candidate.exists():
             return ROOT
     else:

@@ -5,8 +5,22 @@
 Owner directive (24 November 2026): user experience is paramount. Sophisticated
 plumbing must remain elegant, fast and largely invisible to the user.
 
-- **One clear journey:** discover or join, choose media, choose a receiver, then
-  play or queue. Make shared Up Next prominent, including contributor, actual
+- **Competitive-grade design (owner, 9 December 2026):** professional polish,
+  intuitive interaction, predictable behaviour and efficient architecture
+  are standing requirements, not optional enhancements. Judge improvements
+  against observable outcomes, not claims of superiority. Follow the
+  [Granite engineering standard](../GRANITE_1.md#competitive-grade-engineering-is-non-negotiable).
+- **Flagship Live experience (owner, 9 December 2026):** Live is the first
+  impression for new users and a primary product-quality acceptance surface.
+  Prefer one intuitive media-first journey, unmistakably distinct local and
+  device playback actions, compact title and timeline, and progressive
+  disclosure of specialist controls. A TV is optional for local playback.
+  Never claim a selected device is ready without evidence. Preserve keyboard
+  access, useful focus order, touch targets and compact narrow-screen layouts;
+  test real first-run, idle, playing, buffering and recovery states. Cosmetic
+  polish must not undermine playback continuity or explicit device consent.
+- **One clear journey:** discover or join, choose media, then play locally,
+  choose a receiver for device playback, or queue. Make shared Up Next prominent, including contributor, actual
   selected target and waiting items. Keep Settings and Live accessible even
   without a mesh; place idle diagnostics behind disclosure, not in the happy path.
 - **Automatic plumbing:** use the existing discovery, queue, transfer, dependency
@@ -21,6 +35,11 @@ plumbing must remain elegant, fast and largely invisible to the user.
   timers. Bound retained data, queues and retries. Fence stale results against
   session and generation changes. Never add a second controller or poller just
   to make a new view work.
+- **Shared room control (5 December 2026):** authenticated house guests have
+  direct upload, queue and playback control by default; no host approval step.
+  Administration remains host-only. Explicit restrictive room policies remain
+  opt-in. Do not show idle approval notices; show actual action results and
+  failures only.
 - **Truthful feedback and recovery:** distinguish requested, queued, transferring,
   verifying, accepted, confirmed, failed and uncertain. Show real progress and
   units only when reported; preserve user input and unrelated playback. Retry
@@ -32,6 +51,80 @@ plumbing must remain elegant, fast and largely invisible to the user.
   measure CPU/memory, latency, callback/DOM churn or queue scale as relevant;
   distinguish expected gains from measured gains. Never launch a real receiver
   or the normal desktop app for routine tests.
+
+## Owner decisions — 2.7 release (5 December 2026, #4377)
+
+- Prioritise all work by severity and release impact: correctness, data/media
+  continuity, recovery, security, GTK-free launch and qualification before
+  discretionary polish. Do not starve product reliability to chase CI counts.
+- Automatically activate buffer-protected selective service updates only when
+  measured continuity is demonstrated under the owner-fenced preparation,
+  exact-candidate acknowledgement and rollback contract in
+  [update architecture](../UPDATE_ARCHITECTURE.md). Never bounce the active
+  media owner, guess buffer duration or interrupt transfers or the healthy UI.
+- 2.7 release acceptance requires strict automated Linux, macOS and Windows
+  qualification, real headless browser journeys and simulated receivers at the
+  exact candidate SHA. No baseline-red, missing, stale or skipped applicable
+  tests count as acceptance. Physical hardware evidence remains separate (#208).
+  This is not an additional gate on normal source integration or installed
+  develop updates. See [release flow](../RELEASE_FLOW.md).
+
+## Installation directory invariant (8 December 2026, #4582, #4592)
+
+- The default application directory basename is exactly `smoothcast` (all
+  lowercase) on every supported platform: Linux `~/.local/opt/smoothcast`,
+  macOS `~/Applications/smoothcast`, Windows `%LOCALAPPDATA%\Programs\smoothcast`
+  (including the per-user fallback and MSI). Keep installer, bootstrap,
+  repair, update, discovery, recovery commands and documentation aligned.
+- Product display branding remains **SmoothCast**. Branded shortcuts and app
+  bundles are distinct from the actual installation directory; do not rename
+  unrelated configuration or media storage to satisfy this invariant.
+- Preserve explicit custom destinations and valid registered legacy paths;
+  never silently rename or delete an existing installation or its data.
+  A removed former default must not be recreated with uppercase spelling.
+- Regression tests must compare the basename as an exact string, not only as
+  a filesystem path (Windows and some macOS volumes are case-insensitive).
+  Cover fresh install, reinstall after uninstall, repair, upgrade and custom
+  path preservation; native installer qualification must enumerate the parent
+  directory and verify the actual on-disk spelling. Keep unverified native
+  checks explicit and do not treat path existence alone as casing evidence.
+
+## Clean install and restart contract (8 December 2026, owner #4595)
+
+All agents are responsible for preserving and improving this invariant on Linux,
+macOS and Windows, including developer and end-user entry points. `python3 sc.py
+--clean` (Windows `py -3 sc.py --clean`; `--fresh` is the alias) is explicit
+consent to interrupt local SmoothCast playback and perform a full application
+reinstall, not an ordinary rolling update or a request to attach to an old node.
+
+- Resolve the current official remote `develop` to an immutable SHA and verify
+  its source before destructive maintenance. Obtain the latest verified remote
+  snapshot without relying on the caller's branch, dirty checkout, old cached
+  build, or hosted CI/test promotion. Never rewrite the developer's checkout.
+  If the remote cannot be verified, report failure clearly, not a fresh install.
+- Quiesce all recognised owned SmoothCast schedulers, persistent services,
+  installers, detached updaters, primaries and workers; stop them with bounded
+  graceful shutdown followed by forced termination where necessary. Revalidate
+  user, PID/birth identity and ownership; protect unrelated and test processes.
+  Stop service respawn before claiming its locks; never wait two minutes behind
+  a lifetime owner or unlink a live kernel lock to simulate exclusivity.
+- Reinstall app-managed sources and rebuild the application-owned runtime even
+  when the installed SHA already matches. Reset stale transient process/stream
+  state; do not silently attach to old generations. Use the lowercase default
+  on new installs, respect legitimate custom paths, preserve settings, media
+  and durable transfer data. Repair/reinstall after uninstall or interrupted
+  setup; no manual deletion, uninstall or reboot should be a prerequisite.
+- Launch the newly installed WebUI once, restore previously authorised services
+  and normal updater scheduling without a competing restart, and positively
+  verify a single live instance and the exact selected commit before success.
+  Report the actual installed and live SHA, cleanup and failure reasons.
+  If develop advances during installation, disclose the verified snapshot;
+  subsequent automatic updates may converge without an unbounded chase.
+- Treat violations as P0 regressions. Use isolated fake-process and native
+  temporary-install fixtures on all three operating systems, including
+  already-running, wedged, stale/updater-owned locks, persistent service,
+  missing installation, same-SHA reinstall, failure and rollback paths.
+  No live receiver or user desktop needed; no unverified acceptance claims.
 
 ## Media-first presentation
 
@@ -80,3 +173,7 @@ Tracked worker-lifecycle follow-up:
   searchable grouped settings with standard accessible rows.
 - [GTK threading](https://docs.gtk.org/gtk4/section-threading.html):
   UI object access is restricted to the main loop.
+
+
+### Adaptive Queue workspace (5 December 2026)
+The Queue list is the primary transfer and playback workspace. No separate Up Next heading or duplicate live transfer dashboard. Automatically expand active playback, preparation, upload, download and mesh-copy rows; compact accepted idle rows and reveal known detail on hover or keyboard focus. Display size, received and durable offsets, measured rate, remaining time, type, route and real status; unknown data remains unknown. Preserve cancellation, pause/resume, reorder, permissions, stable identities and diagnostic history. Keep contribution routes for Add To Queue, Add To Up Next, Paste A Link, Find Media and host-only Add A Library Folder As A Mesh Shared Source. Distinct priority insertion requires a durable server-side intent, not a client guess or filename match.

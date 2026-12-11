@@ -30,8 +30,16 @@ def start(hosted, uploads_root) -> None:
     if hosted.thread is None:  # runtime already shut down: never leave a bound, unserved socket
         hosted.links.close()
         hosted.library.close()
+        for mirror in hosted.loopback:  # never served: close, never shutdown() (it would wait)
+            mirror.server_close()
         server.server_close()
         raise RuntimeError("task runtime is shut down; portal not started")
+    for mirror in list(hosted.loopback):  # the same room on 127.0.0.1 and ::1 (#4075)
+        if runtime.spawn_daemon("core-portal-loopback", runtime.scope(),
+                                lambda _scope, m=mirror: m.serve_forever(poll_interval=0.1),
+                                thread_name="sc-core-portal-loopback") is None:
+            hosted.loopback.remove(mirror)
+            mirror.server_close()
     bind_ip = server.server_address[0]
     hosted.presence = room_presence.RoomPresence(server, bind_ip, hosted.port)
     hosted.presence.start()

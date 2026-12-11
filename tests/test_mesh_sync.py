@@ -346,3 +346,174 @@ def test_wire_packing_projects_each_record_once(monkeypatch):
     packed, more = mesh_sync._wire_records(records, budget - 1)
     assert more and packed == [original(records[0])]
     assert calls == [record.node_id for record in records]
+
+
+@pytest.mark.parametrize("operation", ["sync", "push"])
+@pytest.mark.parametrize("change", ["restart", "move", "rejoin"])
+@pytest.mark.parametrize("late", ["success", "timeout"])
+def test_obsolete_replication_callbacks_cannot_touch_replacement_link(
+        monkeypatch, operation, change, late):
+    import mesh_beacon as mb
+
+    w = settled(2)
+    a, b = w.running()
+    rep = a.node.replicator
+    membership = a.node.membership
+    member = membership.member(b.node_id)
+    assert member is not None
+    old_boot = member.boot_id
+    old_record = a.node.state.get(b.node_id)
+    assert old_record is not None
+    calls = []
+    monkeypatch.setattr(rep._rpc, "call",
+                        lambda address, kind, body, callback, timeout:
+                        calls.append((address, kind, callback)))
+    old_link = rep._links[b.node_id]
+    if operation == "sync":
+        rep._send_sync(old_link, member.endpoint)
+    else:
+        rep._send_push(old_link, member.endpoint, [a.node.state.own])
+    old_reply = calls[0][2]
+    new_boot = old_boot
+    address = member.address
+    if change == "restart":
+        new_boot = "f" * 32 if old_boot != "f" * 32 else "e" * 32
+    elif change == "move":
+        address = "192.168.1.222"
+    else:
+        membership._bury(member, "timeout")
+    membership.on_beacon_event(mb.PeerSeen(
+        b.node_id, new_boot, address, member.port, member.incarnation,
+        member.rev, member.boot_epoch + (change == "restart"),
+        "moved" if change == "move" else "restart" if change == "restart" else "new"))
+
+    current = rep._links[b.node_id]
+    assert current is not old_link and current.inflight
+    assert len(calls) == 2 and calls[1][:2] == (
+        membership.member(b.node_id).endpoint, "sync")
+    if change != "move":
+        assert a.node.state.get(b.node_id) is None
+        a.node.publisher.flush()
+        assert a.node.publisher.view.node(b.node_id) is None
+    else:
+        assert a.node.state.get(b.node_id) == old_record
+
+    before = (rep.stats.failures, rep.stats.same_hash, rep.stats.records_accepted)
+    if late == "success":
+        old_reply({"hello": rep.hello.wire(), "same": True,
+                   "records": [old_record.to_wire()]}, None)
+    else:
+        old_reply(None, "timeout")
+    rep._wake(old_link)  # a cancelled timer already queued for dispatch
+    assert len(calls) == 2
+    assert current.inflight and current.failures == 0
+    assert b.node_id not in rep.agreements
+    assert (rep.stats.failures, rep.stats.same_hash, rep.stats.records_accepted) == before
+
+    calls[1][2]({"hello": rep.hello.wire(), "same": True}, None)
+    assert b.node_id in rep.agreements
+    assert len(calls) == 3 and calls[2][:2] == (
+        membership.member(b.node_id).endpoint, "push")
+
+
+def test_refused_replication_backoff_recovers_on_periodic_repair(monkeypatch):
+    w = settled(2)
+    a, b = w.running()
+    rep = a.node.replicator
+    link = rep._links[b.node_id]
+    calls = []
+    class Refused:
+        cancelled = True
+
+    # Exercise actual backoff/pending flags with a single refused timer.
+    if link.timer is not None:
+        link.timer.cancel()
+        link.timer = None
+    link.inflight = False
+    link.want_sync = True
+    link.want_push = False
+    link.next_ok = rep._clock.monotonic() + .2
+    with monkeypatch.context() as patch:
+        patch.setattr(rep._clock, "call_later", lambda *_: Refused())
+        rep._pump(link)
+    assert link.timer is None and link.want_sync and not link.inflight
+    # Move only the deadline; the scheduled repair remains the recovery path.
+    link.next_ok = rep._clock.monotonic()
+    monkeypatch.setattr(rep._rpc, "call",
+                        lambda address, kind, body, callback, timeout:
+                        calls.append((address, kind, callback)))
+    if rep._repair_timer is not None:
+        rep._repair_timer.cancel()
+    rep._repair()
+    assert len(calls) == 1 and calls[0][:2] == (
+        rep._membership.member(b.node_id).endpoint, "sync")
+    assert link.inflight and not link.want_sync
+    assert rep._repair_timer is not None
+    rep.close()
+    rep._push_all()
+    rep._repair()
+    assert len(calls) == 1
+
+
+def test_refused_push_timer_does_not_latch(monkeypatch):
+    w = settled(2)
+    rep = w.running()[0].node.replicator
+    if rep._push_timer is not None:
+        rep._push_timer.cancel()
+        rep._push_timer = None
+
+    class Refused:
+        cancelled = True
+
+    with monkeypatch.context() as patch:
+        patch.setattr(rep, "_schedule_push_timer", lambda *_: Refused())
+        rep._schedule_push()
+        assert rep._push_timer is None
+    rep._schedule_push()
+    assert rep._push_timer is not None
+    rep.close()
+
+
+def test_matching_replication_digest_skips_rebuilding_wire_digest(monkeypatch):
+    w = settled(2, seed=27)
+    rep = w.running()[0].node.replicator
+    state = rep._state
+    digest = state.digest()
+    expected = mm.digest_hash(digest)
+    assert state.digest_hash() == expected
+    calls = []
+
+    def forbidden():
+        calls.append(1)
+        raise AssertionError("unchanged responder rebuilt its digest")
+
+    monkeypatch.setattr(state, "digest", forbidden)
+    for _ in range(20):
+        response = rep._on_sync("unused", {
+            "hello": rep.hello.wire(), "hash": expected,
+            "digest": sync._digest_wire(digest),
+        })
+        assert response["same"] is True
+    assert calls == []
+
+
+def test_replication_request_reuses_canonical_digest_hash(monkeypatch):
+    w = settled(2, seed=28)
+    rep = w.running()[0].node.replicator
+    state = rep._state
+    peer = w.running()[1]
+    link = rep._link(peer.node_id)
+    expected = mm.digest_hash(state.digest())
+    assert state.digest_hash() == expected
+    sent = []
+    monkeypatch.setattr(rep._rpc, "call", lambda *args: sent.append(args))
+
+    def forbidden(_digest):
+        raise AssertionError("unchanged requester rehashed its digest")
+
+    monkeypatch.setattr(mm, "digest_hash", forbidden)
+    rep._send_sync(link, peer.address)
+    assert len(sent) == 1
+    assert sent[0][1] == "sync"
+    assert sent[0][2]["hash"] == expected
+    assert sent[0][2]["digest"] == sync._digest_wire(state.digest())

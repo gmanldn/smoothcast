@@ -63,7 +63,8 @@ global.localStorage={getItem:k=>store.has(k)?store.get(k):null,setItem:(k,v)=>st
 global.setInterval=(fn)=>{intervals.push(fn);return intervals.length};
 global.document={getElementById:id=>id==="playback"?playback:null,createElement:tag=>new Node(tag)};
 global.shortcutState=null;
-global.window={};
+const events={};let localActive=false;
+global.window={scLocalPreview:{active:()=>localActive},addEventListener:(n,f)=>{events[n]=f}};
 """
 
 SCENARIO = r"""
@@ -85,7 +86,9 @@ assert.equal(card.hidden,true,"no status yet: nothing is claimed");
 shortcutState={state:"IDLE",active:false,receiver:"",queue:[],queue_total:0,screens:[]};tick();
 assert.equal(card.hidden,false);
 const target=find(card,"getStartedTarget"),media=find(card,"getStartedMedia");
-assert.equal(target.dataset.done,"0");assert.match(text(target),/Not chosen yet/);
+assert.equal(card.children[1].children[0],media,"media first");
+assert.match(text(target),/optional/i);
+assert.equal(target.dataset.done,"0");assert.match(text(target),/Optional/);
 assert.equal(media.dataset.done,"0");assert.match(text(media),/Nothing yet/);
 // Open browser screens are counted but do not count as chosen.
 shortcutState={...shortcutState,screens:[{id:"a"},{id:"b"}]};tick();
@@ -97,19 +100,24 @@ assert.match(health.textContent,/Looking for TVs and speakers/);assert.equal(hea
 shortcutState={...shortcutState,receivers_scanning:false};tick();
 assert.match(health.textContent,/Nothing found on your network yet/);
 shortcutState={...shortcutState,receivers:[{name:"Kitchen speaker",selectable:true},{name:"Bedroom TV",selectable:false}]};tick();
-assert.match(text(target),/Found on your network: Kitchen speaker, Bedroom TV/);
+assert.match(text(target),/Choose in Settings on this computer: Kitchen speaker\./);
+assert.match(text(target),/Not available yet: Bedroom TV\./);
 assert.equal(health.textContent,"");assert.equal(health.hidden,true);
 shortcutState={...shortcutState,receivers:undefined,screens:[{id:"a"},{id:"b"}]};tick();
 // Something queued, still no TV or speaker: stays, media step done.
 shortcutState={...shortcutState,queue_total:3};tick();
 assert.equal(card.hidden,false);assert.equal(media.dataset.done,"1");assert.match(text(media),/3 items are waiting/);
+assert.match(text(media),/no TV needed/);
+localActive=true;events["sc-local-preview-change"]();assert.equal(card.hidden,true);
+localActive=false;events["sc-local-preview-change"]();assert.equal(card.hidden,false);
 // A TV or speaker chosen and something waiting: setup is complete, card goes.
 shortcutState={...shortcutState,receiver:"Living room TV"};tick();
 assert.equal(card.hidden,true);
 // Chosen but the queue emptied again: the next step is shown again.
 shortcutState={...shortcutState,queue_total:0};tick();
-assert.equal(card.hidden,false);assert.equal(target.dataset.done,"1");assert.match(text(target),/Living room TV/);
-shortcutState={...shortcutState,state_label:"Ready"};tick();assert.equal(health.textContent,"Connection: Ready.");
+assert.equal(card.hidden,false);assert.equal(target.dataset.done,"1");assert.match(text(target),/Selected: Living room TV/);
+assert.doesNotMatch(text(target),/Ready to play/);
+shortcutState={...shortcutState,state_label:"Ready"};tick();assert.equal(health.hidden,true,"room playback label is not connection evidence");
 // Anything playing hides it.
 shortcutState={...shortcutState,active:true};tick();
 assert.equal(card.hidden,true);
@@ -127,4 +135,65 @@ tick();assert.equal(card.hidden,true,"hidden for good after Hide");
 def test_card_follows_status_and_hides_when_set_up_playing_or_dismissed():
     scenario = SCENARIO.replace("__HIDE_KEY__", portal_first_run.HIDE_KEY)
     subprocess.run(["node", "-"], input=HARNESS + portal_first_run.SCRIPT + scenario,
+                   text=True, check=True, timeout=30)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="requires Node.js")
+def test_first_run_upload_opens_guarded_picker_without_changing_active_transfer():
+    main = portal_page_js.JS
+    helper = "function chooseQueueUpload(){" + main.split(
+        "function chooseQueueUpload(){", 1)[1].split(
+        '$("homeUpload").addEventListener', 1)[0]
+    fixture = r"""
+let uploading=false,pendingUpload=null,batchFiles=null,quickCastIntent=true;
+let opens=0,updates=0,errors=0;
+const picker={click(){opens++},focus(){}},queue={checked:false};
+const lookup=document.getElementById;
+document.getElementById=id=>id==="videoFile"?picker:id==="uploadQueue"?queue:lookup(id);
+const $=id=>document.getElementById(id);
+function updateUploadControls(){updates++}
+function showError(){errors++}
+"""
+    checks = r"""
+const findUpload=node=>node.attrs?.href==="#uploadCard"?node:node.children?.map(findUpload).find(Boolean);
+const uploadLink=findUpload(column.parentInserted);
+assert.ok(uploadLink);
+assert.equal(typeof uploadLink.listeners.click,"function");
+uploadLink.listeners.click();
+assert.equal(opens,1);assert.equal(updates,1);assert.equal(quickCastIntent,false);assert.equal(queue.checked,true);
+for(const state of ["upload","pending","batch"]){
+  uploading=state==="upload";pendingUpload=state==="pending"?{}:null;batchFiles=state==="batch"?[]:null;
+  quickCastIntent=true;queue.checked=false;
+  const before=errors;
+  uploadLink.listeners.click();
+  assert.equal(opens,1);assert.equal(updates,1);assert.equal(errors,before+1);
+  assert.equal(quickCastIntent,true);assert.equal(queue.checked,false);
+}
+"""
+    subprocess.run(["node", "-"], input=HARNESS + fixture + helper + portal_first_run.SCRIPT + checks,
+                   text=True, check=True, timeout=30)
+
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="requires Node.js")
+def test_dismissal_survives_unavailable_browser_storage():
+    fixture = r"""
+let reads=0;
+localStorage.getItem=()=>{reads++;throw Error("blocked")};
+localStorage.setItem=()=>{throw Error("blocked")};
+shortcutState={active:false,receiver:"",queue_total:0};
+"""
+    checks = r"""
+const card=column.parentInserted;
+assert.equal(card.hidden,false);
+for(let i=0;i<50;i++){
+  shortcutState.queue_total=i%2;window.scSyncGetStarted();
+}
+assert.equal(reads,1);
+card.children[0].children[1].listeners.click();
+assert.equal(card.hidden,true);
+shortcutState.queue_total=2;window.scSyncGetStarted();
+assert.equal(card.hidden,true);
+"""
+    subprocess.run(["node", "-"], input=HARNESS + fixture + portal_first_run.SCRIPT + checks,
                    text=True, check=True, timeout=30)

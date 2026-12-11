@@ -17,6 +17,7 @@ import install_location
 UNIT = "smoothcast-core.service"
 ROOT = Path(__file__).resolve().parents[1]
 MARKER = b"smoothcast-core-service-v1\n"
+_ROOT_PREFIX = "# SmoothCast boot service root: "
 
 
 def unit_text(root: Path, python: str) -> str:
@@ -24,12 +25,14 @@ def unit_text(root: Path, python: str) -> str:
 
     root = root.resolve()
     return (
-        f"# SmoothCast boot service root: {root}\n"
+        f"{_ROOT_PREFIX}{root}\n"
         "[Unit]\nDescription=SmoothCast headless media service\n"
         # Permit routine idle updates while still bounding genuine crash storms.
         "StartLimitIntervalSec=60\nStartLimitBurst=8\n\n"
         "[Service]\nType=exec\n"
         f"WorkingDirectory={_unit_path(root)}\n"
+        # Anchor runtime imports to this install through the unit environment (#690).
+        "Environment=PYTHONPATH=setup:src\n"
         "Environment=SMOOTHCAST_LAUNCH=daemon\n"
         "Environment=SMOOTHCAST_NO_BROWSER=1\n"
         "Environment=SMOOTHCAST_BOOT_FOREGROUND=1\n"
@@ -67,9 +70,19 @@ def _call(run, *args):
 def _assert_unit_owner(path: Path, root: Path) -> None:
     if path.is_symlink() or (path.exists() and not path.is_file()):
         raise OSError("Refusing an unrecognised boot unit.")
-    if path.exists() and path.read_text(encoding="utf-8").splitlines()[:1] != [
-            f"# SmoothCast boot service root: {root}"]:
-        raise OSError("Existing boot unit belongs to another installation; not replaced.")
+    if not path.exists():
+        return
+    first = path.read_text(encoding="utf-8").splitlines()[:1]
+    if first == [f"{_ROOT_PREFIX}{root}"]:
+        return
+    # A unit registered by a removed installation cannot belong to a live one,
+    # so a clean reinstall may adopt it and preserve registration (#3857). A
+    # unit whose recorded installation still exists is never replaced.
+    if len(first) == 1 and first[0].startswith(_ROOT_PREFIX):
+        recorded = Path(first[0][len(_ROOT_PREFIX):])
+        if recorded.is_absolute() and not recorded.exists():
+            return
+    raise OSError("Existing boot unit belongs to another installation; not replaced.")
 
 
 def _write_unit(path: Path, content: str) -> None:
@@ -84,6 +97,30 @@ def _write_unit(path: Path, content: str) -> None:
             name.replace(path)
         finally:
             name.unlink(missing_ok=True)
+
+
+def _retire_legacy_timer(root: Path, config: Path | None, run) -> None:
+    """Disable only the recognised updater timer for this installation."""
+    from auto_update import _unit_path, _unit_quote
+
+    directory = unit_path(config).parent
+    timer = directory / "smoothcast-update.timer"
+    service = directory / "smoothcast-update.service"
+    if any(path.is_symlink() or not path.is_file() for path in (timer, service)):
+        return
+    timer_text = timer.read_text(encoding="utf-8").splitlines()
+    service_text = service.read_text(encoding="utf-8").splitlines()
+    if (not any(line.startswith("Description=Check for a newer SmoothCast develop build")
+                for line in timer_text)
+            or any(line.startswith("Unit=") and line != "Unit=smoothcast-update.service"
+                   for line in timer_text)
+            or f"WorkingDirectory={_unit_path(root)}" not in service_text
+            or not any(line.startswith("ExecStart=") and
+                       line.endswith(f" {_unit_quote(root / 'setup/auto_update.py')} --run")
+                       for line in service_text)):
+        return
+    # Stop scheduling only. Never stop the core or an in-flight updater.
+    _call(run, "systemctl", "--user", "disable", "--now", "smoothcast-update.timer")
 
 
 def enable(root: Path, *, config: Path | None = None, python: str | None = None,
@@ -112,6 +149,7 @@ def enable(root: Path, *, config: Path | None = None, python: str | None = None,
     # Never start under the registration lock. Keep the maintenance fence on
     # failure, so a half-installed service cannot race an updater.
     _call(run, "systemctl", "--user", "daemon-reload")
+    _retire_legacy_timer(root, config, run)
     _call(run, "systemctl", "--user", "enable", "--now", UNIT)
     _call(run, "systemctl", "--user", "is-enabled", "--quiet", UNIT)
     _call(run, "systemctl", "--user", "is-active", "--quiet", UNIT)
@@ -196,6 +234,4 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
-    # This installed executable owns the import wiring, like sc.py.
-    sys.path.insert(0, str(ROOT / "src"))
     raise SystemExit(main())

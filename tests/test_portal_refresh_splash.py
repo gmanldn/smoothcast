@@ -1,4 +1,5 @@
 """Splash readiness contract: cold loads, stale recovery, no premature login."""
+import runpy
 import shutil
 import subprocess
 
@@ -8,13 +9,16 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 HTML = (ROOT / "src/portal.py").read_text(encoding="utf-8")
 JS = (ROOT / "src/portal_page_js.py").read_text(encoding="utf-8")
+# The update asset is deliberately dependency-free. Load its exported payload,
+# not its Python wrapper or the full portal (the standalone gate needs no deps).
+UPDATE_JS = runpy.run_path(str(ROOT / "src/portal_page_update_js.py"))["JS"]
 
 HARNESS = r"""
 const assert=require("node:assert/strict");
 let now=0,next=0,routes=0,reduced=false;
 const timers=new Map(),classes=new Set(),fade=new Set();
 const nodes={scBoot:{hidden:true,classList:{add:x=>fade.add(x),remove:x=>fade.delete(x)}},
- scBootHint:{hidden:true,textContent:""},scBootRetry:{hidden:true},login:{hidden:true}};
+ scBootState:{textContent:""},scBootHint:{hidden:true,textContent:""},scBootRetry:{hidden:true},login:{hidden:true}};
 const document={documentElement:{classList:{add:x=>classes.add(x),remove:x=>classes.delete(x)}},getElementById:id=>nodes[id]};
 const window={scBootRoute:()=>routes++};
 const matchMedia=()=>({matches:reduced});
@@ -62,6 +66,41 @@ def test_new_recovery_cancels_previous_fade():
 window.scBootReady();tick(50);window.scBootShow();tick(150);
 assert(!nodes.scBoot.hidden);assert(!fade.has("sc-boot-fade"));assert(window.scBootPending());
 """)
+
+
+def test_optional_mobile_route_failure_cannot_leave_room_hidden():
+    _run(r"""
+window.scBootRoute=()=>{throw new TypeError("Unsupported scroll behavior")};
+window.scBootReady();
+assert(!classes.has("sc-boot"));
+assert(!window.scBootPending());
+tick(150);assert(nodes.scBoot.hidden);
+assert.equal(timers.size,0);
+window.scBootShow();assert(window.scBootPending());assert(!nodes.scBoot.hidden);
+""")
+
+
+def test_boot_recovery_link_and_retry_survive_main_script_failure():
+    source = HTML.split('<script id="scBootPaint">', 1)[1].split("</script>", 1)[0]
+    harness = r"""
+const assert=require("node:assert/strict");
+let reloads=0,pending=true,errors;
+const nodes={scBoot:{hidden:true},scBootReload:{hidden:true},scBootRetry:{addEventListener(k,fn){this.click=fn}}};
+const document={getElementById:id=>nodes[id]};
+const location={reload(){reloads++}};
+const window={scBootPending:()=>pending,addEventListener(k,fn){if(k==="error")errors=fn}};
+"""
+    checks = r"""
+assert(!nodes.scBoot.hidden);
+errors();assert(!nodes.scBootReload.hidden);
+nodes.scBootRetry.click();assert.equal(reloads,1);
+window.scRetrySession=()=>{};
+nodes.scBootRetry.click();assert.equal(reloads,1);
+pending=false;nodes.scBootReload.hidden=true;errors();
+assert(nodes.scBootReload.hidden);
+"""
+    subprocess.run(["node", "-"], input=harness + source + checks,
+                   text=True, check=True, timeout=10)
 
 
 def test_status_failure_does_not_claim_joined_or_reveal_splash():
@@ -134,6 +173,159 @@ const response=(status,data)=>({response:{status,ok:status===200},data});
     subprocess.run(["node", "-"], input=harness + source + checks, text=True, check=True, timeout=30)
 
 
+def test_login_deadline_releases_stalled_request():
+    start = JS.index("async function post(")
+    source = JS[start:JS.index("const keepScreenOn=", start)]
+    harness = r"""
+const assert=require("node:assert/strict");
+const stalePage=false,csrf="",clientHeaders={};
+let expire, delay, cleared=false;
+function setTimeout(fn,ms){expire=fn;delay=ms;return 1}
+function clearTimeout(id){assert.equal(id,1);cleared=true}
+function fetch(path,options){
+  assert.equal(path,"/api/login");
+  return new Promise((resolve,reject)=>{
+    options.signal?.addEventListener("abort",()=>reject(options.signal.reason),{once:true});
+  });
+}
+"""
+    checks = r"""
+(async()=>{
+  const pending=post("/api/login",{pin:"",name:"Guest"});
+  assert.equal(delay,5000);
+  expire();
+  await assert.rejects(pending,/Joining timed out/);
+  assert(cleared);
+})().catch(e=>{console.error(e);process.exitCode=1});
+"""
+    subprocess.run(["node", "-"], input=harness + source + checks,
+                   text=True, check=True, timeout=10)
+
+
+def test_build_rollover_rejects_unproven_identity_and_reloads_once():
+    source = JS[JS.index("function showUpdateNotice(){"):JS.index("const clientHeaders=")]
+    harness = r"""
+const assert=require("node:assert/strict");
+const PAGE_BUILD="loaded-511",CLIENT_SCHEMA=1;
+let stalePage=false,uploading=false,casting=false,reloads=0,stops=0;
+const nodes={};
+const document={getElementById:id=>nodes[id]||(nodes[id]={hidden:true,files:[],addEventListener(){},focus(){}})};
+const location={reload(){reloads++}},window={scSaveDrafts(){},scBootShow(){},scHasDrafts:()=>false};
+const roomEvents={stop(){}};
+function stopPlayhead(){stops++}
+function syncRemoteWakeLock(){}
+"""
+    checks = r"""
+for(const bad of [null,{}, {display_identity:{version:"2.6.529"}}, {build:"new"}, {build:"new",client_schema:"1"}]){
+  assert.equal(reloadForChangedBuild(bad),false);
+}
+assert.equal(reloadForChangedBuild({build:PAGE_BUILD,client_schema:1,display_identity:{version:"2.6.529"}}),false);
+assert.equal(reloads,0);
+assert.equal(reloadForChangedBuild({build:"loaded-529",client_schema:1}),true);
+assert.equal(reloadForChangedBuild({build:"loaded-530",client_schema:1}),true);
+assert.equal(reloads,1);assert.equal(stops,1);
+"""
+    subprocess.run(["node", "-"], input=harness + source + checks, text=True, check=True, timeout=30)
+
+
+def test_header_update_control_contains_status_without_banner():
+    start = UPDATE_JS.index("  function name(text,detail)")
+    source = UPDATE_JS[start:UPDATE_JS.index("  async function load(){", start)]
+    harness = r"""
+const assert=require("node:assert/strict");
+const btn={hidden:true,disabled:false,dataset:{},title:"",textContent:"",
+ setAttribute(k,v){this[k]=v},removeAttribute(k){delete this[k]}};
+const line={hidden:true,dataset:{},textContent:""};
+const badge={textContent:"",setAttribute(){}};
+const document={getElementById:id=>id==="scVersion"?badge:null};
+const window={};
+let busy=false,stashFiles=[],timer=0,checkUntil=0,checkShown=0;
+let rolling=false,rolloverAttempted=true;
+function rollOver(){}
+"""
+    checks = r"""
+show({ok:true,state:"current",can_start:true,home:{state:"current",action:"check",action_label:"Check for updates",headline:"Up to date",tone:"ok"}});
+assert.equal(btn.textContent,"Check for updates");assert.equal(btn.dataset.statusDetail,"Up to date");
+assert.equal(btn.dataset.updateAction,"check");assert.equal(line.hidden,true);
+assert.equal(rolloverAttempted,false);
+rolling=true;rolloverAttempted=true;
+show({ok:true,state:"deferred",needs_restart:true,auto_restart:true,message:"Restart automatically when safe",target_version:"2.6.553",home:{state:"deferred",headline:"Update ready",tone:"warn"}});
+assert.equal(btn.textContent,"Update ready");assert.equal(btn.disabled,true);assert.equal(btn.dataset.statusDetail,"2.6.553");
+assert.equal(line.hidden,true);assert.match(btn.title,/automatically when safe/);
+assert.equal(rolloverAttempted,true);rolling=false;
+show(null);assert.equal(btn.hidden,false);assert.equal(btn.disabled,true);assert.equal(line.hidden,true);
+assert.equal(btn.dataset.statusDetail,"Reconnecting");assert.equal(btn.dataset.updateReady,undefined);
+assert.equal(rolloverAttempted,true);
+"""
+    subprocess.run(["node", "-"], input=harness + source + checks, text=True, check=True, timeout=30)
+
+
+def test_update_restart_is_explained_with_elapsed_time_and_never_spins_forever():
+    _run(r"""
+Date.now=()=>now;
+window.scBootUpdate();
+assert(!nodes.scBootHint.hidden);
+assert.equal(nodes.scBootState.textContent,"Applying an update");
+assert(/0 s elapsed/.test(nodes.scBootHint.textContent));
+tick(3000);assert(/3 s elapsed/.test(nodes.scBootHint.textContent));
+tick(30000);assert(/30 s elapsed/.test(nodes.scBootHint.textContent));
+assert(!nodes.scBootRetry.hidden);assert(window.scBootPending());
+window.scBootUpdate();assert(timers.size>=1);
+window.scBootReady();assert(!window.scBootPending());
+tick(30500);assert.equal(timers.size,0);
+""")
+
+
+def test_update_asset_is_included_in_the_room_script():
+    # The dependency-free check is paired with the assembled-asset regression
+    # in test_complexity_budget; do not silently test an unserved fragment.
+    assert "from portal_page_update_js import JS as UPDATE_JS" in JS
+    assert "JS += UPDATE_JS" in JS
+
+
+def test_roll_over_marks_the_splash_as_an_update_restart_and_recovers_state():
+    roll = UPDATE_JS.split("function rollOver(){", 1)[1].split("function name", 1)[0]
+    assert 'const joined=!!csrf&&document.getElementById("dashboard")?.hidden===false;' in roll
+    assert "if(!joined){window.scBootShow?.();window.scBootUpdate?.()}" in roll
+    assert 'showError("errorDash"' not in roll
+    assert "scReloadWhenBack(back)" in roll
+    assert "rolling=false;busy=false;" in roll
+    assert "if(!joined)window.scBootReady?.();" in roll
+    if not shutil.which("node"):
+        raise unittest.SkipTest("requires Node.js; mandatory browser lane also exercises update recovery")
+    harness = r"""
+const assert=require("node:assert/strict");
+let busy=true,rolling=false,callback=null,loads=0,joined=false;
+const calls=[];
+const window={scSaveDrafts(){calls.push("drafts")},scBootShow(){calls.push("show")},
+ scBootUpdate(){calls.push("update")},scBootReady(){calls.push("ready")}};
+const document={getElementById(){return {hidden:true}}};
+const csrf="";
+function scReloadWhenBack(back){callback=back}
+function load(){loads++}
+"""
+    body = roll.split("const back=()=>{", 1)[1].split(";\n    if(typeof scReloadWhenBack", 1)[0]
+    script = (harness + "rolling=true;\nconst back=()=>{" + body + ";\n" +
+              "back();\n" +
+              "assert.equal(rolling,false);assert.equal(busy,false);"+
+              "assert.equal(loads,1);assert.deepEqual(calls,[\"ready\"]);\n")
+    subprocess.run(["node", "-"], input=script, text=True, check=True, timeout=10)
+
+
+def test_reconnect_status_is_calm_until_diagnostics_are_needed():
+    _run(r"""
+assert.equal(nodes.scBootState.textContent,"Connecting to your room");
+window.scBootReady();tick(150);window.scBootShow();
+assert.equal(nodes.scBootState.textContent,"Reconnecting to your room");
+assert(!fade.has("sc-boot-late"));assert(nodes.scBootRetry.hidden);
+tick(3150);assert.equal(nodes.scBootHint.textContent,"This page reconnects automatically.");
+tick(30150);assert(fade.has("sc-boot-late"));assert(!nodes.scBootRetry.hidden);
+assert.equal(nodes.scBootState.textContent,"Taking a little longer");
+window.scBootReady();tick(30300);window.scBootShow();
+assert(!fade.has("sc-boot-late"));assert(nodes.scBootRetry.hidden);
+""")
+
+
 if __name__ == "__main__":
     # Fast dependency-free release gate; missing Node is a hard error here.
     if not shutil.which("node"):
@@ -142,3 +334,4 @@ if __name__ == "__main__":
     for test in tests:
         test()
     print(f"Splash readiness: {len(tests)} regression checks passed")
+

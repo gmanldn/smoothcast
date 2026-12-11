@@ -63,10 +63,10 @@ def test_check_film_without_selection_is_400():
     assert e.value.status == 400
 
 
-def test_check_film_returns_media_facts_with_default_stream():
-    media = SimpleNamespace(path=Path("/f.mkv"), duration=60.0, width=1920, height=1080)
+def test_check_film_returns_media_facts_with_default_stream(tmp_path):
+    media = SimpleNamespace(path=tmp_path / "f.mkv", duration=60.0, width=1920, height=1080)
     out = prd.run(Win(media=media), SimpleNamespace(), "check_film")
-    assert out == {"film": ["/f.mkv", 60.0, 1920, 1080, 0]}
+    assert out == {"film": [str(media.path), 60.0, 1920, 1080, 0]}
 
 
 def test_check_film_uses_video_stream_index():

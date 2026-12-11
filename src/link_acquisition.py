@@ -60,6 +60,12 @@ SEARCH_LIMIT = 10
 SEARCH_OUTPUT_LIMIT = 512 * 1024
 SEARCH_SECONDS = 20
 _SEARCH_SLOT = threading.BoundedSemaphore(1)
+# Live length resolution has its own bounded capacity; guest discovery cannot
+# starve the current playback metadata. All existing isolation gates still apply.
+_DURATION_SLOT = threading.BoundedSemaphore(1)
+# Title metadata must not queue behind slow exact-video subprocesses. Two
+# title slots let a new observation overtake one superseded request.
+_TITLE_DURATION_SLOT = threading.BoundedSemaphore(2)
 
 
 class LinkError(ValueError):
@@ -384,7 +390,8 @@ def _youtube_search_command(launcher: str, executable: str, text: str, cancelled
         return []
     if exact_video and cancelled():
         return []
-    if not _SEARCH_SLOT.acquire(blocking=False):
+    slot = _DURATION_SLOT if exact_video else _SEARCH_SLOT
+    if not slot.acquire(blocking=False):
         raise LinkError(429, "YouTube search is busy. Try again shortly.")
     try:
         with tempfile.TemporaryDirectory(prefix="smoothcast-search-") as directory:
@@ -426,7 +433,7 @@ def _youtube_search_command(launcher: str, executable: str, text: str, cancelled
     except (OSError, subprocess.TimeoutExpired):
         raise LinkError(503, guest_messages.YOUTUBE_OFF) from None
     finally:
-        _SEARCH_SLOT.release()
+        slot.release()
 
 
 ARCHIVE_CANDIDATE_LIMIT = 12
@@ -513,7 +520,7 @@ def archive_torrent_result(candidate: dict, data: bytes) -> dict:
 
 
 def _archive_fetch(launcher: str, curl: str, url: str, limit: int, cancelled,
-                   deadline: float) -> bytes:
+                   deadline: float, *, user_agent: str | None = None) -> bytes:
     """Fixed public HTTPS URLs only, executed through the qualified egress sandbox."""
     with tempfile.TemporaryDirectory(prefix="smoothcast-archive-") as directory:
         with tempfile.TemporaryFile(dir=directory) as output:
@@ -522,6 +529,8 @@ def _archive_fetch(launcher: str, curl: str, url: str, limit: int, cancelled,
                        "--fail", "--location", "--max-redirs", "2", "--proto", "=https",
                        "--proto-redir", "=https", "--max-time", str(seconds),
                        "--max-filesize", str(limit), "--", url]
+            if user_agent is not None:
+                command[3:3] = ["--user-agent", user_agent]
             kwargs = {"start_new_session": True} if os.name == "posix" else {}
             process = subprocess.Popen(command, cwd=directory, stdin=subprocess.DEVNULL,
                                        stdout=output, stderr=subprocess.DEVNULL, **kwargs)
@@ -561,6 +570,7 @@ def _archive_fetch(launcher: str, curl: str, url: str, limit: int, cancelled,
 # Pin the published infohash; never trust a replacement torrent or its trackers.
 _WEBTORRENT_FILMS = (
     ("Big Buck Bunny", "big-buck-bunny", "dd8255ecdc7ca55fb0bbf81323d87062db1f6d1c"),
+    ("Cosmos Laundromat", "cosmos-laundromat", "c9e15763f722f23e98a29decdfae341b98d53056"),
     ("Sintel", "sintel", "08ada5a7a6183aae1e09d831df6748d566095a10"),
     ("Tears of Steel", "tears-of-steel", "209c8226b299b308beaf2b9cd3fb49212dbd13ec"),
 )
@@ -707,7 +717,7 @@ def _archive_search_command(launcher: str, curl: str, text: str, cancelled,
         _SEARCH_SLOT.release()
 
 
-def _title_duration_result(query: tuple, fetch, cancelled) -> float | None:
+def _title_duration_result(query: tuple, fetch, cancelled, *, film_fallback=None) -> float | None:
     """Exact title identity, never first-result guesses; provider runtimes are estimates.
 
     TV episode metadata: TVmaze (https://www.tvmaze.com/api).
@@ -728,25 +738,70 @@ def _title_duration_result(query: tuple, fetch, cancelled) -> float | None:
     def film_duration(year=None):
         if cancelled():
             return None
-        data = fetch("https://itunes.apple.com/search?" + urlencode(
-            {"term": name, "media": "movie", "entity": "movie", "limit": 50}))
-        rows = data.get("results") if isinstance(data, dict) else None
-        if not isinstance(rows, list):
+        def fallback():
+            if film_fallback is not None and not cancelled():
+                return film_fallback(name, year, fetch, cancelled)
             return None
-        matches = {(row["releaseDate"][:4], seconds(row.get("trackTimeMillis"), .001))
-                   for row in rows[:50]
-                   if isinstance(row, dict) and row.get("kind") == "feature-movie"
-                   and normalized(row.get("trackName")) == normalized(name)
-                   and isinstance(row.get("releaseDate"), str)
-                   and re.fullmatch(r"\d{4}", row["releaseDate"][:4])
-                   and (year is None or row["releaseDate"][:4] == str(year))}
-        if len(matches) != 1:
-            return None
-        return next(iter(matches))[1]
+
+        params = {"term": name, "media": "movie", "entity": "movie", "limit": 50}
+        # An exact work can be absent from the default storefront. Never
+        # use a regional retry to resolve ambiguity or qualify a bare title.
+        for country in (None, "GB") if year is not None else (None,):
+            if cancelled():
+                return None
+            if country:
+                params["country"] = country
+            try:
+                data = fetch("https://itunes.apple.com/search?" + urlencode(params))
+            except LinkError as exc:
+                if exc.status not in (502, 503, 504):
+                    raise
+                if film_fallback is None and year is None:
+                    raise
+                continue
+            except (OSError, ValueError, TimeoutError, subprocess.TimeoutExpired):
+                if film_fallback is None and year is None:
+                    raise
+                continue
+            rows = data.get("results") if isinstance(data, dict) else None
+            if not isinstance(rows, list):
+                continue
+            matches = {(row["releaseDate"][:4], seconds(row.get("trackTimeMillis"), .001))
+                       for row in rows[:50]
+                       if isinstance(row, dict) and row.get("kind") == "feature-movie"
+                       and normalized(row.get("trackName")) == normalized(name)
+                       and isinstance(row.get("releaseDate"), str)
+                       and re.fullmatch(r"\d{4}", row["releaseDate"][:4])
+                       and (year is None or row["releaseDate"][:4] == str(year))}
+            if year is not None:
+                # Exact work already has a year: a catalogue row without a
+                # usable runtime is absent evidence, not a conflicting edition.
+                matches = {(release, runtime) for release, runtime in matches if runtime is not None}
+            if not matches:
+                continue
+            if len(matches) != 1:
+                return None  # conflicting positive editions: never mask ambiguity
+            runtime = next(iter(matches))[1]
+            if runtime:
+                return runtime if not cancelled() else None
+        return fallback()
 
     if kind in {"episode", "programme"}:
+        # An explicit series premiere year distinguishes same-title remakes.
+        qualified = re.fullmatch(r"(.+) \(((?:19[2-9]|20[0-4])\d)\)", name) if kind == "episode" else None
+        show_name = qualified[1] if qualified else name
+        def exact_show(show):
+            if not isinstance(show, dict) or normalized(show.get("name")) != normalized(show_name):
+                return False
+            premiered = show.get("premiered")
+            return not qualified or (isinstance(premiered, str) and premiered[:4] == qualified[2])
+
         try:
-            rows = fetch("https://api.tvmaze.com/search/shows?" + urlencode({"q": name}))
+            rows = fetch("https://api.tvmaze.com/search/shows?" + urlencode({"q": show_name}))
+        except LinkError as exc:
+            if exc.status not in (502, 503, 504):
+                raise
+            rows = None  # isolated TV catalogue failure must not block independent film lookup
         except (OSError, ValueError, TimeoutError, subprocess.TimeoutExpired):
             rows = None
         if not isinstance(rows, list):
@@ -755,7 +810,7 @@ def _title_duration_result(query: tuple, fetch, cancelled) -> float | None:
             return film_duration() if kind == "programme" else None
         ids = {row["show"]["id"] for row in rows[:50]
                if isinstance(row, dict) and isinstance(row.get("show"), dict)
-               and normalized(row["show"].get("name")) == normalized(name)
+               and exact_show(row["show"])
                and type(row["show"].get("id")) is int and row["show"]["id"] > 0}
         if not ids and kind == "programme":
             # Bare titles may identify feature films rather than TV series.
@@ -792,6 +847,46 @@ def _title_duration_result(query: tuple, fetch, cancelled) -> float | None:
     return None
 
 
+def catalogue_title_duration(query: tuple, cancelled, *, provider=None) -> float | None:
+    """Read-only title catalogue: qualified launcher or fixed-origin HTTPS."""
+    if not CommandProvider._platform_supported() or cancelled():
+        return None
+    isolated = provider is not None and provider._read_only_verified("curl", provider.archive_curl)
+    if not isolated and os.environ.get("SMOOTHCAST_LINK_SANDBOX"):
+        return None  # respect an explicitly selected launcher policy
+    if not _TITLE_DURATION_SLOT.acquire(blocking=False):
+        return None
+    try:
+        deadline = time.monotonic() + 12
+
+        from wikimedia_duration import film_duration
+
+        def fetch(url):
+            if cancelled() or time.monotonic() >= deadline:
+                return None
+            # Reserve budget for independent fallback requests. One slow
+            # catalogue must not consume the full lookup deadline.
+            # A film fallback requires two distinct Wikidata requests. Give
+            # primary storefronts at most two seconds each and reserve the
+            # remaining eight seconds for independently identifying the work.
+            wikidata = url.startswith("https://www.wikidata.org/w/api.php?")
+            request_deadline = min(deadline, time.monotonic() + (4 if wikidata else 2))
+            if not isolated:
+                from catalogue_https import shared_json
+                return shared_json(url, cancelled, request_deadline)
+            options = ({"user_agent": "SmoothCast/2 (https://github.com/gmanldn/smoothcast)"}
+                       if wikidata else {})
+            raw = _archive_fetch(provider.launcher, provider.archive_curl, url,
+                                 SEARCH_OUTPUT_LIMIT, cancelled, request_deadline, **options)
+            return json.loads(raw)
+
+        return _title_duration_result(query, fetch, cancelled, film_fallback=film_duration)
+    except (OSError, ValueError, RecursionError, subprocess.TimeoutExpired):
+        return None
+    finally:
+        _TITLE_DURATION_SLOT.release()
+
+
 class CommandProvider:
     """Real command adapters; only an owner-configured isolation launcher may run them.
 
@@ -811,8 +906,14 @@ class CommandProvider:
                 raw = ""
         self.launcher = (str(raw) if raw and Path(raw).is_absolute()
                          and Path(raw).is_file() and os.access(raw, os.X_OK) else "")
-        self.tools = {kind: shutil.which(tool) for kind, tool in
-                      (("youtube", "yt-dlp"), ("magnet", "aria2c"))}
+        # The service starts an installed interpreter directly, not via venv
+        # activation. Its PATH need not contain the installed console scripts.
+        youtube = None
+        if (sys.platform.startswith("linux") and sys.prefix != sys.base_prefix
+                and not os.environ.get("SMOOTHCAST_LINK_SANDBOX")):
+            youtube = shutil.which(str(Path(sys.executable).parent / "yt-dlp"))
+        self.tools = {"youtube": youtube or shutil.which("yt-dlp"),
+                      "magnet": shutil.which("aria2c")}
         self.probe = media_tools.find_media_tool("ffprobe")
         self.archive_curl = shutil.which("curl")
         self.kinds = frozenset(kinds)
@@ -866,15 +967,15 @@ class CommandProvider:
         return {kind: row["enabled_by_owner"] and not row["missing"]
                 for kind, row in self.readiness().items()}
 
-    def _search_verified(self, kind: str, name: str, executable: str | None) -> bool:
-        # Discovery is read-only HTTPS work; it need not have a torrent
-        # peer-capable engine or a media probe. Keep the owner and isolation
-        # gates independent from download capability.
-        if (kind not in self.kinds or not self._platform_supported()
-                or not self.launcher or not executable):
+    def _read_only_verified(self, name: str, executable: str | None) -> bool:
+        """Verify the exact tool and launcher for read-only metadata."""
+        if not self._platform_supported() or not self.launcher or not executable:
             return False
         import link_sandbox_probe
         return link_sandbox_probe.is_verified(self.launcher, {name: executable})
+
+    def _search_verified(self, kind: str, name: str, executable: str | None) -> bool:
+        return kind in self.kinds and self._read_only_verified(name, executable)
 
     def search_available(self) -> bool:
         return self._search_verified("youtube", "yt-dlp", self.tools["youtube"])
@@ -889,7 +990,9 @@ class CommandProvider:
         """Exact public video metadata only, with the existing qualified sandbox."""
         if not isinstance(video_id, str) or not VIDEO_ID.fullmatch(video_id):
             return None
-        if not self.search_available():
+        # The observation layer already checks the external metadata switch.
+        # Guest search has a separate permission and remains gated in search_youtube.
+        if cancelled() or not self._read_only_verified("yt-dlp", self.tools["youtube"]):
             return None
         rows = _youtube_search_command(self.launcher, str(self.tools["youtube"]),
                                        video_id, cancelled, exact_video=True)
@@ -898,28 +1001,7 @@ class CommandProvider:
         return rows[0]["duration"]
 
     def title_duration(self, query: tuple, cancelled) -> float | None:
-        """Opt-in caller uses the existing qualified, bounded public HTTPS worker."""
-        if (not self._platform_supported() or not self.launcher or not self.archive_curl
-                or cancelled()):
-            return None
-        import link_sandbox_probe
-        if not link_sandbox_probe.is_verified(self.launcher, {"curl": self.archive_curl}):
-            return None
-        if not _SEARCH_SLOT.acquire(blocking=False):
-            return None
-        try:
-            deadline = time.monotonic() + 12
-
-            def fetch(url):
-                raw = _archive_fetch(self.launcher, self.archive_curl, url,
-                                     SEARCH_OUTPUT_LIMIT, cancelled, deadline)
-                return json.loads(raw)
-
-            return _title_duration_result(query, fetch, cancelled)
-        except (OSError, ValueError, RecursionError, subprocess.TimeoutExpired):
-            return None
-        finally:
-            _SEARCH_SLOT.release()
+        return catalogue_title_duration(query, cancelled, provider=self)
 
     def magnet_search_available(self) -> bool:
         return self._search_verified("magnet", "curl", self.archive_curl)
@@ -1065,6 +1147,10 @@ class CommandProvider:
             # First download only metadata, authenticate and inspect it.
             policy = magnet_sources.Policy().read()
             book = tracker_book.Book()
+            # A direct magnet may be the first request on a fresh installation.
+            # Use bundled endpoints immediately and refresh only via qualified curl.
+            if book.enabled() and self._read_only_verified("curl", self.archive_curl):
+                self._refresh_trackers()
             ranked = book.ordered(policy["trackers"]) if book.enabled() else list(policy["trackers"])
             book.record_use([u for u in ranked if u not in policy["trackers"]])
             common = [
@@ -1161,8 +1247,14 @@ class _Job:
 
 
 JOURNAL_SCHEMA = 1
-INTERRUPTED_MESSAGE = "Interrupted by a room restart. Submit it again to retry."
+INTERRUPTED_MESSAGE = "Interrupted by a room restart. Use Retry to download it again."
 SHA256 = re.compile(r"[0-9a-f]{64}\Z")
+
+
+def _adoptable(job: _Job) -> bool:
+    """A restart-interrupted row lost its owner (sessions are not persisted), so
+    any active guest may retry it (#3900). Crash-restored failed rows never qualify."""
+    return not job.owner and job.interrupted and job.stage == "cancelled"
 
 
 def _sha256(path: Path, cancelled: Callable[[], bool]) -> str:
@@ -1444,7 +1536,7 @@ class LinkJobs:
             if self._journal_error:
                 raise LinkError(503, "The SmoothCast computer could not save the download. Try again shortly.")
             job = self._jobs.get(job_id) if isinstance(job_id, str) else None
-            if job is None or job.owner != owner:
+            if job is None or (job.owner != owner and not _adoptable(job)):
                 raise LinkError(404, "That download is not available to retry.")
             if job.stage not in {"failed", "cancelled"}:
                 raise LinkError(409, "Only a failed or cancelled download can be retried.")
@@ -1705,6 +1797,8 @@ class LinkJobs:
         return None
 
     def snapshot(self, owner=None):
+        # Checked outside _lock: the session authority has its own lock.
+        adopter = isinstance(owner, str) and bool(owner) and bool(self.owner_active(owner))
         with self._lock:
             return [{"id": j.id, "kind": j.source.kind, "title": j.title, "stage": j.stage,
                      "received": j.received, "total": j.total, "rate": j.rate, "error": j.error,
@@ -1714,7 +1808,8 @@ class LinkJobs:
                      "executor": "room host", "interrupted": j.interrupted and j.stage == "cancelled",
                      "cancelling": j.cancel.is_set() and j.stage not in TERMINAL,
                      "can_cancel": bool(j.owner) and j.owner == owner and j.stage not in TERMINAL | {"queueing"},
-                     "can_retry": bool(j.owner) and j.owner == owner and j.stage in {"failed", "cancelled"}}
+                     "can_retry": bool(owner) and ((j.owner == owner and j.stage in {"failed", "cancelled"})
+                                                   or (adopter and _adoptable(j)))}
                     for j in self._jobs.values()]
 
     def revision(self):

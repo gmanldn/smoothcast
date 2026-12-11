@@ -58,16 +58,17 @@ def test_receiver_view_reports_host_state_has_info_active():
     assert headless_owner.HeadlessOwner().receiver_view()["state"] == "OFFLINE"
 
 
-def test_portal_play_goes_through_the_owner_and_status_reports_it():
+def test_portal_play_goes_through_the_owner_and_status_reports_it(tmp_path):
     owner = headless_owner.HeadlessOwner(port=Port())
     owner._port.gate.set()
     host = hp.HeadlessPortalHost(owner, cfg={}, save=lambda cfg: None)
-    host._enqueue(["/m/a.wav", "/m/b.wav"])
+    a, b = str(tmp_path / "a.wav"), str(tmp_path / "b.wav")
+    host._enqueue([a, b])
     first = host._portal_queue_status()[0]["id"]
     host._portal_queue_action("queue_play", {"id": first})
-    assert host.now_playing == "/m/a.wav" and host.status()["active"] is True
+    assert host.now_playing == a and host.status()["active"] is True
     host.on_next()
-    assert host.now_playing == "/m/b.wav"
+    assert host.now_playing == b
     with pytest.raises(PortalRequestError):
         host.on_next()
     assert host._portal_handle("upload_target", {})["active"] is True

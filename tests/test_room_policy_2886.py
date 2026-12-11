@@ -96,3 +96,18 @@ def test_server_invalid_policy_file_is_default(tmp_path):
     srv = _server(tmp_path)
     srv.capability_policy_path.write_text("not json")
     assert "room:write" in srv.participant_capabilities("g")
+
+
+def test_default_guest_workflows_are_direct_and_admin_is_host_only():
+    guest = room_policy.capabilities_for()
+    for route in ("/api/action", "/api/uploads", "/api/uploads/target",
+                  "/api/uploads/announce", "/api/uploads/probe",
+                  "/api/uploads/{id}/complete", "/api/link-jobs"):
+        assert api_spec.ROUTE_CAPABILITIES[(route, "post")] in guest
+    for method in ("put", "delete"):
+        assert api_spec.ROUTE_CAPABILITIES[("/api/uploads/{id}", method)] in guest
+    for route in ("/api/room/rename", "/api/room/access", "/api/receivers",
+                  "/api/settings", "/api/import"):
+        assert api_spec.ROUTE_CAPABILITIES[(route, "post")] == "room:host"
+        assert api_spec.ROUTE_CAPABILITIES[(route, "post")] not in guest
+    assert "room:write" in guest and "room:host" not in guest

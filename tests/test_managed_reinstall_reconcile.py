@@ -167,3 +167,17 @@ def test_rollback_of_inflight_switch_does_not_unshadow_older_generation(root):
     txn = ma.activate(root, B, probe=ok, clock=clock)  # a later activation still wins
     ma.acknowledge(root, txn, B, clock=clock)
     assert ma.generation_shadowed(root) is False
+
+
+def test_updater_running_estimate_honours_shadow_while_busy(root):
+    """The updater's baseline is the flat tree the launcher runs, not a shadowed generation."""
+    import auto_update
+    clock = Clock()
+    activated_a(root, clock)
+    assert auto_update.managed_running_commit(root) == A   # legacy: generation runs
+    assert auto_update._running_tree(root) == (root / "releases" / A, A)
+    ma.activate(root, B, probe=ok, clock=clock)            # updater mid-switch, live lease
+    assert ma.reconcile_install(root, clock=clock) == "busy"
+    assert ms.active_launch(root) is None                  # launcher runs the flat tree
+    assert auto_update.managed_running_commit(root) is None
+    assert auto_update._running_tree(root) == (None, None)  # flat tree has no revision marker

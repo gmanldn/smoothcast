@@ -1,10 +1,12 @@
 # SmoothCast Manual
 
-**Product guide and technical reference | develop v2.5.56 | 2 December 2026**
+**Product guide and technical reference | develop v2.7.138 | 9 December 2026**
 
 **Media Engineered Beautifully - Automatically**
 
-Source snapshot: [82f050e710f0c7ad817d19e2d4305e79a874606b](https://github.com/gmanldn/smoothcast/commit/82f050e710f0c7ad817d19e2d4305e79a874606b), build identity `v2.5.56 - 2026-12-02 054054 - Happy-Stiletto`. PDF: [SmoothCast_Manual.pdf](SmoothCast_Manual.pdf), built from this file by `scripts/build_manual.py`. Layout revision and targeted Find/trackers update reviewed on 2 December 2026 against [2.5.70](https://github.com/gmanldn/smoothcast/commit/9e54e8ea8eba57239afc95f1fea1cc9f7d4feebf); the original technical audit baseline above is retained. Screenshots show the real web room served on loopback with sample titles; no receiver was involved. *Implemented* means the code is present, *verified* means a recorded automated check, and *qualified* means the native or physical scenario was tested.
+Source snapshot: [916eb0d0c7596db726057fc432fc7fdeaba57d68](https://github.com/gmanldn/smoothcast/commit/916eb0d0c7596db726057fc432fc7fdeaba57d68), build identity `v2.7.138` (SemVer; the linked SHA identifies the exact reviewed source). **Edition status:** this Markdown revision updates the 2.7 manual; the branded PDF and 5 December loopback screenshots (`docs/manual/*.jpg`, capture `63d4e44dd82e`) have not been regenerated. At review, CI-owned `test` is [v2.7.14](https://github.com/gmanldn/smoothcast/commit/7c71b68453f2f6eb1abf4b48dfb381de3fff98cf); newer develop qualification is incomplete (#5019). `main` publication is owner-directed. See [release flow](RELEASE_FLOW.md) and [platform evidence](PLATFORM_STATUS.md). The installed launcher starts or attaches to the GTK-free daemon and opens the web UI. Implemented means code exists; verified means recorded evidence; qualified means the applicable exact-build checks passed. Physical-device results are separate.
+
+The 2.8.0 programme (#5056) is active development, not a released version. Its goals include transfer recovery, seamless audio/subtitle synchronisation, richer media identity and artwork, receiver simulation, more capable mesh routing and reliable native packages. Individual source changes already on develop are distinguished from unqualified end-to-end outcomes.
 
 ## PART I — The experience
 
@@ -22,21 +24,42 @@ SmoothCast is a media player, a casting engine and a shared room in one self-hos
 - **Built not to break.** Commands are sequenced and idempotent, a stale or double tap cannot skip a film, and a misbehaving phone, screen or receiver cannot interrupt what is playing.
 - **It stays yours.** Everything runs on your own network and is never reachable from the internet. Free software under GPL-3.0-or-later, with every feature included.
 
-| 0 | 1 | 8 | 737 |
+| 0 | 1 | 8 | Automated |
 | --- | --- | --- | --- |
-| accounts, cloud services or guest installs | computer runs the app; every other device uses a browser | browser screens or speakers per room, beside your Cast and DLNA receivers | automated test modules guard the build, all runnable without a television |
+| accounts, cloud services or guest installs | computer runs the app; every other device uses a browser | browser screens or speakers per room, beside your Cast and DLNA receivers | regression coverage without a television |
 
 Sources: README.md; docs/PRODUCT.md; docs/VISION.md; LICENSE
 
+### Elegance by design
+
+*Elegance by design. Lightness by refinement. Excellence by proof.*
+
+Our engineering philosophy takes inspiration from the Lotus approach to design: begin with the elegant solution, remove unnecessary complexity, and then improve performance through evidence. These are SmoothCast's own mantras, not quotations attributed to Colin Chapman.
+
+> **Our design principle.** Start with elegance. Refine through simplicity. Optimise with evidence. Protect with Granite.
+
+For you, this means common tasks should feel natural, advanced controls should be easy to discover, and the software should do less unnecessary work rather than demand a faster computer. A media player should not take over your television merely to inspect a file. A distributed room should have clear ownership, truthful progress and predictable recovery.
+
+#### Granite 1 — reliability that compounds
+
+- Elite engineering is the baseline; excellence must be demonstrable.
+- Define good. Prove the failure. Implement good. Try to break good. Protect it forever.
+- Development velocity must compound engineering quality, not accumulate fragility.
+- Preserve what matters, prove what changes, and never let lost context become silent technical debt.
+
+We test observable outcomes before implementation, deliberately introduce realistic defects to check the strength of our tests, and preserve working behaviour as the product evolves. Simplicity does not mean fewer safeguards: resilience, privacy, compatibility, accessibility and observability are essential. No finite suite proves that defects cannot exist.
+
+Sources: [Granite 1 — engineering doctrine](GRANITE_1.md); [architecture and lifecycle](MESH2_LIFECYCLE.md)
+
 ### Up and running in minutes
 
-*Python 3.10 or newer is the only thing you install yourself.*
+*The native setup path prepares the runtime for you.*
 
 ![The join page: a name, three steps and no account](manual/join.jpg)
 
 #### Install and open
 
-Download the repository ZIP, extract it, open a terminal in that folder and run `python3 sc.py` (on Windows, `py -3 sc.py`). The first run prepares an isolated runtime and a registered installation; it needs network access and may ask your package manager for GTK4, libadwaita and FFmpeg. Later runs simply open the app. `python3 sc.py --version` reports the version without starting anything.
+Download and extract the official source archive. On Linux run `bash setup/linuxsetup.sh`, on macOS run `bash setup/macsetup.sh`, and on Windows double-click `SmoothCast.bat`. These entry points acquire Python 3.10+ if needed, prepare an isolated runtime and register the installation. Once Python is available, `python3 sc.py` (Windows: `py -3 sc.py`) starts or attaches to the installed daemon and opens its web room. Setup needs network access and may request native package-manager approval for media dependencies. Default folders are `~/.local/opt/smoothcast`, `~/Applications/smoothcast` and `%LOCALAPPDATA%\\Programs\\smoothcast` respectively; explicit custom destinations are preserved. `python3 sc.py --version` reports the selected version without starting playback. For an explicit clean reinstall use `python3 sc.py --clean`: it first verifies official develop, replaces the application runtime and preserves settings and media. See [setup instructions](../setup/README.md).
 
 #### Try it without a television
 
@@ -48,9 +71,9 @@ Choose **Open media**, preview the film, pick a receiver from the menu above **C
 
 #### Invite the room
 
-Open the **Room** tab for the address and QR code. Anyone on the same Wi-Fi scans it, enters a name and joins. The terminal also prints the room address at launch.
+Open the **Room** pane for the address and QR code. Anyone on the same Wi-Fi scans it, enters a name and joins. The terminal also prints the room address at launch. Where the computer allows it, the short address `http://smoothcast.local/` works with no port number; otherwise the numeric address always does (see *A private address that is easy to say*).
 
-> **Status today.** Linux is the working reference platform. The macOS and Windows setup paths are implemented and pass portable CI, but have not yet passed an end-to-end native GUI and Chromecast test. Both start with software encoding.
+> **Status today.** Linux is the working reference platform for managed updates. Windows and macOS have native setup and packaging paths, but their full managed-update lifecycle and physical receiver interoperability are not established. Evidence is specific to the tested version, OS and scenario.
 
 Sources: README.md; setup/README.md; docs/PLATFORM_STATUS.md
 
@@ -62,7 +85,7 @@ Sources: README.md; setup/README.md; docs/PLATFORM_STATUS.md
 
 #### Join in one step
 
-The host shares a link such as `smoothcast-lounge.local`, the stable `smoothcast.local` entry name, or a QR code that contains only the address. Being on the home Wi-Fi is the invitation: joining is open by default and asks for a display name once. If people you do not trust use your Wi-Fi, switch on the six-digit **House PIN** in Preferences.
+The host shares a link such as `smoothcast-lounge.local`, the stable `smoothcast.local` entry name, or a QR code that contains only the address. If the room is not on the default web port, the page you reach through `smoothcast.local` redirects to it. Being on the home Wi-Fi is the invitation: joining is open by default and asks for a display name once. If people you do not trust use your Wi-Fi, switch on the six-digit **House PIN** in Preferences.
 
 #### Build Up Next together
 
@@ -70,11 +93,11 @@ Everyone can add music and films, vote, play now, play next, move items earlier 
 
 #### Stay in step
 
-The room shows who is here, what is playing, where it is playing and a feed of recent activity. Play, pause, seek, skip, stop and receiver volume work from any phone. If two people edit the queue at once, the later edit is refused and the page refreshes rather than guessing. A request that is waiting or refused is never shown as done.
+The Room pane shows who is here as live cards, what is playing, where it is playing and a feed of recent activity. If the connection to the host drops, the page says **Reconnecting** and keeps showing the room as it was, with the time of the last update, instead of going blank. Controls that cannot reach the host say so and are not sent. Play, pause, seek, skip, stop and receiver volume work from any phone. If two people edit the queue at once, the later edit is refused and the page refreshes rather than guessing. A request that is waiting or refused is never shown as done.
 
 #### The host stays in charge
 
-The room and its queue belong to the running desktop app. The host can rename the room, sign everyone out, turn guest screens off and decide which folders are shared. Up to 32 named participants are shown, and sessions last eight hours or until the room stops.
+The room and its queue belong to the running per-user daemon. The host can rename the room, sign everyone out, turn guest screens off and decide which folders are shared. Up to 32 named participants are shown, and sessions last eight hours or until the room stops.
 
 Sources: docs/LAN_PORTAL.md; docs/PRODUCT.md; src/portal.py; src/portal_room.py
 
@@ -84,7 +107,7 @@ Sources: docs/LAN_PORTAL.md; docs/PRODUCT.md; src/portal.py; src/portal_room.py
 
 ![The web room on a phone](manual/phone.jpg)
 
-The room is one page, served by the host with no external assets, laid out in one column on a phone and as a two-column workspace on larger screens. It follows your light or dark preference and honours high-contrast and reduced-motion settings.
+The room is one responsive page served by the host with local interface assets. It is the primary interface on phones and larger screens; there is no native-window fallback. It follows your light or dark preference and honours high-contrast and reduced-motion settings. If you cannot change the reduced-motion setting on your device, Settings → **This browser only** has a **Reduce motion** toggle that calms the splash, level meters and playhead in that browser only.
 
 | Pane | What it is for |
 | --- | --- |
@@ -94,18 +117,26 @@ The room is one page, served by the host with no external assets, laid out in on
 | **Media** | One pool of everything this room knows about: shared libraries, earlier uploads and unfinished shares |
 | **Mesh** | A live map of this room, nearby SmoothCast computers, receivers, transfers and network health |
 | **Screens** | Turn any browser into a screen or speaker and control it |
-| **People** | Who is connected, and recent room activity |
-| **Settings** | Your name, lock-screen controls, keep-awake, and the host's playback preferences |
+| **Room** | Who is connected, recent room activity, and an *Around this room* survey of nearby SmoothCast computers, receivers and, for the host, other devices on the network |
+| **Settings** | Your name, lock-screen controls, keep-awake, and the host's playback preferences, one section at a time |
 
 #### More than transport
 
 From the browser you can choose the soundtrack, pick an embedded subtitle track, toggle captions, nudge subtitle timing, fix lip-sync in 50 ms steps, jump between chapters and adjust brightness, contrast, saturation and hue. Each control appears only when the current film and receiver can honour it.
 
+#### Settings you can find
+
+Settings has a sticky sub-navigation: choose a section and only that section shows, with a selector in place of the sidebar on narrow screens, and a filter to find a setting by name. A ratchet test fails if any setting loses its place in the catalogue.
+
+#### Around this room
+
+The Room pane's survey combines the receivers SmoothCast already knows, the other SmoothCast computers and, for the host only, a light scan of the local subnet marked **On the mesh** or **Seen on LAN**. Guests see only computer and receiver names and types, never an address. The scan is a few pings a second at most, on your own private subnet and never wider than a /24, is skipped while a cast is starting or the machine is busy, opens no port, never records a hardware address, and can be switched off by the host. Results expire after ten minutes.
+
 #### Honest feedback
 
-The header always shows the build that is actually running. Taps show a waiting state until the host answers. Dragging the volume slider sends at most one request every 150 ms and commits the final value on release.
+The header always shows the build that is actually running. Taps show a waiting state until the host answers, and a compact transfer status stays visible as you move between panes. Dragging the volume slider sends at most one request every 150 ms and commits the final value on release. Volume and mute work for Cast and DLNA receivers with the state the receiver acknowledged.
 
-> **Status today.** Local preview stays on the desktop by design. Rotation and live audio meters are still desktop-side. Host preferences, playback speed, the sleep timer, bookmarks and playlists are editable only from a browser on the host computer.
+> **Status today.** The browser is a client of the headless service. Local preview and room/device playback have distinct control paths. Available controls depend on session authority, media and receiver capabilities; former GTK menu and preference descriptions are historical, not operating instructions.
 
 Sources: docs/LAN_PORTAL.md; docs/WEB_DESKTOP_PARITY.md; src/portal.py
 
@@ -195,7 +226,7 @@ Sources: README.md; docs/LAN_PORTAL.md; docs/DEVICE_COMPATIBILITY.md
 
 #### Preview and scrub
 
-Open a film to see its duration, tracks and picture without casting anything. **Play** starts it inside the preview with local sound. Hover the seek bar for thumbnails and for the subtitle that would be on screen at that moment. Press **Cast** and playback moves to the TV from the position you reached.
+Open a film to inspect its available duration, tracks and artwork. Local preview is separate from room playback and must not send a cast command. Use the explicit device playback action when you want to play on the chosen receiver. The timeline offers scrub previews where available. Artwork enrichment preserves decoded artwork and pending retry state for the same authenticated media identity; a changed session cannot reuse its predecessor's pixels. Missing artwork or duration is unknown, not proof that a provider returned a match. The further consent and compact Live layout work (#5291) is not claimed qualified here.
 
 #### One timeline
 
@@ -211,7 +242,7 @@ Search the queue with **Ctrl+F**, reorder by drag or arrow buttons, loop one tit
 
 #### At home on the desktop
 
-Media keys and the desktop media widget control the cast on Linux through MPRIS2. Notifications report a finished or failed cast only when the window is not focused. Seven accent colours and three interface densities are checked for contrast, and the layout reflows from a wide monitor down to 360 px.
+Media keys and the desktop media widget control owned playback on Linux through MPRIS2. The web interface adapts to the available viewport, with local preview isolated from room shortcuts. Native tray, notifications, global shortcuts and desktop drag/drop are retired; use the web room.
 
 Sources: README.md; docs/CHAPTER_NAVIGATION.md; docs/SPARSE_THUMBNAILS.md; docs/SUBTITLE_SCRUB_PREVIEW.md
 
@@ -297,11 +328,15 @@ Sources: docs/MESH_DESIGN.md; docs/MESH_PROTOCOL.md; docs/MESH_AUTHORITY.md; doc
 
 #### One owner at a time
 
-The desktop app owns the queue and the receiver. Every web action carries the session and revision it was based on; stale, replayed or conflicting requests are rejected. An identical retry returns its original receipt instead of acting twice.
+The local daemon owns the queue and its authorised receiver. Every web action carries the session and revision it was based on; stale, replayed or conflicting requests are rejected. An identical retry returns its original receipt instead of acting twice.
 
 #### Check first, then act
 
 Before a new cast replaces the one that is playing, SmoothCast checks FFmpeg, the file, the chosen tracks and the route to the receiver. A failed check leaves the current film running.
+
+#### Recovery screen
+
+If the web room itself cannot reach the host, the recovery screen says what happened and for how long, offers the direct numeric address, and offers restart and repair options for the service. It never starts playback or restores guest sessions; guests rejoin on the current settings.
 
 #### Recovery in one tap
 
@@ -317,7 +352,7 @@ Sixty-one catalogued failures each have a stable code, a plain message and order
 
 #### A clean start, every time
 
-A new launch recovers from a crashed session before the window opens, stopping only SmoothCast's own verified leftovers. A cast you deliberately left playing is kept and re-adopted.
+A new launch recovers a crashed session before opening or attaching to the web room, stopping only SmoothCast's own verified leftovers. A cast you deliberately left playing is kept and re-adopted.
 
 Sources: docs/CAST_RECOVERY.md; docs/RECEIVER_LEARNING.md; docs/ERRORS.md; docs/INVARIANTS.md
 
@@ -328,6 +363,10 @@ Sources: docs/CAST_RECOVERY.md; docs/RECEIVER_LEARNING.md; docs/ERRORS.md; docs/
 #### Local by default
 
 SmoothCast is self-hosted. There is no account, no cloud relay and no tracking. The room binds only to a private address on your own network, never to all interfaces, and SmoothCast never opens a port on your router.
+
+#### A private address that is easy to say
+
+Each room takes the first free port from TCP 666 upward (667–675 on a collision), then 8080–8089, then any free port, and always shows its real address. On Linux, `smoothcast.local` with no port needs a small root-owned helper that only ever binds port 80 and 666–675. SmoothCast never elevates itself: the helper is installed only with your explicit consent during an interactive install, and if you decline, the numeric address keeps working. Choosing a port yourself is respected.
 
 #### A trusted home network
 
@@ -343,7 +382,7 @@ The room uses plain HTTP, not end-to-end encryption, so anyone on the same netwo
 
 #### Nothing phones home
 
-The app makes no update request unless you opt in, and exports no usage data. Diagnostics are written only when you ask, with addresses masked and paths reduced to file names.
+Customer media and usage data are not sent to a cloud analytics service. The launcher and updater check official source availability; optional external media providers receive the requests required for their features. Diagnostic exports are local and redacted; private developer telemetry is a separate explicitly enrolled tool, not a customer default.
 
 Sources: docs/VISION.md; docs/PORTAL_THREAT_MODEL.md; docs/MESH_SECURITY.md; docs/TELEMETRY.md
 
@@ -359,7 +398,7 @@ Sources: docs/VISION.md; docs/PORTAL_THREAT_MODEL.md; docs/MESH_SECURITY.md; doc
 | Upload stalls | Keep the page open. Open the transfer monitor for the last offset the host confirmed. Check free disk space on the host. |
 | Browser screen is silent | Tap **Start screen** once; browsers block sound until you do. |
 | Version looks old after an update | A running app keeps the code it loaded. Finish playback, quit and relaunch. The header shows the build that is really running. |
-| You need to report a problem | Menu, then **Save diagnostics…**, or `smoothcast --diagnostics`. Attach the file to the prefilled report yourself; nothing is sent by the app. |
+| You need to report a problem | Use the diagnostics command `smoothcast --diagnostics`. Review the redacted bundle before sharing it yourself. |
 
 Sources: README.md; docs/ERRORS.md; docs/WEB_TRANSFER_JOURNEY.md; docs/UPDATE_ARCHITECTURE.md
 
@@ -367,21 +406,26 @@ Sources: README.md; docs/ERRORS.md; docs/WEB_TRANSFER_JOURNEY.md; docs/UPDATE_AR
 
 *An honest account of what is built, what is checked and what still needs real hardware.*
 
-| Area | State at v2.5.56 |
+| Area | Status (9 December text review) |
 | --- | --- |
-| Desktop player, Google Cast casting, audio processing, subtitles | Implemented on Linux, the working reference platform |
-| Shared web room, uploads, Up Next, browser screens | Implemented; verified by loopback tests and an opt-in headless-browser journey |
+| Headless web player, Google Cast casting, audio processing, subtitles | Implemented on Linux, the working reference platform; physical receiver evidence separate |
+| Shared web room, uploads, Up Next, browser screens, Room survey, Settings navigation | Implemented; verified by loopback tests and an opt-in headless-browser journey |
+| Portless `smoothcast.local`, automatic 666-series ports | Implemented on Linux with an explicit-consent helper; native check from a second device pending; macOS and Windows unqualified |
+| Headless daemon as the default launch, GTK removal | Implemented (#2007); exact reviewed v2.7.138 qualification not established |
 | DLNA / UPnP playback | Beta; automated protocol tests only |
 | Mesh discovery, shared library, range streaming | Implemented; on by default on a private LAN |
 | YouTube and open-torrent acquisition | Implemented; off by default; live provider qualification open (#588) |
-| macOS and Windows | Setup implemented; portable CI passes; native GUI and casting unverified (#209) |
-| Windows MSI | Unsigned CI artefact; install, repair, upgrade and uninstall passed on a hosted runner at v2.3.567 |
-| macOS disk image, Flatpak | Unsigned CI artefact; experimental recipe |
-| One-click updates | Foundations implemented; no zero-downtime claim |
+| macOS and Windows | Native setup/packaging paths implemented; inspect exact-run evidence; physical playback unverified (#209) |
+| Windows MSI | Unsigned CI artefact; historical hosted lifecycle pass at v2.3.567; not evidence for this head |
+| macOS disk image, Flatpak | Unsigned DMG build path; experimental Flatpak recipe |
+| Debian native package | Assembly helper implemented; native Debian 13 amd64 lifecycle and qualified availability still open (#5163–#5166) |
+| Web-only updates of installed copies | Managed Linux staging and guarded automatic activation implemented; uninterrupted playback across every update is unverified |
+| Media enrichment and mesh routing | Authenticated cover retention, bounded retries and finite-media buffer forecasting implemented; universal metadata completeness and seamless mesh failover remain unverified |
+| Isolated cast agent that survives updates | Design awaiting owner approval (#3989); not shipped |
 | Multi-node rooms, handoff, synchronised rooms | Designed for 3.0.0; not shipped |
 | Physical receivers | No verified device rows are recorded yet (#208) |
 
-Automated checks use fake receivers, synthetic media and loopback networking. They prove the logic, not your television. This guide is not a release certificate or a benchmark ranking.
+At this review develop is v2.7.138 and the last promoted test candidate is v2.7.14; later strict qualification is incomplete (#5019). The 2.8.0 engineering programme is in progress. Automated checks use fake receivers, synthetic media and loopback networking. They establish only the exercised behaviour, not your television. This guide is not a release certificate or a benchmark ranking.
 
 Sources: docs/PLATFORM_STATUS.md; docs/DEVICE_COMPATIBILITY.md; docs/PACKAGING.md; docs/VISION.md
 
@@ -393,20 +437,26 @@ Sources: docs/PLATFORM_STATUS.md; docs/DEVICE_COMPATIBILITY.md; docs/PACKAGING.m
 
 #### Runtime
 
-Python 3.10+, GTK4/libadwaita, FFmpeg 5.0+ (`ffmpeg`, `ffprobe`, `ffplay`) and the catt Google Cast backend. The web room uses only the Python standard-library HTTP server; no web framework is added. The page, styles and scripts are served locally with no external assets.
+Python 3.10+, FFmpeg 5.0+ (`ffmpeg`, `ffprobe`, `ffplay`) and the Cast backend. GTK is not a runtime requirement. The web room uses only the Python standard-library HTTP server; no web framework is added. The page, styles and scripts are served locally with no external assets.
 
 #### Thread ownership
 
-GTK owns the window, the queue and room mutations. Web actions are marshalled onto the GTK thread; status reads never wait for it. Blocking work runs in bounded daemon worker domains and returns through one coalescing GLib dispatcher (up to 64 callbacks per idle source). A full queue rejects with an actionable message instead of blocking the interface.
+The daemon owns receiver, queue and room authority. Web actions pass through the owner scheduler; bounded worker domains isolate blocking operations from the interactive path. A full queue rejects with an actionable message instead of blocking the interface.
 
-| Domain | Workers | Waiting | Work |
-| --- | --- | --- | --- |
-| `transport` | 2 | 8 | Play, pause, seek, stop, URL handoff |
-| `status` | 2 | 6 | Receiver polling and session verification |
-| `discovery` | 1 | 2 | mDNS and SSDP discovery |
-| `cast_start` | 1 | 2 | Interactive receiver handoff |
-| `media` | 2 | 4 | FFprobe, FFmpeg preparation, HLS restarts |
-| `background` | 2 | 8 | Low-frequency actions and reports |
+The shared task runtime (`src/task_runtime.py`) separates blocking work into bounded lanes. The configured worker capacities at this source snapshot are:
+
+| Lane | Workers |
+| --- | --- |
+| Network | 4 |
+| Network probe | 2 |
+| Discovery protocol | 2 |
+| Discovery detail | 4 |
+| Disk | 2 |
+| CPU | 2 |
+| Media | 2 |
+| Update | 1 |
+
+These are worker limits, not measured throughput or an exhaustive inventory of every scheduler. The update lane is separate from ordinary network work; local worker refusal is not evidence that a receiver is unreachable.
 
 #### Control plane and data plane
 
@@ -414,7 +464,7 @@ Cast and DLNA commands control the receiver. Media travels separately as direct 
 
 #### Principal modules
 
-`sc.py`, `setup/launch.py` and `src/cli.py` select the runtime and start the app. `cast_control.py` and `cast_ui.py` present the desktop. `cast_session.py`, `cast_queue.py`, `castctl.py`, `streamer.py`, `server.py` and `dlna.py` own sessions, queue, transport and serving. `portal.py`, `portal_room.py`, `portal_commands.py`, `portal_uploads.py`, `portal_screens.py` and `portal_media.py` provide the room. `mesh_*.py` and `sc_core.py` provide the mesh.
+`sc.py`, `setup/launch.py` and `src/cli.py` select the runtime. `sc_core_daemon.py`, `owner_arbitration.py` and `headless_state.py` provide the local owner and recovery boundary. `headless_portal.py`, `headless_portal_room.py`, `portal_commands.py`, `portal_uploads.py`, `portal_screens.py` and `portal_media.py` provide the browser room. `streamer.py`, `server.py` and `dlna.py` support media delivery; `mesh_*.py` and the in-process `sc_core.py` observer provide mesh services. Logical services are not necessarily separate OS processes; the future independently supervised room-authority design is not complete.
 
 #### Traced invariants
 
@@ -428,7 +478,7 @@ Sources: README.md; docs/INVARIANTS.md; docs/ASYNC_WORKERS.md; docs/agents/archi
 
 #### Preflight
 
-A bounded `ffmpeg -version` check runs off the GTK thread before any existing receiver is stopped. FFprobe metadata is cached while file size and modification time match. On the first cast of an MKV, a 0.8-second sample is decoded with the selected audio track and subtitle filter, encoded privately and verified to contain real frames; this can add up to 20 seconds once per unchanged film. A failed preflight sends no cast command.
+A bounded `ffmpeg -version` check runs off the interactive path before any existing receiver is stopped. FFprobe metadata is cached while file size and modification time match. On the first cast of an MKV, a 0.8-second sample is decoded with the selected audio track and subtitle filter, encoded privately and verified to contain real frames; this can add up to 20 seconds once per unchanged film. A failed preflight sends no cast command.
 
 #### Direct play and conversion
 
@@ -445,6 +495,10 @@ After first paint a short synthetic 1080p libx264 probe measures encode speed. B
 #### HLS serving
 
 The server prefers port 8767 and falls back within 8767–8798. It listens only on loopback and the single LAN interface routed to the receiver, and answers 403 to every other client. Each cast has a random 128-bit generation token in its playlist and segment names; other tokens and earlier URLs return 404. Requests need a matching Host header, connections time out after 15 seconds of inactivity, and byte ranges follow RFC 7233.
+
+#### Finite-media transfer runway
+
+For an identified finite constant-rate source, the planner can estimate the initial buffer needed when measured source or target bandwidth is below the media consumption rate. With size S, consumption rate R and bottleneck B, the estimate is the ceiling of S × max(0, R − B) / R. Both legs must have valid warm measurements; missing evidence remains unknown. This is a route-planning estimate, not proof that bytes have arrived, variable-rate media will play continuously, or a receiver is ready.
 
 #### DLNA and browser routes
 
@@ -526,15 +580,19 @@ Sources: README.md; docs/CAST_RECOVERY.md; docs/RECEIVER_LEARNING.md; docs/COMMA
 
 #### Listener and session
 
-The room binds to one private RFC 1918 address on a remembered high port (49152–65535), falling back only on a real collision. `POST /api/login` returns an HTTP-only, same-site session cookie and a per-session CSRF token. Every mutation requires both, plus an allowed Host and Origin. Routes are also gated by a declared capability in `src/api_spec.py`; the same file generates the OpenAPI document served at `/api/openapi.json`.
+The room binds to one private RFC 1918 address. An automatic port starts at TCP 666 and tries 667–675 on collision, then 8080–8089, then an OS-assigned port, and reports the real URL; an explicit high port is preserved. On Linux the versioned root-owned `lan-bind-v2` helper binds only TCP 80 and 666–675, and only after explicit administrator consent; without it the room keeps a numeric URL. `http://smoothcast.local/` works when the primary holds port 80 and redirects to the room's real port when needed. Failures are logged once per reason as `entry.port80.needs_setup`, `helper_failed`, `in_use` or `bind_failed`, and mDNS registration retries after 2 s, backing off to 30 s. `python3 scripts/check_lan_homepage.py` verifies the portless URL. `POST /api/login` returns an HTTP-only, same-site session cookie and a per-session CSRF token. Every mutation requires both, plus an allowed Host and Origin. Routes are also gated by a declared capability in `src/api_spec.py`; the same file generates the OpenAPI document served at `/api/openapi.json`.
 
 #### Mutation semantics
 
 Queue edits carry `queue_revision`; a stale edit is refused and the client refreshes. Commands carry the session ID and revision of the snapshot they were issued against, and a participant-scoped command ID: an identical retry replays its receipt, a reused ID with different content is rejected. Receipts live for 120 seconds in a cache of 512.
 
+#### Receiver catalogue
+
+The headless room scans Cast and DLNA independently of any open browser. The scan refreshes when 30 seconds old with one in flight; a failed protocol keeps its last known rows, and a wholly empty successful scan has a 90-second grace. The mesh consumes the same catalogue. The host's Receivers list in Settings polls only while its panel is on screen in a visible tab, never overlaps itself, and backs off to 60 s while the host is unreachable.
+
 #### Reads and events
 
-`GET /api/status` serves a versioned snapshot published by the GTK thread, with `snapshot_age_ms`. `/api/events` is a Server-Sent Events stream with `epoch:sequence` IDs; on reconnect the participant's own missed events are replayed and a full snapshot always follows. Polling remains as a fallback.
+`GET /api/status` serves a versioned snapshot published by the daemon, with `snapshot_age_ms`. `/api/events` is a Server-Sent Events stream with `epoch:sequence` IDs; on reconnect the participant's own missed events are replayed and a full snapshot always follows. Polling remains as a fallback.
 
 #### Limits
 
@@ -612,9 +670,9 @@ Media is addressed only by opaque queue IDs, and only items currently in the que
 | Shown as not responding | after 12 seconds without contact |
 | Removed | after 30 seconds |
 
-#### Parity ratchet
+#### Browser capability and historical parity
 
-`docs/WEB_DESKTOP_PARITY.md` is enforced by `tests/test_web_desktop_parity.py`, and `tests/test_prefs_row_inventory.py` fails when a desktop preference row has no writable web control or reasoned exemption. `tests/test_menu_item_inventory.py` does the same for every item in the desktop app menu.
+`docs/WEB_DESKTOP_PARITY.md` preserves the earlier parity inventory. Current operating behaviour is governed by the headless web interface and its capability/authority checks. The former GTK inventory is not a promise that its old menu or native window still exists.
 
 | Area | Browser state |
 | --- | --- |
@@ -625,9 +683,9 @@ Media is addressed only by opaque queue IDs, and only items currently in the que
 | Host settings and display name | Present (host session writes; guests read) |
 | Soundtrack, lip-sync and volume | Partial (#635) |
 | Subtitle track, toggle and timing | Partial (#635) |
-| Colour adjustments | Partial: rotation stays host-side (#635) |
-| Audio processing | Partial: on/off only, no live meters (#635) |
-| Local preview | Desktop only, by design |
+| Colour adjustments | Capability-dependent; see current controls (#635) |
+| Audio processing | Capability-dependent; see current controls (#635) |
+| Local preview | Browser local playback, separate from receiver control |
 
 Sources: docs/LAN_PORTAL.md; docs/WEB_DESKTOP_PARITY.md; src/portal_screens.py; src/portal_media.py
 
@@ -818,7 +876,7 @@ Request bodies are limited to 64 KiB and one receiver command runs at a time. In
 
 #### Desktop integration
 
-MPRIS2 (`org.mpris.MediaPlayer2.smoothcast`) exposes play/pause, next, previous, seek, metadata and position on Linux. When SmoothCast does not own playback it reports `Stopped` and exposes no controls. A second launch raises the existing window and forwards any media argument to it.
+MPRIS2 (`org.mpris.MediaPlayer2.smoothcast`) exposes play/pause, next, previous, seek, metadata and position on Linux. When SmoothCast does not own playback it reports `Stopped` and exposes no controls. A second launch starts or attaches to the existing local owner and forwards applicable media arguments; the web room replaces the former native window.
 
 #### Maintenance commands
 
@@ -834,29 +892,37 @@ Sources: README.md; src/control_api.py; src/cli.py; src/mpris.py
 
 #### Entry point
 
-`sc.py` prepares the isolated runtime, selects the registered installation and activates one primary instance. Platform scripts under `setup/` handle native dependencies. Version lookup is side-effect free. Per-user state lives outside the program tree, including an `install-state.sqlite3` holding an install UUID and at most 2,000 local activity rows; none of it is uploaded.
+`sc.py` prepares the isolated runtime, selects the registered installation and activates one primary instance. Platform scripts under `setup/` handle native dependencies. Version lookup is side-effect free. Per-user state lives outside the program tree, including an `install-state.sqlite3` holding an install UUID and at most 2,000 local activity rows. Same-root repairs and managed generations use the stable installation identity. An independently enrolled developer exporter can publish allowlisted aggregates to a private engineering repository; it does not export raw local activity records.
 
 #### Build identity
 
-`src/version.py` is the single SemVer authority. Every integrated change advances PATCH. Each build shows `vX.Y.Z - YYYY-MM-DD HHMMSS - Codename` in the desktop header and the web room, screen and nodes headers: the commit time in UTC and a two-word mnemonic. Identity is frozen at import; the full SHA from `smoothcast --build-id` is authoritative.
+`src/version.py` is the single SemVer authority. Every integrated change advances PATCH. Each build with available provenance shows `vX.Y.Z - YYYY-MM-DD HHMMSS - Codename` in the web room, screen and nodes headers: the commit time in UTC and a two-word mnemonic. Identity is frozen at import; the full SHA from `smoothcast --build-id` is authoritative.
 
 #### Running, installed, available
 
 These are different facts and are never merged. Loaded modules are not hot-reloaded. If the on-disk release changes while the app is open, an installed-versus-running notice appears. A staged update is shown as **Next** beside the running identity, never in place of it.
 
-#### Update checks
+#### Installed copies update from the web only
 
-No update request is made at startup by default. Opting in (`check_release_updates`) performs a bounded, read-only check of the selected channel, `develop` by default or `main`, after the first window appears. Signature verification against keys in your own keyring is on by default (`release_check_verify`), and an unverifiable candidate is reported as untrusted.
+An installed copy resolves, downloads and qualifies its candidate from the official remote (`github.com/gmanldn/smoothcast`, `develop`), preferring a pinned HTTPS archive of the exact commit. It never reads a development checkout. If the installed updater is missing, a symlink or fails, the running build is kept. Automatic installation is Linux-only today; the tip is chosen independently of hosted CI. A background check runs on a nominal 30-second cadence with coalesced polls and error backoff, and an orange control in the web room's top right states the result: checking, downloading, verified ready, applying, restart needed, current or an actionable failure. Orange means a verified candidate you can act on, not merely a newer upstream version.
+
+#### Updates and casting
+
+An update must never interrupt a cast, a transfer or the page you are on. Process roles are tagged so a bounce touches only SmoothCast's own affected services; transfer admission is fenced so an idle restart cannot cut a transfer off; and a protected handoff requires a casting-owner readiness receipt. Cooperative prepare, ready and reattach messages are specified (#3985) and idle-only casting admission is enforced. A change whose scope cannot be proven non-disruptive stays staged behind the manual **Update** button. A separate cast agent that survives daemon restarts is designed but awaits approval (#3989).
+
+#### Update checks and trust
+
+Ordinary source installation and launch follow the official develop tip, with integrity and forward-ancestry checks. The installed updater does not consume a local checkout or the test branch. Background activation retains owner consent, exact identity, local health, playback and transfer admission, and rollback protections. Invalid signatures are refused; unsigned source is not a signed-release guarantee. Historical optional release-notification controls do not define the managed installer policy.
 
 #### Managed generations
 
-The updater stages an exact commit through an archive gate that rejects traversal, links, case collisions and compression bombs, into an immutable `releases/<sha>` with a SHA-256 manifest. Activation re-hashes the tree, runs a GUI-free health probe and replaces a single owner-only `active.json` atomically under an expiring lease. The new primary must acknowledge its exact commit, otherwise the previous generation is restored. Automatic activation also requires a passing Linux, macOS and Windows regression verdict for that exact SHA.
+The updater stages an exact commit through an archive gate that rejects traversal, links, case collisions and compression bombs, into an immutable `releases/<sha>` with a SHA-256 manifest. Activation re-hashes the tree, runs a GUI-free health probe and replaces a single owner-only `active.json` atomically under an expiring lease. The new primary must acknowledge its exact commit, otherwise the previous generation is restored. Hosted qualification is separate: it controls promotion to test, not the installed develop updater. Local integrity, ancestry, activation health, consent and rollback gates remain mandatory.
 
 #### Installed Linux nodes
 
-With explicit consent (`auto_update_installed`), a systemd user timer checks about every five minutes and stages builds in the background. It switches only when there is one primary, no recent upload or transfer, and either no playback or a qualified direct or HLS cast whose workers outlive the window. `bounce.py` does the same for a source checkout on request and refuses a dirty or diverged tree.
+With explicit consent (`auto_update_installed`), a systemd user timer checks regularly and stages builds in the background. It switches only when there is one primary, no recent upload or transfer, and either no playback or a qualified direct or HLS cast whose workers outlive the window. `bounce.py` does the same for a source checkout on request and refuses a dirty or diverged tree.
 
-> **Qualification.** Channel selection, discovery, staging, activation journal and rollback primitives are implemented and unit-tested. No real switch has been run on a live node, zero-interruption handoff is unverified on physical receivers, and no zero-downtime updater is claimed (#579–#582).
+> **Qualification.** Managed activation and rollback primitives exist. The recorded host report #3756 observed two automatic activations in the 2.6 series, not uninterrupted playback across all update types or platforms. Unknown activity refuses restart, and staging uses a dedicated update worker. Zero-interruption handoff, native cross-platform update lifecycle and full exact-head qualification remain unverified; no universal zero-downtime updater is claimed.
 
 Sources: docs/UPDATE_ARCHITECTURE.md; docs/BOUNCE.md; docs/RELEASE_FLOW.md; docs/INSTALL_STATE.md
 
@@ -874,6 +940,7 @@ PyInstaller is the canonical packager and builds on the target operating system:
 | macOS disk image | Unsigned, not notarised; built on `macos-15` with a headless package check |
 | Flatpak | Experimental fail-closed recipe with an offline structural test; not an installable release (#263) |
 | Linux source install | The working reference path |
+| Debian 13 amd64 .deb | Native-payload assembly helper present (`scripts/ci/build_debian_deb.py`); full native package lifecycle, package-owned update boundary and qualified distribution not yet established |
 
 #### Platform matrix
 
@@ -883,7 +950,7 @@ PyInstaller is the canonical packager and builds on the target operating system:
 | macOS 15 runner | Portable regression, setup contract, installed artefact | Unverified |
 | Windows 2025 runner | Portable regression, setup contract, installed artefact | Unverified |
 
-The matrix was recorded on 21 November 2026 at commit `abffb94`. Passing CI verifies the listed checks; it does not qualify native playback or receiver interoperability.
+The matrix is a historical capability/evidence map, not an exact-head verdict. The last promoted candidate at this review is v2.7.14; consult the live qualification runs and platform evidence for the exact version and environment. Passing package or protocol tests does not qualify physical playback.
 
 #### Devices
 
@@ -899,30 +966,36 @@ Sources: docs/PACKAGING.md; docs/PLATFORM_STATUS.md; docs/DEVICE_COMPATIBILITY.m
 
 #### Headless by rule
 
-Routine tests never launch the real window, steal desktop focus or contact a real receiver. Pytest marks its subprocesses with a GUI-refusal flag, and the normal launcher refuses `--self-test` before bootstrap. GTK widget checks run only inside a private Xvfb session with isolated home, XDG and D-Bus (`scripts/test_gui_isolated.py`, `scripts/gui_checks.py`).
+Routine tests never launch the real window, steal desktop focus or contact a real receiver. Pytest marks its subprocesses with a GUI-refusal flag, and the normal launcher refuses `--self-test` before bootstrap. The current browser suite runs in isolated Chromium with loopback fake receivers; retired GTK widget tooling is historical.
 
 #### Layers
 
 | Layer | What it uses |
 | --- | --- |
-| Portable suite (737 test modules) | Fake receivers, synthetic media, loopback HTTP, fake clocks |
+| Portable suite | Fake receivers, synthetic media, loopback HTTP, fake clocks |
 | Google Cast protocol fake | An in-process CASTV2 receiver (`fakecast`) |
 | Mesh simulator | Deterministic network and clock, with budget assertions |
 | Real-FFmpeg lane | Synthetic clips through actual filters and encoders |
 | Browser smoke (opt-in) | Headless Chromium against the served room page |
 | Performance lane (opt-in) | Control latency and cross-surface freshness against checked-in baselines |
 
-Patch-level changes take a fast lane; CI then qualifies `develop` lazily and fast-forwards a `test` branch to the newest commit that passed every lane; the full regression suite is required for MINOR and MAJOR releases.
+Patch-level changes take a fast lane; CI qualifies `develop` lazily and fast-forwards a `test` branch to the newest commit that passed every lane. Live updates track the official `develop` tip behind local integrity, ancestry, health and rollback gates, not `test`. The full regression suite is required for MINOR and MAJOR releases, and a rebuilt manual PDF is too.
+
+#### Granite 1 — protect the contract
+
+Define good. Prove the failure. Implement good. Try to break good. Protect it forever. Contract-first tests specify independent observable outcomes before code changes; focused deterministic checks run first, then realistic fault injection, property tests and relevant smoke journeys. Preserve established assertions and exercise actual protocol, decoded media, durable bytes, real browser actions and recovery boundaries where applicable. A passing internal flag is not necessarily a passing product journey.
+
+The curated `scripts/ci/reliability_mutations.py` catalogue covers stale queue and mesh authority, metadata and artwork, finite-media runway, exact idle admission, redundant work and screen geometry. The reviewed source contains 14 deliberate mutations. Run the full catalogue or an exact named subset using `--only`; a valid identical-case green baseline and attributable assertion failure are required. Survivors are coverage gaps, while collection errors, timeouts and missing evidence are invalid rather than kills. This catalogue count is not a claim that all mutations have been killed on this SHA.
 
 #### Ratchets
 
-Parity tables, the state-field table, the action registry, the invariant map, the error catalogue, the UX-copy lint and the OpenAPI contract are each checked against the source, so a claim in the documentation cannot drift silently from the code.
+Registered invariants, coverage floors, state/action contracts, error catalogue, UX-copy checks and OpenAPI checks guard against drift. They are tripwires, not a proof of correctness or of the accuracy of every paragraph in this manual. Never weaken a valid test to disguise a regression. Improve efficiency through small fixtures, appropriate risk-based selection, reuse of valid evidence and measured CPU and token cost, not by skipping necessary checks.
 
 #### Release qualification
 
-`scripts/ci/release_qualification.py` reports a release as not qualified until dated evidence is recorded per check. A real Chromecast play, seek and stop session is a mandatory gate. A missing entry means pending, never passing.
+`scripts/ci/release_qualification.py` reports a release as not qualified until dated evidence is recorded per check. For the current strict qualification programme, Linux, macOS and Windows regressions, portable Python 3.10/3.13, setup and installed-wheel checks, native artifacts, FFmpeg/media integration, real-browser journeys and simulated receivers are covered by the applicable release gates. The former exact-2.7.0 macOS exception is not a general waiver. Physical receiver playback checks are tracked separately in `#208`. A missing entry means pending, never passing.
 
-Sources: docs/TESTING.md; docs/agents/testing.md; docs/RELEASE_QUALIFICATION.md; docs/CLIENT_COHERENCE.md
+Sources: docs/GRANITE_1.md; docs/TESTING.md; docs/agents/testing.md; docs/RELEASE_QUALIFICATION.md; docs/CLIENT_COHERENCE.md; scripts/ci/reliability_mutations.py
 
 ### Reference map
 
@@ -938,12 +1011,13 @@ Sources: docs/TESTING.md; docs/agents/testing.md; docs/RELEASE_QUALIFICATION.md;
 | Security | SECURITY.md, docs/PORTAL_THREAT_MODEL.md, docs/LINK_SANDBOX.md |
 | Media | docs/PICTURE_ADJUSTMENTS.md, docs/HDR_TONEMAP.md, docs/LOW_END.md, docs/CHAPTER_NAVIGATION.md |
 | Reliability and errors | docs/INVARIANTS.md, docs/RELIABILITY.md, docs/ERRORS.md, docs/CAST_RECOVERY.md |
-| Updates and packaging | docs/UPDATE_ARCHITECTURE.md, docs/BOUNCE.md, docs/PACKAGING.md, docs/PLATFORM_STATUS.md |
+| Engineering philosophy, testing and mutation | docs/GRANITE_1.md, docs/TEST_IMPACT.md, docs/TESTING.md |
+| Updates and packaging | docs/UPDATE_ARCHITECTURE.md, docs/CAST_AGENT.md, docs/BOUNCE.md, docs/PACKAGING.md, docs/PLATFORM_STATUS.md |
 | Exact API contract | docs/api/openapi.json, served at `/api/openapi.json` |
 
 #### Snapshot
 
-This edition describes `develop` at v2.5.56, commit `82f050e710f0c7ad817d19e2d4305e79a874606b`, committed 2 December 2026 at 05:40:54 UTC. Figures were checked against source constants at that commit; where a document and the source disagreed, the source was followed. Ticket numbers refer to github.com/gmanldn/smoothcast.
+This 9 December 2026 text revision describes the reviewed `develop` snapshot v2.7.138 (commit `916eb0d0c7596db726057fc432fc7fdeaba57d68`). The promoted candidate at review is v2.7.14; later qualification remains incomplete. The 2.8.0 programme is development, not release status. The committed PDF and earlier loopback screenshots have not been regenerated for this revision. Source and live evidence remain authoritative.
 
 #### Licence
 

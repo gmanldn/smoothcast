@@ -1,22 +1,8 @@
 # SmoothCast release updates and single-instance lifecycle
 
-> **P0 lifecycle contract — #579 (23 November 2026).** Users have requested a
-> continuously running managed installation, with rolling background staging
-> from a selectable channel (default **develop**, alternative **main**).
-> **Implemented foundations:** channel selection, read-only candidate discovery,
-> a Preferences status summary, offline generation staging, and a launch-time
-> activation journal. These pieces do not yet constitute an unattended,
-> end-to-end updater. Native restart, playback-safe activation, signed package
-> integration, and the full #579 acceptance matrix remain open; do not
-> advertise a zero-downtime updater until those gates are green.
+**Current status, 9 December 2026:** the canonical runtime is the windowless daemon; no GTK fallback. Installed updates consume verified official `develop`, independent of hosted test promotion (#3829). Staging, identity, forward ancestry, integrity, owner consent, health, rollback and playback/transfer admission remain mandatory. Managed generations preserve exact loaded identity. A real host report in #3756 records two automatic managed activations from 2.6.819 to 2.6.820 and 2.6.821; that is not proof of uninterrupted playback or every platform's updater. Native and cross-generation continuity acceptance remains open (#579, #4377). Do not advertise universal zero downtime.
 
-Status: the S0 safety baseline, P0 channel selection, Preferences status summary,
-offline generation staging, and launch-time activation/acknowledgement are on
-`develop`; none hot-mutate the running process. The GTK flow does not yet drive
-the complete stage/activate/rollback lifecycle, and native restart, MSI and
-end-to-end playback evidence remain unverified. Owner P0: #579; related #138
-(update UI), #540 (stale GUI), #350 (source installations), #533 (Windows MSI),
-#426 (playback handoff). Reviewed 28 November 2026.
+The detailed sections below preserve dated implementation history and owner contracts. References to an active GTK host, historical setup limitations or a pre-cutover target are historical; current behaviour is governed by headless source, [Mesh2 lifecycle](MESH2_LIFECYCLE.md) and newer owner rulings.
 
 ## Installed runtime updates from the web, never from a checkout (#1695)
 
@@ -51,6 +37,17 @@ and `staged.json` beside it records the verdict, restart scope and candidate
 identity. `decide_flip` then returns `none`, `wait` or `start`; install happens
 through the managed-generation path described below.
 
+**Moving tip (#4081, for owner review of #3829/#3877).** The persistent
+supervisor (`activate_service_stage`) activates the prepared, verified stage when
+the official remote develop tip equals it *or the stage is still an ancestor of
+that tip* (`official_ancestor`, proven against a fresh fetch of official develop;
+unknown, offline, rewritten or non-ancestor answers refuse). Demanding the exact
+latest tip chased a tip that advances faster than prepare plus the restart
+window; the next cycle now follows the newer tip. Every other guard (uptime,
+idle/cast admission, retry blocking, receipt verification) is unchanged. Every
+refusal logs a stable `reason=` code once per minute, and the daemon exposes its
+last bounce refusal as `bounce_blocked` in the update status.
+
 **Target (not shipped; do not describe as working).** Windows and macOS
 activation (the installed refresh path is Linux-gated today), a full
 two-consecutive-update native run on each platform, and the open staging
@@ -58,7 +55,7 @@ failures tracked in #580, #2368, #2417 and #2442 (stale "New generation could
 not be prepared"). Those tickets, not this page, decide when staging is fixed;
 the failure cause has not been verified here.
 
-**Owner decisions on GTK retirement (3 December 2026; target, not shipped).**
+**Historical owner decisions on GTK retirement (3 December 2026; cutover subsequently implemented).**
 The end state is a headless daemon as the default launch path and the web UI as
 the only UI. MPRIS is ported to the daemon. The tray, notifications, global
 shortcuts and desktop drag-drop are dropped. There is no `--gtk` opt-in and no
@@ -141,6 +138,14 @@ a cast, or imply the present monolithic daemon has been split.
   protect its endpoint, process birth identity and receiver ownership until
   playback ends. Roll back only the failed service; never issue STOP/LOAD
   merely to update.
+
+**Owner reconfirmation (5 December 2026, #4377):** automatic buffer-protected
+activation is required, not merely manual activation or idle-only control-plane
+updates. Demonstrated continuity is the admission criterion; buffering is
+measured, not inferred. Unknown, stale or insufficient evidence defers the
+affected service without interrupting playback or uploads. This ruling does
+not authorise bouncing the active casting owner, bypassing consent, reloading
+the healthy browser or reporting a newer build before exact acknowledgement.
 
 The casting owner participates in a cooperative handshake: PREPARE names
 the exact candidate, affected service and unique operation reservation;

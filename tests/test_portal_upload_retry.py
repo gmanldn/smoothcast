@@ -115,7 +115,7 @@ if(validSavedUpload({...base,id:"bad"})||validSavedUpload({...base,size:0}))
 
 
 def _complete_js() -> str:
-    start = "async function completeUpload(path,queueOnly,headers){"
+    start = "async function completeUpload(path,queueOnly,headers,session=csrf){"
     end = "// Keep only upload metadata."
     assert SOURCE.count(start) == 1
     return start + SOURCE.split(start, 1)[1].split(end, 1)[0]
@@ -205,13 +205,13 @@ def test_stale_cast_confirmation_keeps_selection_and_requires_reconfirmation():
     assert SOURCE.count(start) == 1
     helper = start + SOURCE.split(start, 1)[1].split(end, 1)[0]
     scenario = r"""
-let pendingUpload=null,batchFiles=[{name:"film.mp4"}],batchIndex=0,batchAdded=0,batchTotal=1,batchCastTarget="old",batchQueueOnly=false;
+let pendingUpload=null,batchFiles=[{name:"film.mp4"}],batchIndex=0,batchAdded=0,batchTotal=1,batchCastTarget="old",batchCastTargetName="Old receiver",batchQueueOnly=false;
 const selected=batchFiles;
-if(!recoverUnstartedCast({status:409})||batchFiles!==null||batchCastTarget!==null||batchTotal!==0||selected[0].name!=="film.mp4")throw Error("stale confirmation retained");
-batchFiles=selected;batchCastTarget="new";batchTotal=1;
+if(!recoverUnstartedCast({status:409})||batchFiles!==null||batchCastTarget!==null||batchCastTargetName!==null||batchTotal!==0||selected[0].name!=="film.mp4")throw Error("stale confirmation retained");
+batchFiles=selected;batchCastTarget="new";batchCastTargetName="New receiver";batchTotal=1;
 for(const err of [{status:503},{status:409,code:"client_reload_required"}])if(recoverUnstartedCast(err))throw Error("unrelated failure reset");
 pendingUpload={id:"active"};
-if(recoverUnstartedCast({status:409})||batchFiles!==selected||batchCastTarget!=="new")throw Error("active upload lost");
+if(recoverUnstartedCast({status:409})||batchFiles!==selected||batchCastTarget!=="new"||batchCastTargetName!=="New receiver")throw Error("active upload lost");
 pendingUpload=null;batchIndex=1;
 if(recoverUnstartedCast({status:409}))throw Error("partially completed batch reset");
 batchIndex=0;batchQueueOnly=true;
@@ -226,25 +226,78 @@ if(recoverUnstartedCast({status:409}))throw Error("queue-only intent reset");
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node.js unavailable")
 def test_home_queue_shortcut_clears_cast_intent_without_touching_active_transfer():
     start = "function chooseQueueUpload(){"
-    helper = start + SOURCE.split(start, 1)[1].split('$("quickQueueUpload").addEventListener', 1)[0]
+    helper = start + SOURCE.split(start, 1)[1].split('$("openUploadEntry").addEventListener', 1)[0]
     start = "function quickCastDestinationCopy(receiver){"
     helper += start + SOURCE.split(start, 1)[1].split("function renderQueueDestination", 1)[0]
     scenario = r"""
 let uploading=false,pendingUpload=null,batchFiles=null,quickCastIntent=true,updates=0,focuses=0,errors=0;
-const controls={uploadQueue:{checked:false},videoFile:{focus(){focuses++}}};
+let click,prevented=0;
+const controls={uploadQueue:{checked:false},videoFile:{focus(){focuses++}},
+ homeUpload:{addEventListener(type,fn){if(type==="click")click=fn}}};
 const $=id=>controls[id],updateUploadControls=()=>updates++,showError=()=>errors++;
-if(!chooseQueueUpload()||!controls.uploadQueue.checked||quickCastIntent||updates!==1||focuses!==1)throw Error("queue shortcut retained cast intent");
+
 for(const mode of ["uploading","pending","batch"]){
   uploading=mode==="uploading";pendingUpload=mode==="pending"?{}:null;batchFiles=mode==="batch"?[]:null;
   controls.uploadQueue.checked=false;quickCastIntent=true;
-  if(chooseQueueUpload()||controls.uploadQueue.checked||!quickCastIntent)throw Error("active transfer intent changed");
+  click(event);
+  if(controls.uploadQueue.checked||!quickCastIntent)throw Error("active transfer intent changed");
 }
-if(errors!==3||updates!==1)throw Error("locked transfer modified");
+if(errors!==3||updates!==1||prevented!==3)throw Error("locked transfer modified");
 if(!quickCastDestinationCopy("Living Room TV").includes("Living Room TV")||
     !quickCastDestinationCopy(null).includes("Up Next"))throw Error("destination guidance missing");
 """
-    result = subprocess.run(["node", "-e", helper + scenario], capture_output=True,
+    setup, checks = scenario.split('for(const mode', 1)
+    checks = r"""
+if(typeof click!=="function")throw Error("home upload action missing");
+const event={preventDefault(){prevented++}};
+click(event);
+if(!controls.uploadQueue.checked||quickCastIntent||updates!==1||focuses!==1||prevented)throw Error("queue shortcut retained cast intent");
+""" + 'for(const mode' + checks
+    result = subprocess.run(["node", "-e", setup + helper + checks], capture_output=True,
                             text=True, timeout=30, check=False)
     assert result.returncode == 0, result.stderr
-    assert 'id="quickQueueUpload"' in SOURCE
-    assert '$("quickQueueUpload").addEventListener("click",chooseQueueUpload)' in SOURCE
+    assert 'id="quickQueueUpload"' not in SOURCE
+    assert 'id="homeAddToggle"' in SOURCE and 'id="homeUpload"' in SOURCE
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js unavailable")
+def test_completion_fences_session_and_bounds_retry_without_losing_queue_intent():
+    js = """
+const assert=require("node:assert/strict");
+let cancelUpload=false,pauseRequested=false,csrf="session",events=[],display=[],delays=[],onWait=()=>{};
+let uploadRequest=async()=>{throw Error("not configured")};
+const transferEvent=m=>events.push(m),showError=(...a)=>display.push(a);
+const setTimeout=(fn,delay)=>{delays.push(delay);onWait();fn()};
+""" + _complete_js() + r"""
+(async()=>{
+  for(const mode of ["session","pause","cancel","exhaustion"]){
+    let calls=0;
+    csrf="session";cancelUpload=false;pauseRequested=false;delays=[];events=[];
+    onWait=()=>{
+      if(mode==="session")csrf="different";
+      if(mode==="pause")pauseRequested=true;
+      if(mode==="cancel")cancelUpload=true;
+    };
+    uploadRequest=async(method,path,body,headers)=>{
+      calls++;
+      assert.equal(method,"POST");
+      assert.equal(path,"/api/uploads/id/complete");
+      assert.deepEqual(JSON.parse(body),{queue:true});
+      assert.deepEqual(headers,{"Content-Type":"application/json"});
+      throw Object.assign(Error("busy"),{status:503});
+    };
+    await assert.rejects(completeUpload("/api/uploads/id",true,{"Content-Type":"application/json"},"session"),
+      error=>mode==="session"?error.status===401:mode==="pause"?error.message==="Transfer paused":
+        mode==="cancel"?error.message==="Upload cancelled":error.status===503);
+    assert.equal(calls,mode==="exhaustion"?5:1);
+    assert.deepEqual(delays,mode==="exhaustion"?[500,1000,2000,4000]:[500]);
+    assert.equal(events.length,delays.length);
+  }
+  csrf="new";cancelUpload=false;pauseRequested=false;
+  uploadRequest=()=>{throw Error("stale session reached network")};
+  await assert.rejects(completeUpload("/api/uploads/id",true,{},"old"),{status:401});
+})().catch(error=>{console.error(error);process.exitCode=1});
+"""
+    result = subprocess.run(["node", "-e", js], capture_output=True, text=True,
+                            timeout=12, check=False)
+    assert result.returncode == 0, result.stderr

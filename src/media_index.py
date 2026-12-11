@@ -15,6 +15,8 @@ import math
 import os
 from pathlib import Path
 import re
+import store
+import media_probe_facts
 import threading
 from typing import Callable
 
@@ -32,11 +34,16 @@ class MediaSummary:
     end: float = 0.0                     # start + duration (end of media on the source clock)
     video_stream: int | None = None      # absolute ffprobe index of the motion video, if any
     chapters: tuple[tuple[float, float, str], ...] = field(default_factory=tuple)
+    facts: dict = field(default_factory=dict)  # bounded allowlisted probe evidence
 
     def to_json(self) -> dict:
-        return {"schema": SCHEMA, "duration": self.duration, "start": self.start,
-                "end": self.end, "video_stream": self.video_stream,
-                "chapters": [list(c) for c in self.chapters]}
+        result = {"schema": SCHEMA, "duration": self.duration, "start": self.start,
+                  "end": self.end, "video_stream": self.video_stream,
+                  "chapters": [list(c) for c in self.chapters]}
+        facts = media_probe_facts.extract({"format": self.facts, "streams": self.facts.get("streams")})
+        if facts:
+            result["facts"] = facts
+        return result
 
     @classmethod
     def from_json(cls, data: object) -> "MediaSummary | None":
@@ -54,7 +61,10 @@ class MediaSummary:
                 return None
             chapters = tuple((float(a), float(b), str(t)[:120])
                              for a, b, t in data.get("chapters") or ())
-            return cls(duration, start, end, stream, chapters)
+            raw = data.get("facts")
+            facts = (media_probe_facts.extract({"format": raw, "streams": raw.get("streams")})
+                     if isinstance(raw, dict) else {})
+            return cls(duration, start, end, stream, chapters, facts)
         except (KeyError, TypeError, ValueError, OverflowError):
             return None
 
@@ -130,7 +140,7 @@ def parse_probe(data: object) -> MediaSummary | None:
     end = start + duration
     kept = tuple((a, min(b, end), t or f"Chapter {i + 1}")
                  for i, (a, b, t) in enumerate(c for c in chapters if c[0] < end))
-    return MediaSummary(duration, start, end, video_index, kept)
+    return MediaSummary(duration, start, end, video_index, kept, media_probe_facts.extract(data))
 
 
 def content_key(path: str | os.PathLike[str], *,
@@ -151,12 +161,18 @@ def content_key(path: str | os.PathLike[str], *,
 
 
 def run_probe(path: str | os.PathLike[str], *, cancel: threading.Event | None = None,
-              runner: Callable[..., dict] | None = None) -> MediaSummary | None:
+              runner: Callable[..., dict] | None = None,
+              index=None, key: str | None = None) -> MediaSummary | None:
     """Probe one local file once (reuses the shared bounded ffprobe runner)."""
     if runner is None:
-        import streamer
-        runner = streamer._run_ffprobe_json
-    return parse_probe(runner(os.fspath(path), cancel=cancel))
+        from media_probe_runner import _run_ffprobe_json
+        runner = _run_ffprobe_json
+    data = runner(os.fspath(path), cancel=cancel)
+    summary = parse_probe(data)
+    if summary is None and index is not None and key is not None and not (
+            cancel is not None and cancel.is_set()):
+        index.put_facts(key, media_probe_facts.extract(data))
+    return summary
 
 
 class MediaIndexStore:
@@ -188,22 +204,62 @@ class MediaIndexStore:
             return False
         with self._lock:
             try:
-                self.root.mkdir(parents=True, exist_ok=True)
-                temp = target.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
-                temp.write_text(json.dumps(summary.to_json()), "utf-8")
-                os.replace(temp, target)
+                import cache_privacy
+                cache_privacy.ensure_private_directory(self.root)
+                store.replace_bytes(target, json.dumps(summary.to_json()).encode("utf-8"),
+                                    durable=False)
                 self._evict()
             except OSError:
                 return False
         return True
 
-    def delete(self, key: str) -> None:
+    def _facts_file(self, key: str) -> Path | None:
         target = self._file(key)
-        if target is not None:
+        return target.with_suffix(".facts.json") if target is not None else None
+
+    def get_facts(self, key: str) -> dict:
+        """Technical evidence can exist even without a finite timeline."""
+        summary = self.get(key)
+        if summary is not None and summary.facts:
+            return summary.facts
+        target = self._facts_file(key)
+        if target is None:
+            return {}
+        try:
+            raw = json.loads(target.read_text("utf-8")).get("facts")
+            return (media_probe_facts.extract({"format": raw, "streams": raw.get("streams")})
+                    if isinstance(raw, dict) else {})
+        except (OSError, ValueError, AttributeError):
+            return {}
+
+    def put_facts(self, key: str, facts: dict) -> bool:
+        """A technical-only sidecar cannot overwrite a concurrent finite timeline."""
+        target = self._facts_file(key)
+        if target is None or not isinstance(facts, dict):
+            return False
+        clean = media_probe_facts.extract({"format": facts, "streams": facts.get("streams")})
+        if not clean:
+            return False
+        with self._lock:
+            if self.get_facts(key) == clean:
+                return True
             try:
-                target.unlink()
+                import cache_privacy
+                cache_privacy.ensure_private_directory(self.root)
+                store.replace_bytes(target, json.dumps({"schema": SCHEMA, "facts": clean}).encode("utf-8"),
+                                    durable=False)
+                self._evict()
+                return True
             except OSError:
-                pass
+                return False
+
+    def delete(self, key: str) -> None:
+        for target in (self._file(key), self._facts_file(key)):
+            if target is not None:
+                try:
+                    target.unlink()
+                except OSError:
+                    pass
 
     def _evict(self) -> None:
         files = []

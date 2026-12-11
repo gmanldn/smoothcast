@@ -31,7 +31,12 @@ CACHE_TTL = 60
 CACHE_NAME = "sc-pipeline-lag-cache.json"
 WORKFLOW = "qualify-test.yml"
 CYCLES = 5
+RUN_ROWS = 30  # every develop push ticks the planner (#3766); look past the no-op ticks
+REAL_RUN_MINUTES = 5  # a no-op or cooldown tick plans and exits within a couple of minutes
 _CHANGES = re.compile(r"Integrated changes:\s*(\d+)")
+COORDINATOR_BRANCH = re.compile(r"^sc/issue-\d+-")  # the integration coordinator only acts on these
+JOB_LOOKUPS = 5  # newest runs whose jobs are inspected to find the last one that started lanes
+_PLAN_JOB = re.compile(r"plan", re.I)
 
 
 def _ts(value: Any) -> float | None:
@@ -45,6 +50,18 @@ def _minutes(now: float, then: float | None) -> float | None:
     return None if then is None else max(0.0, (now - then) / 60)
 
 
+def unactionable(row: dict) -> str | None:
+    """Why the integration coordinator cannot act on this ready PR, or None (unknown fields stay actionable)."""
+    branch = row.get("headRefName")
+    if branch is not None and not COORDINATOR_BRANCH.match(str(branch)):
+        return "branch not sc/issue-N-"
+    if row.get("mergeStateStatus") == "DIRTY" or row.get("mergeable") == "CONFLICTING":
+        return "conflicting"
+    if any("preserved" in json.dumps(c).lower() for c in row.get("statusCheckRollup") or []):
+        return "preserved"
+    return None
+
+
 def build_report(data: dict, now: float) -> dict:
     """Pure: injected facts in, report out. Missing facts stay None, never guessed.
 
@@ -54,12 +71,14 @@ def build_report(data: dict, now: float) -> dict:
     """
     run = data.get("run") or None
     promos = [p for p in data.get("promotions") or [] if isinstance(p, dict)]
+    newest = data.get("newest_run") or None
     out: dict = {
+        "newest_run": None,
         "test_age_min": _minutes(now, data.get("test_ts")),
         "develop_ahead": data.get("ahead"),
         "last_qualify": None,
         "promotions": [],
-        "queue": {"ready": 0, "oldest_min": None, "stalled": False},
+        "queue": {"ready": 0, "oldest_min": None, "stalled": False, "skipped": {}},
         "deferrals": {"pending": 0, "unverified": 0, "oldest_h": None},
         "unavailable": sorted(data.get("unavailable") or []),
     }
@@ -73,15 +92,27 @@ def build_report(data: dict, now: float) -> dict:
             "age_min": _minutes(now, end if done else start),
             "promoted": bool(run_id and any(f"/runs/{run_id}" in str(p.get("body") or "") for p in promos)),
         }
+    if newest:
+        n_end = _ts(newest.get("updatedAt"))
+        n_done = newest.get("status") == "completed"
+        out["newest_run"] = {"status": newest.get("status"), "conclusion": newest.get("conclusion") or None,
+                             "age_min": _minutes(now, n_end if n_done else _ts(newest.get("startedAt") or newest.get("createdAt")))}
     for p in sorted(promos, key=lambda p: str(p.get("mergedAt") or ""), reverse=True)[:CYCLES]:
         m = _CHANGES.search(str(p.get("body") or ""))
         out["promotions"].append({"pr": p.get("number"), "merged_age_min": _minutes(now, _ts(p.get("mergedAt"))),
                                   "changes": int(m.group(1)) if m else None})
-    ages = [a for a in (_minutes(now, _ts(r.get("createdAt"))) for r in data.get("queue") or []
-                        if isinstance(r, dict)) if a is not None]
-    ready = len(data.get("queue") or [])
+    rows = [r for r in data.get("queue") or [] if isinstance(r, dict)]
+    skipped: dict[str, int] = {}
+    live = []
+    for r in rows:
+        why = unactionable(r)
+        if why:
+            skipped[why] = skipped.get(why, 0) + 1
+        else:
+            live.append(r)
+    ages = [a for a in (_minutes(now, _ts(r.get("createdAt"))) for r in live) if a is not None]
     oldest = max(ages) if ages else None
-    out["queue"] = {"ready": ready, "oldest_min": oldest,
+    out["queue"] = {"ready": len(live), "oldest_min": oldest, "skipped": skipped,
                     "stalled": oldest is not None and oldest > QUEUE_STALL_MINUTES}
     pend = [v for v in (data.get("deferrals") or {}).values() if isinstance(v, dict)]
     out["deferrals"] = {
@@ -112,18 +143,24 @@ def render(r: dict) -> list[str]:
     q, d, lq = r["queue"], r["deferrals"], r["last_qualify"]
     lines = [f"test tip age: {_fmt(r['test_age_min'])}; develop ahead of test by "
              f"{'?' if r['develop_ahead'] is None else r['develop_ahead']} commit(s)"]
+    nr = r.get("newest_run")
     if lq:
-        lines.append(f"last qualify: {lq['conclusion'] or lq['status']}, duration {_fmt(lq['duration_min'])}, "
+        lines.append(f"last qualify (started lane jobs): {lq['conclusion'] or lq['status']}, duration {_fmt(lq['duration_min'])}, "
                      f"{_fmt(lq['age_min'])} ago, promoted: {'yes' if lq['promoted'] else 'no'}")
     else:
         lines.append("last qualify: unknown")
+    if nr:
+        lines.append(f"newest qualify run: {nr['conclusion'] or nr['status']}, {_fmt(nr['age_min'])} ago")
     if r["promotions"]:
         lines.append("promotions (newest first): " + ", ".join(
             f"#{p['pr']} {p['changes'] if p['changes'] is not None else '?'} change(s) {_fmt(p['merged_age_min'])} ago"
             for p in r["promotions"]))
     else:
         lines.append("promotions: none found")
+    skipped = q.get("skipped") or {}
     lines.append(f"integration queue: {q['ready']} ready, oldest {_fmt(q['oldest_min'])}"
+                 + (f"; skipped {sum(skipped.values())} not actionable ("
+                    + ", ".join(f"{n} {why}" for why, n in sorted(skipped.items())) + ")" if skipped else "")
                  + (f"; over {QUEUE_STALL_MINUTES} min: coordinator may be stalled" if q["stalled"] else ""))
     oldest_h = "?" if d["oldest_h"] is None else "%.1fh" % d["oldest_h"]
     lines.append(f"certification deferrals: {d['pending']} pending, {d['unverified']} ship-UNVERIFIED, "
@@ -147,15 +184,49 @@ def _cache_path(root: Path) -> Path | None:
     return (root / out.strip()).resolve() / CACHE_NAME if out and out.strip() else None
 
 
+def lanes_started(jobs: Any) -> bool | None:
+    """True when a non-plan job really began; False for zero-job or plan-only runs; None when unknown."""
+    if not isinstance(jobs, list):
+        return None
+    for job in jobs:
+        if isinstance(job, dict) and not _PLAN_JOB.search(str(job.get("name") or "")) \
+                and (_ts(job.get("startedAt")) or 0) > 0 and job.get("conclusion") != "skipped":
+            return True
+    return False
+
+
+def real_run(rows: list, jobs_for: Callable[[dict], Any] | None = None) -> dict | None:
+    """Newest qualification that really ran its lanes, not a plan-only tick or a never-started run.
+
+    With *jobs_for* (row -> gh jobs list, or None if unavailable) the first run that started a
+    non-plan job wins; runs with zero jobs (coalesced/cancelled before starting) and plan-only
+    runs are skipped. Without job facts a tick is told from a qualification by duration; a run
+    still in progress or without timestamps is kept only when nothing better is known.
+    """
+    rows = [r for r in rows if isinstance(r, dict)]
+    unknown = None
+    for i, row in enumerate(rows):
+        started = lanes_started(jobs_for(row)) if jobs_for and i < JOB_LOOKUPS else None
+        if started is True:
+            return row
+        if started is False:
+            continue
+        start, end = _ts(row.get("startedAt") or row.get("createdAt")), _ts(row.get("updatedAt"))
+        if start is not None and end is not None and (end - start) / 60 >= REAL_RUN_MINUTES:
+            return row
+        unknown = unknown or row
+    return unknown if jobs_for or not rows else rows[0]
+
+
 def gh_facts(run: Callable[[list[str]], str | None] = _run) -> dict:
-    """At most three read-only gh calls. A failed call is named in ``unavailable``."""
+    """Three read-only gh listings plus up to five cheap job lookups. A failed call is named in ``unavailable``."""
     calls = {
-        "run": ["gh", "run", "list", "--workflow", WORKFLOW, "--limit", "1", "--json",
+        "run": ["gh", "run", "list", "--workflow", WORKFLOW, "--limit", str(RUN_ROWS), "--json",
                 "status,conclusion,databaseId,createdAt,startedAt,updatedAt"],
         "promotions": ["gh", "pr", "list", "--state", "merged", "--search", "head:promote/test-",
                        "--limit", str(CYCLES), "--json", "number,body,mergedAt"],
         "queue": ["gh", "pr", "list", "--state", "open", "--label", "sc-integration-ready", "--limit", "100",
-                  "--json", "number,createdAt"],
+                  "--json", "number,createdAt,headRefName,mergeStateStatus,mergeable,statusCheckRollup"],
     }
     facts: dict = {"unavailable": []}
     for key, cmd in calls.items():
@@ -167,7 +238,18 @@ def gh_facts(run: Callable[[list[str]], str | None] = _run) -> dict:
         if val is None:
             facts["unavailable"].append(key)
             val = [] if key != "run" else None
-        facts[key] = val[0] if key == "run" and val else (None if key == "run" else val)
+        if key == "run":
+            rows = val if isinstance(val, list) else []
+            facts["newest_run"] = next((r for r in rows if isinstance(r, dict)), None)
+
+            def jobs_for(row: dict) -> Any:
+                try:
+                    return json.loads(run(["gh", "run", "view", str(row.get("databaseId")), "--json", "jobs"]) or "")["jobs"]
+                except (ValueError, KeyError, TypeError):
+                    return None
+
+            val = real_run(rows, jobs_for) if rows else None
+        facts[key] = val
     return facts
 
 
@@ -200,7 +282,7 @@ def gather(root: Path = ROOT, now: float | None = None, run: Callable[[list[str]
     if test_ts is None or ahead is None:
         unavailable.append("git origin/test")
     return {"test_ts": float(test_ts) if test_ts else None, "ahead": int(ahead) if ahead else None,
-            "run": gh["run"], "promotions": gh["promotions"], "queue": gh["queue"],
+            "run": gh["run"], "newest_run": gh.get("newest_run"), "promotions": gh["promotions"], "queue": gh["queue"],
             "deferrals": bc.pending_deferrals(bc.ledger_path(root)), "unavailable": unavailable}
 
 

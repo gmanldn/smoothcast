@@ -535,6 +535,17 @@ def test_transport_on_a_stopped_loop_refuses_without_leaking_its_sockets(monkeyp
     assert made and all(sock.fileno() == -1 for sock in made)
 
 
+def test_retired_loop_refuses_registration_even_if_selector_accepts_it(monkeypatch):
+    loop = mesh_udp.MeshLoop("smoothcast-retired-reader")
+    loop.stop()
+    calls = []
+    monkeypatch.setattr(loop._selector, "register", lambda *args: calls.append(args))
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as reader:
+        with pytest.raises(ValueError, match="Mesh loop is closed"):
+            loop.add_reader(reader, lambda: None)
+    assert calls == []
+
+
 def test_call_later_compacts_cancelled_timers_then_refuses_past_cap(monkeypatch):
     from types import SimpleNamespace
 
@@ -635,3 +646,98 @@ def test_timer_scheduled_by_running_loop_needs_no_socket_wake(loop, monkeypatch)
     assert loop.call_soon_urgent(lambda: loop.call_later(0, done.set))
     assert done.wait(2)
     assert wakes and all(thread is not loop._thread for thread in wakes)
+
+
+def test_publication_reservation_survives_full_timer_heap(monkeypatch):
+    """Real scheduler + real publisher: no further input needed after refusal."""
+    from dataclasses import replace
+    import mesh_state
+    import mesh_model
+
+    monkeypatch.setattr(mesh_udp, "MAX_PENDING_TIMERS", 2)
+    loop = mesh_udp.MeshLoop("smoothcast-publication-reserved")
+    own = mesh_model.NodeRecord(node_id="1" * 32, boot_id="2" * 32,
+                                name="local", rev=1)
+    state = mesh_state.MeshState(own, clock=loop)
+    pub = mesh_state.ViewPublisher(
+        clock=loop, state=state, is_alive=lambda _: True,
+        schedule_publication=loop.call_later_publication)
+    ready = threading.Event()
+    sub = pub.subscribe(on_ready=ready.set)
+    sub.poll()
+    ready.clear()
+    try:
+        assert not loop.call_later(60, lambda: None).cancelled
+        assert not loop.call_later(60, lambda: None).cancelled
+        assert loop.call_later(0, lambda: None).cancelled
+        for rev in range(2, 102):
+            state.set_own(replace(own, rev=rev, name=f"Node {rev}"))
+            pub.changed()
+        assert len(loop._heap) == 3
+        assert loop.call_later_publication(0, lambda: None).cancelled
+        assert loop.call_later(0, lambda: None).cancelled
+        loop.start()
+        assert ready.wait(3)
+        items = sub.poll()
+        assert len(items) == 1 and isinstance(items[0], mesh_state.Delta)
+        assert pub.view.node(own.node_id).rev == 101
+        assert pub.publications == 1
+        # Reservation becomes available again after the previous publication.
+        ready.clear()
+        def change_again():
+            state.set_own(replace(own, rev=102, name="Next"))
+            pub.changed()
+
+        assert loop.call_soon_urgent(change_again)
+        assert ready.wait(3)
+        assert pub.view.node(own.node_id).rev == 102
+    finally:
+        loop.stop()
+        pub.close()
+    assert loop.call_later_publication(0, lambda: None).cancelled
+
+
+def test_cancelled_publication_reservation_is_reusable_and_bounded(monkeypatch):
+    monkeypatch.setattr(mesh_udp, "MAX_PENDING_TIMERS", 1)
+    loop = mesh_udp.MeshLoop("smoothcast-publication-cancel")
+    try:
+        assert not loop.call_later(60, lambda: None).cancelled
+        for _ in range(100):
+            timer = loop.call_later_publication(60, lambda: None)
+            assert not timer.cancelled
+            assert len(loop._heap) <= 2
+            timer.cancel()
+        assert not loop.call_later_publication(60, lambda: None).cancelled
+        assert len(loop._heap) == 2
+        assert loop.call_later_publication(60, lambda: None).cancelled
+    finally:
+        loop.stop()
+
+
+def test_replication_reservations_preserve_ordinary_cap_and_order(monkeypatch):
+    monkeypatch.setattr(mesh_udp, "MAX_PENDING_TIMERS", 1)
+    loop = mesh_udp.MeshLoop("smoothcast-replication-reserve")
+    seen = []
+    finished = threading.Event()
+    try:
+        assert not loop.call_later(0, lambda: seen.append("ordinary")).cancelled
+        for schedule, name in (
+                (loop.call_later_publication, "publication"),
+                (loop.call_later_replication_push, "push"),
+                (loop.call_later_replication_repair, "repair")):
+            for _ in range(20):
+                cancelled = schedule(30, lambda: pytest.fail("cancelled timer ran"))
+                assert not cancelled.cancelled
+                cancelled.cancel()
+            assert not schedule(0, lambda name=name: (
+                seen.append(name), finished.set() if name == "repair" else None)).cancelled
+            assert schedule(0, lambda: pytest.fail("duplicate timer ran")).cancelled
+        assert len(loop._heap) <= 4
+        assert loop.call_later(0, lambda: pytest.fail("ordinary overflow")).cancelled
+        loop.start()
+        assert finished.wait(3)
+        assert seen == ["ordinary", "publication", "push", "repair"]
+    finally:
+        loop.stop()
+    assert loop.call_later_replication_push(0, lambda: None).cancelled
+    assert loop.call_later_replication_repair(0, lambda: None).cancelled

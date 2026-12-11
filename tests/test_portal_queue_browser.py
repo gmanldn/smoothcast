@@ -197,7 +197,8 @@ def test_three_browsers_announce_and_converge_on_move_while_playing():
             assert feedback.get_attribute("role") == "status"
             assert feedback.get_attribute("aria-live") == "polite"
             assert f"Moving {moved_title} from position 2 of 5 to position 3" in feedback.text_content()
-            assert "Waiting for the room to accept the move" in feedback.text_content()
+            # The optimistic announcement names the next list update (#4393).
+            assert "Updating Up Next" in feedback.text_content()
             release.set()
             feedback.filter(
                 has_text=f"{moved_title} moved to position 3 of 5").wait_for(timeout=5000)
@@ -214,7 +215,10 @@ def test_three_browsers_announce_and_converge_on_move_while_playing():
             assert all(page.locator("#queueFeedback").get_attribute("role") == "status"
                        and page.locator("#queueFeedback").get_attribute("aria-live") == "polite"
                        for page in pages)
-            assert "Position 3 of 5" in ann.locator("#queue .queue-item").nth(2).inner_text()
+            row = ann.locator("#queue .queue-item").nth(2)
+            assert row.locator(".queue-position").inner_text() == "03"
+            assert row.get_attribute("aria-posinset") == "3"
+            assert row.get_attribute("aria-setsize") == "5"
         finally:
             release.set()
             browser.close()
@@ -528,12 +532,33 @@ def test_queue_title_drag_reorders_and_file_drop_selects_without_casting():
             rows = page.locator("#queue .queue-item")
             rows.nth(3).wait_for()
             before = rows.locator("strong").all_text_contents()
-            # Chromium starts an HTML5 drag only after intermediate pointer moves.
-            rows.nth(0).locator("[data-queue-drag]").hover()
+            # Use the real pointer gesture; the hover detail animation must
+            # not move the intended target once the native drag begins.
+            handle = rows.nth(0).locator("strong[data-queue-drag]")
+            target_handle = rows.nth(2).locator("strong[data-queue-drag]")
+            target_handle.scroll_into_view_if_needed()
+            handle.hover()
+            start = handle.bounding_box()
+            assert start is not None
+            x, y = start["x"] + start["width"] / 2, start["y"] + start["height"] / 2
             page.mouse.down()
-            target = rows.nth(2).bounding_box()
-            page.mouse.move(target["x"] + target["width"] / 2, target["y"] + target["height"] / 2, steps=8)
-            page.mouse.up()
+            try:
+                page.mouse.move(x + 12, y + 4, steps=4)
+                page.wait_for_function("document.querySelector('#queue').dataset.dragging === 'true'")
+                # Recompute after dragstart collapses hover-only details.
+                target_handle.scroll_into_view_if_needed()
+                target = target_handle.bounding_box()
+                assert target is not None
+                tx, ty = target["x"] + target["width"] / 2, target["y"] + target["height"] / 2
+                assert page.evaluate("([x,y]) => !!document.elementFromPoint(x,y)?.closest('[data-queue-id]')", [tx, ty])
+                page.mouse.move(tx, ty, steps=8)
+                # Chromium needs a subsequent move over the final target to
+                # deliver dragover consistently.
+                page.mouse.move(tx + 1, ty)
+                page.wait_for_function("!!document.querySelector('#queue .drag-target')")
+            finally:
+                page.mouse.up()
+            page.wait_for_function("document.querySelector('#queue').dataset.dragging !== 'true'")
             page.wait_for_function(
                 "(expected) => JSON.stringify([...document.querySelectorAll('#queue [data-queue-id] strong')].map(x=>x.textContent)) === JSON.stringify(expected)",
                 arg=[before[i] for i in (1, 2, 0, 3)])
@@ -622,7 +647,7 @@ def test_panes_are_isolated_at_every_width_and_nested_anchors_clear_navigation(w
                     # must actually be visible, not merely present in the DOM.
                     essentials = {
                         "homePanel": ("homeHeading", "playback", "title", "receiver"),
-                        "queuePanel": ("queueHeading", "queue", "clearQueue"),
+                        "queuePanel": ("queueAddToolbar", "queue", "clearQueue"),
                         "findPanel": ("findHeading", "findInput", "findSubmit"),
                         "mediaPanel": ("mediaHeading", "mediaSearch", "mediaTabVideo"),
                         "meshPanel": ("meshTitle", "localLiveHeading"),
@@ -658,33 +683,108 @@ def test_panes_are_isolated_at_every_width_and_nested_anchors_clear_navigation(w
 
 @pytest.mark.skipif(not OPT_IN, reason="explicit opt-in: installed Playwright Chromium")
 @pytest.mark.parametrize("width", [320, 768, 1440])
-def test_global_transfer_badge_persists_on_other_blades(width):
-    from playwright.sync_api import sync_playwright
-    rig = PortalRig()
+def test_global_transfer_badge_persists_on_other_blades(width, tmp_path):
+    from io import BytesIO
+    from types import SimpleNamespace
+
+    from playwright.sync_api import sync_playwright, expect
+
+    import portal_uploads
+
+    # Exercise the authoritative server projection for BOTH polling and SSE.
+    # Intercepting only /api/status creates a fictitious transfer that the next
+    # real event legitimately removes.
+    now = [100.0]
+    uploads = portal_uploads.UploadManager(
+        tmp_path / "uploads", clock=lambda: now[0],
+        disk_usage=lambda _: SimpleNamespace(free=10 * 1024**3))
+    try:
+        created = uploads.create("test-transfer-owner", "Clip.mp4", 100, queue_only=True)
+        now[0] += portal_uploads.CHECKPOINT_SECONDS + 1
+        uploads.append("test-transfer-owner", created["id"], "bytes 0-39/100", 40, BytesIO(b"x" * 40))
+        uploads.append("test-transfer-owner", created["id"], "bytes 40-49/100", 10, BytesIO(b"x" * 10))
+        row, = uploads.room_transfers()
+        assert (row["received"], row["committed"], row["size"]) == (50, 40, 100)
+        rig = PortalRig(uploads=uploads)
+        rig.server.pin_required = False
+        try:
+            with sync_playwright() as pw:
+                browser = pw.chromium.launch(headless=True, args=["--disable-background-networking"])
+                page = browser.new_page(viewport={"width": width, "height": 800}, service_workers="block")
+                try:
+                    page.goto(f"http://{rig.host}/", wait_until="domcontentloaded")
+                    badge = page.locator("#barTransfers")
+                    assert not badge.is_visible()
+                    page.locator("#name").fill("Transfer indicator")
+                    page.locator("#loginForm button").click()
+                    page.locator("#dashboard").wait_for()
+                    expect(badge).to_be_visible()
+                    expect(badge).to_have_attribute("aria-label", "1 file transfer · 50% · Open Queue")
+                    page.locator('nav a[href="#findPanel"]').click()
+                    assert badge.is_visible()
+                    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                    # A real change must reach the client on the existing status
+                    # transport while another pane is selected.
+                    uploads.append("test-transfer-owner", created["id"], "bytes 50-59/100", 10, BytesIO(b"x" * 10))
+                    expect(badge).to_have_attribute("aria-label", "1 file transfer · 60% · Open Queue")
+                    assert badge.is_visible()
+                    badge.click()
+                    page.locator("#queuePanel").wait_for()
+                    expect(page.locator("#queue")).to_contain_text("Durably saved 40 B")
+                finally:
+                    browser.close()
+        finally:
+            rig.close()
+    finally:
+        uploads.close()
+
+
+@pytest.mark.skipif(not OPT_IN, reason="explicit opt-in: installed Playwright Chromium")
+@pytest.mark.parametrize("width", [320, 1440])
+def test_active_queue_details_expand_and_accepted_rows_are_compact(width):
+    from playwright.sync_api import sync_playwright, expect
+
+    rig = PortalRig(queue=[{"id": "accepted", "title": "Accepted film", "media_kind": "video", "duration": 90}])
     rig.server.pin_required = False
-    origin = f"http://{rig.host}"
     try:
         with sync_playwright() as pw:
             browser = pw.chromium.launch(headless=True, args=["--disable-background-networking"])
-            page = browser.new_page(viewport={"width": width, "height": 800}, service_workers="block")
+            page = browser.new_page(viewport={"width": width, "height": 800}, service_workers="block", reduced_motion="reduce")
             try:
-                page.goto(origin + "/", wait_until="domcontentloaded")
-                assert not page.locator("#barTransfers").is_visible()
-                page.locator("#name").fill("Transfer indicator")
+                page.goto(f"http://{rig.host}/", wait_until="domcontentloaded")
+                page.locator("#name").fill("Adaptive queue")
                 page.locator("#loginForm button").click()
-                page.locator("#dashboard").wait_for()
-                page.evaluate("""() => {
-                  renderRoomTransfers({room_transfers:[{id:'synthetic', title:'Clip', stage:'receiving',
-                    received:50, committed:40, size:100, intent:'queue'}]});
-                }""")
-                page.locator("#barTransfers").wait_for()
-                assert "50%" in page.locator("#barTransfers").get_attribute("aria-label")
-                page.locator('nav a[href="#findPanel"]').click()
-                assert page.locator("#barTransfers").is_visible()
+                page.locator('nav a[href="#queuePanel"]').first.click()
+                accepted = page.locator('#queue [data-queue-id="accepted"]')
+                expect(accepted).to_be_visible()
+                expect(accepted).to_have_attribute("data-expanded", "false")
+                page.mouse.move(0, 0)
+                details = accepted.locator(".queue-row-inspect")
+                expect(details).to_be_hidden()
+                compact = accepted.bounding_box()["height"]
+                accepted.focus()
+                expect(details).to_be_visible()
+                assert accepted.bounding_box()["height"] > compact
+                page.locator("#queueHeading").focus()
+                expect(details).to_be_hidden()
+                accepted.hover()
+                expect(details).to_be_visible()
+                page.mouse.move(0, 0)
+                expect(details).to_be_hidden()
+                page.evaluate("""() => renderRoomTransfers({room_transfers:[{id:'transfer', title:'Incoming clip', stage:'receiving', received:5000000, committed:4000000, size:10000000, media_kind:'video', intent:'queue'}]})""")
+                active = page.locator('#queue [data-incoming-id="stransfer"]')
+                expect(active).to_have_attribute("data-expanded", "true")
+                expect(active.locator(".queue-row-inspect")).to_be_visible()
+                expect(active).to_contain_text("50%")
+                expect(active).to_contain_text("Durable bytes")
+                expect(active).to_contain_text("Time left")
+                assert active.locator("progress").evaluate("e => e.value") == 5000000
+                page.evaluate("""() => renderRoomTransfers({room_transfers:[{id:'transfer', title:'Incoming clip', stage:'verifying', received:10000000, committed:10000000, size:10000000, media_kind:'video', intent:'queue'}]})""")
+                expect(active).to_contain_text("Checking")
+                page.evaluate("() => renderRoomTransfers({room_transfers:[]})")
+                expect(active).to_have_count(0)
+                expect(accepted).to_have_attribute("data-expanded", "false")
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-                page.locator("#barTransfers").click()
-                page.locator("#queuePanel").wait_for()
-                assert page.locator("#queue").inner_text().find("Durably saved 40 B") >= 0
             finally:
                 browser.close()
     finally:

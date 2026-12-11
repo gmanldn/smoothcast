@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Rank test modules using already-produced JUnit evidence; never rerun pytest."""
+"""Profile existing JUnit and hosted job durations; never rerun tests."""
 from __future__ import annotations
 
 import argparse
 from collections import defaultdict
+from datetime import datetime
+import json
 import math
 from pathlib import Path
 import re
@@ -62,15 +64,65 @@ def render(rows: list[tuple[str, float, int, int, int]], limit: int = 15) -> str
     return "\n".join(lines) + "\n"
 
 
+
+def job_cost(path: Path, limit: int = 15) -> str:
+    """Summarise completed jobs from one API response, without guessing dependencies."""
+    with path.open("rb") as stream:
+        raw = stream.read(2 * 1024 * 1024 + 1)
+    if len(raw) > 2 * 1024 * 1024:
+        raise ValueError("job response exceeds budget")
+    data = json.loads(raw)
+    if not isinstance(data, dict):
+        raise ValueError("invalid job response")
+    jobs = data.get("jobs")
+    if not isinstance(jobs, list) or len(jobs) > 100 or data.get("total_count") != len(jobs):
+        raise ValueError("incomplete job response")
+    rows = []
+    seen = set()
+    for job in jobs:
+        if not isinstance(job, dict) or type(job.get("id")) is not int or job["id"] in seen:
+            raise ValueError("invalid or duplicate job")
+        seen.add(job["id"])
+        if job.get("status") != "completed" or job.get("conclusion") == "skipped":
+            continue
+        start, end = job.get("started_at"), job.get("completed_at")
+        if not isinstance(start, str) or not isinstance(end, str):
+            raise ValueError("missing completed job timestamps")
+        start = datetime.fromisoformat(start.replace("Z", "+00:00"))
+        end = datetime.fromisoformat(end.replace("Z", "+00:00"))
+        if start.tzinfo is None or end.tzinfo is None:
+            raise ValueError("job timestamps must include timezone")
+        seconds = (end - start).total_seconds()
+        if not 0 <= seconds <= 86400:
+            raise ValueError("invalid job duration")
+        # Never interpolate arbitrary markdown or HTML from remote job metadata.
+        name = re.sub(r"[^A-Za-z0-9 ._()/+:-]", "?", str(job.get("name", "")))[:160]
+        status = re.sub(r"[^a-z_]", "", str(job.get("conclusion", "")))[:32]
+        rows.append((seconds, name, status, start, end))
+    if not rows:
+        raise ValueError("no completed jobs")
+    elapsed = (max(row[4] for row in rows) - min(row[3] for row in rows)).total_seconds()
+    total = sum(row[0] for row in rows)
+    lines = ["### Hosted qualification cost (completed jobs only)",
+             f"{len(rows)} completed non-skipped jobs; {total / 60:.1f} runner-minutes; "
+             f"{elapsed / 60:.1f} minutes from first start to last finish.",
+             "Runner-minutes are summed job durations, not billed minutes or a dependency critical path.",
+             "", "| Longest completed jobs | Minutes | Result |", "|---|---:|---|"]
+    for seconds, name, status, _, _ in sorted(rows, key=lambda row: (-row[0], row[1]))[:limit]:
+        lines.append(f"| {name} | {seconds / 60:.1f} | {status} |")
+    return "\n".join(lines) + "\n"
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("report", type=Path)
+    parser.add_argument("--jobs", action="store_true", help="profile a bounded GitHub jobs JSON response")
     parser.add_argument("--limit", type=int, choices=range(1, 51), default=15)
     args = parser.parse_args(argv)
     try:
-        print(render(profile(args.report), args.limit), end="")
-    except (OSError, ValueError, ET.ParseError) as exc:
-        print(f"JUnit profiling unavailable: {type(exc).__name__}", file=sys.stderr)
+        print(job_cost(args.report, args.limit) if args.jobs else render(profile(args.report), args.limit), end="")
+    except (OSError, ValueError, TypeError, RecursionError, ET.ParseError) as exc:
+        print(f"CI profiling unavailable: {type(exc).__name__}", file=sys.stderr)
         return 1
     return 0
 

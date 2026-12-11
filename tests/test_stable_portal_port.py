@@ -13,7 +13,7 @@ def _server(address):
 
 
 def test_automatic_port_is_canonical_and_custom_high_ports_are_preserved():
-    assert portal.preferred_room_port(0) == 8080
+    assert portal.preferred_room_port(0) == 666
     assert portal.preferred_room_port(51000) == 51000
     for invalid in (-1, 1024, 49151, 65536, True, "50000"):
         try:
@@ -106,13 +106,14 @@ def test_canonical_port_collision_tries_bounded_alternatives_on_same_interface(m
 
     def bind(address, *args, **kwargs):
         attempts.append(address)
-        if address[1] in (8080, 8081):
+        if address[1] in (666, 667):
             raise OSError(errno.EADDRINUSE, "occupied")
         return sentinel
 
     monkeypatch.setattr(portal, "_PortalHTTPServer", bind)
-    assert _server(("192.168.0.200", 8080)) == (sentinel, True)
-    assert attempts == [("192.168.0.200", p) for p in (8080, 8081, 8082)]
+    monkeypatch.setattr(portal, "PREFERRED_PORT_WAIT_S", 0)
+    assert _server(("192.168.0.200", 666)) == (sentinel, True)
+    assert attempts == [("192.168.0.200", p) for p in (666, 667, 668)]
 
 
 def test_web_preference_marks_explicit_port_and_auto_clears_it():
@@ -126,3 +127,22 @@ def test_web_preference_marks_explicit_port_and_auto_clears_it():
     result = portal_host_ops.settings_update(cfg, {"key": "portal_port", "value": 0},
                                              save=lambda _: None)
     assert cfg["portal_port_custom"] is False and result["portal_port"] == 0
+
+
+def test_automatic_node_port_exhaustion_uses_bounded_unprivileged_fallback(monkeypatch):
+    import errno
+    attempts = []
+    sentinel = object()
+
+    def bind(address, *args, **kwargs):
+        attempts.append(address)
+        if 666 <= address[1] <= 675:
+            raise OSError(errno.EADDRINUSE, "occupied")
+        return sentinel
+
+    monkeypatch.setattr(portal, "_PortalHTTPServer", bind)
+    monkeypatch.setattr(portal, "PREFERRED_PORT_WAIT_S", 0)
+    host = "192.168.0.200"
+    assert _server((host, 666)) == (sentinel, True)
+    assert attempts == [(host, p) for p in range(666, 676)] + [(host, portal.FALLBACK_ROOM_PORT)]
+    assert portal.FALLBACK_ROOM_PORT >= 1024

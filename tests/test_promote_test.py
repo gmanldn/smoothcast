@@ -4,6 +4,7 @@ Pure decision logic plus checked-in workflow contracts. No network, GitHub API,
 GTK or subprocesses.
 """
 from pathlib import Path
+import re
 import sys
 
 import pytest
@@ -117,14 +118,21 @@ def test_version_label_reads_constants_without_executing_source():
 def test_qualification_never_blocks_develop_and_never_cancels_a_running_cycle():
     text = workflow("qualify-test.yml")
     events = text.split("\non:\n", 1)[1].split("\npermissions:\n", 1)[0]
+    # #3766: every develop push ticks (the cron proved 6-8 h apart); the cron stays as fallback.
     assert "    - cron: '7,37 * * * *'" in events
-    assert "push:" not in events and "pull_request" not in events and "paths" not in events
+    assert "  push:\n    branches: [develop]\n" in events
+    assert "pull_request" not in events and "paths" not in events and "tags" not in events
     assert '--cadence' in text
     assert "  group: smoothcast-qualify-test\n  cancel-in-progress: false\n" in text
+    assert "recovery-dispatch:" not in text
+    assert "needs: [plan, regressions, verify, browser-journeys, strict-release, close-tested, promote, report-incomplete, mark, record-outcome]" in text
+    assert "-f continuation=true" in text
+    assert text.count("group: smoothcast-test-promotion-writer") == 2
+    assert text.count("queue: max") == 2
     assert "github.sha" not in text.split("concurrency:", 1)[1].split("jobs:", 1)[0]
     assert "ref: ${{ github.sha }}" in text
     # Only issue bookkeeping is advisory; qualification lanes cannot ignore red.
-    for lane in ("regressions", "verify", "promote"):
+    for lane in ("regressions", "verify", "browser-journeys", "strict-release", "promote"):
         section = text.split(f"\n  {lane}:\n", 1)[1].split("\n  #", 1)[0]
         assert "continue-on-error" not in section
 
@@ -133,7 +141,7 @@ def test_every_lane_is_forced_to_run_and_skipped_or_cancelled_never_promotes():
     text = workflow("qualify-test.yml")
     assert "uses: ./.github/workflows/develop-regressions.yml\n    with:\n      full: true" in text
     assert "uses: ./.github/workflows/verify.yml\n    with:\n      lane: full" in text
-    assert "needs: [plan, regressions, verify]" in text
+    assert "needs: [plan, regressions, verify, browser-journeys]" in text
     assert "!contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped')" in text
     # Baseline-relative (#3697): failed lanes are judged by promote_test.py, never ignored.
     assert '--lane "regressions=$REGRESSIONS" --lane "verify=$VERIFY"' in text
@@ -143,8 +151,11 @@ def test_every_lane_is_forced_to_run_and_skipped_or_cancelled_never_promotes():
     gate = workflow("develop-regressions.yml")
     assert 'if [ "$FORCE_FULL" = true ]; then\n            echo "class=minor_major"' in gate
     assert gate.index("release_class.py --before") < gate.index('echo "class=minor_major"')
-    # The reused gate must not share a queue with per-push runs, which would cancel it.
-    assert "${{ github.ref }}${{ inputs.full && '-qualify' || '' }}" in gate
+    # Full qualification has a run-specific queue; ordinary pushes coalesce
+    # separately and neither may preempt a running qualification.
+    concurrency = gate.split("\nconcurrency:\n", 1)[1].split("\njobs:", 1)[0]
+    assert "group: smoothcast-develop-regression-${{ github.ref }}${{ inputs.full && format('-qualify-{0}', github.run_id) || '' }}" in concurrency
+    assert "cancel-in-progress: false" in concurrency
     verify = workflow("verify.yml")
     assert 'if [ "$FORCE_LANE" = full ]; then' in verify
     # A manual Verify run has no inputs (null): the native suite must still run.
@@ -153,16 +164,35 @@ def test_every_lane_is_forced_to_run_and_skipped_or_cancelled_never_promotes():
     assert "      skip_native_suite: true" in text
 
 
+def assert_no_main_branch_reference(text):
+    executable = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
+    # Match the branch token, not incidental words such as "remain".
+    assert not re.search(r"(?<![A-Za-z0-9_])main(?![A-Za-z0-9_])", executable)
+
+
+@pytest.mark.parametrize("reference", ["git push origin main", "refs/heads/main", "ref: main", "origin/main"])
+def test_main_branch_reference_guard_rejects_executable_references(reference):
+    with pytest.raises(AssertionError):
+        assert_no_main_branch_reference(reference)
+
+
+def test_main_branch_reference_guard_accepts_incidental_words_and_comments():
+    assert_no_main_branch_reference("# main is owner-controlled\nsetup/wheel remain required")
+
+
 def test_job_token_is_read_only_and_main_is_never_touched():
     text = workflow("qualify-test.yml")
     promote = text.split("\n  promote:\n", 1)[1]
     assert "permissions:\n  contents: read\n  actions: read\n" in text
-    assert ": write" not in text
+    # Dispatch alone can request a workflow; no branch-write permissions.
+    dispatch = text.split("  continue-qualification:\n", 1)[1]
+    assert "actions: write" in dispatch and text.count(": write") == 1
+    assert "contents: write" not in text and "SC_PATCH_TOKEN" not in dispatch
     # Only the owner token passes the test ruleset; no silent job-token fallback.
     assert "GH_TOKEN: ${{ secrets.SC_PATCH_TOKEN }}\n" in promote
     assert 'test -n "$GH_TOKEN"' in promote
     assert "persist-credentials: false" in promote
-    assert "main" not in text.replace("# main is owner-controlled", "")
+    assert_no_main_branch_reference(text)
     source = (ROOT / "scripts/ci/promote_test.py").read_text(encoding="utf-8")
     assert '"force": False' in source and "refs/heads/main" not in source
     assert "gh pr merge" not in text and "promote_release.py" not in text
@@ -238,16 +268,36 @@ def test_mark_refuses_unrelated_ranges_and_bounds_each_run(monkeypatch, capsys):
     assert "1 ticket(s) over the 2-per-run limit" in capsys.readouterr().out
 
 
+def test_verify_portable_matrix_has_attributed_worker_timeout_and_preserves_coverage():
+    verify = workflow("verify.yml")
+    job = verify.split("    name: Portable regressions (Python ", 1)[1].split(
+        "\n  portable-tests-native:", 1)[0]
+    assert "'pytest-timeout>=2.3,<3'" in job
+    assert "python scripts/ci/native_watchdog_probe.py" in job
+    assert "timeout-minutes: 35" in job
+    assert job.count("timeout-minutes: 28") == 2
+    commands = [line for line in job.splitlines() if "run: python -m pytest -q tests" in line]
+    assert len(commands) == 2
+    for command in commands:
+        assert "-n auto --timeout=180 --timeout-method=thread --max-worker-restart=8" in command
+        assert "--junitxml=verify-results.xml" in command
+    assert "--cov=src --cov-report=term --cov-fail-under=38" in commands[1]
+    assert 'coverage report --include="src/settings_catalog.py" --fail-under=97' in job
+    assert "if: always()" in job
+
+
 def test_green_runs_mark_covered_tickets_with_the_owner_token_and_never_turn_red():
     text = workflow("qualify-test.yml")
     plan = text.split("\n  plan:\n", 1)[1].split("\n  regressions:\n", 1)[0]
     assert "previous_test: ${{ steps.plan.outputs.previous_test }}" in plan
     mark = text.split("\n  mark:\n", 1)[1]
     assert "needs: [plan, regressions, verify, promote]" in mark
-    # Red runs mark only tickets outside every new failing test's scope; cancelled lanes mark nothing.
+    # Only an actual branch promotion gets the bulk delivery notice.
     assert "needs.promote.result == 'success'" in mark
+    assert "needs.promote.outputs.promoted == 'true'" in mark
     assert "!contains(needs.*.result, 'cancelled')" in mark
-    assert '[ "$PROMOTED" != true ]' in mark and "--scoped" in mark
+    assert "--scoped" not in mark
+    assert "needs: [plan, regressions, verify, browser-journeys]" in text
     assert '--known-red "${KNOWN_RED:-0}"' in mark
     assert "GH_TOKEN: ${{ secrets.SC_PATCH_TOKEN }}\n" in mark
     assert '--from "$PREVIOUS_TEST" --sha "$GITHUB_SHA"' in mark
@@ -257,12 +307,16 @@ def test_green_runs_mark_covered_tickets_with_the_owner_token_and_never_turn_red
 
 @pytest.mark.parametrize("event, same, seconds, expected", [
     ("schedule", True, 3600, False),
-    ("schedule", False, 1799, False),
+    ("schedule", False, 1799, True),
     ("schedule", False, 1800, True),
     ("workflow_dispatch", True, 3600, True),
-    ("workflow_dispatch", True, 100, False),
+    ("workflow_dispatch", True, 100, True),
+    # A new SHA is admitted immediately; deterministic same-SHA reds wait.
+    ("push", True, 3600, False),
+    ("push", False, 1799, True),
+    ("push", False, 1800, True),
 ])
-def test_half_hour_admission_and_unchanged_red_snapshot(event, same, seconds, expected):
+def test_immediate_admission_and_unchanged_red_snapshot(event, same, seconds, expected):
     from datetime import datetime, timezone
     now = 2_000_000_000
     stamp = lambda value: datetime.fromtimestamp(value, timezone.utc).isoformat()  # noqa: E731
@@ -286,6 +340,23 @@ def test_idle_noop_does_not_spend_qualification_budget():
     assert pt.qualification_due("owner/repo", "a" * 40, 43, "schedule", 2_000_000_000, get)[0]
 
 
+@pytest.mark.parametrize("conclusions, expected_calls", [
+    (["failure", "cancelled", "cancelled"], 1),
+    (["cancelled", "timed_out", "cancelled"], 2),
+    (["cancelled", "failure", "cancelled"], 2),
+])
+def test_cadence_stops_querying_history_after_decisive_attempt(conclusions, expected_calls):
+    calls = []
+    def get(path):
+        if "/jobs?" not in path:
+            return {"workflow_runs": [{"id": i + 1, "conclusion": result}
+                                     for i, result in enumerate(conclusions)]}
+        calls.append(path)
+        return {"jobs": [{"name": "Verify / Test lane", "started_at": "t", "conclusion": "success"}]}
+    assert not pt.qualification_due("owner/repo", "a" * 40, 99, "push", 2_000_000_000, get)[0]
+    assert len(calls) == expected_calls
+
+
 def test_cadence_refuses_unreadable_history():
     with pytest.raises(pt.PromoteError, match="history"):
         pt.qualification_due("owner/repo", "a" * 40, 43, "schedule",
@@ -305,3 +376,365 @@ def test_mark_dry_run_lists_tickets_and_writes_nothing(monkeypatch, capsys):
                     "--known-red", "3"]) == 0
     assert writes == []
     assert "would mark 2 ticket(s)" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("event, ok", [("push", True), ("schedule", True), ("workflow_dispatch", True),
+                                       ("workflow_run", False), ("pull_request", False), ("", False)])
+def test_plan_cadence_admits_only_known_tick_events(monkeypatch, capsys, event, ok):
+    """#3766: push ticks go through the same half-hour budget; unknown events fail closed."""
+    sha = "a" * 40
+    monkeypatch.setattr(pt, "remote_tip", lambda branch: sha if branch == pt.DEVELOP else "b" * 40)
+    monkeypatch.setattr(pt, "is_ancestor", lambda old, new: old != sha or new == sha)
+    seen = []
+    monkeypatch.setattr(pt, "qualification_due",
+                        lambda repo, s, run_id, ev, now, get: (seen.append(ev), (False, "cooldown"))[1])
+    monkeypatch.setenv("GITHUB_RUN_ID", "99")
+    monkeypatch.setenv("GITHUB_EVENT_NAME", event)
+    monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
+    code = pt.main(["plan", "--sha", sha, "--cadence"])
+    out = capsys.readouterr().out
+    if ok:
+        assert code == 0 and seen == [event]
+        assert "qualify=false" in out and "reason=cooldown" in out
+    else:
+        assert code == 1 and not seen and "qualify=" not in out
+
+
+def _held(monkeypatch, capsys, scoped):
+    monkeypatch.setattr(pt, "is_ancestor", lambda old, new: True)
+    monkeypatch.setattr(pt, "git", lambda *a: "fix (Refs #4)\nfeat (Refs #5 #6)")
+    monkeypatch.setattr(pt, "scoped_tickets", scoped)
+    monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
+    code = pt.main(["held", "--from", "2" * 40, "--sha", "1" * 40, "--lane", "regressions=failure",
+                    "--lane", "verify=success", "--run-id", "7", "--evidence-dir", "/nowhere"])
+    return code, capsys.readouterr().out
+
+
+def test_held_lists_tickets_a_new_failing_test_touches(monkeypatch, capsys):
+    """#3766: the snapshot closure sweep reuses mark --scoped scoping; held = covered minus clear."""
+    code, out = _held(monkeypatch, capsys, lambda args, sha, prev, tickets: ([4, 6], "note"))
+    assert code == 0 and out.strip().splitlines()[-1] == "held=5"
+    code, out = _held(monkeypatch, capsys, lambda args, sha, prev, tickets: (tickets, ""))
+    assert code == 0 and out.strip().splitlines()[-1] == "held="
+
+
+def test_held_is_all_when_evidence_cannot_be_scoped(monkeypatch, capsys):
+    def refuse(*a):
+        raise pt.PromoteError("scoped marking refused: lane crashed")
+    code, out = _held(monkeypatch, capsys, refuse)
+    assert code == 0 and out.strip().splitlines()[-1] == "held=all"
+
+
+def test_strict_release_cannot_promote_with_advisory_browser_or_skipped_fake_receiver():
+    text = workflow("qualify-test.yml")
+    gate = text.split("\n  strict-release:\n", 1)[1].split("\n  promote:\n", 1)[0]
+    promote = text.split("\n  promote:\n", 1)[1].split("\n  mark:\n", 1)[0]
+    assert "needs: [plan, regressions, verify, browser-journeys]" in gate
+    assert "jobs = pt.strict_run_jobs(repo, run_id, attempt, sha)" in gate
+    assert gate.count("check_run_identity()") == 3
+    assert "strict_required_failures(jobs, macos_advisory=advisory)" in gate
+    assert "None, strict=True, macos_advisory=advisory)" in gate
+    assert 'browser.parse_junit(Path(os.environ["BROWSER_JUNIT"]))' in gate
+    assert "browser.verdict(0, counts)" in gate
+    assert 'run.get("head_sha") != sha' in gate
+    assert 'run.get("run_attempt")' in gate
+    assert '("REGRESSIONS", "VERIFY", "BROWSER")' in gate
+    assert "needs: [plan, regressions, verify, browser-journeys, strict-release]" in promote
+    assert 'if [ "$series" = "2.7" ] || [ "$series" = "2.6" ]; then STRICT=--strict; fi' in promote
+    assert promote.index('"$STRICT_RELEASE" != success') < promote.index('promote "${common[@]}"')
+    assert '--lane "browser=$BROWSER" --lane "strict-release=$STRICT_RELEASE"' in promote
+    assert "strict qualification cannot seed a baseline" in promote
+
+
+def test_incomplete_admitted_run_reports_without_artifacts_or_promotion(monkeypatch):
+    sha, test = "a" * 40, "b" * 40
+    monkeypatch.setattr(pt, "remote_tip", lambda branch: test)
+    monkeypatch.setattr(pt, "is_ancestor", lambda old, new: old == new)
+    monkeypatch.setattr(pt, "git", lambda *args: "42")
+    monkeypatch.setattr(pt, "_tracking_issues", lambda repo: [2142])
+    def no_judge(*args):
+        pytest.fail("incomplete lanes cannot be judged as complete")
+    monkeypatch.setattr(pt, "judge", no_judge)
+    writes = []
+    monkeypatch.setattr(pt, "api", lambda path, method="GET", payload=None:
+                        {} if method == "GET" else writes.append((path, method, payload)))
+    assert pt.main(["red", "--sha", sha, "--run-url", "run",
+                    "--lane", "regressions=failure", "--lane", "browser=cancelled",
+                    "--lane", "promotion=skipped", "--run-id", "42", "--evidence-dir", "missing"]) == 0
+    assert len(writes) == 1
+    path, method, payload = writes[0]
+    assert path.endswith("/issues/2142") and method == "PATCH"
+    assert "qualification was incomplete" in payload["body"]
+    assert "browser: cancelled; no qualification evidence" in payload["body"]
+    assert "promotion: skipped; no qualification evidence" in payload["body"]
+
+
+def test_incomplete_report_never_attempts_a_promotion_or_runs_on_idle_ticks():
+    text = workflow("qualify-test.yml")
+    report = text.split("\n  report-incomplete:\n", 1)[1].split("\n  mark:\n", 1)[0]
+    assert "needs.plan.outputs.qualify == 'true'" in report
+    assert "needs.promote.result == 'skipped'" in report
+    assert "needs.promote.result == 'failure'" in report
+    assert "needs.promote.outputs.red_recorded != 'true'" in report
+    assert 'PROMOTION: ${{ needs.promote.result }}' in report
+    assert '--lane "promotion=$PROMOTION-before-report"' in report
+    assert 'case "$PROMOTION" in skipped|failure)' in report
+    assert "promote_test.py red" in report
+    assert "promote_test.py promote" not in report
+    assert "download-artifact" not in report
+    assert "exit 1" in report
+    assert "cancel-in-progress: false" in text
+
+
+
+def test_outcome_record_is_separate_from_retry_marker_and_branch_writes():
+    text = workflow("qualify-test.yml")
+    record = text.split("\n  record-outcome:\n", 1)[1].split("\n  # A push", 1)[0]
+    assert "needs.plan.outputs.qualify == 'true'" in record
+    assert "needs.promote.result ==" not in record
+    assert "needs.promote.outputs.promoted" in record
+    assert "needs.promote.outputs.red_recorded" in record
+    assert "needs.report-incomplete.result" in record
+    assert "GITHUB_RUN_ATTEMPT" in record
+    assert "qualification-outcome-${{ github.sha }}-${{ github.run_attempt }}" in record
+    assert "SC_PATCH_TOKEN" not in record and "promote_test.py" not in record
+    assert "if-no-files-found: error" in record
+
+
+def test_promotion_red_receipt_is_only_written_after_successful_reporting():
+    text = workflow("qualify-test.yml")
+    promote = text.split("\n  promote:\n", 1)[1].split("\n  report-incomplete:\n", 1)[0]
+    assert "red_recorded: ${{ steps.promote.outputs.red_recorded }}" in promote
+    red_call = 'python3 scripts/ci/promote_test.py red "${common[@]}" | tee -a "$GITHUB_STEP_SUMMARY"'
+    receipt = 'printf \'red_recorded=true\\n\' >> "$GITHUB_OUTPUT"'
+    assert promote.count(receipt) == 2
+    assert promote.count(red_call + "\n            " + receipt) == 2
+    assert "set -euo pipefail" in promote
+
+
+def test_refused_promotion_names_the_missing_pull_request_permission(monkeypatch, capsys):
+    """#4833: a contents-only token pins the branch but cannot open the promotion record."""
+    sha, test = "a" * 40, "b" * 40
+    monkeypatch.setattr(pt, "remote_tip", lambda branch: test if branch == pt.TEST else sha)
+    monkeypatch.setattr(pt, "is_ancestor", lambda old, new: (old, new) != (sha, test))
+
+    def git(*args):
+        if args[0] == "show":
+            return "MAJOR = 2\nMINOR = 6\nPATCH = 775\n"
+        return "1" if args[0] == "rev-list" else "user (Refs #1)"
+    monkeypatch.setattr(pt, "git", git)
+
+    def api(path, method="GET", payload=None, ok_missing=False):
+        if method == "POST" and path.endswith("/pulls"):
+            raise pt.PromoteError("gh api POST repos/owner/repo/pulls failed: "
+                                  "gh: Resource not accessible by personal access token (HTTP 403)")
+        return {} if method == "POST" else []
+    monkeypatch.setattr(pt, "api", api)
+    assert pt.main(["promote", "--sha", sha, "--run-url", "u", "--lane", "verify=success"]) == 1
+    message = capsys.readouterr().err
+    assert "Pull requests: read and write" in message and "test is unchanged" in message
+
+
+def test_early_rejection_never_guesses_from_known_red_or_missing_receipt():
+    job = pt.qb.REQUIRED_JOBS[0]
+    jobs = {job: "failure", "Browser journeys (release evidence)": None}
+    baseline = {job: frozenset({"a::old"})}
+    assert pt.definitive_rejection(jobs, {job: baseline[job]}, baseline, strict=False) == []
+    assert pt.definitive_rejection(jobs, {}, baseline, strict=False) == []
+    assert pt.definitive_rejection(jobs, {job: frozenset({"a::new"})}, baseline, strict=False)
+    assert pt.definitive_rejection(jobs, {}, baseline, strict=True)
+    assert pt.definitive_rejection({"Verify / Ruff lint": "failure"}, {}, None, strict=False)
+    assert not pt.definitive_rejection({"Verify / Ruff lint": None}, {}, None, strict=False)
+
+
+@pytest.mark.parametrize("proof,other,older,attempted,expected", [
+    (True, False, True, False, True),
+    (False, False, True, False, False),
+    (True, True, True, False, False),
+    (True, False, False, False, False),
+    (True, False, True, True, False),
+])
+def test_recovery_slot_requires_definitive_parent_and_unattempted_descendant(proof, other, older, attempted, expected):
+    sha, prior = "a" * 40, "b" * 40
+    def get(path):
+        if "status=in_progress" in path:
+            return {"workflow_runs": [{"id": 1}, {"id": 2}] + ([{"id": 3}] if other else [])}
+        if path.endswith("/runs/1"):
+            return {"id": 1, "head_branch": "develop", "head_sha": prior if older else sha,
+                    "path": ".github/workflows/qualify-test.yml"}
+        if path.endswith("/runs/1/jobs?per_page=100"):
+            return {"jobs": [{"name": pt.RECOVERY_JOB, "status": "in_progress"}] if proof else []}
+        if "head_sha=" in path:
+            return {"workflow_runs": [{"id": 4}] if attempted else []}
+        if path.endswith("/runs/4/jobs?per_page=100"):
+            return {"jobs": [{"name": "Verify / Test lane", "started_at": "t", "conclusion": "failure"}]}
+        raise AssertionError(path)
+    assert pt.recovery_admission("owner/repo", sha, 2, 1, get=get,
+                                 ancestor=lambda old, new: old == prior and new == sha)[0] is expected
+
+
+def test_ordinary_slot_does_not_overlap_an_active_recovery():
+    assert not pt.recovery_admission("owner/repo", "a" * 40, 2, None,
+                                     get=lambda path: {"workflow_runs": [{"id": 1}, {"id": 2}]})[0]
+    assert pt.recovery_admission("owner/repo", "a" * 40, 2, None,
+                                 get=lambda path: {"workflow_runs": [{"id": 2}]})[0]
+
+
+def test_superseded_red_does_not_reopen_tracking_issue(monkeypatch):
+    sha, test = "a" * 40, "b" * 40
+    monkeypatch.setattr(pt, "remote_tip", lambda branch: test)
+    monkeypatch.setattr(pt, "is_ancestor", lambda old, new: old == sha and new == test)
+    monkeypatch.setattr(pt, "api", lambda *a, **kw: pytest.fail("superseded red wrote to GitHub"))
+    assert pt.main(["red", "--sha", sha, "--run-url", "run", "--lane", "verify=failure"]) == 0
+
+
+@pytest.mark.parametrize("attempts,age,conclusion,expected", [
+    (1, 299, "cancelled", False),
+    (1, 300, "cancelled", True),
+    (1, 300, "failure", False),
+    (2, 600, "cancelled", False),
+])
+def test_incomplete_exact_sha_retry_is_bounded(attempts, age, conclusion, expected):
+    from datetime import datetime, timezone
+    now = 2_000_000_000
+    stamp = datetime.fromtimestamp(now - age, timezone.utc).isoformat()
+    def get(path):
+        if "/jobs?" in path:
+            return {"jobs": [{"name": "Verify / Test lane", "started_at": stamp, "conclusion": "success"}]}
+        assert "head_sha=" in path
+        return {"workflow_runs": [{"id": i + 1, "updated_at": stamp, "conclusion": conclusion}
+                                  for i in range(attempts)]}
+    assert pt.qualification_due("owner/repo", "a" * 40, 43, "push", now, get)[0] is expected
+
+
+@pytest.mark.parametrize("attempts,age,expected", [
+    (1, 600, True),    # one refusal that wrote no receipt: the bounded retry stands
+    (1, 299, False),   # still inside the retry backoff
+    (2, 600, False),   # one retry, never a loop
+])
+def test_promotion_refused_before_any_receipt_keeps_the_bounded_retry(attempts, age, expected):
+    """#4833: an API/token refusal wrote no verdict, so it cannot be a deterministic red."""
+    from datetime import datetime, timezone
+    now = 2_000_000_000
+    stamp = datetime.fromtimestamp(now - age, timezone.utc).isoformat()
+    def get(path):
+        if "/jobs?" in path:
+            return {"jobs": [{"name": "Verify / Test lane", "started_at": stamp, "conclusion": "success"},
+                             {"name": pt.qb.INCOMPLETE_JOB, "started_at": stamp,
+                              "conclusion": "failure"}]}
+        assert "head_sha=" in path
+        return {"workflow_runs": [{"id": i + 1, "updated_at": stamp, "conclusion": "failure"}
+                                  for i in range(attempts)]}
+    due, reason = pt.qualification_due("owner/repo", "a" * 40, 43, "push", now, get)
+    assert due is expected
+    if expected:
+        assert reason == "one bounded retry of incomplete qualification"
+
+
+def test_incomplete_marker_job_name_matches_the_workflow_contract():
+    assert f"  report-incomplete:\n    name: {pt.qb.INCOMPLETE_JOB}\n" in workflow("qualify-test.yml")
+
+
+def test_browser_partition_and_strict_verdict_agree_and_have_bounded_watchdogs():
+    import re
+    from scripts.ci import major_browser_smoke as smoke, qualify_baseline as baseline
+
+    text = workflow("qualify-test.yml")
+    job = text.split("\n  browser-shards:\n", 1)[1].split("\n  browser-journeys:\n", 1)[0]
+    matrix = re.search(r"shard: \[([0-9, ]+)\]", job)
+    assert matrix is not None
+    indices = [int(part) for part in matrix.group(1).split(",")]
+    assert indices == list(range(1, smoke.BROWSER_SHARDS + 1))
+    assert baseline.BROWSER_SHARD_JOBS == tuple(f"Browser shard ({i})" for i in indices)
+    assert "fail-fast: false" in job
+    assert "timeout-minutes: 55" in job and "timeout-minutes: 40" in job
+    assert "'pytest-timeout>=2.3,<3'" in job
+    assert "--timeout=300 --timeout-method=signal" in job
+    assert "if-no-files-found: error" in job
+
+
+def test_browser_jobs_checkout_only_the_exact_candidate_but_promotion_keeps_history():
+    text = workflow("qualify-test.yml")
+    shard = text.split("\n  browser-shards:\n", 1)[1].split("\n  browser-journeys:\n", 1)[0]
+    merge = text.split("\n  browser-journeys:\n", 1)[1].split("\n  regressions:\n", 1)[0]
+    for job in (shard, merge):
+        assert "fetch-depth: 1" in job and "ref: ${{ github.sha }}" in job
+        assert "fetch-depth: 0" not in job
+    for name in ("plan", "promote"):
+        job = text.split("\n  " + name + ":\n", 1)[1]
+        assert "fetch-depth: 0" in job.split("      - name:", 1)[0]
+
+
+
+def test_partial_receipt_scope_does_not_require_green_sibling_lanes(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    args = SimpleNamespace(lane=["regressions=cancelled", "verify=failure"],
+                           partial_receipts=True, run_id=7, evidence_dir=str(tmp_path),
+                           repo="gmanldn/smoothcast")
+    monkeypatch.setattr(pt, "run_jobs", lambda *a: {"lane": "failure"})
+    monkeypatch.setattr(pt, "load_junit", lambda *a: {"lane": frozenset({"tests.test_core::test_x"})})
+    def scope(sha, previous, tickets, ids):
+        assert ids == ["tests.test_core::test_x"]
+        return [4]
+    monkeypatch.setattr(pt, "scope_reported_failures", scope)
+    assert pt.scoped_tickets(args, "a" * 40, "b" * 40, [4, 5])[0] == [4]
+
+
+@pytest.mark.parametrize("branch, count, expected", [
+    ("feature", 2, True), ("develop", 2, False), ("feature", 3, None), (None, 2, None),
+])
+def test_admission_fallback_requires_complete_workflow_listing(branch, count, expected):
+    def get(path):
+        if "?branch=develop&" in path:
+            return {"total_count": 2, "workflow_runs": []}
+        assert path.endswith("?status=in_progress&per_page=100")
+        return {"total_count": count, "workflow_runs": [
+            {"id": 2, "head_branch": "develop"}, {"id": 3, "head_branch": branch},
+        ]}
+
+    if expected is None:
+        with pytest.raises(pt.PromoteError, match="active qualification history truncated"):
+            pt.recovery_admission("owner/repo", "a" * 40, 2, None, get=get)
+    else:
+        assert pt.recovery_admission("owner/repo", "a" * 40, 2, None, get=get)[0] is expected
+
+
+def test_mark_parallel_reads_serial_writes_and_bounded_prefetch(monkeypatch, capsys):
+    import threading
+
+    sha, previous = "1" * 40, "2" * 40
+    monkeypatch.setattr(pt, "is_ancestor", lambda *_: True)
+    monkeypatch.setattr(pt, "git", lambda *a: "MAJOR = 2\nMINOR = 6\nPATCH = 810\n"
+                        if a[0] == "show" else "Refs #1 #2 #3 #4 #5 #6 #7 #8")
+    barrier = threading.Barrier(4, timeout=5)
+    owner = threading.get_ident()
+    reads, writes = [], []
+
+    def api(path, method="GET", payload=None, ok_missing=False):
+        number = int(path.split("/issues/")[1].split("/")[0])
+        if method == "POST":
+            assert threading.get_ident() == owner
+            writes.append(number)
+            return {}
+        assert threading.get_ident() != owner
+        if "/comments" in path:
+            return []
+        reads.append(number)
+        if number <= 4:
+            barrier.wait()
+        if number == 1:
+            return {"state": "closed"}
+        if number == 2:
+            raise pt.PromoteError("read refused")
+        return {"state": "open"}
+
+    monkeypatch.setattr(pt, "api", api)
+    code = pt.main(["mark", "--from", previous, "--sha", sha, "--run-url", "RUN",
+                    "--limit", "4"])
+    assert code == 1
+    assert writes == [3, 4, 5, 6]
+    assert sorted(reads) == [1, 2, 3, 4, 5, 6]
+    out = capsys.readouterr().out
+    assert "could not mark #2" in out
+    assert "2 ticket(s) over the 4-per-run limit" in out

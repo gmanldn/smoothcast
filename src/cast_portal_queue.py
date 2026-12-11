@@ -7,9 +7,8 @@ methods run on the GTK main thread because ``PortalQueueMixin`` is part of
 from __future__ import annotations
 
 import cache_first
+import cast_first_paint
 import guest_messages
-import hashlib
-from functools import lru_cache
 import os
 import pathlib
 import secrets
@@ -21,15 +20,10 @@ from play_from_search import UNAVAILABLE as UNAVAILABLE_COPY
 import portal_uploads
 from queue_component import QueueComponent
 import queue_metadata
+from queue_metadata import portal_queue_id
 import media_names
 from room_events import store_for
 import media_source
-
-
-@lru_cache(maxsize=2048)
-def portal_queue_id(path: str) -> str:
-    """Stable opaque queue identity for web clients; paths never leave the host."""
-    return hashlib.sha256(str(path).encode("utf-8", "surrogatepass")).hexdigest()[:12]
 
 
 ALREADY_PLAYING = "That item is already the current one; its position is unchanged."
@@ -55,6 +49,18 @@ def up_next_title(path, media: object | None, name: str | None) -> str:
     """Tags win; otherwise the title Media and Now Playing show, never a raw file name (#3568)."""
     raw = name.strip() if isinstance(name, str) and name.strip() else pathlib.Path(path).name
     return queue_metadata.media_title(path, media, fallback=media_names.clean_title(raw))
+
+def require_cast_target(host, payload: dict) -> None:
+    """An authenticated manual LOAD must match the receiver the user approved."""
+    if "_portal_auth_key" not in payload and "cast_target" not in payload:
+        return  # internal/native callers retain their own consent contracts
+    target = payload.get("cast_target")
+    if (not isinstance(target, str) or len(target) != 64
+            or any(c not in "0123456789abcdef" for c in target)):
+        raise PortalRequestError(409, "Confirm Play to Device before starting playback.")
+    if host._portal_upload_target()["target_id"] != target:
+        raise PortalRequestError(409, "The playback device changed. Confirm Play to Device again.")
+
 
 class PortalQueueController:
     """Composition replacement for PortalQueueMixin (#691); all state stays on the window."""
@@ -101,6 +107,7 @@ class PortalQueueController:
         active = getattr(w, "now_playing", None)
         # The active item keeps its display name until playback ends.
         QueueComponent.prune_records(getattr(w, "_portal_queue_display_names", {}), queued_paths, active)
+        QueueComponent.prune_records(getattr(w, "_portal_provisional_durations", {}), queued_paths, active)
         QueueComponent.prune_records(getattr(w, "_portal_queue_provenance", {}), queued_paths)
 
     def _portal_contributor(self, payload: dict) -> str | None:
@@ -132,11 +139,17 @@ class PortalQueueController:
         self._portal_reset_queue_status_projection()
 
     def _portal_enqueue_contributed(self, path: str, contributor: str | None,
-                                    source: str) -> None:
+                                    source: str, *, position: int | None = None,
+                                    expected_revision: int | None = None) -> None:
         w = self.w
         if path in w.queue:
             return
-        w._enqueue([path])
+        # An explicit position carries the durable "Add To Up Next" intent
+        # (#4407); the default keeps the classic append. Both are one store event.
+        if position is None:
+            w._enqueue([path])
+        else:
+            w._enqueue([path], position=position, expected_revision=expected_revision)
         if path in w.queue:
             w._portal_record_contribution(path, contributor, source)
 
@@ -189,11 +202,19 @@ class PortalQueueController:
                 kind = "audio"
             else:
                 kind = ""
+            crawler = getattr(w, "_queue_crawler", None)
+            crawl = crawler.status(path) if crawler is not None else None
             rows.append({
                 "id": portal_queue_id(path),
                 "title": up_next_title(path, media, name),
-                "duration": getattr(media, "duration", 0.0) or w.queue_durations.get(path, 0.0),
+                "duration": (getattr(media, "duration", 0.0) or w.queue_durations.get(path, 0.0)
+                             or (crawl or {}).get("duration", 0.0)
+                             # #4000 ruling 3: the browser's provisional length, last.
+                             or getattr(w, "_portal_provisional_durations", {}).get(path, 0.0)),
                 "media_kind": kind,
+                # Up Next crawl (#423): state ready/indexing/waiting/failed plus
+                # duration/start/end and scrub-still progress; absent when idle.
+                **({"crawl": crawl} if crawl else {}),
                 **provenance.get(path, {}),
             })
         w._portal_observe_queue()
@@ -284,8 +305,14 @@ class PortalQueueController:
             current = getattr(getattr(w, "_portal", None), "server", None)
             return current is not server or server is None or not server.session_key_active(session_key)
 
+        def progress(have, total, origin):
+            # Worker publishes only bounded scalar facts. Reset when a
+            # different peer takes over; no inferred bytes for a cache hit.
+            receipt.update(origin=origin, received=have, size=total)
+
         def work():
-            return mesh.fetch_remote(key, source, cancelled=cancelled, keep=keep)
+            return mesh.fetch_remote(key, source, cancelled=cancelled, keep=keep,
+                                     progress=progress)
 
         def done(path):
             pending.discard(key)
@@ -296,7 +323,10 @@ class PortalQueueController:
                 w._portal_queue_display_names = getattr(w, "_portal_queue_display_names", {})
                 w._portal_queue_display_names[str(path)] = title
                 w._portal_enqueue_contributed(str(path), contributor, "library")
-                receipt["stage"] = "ready" if str(path) in w.queue else "failed"
+                if str(path) in w.queue:
+                    receipt.update(stage="ready", queue_id=portal_queue_id(str(path)))
+                else:
+                    receipt["stage"] = "failed"
             except Exception:  # noqa: BLE001 - queue acceptance unconfirmed is reported as uncertain
                 receipt["stage"] = "uncertain"
                 w.toast("Library copy finished but queue acceptance could not be confirmed.", error=True)
@@ -367,12 +397,21 @@ class PortalQueueController:
             # Queue-only contributions do not own or mutate the receiver.
             # Accept them while cast preparation is in flight.
             source = "link" if payload.get("_portal_source") == "link" else "upload"
+            position, revision = self._portal_next_position(payload)
             if str(path) not in w.queue:
                 w._portal_note_display_name(path, payload.get("name"))
-            w._portal_enqueue_contributed(str(path), w._portal_contributor(payload), source)
+                cast_first_paint.note(w, path, payload.get("duration"))  # #4000 ruling 3
+            if position is not None and str(path) in w.queue:
+                # Already queued: honour the intent by moving it after the
+                # current item, server-side and revision-fenced, never a
+                # client-side unfenced move (#4407).
+                return self._portal_queue_action(
+                    "queue_next", {**payload, "id": portal_queue_id(str(path))})
+            w._portal_enqueue_contributed(str(path), w._portal_contributor(payload), source,
+                                          position=position, expected_revision=revision)
             if str(path) not in w.queue:
                 raise PortalRequestError(503, "The room could not accept this media. Retry shortly.")
-            return "Added to the queue."
+            return "Queued next." if position is not None else "Added to the queue."
         if operation in {"queue_remove", "queue_move"} and "ids" in payload:
             return self._portal_batch_queue_action(operation, payload)
         if operation == "queue_remove":
@@ -424,21 +463,33 @@ class PortalQueueController:
                 # (#414); in-process callers (GTK Find, CLI helpers) already act
                 # on the live queue they hold.
                 w._portal_check_queue_revision(payload)
+            position, revision = self._portal_next_position(payload)
             source = ""
             try:
                 path = w._portal_library_path(payload.get("key"))
             except PortalRequestError:
                 path = cache_first.cached_copy(getattr(w, "_mesh_library", None), payload.get("key"))
                 if path is None:
+                    # Placement for a copy that is still being fetched is carried
+                    # through to its completion; that durable hand-off is the
+                    # remaining acceptance for #4407.
                     return w._portal_fetch_remote(payload.get("key"), w._portal_contributor(payload),
                                                      payload.get("_portal_auth_key"))
                 source = cache_first.FROM_CACHE
+            if position is not None and str(path) in w.queue:
+                # Already queued: move it after the current item (fenced, #4407).
+                return self._portal_queue_action(
+                    "queue_next", {**payload, "id": portal_queue_id(str(path))})
             # Like validated uploads, a library queue edit does not own the receiver.
-            w._portal_enqueue_contributed(str(path), w._portal_contributor(payload), "library")
+            w._portal_enqueue_contributed(str(path), w._portal_contributor(payload), "library",
+                                          position=position, expected_revision=revision)
             if str(path) not in w.queue:
                 raise PortalRequestError(503, "The room could not accept this media. Retry shortly.")
+            if position is not None:
+                return f"Queued next {source}." if source else "Queued next."
             return f"Added to the queue {source}." if source else "Added to the queue."
         if operation == "play_key":
+            require_cast_target(w, payload)
             # Play a library search result now (#414): enqueue the validated
             # local path, then start that exact item. Remote-only results are
             # not playable yet; they must never be reported as started.
@@ -470,6 +521,7 @@ class PortalQueueController:
                 return ALREADY_PLAYING
             if w.busy:
                 raise PortalRequestError(409, "SmoothCast is finishing another command")
+            require_cast_target(w, payload)
             reason = w._cast_path(pathlib.Path(w.queue[index]), 0.0)
             if reason is not None:
                 raise PortalRequestError(409, reason)
@@ -536,6 +588,11 @@ class PortalQueueController:
         if callable(prewarm):
             prewarm()
         w._portal_observe_queue()
+        # Single edits on the daemon use _queue_command(), which saves the
+        # checkpoint. Bulk edits bypass that wrapper but must save too.
+        checkpoint = getattr(w, "on_queue_change", None)
+        if callable(checkpoint) and checkpoint() is False:
+            raise PortalRequestError(503, "Queue changed; recovery checkpoint could not be saved. Refresh before retrying.")
         return ("Removed selected items from Up Next." if operation == "queue_remove"
                 else "Selected items moved together.")
 
@@ -546,6 +603,23 @@ class PortalQueueController:
         if type(expected) is not int or expected != current:
             raise PortalRequestError(409, "Up Next changed; refresh before editing")
         return current
+
+    def _portal_next_position(self, payload: dict) -> tuple[int | None, int | None]:
+        """``(position, revision)`` for an "Add To Up Next" placement (#4407).
+
+        Returns ``(None, None)`` for a plain append. A placement is refused
+        against a stale revision so two guests adding at once cannot silently
+        reorder a queue they did not see. The caller places the new item after
+        the current one, or at the front when nothing playing is still queued.
+        """
+        w = self.w
+        if payload.get("placement") != "next":
+            return None, None
+        revision = w._portal_check_queue_revision(payload)
+        current = w.now_playing or getattr(w, "_local_video_path", None)
+        if current is not None and current in w.queue:
+            return w.queue.index(current) + 1, revision
+        return 0, revision
 
     @classmethod
     def install(cls, window) -> "PortalQueueController":

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from html.parser import HTMLParser
 
 import portal_live_poster as plp
 
@@ -20,9 +21,43 @@ def test_timing_constants_are_ordered_and_sane():
 
 def test_panel_html_wraps_style_and_script_once():
     html = plp.panel_html()
-    assert html.startswith("<style>") and html.endswith("</script>")
-    assert html.count("<script") == 1 and html.count("</script>") == 1
-    assert plp.CSS in html and plp.SCRIPT in html
+    class Fragment(HTMLParser):
+        def __init__(self):
+            super().__init__(convert_charrefs=False)
+            self.tags = []
+            self.ends = []
+            self.parts = {}
+            self.active = None
+
+        def handle_starttag(self, tag, attrs):
+            self.tags.append((tag, dict(attrs)))
+            if tag in {"style", "script"}:
+                self.active = tag
+                self.parts[tag] = ""
+
+        def handle_endtag(self, tag):
+            self.ends.append(tag)
+            if tag == self.active:
+                self.active = None
+
+        def handle_data(self, data):
+            if self.active:
+                self.parts[self.active] += data
+
+    fragment = Fragment()
+    fragment.feed(html)
+    fragment.close()
+    # Two intentional brand fragments: the idle poster card and the live
+    # Now Playing watermark each wrap the shared brand scene exactly once;
+    # style and script stay single-source.
+    template_ids = [attrs.get("id") for tag, attrs in fragment.tags if tag == "template"]
+    assert fragment.tags[0] == ("template", {"id": "scIdleBrand"})
+    assert template_ids == ["scIdleBrand", "scLiveBrand"]
+    for tag, asset in (("style", plp.CSS), ("script", plp.SCRIPT)):
+        assert [name for name, _ in fragment.tags].count(tag) == 1
+        assert fragment.ends.count(tag) == 1
+        assert fragment.parts[tag] == asset
+    assert fragment.ends[-1] == "script"
     assert "</script" not in plp.SCRIPT  # cannot terminate the tag early
 
 

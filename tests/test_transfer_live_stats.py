@@ -73,25 +73,26 @@ def _node(source):
 
 def test_transfer_line_renders_elapsed_rate_bytes_eta_and_honest_unknowns():
     clock = SCRIPT[SCRIPT.index("function clock("):SCRIPT.index("// Format only recognisable")]
-    units = SCRIPT[SCRIPT.index("function fileUnits("):]
+    units = SCRIPT[SCRIPT.index("function fileUnits("):SCRIPT.index("function transferView(")]
     units = units[:units.index("\n}\n") + 3]
     line = SCRIPT[SCRIPT.index("function transferLine("):SCRIPT.index("// Client-side meter")]
-    meter = SCRIPT[SCRIPT.index("const transferMeters"):SCRIPT.index("function fileUnits(")]
+    meter = SCRIPT[SCRIPT.index("// Client-side meter"):SCRIPT.index("function fileUnits(")]
+    meters = "const transferMeters=new Map();\n"  # declared earlier in the page (TDZ note)
     harness = r"""
 const assert=require("node:assert/strict");
-""" + clock + units + line + meter + r"""
+""" + clock + units + meters + line + meter + r"""
 const MB=1048576;
 const full=transferLine(100*MB,300*MB,2*MB,83);
 console.log(full);
-assert.equal(full,"1:23 elapsed · 2.0 MB/s · 100 MiB / 300 MiB · about 1:40 left");
+assert.equal(full,"1:23 elapsed · 2.0 MiB/s · 100 MiB / 300 MiB · about 1:40 left");
 const unknownRate=transferLine(100*MB,300*MB,null,5);
 console.log(unknownRate);
-assert.equal(unknownRate,"0:05 elapsed · — MB/s · 100 MiB / 300 MiB");
+assert.equal(unknownRate,"0:05 elapsed · — MiB/s · 100 MiB / 300 MiB");
 const noTotal=transferLine(50*MB,null,MB,3725);
 console.log(noTotal);
-assert.equal(noTotal,"1:02:05 elapsed · 1.0 MB/s · 50 MiB so far (total unknown)");
+assert.equal(noTotal,"1:02:05 elapsed · 1.0 MiB/s · 50 MiB so far (total unknown)");
 assert.ok(!/left/.test(noTotal)&&!/ 0\.0 MB/.test(unknownRate));
-assert.equal(transferLine(null,null,null,null),"— MB/s · Waiting for progress");
+assert.equal(transferLine(null,null,null,null),"— MiB/s · Waiting for progress");
 let m=meterTransfer("a",0,0);assert.equal(m.rate,null);
 m=meterTransfer("a",MB,500);assert.equal(m.rate,null);
 m=meterTransfer("a",2*MB,1000);assert.equal(m.rate,2*MB);assert.equal(m.elapsed,1);

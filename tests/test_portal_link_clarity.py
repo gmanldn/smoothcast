@@ -4,16 +4,26 @@ import subprocess
 
 import pytest
 import portal
+from test_portal_pane_contract import _tree
 
 
 def test_idle_transfer_panels_start_hidden_and_link_disclosure_is_present():
     page = portal._HTML
-    assert 'id="libraryCopiesPanel" aria-labelledby="libraryCopiesHeading" hidden' in page
-    assert 'id="linkJobPanel" aria-labelledby="linkJobsHeading" hidden' in page
-    assert '<details id="linkAcquisition">' in page
-    assert 'aria-describedby="linkAvailability"' in page
-    assert 'panel.hidden=!rows?.length' in page
-    assert 'panel.hidden=!jobs.length' in page
+    tree = _tree()
+    for panel, heading in (("libraryCopiesPanel", "libraryCopiesHeading"),
+                           ("linkJobPanel", "linkJobsHeading")):
+        assert "hidden" in tree.attrs[panel]
+        assert tree.attrs[panel]["aria-labelledby"] == heading
+        assert "queuePanel" in tree.ancestors[panel]
+    assert tree.tags["linkAcquisition"] == "details"
+    assert "open" not in tree.attrs["linkAcquisition"]
+    assert tree.parent["linkAcquisition"] == "queueContribution"
+    assert tree.tags["linkHeading"] == "summary"
+    assert tree.parent["linkHeading"] == "linkAcquisition"
+    assert tree.attrs["linkInput"]["aria-describedby"] == "linkAvailability"
+    assert 'panel.hidden=!rows?.some(row=>row.stage!=="copying"&&row.stage!=="ready")' in page
+    assert ('panel.hidden=!jobs.some(job=>!["pending","resolving","downloading",'
+            '"verifying","queueing"].includes(job.stage))') in page
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="requires Node.js")

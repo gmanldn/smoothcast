@@ -7,9 +7,9 @@ There is intentionally **no root `IMPROVEMENTS.md`**.
 
 ## Fast agent path — live claims before work
 
-GitHub Issues are authoritative; see the one-screen
-[coordinator guide](COORDINATION.md). Agents should **finish**, not just claim
-tickets. Use the small-ticket/near-complete lanes first after P0 safety issues.
+The owner has lifted release freeze #4787. Use normal backlog prioritization, including approved 2.8 work. Preserve strict exact-SHA qualification and the owner/coordinator release controls described in the [coordinator guide](COORDINATION.md).
+
+See the [coordinator guide](COORDINATION.md). **Finish**, not just claim, tickets; prefer near-complete slices after P0 safety.
 
 ```sh
 python3 scripts/agent.py board           # short lease + hot-file snapshot
@@ -21,13 +21,11 @@ python3 scripts/agent.py finish --done "what landed" --next "remaining acceptanc
     --verification "actual targeted checks" --checklist "acceptance evidence" --close
 ```
 
-`ship` pushes only the ticket branch and requests automatic merge into `develop`;
-agents never push ticket code to `develop` directly. `--skip-checks` skips
+`ship` pushes only the source ticket branch and hands off a PR targeting `develop` to the serial coordinator using `sc-integration-ready`; agents never push ticket code to `develop` directly or independently merge. `--skip-checks` skips
 optional local tests, **not** claim or version integrity checks; record skipped
 checks as UNVERIFIED and never claim unrun tests passed.
 
-Every ticket PR allocates exactly one source-bound PATCH in its final
-version-only commit through `ship`; never edit the tracked changelog in a
+The serial coordinator allocates exactly one source-bound PATCH in the final version-only commit for each integrated ticket; never edit the tracked changelog in a
 ticket PR. Generate the changelog on demand. MINOR and MAJOR remain owner-directed. The exact development identity
 is also the Git SHA (`smoothcast --build-id`); `main` remains entirely
 owner-controlled. A repository ruleset requires PRs for `develop` updates; raw
@@ -38,10 +36,7 @@ read-only fallback: it cannot fully detect structured comment leases. The
 coordinator's labels (`now`, `next`, `later`, `icebox`) prioritise finite,
 unblocked work; `needs-human`, `needs-split` and `epic` are not pickups.
 
-At 113 open issues (18 November 2026): metadata ≈36 KB, bodies ≈143 KB,
-`--limit 30` ≈2.6 KB, one `--show N` body ≈1.2 KB. These are byte counts,
-**not** provider-billed tokens; read comments with `--show N --history K`, not by
-dumping them all (see [efficiency](agents/efficiency.md)).
+Historical byte counts (113 issues, 18 Nov 2026): metadata ≈36 KB, bodies ≈143 KB, `--limit 30` ≈2.6 KB, `--show N` ≈1.2 KB. These are byte counts, **not** provider-billed tokens. Use `--show N --history K`; see [efficiency](agents/efficiency.md).
 
 ### Query budget
 
@@ -69,24 +64,13 @@ dumping them all (see [efficiency](agents/efficiency.md)).
 | Historic original 50 ideas | [Verbatim snapshot](IMPROVEMENTS_ORIGINAL_50_20261118.md), **not** a live queue |
 | Migration evidence | [18 Nov 2026 migration](ISSUES_MIGRATION_20261118.md) |
 
-**Identifiers are separate:** `SC-058` is a *stable legacy proposal ID*,
-not GitHub issue `#58`. For example, `SC-001` is
-[issue #8](https://github.com/gmanldn/smoothcast/issues/8).
-Always resolve via the issue title or GitHub search; do not assume the
-issue number is the legacy number. The migrated range is `SC-001`–`SC-132`.
+**Legacy IDs differ from issue numbers.** `SC-058` is not #58; `SC-001` is [#8](https://github.com/gmanldn/smoothcast/issues/8). Resolve by title/search; range `SC-001`–`SC-132`.
 
-The stable title format is **`[P0][SC-058] Short action or outcome`** for
-migrated work. Future proposals use informative titles, priority and scope;
-choose new identifiers only deliberately (never reuse a legacy ID).
+Migrated title format: **`[P0][SC-058] Short action or outcome`**. New proposals need priority and scope; never reuse legacy IDs.
 
 ## Labels and the safe pick command
 
-Use **`python3 scripts/agent.py next`** to pick lease-aware work and see
-bounded prior progress. Confirm the selected issue's live claim/comments and
-shipped commits before changing code. `ticket_digest.py --next` is a
-read-only metadata fallback: it excludes stale `in-flight`/assignee items,
-so it must **not** be used as the final ownership check. See
-[coordination](COORDINATION.md) and the **Agent brief** (#511).
+Use **`python3 scripts/agent.py next`** for lease-aware work; verify live claims/comments and shipped commits before editing. `ticket_digest.py --next` excludes stale `in-flight`/assignee items; never use it as the final ownership check. See [coordination](COORDINATION.md), Agent brief #511.
 
 ### Model lane (advisory)
 

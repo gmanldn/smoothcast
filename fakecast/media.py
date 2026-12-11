@@ -45,6 +45,17 @@ class _NoRedirect(HTTPRedirectHandler):
         return None
 
 
+# A transport-level abort, reset, refusal or timeout that a single idempotent
+# retry may survive. A responder's HTTP status is never treated as transient.
+_TRANSIENT_REASONS = (ConnectionError, TimeoutError)
+
+
+def _transient_transport_error(exc: BaseException) -> bool:
+    """Whether ``exc`` is a transport abort a bounded idempotent retry may resolve."""
+    reason = getattr(exc, "reason", exc)
+    return isinstance(reason, _TRANSIENT_REASONS)
+
+
 class HlsFetcher:
     """Fetch a finite HLS presentation from a loopback HTTP server only."""
 
@@ -60,6 +71,7 @@ class HlsFetcher:
         self.requests: list[dict[str, object]] = []
         self.cors_origins: list[str | None] = []
         self.bytes_received = 0
+        self.resource_phase = "playlist"
         self.segment_count = 0
         self.duration = 0.0
         self._opener = build_opener(_NoRedirect())
@@ -90,17 +102,40 @@ class HlsFetcher:
         headers = {"Origin": "http://smoothcast-fake.local"}
         if byte_range is not None:
             headers["Range"] = f"bytes={byte_range[0]}-{byte_range[1]}"
-        request = Request(url, headers=headers)
-        try:
-            with self._opener.open(request, timeout=self.timeout) as response:
-                status = response.status
-                content_type = self._media_type(response.headers.get("Content-Type"))
-                content_range = response.headers.get("Content-Range")
-                cors = response.headers.get("Access-Control-Allow-Origin")
-                body = response.read(max_bytes + 1)
-        except (HTTPError, OSError, TimeoutError) as exc:
-            detail = getattr(exc, "code", None) or f"network: {type(exc).__name__}"
-            raise MediaFetchError(f"HTTP fetch failed ({detail})") from exc
+        # A hosted runner can drop one loopback TCP connection under load
+        # (Windows WinError 10053, or a refusal while the daemon's server binds).
+        # A GET is idempotent, so retry exactly once; a second transient error
+        # still surfaces, so genuine breakage is never hidden.
+        attempt = 0
+        while True:
+            request = Request(url, headers=headers)
+            try:
+                with self._opener.open(request, timeout=self.timeout) as response:
+                    status = response.status
+                    content_type = self._media_type(response.headers.get("Content-Type"))
+                    content_range = response.headers.get("Content-Range")
+                    cors = response.headers.get("Access-Control-Allow-Origin")
+                    body = response.read(max_bytes + 1)
+                break
+            except (HTTPError, OSError, TimeoutError) as exc:
+                detail = getattr(exc, "code", None)
+                if detail is None and attempt == 0 and _transient_transport_error(exc):
+                    attempt = 1
+                    # A daemon media server can still be binding when the LOAD
+                    # arrives; give the single idempotent retry a short bounded
+                    # pause so a refusal in that bind window is not mistaken for
+                    # real breakage. A second failure still surfaces.
+                    time.sleep(min(self.timeout, 0.25))
+                    continue
+                if detail is None:
+                    # URLError wraps the actual socket exception. Keep its type and
+                    # numeric errno, never the raw exception message or URL.
+                    reason = getattr(exc, "reason", exc)
+                    errno = getattr(reason, "errno", None)
+                    detail = f"network: {type(exc).__name__}/{type(reason).__name__}"
+                    if type(errno) is int:
+                        detail += f" errno={errno}"
+                raise MediaFetchError(f"HTTP fetch failed ({detail})") from exc
         if len(body) > max_bytes:
             raise MediaFetchError("HLS resource exceeds the fake receiver size limit")
         if byte_range is None and status != 200:
@@ -126,6 +161,7 @@ class HlsFetcher:
     def _playlist(self, url: str, depth: int = 0) -> tuple[list[Segment], bool]:
         if depth > 2:
             raise MediaFetchError("HLS playlist nesting is too deep")
+        self.resource_phase = "playlist"
         body, content_type, _cors = self._get(url, max_bytes=MAX_PLAYLIST_BYTES)
         if content_type not in PLAYLIST_TYPES:
             raise MediaFetchError("HLS playlist has an unsupported content type")
@@ -153,6 +189,7 @@ class HlsFetcher:
                 if start >= 0:
                     init_url = urljoin(url, line[start + len(marker):].split('"', 1)[0])
                     if init_url not in init_uris:
+                        self.resource_phase = "initialization segment"
                         body, content_type, _cors = self._get(init_url)
                         if content_type not in {"video/mp4", "application/octet-stream"}:
                             raise MediaFetchError("HLS initialization segment has an invalid content type")
@@ -201,6 +238,11 @@ class HlsFetcher:
             raise MediaFetchError("HLS playlist contains no media segments")
         return segments, ended
 
+    def failure_context(self) -> str:
+        """Bounded evidence: no request URLs, headers, or exception text."""
+        return (f"phase={self.resource_phase}; successful_requests={len(self.requests)}; "
+                f"bytes={self.bytes_received}; completed_segments={self.segment_count}")
+
     def fetch(self, url: str, on_segment=None) -> FetchResult:
         """Fetch each playlist segment and report buffered playback progress."""
         segments, ended = self._playlist(url)
@@ -213,6 +255,7 @@ class HlsFetcher:
                         raise MediaFetchError("HLS fetch was cancelled")
                 else:
                     time.sleep(self.segment_delay)
+            self.resource_phase = "media segment"
             self._check_url(segment.uri)
             body, content_type, _cors = self._get(
                 segment.uri, byte_range=segment.byte_range,

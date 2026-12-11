@@ -25,6 +25,7 @@ import time
 from pathlib import Path
 
 import pytest
+import psutil
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -136,6 +137,22 @@ class Service:
         path = getattr(self.proc, "err_path", None)
         return Path(path).read_text("utf-8", "replace")[-1500:] if path else ""
 
+    def request_exit(self, signum: int) -> None:
+        """Use the production graceful-stop contract on each platform."""
+        assert self.proc is not None and self.proc.poll() is None
+        if sys.platform == "win32":
+            # Windows os.kill(pid, SIGTERM/SIGINT) is a hard process kill,
+            # not delivery to the daemon's Python signal handlers.
+            import daemon_service
+            daemon_service.request_stop(
+                self.proc.pid, path=self.socket.with_name(daemon_service.STOP_REQUEST_NAME))
+        else:
+            os.kill(self.proc.pid, signum)
+
+    def failure(self) -> str:
+        assert self.proc is not None
+        return e2e.describe_failure(self.sandbox, self.proc, self.receiver)
+
     def stop(self) -> None:
         if self.proc is not None and self.proc.poll() is None:
             e2e.stop_process(self.proc)
@@ -147,15 +164,17 @@ class Service:
 
 
 def own_processes(root: Path, name: str) -> list[str]:
-    """Live processes named *name* whose command line mentions *root* (leak probe)."""
+    """Inspect real sandbox encoder processes on Linux, macOS and Windows."""
     found = []
-    for entry in Path("/proc").glob("[0-9]*/cmdline"):
+    marker = os.path.normcase(str(root))
+    for process in psutil.process_iter(["cmdline"]):
         try:
-            argv = entry.read_bytes().decode("utf-8", "replace").split("\0")
-        except OSError:
+            argv = process.info["cmdline"] or []
+            if (argv and Path(argv[0]).name.casefold().removesuffix(".exe") == name.casefold()
+                    and any(marker in os.path.normcase(arg) for arg in argv)):
+                found.append(" ".join(argv))
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
             continue
-        if argv and Path(argv[0]).name == name and any(str(root) in arg for arg in argv):
-            found.append(" ".join(argv))
     return found
 
 
@@ -235,12 +254,40 @@ def test_scenario1_gi_is_blocked_and_commands_refuse_without_an_owner(fleet):
 def test_scenario2_select_queue_play_reaches_the_fake_and_media_is_fetched(main):
     main.api("queue.add", {"media": str(main.media[0])})
     assert main.play(main.media[0])["accepted"] is True
-    assert until(lambda: main.calls("LOAD"), LOAD_WAIT), "fake never received LOAD"
+    assert until(lambda: main.calls("LOAD"), LOAD_WAIT), main.failure()
     assert main.calls("CONNECT") and main.calls("LAUNCH")
-    assert until(lambda: main.receiver.media_fetch_results or main.receiver.media_fetch_errors, LOAD_WAIT)
-    assert not main.receiver.media_fetch_errors
-    assert any(r.bytes_received > 0 for r in main.receiver.media_fetch_results)
+    assert until(lambda: main.receiver.media_fetch_results or main.receiver.media_fetch_errors, LOAD_WAIT), main.failure()
+    assert not main.receiver.media_fetch_errors, main.failure()
+    assert any(r.bytes_received > 0 for r in main.receiver.media_fetch_results), main.failure()
     assert main.status()["room"]["playback"]["owner"] == "core"
+
+
+def _transport_failure(main, wire, before):
+    """Failure-only evidence from the hermetic receiver, not a transport retry."""
+    status = main.receiver._media_status()
+    facts = {key: status.get(key) for key in ("playerState", "mediaSessionId", "currentTime")}
+    traffic = [(payload.get("type"), payload.get("requestId"), payload.get("mediaSessionId"))
+               for _, payload in list(main.receiver.calls)[-40:]]
+    return (f"expected {wire}, before={before}, observed={len(main.calls(wire))}; "
+            f"fake status={facts}; recent wire={traffic}\n{main.failure()[-12000:]}")
+
+
+def test_transport_failure_evidence_is_bounded():
+    from types import SimpleNamespace
+
+    receiver = SimpleNamespace(
+        _media_status=lambda: {"playerState": "PAUSED", "mediaSessionId": 7,
+                               "currentTime": 1.0, "media": {"contentId": "not-in-summary"}},
+        calls=[("media", {"type": "PLAY", "requestId": i, "mediaSessionId": 7})
+               for i in range(100)])
+    service = SimpleNamespace(receiver=receiver, calls=lambda _: receiver.calls,
+                              failure=lambda: "prefix-to-truncate" + "x" * 13000)
+    detail = _transport_failure(service, "PLAY", 99)
+    assert "expected PLAY, before=99, observed=100" in detail
+    assert "'playerState': 'PAUSED'" in detail
+    assert "('PLAY', 99, 7)" in detail and "('PLAY', 0, 7)" not in detail
+    assert "not-in-summary" not in detail and "prefix-to-truncate" not in detail
+    assert len(detail) < 14000
 
 
 def test_scenario3_pause_resume_seek_volume_reach_the_fake(main):
@@ -250,9 +297,63 @@ def test_scenario3_pause_resume_seek_volume_reach_the_fake(main):
                                 ("volume", {"level": 0.25}, "SET_VOLUME")):
         before = len(main.calls(wire))
         reply = main.api(command, args, timeout=TRANSPORT_WAIT)
-        assert reply["ok"] and reply["result"]["accepted"] is True, (command, reply)
-        assert until(lambda: len(main.calls(wire)) > before), f"fake never saw {wire}"
+        assert reply["ok"] and reply["result"]["accepted"] is True, (
+            command, reply, _transport_failure(main, wire, before))
+        assert until(lambda: len(main.calls(wire)) > before), _transport_failure(main, wire, before)
     assert main.receiver._volume == pytest.approx(0.25)
+
+
+class PacedPortalStatus:
+    """Poll actual status without treating rate limiting as a playback failure."""
+
+    def __init__(self, client, *, clock=time.monotonic):
+        self.client, self.clock = client, clock
+        self.next_at = 0.0
+
+    def __call__(self):
+        if self.clock() < self.next_at:
+            return {}
+        status, data, headers = self.client.request("GET", "/api/status")
+        self.next_at = self.clock() + 0.5
+        if status == 429:
+            assert data.get("code") == "room.rate_limited", data
+            delay = int(headers["Retry-After"])
+            assert delay >= 1, headers
+            self.next_at = self.clock() + delay
+            return {}
+        assert status == 200, f"status returned {status}: {data}"
+        return data["state"]
+
+
+def test_paced_portal_status_respects_rate_limit_and_propagates_real_failures():
+    now = [10.0]
+    requests = []
+    replies = iter([
+        (200, {"state": {"volume": 40}}, {}),
+        (429, {"code": "room.rate_limited"}, {"Retry-After": "2"}),
+        (200, {"state": {"muted": True}}, {}),
+        (503, {"error": "unavailable"}, {}),
+    ])
+
+    class Client:
+        def request(self, method, path):
+            requests.append((method, path))
+            return next(replies)
+
+    status = PacedPortalStatus(Client(), clock=lambda: now[0])
+    assert status() == {"volume": 40}
+    now[0] = 10.49
+    assert status() == {} and len(requests) == 1
+    now[0] = 10.5
+    assert status() == {} and len(requests) == 2
+    now[0] = 12.49
+    assert status() == {} and len(requests) == 2
+    now[0] = 12.5
+    assert status() == {"muted": True}
+    now[0] = 13.0
+    with pytest.raises(AssertionError, match="503"):
+        status()
+    assert requests == [("GET", "/api/status")] * 4
 
 
 def test_web_volume_and_mute_reach_the_fake_and_are_published_acknowledged(auto_advance_service):
@@ -263,16 +364,17 @@ def test_web_volume_and_mute_reach_the_fake_and_are_published_acknowledged(auto_
     assert until(lambda: main.calls("LOAD"), LOAD_WAIT)
     client = main.client
     client.login()
-    assert until(lambda: client.state().get("state") in ("PLAYING", "BUFFERING"), LOAD_WAIT)
+    status = PacedPortalStatus(client)
+    assert until(lambda: status().get("state") in ("PLAYING", "BUFFERING"), LOAD_WAIT)
     client.action("volume", value=40)
     assert until(lambda: main.receiver._volume == pytest.approx(0.4), TRANSPORT_WAIT)
-    assert until(lambda: client.state().get("volume") == 40, TRANSPORT_WAIT)
+    assert until(lambda: status().get("volume") == 40, TRANSPORT_WAIT)
     client.action("mute")  # toggle from a fresh receiver read
     assert until(lambda: main.receiver._muted is True, TRANSPORT_WAIT)
-    assert until(lambda: client.state().get("muted") is True, TRANSPORT_WAIT)
+    assert until(lambda: status().get("muted") is True, TRANSPORT_WAIT)
     client.action("mute")
     assert until(lambda: main.receiver._muted is False, TRANSPORT_WAIT)
-    assert until(lambda: client.state().get("muted") is False, TRANSPORT_WAIT)
+    assert until(lambda: status().get("muted") is False, TRANSPORT_WAIT)
 
 
 def test_scenario5_finish_auto_advances_and_stop_releases_with_no_leaked_ffmpeg(auto_advance_service):
@@ -286,11 +388,33 @@ def test_scenario5_finish_auto_advances_and_stop_releases_with_no_leaked_ffmpeg(
     queued = [entry["item"] for entry in service.status()["room"]["queue"]["items"]]
     assert len(queued) == 2, queued
     assert not service.calls("LOAD")
-    service.client.action("queue_play", id=first)
+    # Match the browser's explicit device confirmation before an authenticated
+    # first LOAD; this fixture is a real HTTP client, so it must carry the target.
+    status, target, _ = service.client.request("POST", "/api/uploads/target", {})
+    assert status == 200 and target.get("target_id"), target
+    receipt = service.client.action("queue_play", id=first, cast_target=target["target_id"])
     # A replay of item 1 could also send two LOADs. Require the core to report item 2 (#3238).
-    assert until(lambda: service.status()["room"]["playback"]["item"] == queued[1]
-                 and len(service.calls("LOAD")) >= 2,
-                 2 * LOAD_WAIT + PLAY_PACE), "finish did not advance to item 2"
+    # Retain a bounded transition history so a red run distinguishes a failed LOAD,
+    # a missing finish and a rejected successor without changing the test deadline.
+    transitions = []
+    previous = None
+
+    def advanced():
+        nonlocal previous
+        state = service.status()["room"]["playback"]
+        loads = len(service.calls("LOAD"))
+        observation = (state.get("owner"), state.get("status"), state.get("item"), loads)
+        if observation != previous:
+            previous = observation
+            if len(transitions) < 32:
+                transitions.append(observation)
+        return state["item"] == queued[1] and loads >= 2
+
+    assert until(advanced, 2 * LOAD_WAIT + PLAY_PACE), (
+        f"finish did not advance to item 2; queue={queued!r}; "
+        f"initial action={receipt!r}; transitions (owner, status, item, LOADs)={transitions!r}; "
+        f"last={previous!r}\n{service.failure()}"
+    )
     assert service.client.state()["active"] is True
     assert service.api("stop", timeout=TRANSPORT_WAIT)["result"]["accepted"] is True
     playback = service.status()["room"]["playback"]
@@ -298,7 +422,10 @@ def test_scenario5_finish_auto_advances_and_stop_releases_with_no_leaked_ffmpeg(
     assert until(lambda: not own_processes(service.sandbox.root, "ffmpeg"), 5), "ffmpeg leaked"
 
 
-def test_scenario6_refused_load_and_receiver_drop_are_reported_not_silent(main):
+def test_scenario6_refused_load_and_receiver_drop_are_reported_not_silent(auto_advance_service):
+    # A previous scenario can exhaust the same-media recovery budget. This
+    # journey injects its own first refusal and destroys its own receiver.
+    main = auto_advance_service
     portal = e2e.PortalClient(main.sandbox.portal_port)
     portal.login("Host")
 
@@ -366,6 +493,14 @@ def test_scenario4_portal_guest_join_queue_add_remove_and_cas_conflict(main):
     assert host.queue_ids() == ids[1:]  # the host sees the guest's edit
     guest.upload(main.media[2])
     assert len(host.queue_ids()) == len(ids)
+    # Bulk edit via the real authenticated daemon, not a desktop-shaped fake.
+    before = guest.queue_ids()
+    assert len(before) >= 2
+    guest.queue_edit("queue_move", ids=[before[-1]], direction="earlier")
+    moved = before[:-2] + [before[-1], before[-2]]
+    assert host.queue_ids() == guest.queue_ids() == moved
+    guest.queue_edit("queue_remove", ids=moved[-2:])
+    assert host.queue_ids() == guest.queue_ids() == moved[:-2]
 
 
 # -- 7: single owner -----------------------------------------------------------------------
@@ -390,9 +525,14 @@ def test_scenario7_second_process_with_same_profile_yields_exactly_one_owner(mai
     The runtime-dir locks cannot see it, so the profile's ``owner.lock`` must: the rival
     comes up but attaches no receiver, and its play is refused (#3260)."""
     rival_box = e2e.Sandbox()
-    rival = Service({"HOME": str(main.sandbox.home),
-                     "XDG_CONFIG_HOME": str(main.sandbox.root / "config"),
-                     "XDG_DATA_HOME": str(main.sandbox.root / "data")}, sandbox=rival_box)
+    profile = {"HOME": str(main.sandbox.home),
+               "XDG_CONFIG_HOME": str(main.sandbox.root / "config"),
+               "XDG_DATA_HOME": str(main.sandbox.root / "data")}
+    if sys.platform == "win32":
+        # Share the profile lock, not LOCALAPPDATA (the Windows IPC root).
+        profile.update(USERPROFILE=str(main.sandbox.home),
+                       APPDATA=str(main.sandbox.root / "config"))
+    rival = Service(profile, sandbox=rival_box)
     rival.receiver.stop()
     rival.receiver = main.receiver
     try:
@@ -411,7 +551,7 @@ def test_scenario7_second_process_with_same_profile_yields_exactly_one_owner(mai
 
 def test_scenario8_sigterm_while_idle_exits_cleanly_and_removes_the_socket(fleet):
     service = running(fleet["idle"])
-    os.kill(service.proc.pid, signal.SIGTERM)
+    service.request_exit(signal.SIGTERM)
     assert service.proc.wait(10) == 0, service.stderr()
     assert not service.socket.exists()
 
@@ -426,7 +566,7 @@ def running(service) -> "Service":
 
 def test_scenario8_sigint_exits_cleanly_removes_the_socket_and_leaves_no_children(fleet):
     service = running(fleet["idle"])
-    os.kill(service.proc.pid, signal.SIGINT)
+    service.request_exit(signal.SIGINT)
     assert service.proc.wait(10) == 0, service.stderr()
     assert not service.socket.exists()
     assert not own_processes(service.sandbox.root, "ffmpeg")
@@ -436,7 +576,7 @@ def test_scenario8_queue_is_restored_after_a_sigterm_restart(fleet):
     service = running(fleet["idle"])
     assert service.api("queue.add", {"media": str(service.media[0])})["result"]["accepted"] is True
     assert service.status()["room"]["queue"]["items"]
-    os.kill(service.proc.pid, signal.SIGTERM)
+    service.request_exit(signal.SIGTERM)
     assert service.proc.wait(10) == 0, service.stderr()
     assert not service.socket.exists()
     service.spawn()
@@ -449,10 +589,15 @@ def test_scenario8_sigterm_mid_play_stops_saves_state_and_restart_offers_checkpo
     term = fleet["term"]
     term.api("queue.add", {"media": str(term.media[1])})
     assert term.play(term.media[0])["accepted"] is True
-    assert until(lambda: term.calls("LOAD"), LOAD_WAIT)
-    os.kill(term.proc.pid, signal.SIGTERM)
-    assert term.proc.wait(SHUTDOWN_WAIT) == 0, term.stderr()
-    assert term.calls("STOP"), "the receiver was left playing after SIGTERM"
+    assert until(lambda: term.calls("LOAD"), LOAD_WAIT), term.failure()
+    deadline = time.monotonic() + SHUTDOWN_WAIT
+    term.request_exit(signal.SIGTERM)
+    assert term.proc.wait(max(0.0, deadline - time.monotonic())) == 0, term.failure()
+    # The receiver records commands on its own worker, independently of daemon exit.
+    remaining = max(0.0, deadline - time.monotonic())
+    assert term.calls("STOP") or until(lambda: term.calls("STOP"), remaining), (
+        "Receiver did not record STOP after SIGTERM\n" + term.failure()
+    )
     checkpoints = list(term.sandbox.root.rglob("room-checkpoint.json"))
     assert checkpoints and json.loads(checkpoints[0].read_text("utf-8")), "no state saved"
     assert not own_processes(term.sandbox.root, "ffmpeg")
@@ -506,7 +651,13 @@ def test_scenario9_mpris_controls_playback_on_the_private_bus(fleet):
     def command(method, wire, *args):
         before = len(service.calls(wire))
         request(f"{player}.{method}", *args)
-        assert until(lambda: len(service.calls(wire)) > before, TRANSPORT_WAIT), f"no receiver {wire}"
+        if not until(lambda: len(service.calls(wire)) > before, TRANSPORT_WAIT):
+            try:
+                bus_status = property_value("PlaybackStatus").strip()
+            except (AssertionError, OSError, subprocess.SubprocessError) as exc:
+                bus_status = f"unavailable ({type(exc).__name__})"
+            pytest.fail(f"MPRIS {method}: no receiver {wire}; bus state: {bus_status}\n"
+                        + service.failure())
 
     service.receiver.slow_segments(30)
     assert service.play(service.media[0])["accepted"] is True

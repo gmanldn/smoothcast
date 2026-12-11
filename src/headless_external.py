@@ -29,15 +29,28 @@ import threading
 import time
 from collections.abc import Callable
 
+import cast_first_paint
 import castctl
 import external_duration_observation as observation
+import media_knowledge
 import playback_state
+import sender_metadata
 from config_defaults import DEFAULTS
 
 EXTERNAL_STATES = frozenset({"PLAYING", "PAUSED", "BUFFERING"})
 OWN_GRACE = 4.0          # seconds a content-less sample after our own playback stays ours
 ACTIVE_INTERVAL = 1.5    # observation cadence while external media plays (DLNA poller's)
 IDLE_INTERVAL = 5.0      # cadence while the receiver shows nothing external
+# #4000: after a transport command, read sooner and follow the receiver while it settles
+# (a bounded burst: these are real reads); near a track's end, read just after it ends.
+COMMAND_SETTLE = 0.25
+FOLLOW_INTERVAL = 0.5
+FOLLOW_READS = 6
+# A new cast or track change: about 4 Hz for its first 5 s, so the name, length and
+# playhead settle quickly; then back to ACTIVE_INTERVAL.
+NEW_MEDIA_INTERVAL = 0.25
+NEW_MEDIA_READS = 20
+END_MARGIN = 0.25
 CMD_PAUSE, CMD_SEEK = 1, 2  # Cast supportedMediaCommands bits
 
 CONTRACT_KEYS = ("title", "app", "art", "position", "duration", "duration_label",
@@ -96,6 +109,78 @@ def capabilities(info: dict, provenance: str) -> tuple[bool, bool]:
     return True, seekable
 
 
+def _continuous_metadata(previous, current):
+    """Retain identity evidence across partial samples of a proven media session.
+
+    Live time, commands and volume are never carried forward. Confirmed finite
+    duration can survive a sparse report of the same proven media session.
+    Mirroring may change source tabs without changing its transport session.
+    """
+    if (not previous or playback_state.external_is_mirroring(previous)
+            or playback_state.external_is_mirroring(current)):
+        return current
+    session = current.get("media_session_id")
+    content, app = current.get("content_id"), current.get("app_id")
+    if (type(session) is not int or session <= 0
+            or not isinstance(content, str) or not content
+            or not isinstance(app, str) or not app
+            or (session, content, app) != (previous.get("media_session_id"),
+                                          previous.get("content_id"), previous.get("app_id"))):
+        return current
+    old_title = playback_state._sender_media_title(previous)
+    new_title = playback_state._sender_media_title(current)
+    old_query = playback_state.external_title_query(previous)
+    new_query = playback_state.external_title_query(current)
+    # A bare title in a sparse sample may be missing the prior release date.
+    same_bare_film = bool(old_query and new_query and old_query[0] == "film"
+                          and new_query == ("programme", old_query[1], 0, 0)
+                          and old_title == new_title)
+    if (new_title and new_title != old_title) or (new_query and new_query != old_query and not same_bare_film):
+        return current
+    if not old_title and not old_query:
+        return current
+    result = dict(current)
+    prior_meta = previous.get("media_metadata")
+    next_meta = current.get("media_metadata")
+    meta = dict(next_meta) if isinstance(next_meta, dict) else {}
+    if isinstance(prior_meta, dict):
+        for key in ("seriesTitle", "season", "episode", "seasonNumber", "episodeNumber", "images",
+                    "metadataType", "releaseDate"):
+            if key not in meta and key in prior_meta:
+                meta[key] = prior_meta[key]
+    if not new_title and old_title:
+        meta["title"] = old_title
+    if meta:
+        result["media_metadata"] = meta
+    # A sparse status push is not a new source. Preserve the last measured
+    # length only under the exact session fence above; explicit zero, a new
+    # duration, a live transition or an out-of-range position wins.
+    prior_length = _reported_seconds(previous.get("duration"))
+    position = _reported_seconds(current.get("current_time"))
+    if (current.get("duration") is None and prior_length
+            and prior_length <= playback_state.MAX_EXTERNAL_RUNTIME
+            and str(previous.get("stream_type") or "").upper() != "LIVE"
+            and str(current.get("stream_type") or "").upper() != "LIVE"
+            and (position is None or position <= prior_length)):
+        result["duration"] = prior_length
+    return result
+
+
+def _acquisition_identity(info):
+    """Only validated public video IDs and parsed catalogue queries leave the owner."""
+    video = None if playback_state.external_is_mirroring(info) else playback_state.external_video_identity(info)
+    query = playback_state.external_title_query(info)
+    search = None
+    if query:
+        kind, name, first, second = query
+        search = (f"{name} ({first})" if kind == "film" else
+                  f"{name} S{first:02d}E{second:02d}" if kind == "episode" else name)
+    return {"youtube_id": video, "query": search}
+
+
+MAX_MANUAL_SECONDS = 7 * 86400.0
+
+
 class ExternalPlayback:
     """Pure-ish model: samples in, contract out. Duration lookups run on ``submit``."""
 
@@ -110,13 +195,18 @@ class ExternalPlayback:
         self.on_change = on_change
         self._clock = clock
         self._lock = threading.RLock()
+        self.duration_cache: media_knowledge.MediaKnowledge | None = None
+        self._harvester = None
         self._observer: observation.Observation | None = None
         self._wrapper = None
         self._own_content: str | None = None
         self._own_until = -math.inf
+        self._sender = sender_metadata.SenderMetadataBridge(self._clock)
         self._reset()
 
     def _reset(self) -> None:
+        self._sender.revoke()
+        self._manual: dict | None = None
         self._info: dict | None = None
         self._receiver = ""
         self._receiver_label = ""
@@ -124,6 +214,7 @@ class ExternalPlayback:
         self._tracker = None
         self._sample_key: tuple | None = None
         self._total, self._provenance, self._label = 0.0, "unknown", None
+        self._duration_current = False
 
     # -- observation ------------------------------------------------------------
     def active(self, receiver: str | None = None) -> bool:
@@ -148,10 +239,123 @@ class ExternalPlayback:
         with self._lock:
             return self._receiver if self._info is not None else None
 
+    def remaining(self) -> float | None:
+        """Seconds of source time left at the playing rate, or None when unknown or not playing."""
+        with self._lock:
+            if self._info is None or self._state != "PLAYING" or self._tracker is None or self._total <= 0:
+                return None
+            position = self._tracker.value()
+            rate = self._tracker.rate if isinstance(self._tracker.rate, (int, float)) and self._tracker.rate > 0 else 1.0
+            return None if position is None else max(0.0, (self._total - position) / rate)
+
+    def media_key(self) -> tuple | None:
+        """Observation cadence key, not a receiver ownership or sender-pairing fence."""
+        with self._lock:
+            if self._info is None:
+                return None
+            info = self._info
+            content = info.get("content_id")
+            # Mirroring can switch source tabs within one transport session.
+            # Content-less renderers can similarly change tracks without a new ID.
+            source = (playback_state.external_title_identity(info)
+                      if playback_state.external_is_mirroring(info) or not content else None)
+            return (self._receiver, content, info.get("media_session_id"), source)
+
+    def bind_sender(self) -> str | None:
+        """Internal pairing hook: caller must authenticate and obtain sender consent."""
+        with self._lock:
+            token = self._sender.bind(sender_metadata.mirror_key(self._receiver, self._info))
+        if self.on_change is not None:
+            self.on_change()
+        return token
+
+    def report_sender(self, token, sequence, payload) -> bool:
+        """Observe source metadata only; cannot command or acquire the receiver."""
+        with self._lock:
+            key = sender_metadata.mirror_key(self._receiver, self._info)
+            accepted = self._sender.accept(token, key, sequence, payload)
+        if accepted and self.on_change is not None:
+            self.on_change()
+        return accepted
+
+    def sender_session(self) -> str | None:
+        """Opaque fingerprint of the mirror session a sender may pair with, else None."""
+        with self._lock:
+            return sender_metadata.fingerprint(sender_metadata.mirror_key(self._receiver, self._info))
+
+    def revoke_sender(self, token: str | None = None) -> None:
+        """Drop the lease; with a token, only when that token holds it."""
+        with self._lock:
+            changed = (token is None or self._sender.owns(token)) and self._sender.revoke()
+        if changed and self.on_change is not None:
+            self.on_change()
+
+    # -- an identity the person confirmed for an unrecognised stream (#4241) ----------
+    def _stream_key(self, receiver: str, info: dict | None) -> tuple | None:
+        if not isinstance(info, dict) or not receiver:
+            return None
+        return (receiver, info.get("app_id"), info.get("receiver_session_id"),
+                info.get("media_session_id"), info.get("content_id"))
+
+    def identity_session(self) -> str | None:
+        """Opaque name of the stream a confirmed identity would attach to, else None."""
+        with self._lock:
+            return sender_metadata.fingerprint(self._stream_key(self._receiver, self._info))
+
+    def needs_identity(self) -> bool:
+        """True when nothing the receiver or a paired tab reports identifies the media."""
+        with self._lock:
+            info = self._info
+            return (info is not None and self._manual is None
+                    and self._sender.view(sender_metadata.mirror_key(self._receiver, info)) is None
+                    and playback_state.external_video_identity(info) is None
+                    and playback_state.external_title_query(info) is None)
+
+    def confirm_identity(self, session, title: str, query, runtime, artwork=None, position=None) -> bool:
+        """Attach a person-confirmed title (and catalogue length) to this stream only."""
+        with self._lock:
+            key = self._stream_key(self._receiver, self._info)
+            if key is None or sender_metadata.fingerprint(key) != session:
+                return False
+            elapsed = self._tracker.value() if self._tracker is not None else None
+            # Where the person says the film is now; otherwise count from the cast's start.
+            start = (float(position) if type(position) in (int, float) and runtime
+                     and 0 <= position <= runtime else elapsed or 0.0)
+            self._manual = dict(key=key, title=title, query=query, runtime=runtime, artwork=artwork,
+                                at=start, since=self._clock() if self._state == "PLAYING" else None)
+        if self.on_change is not None:
+            self.on_change()
+        return True
+
+    def _manual_position(self, now: float) -> float:
+        """The confirmed film's estimated second: it runs only while the receiver plays."""
+        manual = self._manual
+        moved = now - manual["since"] if manual["since"] is not None else 0.0
+        return min(max(0.0, manual["at"] + moved), manual["runtime"] or MAX_MANUAL_SECONDS)
+
+    def forget_identity(self) -> None:
+        with self._lock:
+            changed, self._manual = self._manual is not None, None
+        if changed and self.on_change is not None:
+            self.on_change()
+
     def muted(self) -> bool | None:
         with self._lock:
             muted = (self._info or {}).get("volume_muted")
             return muted if isinstance(muted, bool) else None
+
+    def harvest(self, info: dict | None) -> None:
+        """Learn passive media facts without changing the room's foreground state."""
+        if not isinstance(info, dict) or castctl.player_state(info) not in EXTERNAL_STATES:
+            return
+        with self._lock:
+            if self.duration_cache is None:
+                return
+            from external_media_harvest import ExternalHarvester
+            if self._harvester is None or self._harvester.store is not self.duration_cache:
+                self._harvester = ExternalHarvester(self.duration_cache, self._submit)
+            harvester = self._harvester
+        harvester.observe(info)
 
     def observe(self, receiver: str, info: dict | None, *, ours: bool, label: str = "") -> bool:
         """Feed one sample of the bound receiver; True when the published contract changed."""
@@ -175,11 +379,27 @@ class ExternalPlayback:
                 return self.clear()  # still our stream, seen after our own stop or finish
             self._own_content = None
             before = self.snapshot()
+            if self._manual is not None and self._manual["key"] != self._stream_key(receiver, info):
+                self._manual = None  # other media: a confirmed title never carries over
+            elif self._manual is not None and (state == "PLAYING") != (self._manual["since"] is not None):
+                # The receiver paused or resumed: hold or restart the estimated clock there.
+                self._manual.update(at=self._manual_position(now), since=now if state == "PLAYING" else None)
+            # Retained duration is display evidence, not current transport authority.
+            self._duration_current = info.get("duration") is not None
+            if receiver == self._receiver:
+                info = _continuous_metadata(self._info, info)
+            bridge_changed = self._sender.reconcile(sender_metadata.mirror_key(receiver, info))
+            self.harvest(info if self._duration_current else {**info, "duration": None})
             metadata, generation = self._lookup(info, receiver)
             # A pushed status cache repeats one sample until the receiver reports again:
             # keep the running display clock instead of snapping back to that sample.
-            key = (receiver, state, info.get("current_time"), info.get("media_session_id"),
-                   content, info.get("duration"), info.get("playback_rate"))
+            # Duration is metadata, not a new position sample. In particular a
+            # late receiver length must not rewind an already advancing clock.
+            identity = (info.get("app_id"), info.get("media_session_id"), content)
+            if not any(identity[1:]):
+                identity += (playback_state.external_title_identity(info),)
+            key = (receiver, state, info.get("current_time"), identity,
+                   info.get("playback_rate"))
             fresh = key != self._sample_key or self._tracker is None
             self._info, self._receiver, self._state = dict(info), receiver, state
             self._receiver_label = label or receiver
@@ -197,9 +417,15 @@ class ExternalPlayback:
                     info, state, metadata, generation=generation)
             else:
                 self._tracker.duration = self._total
-            self._label = observation.label(info, self._total, self._provenance)
+            self._label = observation.label(
+                info, self._total, self._provenance,
+                catalogue_runtime=playback_state.external_mirror_catalogue_duration(info, metadata, generation))
             after = self.snapshot()
-        return _stable(before) != _stable(after)
+        # A paused/buffering receiver can seek from another controller. Unlike
+        # playing, paused observations are not periodically pushed to the portal.
+        stationary_seek = (state != "PLAYING" and before is not None
+                           and after is not None and before["position"] != after["position"])
+        return bridge_changed or _stable(before) != _stable(after) or stationary_seek
 
     def _lookup(self, info: dict, receiver: str):
         """The desktop's ``observe_window`` without a window: never blocks on a provider."""
@@ -210,17 +436,19 @@ class ExternalPlayback:
         base = self.provider()
         local = callable(getattr(self.indexer(), "search_rows", None))
         if not ((enabled and callable(getattr(base, "youtube_duration", None)))
-                or (title_enabled and callable(getattr(base, "title_duration", None))) or local):
+                or title_enabled or local
+                or self.duration_cache is not None):
             if self._observer is not None:
                 self._observer.reset()
             return None, None
         if self._wrapper is None or self._wrapper.base is not base:
             from library_runtime import LibraryDurationProvider
             self._wrapper = LibraryDurationProvider(base, self.indexer)
-        if self._observer is None or self._observer.provider is not self._wrapper:
+        if (self._observer is None or self._observer.provider is not self._wrapper
+                or self._observer.knowledge is not self.duration_cache):
             def start(work):
                 return self._submit(work, done=self._refresh)
-            self._observer = observation.Observation(self._wrapper, start)
+            self._observer = observation.Observation(self._wrapper, start, knowledge=self.duration_cache)
         return self._observer.observe(info, receiver, enabled=enabled, title_enabled=title_enabled)
 
     def _refresh(self) -> None:
@@ -241,11 +469,14 @@ class ExternalPlayback:
             position = tracker.value()
             if provenance in {"provider", "estimate"} and position is not None and position > total:
                 return  # a stale provider length cannot move the playhead backwards
-            if (total, provenance) == (self._total, self._provenance):
+            label = observation.label(
+                info, total, provenance,
+                catalogue_runtime=playback_state.external_mirror_catalogue_duration(info, metadata, generation))
+            if (total, provenance, label) == (self._total, self._provenance, self._label):
                 return
             tracker.duration = total
             self._total, self._provenance = total, provenance
-            self._label = observation.label(info, total, provenance)
+            self._label = label
         if self.on_change is not None:
             self.on_change()
 
@@ -257,15 +488,24 @@ class ExternalPlayback:
             info = self._info
             if info is None:
                 return None
-            title, _size = playback_state.external_media_labels(info)
-            reported = playback_state._external_title(info)
             app = info.get("display_name")
+            # #4000 ruling 4: the receiver's title wins for external casts, but a
+            # generic receiver or app name ("Default Media Receiver") is no title.
+            title = cast_first_paint.choose_title(
+                None, playback_state._external_title(info), own=False,
+                names=(app, self._receiver_label))
             can_pause, can_seek = capabilities(info, self._provenance)
+            can_seek = can_seek and self._duration_current
             position = self._tracker.value() if self._tracker is not None else None
             volume = castctl.volume_percent(info) if "volume_level" in info else None
             from portal_cover import external_art_url
-            return {
-                "title": title if reported else None,
+            view = {
+                "title": title or None,
+                "acquisition": _acquisition_identity(info),
+                # Preserve the structured edition/episode, including an explicit
+                # miss. Display text is not a substitute for receiver metadata.
+                "catalogue_identity": (None if playback_state.external_video_identity(info)
+                                       else playback_state.external_title_query(info)),
                 "artwork": external_art_url(info),
                 "app": app.strip()[:80] if isinstance(app, str) and app.strip() else None,
                 "art": _art(info),
@@ -282,7 +522,35 @@ class ExternalPlayback:
                 "volume": volume,
                 "receiver": self._receiver_label or None,
                 "details": playback_state.external_details(info, length_label=self._label) or None,
+                "identified": False,
             }
+            source = self._sender.view(sender_metadata.mirror_key(self._receiver, info))
+            if source is not None:
+                # Explicitly paired sender clock, not cast elapsed or receiver seek authority.
+                duration = source["duration"]
+                view.update(title=source["title"] or title or None,
+                            catalogue_identity=playback_state.external_title_query(
+                                {"title": source["title"] or title}),
+                            position=source["position"], duration=duration,
+                            duration_label=(playback_state.external_length_label({"duration": duration})
+                                            if duration else "Source length unknown"),
+                            duration_provenance="sender", paused=source["paused"],
+                            buffering=False, rate=source["rate"], can_seek=False)
+            manual = self._manual if source is None else None
+            if manual is not None:
+                view.update(title=manual["title"], catalogue_identity=manual["query"], identified=True)
+                if manual["artwork"]:
+                    view["artwork"] = manual["artwork"]
+                runtime = manual["runtime"]
+                if runtime and not (self._provenance == "receiver" and self._total > 0):
+                    # The receiver's clock (cast elapsed for mirroring) plus the person's
+                    # correction: an estimate that cannot see a pause in the source tab.
+                    view.update(duration=runtime, position=round(self._manual_position(self._clock()), 3),
+                                can_seek=False, duration_provenance="provider", buffering=False,
+                                duration_label=playback_state.external_length_label({"duration": runtime})
+                                + " (estimated)")
+            view["needs_identity"] = self.needs_identity()
+            return view
 
 
 def _stable(snapshot: dict | None) -> dict | None:
@@ -307,7 +575,8 @@ class ExternalWatch:
     default: no receiver configured) the receivers discovery found are observed
     instead, through passive observer ports from ``observer(kind, device)`` (``None``
     to skip one), at most ``MAX_OBSERVED`` of them; the receiver already showing
-    external media is read first and alone while it keeps playing. Reads go through
+    external media is read first. A bounded background sweep harvests other
+    receivers without changing the selected stream or acquiring playback authority. Reads go through
     each port's ``external_info`` (never launches an app). ``publish`` runs when the
     contract changed, or while external media plays so the page's position moves."""
 
@@ -323,7 +592,12 @@ class ExternalWatch:
         self._observers: dict[str, tuple[object, str]] = {}  # key -> (port, label)
         self._lock = threading.Lock()
         self._wake = threading.Event()
+        self._follow = 0  # quick reads left after the last transport command or new media
+        self._follow_interval = FOLLOW_INTERVAL
         self._scope = None
+        self._harvest_cursor = 0
+        self._harvest_busy = False
+        self._harvest_at = -math.inf
 
     @staticmethod
     def _read(port) -> dict | None:
@@ -337,22 +611,35 @@ class ExternalWatch:
 
     def tick(self) -> bool:
         """One observation; returns whether it published."""
+        before = self.model.media_key()
+        changed, ours = self._observe()
+        after = self.model.media_key()
+        if after is not None and after != before:
+            self._follow, self._follow_interval = NEW_MEDIA_READS, NEW_MEDIA_INTERVAL
+        if changed or ours or self.model.playing():
+            self._publish()
+            return True
+        return False
+
+    def _observe(self) -> tuple[bool, bool]:
         port = self._port()
         ours = False
         if port is not None:
-            self._close_observers()  # the bound receiver is observed through its own port
+            bound = str(getattr(port, "name", "") or "")
+            if self.model.duration_cache is not None:
+                observers = self._sync_observers(exclude=bound)
+            else:
+                self._close_observers()
+                observers = {}
             ours = self._ours()
             # While our own media plays, read only a cheap cached status (Cast) to learn
             # our stream's content id; a DLNA renderer is already polled by its own poller.
             info = (None if ours and not getattr(port, "EXTERNAL_READ_IS_CACHED", False)
                     else self._read(port))
-            changed = self.model.observe(str(getattr(port, "name", "") or ""), info, ours=ours)
-        else:
-            changed = self._observe_discovered()
-        if changed or ours or self.model.playing():
-            self._publish()
-            return True
-        return False
+            changed = self.model.observe(bound, info, ours=ours)
+            self._sweep_knowledge(observers, exclude=bound)
+            return changed, ours
+        return self._observe_discovered(), False
 
     def _observe_discovered(self) -> bool:
         observers = self._sync_observers()
@@ -361,10 +648,54 @@ class ExternalWatch:
             port, label = observers[key]
             info = self._read(port)
             if castctl.player_state(info) in EXTERNAL_STATES:
-                return self.model.observe(key, info, ours=False, label=label)
+                changed = self.model.observe(key, info, ours=False, label=label)
+                self._sweep_knowledge(observers, exclude=key)
+                return changed
         return self.model.clear()
 
-    def _sync_observers(self) -> dict[str, tuple[object, str]]:
+    def _sweep_knowledge(self, observers, *, exclude):
+        """One secondary status read per active cadence, at most one in flight."""
+        if self.model.duration_cache is None:
+            return
+        keys = sorted(key for key in observers if key != exclude)
+        if not keys:
+            return
+        now = self.model._clock()
+        with self._lock:
+            if self._harvest_busy or now - self._harvest_at < ACTIVE_INTERVAL:
+                return
+            key = keys[self._harvest_cursor % len(keys)]
+            self._harvest_cursor += 1
+            self._harvest_busy, self._harvest_at = True, now
+        port = observers[key][0]
+
+        def eligible():
+            bound = self._port()
+            if bound is not None and str(getattr(bound, "name", "") or "") == key:
+                return False
+            if self.model.receiver() == key:
+                return False
+            with self._lock:
+                return self._observers.get(key, (None, ""))[0] is port
+
+        def work():
+            if eligible():
+                info = self._read(port)
+                if eligible():
+                    self.model.harvest(info)
+
+        def done():
+            with self._lock:
+                self._harvest_busy = False
+
+        try:
+            admitted = self.model._submit(work, done=done)
+        except Exception:  # noqa: BLE001 - secondary learning never blocks foreground playback
+            admitted = False
+        if admitted is False:
+            done()
+
+    def _sync_observers(self, *, exclude: str = "") -> dict[str, tuple[object, str]]:
         """Observer ports for the discovered receivers, created and retired as they come and go."""
         wanted: dict[str, tuple[str, object, str]] = {}
         if self._observer is not None:
@@ -378,6 +709,7 @@ class ExternalWatch:
                 key = getattr(renderer, "key", "")
                 if key:
                     wanted.setdefault(key, ("dlna", renderer, getattr(renderer, "name", "") or key))
+        wanted.pop(exclude, None)
         wanted = dict(list(wanted.items())[:self.MAX_OBSERVED])
         retired = []
         with self._lock:
@@ -411,7 +743,23 @@ class ExternalWatch:
 
     def poke(self) -> None:
         """Observe again soon (after a transport command), not at the idle cadence."""
+        if self._follow_interval != NEW_MEDIA_INTERVAL or self._follow <= 0:
+            self._follow, self._follow_interval = FOLLOW_READS, FOLLOW_INTERVAL
         self._wake.set()
+
+    def next_interval(self) -> float:
+        """Seconds to the next observation: a short burst after a command, a read just
+        after a playing track's end, the active cadence while media shows, else idle."""
+        if not (self.model.active() or self._ours()):
+            self._follow = 0  # nothing to follow: idle polling stays cheap
+            return IDLE_INTERVAL
+        if self._follow > 0:
+            self._follow -= 1
+            return self._follow_interval
+        remaining = self.model.remaining()
+        if remaining is not None and 0 < remaining < ACTIVE_INTERVAL:
+            return remaining + END_MARGIN
+        return ACTIVE_INTERVAL
 
     def start(self) -> None:
         import error_log
@@ -428,10 +776,9 @@ class ExternalWatch:
                 except Exception:  # noqa: BLE001 - observation must never end the daemon
                     error_log.log_throttled("external-watch", "External playback observation failed",
                                             code="runtime.background_job_failed")
-                interval = ACTIVE_INTERVAL if self.model.active() or self._ours() else IDLE_INTERVAL
-                if self._wake.wait(interval):
+                if self._wake.wait(self.next_interval()):
                     self._wake.clear()
-                    if active_scope.wait(0.4):  # let the receiver apply the command first
+                    if active_scope.wait(COMMAND_SETTLE):  # let the receiver apply the command first
                         break
             self._close_observers()
 

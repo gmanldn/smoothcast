@@ -13,6 +13,8 @@ import sys
 import webbrowser
 from collections.abc import Callable, Mapping
 
+from browser_single_open import BROWSER_FREE_ENV, MARKER_NAME, OPEN_TTL_S, marker_path, single_open  # noqa: F401 - re-exported
+
 APP_ENV = "SMOOTHCAST_APP_WINDOW"
 _LINUX = ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser",
           "microsoft-edge", "brave-browser")
@@ -75,3 +77,8 @@ def make_opener(*, which: Callable[[str], str | None] = shutil.which,
         return opened
 
     return opener
+
+
+def launch_opener() -> Callable[[str], bool]:
+    """The opener every launcher uses: the platform opener, at most once per launch."""
+    return single_open(make_opener())

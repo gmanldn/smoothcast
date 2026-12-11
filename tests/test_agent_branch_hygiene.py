@@ -102,6 +102,7 @@ def test_sync_quietly_never_raises_and_can_be_disabled(monkeypatch):
 
 def test_lifecycle_commands_call_owner_sync():
     src = Path(agent.__file__).read_text()
-    for fn in ("cmd_start", "cmd_ship", "cmd_finish"):
+    assert "return _cmd_ship(a)" in src.split("def cmd_ship(", 1)[1].split("\ndef ", 1)[0]
+    for fn in ("cmd_start", "_cmd_ship", "cmd_finish"):
         body = src.split(f"def {fn}(", 1)[1].split("\ndef ", 1)[0]
         assert "sync_owner_quietly()" in body, fn

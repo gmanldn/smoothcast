@@ -8,6 +8,8 @@ library) and sends the same media LOAD. GTK-free.
 """
 from __future__ import annotations
 
+import ipaddress
+import os
 import sys
 
 DEFAULT_APP = "CC1AD845"
@@ -41,6 +43,16 @@ def main(argv: list[str]) -> int:
         address, args = argv[0], argv[1:]
         host, _, port = address.rpartition(":")
         url, title, stream_type = parse(args)
+        if os.environ.get("SMOOTHCAST_TEST_CONTEXT") == "1":
+            try:
+                ip = ipaddress.ip_address(host.strip("[]"))
+                if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
+                    ip = ip.ipv4_mapped
+                allowed = ip.is_loopback
+            except ValueError:
+                allowed = False
+            if not allowed:
+                raise PermissionError("test context refuses non-loopback Cast receiver")
         import pychromecast
         cast = pychromecast.get_chromecast_from_host(
             (host, int(port), None, "SmoothCast receiver", address), tries=1, retry_wait=0.2, timeout=5)

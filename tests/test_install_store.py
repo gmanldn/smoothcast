@@ -87,6 +87,114 @@ def test_wal_switch_gives_up_without_failing_the_open(monkeypatch):
     assert connection.calls == 3
 
 
+def test_writer_admission_shares_budget_across_wal_and_begin(monkeypatch, tmp_path):
+    clock = [10.0]
+    statements = []
+
+    class Connection:
+        closed = False
+
+        def execute(self, sql):
+            statements.append(sql)
+            if sql == "PRAGMA journal_mode=WAL":
+                # Simulate scheduler delay during contention, independent of
+                # machine speed and without sleeping for real.
+                clock[0] += 0.4
+                raise sqlite3.OperationalError("database is locked")
+            if sql == "BEGIN IMMEDIATE":
+                raise sqlite3.OperationalError("database is locked")
+
+        def close(self):
+            self.closed = True
+
+    connection = Connection()
+    def connect(path, *, timeout, isolation_level):
+        assert timeout == 0 and isolation_level is None
+        return connection
+
+    monkeypatch.setattr(install_store.sqlite3, "connect", connect)
+    monkeypatch.setattr(install_store.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(install_store.time, "sleep",
+                        lambda seconds: clock.__setitem__(0, clock[0] + seconds))
+    with pytest.raises(sqlite3.OperationalError, match="locked"):
+        install_store._connect(tmp_path / "store")
+    assert statements[0] == "PRAGMA busy_timeout=0"
+    assert statements.count("PRAGMA journal_mode=WAL") < install_store._WAL_ATTEMPTS
+    assert statements[-2:] == ["PRAGMA busy_timeout=0", "BEGIN IMMEDIATE"]
+    assert connection.closed
+
+
+@pytest.mark.parametrize("sql", ["PRAGMA synchronous=NORMAL", "BEGIN IMMEDIATE"])
+def test_admission_retry_never_restarts_after_scheduler_delay(monkeypatch, sql):
+    clock = [10.0]
+    calls = []
+
+    class Connection:
+        def execute(self, statement):
+            calls.append(statement)
+            raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(install_store.time, "monotonic", lambda: clock[0])
+    def delayed_sleep(seconds):
+        assert 0 < seconds <= install_store._WAL_RETRY_SECONDS
+        clock[0] += seconds + 2.0
+    monkeypatch.setattr(install_store.time, "sleep", delayed_sleep)
+    with pytest.raises(sqlite3.OperationalError, match="locked"):
+        install_store._admit_statement(Connection(), sql, 11.5)
+    assert calls == [sql]
+
+
+def test_admission_retries_transient_lock_but_not_io_errors(monkeypatch):
+    clock = [10.0]
+    monkeypatch.setattr(install_store.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(install_store.time, "sleep",
+                        lambda seconds: clock.__setitem__(0, clock[0] + seconds))
+
+    class Connection:
+        def __init__(self, error):
+            self.error = error
+            self.calls = 0
+
+        def execute(self, sql):
+            self.calls += 1
+            if self.calls == 1:
+                raise self.error
+
+    locked = Connection(sqlite3.OperationalError("database table is locked"))
+    install_store._admit_statement(locked, "BEGIN IMMEDIATE", 11.5)
+    assert locked.calls == 2
+    broken = Connection(sqlite3.OperationalError("disk I/O error"))
+    before = clock[0]
+    with pytest.raises(sqlite3.OperationalError, match="disk I/O"):
+        install_store._admit_statement(broken, "BEGIN IMMEDIATE", 11.5)
+    assert broken.calls == 1 and clock[0] == before
+
+
+def test_writer_busy_handler_disabled_until_transaction_admission(tmp_path, monkeypatch):
+    target = tmp_path / "store"
+    real_connect = sqlite3.connect
+    statements = []
+
+    class TracedConnection(sqlite3.Connection):
+        def execute(self, sql, *args):
+            statements.append(sql)
+            return super().execute(sql, *args)
+
+    monkeypatch.setattr(install_store.sqlite3, "connect",
+                        lambda *args, **kwargs: real_connect(
+                            *args, factory=TracedConnection, **kwargs))
+    connection = install_store._connect(target)
+    try:
+        assert connection.in_transaction
+        begin = statements.index("BEGIN IMMEDIATE")
+        assert all(sql == "PRAGMA busy_timeout=0" for sql in statements[:begin]
+                   if sql.startswith("PRAGMA busy_timeout="))
+        assert statements[begin + 1] == f"PRAGMA busy_timeout={install_store.BUSY_TIMEOUT_MS}"
+    finally:
+        connection.rollback()
+        connection.close()
+
+
 def test_v1_store_migrates_without_losing_install_identity(tmp_path):
     target = _v1_database(tmp_path / "install.sqlite3")
     facts = install_store.initialize(target)
@@ -220,6 +328,8 @@ def test_corrupt_store_is_reported_and_preserved(tmp_path):
 def test_locked_store_times_out_without_corrupting_state(tmp_path):
     target = tmp_path / "install.sqlite3"
     install_store.initialize(target)
+    before = install_store.installed_state(target)
+    metadata_before = install_store.metadata(target)
     blocker = sqlite3.connect(target, isolation_level=None)
     try:
         blocker.execute("PRAGMA journal_mode=WAL")
@@ -231,7 +341,8 @@ def test_locked_store_times_out_without_corrupting_state(tmp_path):
     finally:
         blocker.execute("ROLLBACK")
         blocker.close()
-    assert install_store.installed_state(target)["install_id"]
+    assert install_store.installed_state(target) == before
+    assert install_store.metadata(target) == metadata_before
 
 
 @pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0,
@@ -663,3 +774,15 @@ def test_explicit_path_ignores_the_privileged_owner(tmp_path, monkeypatch):
     monkeypatch.setattr(install_store, "_privileged_owner", lambda: "SYSTEM")
     assert install_store.initialize(tmp_path / "install.sqlite3")["install_id"]
 
+def test_activity_rollover_keeps_newest_time_and_id_despite_clock_rollback(tmp_path, monkeypatch):
+    target = tmp_path / "install.sqlite3"
+    monkeypatch.setattr(install_store, "ACTIVITY_LIMIT", 3)
+    now = [1000.0]
+    monkeypatch.setattr(install_store.time, "time", lambda: now[0])
+    install_store.initialize(target, record_start=False)
+    for i, stamp in enumerate([1000.0, 1002.0, 1002.0, 999.0, 1002.0, 1001.0]):
+        now[0] = stamp
+        install_store.append_activity("cast_start", {"duration_ms": i}, path=target)
+    rows = install_store.recent_activity(path=target, limit=3)
+    assert [row["details"]["duration_ms"] for row in rows] == [4, 2, 1]
+    assert install_store.activity_summary(path=target)["total"] == 3

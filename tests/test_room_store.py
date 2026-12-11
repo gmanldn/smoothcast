@@ -144,3 +144,30 @@ def test_session_recovery_uses_the_room_queue_command():
     assert calls(tree, "self._room_service.submit_queue")
     assert "add" in strings(tree)
     assert not calls(tree, "self.queue.append")  # never bypass the room event log
+
+
+def test_headless_bulk_queue_edits_preserve_order_and_revision_fence():
+    import room_service
+
+    room = room_service.RoomService()
+    for path in ("a", "b", "c", "d", "e"):
+        assert room.command({"kind": "add", "key": "add-" + path, "item": path})["ok"]
+    revision = room.queue_revision()
+    assert not room.submit_queue("stale", "remove_many", ["a", "b"],
+                                 expected_revision=revision - 1)
+    assert not room.submit_queue("missing", "remove_many", ["a", "missing"],
+                                 expected_revision=revision)
+    assert room.queue_revision() == revision
+    events = room.submit_queue("move", "move_many", ["b", "d"], "earlier",
+                               expected_revision=revision)
+    assert len(events) == 2
+    assert [row["item"] for row in room.snapshot()["queue"]["items"]] == ["b", "a", "d", "c", "e"]
+    revision = room.queue_revision()
+    assert not room.submit_queue("move", "move_many", ["b", "d"], "later",
+                                 expected_revision=revision)
+    assert room.submit_queue("back", "move_many", ["b", "d"], "later",
+                             expected_revision=revision)
+    assert [row["item"] for row in room.snapshot()["queue"]["items"]] == ["a", "b", "c", "d", "e"]
+    assert room.submit_queue("remove", "remove_many", ["b", "d"],
+                             expected_revision=room.queue_revision())
+    assert [row["item"] for row in room.snapshot()["queue"]["items"]] == ["a", "c", "e"]

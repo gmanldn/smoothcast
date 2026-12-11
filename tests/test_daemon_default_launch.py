@@ -383,3 +383,72 @@ def test_failed_managed_daemon_rolls_back_only_after_own_child_exits(
                                          quiet=True, pending=("txn", commit))
     assert result == (0 if case == "good_receipt" else 1)
     assert calls == ([(tmp_path, "txn", commit)] if expected else [])
+
+
+@pytest.mark.parametrize("case", ["spawn_failed", "child_failed", "bad_receipt", "live_child",
+                                  "other_owner", "singleton", "lost_race_result", "foreign_lease",
+                                  "good_receipt"])
+def test_rollback_only_follows_our_own_confirmed_exited_child(tmp_path, monkeypatch, case):
+    """No outcome may signal anything but the spawned child, nor roll back while it lives."""
+    import os
+
+    import daemon_launch
+
+    events = []
+
+    class Child:
+        exited = False
+
+        def poll(self):
+            if case in ("singleton", "lost_race_result"):
+                return daemon_launch.ALREADY_RUNNING
+            return 1 if self.exited or case == "child_failed" else None
+
+        def terminate(self):
+            events.append("terminate")
+            self.exited = True
+
+        def kill(self):
+            events.append("kill")
+            self.exited = True
+
+        def wait(self, timeout):
+            return 0
+
+    child = Child()
+    ms = launch.managed_startup
+    rolled = []
+
+    def rollback(*args):
+        assert case == "spawn_failed" or child.poll() is not None, "rolled back while our child lived"
+        rolled.append(args)
+        return True
+
+    def forbidden(*_a, **_k):
+        raise AssertionError("signalled a process that is not our spawned child")
+
+    for name in ("kill", "killpg"):
+        monkeypatch.setattr(os, name, forbidden, raising=False)
+    monkeypatch.setattr(launch, "ROOT", tmp_path)
+    monkeypatch.setattr(ms, "adopt_pending", lambda *a: case != "foreign_lease")
+    monkeypatch.setattr(ms, "rollback_adopted", rollback)
+    monkeypatch.setattr(ms, "await_acknowledgement", lambda *a: case == "good_receipt")
+    monkeypatch.setattr(daemon_launch, "core_running", lambda: case == "other_owner")
+
+    def start(command, **kw):
+        if case == "spawn_failed":
+            return 1
+        kw["on_started"](child)
+        if case in ("foreign_lease", "other_owner"):
+            child.exited = True
+        if case == "lost_race_result":
+            return daemon_launch.ALREADY_RUNNING
+        return 1 if case in ("child_failed", "live_child", "foreign_lease", "other_owner") else 0
+
+    monkeypatch.setattr(daemon_launch, "start", start)
+    launch.start_managed_daemon(["fake"], cwd=tmp_path, env={}, opener=None,
+                                quiet=True, pending=("txn", "a" * 40))
+    assert all(event in ("terminate", "kill") for event in events)
+    assert len(events) <= 1
+    # Only a failure of our own, confirmed-exited child may reach the rollback.
+    assert bool(rolled) is (case in ("spawn_failed", "child_failed", "bad_receipt"))

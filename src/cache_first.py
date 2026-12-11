@@ -15,7 +15,6 @@ from __future__ import annotations
 from pathlib import Path
 
 import fingerprint
-import house_fetch
 
 FROM_CACHE = "from pnode cache"
 
@@ -33,6 +32,8 @@ def cached_copy(mesh: object, key: object) -> Path | None:
     for candidate in candidates:
         if candidate.name.endswith(".part"):
             continue
+        # Import the network-capable fetch module only for a real cache candidate.
+        import house_fetch
         try:
             found = house_fetch.cached(Path(directory), valid, candidate.suffix)
         except (OSError, house_fetch.FetchError):

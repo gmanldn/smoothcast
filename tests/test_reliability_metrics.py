@@ -381,42 +381,6 @@ def test_seek_to_times_only_in_place_seeks_and_failure_cancels(monkeypatch):
     assert window._active_metrics._seek_target == 5.0  # busy seek did not touch timing
 
 
-def test_discovery_poll_confirms_exactly_once():
-    from test_discovery_controller import make
-    ctl, w, _log, _ran, _q = make()
-    glb = type(ctl)._poll_done.__globals__
-    glb["reliability_metrics"] = metrics
-    glb["castctl"] = SimpleNamespace(
-        player_state=lambda info: (info or {}).get("player_state", "UNKNOWN"),
-        volume_percent=lambda info: None, volume_muted=lambda info: False)
-    glb["state_labels"] = SimpleNamespace(
-        present=lambda s: SimpleNamespace(short=s.lower()))
-    calls = []
-    real = metrics.confirm_seek
-    glb["reliability_metrics"] = SimpleNamespace(
-        observe=metrics.observe,
-        confirm_seek=lambda *a, **k: calls.append(a[1]) or real(*a, **k))
-    w._active_metrics = metrics.SessionMetrics("cast")
-    w.external = False
-    w.busy = False
-    w._refresh_controls = lambda: None
-    w._poll_misses = 0
-    w._volume_user_ts = 0.0
-    w._syncing = False
-    w.tracker = SimpleNamespace(set_state=lambda playing: None)
-    w.session = None
-    w._url_cast_url = None
-    w.volume_scale = SimpleNamespace(set_value=lambda v: None)
-    w.mute_button = SimpleNamespace(set_active=lambda v: None)
-    w._apply_volume_icon = lambda: None
-    w._detect_external = lambda: None
-    w._maybe_finished = lambda: None
-    w._join_slate_observe = lambda info: None
-    w._update_header_subtitle = lambda: None
-    del w._poll_done  # use the real controller method below
-    metrics.begin_seek(w, 30.0)
-    ctl._poll_done({"player_state": "PLAYING", "current_time": 30.5})
-    assert calls == ["PLAYING"]
-    assert len(w._active_metrics._seek_latency_ms) == 1
-    ctl._poll_done({"player_state": "PLAYING", "current_time": 31.5})
-    assert len(w._active_metrics._seek_latency_ms) == 1
+# test_discovery_poll_confirms_exactly_once was removed with the desktop
+# DeviceDiscoveryController (and its ``_poll_done``): both retired with the GTK
+# window (#2007). ``reliability_metrics.confirm_seek`` is covered directly above.

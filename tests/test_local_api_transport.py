@@ -111,24 +111,40 @@ def test_unencodable_result_gets_internal_error_reply(short_ipc_path):
         srv.close()
 
 
-def test_transient_accept_error_does_not_end_serving(server, monkeypatch):
-    srv, _ = server
-    real = srv._sock
-    failures = [OSError(24, "Too many open files")]
+def test_transient_accept_error_does_not_end_serving(short_ipc_path, monkeypatch):
+    import errno
+    import threading
+
+    injected = threading.Event()
+    bind = transport.LocalApiServer._bind_unix
 
     class Flaky:
+        def __init__(self, real):
+            self.real = real
+
         def accept(self):
-            if failures:
-                raise failures.pop()
-            return real.accept()
+            if not injected.is_set():
+                injected.set()
+                raise OSError(errno.EMFILE, "Too many open files")
+            return self.real.accept()
 
         def __getattr__(self, name):
-            return getattr(real, name)
+            return getattr(self.real, name)
 
-    srv._sock = Flaky()
-    assert transport.request(srv.path, "status")["ok"] is True
-    assert not failures
-    srv._sock = real
+    # Install the wrapper before start() spawns the listener. Swapping
+    # srv._sock afterwards races an already-blocked real accept().
+    monkeypatch.setattr(transport.LocalApiServer, "_bind_unix",
+                        lambda self: Flaky(bind(self)))
+    path = short_ipc_path / "run" / "core.sock"
+    srv = transport.LocalApiServer(path, lambda c, a: {"echo": c}).start()
+    try:
+        assert injected.wait(2), "listener never exercised the injected accept error"
+        for request_id in (1, 2):
+            assert transport.request(path, "status", request_id=request_id) == {
+                "v": 1, "id": request_id, "ok": True, "result": {"echo": "status"}}
+    finally:
+        srv.close()
+    assert not path.exists()
 
 
 def test_second_server_on_live_socket_is_refused_and_leaves_owner_serving(server):
@@ -229,3 +245,95 @@ def test_accept_returning_after_stop_closes_connection(monkeypatch):
     monkeypatch.setattr(runtime, "spawn_daemon", lambda *a, **kw: pytest.fail("late client spawned"))
     srv._serve()
     conn.close.assert_called_once_with()
+
+
+def test_close_cancels_the_client_scope_so_late_clients_are_dropped(short_ipc_path):
+    path = short_ipc_path / "scope" / "core.sock"
+    srv = transport.LocalApiServer(path, lambda *_: 1).start()
+    scope = srv._scope
+    assert not scope.cancelled
+    srv.close()
+    assert scope.cancelled
+
+
+def test_cancellation_during_read_never_dispatches_or_replies(monkeypatch):
+    from unittest.mock import Mock
+
+    handler = Mock()
+    srv = transport.LocalApiServer("unused", handler)
+    client, remote = socket.socketpair()
+    monkeypatch.setattr(transport, "_read_line", lambda conn: srv._scope.cancel() or b'{"op":"status"}')
+    try:
+        remote.settimeout(1)
+        srv._client(client)
+        handler.assert_not_called()
+        assert client.fileno() == -1
+        assert remote.recv(16) == b""  # closed without a reply
+    finally:
+        remote.close()
+
+
+@pytest.mark.parametrize("spawned", ["none", "raises"])
+def test_accepted_connection_is_closed_when_no_worker_takes_it(monkeypatch, spawned):
+    from unittest.mock import Mock
+
+    srv = transport.LocalApiServer("unused", lambda *_: None)
+    listener, conn = Mock(), Mock()
+    calls = []
+
+    def accept():
+        calls.append(1)
+        if len(calls) > 1:
+            srv._stop.set()
+            raise OSError("done")
+        return conn, None
+    listener.accept.side_effect = accept
+    srv._sock = listener
+
+    def spawn(*a, **kw):
+        if spawned == "raises":
+            raise RuntimeError("no workers")
+
+    monkeypatch.setattr(transport.task_runtime.shared(), "spawn_daemon", spawn)
+    if spawned == "raises":
+        with pytest.raises(RuntimeError):
+            srv._serve()
+    else:
+        srv._serve()
+    conn.close.assert_called_once_with()
+
+
+def test_cancelled_scope_still_runs_cleanup_of_an_accepted_client(monkeypatch):
+    """The worker must still run after cancellation, or the accepted socket would leak open."""
+    srv = transport.LocalApiServer("unused", lambda *_: None)
+    listener = type("L", (), {})()
+    client, remote = socket.socketpair()
+    seen = []
+    def accept():
+        srv._scope.cancel()  # cancellation wins before the worker's first instruction
+        seen.append(1)
+        if len(seen) > 1:
+            srv._stop.set()
+            raise OSError("done")
+        return client, None
+    listener.accept = accept
+    srv._sock = listener
+    try:
+        remote.settimeout(5)
+        srv._serve()
+        assert remote.recv(16) == b""  # worker ran, closed the accepted socket
+    finally:
+        remote.close()
+        client.close()
+
+
+def test_cancelled_client_never_reads_peer_input(monkeypatch):
+    srv = transport.LocalApiServer("unused", lambda *_: pytest.fail("dispatched"))
+    srv._scope.cancel()
+    monkeypatch.setattr(transport, "_read_line", lambda conn: pytest.fail("read after cancel"))
+    client, remote = socket.socketpair()
+    try:
+        srv._client(client)
+        assert client.fileno() == -1
+    finally:
+        remote.close()

@@ -34,12 +34,13 @@ def test_refresh_reveals_hydrated_queue_once_and_keeps_route():
                        if route.request.url.startswith(origin + "/") else route.abort())
             try:
                 page.goto(origin + "/", wait_until="domcontentloaded")
-                assert not page.locator("#scBoot").is_visible()
+                page.locator("#loginForm").wait_for(state="visible", timeout=3000)
                 page.locator("#name").fill("Refresh test")
                 page.locator("#loginForm button").click()
                 page.locator("#dashboard").wait_for()
                 page.locator('nav a[href="#queuePanel"]').click()
                 page.locator("#queue .queue-item").first.wait_for()
+                page.wait_for_function("() => localStorage.getItem('sc.live') !== null")
 
                 # Start a fresh document with a deterministic slow first snapshot.
                 # Observe actual computed visibility on every animation frame,
@@ -56,9 +57,11 @@ def test_refresh_reveals_hydrated_queue_once_and_keeps_route():
                     };
                     if (document.getElementById("scBoot")) {
                       window.refreshFrames.push({
-                        splash: visible("scBoot"), login: visible("login"),
+                        splash: document.documentElement.classList.contains("sc-boot"),
+                        login: visible("login"),
                         room: visible("dashboard"),
-                        route: location.hash, at: performance.now()
+                        route: location.hash,
+                        queueReady: document.getElementById("queue")?.textContent.includes("Refresh regression clip")
                       });
                     }
                     requestAnimationFrame(sample);
@@ -80,14 +83,14 @@ def test_refresh_reveals_hydrated_queue_once_and_keeps_route():
                 page.locator("#queue .queue-item").first.wait_for(timeout=15000)
                 page.locator("#scBoot").wait_for(state="hidden", timeout=15000)
                 page.wait_for_function(
-                    "window.refreshFrames.some(f => f.room && !f.splash)")
+                    "() => window.refreshFrames.some(f => f.room && !f.splash)")
                 frames = page.evaluate("window.refreshFrames.slice()")
                 assert delayed, "refresh must request an initial room snapshot"
                 covered = [f for f in frames if f["splash"]]
                 assert covered, "refresh never painted the branded splash"
                 assert all(not f["login"] and not f["room"] for f in covered)
                 first_room = next(f for f in frames if f["room"] and not f["splash"])
-                assert first_room["at"] >= 950
+                assert first_room["queueReady"], "Queue became visible before its first snapshot"
                 assert first_room["route"] == "#queuePanel"
                 assert not any(f["login"] for f in frames)
                 first_reveal = next(i for i, f in enumerate(frames)
@@ -106,5 +109,185 @@ def test_refresh_reveals_hydrated_queue_once_and_keeps_route():
             finally:
                 context.close()
                 browser.close()
+    finally:
+        rig.close()
+
+
+def test_mobile_route_scroll_failure_releases_splash_without_bypassing_pin():
+    """Optional navigation failure must not strand an authenticated mobile room (#4798)."""
+    from playwright.sync_api import expect, sync_playwright
+
+    rig = PortalRig()
+    origin = f"http://{rig.host}"
+    try:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(
+                headless=True, args=["--disable-background-networking"])
+            context = browser.new_context(
+                viewport={"width": 390, "height": 800}, is_mobile=True,
+                device_scale_factor=1, service_workers="block")
+            page = context.new_page()
+            errors = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.add_init_script("""(() => {
+              let route;
+              window.__routeFailures = 0;
+              Object.defineProperty(window, "scBootRoute", {
+                configurable: true,
+                get: () => route,
+                set: () => { route = () => {
+                  window.__routeFailures += 1;
+                  throw new TypeError("Unsupported mobile route API");
+                }; }
+              });
+            })()""")
+            page.route("**/*", lambda route: route.continue_()
+                       if route.request.url.startswith(origin + "/") else route.abort())
+            try:
+                page.goto(origin + "/", wait_until="domcontentloaded")
+                expect(page.locator("#loginForm")).to_be_visible()
+                expect(page.locator("#dashboard")).to_be_hidden()
+
+                page.locator("#name").fill("Mobile recovery test")
+                page.locator("#pin").fill("234567")
+                page.locator("#loginForm button").click()
+                expect(page.locator("#dashboard")).to_be_visible(timeout=5000)
+
+                # A saved authenticated session restores the route during boot.
+                # The forced mobile API error must not re-cover or strand it.
+                page.goto(origin + "/#queuePanel", wait_until="domcontentloaded")
+                expect(page.locator("#dashboard")).to_be_visible(timeout=5000)
+                expect(page.locator("#scBoot")).to_be_hidden(timeout=3000)
+                assert page.evaluate("window.__routeFailures") == 1
+                assert page.evaluate("window.scBootPending()") is False
+                assert not page.evaluate(
+                    "document.documentElement.classList.contains('sc-boot')")
+                assert not errors, errors
+            finally:
+                context.close()
+                browser.close()
+    finally:
+        rig.close()
+
+
+@pytest.mark.parametrize("autojoin", [False, True], ids=["manual", "saved-name"])
+def test_stalled_login_returns_to_usable_join_form(autojoin):
+    from playwright.sync_api import expect, sync_playwright
+
+    rig = PortalRig()
+    rig.server.pin_required = False
+    origin = f"http://{rig.host}"
+    try:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(
+                headless=True, args=["--disable-background-networking"])
+            context = browser.new_context(service_workers="block")
+            page = context.new_page()
+            if autojoin:
+                page.add_init_script("localStorage.setItem('sc_name', 'Slow join')")
+            login_attempts = []
+
+            def stall_first_login(route):
+                login_attempts.append(route)
+                if len(login_attempts) > 1:
+                    route.continue_()
+
+            page.route("**/api/login", stall_first_login)
+            page.goto(origin + "/", wait_until="domcontentloaded", timeout=3000)
+            form = page.locator("#loginForm")
+            button = form.get_by_role("button")
+            if not autojoin:
+                form.locator("#name").fill("Slow join")
+                button.click()
+            expect(page.locator("#error")).to_contain_text("timed out", timeout=7000)
+            expect(form).to_be_visible()
+            expect(button).to_be_enabled()
+            expect(page.locator("#dashboard")).to_be_hidden()
+            assert len(login_attempts) == 1
+            form.locator("#name").fill("Slow join")
+            button.click()
+            expect(page.locator("#dashboard")).to_be_visible(timeout=3000)
+            assert len(login_attempts) == 2
+            context.close()
+            browser.close()
+    finally:
+        rig.close()
+
+
+def test_confirmed_host_version_advances_in_place_without_reload():
+    """Drive actual page code with controlled update API responses, not real hardware."""
+    from playwright.sync_api import expect, sync_playwright
+
+    rig = PortalRig()
+    rig.server.pin_required = False
+    origin = f"http://{rig.host}"
+    from portal import page_build, CLIENT_SCHEMA
+    identity = {"version": "2.6.511", "revision": "a" * 40,
+                "label": "v2.6.511", "applied": False}
+    try:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+            context = browser.new_context(service_workers="block")
+            page = context.new_page()
+            errors = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.route("**/*", lambda route: route.continue_()
+                       if route.request.url.startswith(origin + "/") else route.abort())
+
+            def update(route):
+                route.fulfill(json={"ok": True, "state": "current", "can_start": False,
+                                    "build": page_build(), "client_schema": CLIENT_SCHEMA,
+                                    "display_identity": dict(identity)})
+
+            page.route("**/api/update", update)
+            page.goto(origin + "/", wait_until="domcontentloaded")
+            page.locator("#name").fill("Version regression")
+            page.locator("#loginForm button").click()
+            expect(page.locator("#dashboard")).to_be_visible()
+            page.evaluate("window.dispatchEvent(new Event('online'))")
+            expect(page.locator("#scVersion")).to_have_text("v2.6.511", timeout=20000)
+            page.evaluate("window.__versionRegressionDocument = 'same document'")
+            identity.update(version="2.6.529", revision="b" * 40,
+                            label="v2.6.529", applied=True)
+            page.evaluate("window.dispatchEvent(new Event('online'))")
+            expect(page.locator("#scVersion")).to_have_text("v2.6.529", timeout=20000)
+            expect(page.locator("#scVersion")).to_have_attribute("aria-label", "Host version v2.6.529")
+            assert page.evaluate("window.__versionRegressionDocument") == "same document"
+            assert not errors, errors
+            context.close()
+            browser.close()
+    finally:
+        rig.close()
+
+
+def test_relaunch_refreshes_existing_tab_without_opening_another(tmp_path, monkeypatch):
+    from playwright.sync_api import sync_playwright
+    import browser_single_open as lease
+
+    marker = tmp_path / "browser-open.json"
+    monkeypatch.setattr(lease, "marker_path", lambda: marker)
+    rig = PortalRig()
+    rig.server.pin_required = False
+    origin = f"http://{rig.host}"
+    try:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True)
+            context = browser.new_context(service_workers="block")
+            opened = []
+            def open_tab(url):
+                page = context.new_page()
+                opened.append(page)
+                page.goto(url, wait_until="domcontentloaded")
+                return True
+            guard = lease.single_open(open_tab, marker=marker, env={})
+            assert guard(origin + "/")
+            page = opened[0]
+            page.wait_for_function("() => !!sessionStorage.getItem('sc_launcher_tab')")
+            page.evaluate("window.scLauncherTestSentinel = true")
+            assert guard(origin + "/")
+            page.wait_for_function("() => !window.scLauncherTestSentinel", timeout=20000)
+            assert len(context.pages) == 1 and len(opened) == 1
+            page.wait_for_function("() => !!sessionStorage.getItem('sc_launcher_refresh')")
+            browser.close()
     finally:
         rig.close()

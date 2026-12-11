@@ -694,6 +694,33 @@ def test_check_requires_local_preflight_before_advertising_ready():
     assert r.check()["can_update"]
 
 
+@pytest.mark.parametrize("reason", ["revision", "health"])
+def test_specific_preflight_refusal_is_retryable_and_never_quits(reason, tmp_path):
+    r, ev = make()
+    path = tmp_path / "last-manual-update.json"
+    _outcome(path, "confirmed", target="c" * 40)
+    r._outcome_path = path
+    r._activation = lambda: None
+
+    def refuse(_tip):
+        raise U.PreflightRefused(reason)
+
+    r._preflight = refuse
+    snap = r.check()
+    assert snap["state"] == "failed" and not snap["can_update"]
+    assert U.PreflightRefused.MESSAGES[reason] in snap["message"]
+    assert "Last manual update" not in snap["message"]
+    assert "g" + TIP[:12] in snap["message"]
+    assert not r.apply()["ok"]
+    r._preflight = lambda _: True
+    assert r.check()["can_update"]
+    r._preflight = refuse
+    result = r.apply()
+    assert not result["ok"]
+    assert U.PreflightRefused.MESSAGES[reason] in result["message"]
+    assert ev == [("stage", TIP), ("stage", TIP)]
+
+
 def test_check_handles_preflight_exception_and_skips_unqualified_probe():
     r, _ = make(qualified=False)
     checked = []
@@ -915,3 +942,110 @@ def test_wrong_applied_receipt_does_not_clear_newer_candidate():
     runner._applied_revision = lambda: "c" * 40
     assert runner.snapshot()["state"] == "available"
     assert events == [("stage", TIP)]
+
+
+@pytest.mark.parametrize("verdict, expected", [
+    ({"scope": "none", "reason": "non_loaded_only"}, "none"),
+    ({"scope": "none", "reason": "identical"}, "none"),
+    ({"scope": "core", "reason": "loaded_path_changed"}, "core"),
+    ({"scope": "core", "reason": "unreadable_running_tree"}, None),
+    ({"scope": "none", "reason": "invalid_manifest"}, None),
+    ({"scope": "none", "reason": "identical", "scope_for": "c" * 40}, None),
+    ({"scope": "none", "reason": "identical", "scope_against": "d" * 40}, None),
+])
+def test_restart_scope_requires_exact_candidate_and_baseline(verdict, expected):
+    runner, _ = make()
+    runner._classify_scope = lambda tip: {
+        "scope_for": tip, "scope_against": "b" * 40, **verdict}
+    assert runner.check()["restart_scope"] == expected
+    runner._latest = lambda: None
+    assert runner.check()["restart_scope"] is None
+
+
+def test_scope_not_published_before_successful_preflight():
+    runner, _ = make()
+    runner._preflight = lambda _: False
+    runner._classify_scope = lambda _: pytest.fail("classification must follow preflight")
+    snap = runner.check()
+    assert snap["state"] == "failed" and snap["restart_scope"] is None
+
+
+def test_scope_cannot_survive_moving_baseline():
+    runner, _ = make()
+    baseline = ["b" * 40]
+    runner._rev = lambda _: baseline[0]
+
+    def classify(tip):
+        baseline[0] = "c" * 40
+        return {"scope": "none", "reason": "identical",
+                "scope_for": tip, "scope_against": "b" * 40}
+
+    runner._classify_scope = classify
+    assert runner.check()["restart_scope"] is None
+
+
+def test_equivalent_candidate_uses_settlement_even_during_playback():
+    from portal_update_runner import PersistentStageRunner
+    inner, _ = make(busy=True)
+    inner._classify_scope = lambda tip: {
+        "scope_for": tip, "scope_against": "b" * 40,
+        "scope": "none", "reason": "non_loaded_only"}
+    settled, proofs = [], []
+
+    def restart_required(tip):
+        # #4817: the advisory "none" scope is not trusted on its own; the fresh
+        # loaded-code proof is always consulted. An equivalent candidate simply
+        # proves that no restart is due.
+        proofs.append(tip)
+        return False
+
+    wrapper = PersistentStageRunner(
+        inner, lambda: True, busy=lambda: True,
+        settle=lambda tip: settled.append(tip) or False,
+        restart_required=restart_required,
+        bounce=lambda _: pytest.fail("must not bounce"),
+        quit_app=lambda: pytest.fail("must not quit"))
+    snap = wrapper.check()
+    assert settled == [TIP]
+    assert proofs == [TIP], "the fresh loaded-code proof is consulted before settling"
+    assert snap["state"] == "deferred" and snap["needs_restart"] is False
+    assert snap["bounce_blocked"] == "settlement_pending"
+    inner._applied_revision = lambda: TIP
+    assert wrapper.snapshot()["state"] == "current"
+    assert wrapper.snapshot()["restart_scope"] is None
+
+
+def test_failed_stage_preserves_freshness_evidence_without_enabling_apply():
+    runner, events = make(stage_error=RuntimeError("disk full"))
+    snap = runner.check()
+    assert snap["state"] == "failed" and snap["behind"] == 1
+    assert snap["running_revision"] == "b" * 40
+    assert snap["latest_revision"] == TIP
+    assert f"g{TIP[:12]}" in snap["message"]
+    assert not snap["can_update"] and not runner.apply()["ok"] and not events
+    runner._latest = lambda: None
+    snap = runner.check()
+    assert snap["latest_revision"] is None and snap["candidate_label"] is None
+    assert snap["running_revision"] == "b" * 40 and snap["state"] == "failed"
+
+
+@pytest.mark.parametrize("invalid", ["", "unknown", "a" * 39, "z" * 40])
+def test_invalid_remote_revision_never_stages_or_claims_current(invalid):
+    runner, events = make(latest=invalid)
+    snap = runner.check()
+    assert snap["state"] == "failed" and snap["latest_revision"] is None
+    assert not snap["can_update"] and not events
+
+
+def test_unknown_running_revision_cannot_authorize_staging():
+    runner, events = make(running=None)
+    snap = runner.check()
+    assert snap["state"] == "failed" and snap["running_revision"] is None
+    assert not snap["can_update"] and not events
+
+
+def test_current_requires_exact_running_and_remote_identity():
+    runner, events = make(running=TIP)
+    snap = runner.check()
+    assert snap["state"] == "current" and not events
+    assert snap["running_revision"] == snap["latest_revision"] == TIP

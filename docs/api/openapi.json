@@ -51,6 +51,41 @@
         },
         "type": "object"
       },
+      "ExternalConfirm": {
+        "additionalProperties": false,
+        "properties": {
+          "choice": {
+            "maximum": 3,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "position": {
+            "minimum": 0,
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "choice"
+        ],
+        "type": "object"
+      },
+      "ExternalIdentify": {
+        "additionalProperties": false,
+        "properties": {
+          "query": {
+            "maxLength": 120,
+            "minLength": 2,
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "type": "object"
+      },
       "HostReceiver": {
         "properties": {
           "address": {
@@ -233,7 +268,7 @@
               "maxLength": 256,
               "type": "string"
             },
-            "maxItems": 8,
+            "maxItems": 32,
             "type": "array"
           },
           "use_harvested_trackers": {
@@ -260,7 +295,8 @@
               "dismiss",
               "play",
               "want",
-              "unwant"
+              "unwant",
+              "remove"
             ],
             "type": "string"
           },
@@ -342,6 +378,82 @@
         },
         "required": [
           "name"
+        ],
+        "type": "object"
+      },
+      "SenderBind": {
+        "additionalProperties": false,
+        "properties": {
+          "expect": {
+            "description": "Renew only for this previously paired session",
+            "maxLength": 32,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "SenderRelease": {
+        "additionalProperties": false,
+        "properties": {
+          "token": {
+            "maxLength": 64,
+            "type": "string"
+          }
+        },
+        "required": [
+          "token"
+        ],
+        "type": "object"
+      },
+      "SenderReport": {
+        "additionalProperties": false,
+        "properties": {
+          "duration": {
+            "exclusiveMinimum": 0,
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "paused": {
+            "type": "boolean"
+          },
+          "position": {
+            "minimum": 0,
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "rate": {
+            "maximum": 4,
+            "minimum": 0.05,
+            "type": "number"
+          },
+          "sequence": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "title": {
+            "maxLength": 200,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "token": {
+            "maxLength": 64,
+            "type": "string"
+          }
+        },
+        "required": [
+          "token",
+          "sequence",
+          "title",
+          "duration",
+          "position",
+          "paused",
+          "rate"
         ],
         "type": "object"
       },
@@ -428,6 +540,19 @@
       },
       "UploadStart": {
         "properties": {
+          "duration": {
+            "exclusiveMinimum": 0,
+            "type": "number"
+          },
+          "expected_sha256": {
+            "description": "Full file digest required for storage_only.",
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "fingerprint": {
+            "pattern": "^[0-9a-f]{16}$",
+            "type": "string"
+          },
           "name": {
             "type": "string"
           },
@@ -436,6 +561,10 @@
           },
           "size": {
             "type": "integer"
+          },
+          "storage_only": {
+            "description": "Store without queue or cast; omit queue, cast_target and fingerprint.",
+            "type": "boolean"
           }
         },
         "required": [
@@ -692,7 +821,8 @@
           "200": {
             "content": {
               "image/jpeg": {},
-              "image/png": {}
+              "image/png": {},
+              "image/webp": {}
             },
             "description": "Cover art image"
           },
@@ -790,6 +920,128 @@
         "summary": "Download queue, history, rooms and preferences as plain files (host only, no secrets)",
         "tags": [
           "settings"
+        ]
+      }
+    },
+    "/api/external/confirm": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExternalConfirm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "csrf": []
+          }
+        ],
+        "summary": "Attach one returned candidate (and optionally the current position) to that stream",
+        "tags": [
+          "room"
+        ]
+      }
+    },
+    "/api/external/forget": {
+      "post": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "csrf": []
+          }
+        ],
+        "summary": "Remove the confirmed title from the stream",
+        "tags": [
+          "room"
+        ]
+      }
+    },
+    "/api/external/identify": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExternalIdentify"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "csrf": []
+          }
+        ],
+        "summary": "Search film and TV catalogues for a typed title of the unrecognised stream now playing",
+        "tags": [
+          "room"
         ]
       }
     },
@@ -1461,7 +1713,7 @@
             "csrf": []
           }
         ],
-        "summary": "Ask for a file again, note a wanted library item, or queue an earlier upload",
+        "summary": "Ask for a file again, note a wanted library item, queue or remove an earlier upload",
         "tags": [
           "search"
         ]
@@ -2164,6 +2416,169 @@
         ]
       }
     },
+    "/api/sender/bind": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SenderBind"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "csrf": []
+          }
+        ],
+        "summary": "Pair the companion's chosen tab with the observed tab-mirroring session (409 when none)",
+        "tags": [
+          "companion"
+        ]
+      }
+    },
+    "/api/sender/release": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SenderRelease"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "csrf": []
+          }
+        ],
+        "summary": "Stop sharing the paired tab",
+        "tags": [
+          "companion"
+        ]
+      }
+    },
+    "/api/sender/report": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SenderReport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "csrf": []
+          }
+        ],
+        "summary": "Report the paired tab's title and clock (410 once the lease ended)",
+        "tags": [
+          "companion"
+        ]
+      }
+    },
+    "/api/sender/session": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "The session's CSRF token, for the companion extension",
+        "tags": [
+          "companion"
+        ]
+      }
+    },
     "/api/session": {
       "get": {
         "responses": {
@@ -2801,9 +3216,67 @@
             "csrf": []
           }
         ],
-        "summary": "Finish an upload and queue it",
+        "summary": "Finish an upload using its reserved delivery intent (storage_only: true for storage without playback)",
         "tags": [
           "uploads"
+        ]
+      }
+    },
+    "/companion": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {}
+        ],
+        "summary": "Install guide for the SmoothCast Companion browser extension (HTML)",
+        "tags": [
+          "companion"
+        ]
+      }
+    },
+    "/companion/smoothcast-companion.zip": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/zip": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {}
+        ],
+        "summary": "The SmoothCast Companion browser extension, unpacked",
+        "tags": [
+          "companion"
         ]
       }
     },
@@ -2922,6 +3395,15 @@
             "in": "query",
             "name": "revalidate",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "query",
+            "name": "artwork",
+            "required": false,
             "schema": {
               "type": "string"
             }

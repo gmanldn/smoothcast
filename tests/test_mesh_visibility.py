@@ -357,3 +357,87 @@ def test_random_churn_with_targets_keeps_every_matrix_identical_for_20_seeds():
         prints = {mv.VisibilityMatrix(h.node.publisher.view).targets().__repr__()
                   for h in w.running()}
         assert len(prints) == 1, seed
+
+
+def test_direct_refresh_subsumes_pending_discovery_refresh():
+    clock = ms.SimClock()
+    seen = []
+    observer = mv.LocalObserver(
+        clock=clock, rng=random.Random(0), source=lambda: (),
+        publish=lambda **sections: seen.append(sections))
+    observer.start()
+    observer.start()
+    assert clock.pending == 1 and observer.source_calls == 1
+    for _ in range(100):
+        observer.changed()
+    assert clock.pending == 2
+    observer.refresh()
+    assert clock.pending == 1 and observer.source_calls == 2
+    clock.advance(.2)
+    assert observer.source_calls == 2
+    observer.changed()
+    clock.advance(.2)
+    assert observer.source_calls == 3 and clock.pending == 1
+    observer.close()
+    observer.start()
+    observer.changed()
+    clock.advance(60)
+    assert clock.pending == 0 and observer.source_calls == 3
+
+
+def test_manual_probe_rounds_replace_existing_timer_instead_of_multiplying():
+    clock = ms.SimClock()
+    observer = mv.LocalObserver(
+        clock=clock, rng=random.Random(0), source=lambda: (),
+        publish=lambda **_: None, prober=lambda *_: None)
+    observer.start()
+    for _ in range(100):
+        observer._probe_round()
+        assert clock.pending == 2
+    before = clock.events_run
+    clock.advance(60)
+    assert clock.pending == 2
+    assert clock.events_run - before <= 13
+    observer.close()
+    clock.advance(60)
+    assert clock.pending == 0
+
+
+@pytest.mark.parametrize("refuse", ["coalesced", "probe", "tick"])
+def test_observer_rearms_refused_timer_from_remaining_cadence(refuse):
+    class RefusingClock(ms.SimClock):
+        def __init__(self):
+            super().__init__()
+            self.refuse = refuse
+            self.refused = 0
+
+        def call_later(self, delay, callback):
+            name = {"coalesced": "_coalesced", "probe": "_probe_round",
+                    "tick": "_tick"}[refuse]
+            timer = super().call_later(delay, callback)
+            if self.refuse and callback.__name__ == name:
+                timer.cancel()
+                self.refused += 1
+                self.refuse = None
+            return timer
+
+    clock = RefusingClock()
+    observer = mv.LocalObserver(
+        clock=clock, rng=random.Random(0), source=lambda: (),
+        publish=lambda **_: None, prober=lambda *_: None)
+    observer.start()
+    if refuse == "coalesced":
+        observer.changed()
+        assert observer._timer is None
+        observer.changed()
+        assert observer._timer is not None
+        clock.advance(.2)
+    else:
+        assert clock.pending == 1
+        clock.advance(30)
+        assert observer._tick_timer is not None
+        assert observer._probe_timer is not None
+    assert clock.refused == 1 and clock.pending == 2
+    observer.close()
+    clock.advance(60)
+    assert clock.pending == 0

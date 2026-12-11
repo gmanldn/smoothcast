@@ -1,11 +1,10 @@
 """Real TLS loopback tests for native peer identity and request handling."""
 from hashlib import sha256
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
-import shutil
+from pathlib import Path
 import socket
 import ssl
-import subprocess
 import threading
 
 import pytest
@@ -14,19 +13,19 @@ from mesh_transport import NativePeerConnection, PeerEndpoint, PeerProtocolError
 
 
 @pytest.fixture
-def identities(tmp_path):
-    openssl = shutil.which("openssl")
-    if openssl is None:
-        pytest.skip("openssl is required to generate temporary TLS identities")
+def identities():
+    # Public synthetic identities, valid 2020–2045; never production credentials.
+    # Static fixtures remove external key generation and missing-tool skips.
+    directory = Path(__file__).resolve().parent / "fixtures" / "mesh_tls"
     result = []
     for name in ("approved", "replacement"):
-        cert, key = tmp_path / f"{name}.pem", tmp_path / f"{name}.key"
-        subprocess.run([
-            openssl, "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
-            "-subj", "/CN=SmoothCast loopback test", "-keyout", str(key), "-out", str(cert),
-        ], check=True, capture_output=True, timeout=10)
-        pem = cert.read_text(encoding="ascii")
-        result.append((cert, key, pem, sha256(ssl.PEM_cert_to_DER_cert(pem)).hexdigest()))
+        combined = directory / f"{name}.pem"
+        certificate, marker, _ = combined.read_text(encoding="ascii").partition(
+            "-----END CERTIFICATE-----")
+        assert marker, f"Missing certificate in {combined}"
+        pem = certificate + marker + "\n"
+        result.append((combined, combined, pem, sha256(ssl.PEM_cert_to_DER_cert(pem)).hexdigest()))
+    assert result[0][3] != result[1][3]
     return result
 
 
@@ -41,6 +40,8 @@ def serve(monkeypatch):
     monkeypatch.setattr(socket, "create_connection", loopback)
     running = []
     requests = []
+    phases = []
+    accepted = {}
 
     def start(endpoint, identity, *, status=200, payload=b'{"paired": true}'):
         class Handler(BaseHTTPRequestHandler):
@@ -55,33 +56,79 @@ def serve(monkeypatch):
                 self.end_headers()
                 self.wfile.write(payload)
 
-        server = HTTPServer(("127.0.0.1", 0), Handler)
+        ready = threading.Event()
+        first_accept = accepted[endpoint] = threading.Event()
         cert, key, *_ = identity
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(cert, key)
-        server.socket = context.wrap_socket(server.socket, server_side=True)
+
+        class ReadyServer(ThreadingHTTPServer):
+            # Join bounded workers on server_close, including incomplete handshakes.
+            daemon_threads = False
+
+            def service_actions(self):
+                ready.set()
+
+            def get_request(self):
+                raw, address = super().get_request()
+                phases.append((endpoint.address, "accepted"))
+                first_accept.set()
+                return raw, address
+
+            def process_request_thread(self, request, client_address):
+                # Never negotiate TLS on the listener's accept loop. An idle TCP
+                # connection must not prevent another peer from authenticating.
+                request.settimeout(3)
+                try:
+                    phases.append((endpoint.address, "handshake"))
+                    secured = context.wrap_socket(request, server_side=True)
+                except OSError as exc:
+                    phases.append((endpoint.address, type(exc).__name__))
+                    request.close()
+                    return
+                phases.append((endpoint.address, "authenticated"))
+                super().process_request_thread(secured, client_address)
+
+        server = ReadyServer(("127.0.0.1", 0), Handler)
         endpoints[(endpoint.address, endpoint.port)] = server.server_port
         worker = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01},
                                   daemon=True)
         worker.start()
         running.append((server, worker))
+        assert ready.wait(3), f"TLS fixture accept loop not ready for {endpoint.address}"
         return requests
 
+    start.accepted = accepted
     yield start
     for server, worker in running:
         server.shutdown()
         server.server_close()
         worker.join(timeout=2)
+    print("Native TLS fixture phases:", phases)
 
 
 def test_pin_authenticates_native_peer_after_address_change(serve, identities):
     approved, _ = identities
-    for address in ("192.168.1.10", "192.168.2.10"):
+    for index, address in enumerate(("192.168.1.10", "192.168.2.10"), 1):
         endpoint = PeerEndpoint(address, 8888)
         requests = serve(endpoint, approved)
         conn = NativePeerConnection(endpoint, approved[2], approved[3])
-        assert conn.post_json("pair", {"challenge": "test"}) == {"paired": True}
+        assert conn.post_json("pair", {"challenge": "test"}) == {"paired": True}, address
+        assert len(requests) == index, address
     assert requests == [("/mesh/v1/pair", {"challenge": "test"})] * 2
+
+
+def test_stalled_tcp_client_cannot_block_pinned_tls_peer(serve, identities):
+    approved, _ = identities
+    endpoint = PeerEndpoint("192.168.1.10", 8888)
+    requests = serve(endpoint, approved)
+    with socket.create_connection((endpoint.address, endpoint.port), timeout=3) as stalled:
+        assert serve.accepted[endpoint].wait(3)
+        conn = NativePeerConnection(endpoint, approved[2], approved[3])
+        assert conn.post_json("pair", {"challenge": "test"}) == {"paired": True}
+        # The stalled connection has never sent a TLS ClientHello.
+        assert stalled.fileno() >= 0
+    assert requests == [("/mesh/v1/pair", {"challenge": "test"})]
 
 
 def test_replacement_certificate_receives_no_http_body(serve, identities):

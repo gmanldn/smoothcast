@@ -155,6 +155,18 @@ stays stopped."
 - R4 `test_R4_cover_art_found_is_shown_with_smoothcast_border`, `test_R4_no_art_found_shows_bordered_placeholder_border_only_on_art`
 - R5 `test_R5_scrub_click_shows_a_real_still_without_border`, `test_R5a_scrub_while_playing_seeks_keeps_playing_and_still_stays`, `test_R5b_scrub_while_paused_stays_paused_and_shows_the_still`
 
+**Active preview (5 December 2026, #4155):** preview and transport front and centre; a bounded 16:9 preview leads the active Now Playing card, centred above its title, with timeline and transport below. The active preview is not a side thumbnail. `test_live_keeps_primary_actions_visible_and_discloses_fine_controls` pins this layout. The later idle branding contract remains separate.
+
+**Owner extension (6 December 2026, #4409):** adaptive idle vector branding fills
+its allocated grid (full width on narrow screens); restrained finite motion respects
+reduced motion, contrast and pane visibility. The source timeline labels start,
+current position and end independently; unknown length remains unknown.
+Explicit browser-local playback is a separate opt-in transport, never a TV command
+(#4410). The bounded queue crawler prepares reusable artwork, runtime, stills,
+subtitle tracks and permitted lyrics/catalogue metadata (#4411); enrich only verified
+media identities. Paused scrubs never resume playback; cached still first, exact
+settled frame next. See #4409 for proposed latency targets and full acceptance.
+
 The cover lookup is local to the host (poster/folder/cover image beside the file, embedded
 audio picture, filename title and year); nothing is fetched online (`src/portal_cover.py`,
 `POST /api/cover`).

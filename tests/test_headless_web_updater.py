@@ -31,6 +31,22 @@ def test_attach_installed_daemon_and_fence_shutdown(monkeypatch, tmp_path):
     assert owner.handle("queue.add", {"media": "/m/a.wav"})["reason"] == "closing"
 
 
+def test_update_runner_facade_reexports_the_canonical_classes():
+    """#4307: the facade briefly shadowed its own imports with stale copies.
+
+    Splitting the retry/idle wrappers into their own modules (Refs #4123) left the
+    old class bodies behind in ``portal_update_runner``, so the local definitions
+    silently shadowed the imported ones and the daemon wired the wrong type. Class
+    identity, not the printed name, is the contract; a name check would pass.
+    """
+    import portal_persistent_update
+    import update_runner_wrappers
+
+    assert portal_update_runner.PersistentStageRunner is portal_persistent_update.PersistentStageRunner
+    assert portal_update_runner.IdleDaemonRunner is update_runner_wrappers.IdleDaemonRunner
+    assert portal_update_runner.RetryableInitRunner is update_runner_wrappers.RetryableInitRunner
+
+
 def test_daemon_update_reservation_refuses_busy_owner():
     owner = headless_owner.HeadlessOwner()
     owner._load_idle.clear()
@@ -121,7 +137,7 @@ def test_portable_cache_cannot_be_an_installed_update_target(monkeypatch, tmp_pa
 def test_persistent_runner_checks_only_with_consent_and_never_restarts():
     calls = []
     enabled = [False]
-    runner = SimpleNamespace(snapshot=lambda: {"state": "available", "target_version": "v2.6.310",
+    runner = SimpleNamespace(tip="e" * 40, snapshot=lambda: {"state": "available", "target_version": "v2.6.310",
                                                "can_update": True},
                              check=lambda: calls.append("check"),
                              apply=lambda **kw: calls.append("apply"))
@@ -211,6 +227,36 @@ def test_persistent_update_bounces_only_after_idle_admission(monkeypatch):
     gate.release()
 
 
+def test_failed_exit_releases_only_unused_restart_claim(monkeypatch):
+    import update_admission
+
+    monkeypatch.setattr(update_admission, "shared", update_admission.Admission())
+    tip = "c" * 40
+    inner = SimpleNamespace(tip=tip, check=lambda: None, snapshot=lambda: {"state": "available"})
+    claims = set()
+    attempts = []
+
+    def claim(revision):
+        if revision in claims:
+            return False
+        claims.add(revision)
+        return True
+
+    def quit_app():
+        attempts.append("exit")
+        if len(attempts) == 1:
+            raise RuntimeError("Transfer started at the final fence")
+
+    runner = portal_update_runner.PersistentStageRunner(
+        inner, lambda: True, busy=lambda: False, quit_app=quit_app,
+        bounce=claim, release_bounce=claims.remove, min_uptime=0)
+    assert runner.check()["state"] == "deferred"
+    assert not claims
+    assert runner.check()["state"] == "restarting"
+    assert claims == {tip}
+    assert attempts == ["exit", "exit"]
+
+
 def test_persistent_update_failed_exit_releases_admission(monkeypatch):
     import update_admission
 
@@ -254,8 +300,7 @@ def test_persistent_update_bounces_at_most_once_per_two_minutes_of_uptime(monkey
     assert calls == ["b" * 40, "quit"]
 
 
-def test_external_cast_blocks_automatic_webui_bounce(monkeypatch, tmp_path):
-    import pytest
+def test_external_cast_allows_automatic_webui_bounce(monkeypatch, tmp_path):
     monkeypatch.setattr(sys, "platform", "linux")
     owner = headless_owner.HeadlessOwner()
     hosted = SimpleNamespace(host=SimpleNamespace(cfg={}), server=SimpleNamespace())
@@ -270,12 +315,92 @@ def test_external_cast_blocks_automatic_webui_bounce(monkeypatch, tmp_path):
     assert not args["busy"]()
     owner.external.observe("TV", {"player_state": "PLAYING", "current_time": 12,
                                    "duration": 90}, ours=False)
-    assert args["busy"]()
-    with pytest.raises(RuntimeError, match="Playback started"):
-        args["quit_app"]()
-    assert not stop.is_set()
-    assert not owner.update_busy()  # no owned session, no spurious shutdown reservation
-    owner.external.clear()
+    assert owner.external.active()
     assert not args["busy"]()
     args["quit_app"]()
     assert stop.is_set()
+    assert owner.external.active()
+
+
+def _wired_persistent_runner(monkeypatch, tmp_path, *, server=None, prepare=None, min_uptime=0):
+    """The real daemon wiring (owner, external observer, transfers) around a real PersistentStageRunner."""
+    import update_admission
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(update_admission, "shared", update_admission.Admission())
+    owner = headless_owner.HeadlessOwner()
+    hosted = SimpleNamespace(host=SimpleNamespace(cfg={}), server=server or SimpleNamespace())
+    stop = threading.Event()
+    bounced = []
+    inner = SimpleNamespace(tip="c" * 40, check=lambda: None, snapshot=lambda: {"state": "available"})
+
+    def build(cfg, **kw):
+        return portal_update_runner.PersistentStageRunner(
+            inner, lambda: True, busy=kw["busy"], quit_app=kw["quit_app"], prepare=prepare,
+            bounce=lambda tip: bounced.append(tip) or True, min_uptime=min_uptime)
+
+    portal_update_runner.attach_daemon(hosted, owner, stop, {}, root=tmp_path, build=build)
+    return owner, stop, bounced, hosted.server.update_runner.runner
+
+
+def test_active_cast_is_never_bounced_by_the_update_path(monkeypatch, tmp_path):
+    """Every busy source blocks the bounce; the daemon is never told to exit and keeps accepting commands."""
+    transfers = [False]
+    server = SimpleNamespace(uploads=SimpleNamespace(transfers_active=lambda: transfers[0]))
+    owner, stop, bounced, runner = _wired_persistent_runner(monkeypatch, tmp_path, server=server)
+    sources = {
+        "owned load or playback": (lambda: owner._load_idle.clear(), lambda: owner._load_idle.set()),
+        "room transfer": (lambda: transfers.__setitem__(0, True), lambda: transfers.__setitem__(0, False)),
+    }
+    for name, (begin, end) in sources.items():
+        begin()
+        for _ in range(3):  # repeated checks and a user click all stay deferred
+            assert runner.check()["state"] == "deferred", name
+            assert runner.apply(confirmed=True)["restarted"] is False, name
+        assert not bounced and not stop.is_set(), name
+        assert not owner._closing, name  # new commands are still admitted
+        end()
+    assert runner.check()["state"] == "restarting"  # only once idle
+    assert bounced == ["c" * 40] and stop.is_set()
+
+
+def test_background_check_restarts_with_external_playback_still_active(monkeypatch, tmp_path):
+    owner, stop, bounced, runner = _wired_persistent_runner(monkeypatch, tmp_path)
+    owner.external.observe("TV", {"player_state": "PLAYING", "current_time": 12,
+                                   "duration": 90}, ours=False)
+
+    assert owner.external.active()
+    assert runner.check()["state"] == "restarting"
+    assert bounced == ["c" * 40] and stop.is_set()
+    assert owner.stop_for_shutdown(timeout=0)
+    assert owner.external.active()
+
+
+def test_unreadable_busy_probe_counts_as_casting(monkeypatch):
+    import update_admission
+
+    monkeypatch.setattr(update_admission, "shared", update_admission.Admission())
+    calls = []
+
+    def broken():
+        raise OSError("probe unavailable")
+
+    inner = SimpleNamespace(tip="d" * 40, check=lambda: None, snapshot=lambda: {"state": "available"})
+    runner = portal_update_runner.PersistentStageRunner(
+        inner, lambda: True, busy=broken, bounce=lambda tip: calls.append(tip) or True,
+        quit_app=lambda: calls.append("quit"), min_uptime=0)
+    snap = runner.check()
+    assert snap["state"] == "deferred" and snap["casting"] is True
+    assert not calls
+
+
+def test_update_preparation_never_runs_while_casting(monkeypatch, tmp_path):
+    prepared = []
+    owner, stop, bounced, runner = _wired_persistent_runner(
+        monkeypatch, tmp_path, prepare=lambda tip: prepared.append(tip) or True)
+    owner._load_idle.clear()
+    runner.check()
+    assert not prepared and not bounced and not stop.is_set()
+    owner._load_idle.set()
+    runner.check()
+    assert prepared == ["c" * 40] and bounced == ["c" * 40]

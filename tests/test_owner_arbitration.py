@@ -1,7 +1,6 @@
 """Single-owner arbitration between the daemon and the GTK app (#2007). No GUI, no bus."""
 from __future__ import annotations
 
-import os
 import sys
 from pathlib import Path
 
@@ -16,10 +15,12 @@ import sc_core_daemon  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
-def _release_held():
+def _release_held(short_ipc_path, tmp_path):
+    # Both temporary roots must outlive all kernel ownership handles.
+    # Windows refuses to unlink a held lock; POSIX can mask that leak.
     yield
     while oa._held:
-        os.close(oa._held.pop())
+        oa.release(oa._held.pop())
 
 
 @pytest.fixture
@@ -48,6 +49,17 @@ def test_gtk_refuses_while_core_is_live_and_holds_nothing(sock):
     finally:
         server.close()
     assert oa.claim_gtk(sock) is True  # core gone: lock is not stale
+
+
+def test_owner_release_allows_lock_file_removal(sock, profile):
+    assert oa.claim_gtk(sock, profile)
+    assert oa.gtk_owns(sock)
+    while oa._held:
+        oa.release(oa._held.pop())
+    assert not oa.gtk_owns(sock)
+    oa.gtk_lock_path(sock).unlink()
+    oa.owner_lock_path(profile).unlink()
+    assert oa.claim_gtk(sock, profile)
 
 
 def test_core_sees_a_live_gtk_owner(sock):
@@ -87,11 +99,16 @@ def test_daemon_runs_when_no_gtk_and_blocks_a_later_gtk(sock, monkeypatch):
     assert seen == [False]
 
 
-def test_socket_path_unchanged_by_the_move():
+def test_socket_path_unchanged_by_the_move(tmp_path):
     assert sc_core_daemon.socket_path is oa.socket_path
-    assert oa.socket_path({"XDG_RUNTIME_DIR": "/run/user/7"}) == Path("/run/user/7/smoothcast/core.sock")
-    long = oa.socket_path({"XDG_RUNTIME_DIR": "/x" * 80})
-    assert str(long).startswith("/tmp/smoothcast-")
+    if sys.platform == "win32":
+        local = tmp_path / "Local"
+        env = {"LOCALAPPDATA": str(local), "XDG_RUNTIME_DIR": "/ignored"}
+        assert oa.socket_path(env) == local / "cast-control" / "runtime" / "core.sock"
+    else:
+        assert oa.socket_path({"XDG_RUNTIME_DIR": "/run/user/7"}) == Path("/run/user/7/smoothcast/core.sock")
+        long = oa.socket_path({"XDG_RUNTIME_DIR": "/x" * 80})
+        assert str(long).startswith("/tmp/smoothcast-")
 
 
 def _gtk_launch(monkeypatch, claimed: bool) -> tuple[int, list[str]]:
@@ -147,7 +164,15 @@ def test_owner_lock_lives_in_the_profile_not_the_runtime_dir(profile, monkeypatc
     assert oa.owner_lock_path(profile) == profile / "owner.lock"
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
-    assert oa.owner_lock_path() == tmp_path / "cfg" / "cast-control" / "owner.lock"
+    monkeypatch.setenv("APPDATA", str(tmp_path / "roaming"))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
+    config = "roaming" if sys.platform == "win32" else "cfg"
+    expected = tmp_path / config / "cast-control" / "owner.lock"
+    assert oa.owner_lock_path() == expected
+    assert oa.socket_path().parent != expected.parent
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "other-run"))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "other-local"))
+    assert oa.owner_lock_path() == expected
 
 
 def test_owner_lock_is_exclusive_and_released_on_close(profile):

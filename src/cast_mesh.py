@@ -44,7 +44,8 @@ def start(window: object, address: str) -> None:
             if remote is not None else getattr(jobs, "snapshot", lambda: []),
             acquisition_worker=getattr(remote, "worker", None),
             acquisition_accept=lambda: bool(mesh_service.load_settings()["accept_acquisition"]),
-            acquisition_attach=remote.attach if remote is not None else None)
+            acquisition_attach=remote.attach if remote is not None else None,
+            background_diagnostics=getattr(getattr(remote, "server", None), "diagnostics", None))
         adapter = mesh_discovery.DiscoveryAdapter()
         config.discovery = adapter.snapshot
         window._mesh_discovery = adapter             # type: ignore[attr-defined]
@@ -112,9 +113,11 @@ def _attach_feed(window: object, service: mesh_service.MeshService, portal: obje
         server.mesh_feed = service.feed
         server.mesh_heartbeat = service.heartbeat_snapshot
         server.mesh_acquisition_activity = service.acquisition_activity
+        server.mesh_background_snapshot = service.background_snapshot
         # If stop won the race, remove only our own stale feed.
         if getattr(window, "_mesh", None) is not service and server.mesh_feed is service.feed:
             server.mesh_feed = server.mesh_heartbeat = server.mesh_acquisition_activity = None
+            server.mesh_background_snapshot = None
 
 
 def recover(window: object, service: mesh_service.MeshService) -> bool:
@@ -214,6 +217,7 @@ def stop(window: object, *, graceful: bool | None = None) -> None:
             portal.server.mesh_feed = None
             portal.server.mesh_heartbeat = None
             portal.server.mesh_acquisition_activity = None
+            portal.server.mesh_background_snapshot = None
         _submit_mesh_cleanup(window, remote, entry if owned else None, service, graceful)
     except Exception:  # noqa: BLE001 - mesh stop must never break the app
         return
@@ -221,7 +225,8 @@ def stop(window: object, *, graceful: bool | None = None) -> None:
 
 def _submit_mesh_cleanup(window: object, remote: object, entry: object,
                          service: object, graceful: bool) -> None:
-    """Run independent, bounded mesh cleanup steps under one cancellable owner scope."""
+    """Run independent cleanup even if ordinary network workers are saturated."""
+    import supervisor
     runtime = task_runtime.shared()
     scope = runtime.scope(deadline=10.0)
     window._mesh_cleanup_scope = scope            # type: ignore[attr-defined]
@@ -233,14 +238,15 @@ def _submit_mesh_cleanup(window: object, remote: object, entry: object,
     if service is not None:
         steps.append(("mesh-stop", lambda: service.stop(graceful=graceful)))
     for name, close in steps:
-        def run(_scope: task_runtime.Scope, *, name=name, close=close) -> None:
+        def run(*, name=name, close=close) -> None:
             try:
                 close()
             except Exception as exc:  # noqa: BLE001 - independent cleanup must continue
                 runtime.errors.append((name, exc))
 
-        if runtime.submit("network", scope, run) is None:
-            runtime.errors.append((name, RuntimeError("task runtime rejected mesh cleanup")))
+        # Essential cleanup cannot be dropped on pool saturation or cancellation.
+        # Reuse the supervisor fallback if the shared runtime is already closed.
+        supervisor._spawn(name, run, scope)
 
 
 def push_clients(window: object, *, people=None, screens=None, discovered=None) -> None:

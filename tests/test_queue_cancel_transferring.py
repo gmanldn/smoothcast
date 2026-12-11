@@ -30,6 +30,9 @@ class El{
     this.className="";this.textContent="";this.hidden=false;this.disabled=false;this.max=0;this.value=0}
   get firstChild(){return this.children[0]||null}
   append(...n){for(const c of n){c.parent=this;this.children.push(c)}}
+  replaceChildren(...n){this.children=[];this.append(...n)}
+  hasAttribute(name){return name==="value"?this.value!==undefined:name in this.attributes}
+  removeAttribute(name){if(name==="value")this.value=undefined;else delete this.attributes[name]}
   addEventListener(k,f){this.listeners[k]=f}
   click(){if(!this.disabled&&this.listeners.click)return this.listeners.click()}
   setAttribute(k,v){this.attributes[k]=String(v)}
@@ -45,7 +48,7 @@ const document={createElement:t=>new El(t)};
 const queueElement=queue;
 let paints=0,cancelUpload=false,batchTotal=0,posts=[],uploadClicks=0;
 const requestAnimationFrame=f=>{f();return 0};
-const fileUnits=n=>n+"B",clock=n=>String(n);
+const fileUnits=n=>n+"B",clock=n=>String(n),mediaKindLabel=x=>x||"",performance={now:()=>0};
 const meterTransfer=()=>({rate:null,elapsed:0}),transferLine=()=>"";
 function showError(id,msg){$(id).textContent=msg}
 async function refresh(){}
@@ -57,7 +60,9 @@ els.cancelUpload.listeners.click=()=>{uploadClicks++;cancelUpload=true};
 
 def _script():
     source = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
-    return source[source.index("let queueLinkJobs=[]"):source.index("function playbackFeedback(")]
+    # monitorText is a later page helper paintIncoming calls; stubbed here exactly as the page defines it.
+    stub = "function monitorText(id,value){const node=$(id),text=String(value);if(node&&node.textContent!==text)node.textContent=text}\n"
+    return source[source.index("let queueLinkJobs=[]"):source.index("function playbackFeedback(")] + stub
 
 
 def _node(checks: str) -> None:
@@ -249,7 +254,7 @@ FULL_PAGE = r"""
 const vm=require("node:vm"),assert=require("node:assert/strict");
 class El{
   constructor(tag){this.tagName=tag;this.children=[];this.dataset={};this.attributes={};this.listeners={};this.parent=null;
-    this.className="";this.textContent="";this.hidden=false;this.disabled=false;this.max=0;this.value=0}
+    this.className="";this.textContent="";this.hidden=false;this.disabled=false;this.max=0;this.value="";this.options=[]}
   get firstChild(){return this.children[0]||null}
   append(...n){for(const c of n){c.parent=this;this.children.push(c)}}
   replaceChildren(...n){this.children=[];this.append(...n)}

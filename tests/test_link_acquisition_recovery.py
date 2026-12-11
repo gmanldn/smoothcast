@@ -334,3 +334,95 @@ def test_old_journal_without_interrupted_field_still_loads_as_cancelled(tmp_path
         assert [(r["stage"], r["interrupted"]) for r in jobs.snapshot()] == [("cancelled", False)] * 2
     finally:
         jobs.close()
+
+
+class BlockingProvider(Provider):
+    """Holds a download mid-transfer until the room cancels it."""
+
+    def __init__(self):
+        super().__init__()
+        self.started = threading.Event()
+
+    def acquire(self, source, root, stage, progress, cancelled):
+        self.calls.append(source)
+        stage("downloading")
+        progress(4, 8)
+        self.started.set()
+        while not cancelled():
+            time.sleep(0.01)
+        raise acquisition.LinkError(409, "cancelled")
+
+
+def test_restart_mid_download_is_recorded_and_restored_as_interrupted(tmp_path):
+    """The headline case: close() lands while bytes are flowing (#3900)."""
+    provider = BlockingProvider()
+    first = acquisition.LinkJobs(tmp_path, provider, lambda *_: None, lambda _o: True)
+    first.submit("owner", YOUTUBE, "request-1")
+    assert provider.started.wait(5)
+    worker = first._worker
+    assert worker is not None
+    first.close()
+    # The worker, not close(), owns the last interrupted receipt and journal
+    # lock release. On Windows polling an unlocked raw file can collide with
+    # atomic replacement, and a restart before release is not a restart.
+    worker.join(timeout=10)
+    assert not worker.is_alive(), "acquisition worker did not release its journal"
+    assert first._journal is None and not first._journal_error
+    saved = json.loads((tmp_path / JOURNAL).read_text(encoding="utf-8"))["jobs"][0]
+    assert saved["stage"] == "cancelled"
+    assert saved["interrupted"] is True and "owner" not in json.dumps(saved)
+    jobs = acquisition.LinkJobs(tmp_path, Provider(), lambda *_: None, lambda _o: True)
+    try:
+        row = jobs.snapshot("new-session")[0]
+        assert (row["stage"], row["interrupted"], row["error"]) == (
+            "cancelled", True, acquisition.INTERRUPTED_MESSAGE)
+        assert row["can_retry"] is True and row["can_cancel"] is False
+    finally:
+        jobs.close()
+
+
+def test_restored_interrupted_row_offers_retry_to_an_active_guest_once(tmp_path):
+    first = acquisition.LinkJobs(tmp_path, Provider(), lambda *_: None, lambda _o: True)
+    first._start_worker = lambda job: None
+    interrupted = first.submit("owner", YOUTUBE, "request-1")
+    first.close()
+    provider, deliveries = Provider(), []
+    active = {"new-session"}
+    jobs = acquisition.LinkJobs(tmp_path, provider, lambda owner, path: deliveries.append((owner, path)),
+                                lambda owner: owner in active)
+    try:
+        assert jobs.snapshot()[0]["can_retry"] is False            # no session, no affordance
+        assert jobs.snapshot("stale-session")[0]["can_retry"] is False
+        with pytest.raises(acquisition.LinkError) as exc:
+            jobs.retry("stale-session", interrupted)
+        assert exc.value.status == 401
+        attempt = jobs.retry("new-session", interrupted)
+        assert attempt != interrupted
+        _wait(lambda: any(r["id"] == attempt and r["stage"] == "ready" for r in jobs.snapshot()))
+        assert len(provider.calls) == 1 and [o for o, _ in deliveries] == ["new-session"]
+    finally:
+        jobs.close()
+
+
+@pytest.mark.parametrize("record", [
+    {"stage": "cancelled"},                          # plain (user) cancel from an older journal
+    {"stage": "failed"},
+    {"stage": "downloading", "interrupted": True},   # crash mid-download: restored as failed
+])
+def test_only_restart_interrupted_rows_are_adoptable(tmp_path, record):
+    jobs = _restored(tmp_path, [{"id": "a" * 24, "kind": "youtube", "identity": "abcdefghijk", **record}])
+    try:
+        assert jobs.snapshot("new-session")[0]["can_retry"] is False
+        with pytest.raises(acquisition.LinkError) as exc:
+            jobs.retry("new-session", "a" * 24)
+        assert exc.value.status == 404
+    finally:
+        jobs.close()
+
+
+def test_portal_labels_an_interrupted_row_and_shows_retry_from_can_retry():
+    import portal_page_js
+    js = portal_page_js.JS
+    render = js[js.index("function renderLinkJobs("):js.index("if(linkForm&&")]
+    assert 'job.interrupted?"Interrupted"' in render
+    assert "[retry,job.can_retry,\"Retry\"]" in render

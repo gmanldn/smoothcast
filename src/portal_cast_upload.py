@@ -11,6 +11,7 @@ from __future__ import annotations
 import time
 from typing import Callable
 
+import cast_first_paint
 import portal_commands
 from portal_errors import PortalRequestError
 
@@ -47,6 +48,7 @@ def cast_upload(host, payload: dict, *,
     # A rejected request or duplicate contribution must not rename media.
     if str(path) not in host.queue and str(path) != host.now_playing:
         host._portal_note_display_name(path, payload.get("name"))
+    cast_first_paint.note(host, path, payload.get("duration"))  # #4000 ruling 3
     if upload_id:
         accepted_uploads.add(upload_id)
         if early:

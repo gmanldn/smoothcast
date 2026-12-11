@@ -2,11 +2,15 @@
 from __future__ import annotations
 
 from pathlib import Path
+import os
 import sys
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import streamer
+import generation_prune as gp
 import streamer_generation as sg
 
 
@@ -86,3 +90,63 @@ def test_frozen_install_still_uses_the_bundled_server(monkeypatch):
     monkeypatch.setattr(streamer, "_frozen_server_script", None)
     monkeypatch.setattr(streamer.frozen_runtime, "is_frozen", lambda: True)
     assert streamer._hls_server_script() == str(streamer.SERVER_SCRIPT)
+
+
+@pytest.fixture
+def gens(tmp_path, monkeypatch):
+    """Six snapshots, oldest first; no live references, keep newest 2."""
+    names = [f"hls-generation-{i:012x}" for i in range(1, 7)]
+    for i, name in enumerate(names):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "server.py").write_text("x", encoding="utf-8")
+        os.utime(tmp_path / name, (1_000_000 + i, 1_000_000 + i))
+    monkeypatch.setattr(gp, "referenced_generations", lambda: set())
+    monkeypatch.setattr(gp, "KEEP_NEWEST", 2)
+    return tmp_path, names
+
+
+def _left(root):
+    return sorted(p.name for p in root.iterdir())
+
+
+def test_prune_removes_old_unreferenced_generations(gens):
+    root, names = gens
+    assert sorted(gp.prune_generations(root)) == names[:4]
+    assert _left(root) == names[4:]
+
+
+def test_prune_keeps_current_and_newest(gens):
+    root, names = gens
+    gp.prune_generations(root, root / names[0])
+    assert _left(root) == [names[0], *names[4:]]
+
+
+def test_prune_keeps_generation_in_use_by_live_process(gens, monkeypatch):
+    root, names = gens
+    monkeypatch.setattr(gp, "referenced_generations", lambda: {names[1]})
+    gp.prune_generations(root)
+    assert _left(root) == [names[1], *names[4:]]
+    assert (root / names[1] / "server.py").is_file()
+
+
+def test_prune_skips_when_process_scan_unavailable(gens, monkeypatch):
+    root, names = gens
+    monkeypatch.setattr(gp, "referenced_generations", lambda: None)
+    assert gp.prune_generations(root) == [] and _left(root) == names
+
+
+def test_prune_ignores_foreign_names(gens):
+    root, names = gens
+    (root / "hls-generation-notadigest").mkdir()
+    (root / "progress.log").write_text("x", encoding="utf-8")
+    gp.prune_generations(root)
+    assert {"hls-generation-notadigest", "progress.log"} <= set(_left(root))
+
+
+def test_freeze_worker_prunes_stale_generations(gens, tmp_path_factory):
+    root, names = gens
+    src = tmp_path_factory.mktemp("src")
+    _write_source(src)
+    frozen = sg.freeze_worker(src / "server.py", root)
+    assert frozen.parent.name in _left(root) and names[0] not in _left(root)
+    assert len(_left(root)) == 2

@@ -4,6 +4,10 @@ from __future__ import annotations
 from html.parser import HTMLParser
 from http.client import HTTPConnection
 from pathlib import Path
+import os
+import re
+import shutil
+import subprocess
 import sys
 import threading
 
@@ -110,9 +114,43 @@ def test_room_home_sits_in_the_sticky_app_bar_and_returns_focus_to_the_top():
     assert '<p class="site-intro" id="roomTop" tabindex="-1">' in page  # focus target
     script = page[page.index("// #591"):]
     assert 'top.focus({preventScroll:true})' in script
-    assert 'prefers-reduced-motion: reduce' in script
+    # Portable auto scrolling is immediate with the served page CSS.
+    home = script[script.index("const goHome=event=>"):script.index('home.addEventListener("click",goHome)')]
+    assert 'window.scrollTo({top:0,behavior:"auto"})' in home
+    assert not re.search(r"(?<![-\w])scroll-behavior\s*:\s*smooth\b", page)
+    assert 'behavior:"smooth"' not in home
     # Section nav docks under the bar instead of under the viewport top.
     assert "#dashboard nav{top:calc(var(--bar-h) + 6px)" in page
+
+
+def test_home_navigation_executes_with_portable_scroll_and_focus():
+    if not shutil.which("node"):
+        pytest.skip("requires Node.js; mandatory browser lane also exercises navigation")
+    page = portal._page().decode("utf-8")
+    script = page[page.index("// #591"):]
+    handler = script[script.index("const goHome=event=>"):script.index('home.addEventListener("click",goHome)')]
+    harness = r"""
+const assert=require("node:assert/strict");
+const calls=[];
+const location={hash:"#queuePanel",pathname:"/",search:"?room=1"};
+const history={replaceState(a,b,url){calls.push(["history",url]);location.hash=""}};
+const window={scrollTo(options){assert.deepEqual(options,{top:0,behavior:"auto"});calls.push(["scroll"])}};
+const top={focus(options){assert.deepEqual(options,{preventScroll:true});calls.push(["focus"])}};
+let lastNavigatedHash=null;
+function syncRoomBlade(){assert.equal(location.hash,"");calls.push(["route"])}
+// The page slice above is only located to reach goHome; declare the page helpers
+// it can call so the node-slice drift guard sees a self-contained slice.
+function chooseQueueUpload(){}
+async function post(){}
+function reloadForChangedBuild(){}
+"""
+    checks = r"""
+goHome({preventDefault(){calls.push(["prevent"])}});
+assert.deepEqual(calls,[["prevent"],["history","/?room=1"],["route"],["scroll"],["focus"]]);
+assert.equal(lastNavigatedHash,"");
+"""
+    subprocess.run(["node", "-"], input=harness + handler + checks, text=True,
+                   check=True, timeout=10)
 
 
 def test_screen_home_returns_to_the_room_and_only_fades_during_untouched_playback():
@@ -135,3 +173,81 @@ def test_room_and_nodes_pages_set_theme_colour_and_explain_missing_javascript():
     for html in (room, nodes):
         assert 'name="theme-color"' in html
     assert "<noscript>" in room and "Turn it on in your browser settings" in room
+
+
+@pytest.mark.skipif(os.environ.get("SMOOTHCAST_BROWSER_SMOKE") != "1",
+                    reason="explicit opt-in: installed Playwright Chromium")
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_bold_room_masthead_preserves_visible_controls_at_phone_and_desktop_widths(server, scheme):
+    from playwright.sync_api import sync_playwright
+
+    origin = f"http://127.0.0.1:{server.server_address[1]}"
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+        try:
+            context = browser.new_context(color_scheme=scheme, java_script_enabled=False,
+                                          reduced_motion="reduce", service_workers="block")
+            page = context.new_page()
+            page.route("**/*", lambda route: route.continue_()
+                       if route.request.url.startswith(origin + "/") else route.abort())
+            page.goto(origin + "/", wait_until="domcontentloaded")
+            # Exercise actual served CSS/markup, isolating it from async status
+            # fetches; the real control labels and visibility are set explicitly.
+            page.evaluate("""() => {
+                document.documentElement.classList.remove("sc-boot");
+                document.getElementById("scBoot").hidden = true;
+                const dashboard = document.getElementById("dashboard");
+                dashboard.hidden = false;
+                dashboard.setAttribute("data-room-blade", "homePanel");
+                document.getElementById("updateBtn").textContent = "Update available";
+                document.getElementById("barTransferCount").textContent = "2 transfers";
+                document.getElementById("barTransferProgress").textContent = "12 MB/s";
+            }""")
+            for width in (320, 390, 560, 760, 1024, 1440):
+                page.set_viewport_size({"width": width, "height": 900})
+                for update, transfer in ((False, False), (True, False), (False, True), (True, True)):
+                    page.evaluate("""([update, transfer]) => {
+                        document.getElementById("updateBtn").hidden = !update;
+                        document.getElementById("barTransfers").hidden = !transfer;
+                    }""", [update, transfer])
+                    result = page.locator("#appBar").evaluate("""bar => {
+                        const rect = node => {
+                            const r = node.getBoundingClientRect();
+                            return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,
+                                    width:r.width,height:r.height};
+                        };
+                        const mark = bar.querySelector(".site-mark");
+                        const title = bar.querySelector("h1");
+                        const visible = [...bar.querySelectorAll(".site-mark,h1,#scVersion,#homeButton,#updateBtn,#barTransfers")]
+                            .filter(n => !n.hidden && getComputedStyle(n).display !== "none");
+                        return {bar:rect(bar), mark:rect(mark), title:rect(title),
+                                emblem:rect(mark.querySelector("svg")),
+                                weight:Number(getComputedStyle(title).fontWeight),
+                                font:parseFloat(getComputedStyle(title).fontSize),
+                                boxes:visible.map(rect),
+                                visible:visible.map(n=>n.id||n.tagName),
+                                sticky:parseFloat(getComputedStyle(document.querySelector("#dashboard nav")).top),
+                                bodyWidth:document.documentElement.clientWidth};
+                    }""")
+                    assert result["weight"] >= 800
+                    assert result["mark"]["width"] >= 44
+                    assert result["emblem"]["width"] >= (46 if width > 760 else 34)
+                    assert result["font"] >= (26 if width > 760 else 18)
+                    assert "homeButton" in result["visible"] and "scVersion" in result["visible"]
+                    assert ("updateBtn" in result["visible"]) == update
+                    assert ("barTransfers" in result["visible"]) == transfer
+                    assert result["sticky"] >= result["bar"]["height"]
+                    for box in result["boxes"]:
+                        assert box["width"] > 0 and box["height"] > 0
+                        assert box["left"] >= -1 and box["right"] <= result["bodyWidth"] + 1
+                        assert box["top"] >= result["bar"]["top"] - 1
+                        assert box["bottom"] <= result["bar"]["bottom"] + 1
+                    for i, box in enumerate(result["boxes"]):
+                        for other in result["boxes"][i+1:]:
+                            assert (box["right"] <= other["left"] + 1
+                                    or other["right"] <= box["left"] + 1
+                                    or box["bottom"] <= other["top"] + 1
+                                    or other["bottom"] <= box["top"] + 1)
+            context.close()
+        finally:
+            browser.close()

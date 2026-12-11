@@ -69,6 +69,15 @@ Codes are never translated. See [UX copy](UX_COPY.md) for the voice.
   1. Check for updates again.
   2. Use Copy diagnostics if it keeps happening.
 
+<a id="errors-app-update-scope-failed"></a>
+## `app.update_scope_failed`
+
+- Severity: warning; retryable: yes
+- Message: SmoothCast could not confirm which services the update needs to restart. It will use the conservative restart policy.
+- Try:
+  1. Check for updates again.
+  2. Use Copy diagnostics if it keeps happening.
+
 <a id="errors-app-update-prepare-failed"></a>
 ## `app.update_prepare_failed`
 
@@ -202,6 +211,15 @@ Codes are never translated. See [UX copy](UX_COPY.md) for the voice.
 - Try:
   1. Free disk space on the computer running SmoothCast.
   2. Retry the upload.
+
+<a id="errors-upload-warm-failed"></a>
+## `upload.warm_failed`
+
+- Severity: info; retryable: yes
+- Message: SmoothCast could not prepare the upload fingerprint cache. A later lookup may take longer.
+- Try:
+  1. No action is needed.
+  2. Use Copy diagnostics if it keeps happening.
 
 <a id="errors-upload-retention-sweep-failed"></a>
 ## `upload.retention_sweep_failed`
@@ -466,6 +484,15 @@ Codes are never translated. See [UX copy](UX_COPY.md) for the voice.
   2. Restart SmoothCast and choose the film again.
   3. Choose a non-HDR version of the film.
 
+<a id="errors-knowledge-harvest-failed"></a>
+## `knowledge.harvest_failed`
+
+- Severity: info; retryable: yes
+- Message: SmoothCast could not save optional media probe knowledge. The file remains available for playback.
+- Try:
+  1. No action is needed.
+  2. Use Copy diagnostics if it keeps happening.
+
 <a id="errors-media-probe-failed"></a>
 ## `media.probe_failed`
 
@@ -552,6 +579,76 @@ Codes are never translated. See [UX copy](UX_COPY.md) for the voice.
 - Try:
   1. No action is needed to keep using SmoothCast on this computer.
   2. Run the LAN listener setup so other devices can reach the usual node port.
+
+<a id="errors-portal-external-none"></a>
+## `portal.external_none`
+
+- Severity: info; retryable: yes
+- Message: Nothing from another app is playing now.
+- Try:
+  1. Start the cast, then try again.
+
+<a id="errors-portal-external-lookup-off"></a>
+## `portal.external_lookup_off`
+
+- Severity: info; retryable: no
+- Message: Title lookup is switched off in Settings, so SmoothCast cannot search for this.
+- Try:
+  1. Turn on title lookup in Settings.
+  2. Search again.
+
+<a id="errors-portal-external-changed"></a>
+## `portal.external_changed`
+
+- Severity: info; retryable: yes
+- Message: What is playing changed. Search again.
+- Try:
+  1. Type the title again.
+
+<a id="errors-portal-external-no-match"></a>
+## `portal.external_no_match`
+
+- Severity: info; retryable: yes
+- Message: No film or show found with that name. Check the spelling, or add the year.
+- Try:
+  1. Check the spelling.
+  2. Add the year, for example Field of Dreams 1989.
+
+<a id="errors-portal-sender-session-required"></a>
+## `portal.sender_session_required`
+
+- Severity: warning; retryable: yes
+- Message: Open SmoothCast in this browser and join the room first.
+- Try:
+  1. Open SmoothCast in the same browser as the tab you are casting.
+  2. Join the room, then share the tab again.
+
+<a id="errors-portal-sender-no-mirror"></a>
+## `portal.sender_no_mirror`
+
+- Severity: info; retryable: yes
+- Message: No tab is being mirrored to a TV right now. Start casting the tab, then share it.
+- Try:
+  1. Cast the tab from the browser menu.
+  2. Share the tab again.
+
+<a id="errors-portal-sender-session-changed"></a>
+## `portal.sender_session_changed`
+
+- Severity: info; retryable: yes
+- Message: The cast changed. Share the tab again to keep showing its title.
+- Try:
+  1. Press the SmoothCast Companion button on the tab you are casting.
+  2. Press Share with SmoothCast.
+
+<a id="errors-portal-sender-lease-ended"></a>
+## `portal.sender_lease_ended`
+
+- Severity: info; retryable: yes
+- Message: Sharing ended. Share the tab again to show its title.
+- Try:
+  1. Press the SmoothCast Companion button on the tab you are casting.
+  2. Press Share with SmoothCast.
 
 <a id="errors-portal-missing-capability"></a>
 ## `portal.missing_capability`

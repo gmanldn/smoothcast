@@ -22,6 +22,26 @@ def junit(*bad, good=("t::ok",)):
     return f'<testsuites><testsuite>{cases}</testsuite></testsuites>'.encode()
 
 
+def test_temporary_macos_advisory_never_excuses_other_required_jobs():
+    from release_qualification import macos_native_advisory
+    assert macos_native_advisory("2.6.739") and macos_native_advisory("2.7.0")
+    assert not any(macos_native_advisory(v) for v in ("2.5.1", "2.7.1", "2.8.0", "3.0.0", "garbage"))
+    jobs = {name: "success" for name in qb.STRICT_RELEASE_JOBS if name != MAC}
+    jobs[qb.MACOS_ADVISORY_JOB] = "failure"
+    assert not qb.strict_required_failures(jobs, macos_advisory=True)
+    assert qb.strict_required_failures(jobs) == [f"{MAC}: missing/unfinished"]
+    for job in (LINUX, WIN, "Verify / Setup contract (macos-15)",
+                "Verify / Installed wheel contract (macos-15)",
+                "Browser journeys (release evidence)"):
+        red = dict(jobs, **{job: "failure"})
+        assert qb.strict_required_failures(red, macos_advisory=True) == [f"{job}: failure"]
+    reports = {job: frozenset() for job in jobs if qb.artifact_name(job, "")}
+    assert qb.evaluate(jobs, reports, None, strict=True, macos_advisory=True).ok
+    assert not qb.evaluate(jobs, reports, None, strict=True).ok
+    assert not qb.evaluate(jobs, dict(reports, **{WIN: None}), None,
+                           strict=True, macos_advisory=True).ok
+
+
 def test_junit_failures_take_failures_and_errors_only():
     raw = (b'<testsuite><testcase classname="a.b" name="x"><failure/></testcase>'
            b'<testcase classname="a.b" name="y"><error/></testcase>'
@@ -180,8 +200,10 @@ def test_load_junit_reads_per_lane_artifacts_and_marks_bad_ones_missing(tmp_path
     sha = "e" * 40
     (tmp_path / f"regressions-{sha}-ubuntu-24.04").mkdir()
     (tmp_path / f"regressions-{sha}-ubuntu-24.04" / "regression-results.xml").write_bytes(junit("m::t"))
+    (tmp_path / f"regressions-{sha}-ubuntu-24.04" / "regression-exit.txt").write_text("1\n")
     (tmp_path / f"regressions-{sha}-macos-15").mkdir()
     (tmp_path / f"regressions-{sha}-macos-15" / "regression-results.xml").write_bytes(b"<garbage")
+    (tmp_path / f"regressions-{sha}-macos-15" / "regression-exit.txt").write_text("1\n")
     loaded = pt.load_junit({LINUX: "failure", MAC: "failure", WIN: "failure", "Verify / Lint": "success"},
                            sha, str(tmp_path))
     assert loaded == {LINUX: {"m::t"}, MAC: None, WIN: None}
@@ -236,6 +258,68 @@ def test_judge_strict_or_no_evidence_or_non_failure_lane_never_passes(monkeypatc
     assert not pt.judge(_args(run_id=None), "s", "t", FAIL_LANES).ok
     with pytest.raises(pt.PromoteError):
         pt.judge(_args(), "s", "t", {"regressions": "cancelled", "verify": "success"})
+
+
+@pytest.mark.parametrize("minor,patch,advisory", [(6, 742, True), (7, 0, True), (7, 1, False)])
+def test_strict_red_report_preserves_exact_job_failures(monkeypatch, minor, patch, advisory):
+    sha = "a" * 40
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "2")
+    identity = {"id": 7, "head_sha": sha, "head_branch": "develop", "run_attempt": 2}
+    calls = []
+
+    def get(endpoint):
+        calls.append(endpoint)
+        return identity
+
+    monkeypatch.setattr(pt, "api", get)
+    jobs = dict.fromkeys(qb.STRICT_RELEASE_JOBS, "success")
+    jobs[WIN] = "failure"
+    jobs[MAC] = "failure"
+    jobs["Verify / Ruff lint"] = "failure"
+    jobs[qb.MACOS_ADVISORY_JOB] = "failure"
+
+    def job_list(repo, run, attempt, candidate):
+        assert (repo, run, attempt, candidate) == ("o/r", 7, 2, sha)
+        return jobs
+
+    monkeypatch.setattr(pt, "strict_run_jobs", job_list)
+    monkeypatch.setattr(pt, "read_at", lambda rev, path: f"MAJOR = 2\nMINOR = {minor}\nPATCH = {patch}\n")
+    result = pt.strict_red_report(_args(strict=True), sha, ["verify: cancelled"])
+    assert not result.ok and not result.new
+    assert f"{WIN}: failure" in result.reasons
+    assert "Verify / Ruff lint: failure" in result.reasons
+    assert (f"{MAC}: failure" in result.reasons) is not advisory
+    assert f"{qb.MACOS_ADVISORY_JOB}: failure" not in result.reasons
+    assert "verify: cancelled" in result.reasons
+    assert calls == ["repos/o/r/actions/runs/7"] * 2
+
+
+@pytest.mark.parametrize("stale_at", [1, 2])
+def test_strict_red_report_does_not_attribute_stale_job_metadata(monkeypatch, stale_at):
+    sha = "a" * 40
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "2")
+    identity = {"id": 7, "head_sha": sha, "head_branch": "develop", "run_attempt": 2}
+    calls = []
+
+    def get(_endpoint):
+        calls.append(1)
+        return dict(identity, run_attempt=3) if len(calls) == stale_at else identity
+
+    monkeypatch.setattr(pt, "api", get)
+    monkeypatch.setattr(pt, "strict_run_jobs", lambda *args: {WIN: "failure"})
+    monkeypatch.setattr(pt, "read_at", lambda *args: "MAJOR = 2\nMINOR = 7\nPATCH = 0\n")
+    verdict = pt.strict_red_report(_args(strict=True), sha, [])
+    assert not verdict.ok
+    assert any("unavailable or stale" in reason for reason in verdict.reasons)
+    assert f"{WIN}: failure" not in verdict.reasons
+
+
+def test_strict_red_report_without_attempt_remains_red(monkeypatch):
+    monkeypatch.delenv("GITHUB_RUN_ATTEMPT", raising=False)
+    monkeypatch.setattr(pt, "api", lambda *args: pytest.fail("no identity, no API lookup"))
+    verdict = pt.strict_red_report(_args(strict=True), "a" * 40, [])
+    assert not verdict.ok and not verdict.new
+    assert any("unavailable or stale" in reason for reason in verdict.reasons)
 
 
 def test_issue_body_lists_new_ids_bounded_and_the_reasons():
@@ -363,7 +447,7 @@ def test_live_promoter_and_explicit_advisories_do_not_block_baseline(monkeypatch
                          "Mark covered tickets tested": None,
                          "Browser journeys (advisory evidence)": "failure",
                          "Close verified tickets (advisory)": "cancelled",
-                         "Verify / Startup import budget (GTK, non-blocking)": "failure"})
+                         "Verify / Startup import budget (non-blocking)": "failure"})
     ids = {LINUX: frozenset({"a::1"}), MAC: frozenset(), WIN: frozenset()}
     _stub(monkeypatch, tip=baseline, snapshot=baseline, jobs=jobs, failing=ids)
     verdict = pt.judge(_args(), "snap", "tip", FAIL_LANES)
@@ -386,3 +470,248 @@ def test_required_skipped_and_missing_success_receipt_are_blocking():
 def test_skipped_optional_lane_needs_no_artifact(tmp_path):
     assert pt.load_junit({"Regressions / Regression suite (isolated GTK)": "skipped"},
                          "a" * 40, str(tmp_path)) == {}
+
+
+@pytest.mark.parametrize("candidate,failed,expected", [
+    ({"a::1", "a::2"}, {"a::1"}, True),
+    ({"a::1"}, {"a::1"}, True),
+    ({"a::1", "a::2", "a::3"}, {"a::1"}, False),
+    ({"a::1", "a::2"}, {"a::3"}, False),
+    (None, {"a::1"}, False),
+])
+def test_owner_pinned_bootstrap_never_admits_new_debt(monkeypatch, candidate, failed, expected):
+    approved = qb.render_baseline("a" * 40, {LINUX: {"a::1", "a::2"}})
+    snapshot = qb.render_baseline("b" * 40, {LINUX: candidate}) if candidate is not None else None
+    files = {pt._BOOTSTRAP_TEST: None, pt._BOOTSTRAP_BASELINE: approved, "snap": snapshot}
+    monkeypatch.setattr(pt, "read_at", lambda rev, path: files[rev])
+    monkeypatch.setattr(pt, "run_jobs", lambda repo, run_id: dict(GREEN, **{LINUX: "failure"}))
+    monkeypatch.setattr(pt, "load_junit", lambda *a: {
+        LINUX: frozenset(failed), MAC: frozenset(), WIN: frozenset()})
+    assert pt.judge(_args(), "snap", pt._BOOTSTRAP_TEST, FAIL_LANES).ok is expected
+
+
+def test_pinned_bootstrap_cannot_excuse_mypy_or_missing_receipt(monkeypatch):
+    approved = qb.render_baseline("a" * 40, {LINUX: {"a::1"}})
+    files = {pt._BOOTSTRAP_TEST: None, pt._BOOTSTRAP_BASELINE: approved, "snap": approved}
+    monkeypatch.setattr(pt, "read_at", lambda rev, path: files[rev])
+    monkeypatch.setattr(pt, "run_jobs", lambda repo, run_id: dict(
+        GREEN, **{LINUX: "failure", "Verify / Type check (mypy)": "failure"}))
+    monkeypatch.setattr(pt, "load_junit", lambda *a: {
+        LINUX: frozenset({"a::1"}), MAC: frozenset(), WIN: frozenset()})
+    assert not pt.judge(_args(), "snap", pt._BOOTSTRAP_TEST, FAIL_LANES).ok
+    monkeypatch.setattr(pt, "run_jobs", lambda repo, run_id: dict(GREEN, **{LINUX: "failure"}))
+    monkeypatch.setattr(pt, "load_junit", lambda *a: {
+        LINUX: frozenset({"a::1"}), MAC: None, WIN: frozenset()})
+    assert not pt.judge(_args(), "snap", pt._BOOTSTRAP_TEST, FAIL_LANES).ok
+
+
+@pytest.mark.parametrize("conclusion,receipt,accepted", [
+    ("failure", b"1\n", True),
+    ("success", b"0\n", True),
+    ("failure", None, False),
+    ("failure", b"2\n", False),
+    ("failure", b"3\n", False),
+    ("failure", b"4\n", False),
+    ("failure", b"5\n", False),
+    ("failure", b"130\n", False),
+    ("failure", b"0\n", False),
+    ("success", b"1\n", False),
+    ("failure", b"\xff", False),
+])
+@pytest.mark.parametrize("job", [WIN, "Verify / Focused behavioural contracts"])
+def test_native_receipt_rejects_partial_or_inconsistent_junit(tmp_path, conclusion, receipt, accepted, job):
+    sha = "f" * 40
+    directory = tmp_path / qb.artifact_name(job, sha)
+    directory.mkdir()
+    ids = {"m::t"} if conclusion == "failure" else set()
+    (directory / "regression-results.xml").write_bytes(junit(*ids))
+    if receipt is not None:
+        (directory / "regression-exit.txt").write_bytes(receipt)
+    result = pt.load_junit({job: conclusion}, sha, str(tmp_path))
+    assert result[job] == (frozenset(ids) if accepted else None)
+
+
+@pytest.mark.parametrize("receipt,accepted", [
+    ("correct", True), ("missing", False), ("wrong-sha", False),
+    ("wrong-run", False), ("wrong-attempt", False), ("oversized", False),
+    ("malformed", False),
+])
+def test_strict_native_report_requires_exact_attempt_receipt(tmp_path, receipt, accepted):
+    sha = "a" * 40
+    directory = tmp_path / qb.artifact_name(WIN, sha)
+    directory.mkdir()
+    (directory / "regression-results.xml").write_bytes(junit())
+    (directory / "regression-exit.txt").write_text("0\n")
+    identities = {
+        "correct": f"{sha} 7 2\n",
+        "wrong-sha": f"{'b' * 40} 7 2\n",
+        "wrong-run": f"{sha} 8 2\n",
+        "wrong-attempt": f"{sha} 7 1\n",
+        "oversized": f"{sha} 7 2" + " " * 129,
+        "malformed": f"{sha} 7",
+    }
+    if receipt != "missing":
+        (directory / "regression-identity.txt").write_text(identities[receipt])
+    result = pt.load_junit({WIN: "success"}, sha, str(tmp_path), native_identity=(7, 2))
+    assert result[WIN] == (frozenset() if accepted else None)
+    verdict = qb.evaluate({WIN: "success"}, result, None, strict=True, required=[WIN])
+    assert verdict.ok is accepted
+    # Historical baseline staging intentionally retains its existing contract.
+    assert pt.load_junit({WIN: "success"}, sha, str(tmp_path))[WIN] == frozenset()
+
+
+def test_strict_native_report_refuses_symlink_receipt(tmp_path, monkeypatch):
+    sha = "a" * 40
+    directory = tmp_path / qb.artifact_name(WIN, sha)
+    directory.mkdir()
+    (directory / "regression-results.xml").write_bytes(junit())
+    (directory / "regression-exit.txt").write_text("0\n")
+    receipt = directory / "regression-identity.txt"
+    receipt.write_text(f"{sha} 7 2\n")
+    original = Path.is_symlink
+    monkeypatch.setattr(Path, "is_symlink", lambda self: self == receipt or original(self))
+    assert pt.load_junit({WIN: "success"}, sha, str(tmp_path), native_identity=(7, 2))[WIN] is None
+
+
+@pytest.mark.parametrize("job", [
+    "Verify / Focused behavioural contracts",
+    "Verify / Search performance gates",
+    "Verify / Portable regressions (Python 3.10)",
+    "Verify / Portable regressions (Python 3.13)",
+    "Verify / Setup contract (ubuntu-24.04)",
+    "Verify / Setup contract (macos-15)",
+    "Verify / Setup contract (windows-2025)",
+])
+def test_strict_verify_report_requires_current_attempt(tmp_path, job):
+    sha = "a" * 40
+    directory = tmp_path / qb.artifact_name(job, sha)
+    directory.mkdir()
+    (directory / "results.xml").write_bytes(junit())
+    (directory / "regression-exit.txt").write_text("0\n")
+    identity = directory / "verify-identity.txt"
+    assert pt.load_junit({job: "success"}, sha, str(tmp_path), native_identity=(7, 2))[job] is None
+    identity.write_text(f"{sha} 7 1\n")
+    assert pt.load_junit({job: "success"}, sha, str(tmp_path), native_identity=(7, 2))[job] is None
+    identity.write_text(f"{sha} 7 2\n")
+    assert pt.load_junit({job: "success"}, sha, str(tmp_path), native_identity=(7, 2))[job] == frozenset()
+
+
+def test_verify_artifacts_publish_attempt_receipts_and_overwrite():
+    workflow = (ROOT / ".github/workflows/verify.yml").read_text(encoding="utf-8")
+    for artifact in ("focused-contracts", "search-performance", "py${{ matrix.python-version }}",
+                     "setup-${{ matrix.os }}"):
+        marker = "name: verify-${{ github.sha }}-" + artifact
+        upload = workflow.split(marker, 1)[1].split("retention-days:", 1)[0]
+        assert "verify-identity.txt" in upload
+        assert "overwrite: true" in upload
+    assert workflow.count("Bind successful Verify JUnit to this run attempt") == 4
+
+
+def test_strict_workflow_passes_native_attempt_to_junit_reader():
+    workflow = (ROOT / ".github/workflows/qualify-test.yml").read_text(encoding="utf-8")
+    assert 'native_identity=(run_id, attempt)' in workflow
+
+
+def test_strict_release_verdict_requires_each_named_job():
+    green = dict.fromkeys(qb.STRICT_RELEASE_JOBS, "success")
+    assert set(qb.REQUIRED_JOBS) <= set(green)
+    assert "Browser journeys (release evidence)" in green
+    assert "Verify / Fake Cast reliability benchmark" in green
+    assert set(qb.PACKAGE_JOBS) <= set(green)
+    for platform in ("Linux", "macOS", "Windows UCRT64"):
+        assert any(job.endswith("PyInstaller / " + platform) for job in qb.PACKAGE_JOBS)
+    for lifecycle in ("install repair uninstall", "adverse conditions",
+                      "A-B upgrade and downgrade rejection", "Wine lifecycle (hosted Linux)"):
+        assert any(job.endswith("Windows MSI / " + lifecycle) for job in qb.PACKAGE_JOBS)
+    assert qb.strict_required_failures(green) == []
+    for job in green:
+        missing = dict(green)
+        missing.pop(job)
+        assert qb.strict_required_failures(missing) == [f"{job}: missing/unfinished"]
+        for outcome in ("failure", "skipped", "cancelled", "timed_out", None):
+            red = dict(green, **{job: outcome})
+            assert qb.strict_required_failures(red) == [f"{job}: {outcome or 'missing/unfinished'}"]
+
+
+def test_new_strict_jobs_do_not_change_pre_release_baseline_staging():
+    jobs = dict(GREEN, **{"Strict release qualification verdict": "failure",
+                         "Browser journeys (release evidence)": "failure"})
+    assert qb.gating_jobs(jobs) == GREEN
+
+
+def test_browser_shards_are_individually_required_for_strict_release():
+    green = dict.fromkeys(qb.STRICT_RELEASE_JOBS, "success")
+    assert qb.BROWSER_SHARD_JOBS == tuple(f"Browser shard ({i})" for i in range(1, 9))
+    for shard in qb.BROWSER_SHARD_JOBS:
+        broken = dict(green, **{shard: "failure"})
+        assert qb.strict_required_failures(broken) == [f"{shard}: failure"]
+        # Pre-2.7 baseline staging still uses the existing aggregate policy.
+        assert qb.gating_jobs(broken) == qb.gating_jobs(green)
+        del broken[shard]
+        assert qb.strict_required_failures(broken) == [f"{shard}: missing/unfinished"]
+    unknown = dict(GREEN, **{"Browser shard (9)": "failure"})
+    assert "Browser shard (9)" in qb.gating_jobs(unknown)
+
+
+def test_focused_contracts_run_one_exhaustive_session_and_preserve_exit():
+    workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/verify.yml").read_text(encoding="utf-8")
+    focused = workflow.split("  focused-contracts:", 1)[1].split("  mesh-protocol-contract:", 1)[0]
+    assert focused.count("python -m pytest") == 1
+    assert "--maxfail=0" in focused and "--junitxml=verify-focused.xml" in focused
+    assert "tests/test_dlna_discovery_failures.py" in focused
+    assert "tests/test_jank_watchdog.py" in focused
+    assert "tests/test_portal_upload_faults.py" in focused
+    assert "tests/test_demo_cli_guard.py || code=$?" in focused
+    assert 'printf \'%s\\n\' "$code" > regression-exit.txt' in focused
+    assert 'exit "$code"' in focused
+    assert "if: always()" in focused and "if-no-files-found: error" in focused
+    assert "verify-focused.xml\n            regression-exit.txt" in focused
+
+
+def _attempt_job(name="lane", **updates):
+    return dict({"name": name, "run_id": 9, "run_attempt": 2,
+                 "head_sha": "a" * 40, "status": "completed",
+                 "conclusion": "success"}, **updates)
+
+
+def test_strict_run_jobs_uses_exact_attempt_and_ignores_unfinished_success():
+    calls = []
+    def get(path):
+        calls.append(path)
+        return {"total_count": 2, "jobs": [
+            _attempt_job(), _attempt_job("pending", status="in_progress")]}
+    assert pt.strict_run_jobs("o/r", 9, 2, "a" * 40, get=get) == {
+        "lane": "success", "pending": None}
+    assert calls == ["repos/o/r/actions/runs/9/attempts/2/jobs?per_page=100&page=1"]
+
+
+@pytest.mark.parametrize("rows,count,reason", [
+    ([_attempt_job(), _attempt_job()], 2, "ambiguous"),
+    ([_attempt_job(run_attempt=1)], 1, "provenance"),
+    ([_attempt_job(run_id=10)], 1, "provenance"),
+    ([_attempt_job(head_sha="b" * 40)], 1, "provenance"),
+    ([_attempt_job()], 2, "truncated"),
+    ([_attempt_job()], 0, "unavailable"),
+])
+def test_strict_run_jobs_refuses_ambiguous_stale_or_partial_lists(rows, count, reason):
+    with pytest.raises(pt.PromoteError, match=reason):
+        pt.strict_run_jobs("o/r", 9, 2, "a" * 40,
+                           get=lambda _: {"total_count": count, "jobs": rows})
+
+
+def test_strict_run_jobs_complete_pagination():
+    first = [_attempt_job(f"lane-{n}") for n in range(100)]
+    def get(path):
+        return {"total_count": 101, "jobs": (
+            first if path.endswith("page=1") else [_attempt_job("final")])}
+    assert len(pt.strict_run_jobs("o/r", 9, 2, "a" * 40, get=get)) == 101
+
+
+def test_strict_run_jobs_refuses_count_change_between_pages():
+    first = [_attempt_job(f"lane-{n}") for n in range(100)]
+    def get(path):
+        if path.endswith("page=1"):
+            return {"total_count": 101, "jobs": first}
+        return {"total_count": 102, "jobs": [_attempt_job("final")]}
+    with pytest.raises(pt.PromoteError, match="changing"):
+        pt.strict_run_jobs("o/r", 9, 2, "a" * 40, get=get)

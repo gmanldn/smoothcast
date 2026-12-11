@@ -120,6 +120,13 @@ from unittest import mock  # noqa: E402
 
 import pytest  # noqa: E402
 
+from receiver_test_fence import install as _install_receiver_fence, install_child as _install_child_fence  # noqa: E402
+
+_install_receiver_fence()
+_FENCE_DIR = Path(_HOME) / "receiver-fence"
+_install_child_fence(_FENCE_DIR)
+os.environ["PYTHONPATH"] = os.pathsep.join(filter(None, (str(_FENCE_DIR), os.environ.get("PYTHONPATH", ""))))
+
 # Put ``src`` on the path once. The fixtures below used to insert it on every
 # test; that grew ``sys.path`` by an entry per test, and ``test_demo_mode``
 # joins ``sys.path`` into ``PYTHONPATH`` for a child process, which then fails
@@ -127,6 +134,18 @@ import pytest  # noqa: E402
 _SRC_DIR = str(Path(__file__).resolve().parents[1] / "src")
 if _SRC_DIR not in sys.path:
     sys.path.insert(0, _SRC_DIR)
+
+# Test helper servers (fake receivers, HLS/mesh fixtures) are stdlib
+# ``http.server`` classes whose bind does a reverse-DNS ``socket.getfqdn``. On hosted macOS
+# that stalls ~35 s per server and, because CPython serialises gethostbyname/gethostbyaddr
+# behind one process-wide lock on macOS, it also starves every other lookup in the worker
+# (the fake-DLNA e2e setup, background receiver scans). Nothing reads ``server_name``.
+# Product listeners already use ``http_listener`` (#4052); give the test fixtures the same bind.
+import http.server as _stdlib_http_server  # noqa: E402
+
+import http_listener as _http_listener  # noqa: E402
+
+_stdlib_http_server.HTTPServer.server_bind = _http_listener._NoLookupBind.server_bind  # type: ignore[method-assign]
 
 # Every run, not only ``agent.py ship``, yields CPU/I-O to the owner's desktop and
 # live casts (#2396). xdist workers inherit it; opt out with SMOOTHCAST_TEST_PRIORITY=normal.
@@ -547,3 +566,50 @@ def _node_scripts_from_files_on_windows(monkeypatch):
         return real_run(args, *a, **kw)
 
     monkeypatch.setattr(_sp, "run", run)
+
+
+@pytest.fixture
+def isolated_headless_runtime(monkeypatch):
+    """Real workers and inline delivery, independent of preceding GTK/lifecycle tests."""
+    import task_runtime
+
+    runtime = task_runtime.Runtime()
+    monkeypatch.setattr(task_runtime, "_SHARED", runtime)
+    try:
+        yield runtime
+    finally:
+        assert runtime.shutdown(budget=10.0), runtime.last_shutdown_overdue
+
+
+@pytest.fixture
+def linux_receipt_metadata(monkeypatch):
+    """Exercise synthetic Linux /proc receipts on hosts without POSIX chmod.
+
+    Only applied_identity's fstat permission bits are simulated on Windows.
+    File type, size, native I/O, receipt content, and all policy branches
+    remain real. POSIX hosts use actual filesystem permission metadata.
+    This is not a test or claim of native Windows ACL security.
+    """
+    import stat
+    from types import SimpleNamespace
+
+    import applied_identity
+
+    mode = 0o600
+
+    def set_mode(value):
+        nonlocal mode
+        mode = value
+
+    if os.name == "nt":
+        class LinuxReceiptOS:
+            def __getattr__(self, name):
+                return getattr(os, name)
+
+            def fstat(self, fd):
+                native = os.fstat(fd)
+                return SimpleNamespace(st_mode=stat.S_IFMT(native.st_mode) | mode,
+                                       st_size=native.st_size, st_uid=native.st_uid)
+
+        monkeypatch.setattr(applied_identity, "os", LinuxReceiptOS())
+    return set_mode

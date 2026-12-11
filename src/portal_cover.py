@@ -4,10 +4,8 @@ When a local movie, show or track loads the control owner publishes only an
 opaque ``cover_id`` plus a parsed title and year. A background worker then
 looks the art up ON THE HOST'S OWN FILES (a poster beside the file, or the
 track's embedded picture) and the browser fetches it with ``POST /api/cover``.
-Local files never leave the host. External playback can use fixed public image
-CDN identities through the qualified metadata worker when the relevant owner
-lookup policy is enabled. No client path or arbitrary URL is accepted, lookup
-is bounded and a miss is a normal answer, never a playback delay.
+Local files never leave the host (external art: ``portal_cover_external``). No
+client path or URL is accepted; a miss is a normal answer, never a delay.
 """
 from __future__ import annotations
 
@@ -17,12 +15,10 @@ import re
 import secrets
 from threading import Lock
 import time
-from urllib.parse import urlsplit
 from typing import NamedTuple
 
-from portal_errors import PortalRequestError
+from portal_cover_external import MAX_ART_BYTES as MAX_ART_BYTES, Art as Art, ExternalCover, _sniff
 
-MAX_ART_BYTES = 1_572_864
 _STEMS = ("poster", "folder", "cover", "front", "movie", "thumb")
 _EXTS = (".jpg", ".jpeg", ".png")
 _NOISE = re.compile(
@@ -32,86 +28,12 @@ _EPISODE = re.compile(r"\bS(\d{1,3})E(\d{1,3})\b.*$", re.I)
 _YEAR = re.compile(r"[\s.(\[_-]((?:19|20)\d\d)(?=[\s.)\]_-]|$)")
 
 
-class Art(NamedTuple):
-    data: bytes
-    mime: str
-
-
 class Cover(NamedTuple):
     path: Path
     title: str
     year: int | None
     audio: bool
     embedded: bool
-
-
-class ExternalCover(NamedTuple):
-    url: str
-    title: str
-    year: int | None
-    receiver: str
-
-
-def canonical_external_art(url: object) -> str | None:
-    """Only fixed image-CDN paths; strip all query strings and reject credentials."""
-    if not isinstance(url, str) or len(url) > 2048:
-        return None
-    try:
-        parts = urlsplit(url)
-        host = parts.hostname
-        if (parts.scheme != "https" or not host or parts.netloc != host
-                or parts.username or parts.password or parts.port is not None):
-            return None
-    except ValueError:
-        return None
-    if host == "i.ytimg.com":
-        match = re.fullmatch(r"/vi/([A-Za-z0-9_-]{11})/(?:default|mqdefault|hqdefault|sddefault|maxresdefault|[0-3])\.jpg", parts.path)
-        if match:
-            return f"https://i.ytimg.com/vi/{match.group(1)}/hqdefault.jpg"
-    if host == "image.tmdb.org":
-        match = re.fullmatch(r"/t/p/(?:w185|w342|w500|w780|original)/([A-Za-z0-9_-]{1,160}\.jpg)", parts.path)
-        if match:
-            return f"https://image.tmdb.org/t/p/w500/{match.group(1)}"
-    if host == "static.tvmaze.com" and re.fullmatch(
-            r"/uploads/images/(?:medium_portrait|medium_landscape|original_untouched)/[0-9]{1,10}/[0-9]{1,12}\.jpg",
-            parts.path):
-        return f"https://static.tvmaze.com{parts.path}"
-    return None
-
-
-def external_art_url(info: dict) -> str | None:
-    """Exact public YouTube ID, otherwise a narrowly validated reported image."""
-    from playback_state import external_video_identity
-    video = external_video_identity(info)
-    if video:
-        return f"https://i.ytimg.com/vi/{video}/hqdefault.jpg"
-    metadata = info.get("media_metadata")
-    images = metadata.get("images") if isinstance(metadata, dict) else None
-    for image in images[:8] if isinstance(images, list) else ():
-        url = canonical_external_art(image.get("url")) if isinstance(image, dict) else None
-        if url:
-            return url
-    return None
-
-
-def fetch_external(cover: ExternalCover, provider, cancelled) -> Art | None:
-    """Fetch only canonical public thumbnails through qualified isolation."""
-    url = canonical_external_art(cover.url)
-    launcher = getattr(provider, "launcher", None)
-    curl = getattr(provider, "archive_curl", None)
-    if not url or url != cover.url or not launcher or not curl or cancelled():
-        return None
-    import link_sandbox_probe
-    from link_acquisition import _archive_fetch
-    if not link_sandbox_probe.is_verified(launcher, {"curl": curl}):
-        return None
-    try:
-        data = _archive_fetch(launcher, curl, url, MAX_ART_BYTES, cancelled,
-                              time.monotonic() + 6)
-    except (OSError, ValueError):
-        return None
-    mime = _sniff(data) if isinstance(data, bytes) and len(data) <= MAX_ART_BYTES else None
-    return Art(data, mime) if mime and not cancelled() else None
 
 
 def parse_title(name: str) -> tuple[str, int | None]:
@@ -131,13 +53,6 @@ def parse_title(name: str) -> tuple[str, int | None]:
     return (text or str(name))[:120], year
 
 
-def _sniff(data: bytes) -> str | None:
-    if data.startswith(b"\xff\xd8\xff"):
-        return "image/jpeg"
-    if data.startswith(b"\x89PNG\r\n\x1a\n"):
-        return "image/png"
-    return None
-
 
 def _read(path: Path) -> Art | None:
     try:
@@ -151,16 +66,19 @@ def _read(path: Path) -> Art | None:
     return Art(data, mime) if mime else None
 
 
-def find_art(cover: Cover, *, embedded=None) -> Art | None:
-    """Sidecar, embedded audio art or one bounded non-black video still."""
+def find_sidecar(cover: Cover) -> Art | None:
+    """Sidecar precedence is path-specific, so always check it afresh."""
     folder, stem = cover.path.parent, cover.path.stem
-    names = [f"{stem}-poster", stem] + list(_STEMS)
-    for name in names:
+    for name in (f"{stem}-poster", stem, *_STEMS):
         for ext in _EXTS:
             art = _read(folder / (name + ext))
             if art is not None:
                 return art
-    # No artwork: decode only once, on the existing bounded cover worker.
+    return None
+
+
+def generate_art(cover: Cover, *, embedded=None) -> Art | None:
+    """One bounded local decode; no sidecar lookup or remote acquisition."""
     # For audio, never decode a motion-video frame; honour the cover setting.
     if cover.audio and not cover.embedded:
         return None
@@ -179,6 +97,11 @@ def find_art(cover: Cover, *, embedded=None) -> Art | None:
     return Art(data, mime) if mime else None
 
 
+def find_art(cover: Cover, *, embedded=None) -> Art | None:
+    """Sidecar, embedded audio art or one bounded non-black video still."""
+    return find_sidecar(cover) or generate_art(cover, embedded=embedded)
+
+
 class CoverBridge:
     """One lazy lookup per published media; HTTP workers see only the opaque token."""
 
@@ -190,12 +113,14 @@ class CoverBridge:
         self._result: tuple[str, Art | None] | None = None
         self._attempts = 0
         self._retry_at = 0.0
+        self._admission_rejected = False
 
     def publish(self, cover: Cover | ExternalCover | None, *, start=None, resolve=None,
                 retry_after: float = 0.0) -> str | None:
         with self._lock:
             if cover == self._cover:
-                if (cover is None or retry_after <= 0 or self._result is None
+                if (cover is None or (retry_after <= 0 and not self._admission_rejected)
+                        or self._result is None
                         or self._result[1] is not None or self._attempts >= 3
                         or time.monotonic() < self._retry_at):
                     return self._token
@@ -206,14 +131,19 @@ class CoverBridge:
             self._cover = cover
             self._token = secrets.token_hex(16) if cover is not None else None
             self._result = None
+            self._admission_rejected = False
             token = self._token
         if cover is not None:
             try:
                 (start or self._start)(lambda: self._lookup(token, cover, resolve))
             except Exception:  # noqa: BLE001 - rejected work must not break status
                 with self._lock:
-                    if token == self._token:
+                    if token == self._token and self._result is None:
                         self._result = (token, None)
+                        self._admission_rejected = True
+                        # A local scheduler refusal is not a completed artwork miss.
+                        # Keep the external policy's longer retry interval intact.
+                        self._retry_at = max(self._retry_at, time.monotonic() + 2.0)
         return token
 
     def _lookup(self, token: str, cover: Cover | ExternalCover, resolve=None) -> None:
@@ -230,14 +160,12 @@ class CoverBridge:
 
     def current(self, token) -> bool:
         with self._lock:
-            return isinstance(token, str) and token == self._token and self._cover is not None
+            return self.current_locked(token)
 
     def request(self, token):
         """``Art``, ``False`` (looked up, none found) or ``None`` (still looking)."""
         with self._lock:
-            if not self.current_locked(token):
-                return None
-            if self._result is None:
+            if not self.current_locked(token) or self._result is None:
                 return None
             return self._result[1] if self._result[1] is not None else False
 
@@ -254,10 +182,9 @@ def eligible_cover(window, state) -> Cover | None:
             or not path.is_absolute()):
         return None
     title, year = parse_title(path.name)
-    audio = bool(getattr(media, "is_audio_only", False))
-    cfg = getattr(window, "cfg", None) or {}
     import video_settings
-    return Cover(path, title, year, audio, video_settings.VideoSettings.from_config(cfg).show_cover_art)
+    show = video_settings.VideoSettings.from_config(getattr(window, "cfg", None) or {}).show_cover_art
+    return Cover(path, title, year, bool(getattr(media, "is_audio_only", False)), show)
 
 
 def publish_room_cover(server, window, state, *, submit, embedded=None) -> None:
@@ -274,37 +201,13 @@ def publish_room_cover(server, window, state, *, submit, embedded=None) -> None:
     state["cover_year"] = cover.year if cover is not None else None
 
 
-def route(handler, method, path) -> bool:
-    """POST /api/cover: 200 image, 202 still looking, 404 no art, 409 media changed."""
-    if path != "/api/cover":
-        return False
-    if method != "POST":
-        handler._error(405, "Method not allowed")
-        return True
-    if not handler._client_compatible():
-        return True
-    if not handler._authorized(path, method, csrf=True) or handler._throttle("read"):
-        return True
-    try:
-        body = handler._body()
-    except PortalRequestError as exc:
-        handler._exception_error(exc)
-        return True
-    token = body.get("cover_id")
-    if set(body) - {"cover_id"} or not isinstance(token, str) or len(token) != 32:
-        handler._error(400, "Invalid cover request")
-        return True
-    bridge = getattr(handler.server, "cover_bridge", None)
-    if bridge is None or not bridge.current(token):
-        handler._error(409, "Playback changed")
-        return True
-    found = bridge.request(token)
-    if not bridge.current(token):
-        handler._error(409, "Playback changed")
-    elif found is None:
-        handler._send(202, {"ok": True, "pending": True})
-    elif found is False:
-        handler._error(404, "No cover art")
-    else:
-        handler._send(200, found.data, content_type=found.mime)
-    return True
+_SPLIT = {**dict.fromkeys(("canonical_external_art", "external_art_url", "fetch_external", "ExternalCover"),
+                          "portal_cover_external"), "route": "portal_cover_route"}
+
+
+def __getattr__(name: str):
+    """Re-export the names split into ``portal_cover_external`` and ``portal_cover_route``."""
+    if name in _SPLIT:
+        import importlib
+        return getattr(importlib.import_module(_SPLIT[name]), name)
+    raise AttributeError(f"module 'portal_cover' has no attribute {name!r}")

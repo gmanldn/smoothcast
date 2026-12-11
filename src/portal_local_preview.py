@@ -1,0 +1,601 @@
+"""Independent native browser preview; no room transport actions (#4420)."""
+from __future__ import annotations
+
+CSS = """
+#localPreview{grid-column:1/-1;min-width:0;display:grid;gap:8px}
+#localPreview[hidden],#localPreviewVideo[hidden],#localPreviewStop[hidden],#localPreviewPlay[hidden]{display:none}
+#localPreview .local-preview-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+#localPreview .local-preview-bar button{min-height:44px}
+#localPreview .local-preview-bar select{flex:1 1 12rem;max-width:100%;min-width:0;min-height:44px}
+#localPreviewControls{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px;border:1px solid var(--sc-border,#364454);border-radius:var(--sc-radius-sm)}
+#localPreviewControls[hidden]{display:none}
+#localPreviewAudioRow[hidden]{display:none}
+#localPreviewAudio{max-width:min(100%,20rem);min-width:0}
+#localPreviewControls button,#localPreviewControls select,#localPreviewControls input{min-height:44px}
+#localPreviewControls label{display:flex;align-items:center;gap:6px;min-width:0}
+#localPreviewControls input[type=range]{width:clamp(80px,22vw,150px)}
+#localPreviewControls output{min-width:3ch;font-variant-numeric:tabular-nums}
+#localPreviewControls .local-preview-hint{flex-basis:100%;margin:0;font-size:.8rem}
+#localPreviewPlaylist{flex:0 1 auto;display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}
+#localPreviewControls label{margin:0;max-width:100%}
+#localPlaybackOptions{flex:1 1 100%;min-width:0;border-top:1px solid var(--sc-border,#364454)}
+#localPlaybackOptions>summary{cursor:pointer;min-height:44px;font-weight:650;line-height:28px;padding:8px 0}
+#localPlaybackOptions .local-options-grid{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}
+#localPlaybackOptions input[type=checkbox]{min-height:0;width:18px;height:18px}
+#localPlaybackOptions label{min-height:44px}
+#localPicture{flex-basis:100%;min-width:0}
+#localPicture[hidden]{display:none}
+#localPicture summary{cursor:pointer;font-weight:700;padding:8px 0;min-height:44px;line-height:28px;display:list-item}
+#localPicture .picture-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:8px;align-items:center}
+#localPicture .picture-grid label{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px;align-items:center}
+#localPicture .picture-grid input[type=range]{grid-column:1/-1;width:100%;margin:0}
+#localPicture .picture-grid select{max-width:100%;min-width:0;grid-column:1/-1}
+#localPicture .picture-grid output{text-align:right}
+#localPictureReset{justify-self:start}
+#localPreviewVideo[data-fit="cover"]{object-fit:cover}
+#localPreviewVideo[data-fit="fill"]{object-fit:fill}
+#localPreviewVideo[data-aspect="4:3"]{aspect-ratio:4/3}
+#localPreviewVideo[data-aspect="21:9"]{aspect-ratio:21/9}
+#localPreviewVideo:fullscreen{width:100%;height:100%;max-height:none;aspect-ratio:auto}
+
+#localPreviewStatus{flex:1 1 10rem;min-width:0;margin:0;overflow-wrap:anywhere}
+#localPreviewVideo{display:block;width:100%;max-height:min(55vh,480px);aspect-ratio:16/9;background:#101720;border-radius:var(--sc-radius-sm);object-fit:contain}
+#dashboard #homePanel #playback .np-overview:has(#localPreviewVideo:not([hidden])){grid-template-columns:minmax(0,1fr)}
+#dashboard #homePanel #playback:has(#localPreviewVideo:not([hidden])) .np-overview #livePoster{display:none}
+#dashboard #homePanel #playback #localPreview{margin:var(--sc-space-xs) 0 var(--sc-space-sm)}
+#dashboard #homePanel #playback #localPreview .local-preview-bar{gap:var(--sc-space-xs);align-items:center}
+#dashboard #homePanel #playback #localPreview .local-preview-bar button{width:auto;min-height:44px}
+#dashboard #homePanel #playback .np-timeline{padding:var(--sc-space-sm);gap:var(--sc-space-xs)}
+#dashboard #homePanel #playback #progress{height:6px;margin:var(--sc-space-xs) 0}
+#dashboard #homePanel #playback .np-description{padding:var(--sc-space-sm);gap:2px}
+#dashboard #homePanel #playback .np-description #title.big{margin:0;font-size:clamp(1.15rem,1.8vw,1.65rem);line-height:1.18}
+#dashboard #homePanel #playback .np-description p{margin-block:2px}
+#dashboard #homePanel #playback .np-description #nowFilename{font-size:.7rem}
+@media(min-width:768px){
+ #dashboard #homePanel #playback .np-overview:has(#livePoster[data-idle="false"]:not([hidden]):not([data-portrait="true"]),#nowArt:not([hidden])){grid-template-columns:minmax(0,clamp(160px,26%,288px)) minmax(0,1fr);align-items:center;justify-items:stretch}
+ #dashboard #homePanel #playback .np-overview #livePoster[data-idle="false"]:not([data-portrait="true"]),#dashboard #homePanel #playback .np-overview #nowArt{width:100%;max-width:288px;margin:0;justify-self:start}
+ #dashboard #homePanel #playback .np-overview:has(#livePoster[data-idle="false"]:not([hidden]),#nowArt:not([hidden]))>.np-description{text-align:left;justify-content:center;align-self:center;min-height:0}
+}
+#dashboard #homePanel #playback:has(#localPreviewVideo:not([hidden])) .np-overview{grid-template-columns:minmax(0,1fr)}
+@media(forced-colors:none){
+ #dashboard #homePanel #playback #seek::-webkit-slider-runnable-track{height:6px;border-radius:3px}
+ #dashboard #homePanel #playback #seek::-webkit-slider-thumb{width:16px;height:16px;margin-top:-5px}
+ #dashboard #homePanel #playback #seek::-moz-range-track,#dashboard #homePanel #playback #seek::-moz-range-progress{height:6px}
+}
+
+"""
+
+HTML = """
+<div id="localPreview" hidden role="group" aria-label="Local playback on this device">
+<video id="localPreviewVideo" controls playsinline disableremoteplayback preload="none" tabindex="0" aria-label="Local media player, not the television" hidden></video>
+<div class="local-preview-bar">
+<select id="localPreviewItem" aria-label="Choose an item to play locally" title="Choose a local playlist item"></select>
+<button id="localPreviewPlay" type="button" class="secondary" title="Play this queued media in your browser, independently of the TV">Play Locally</button>
+<button id="localPreviewDevice" type="button" class="secondary" title="Ask before playing this item on the selected TV or speaker" disabled>Play to Device</button>
+<button id="localPreviewStop" type="button" class="secondary" title="Stop only the local browser player" hidden>Stop local</button>
+<p id="localPreviewStatus" class="field-hint" role="status"></p>
+</div>
+<div id="localPreviewControls" role="group" aria-label="Local playback controls, TV unchanged" hidden>
+<div id="localPreviewPlaylist" role="group" aria-label="Independent local playlist">
+<button id="localPreviewPrevious" type="button" class="secondary" title="Play the previous available queue item here, without changing the room queue">Previous</button>
+<button id="localPreviewNext" type="button" class="secondary" title="Play the next available queue item here, without changing the room queue">Next</button>
+</div>
+<button id="localPreviewBack" type="button" class="secondary" title="Seek back 10 seconds locally (Left arrow)" aria-label="Local seek back 10 seconds">−10s</button>
+<button id="localPreviewForward" type="button" class="secondary" title="Seek forward 10 seconds locally (Right arrow)" aria-label="Local seek forward 10 seconds">+10s</button>
+<button id="localPreviewFramePrev" type="button" class="secondary" title="Step back one frame on this device (comma)" aria-label="Local frame back" disabled>◂ Frame</button>
+<button id="localPreviewFrameNext" type="button" class="secondary" title="Step forward one frame on this device (period)" aria-label="Local frame forward" disabled>Frame ▸</button>
+<button id="localDialogueReplay" type="button" class="secondary" title="Rewind missed dialogue here (R); temporarily show an available subtitle track, without changing playback or the TV" disabled>Replay dialogue</button>
+<button id="localPreviewMute" type="button" class="secondary" aria-pressed="false" title="Mute only this device (M)">Mute</button>
+<label for="localPreviewVolume">Volume <input id="localPreviewVolume" type="range" min="0" max="100" step="1" value="100" title="Local volume only"><output id="localPreviewVolumeText" for="localPreviewVolume">100%</output></label>
+<label for="localPreviewAudio" id="localPreviewAudioRow" hidden>Soundtrack <select id="localPreviewAudio" title="Choose which soundtrack plays on this device; the TV and the room queue are unchanged"></select></label>
+<details id="localPlaybackOptions"><summary>Playback options</summary>
+<div class="local-options-grid">
+<label for="localPreviewAutoplay"><input id="localPreviewAutoplay" type="checkbox" checked title="Continue to the next item on this device only">Autoplay here</label>
+<label for="localDialogueLength">Replay <select id="localDialogueLength" title="Local dialogue replay interval"><option value="5">5s</option><option value="10" selected>10s</option><option value="15">15s</option><option value="20">20s</option></select></label>
+<label for="localPreviewRate">Speed <select id="localPreviewRate" title="Change playback speed on this device only">
+<option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="1.75">1.75×</option><option value="2">2×</option>
+</select></label>
+</div>
+<details id="localPicture" hidden><summary>Picture · this device only</summary>
+<div class="picture-grid">
+<label for="localPictureFit">Image fit <select id="localPictureFit" title="Fit the complete image, crop to fill the frame, or stretch"><option value="contain">Fit entire picture</option><option value="cover">Crop / zoom to fill</option><option value="fill">Stretch to frame</option></select></label>
+<label for="localPictureAspect">Frame shape <select id="localPictureAspect" title="Change the local video viewport"><option value="16:9">16:9 widescreen</option><option value="4:3">4:3 classic</option><option value="21:9">21:9 cinema</option></select></label>
+<label for="localPictureBrightness">Brightness <output id="localPictureBrightnessText" for="localPictureBrightness">0%</output><input type="range" id="localPictureBrightness" min="-0.5" max="0.5" step="0.05" value="0"></label>
+<label for="localPictureContrast">Contrast <output id="localPictureContrastText" for="localPictureContrast">100%</output><input type="range" id="localPictureContrast" min="0.5" max="1.5" step="0.05" value="1"></label>
+<label for="localPictureSaturation">Saturation <output id="localPictureSaturationText" for="localPictureSaturation">100%</output><input type="range" id="localPictureSaturation" min="0" max="2" step="0.05" value="1"></label>
+<label for="localPictureHue">Hue <output id="localPictureHueText" for="localPictureHue">0°</output><input type="range" id="localPictureHue" min="-180" max="180" step="5" value="0"></label>
+<button id="localPictureReset" type="button" class="secondary" title="Restore neutral local picture settings">Reset picture</button>
+</div>
+<p class="field-hint">Display adjustments only; the original file and TV picture are unchanged.</p>
+</details>
+<p class="field-hint local-preview-hint">Local only · focus the video for Space/K, ←/→, M, F, R (replay dialogue) and 0–9 shortcuts.</p>
+</details>
+</div></div>
+"""
+
+SCRIPT = r"""
+(function(){
+"use strict";
+const root=document.getElementById("localPreview"),video=document.getElementById("localPreviewVideo"),
+      device=document.getElementById("localPreviewDevice"),play=document.getElementById("localPreviewPlay"),stop=document.getElementById("localPreviewStop"),
+      status=document.getElementById("localPreviewStatus"),
+      controls=document.getElementById("localPreviewControls"),rate=document.getElementById("localPreviewRate"),
+      mute=document.getElementById("localPreviewMute"),volume=document.getElementById("localPreviewVolume"),
+      volumeText=document.getElementById("localPreviewVolumeText"),
+      back=document.getElementById("localPreviewBack"),forward=document.getElementById("localPreviewForward"),
+      framePrev=document.getElementById("localPreviewFramePrev"),frameNext=document.getElementById("localPreviewFrameNext"),
+      previous=document.getElementById("localPreviewPrevious"),nextItem=document.getElementById("localPreviewNext"),
+      picker=document.getElementById("localPreviewItem"),autoplay=document.getElementById("localPreviewAutoplay"),
+      audioRow=document.getElementById("localPreviewAudioRow"),audioPick=document.getElementById("localPreviewAudio");
+const rates=new Set([.25,.5,.75,1,1.25,1.5,1.75,2]);
+const picture=document.getElementById("localPicture"),fit=document.getElementById("localPictureFit"),
+      aspect=document.getElementById("localPictureAspect"),pictureReset=document.getElementById("localPictureReset");
+const pictureFields=[
+  ["Brightness",-.5,.5,0],["Contrast",.5,1.5,1],["Saturation",0,2,1],["Hue",-180,180,0]
+].map(([name,min,max,neutral])=>({input:document.getElementById("localPicture"+name),
+  output:document.getElementById("localPicture"+name+"Text"),min,max,neutral,name}));
+function applyPicture(){
+  const values=pictureFields.map(({input,output,min,max,neutral,name})=>{
+    const raw=Number(input.value),value=Number.isFinite(raw)&&input.value!==""&&raw>=min&&raw<=max?raw:neutral;
+    input.value=String(value);
+    output.textContent=name==="Hue"?value+"°":Math.round(value*100)+"%";
+    return value;
+  });
+  if(!["contain","cover","fill"].includes(fit.value))fit.value="contain";
+  if(!["16:9","4:3","21:9"].includes(aspect.value))aspect.value="16:9";
+  const [b,c,s,h]=values;
+  const visual=source?.kind==="video"&&metadataReady&&video.videoWidth>0;
+  video.setAttribute("data-fit",visual?fit.value:"contain");
+  video.setAttribute("data-aspect",visual?aspect.value:"16:9");
+  video.style.filter=visual&&(b!==0||c!==1||s!==1||h!==0)?
+    `brightness(${1+b}) contrast(${c}) saturate(${s}) hue-rotate(${h}deg)`:"";
+}
+function resetPicture(){
+  fit.value="contain";aspect.value="16:9";
+  for(const field of pictureFields)field.input.value=String(field.neutral);
+  applyPicture();
+}
+for(const field of pictureFields)field.input.addEventListener("input",applyPicture);
+fit.addEventListener("change",applyPicture);aspect.addEventListener("change",applyPicture);
+pictureReset.addEventListener("click",resetPicture);
+function localReady(){return running&&video.hasAttribute("src")&&!video.hidden}
+function syncControls(){
+  const set=(element,property,value)=>{if(element[property]!==value)element[property]=value};
+  const active=localReady(),seekable=active&&metadataReady&&Number.isFinite(video.duration)&&video.duration>0;
+  set(controls,"hidden",!active);set(back,"disabled",!seekable);set(forward,"disabled",!seekable);
+  const stepable=seekable&&source?.kind==="video"&&video.videoWidth>0&&!video.error;
+  set(framePrev,"disabled",!stepable);set(frameNext,"disabled",!stepable);
+  set(replay,"disabled",!seekable||video.ended||!!video.error);
+  set(picture,"hidden",!active||source?.kind!=="video"||!metadataReady||!(video.videoWidth>0));
+  const index=playlist.findIndex(row=>row.id===source?.id);
+  set(previous,"disabled",!active||index<=0);
+  set(nextItem,"disabled",!active||index<0||index>=playlist.length-1);
+  set(picker,"disabled",!(session&&playlist.length&&(!running||active)));
+  if(index>=0)set(picker,"value",source.id);
+  const speed=String(video.playbackRate);
+  set(rate,"value",rates.has(video.playbackRate)?speed:"");
+  if(audioChoice!==null&&!audioTracks.some(row=>row.index===audioChoice))audioChoice=null;
+  set(audioRow,"hidden",!active||audioTracks.length<2);
+  set(audioPick,"disabled",!active);
+  set(audioPick,"value",audioChoice===null?"":String(audioChoice));
+  set(volume,"value",String(Math.round(video.volume*100)));
+  set(volumeText,"textContent",volume.value+"%");
+  const muted=String(video.muted);
+  if(mute.getAttribute("aria-pressed")!==muted)mute.setAttribute("aria-pressed",muted);
+  set(mute,"textContent",video.muted?"Unmute":"Mute");
+}
+function seekLocal(seconds){
+  if(!localReady()||!metadataReady||!Number.isFinite(video.duration)||video.duration<=0||!Number.isFinite(seconds))return;
+  endDialogue();
+  try{video.currentTime=Math.max(0,Math.min(video.duration,seconds))}catch(_){}
+}
+const FRAME=1/30;
+function stepFrame(direction){
+  if(!localReady()||!metadataReady||source?.kind!=="video"||!(video.videoWidth>0)||!Number.isFinite(video.duration)||video.duration<=0)return;
+  wantsPlayback=false;if(!video.paused)video.pause();
+  seekLocal(video.currentTime+direction*FRAME);
+}
+framePrev.addEventListener("click",()=>{stepFrame(-1);syncControls()});
+frameNext.addEventListener("click",()=>{stepFrame(1);syncControls()});
+rate.addEventListener("change",()=>{
+  const value=Number(rate.value);
+  if(localReady()&&rates.has(value)){try{video.defaultPlaybackRate=value;video.playbackRate=value}catch(_){}}
+  syncControls();
+});
+volume.addEventListener("input",()=>{
+  const value=Number(volume.value);
+  if(localReady()&&Number.isFinite(value)&&value>=0&&value<=100){
+    try{video.volume=value/100}catch(_){}
+  }
+  syncControls();
+});
+mute.addEventListener("click",()=>{if(localReady())video.muted=!video.muted;syncControls()});
+back.addEventListener("click",()=>seekLocal(video.currentTime-10));
+forward.addEventListener("click",()=>seekLocal(video.currentTime+10));
+for(const event of ["volumechange","ratechange","durationchange","ended","seeked","playing"])video.addEventListener(event,syncControls);
+root.addEventListener("keydown",event=>{
+  if(!localReady()||event.target!==video||event.defaultPrevented||event.isComposing||
+      event.ctrlKey||event.metaKey||event.altKey||event.shiftKey)return;
+  const key=event.key.toLowerCase();
+  if(![" ","k","arrowleft","arrowright","m","f","r",",","."].includes(key)&&!/^[0-9]$/.test(key))return;
+  event.preventDefault();event.stopPropagation();
+  if(key===" "||key==="k"){if(!event.repeat){if(video.paused)void video.play().catch(()=>{});else video.pause()}}
+  else if(key==="r"){if(!event.repeat)replayDialogue()}
+  else if(key===","||key===".")stepFrame(key==="."?1:-1);
+  else if(key==="arrowleft")seekLocal(video.currentTime-10);
+  else if(key==="arrowright")seekLocal(video.currentTime+10);
+  else if(key==="m"){if(!event.repeat)video.muted=!video.muted}
+  else if(key==="f"){if(!event.repeat){if(document.fullscreenElement===video)void document.exitFullscreen?.().catch(()=>{});else if(video.requestFullscreen)void video.requestFullscreen().catch(()=>{})}}
+  else seekLocal(video.duration*Number(key)/10);
+  syncControls();
+},true);
+let source=null,session=null,request=null,epoch=0,running=false,startAt=0;
+let playlist=[],playlistKey="",removed=false,chosenLocal=null;
+let nativeGeneration=null,preparedAttempted=false,wantsPlayback=false,metadataReady=false;
+function rowSource(row){
+  if(!row||typeof row.id!=="string"||!/^[A-Za-z0-9_-]{1,64}$/.test(row.id)
+      ||!["video","audio"].includes(row.media_kind))return null;
+  return {id:row.id,title:String(row.title||"Queued media"),kind:row.media_kind,key:row.id,position:0};
+}
+function updatePlaylist(s){
+  const seen=new Set();
+  playlist=[];
+  for(const row of Array.isArray(s?.queue)?s.queue:[]){
+    const item=rowSource(row);
+    if(item&&!seen.has(item.id)){seen.add(item.id);playlist.push(item)}
+  }
+  if(chosenLocal&&!seen.has(chosenLocal))chosenLocal=null;
+  const key=JSON.stringify(playlist.map(item=>[item.id,item.title]));
+  if(key!==playlistKey){
+    playlistKey=key;picker.replaceChildren();
+    for(const item of playlist){
+      const option=document.createElement("option");
+      option.value=item.id;option.textContent=item.title;picker.append(option);
+    }
+  }
+}
+function chooseLocal(id){
+  const item=playlist.find(row=>row.id===id);
+  if(!session||!item||running&&(!localReady()||item.id===source?.id))return;
+  chosenLocal=item.id;
+  const wasRunning=running;
+  if(wasRunning)clear();
+  source={...item,key:JSON.stringify([item.id,"local"]),position:0};removed=false;
+  if(wasRunning)void begin();
+  else{play.disabled=false;ready();syncControls()}
+
+}
+function moveLocal(delta){
+  const index=playlist.findIndex(row=>row.id===source?.id);
+  if(index>=0&&playlist[index+delta])chooseLocal(playlist[index+delta].id);
+}
+previous.addEventListener("click",()=>moveLocal(-1));
+nextItem.addEventListener("click",()=>moveLocal(1));
+picker.addEventListener("change",()=>chooseLocal(picker.value));
+function note(text){if(status.textContent!==text)status.textContent=text}
+function changed(){window.dispatchEvent(new Event("sc-local-preview-change"))}
+function ready(){note(source?"On this device · "+source.title:"")}
+let audioTracks=[],audioKey="",audioChoice=null,playingAudio=null,audioLoadedFor="",preparedGeneration=null;
+function validAudioRow(row){
+  return !!row&&Number.isInteger(row.index)&&row.index>=0&&row.index<=65535
+      &&typeof row.label==="string"&&row.label.length>0&&row.label.length<=120;
+}
+function updateAudio(rows){
+  audioTracks=(Array.isArray(rows)?rows:[]).filter(validAudioRow);
+  const key=JSON.stringify(audioTracks.map(row=>[row.index,row.label,!!row.available,row.reason||""]));
+  if(key!==audioKey){
+    audioKey=key;
+    audioPick.replaceChildren();
+    const own=document.createElement("option");
+    own.value="";own.textContent="Default soundtrack";audioPick.append(own);
+    for(const row of audioTracks){
+      const option=document.createElement("option");
+      option.value=String(row.index);
+      option.textContent=row.label+(row.available?"":" · "+(row.reason||"Unavailable"));
+      option.disabled=!row.available;option.dataset.available=row.available?"1":"0";
+      audioPick.append(option);
+    }
+  }
+  syncControls();
+}
+async function loadTracks(generation,token){
+  if(!running||!generation||!source||audioLoadedFor===generation)return;
+  const base="/api/media/"+source.id+"?preview=1",credential=session;
+  audioLoadedFor=generation;
+  for(let attempt=0;attempt<8;attempt++){
+    if(token!==epoch||!running)return;
+    let reply;
+    try{reply=await descriptor(base+"&tracks=1&generation="+generation,new AbortController(),credential)}
+    catch(_){return}
+    if(token!==epoch||!running)return;
+    if(reply.status===200){
+      if(reply.data?.ok&&Array.isArray(reply.data.audio_tracks))updateAudio(reply.data.audio_tracks);
+      return;
+    }
+    if(reply.status!==202)return;
+    await new Promise(resolve=>setTimeout(resolve,1500));
+  }
+}
+function chooseAudio(value){
+  if(!running||!source)return;
+  const index=value===""?null:Number(value);
+  if(index!==null&&(!Number.isInteger(index)||index<0))return;
+  if(index===audioChoice){syncControls();return}
+  const position=metadataReady&&Number.isFinite(video.currentTime)?Math.max(0,video.currentTime):startAt;
+  note(index===null?"Restoring this file's own soundtrack · TV unchanged"
+                   :"Switching soundtrack on this device · TV unchanged");
+  preparedAttempted=false;
+  audioChoice=index;
+  syncControls();
+  // The alternative is prepared first; what plays here is untouched until it is ready.
+  void prepareLocal(nativeGeneration||preparedGeneration,position,index,true);
+}
+audioPick.addEventListener("change",()=>chooseAudio(audioPick.value));
+function clear(){
+  endDialogue();epoch++;if(request)request.abort();request=null;
+  wantsPlayback=false;metadataReady=false;
+  const was=running;running=false;nativeGeneration=null;preparedGeneration=null;preparedAttempted=false;
+  audioChoice=null;playingAudio=null;audioLoadedFor="";audioRow.hidden=true;audioPick.disabled=true;
+  if(video.hasAttribute("src")){video.pause();video.removeAttribute("src");video.load()}
+  video.hidden=true;stop.hidden=true;play.hidden=false;play.disabled=false;syncControls();
+  if(was)changed();
+}
+function select(s){
+  if(!s)return null;
+  const chosen=playlist.find(x=>x.id===chosenLocal);
+  if(chosen)return {...chosen,key:JSON.stringify([chosen.id,"local"]),position:0};
+  // An unrelated receiver must never supply the local source or its position.
+  const owned=s.active&&!s.external_view&&!s.external&&s.state!=="EXTERNAL"&&!s.preparing;
+  const current=owned?playlist.find(x=>x.id===s.queue_playing_id):null;
+  const row=current||playlist[0];
+  if(!row)return null;
+  return {...row,key:JSON.stringify([row.id,current?s.session_id||"active":"idle"]),
+          position:current&&Number.isFinite(s.position)?Math.max(0,s.position):0};
+}
+const validGeneration=value=>typeof value==="string"&&/^[0-9a-f]{64}$/.test(value);
+async function descriptor(url,controller,credential){
+  const timer=setTimeout(()=>controller.abort(),8000);
+  try{
+    const reply=await fetch(url,{credentials:"same-origin",cache:"no-store",
+      signal:controller.signal,headers:credential?{"X-CSRF-Token":credential}:{}});
+    return {status:reply.status,data:await reply.json().catch(()=>null)};
+  }finally{clearTimeout(timer)}
+}
+function preparationFailure(status,data){
+  const message=data&&typeof data.error==="string"?data.error:"";
+  if(status===507)return message||"Not enough space on the SmoothCast computer. Free some space and try again.";
+  return status===409?"Local source changed. Retry.":"Could not prepare local media. Retry or choose another item.";
+}
+function waitPoll(ms,signal){
+  return new Promise((resolve,reject)=>{
+    if(signal.aborted){reject(new DOMException("Cancelled","AbortError"));return}
+    const finish=()=>{signal.removeEventListener("abort",abort);resolve()};
+    const timer=setTimeout(finish,ms);
+    const abort=()=>{clearTimeout(timer);reject(new DOMException("Cancelled","AbortError"))};
+    signal.addEventListener("abort",abort,{once:true});
+  });
+}
+function failLocal(err,token){
+  if(token!==epoch)return;
+  clear();note(err.name==="AbortError"?"Local playback request timed out. Retry.":err.message||"Local playback failed.");
+}
+async function attachMedia(url,position,token){
+  if(token!==epoch)return;
+  startAt=position;metadataReady=false;
+  video.preload=wantsPlayback?"auto":"metadata";
+  video.hidden=false;video.src=url;syncControls();
+  note("Loading on this device…");
+  if(!wantsPlayback)return;
+  try{await video.play()}catch(err){
+    if(token===epoch&&localTransportLive()&&wantsPlayback&&video.paused)note("Press play in the local player to begin.");
+  }
+}
+async function prepareLocal(generation,position,audio=null,switchTrack=false){
+  if(!source||!session||!running||preparedAttempted)return;
+  endDialogue();preparedAttempted=true;
+  const token=++epoch,selected=source,credential=session,chosen=audio===null?null:audio;
+  if(request)request.abort();
+  const controller=new AbortController();request=controller;
+  // A soundtrack switch prepares the alternative before disturbing what is playing.
+  const live=!!switchTrack&&localReady()&&!video.error;
+  if(!live){
+    nativeGeneration=null;metadataReady=false;
+    if(video.hasAttribute("src")){video.pause();video.removeAttribute("src");video.load()}
+    video.hidden=true;syncControls();
+  }
+  const base="/api/media/"+selected.id+"?preview=1";
+  const pick=chosen===null?"":"&audio="+chosen;
+  const mime=selected.kind==="audio"?"audio/mp4":"video/mp4";
+  const deadline=performance.now()+17*60*1000;
+  let first=true;
+  try{
+    if(!video.canPlayType(mime))throw new Error("This browser cannot decode the available prepared format.");
+    note("Preparing compatible media · TV unchanged");
+    while(performance.now()<deadline){
+      const url=base+"&prepare=1"+pick+(generation?"&generation="+generation:"")+(first?"&retry=1":"");
+      first=false;
+      const {status,data}=await descriptor(url,controller,credential);
+      if(token!==epoch)return;
+      if(controller.signal.aborted)throw new DOMException("Timed out","AbortError");
+      if(status!==200&&status!==202)throw new Error(preparationFailure(status,data));
+      if(!data?.ok||!validGeneration(data.generation)||(generation&&generation!==data.generation))
+        throw new Error("Local source changed. Retry.");
+      generation=data.generation;preparedGeneration=generation;
+      void loadTracks(generation,token);
+      if(status===200){
+        if(!validGeneration(data.rendition)||data.mime!==mime||!video.canPlayType(data.mime))
+          throw new Error("Invalid prepared media response.");
+        // The server echoes the soundtrack this rendition carries; it is now what plays.
+        nativeGeneration=null;
+        audioChoice=chosen===null?(data.audio??null):Number.isInteger(data.audio)?data.audio:chosen;
+        playingAudio=audioChoice;
+        await attachMedia(base+"&generation="+generation+"&rendition="+data.rendition+pick,position,token);
+        syncControls();
+        return;
+      }
+      if(!["verifying","pending","busy"].includes(data.state))throw new Error("Invalid preparation status.");
+      note(data.state==="verifying"?"Verifying media · TV unchanged":data.state==="busy"?"Waiting for a conversion slot · TV unchanged":"Preparing compatible media · TV unchanged");
+      await waitPoll(1500,controller.signal);
+    }
+    throw new Error("Local preparation timed out. Retry.");
+  }catch(err){
+    if(live&&token===epoch){
+      // The alternative failed: this device keeps the track it is already playing.
+      preparedAttempted=false;
+      audioChoice=playingAudio;
+      syncControls();
+      const reason=err.name==="AbortError"?"Soundtrack switch timed out":err.message||"That soundtrack is unavailable here";
+      note(reason+(video.paused||video.ended?"":" · still playing here"));
+    }else failLocal(err,token);
+  }
+  finally{if(request===controller)request=null}
+}
+async function begin(){
+  if(!source||!session||running)return;
+  removed=false;preparedAttempted=false;nativeGeneration=null;wantsPlayback=true;metadataReady=false;
+  const selected=source,token=++epoch,controller=new AbortController();
+  request=controller;running=true;play.hidden=true;stop.hidden=false;syncControls();changed();
+  note("Opening local preview…");
+  const url="/api/media/"+selected.id+"?preview=1";
+  try{
+    const {status,data}=await descriptor(url,controller);
+    if(token!==epoch)return;
+    if(controller.signal.aborted)throw new DOMException("Timed out","AbortError");
+    if(status===415){void prepareLocal(null,selected.position);return}
+    if(status!==200)throw new Error("Local media unavailable. Check the queue.");
+    if(!data?.ok||!validGeneration(data.generation)||typeof data.mime!=="string")
+      throw new Error("Invalid local media response.");
+    if(!video.canPlayType(data.mime)){void prepareLocal(data.generation,selected.position);return}
+    nativeGeneration=data.generation;preparedGeneration=data.generation;
+    void loadTracks(data.generation,token);
+    await attachMedia(url+"&generation="+data.generation,selected.position,token);
+  }catch(err){failLocal(err,token)}
+  finally{if(request===controller)request=null}
+}
+video.addEventListener("loadedmetadata",()=>{
+  if(!localReady()||video.readyState<1)return;
+  metadataReady=true;
+  if(startAt>0&&Number.isFinite(video.duration)){
+    try{video.currentTime=Math.min(startAt,Math.max(0,video.duration-.05))}catch(_){}
+  }
+  startAt=0;applyPicture();syncControls();
+  if(!wantsPlayback)note("Paused here · drag the local timeline to inspect a frame");
+});
+video.addEventListener("play",()=>{if(localReady()&&!video.paused)wantsPlayback=true});
+function localTransportLive(){return localReady()&&!video.ended&&!video.error}
+// Dialogue replay is scoped to this media element and the source clock.
+const replay=document.getElementById("localDialogueReplay"),replayLength=document.getElementById("localDialogueLength");
+let dialogue=null;
+const captionTracks=()=>Array.from(video.textTracks||[]).filter(t=>["captions","subtitles"].includes(t.kind));
+function dialogueOwns(d){return d&&d.token===epoch&&video.getAttribute("src")===d.src}
+function dialogueModes(d){return d.modes.every(([track,mode])=>track.mode===mode)}
+function endDialogue(){
+  const d=dialogue;dialogue=null;
+  if(!d)return;
+  // Release only the temporary mode we still own; preserve user changes to every track.
+  if(dialogueOwns(d)&&d.track&&d.track.mode==="showing"&&captionTracks().includes(d.track))d.track.mode=d.before;
+}
+function replayDialogue(){
+  if(!localTransportLive()||!metadataReady||video.seeking||!Number.isFinite(video.duration)||video.duration<=0||!Number.isFinite(video.currentTime)||video.currentTime<=0)return;
+  const seconds=Number(replayLength.value);
+  if(![5,10,15,20].includes(seconds))return;
+  endDialogue();
+  const end=Math.min(video.currentTime,video.duration),target=Math.max(0,end-seconds);
+  const tracks=captionTracks();
+  // Use only tracks the browser already exposes. Never acquire subtitles here.
+  const track=tracks.some(t=>t.mode==="showing")?null:tracks.find(t=>t.mode==="hidden")||(tracks.length===1?tracks[0]:null);
+  const before=track?.mode;
+  if(track)track.mode="showing";
+  dialogue={token:epoch,src:video.getAttribute("src"),track,before,end,target,pending:true,modes:tracks.map(t=>[t,t.mode])};
+  try{video.currentTime=target}catch(_){endDialogue();return}
+  note(track||tracks.some(t=>t.mode==="showing")?"Replaying dialogue · captions here · TV unchanged":"Replaying dialogue · no caption track selected · TV unchanged");
+}
+replay.addEventListener("click",replayDialogue);
+video.addEventListener("seeking",()=>{
+  if(dialogue&&(!dialogueOwns(dialogue)||!dialogue.pending||Math.abs(video.currentTime-dialogue.target)>.25))endDialogue();
+});
+video.addEventListener("seeked",()=>{
+  if(!dialogue)return;
+  if(!dialogueOwns(dialogue)||Math.abs(video.currentTime-dialogue.target)>.25)endDialogue();
+  else dialogue.pending=false;
+});
+video.addEventListener("timeupdate",()=>{
+  if(dialogue&&(!dialogueOwns(dialogue)||!dialogue.pending&&video.currentTime>=dialogue.end))endDialogue();
+});
+video.addEventListener("ended",()=>endDialogue());
+video.textTracks?.addEventListener("change",()=>{if(dialogue&&!dialogueModes(dialogue))endDialogue()});
+video.textTracks?.addEventListener("addtrack",()=>endDialogue());
+video.textTracks?.addEventListener("removetrack",()=>endDialogue());
+video.addEventListener("playing",()=>{
+  if(localTransportLive()&&!video.paused&&!video.seeking)note("Playing here · TV unchanged");
+});
+video.addEventListener("pause",()=>{
+  if(localTransportLive()&&video.paused){
+    wantsPlayback=false;note("Paused here · drag the local timeline to inspect a frame");
+  }
+});
+for(const event of ["waiting","stalled"])video.addEventListener(event,()=>{
+  if(localTransportLive()&&!video.paused&&!video.seeking&&video.readyState<3)
+    note("Buffering here · TV unchanged");
+});
+video.addEventListener("seeking",()=>{
+  if(localTransportLive()&&metadataReady&&video.seeking)note("Seeking here · TV unchanged");
+});
+video.addEventListener("seeked",()=>{
+  if(!localTransportLive()||!metadataReady||video.seeking)return;
+  if(video.paused)note("Paused here · drag the local timeline to inspect a frame");
+  else if(video.readyState<3)note("Buffering here · TV unchanged");
+  else note("Playing here · TV unchanged");
+});
+video.addEventListener("ended",()=>{
+  if(!localReady()||!video.ended)return;
+  const index=playlist.findIndex(row=>row.id===source?.id);
+  if(autoplay.checked&&index>=0&&playlist[index+1])moveLocal(1);
+  else note("Finished here · TV unchanged");
+});
+video.addEventListener("error",()=>{
+  if(!running||!video.error||!video.hasAttribute("src"))return;
+  if(!preparedAttempted&&nativeGeneration&&[3,4].includes(video.error.code)){
+    const position=metadataReady&&Number.isFinite(video.currentTime)?Math.max(0,video.currentTime):startAt;
+    void prepareLocal(nativeGeneration,position);return;
+  }
+  clear();note("Local playback unavailable. Retry or choose another item.");
+});
+play.addEventListener("click",()=>void begin());
+device?.addEventListener("click",()=>{
+  if(session&&source&&playlist.some(row=>row.id===source.id))
+    window.dispatchEvent(new CustomEvent("sc-play-to-device",{detail:{id:source.id}}));
+});
+stop.addEventListener("click",()=>{clear();removed=false;ready();play.focus()});
+window.addEventListener("pagehide",()=>clear());
+window.scLocalPreview={
+  update(s,credential){
+    // Mount below the room timeline before any local playback starts.
+    const timeline=document.querySelector?.("#playback .np-timeline");
+    if(timeline&&root.previousElementSibling!==timeline)timeline.after(root);
+    const changedSession=session!==credential;
+    if(changedSession){clear();source=null;session=credential;removed=false;chosenLocal=null;picture.open=false;resetPicture()}
+    updatePlaylist(credential?s:null);
+    if(running){
+      const current=playlist.find(row=>row.id===source?.id);
+      if(current){source={...source,title:current.title};root.hidden=false;if(device)device.disabled=false;syncControls();return}
+      clear();removed=true;
+    }
+    const next=credential?select(s):null;
+    if(source?.key!==next?.key){source=next;if(!removed)ready()}
+    else source=next;
+    root.hidden=!source&&!removed;
+    play.disabled=!source;if(device)device.disabled=!source;syncControls();
+    if(removed)note("Local playback stopped: the current item was removed from the room queue.");
+  },
+  reset(){clear();source=session=null;removed=false;chosenLocal=null;picture.open=false;resetPicture();updatePlaylist(null);root.hidden=true;note("")},
+  active(){return running}
+};
+})();
+"""
+
+
+def panel_html() -> str:
+    # Like the other inline components, retain an explicit script type.
+    # The bare script tag is reserved for the room controller's test boundary.
+    return f'<style>{CSS}</style>{HTML}<script type="text/javascript">{SCRIPT}</script>'

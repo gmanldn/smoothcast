@@ -8,9 +8,11 @@ Internet access and OS-native administrator approval may be necessary.
 
 | Platform | Run | Default application folder | Runtime provider |
 |---|---|---|---|
-| Debian/Ubuntu/Fedora/Arch | `bash setup/linuxsetup.sh` | `~/.local/opt/SmoothCast` | apt/dnf/pacman |
-| macOS Intel/Apple Silicon | `bash setup/macsetup.sh` | `~/Applications/SmoothCast` | Homebrew |
-| Windows 10/11 x64 | Double-click `SmoothCast.bat` (setup and launch) or `setup/winsetup.bat` (interactive setup and launch) | `%LOCALAPPDATA%\Programs\SmoothCast` | PowerShell + MSYS2 UCRT64 |
+| Debian/Ubuntu/Fedora/Arch | `bash setup/linuxsetup.sh` | `~/.local/opt/smoothcast` | apt/dnf/pacman |
+| macOS Intel/Apple Silicon | `bash setup/macsetup.sh` | `~/Applications/smoothcast` | Homebrew |
+| Windows 10/11 x64 | Double-click `SmoothCast.bat` (setup and launch) or `setup/winsetup.bat` (interactive setup and launch) | `%LOCALAPPDATA%\Programs\smoothcast` | PowerShell + MSYS2 UCRT64 |
+
+**Current runtime (9 December 2026):** the canonical `sc.py` starts or attaches to the windowless daemon and opens the browser. No GTK runtime or native-window fallback is required. Default application folder basename is exactly `smoothcast` on every platform; explicitly selected custom paths are preserved. Older GUI notes below are historical where inconsistent with the current launcher. See [platform evidence](../docs/PLATFORM_STATUS.md).
 
 ### Unified operator installer (owner #3841)
 
@@ -21,8 +23,18 @@ whether to rebuild the application runtime, preserving user settings and media.
 It requires a fresh official develop archive, verifies its identity before
 stopping owned processes, uses the transactional source installer and starts
 the installed sc.py exactly once. Offline or unverifiable source refuses the
-operation before stopping an existing service. A virgin destination is built
-before process cleanup so that a usable psutil runtime exists for that cleanup.
+operation before stopping an existing service. A virgin destination without a
+usable cleanup interpreter is prepared before cleanup, but never started until
+cleanup succeeds. Run `python3 sc.py --clean` for an explicit reinstall and
+restart: it uses the current verified official develop snapshot, stops recognised
+owned primaries/helpers (including the old registered path), rebuilds the app
+runtime, and requires the exact running SHA before reporting success. Clean
+maintenance stops the verified user boot service and update timer, then
+terminates recognised detached updater/setup workers before taking the
+kernel installation locks. It does not wait behind a running boot supervisor
+or delete lock files. The timer starts only after live-build verification. Existing
+registered paths are retained; after uninstall the default is lowercase
+`smoothcast`. User settings and media are preserved.
 
 The WebUI launcher prints the selected node access URL and a verified or
 not-verified result for http://smoothcast.local/. A successful local probe
@@ -37,6 +49,16 @@ rebuilds the app-owned venv, and `--yes` selects default directory without
 optional privilege or service prompts. `--check`, `--in-place` and ordinary
 noninteractive bootstrap remain setup-only. A replaced clean runtime is
 retained as a recovery backup; no profile or media is deleted.
+
+### SmoothCast Companion question
+
+On the first interactive launch of an installed copy, on every platform, the
+launcher explains the optional SmoothCast Companion browser extension (it lets
+the Live page show the title, artwork and length of a browser tab you cast) and
+asks whether to set it up. Yes unpacks it into your SmoothCast data folder and
+prints the three steps to add it in Chrome, Edge or Brave; the same steps are at
+`/companion` in the WebUI. No is remembered. Unattended installs are never asked
+in the terminal; the WebUI asks once when first opened on the SmoothCast computer.
 
 ### Windows: first launch
 
@@ -137,7 +159,7 @@ the installed Python packages, then starts ffmpeg/ffprobe/ffplay
 bounded `-version` probes to confirm they actually execute.
 
 Application registration points at the installed location, never the source
-archive: Linux XDG desktop/icon, a macOS `~/Applications/SmoothCast.app`
+archive: Linux XDG desktop/icon, a macOS `~/Applications/smoothcast.app`
 with branded ICNS, and a Windows Start Menu link with branded ICO. The Windows shortcut targets the
 installed `SmoothCast.bat`, which invokes canonical `sc.py` without relying on
 Explorer inheriting MSYS2 environment variables. Setup reads the saved shortcut

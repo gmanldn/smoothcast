@@ -125,3 +125,19 @@ def test_target_settings_device_uuid_and_cast_targets_are_validated():
     assert (ok.device_uuid, ok.cast_targets) == ("abc", ("10.0.0.2",))
     bad = TargetSettings.from_config({"device_uuid": 7, "cast_targets": "x"})
     assert (bad.device_uuid, bad.cast_targets) == ("", ())
+
+
+def test_external_lookup_settings_preserve_independent_strict_consent():
+    from settings import ExternalLookupSettings
+    import config_defaults
+
+    defaults = ExternalLookupSettings.from_config({})
+    assert defaults.video is config_defaults.DEFAULTS["external_duration_lookup"]
+    assert defaults.title is config_defaults.DEFAULTS["external_title_duration_lookup"]
+    for value in (False, None, 1, "true", [], {}):
+        assert ExternalLookupSettings.from_config({
+            "external_duration_lookup": value, "external_title_duration_lookup": True,
+        }) == ExternalLookupSettings(video=False, title=True)
+        assert ExternalLookupSettings.from_config({
+            "external_duration_lookup": True, "external_title_duration_lookup": value,
+        }) == ExternalLookupSettings(video=True, title=False)

@@ -116,12 +116,31 @@ def test_search_qualification_runs_off_thread_then_publishes_jobs(tmp_path):
     assert server.link_jobs is not None and server.link_jobs.search_available() is True
 
 
-def test_owner_with_links_off_never_qualifies(tmp_path):
+def test_owner_with_links_and_metadata_off_never_qualifies(tmp_path):
     spawned = []
-    server, attached = links(tmp_path, {}, FakeProvider((), ready=False),
+    cfg = {"external_duration_lookup": False, "external_title_duration_lookup": False}
+    server, attached = links(tmp_path, cfg, FakeProvider((), ready=False),
                              prepare=lambda p: (True, "x"), spawn=lambda name, work: spawned.append(name))
     attached.attach()
     assert spawned == [] and server.link_jobs is None
+
+
+def test_metadata_qualification_does_not_enable_guest_acquisition(tmp_path, monkeypatch):
+    import link_setup
+
+    monkeypatch.delenv("SMOOTHCAST_TEST_CONTEXT", raising=False)
+    qualified = []
+    provider = FakeProvider((), ready=False)
+
+    def prepare(candidate, *, metadata):
+        qualified.append((candidate, metadata))
+        return True, "ready"
+
+    monkeypatch.setattr(link_setup, "prepare_room", prepare)
+    server, attached = links(tmp_path, {}, provider, spawn=lambda _name, work: work())
+    attached.attach()
+    assert qualified == [(provider, True)]
+    assert server.link_jobs is None
 
 
 def test_failures_are_logged_and_never_reach_the_daemon(tmp_path):
@@ -213,3 +232,51 @@ def test_daemon_room_without_owner_permission_has_no_jobs(tmp_path, monkeypatch,
         assert served.server.link_readiness_provider.kinds == frozenset()
     finally:
         served.close()
+
+
+def test_successful_setup_rebinds_missing_worker_and_preserves_existing_jobs(tmp_path, monkeypatch):
+    monkeypatch.setenv("SMOOTHCAST_TEST_CONTEXT", "1")
+    server = FakeServer()
+    ready = [False]
+    kinds_seen = []
+    def factory(kinds):
+        kinds_seen.append(tuple(kinds))
+        return FakeProvider(kinds, ready=ready[0], search=ready[0])
+    attached = headless_links.DaemonLinks(
+        server, tmp_path, {"portal_link_youtube": True, "portal_link_magnet": False},
+        provider_factory=factory)
+    attached.attach()
+    assert server.link_jobs is None
+    original = server.link_readiness_provider
+    server.refresh_link_readiness()  # no qualification, still unavailable
+    assert server.link_jobs is None
+    ready[0] = True
+    server.refresh_link_readiness()
+    assert server.link_readiness_provider is not original
+    jobs = server.link_jobs
+    assert jobs.provider is server.link_readiness_provider
+    assert jobs.capabilities() == {"youtube": True, "magnet": False}
+    assert kinds_seen == [("youtube",)] * 3
+    server.refresh_link_readiness()
+    assert server.link_jobs is jobs and len(kinds_seen) == 3
+    attached.close()
+    server.refresh_link_readiness()
+    assert server.link_jobs is jobs and not jobs.capabilities()["youtube"]
+
+
+def test_setup_refresh_never_publishes_after_shutdown_or_enables_disabled_kinds(tmp_path, monkeypatch):
+    monkeypatch.setenv("SMOOTHCAST_TEST_CONTEXT", "1")
+    server = FakeServer()
+    seen = []
+    def factory(kinds):
+        seen.append(tuple(kinds))
+        return FakeProvider(kinds, ready=True)
+    attached = headless_links.DaemonLinks(
+        server, tmp_path, {"portal_link_youtube": False, "portal_link_magnet": False},
+        provider_factory=factory)
+    attached.attach()
+    server.refresh_link_readiness()
+    assert seen == [(), ()] and server.link_jobs is None
+    server.stopping.set()
+    server.refresh_link_readiness()
+    assert seen == [(), ()] and server.link_jobs is None

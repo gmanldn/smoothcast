@@ -159,3 +159,66 @@ def test_driver_is_correct_against_in_process_room(tmp_path):
         assert client.state()["queue_total"] == 2
     finally:
         room.close()
+
+
+def test_stop_process_windows_terminates_only_owned_child_tree(monkeypatch, tmp_path):
+    proc = mock.Mock(pid=12345)
+    proc.poll.side_effect = [None, 1]
+    proc.err_path = tmp_path / "stderr"
+    proc.err_path.write_text("fixture diagnostics", encoding="utf-8")
+    monkeypatch.setattr(e2e.sys, "platform", "win32")
+    runner = mock.Mock()
+    monkeypatch.setattr(e2e.subprocess, "run", runner)
+    assert e2e.stop_process(proc, timeout=2) == "fixture diagnostics"
+    args, kwargs = runner.call_args
+    assert args[0][1:] == ["/PID", "12345", "/T", "/F"]
+    assert kwargs["timeout"] == 2
+    proc.kill.assert_not_called()
+    proc.wait.assert_called_once_with(2)
+
+
+def test_stop_process_windows_falls_back_when_tree_command_fails(monkeypatch):
+    proc = mock.Mock(pid=12345)
+    proc.poll.return_value = None
+    proc.err_path = None
+    monkeypatch.setattr(e2e.sys, "platform", "win32")
+    monkeypatch.setattr(e2e.subprocess, "run", mock.Mock(side_effect=OSError("unavailable")))
+    assert e2e.stop_process(proc, timeout=2) == ""
+    proc.kill.assert_called_once_with()
+    proc.wait.assert_called_once_with(2)
+
+
+def test_stop_process_already_exited_windows_never_targets_pid(monkeypatch):
+    proc = mock.Mock(pid=12345)
+    proc.poll.return_value = 0
+    proc.err_path = None
+    monkeypatch.setattr(e2e.sys, "platform", "win32")
+    runner = mock.Mock()
+    monkeypatch.setattr(e2e.subprocess, "run", runner)
+    assert e2e.stop_process(proc) == ""
+    runner.assert_not_called()
+    proc.kill.assert_not_called()
+    proc.wait.assert_called_once_with(5)
+
+
+def test_windows_sandbox_uses_native_profile_and_private_endpoint(monkeypatch, tmp_path):
+    # No real daemon, receiver or subprocess is required to validate the env.
+    box = object.__new__(e2e.Sandbox)
+    box.root = tmp_path
+    box.home = tmp_path / "home"
+    box.block = tmp_path / "block"
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "outside"))
+    monkeypatch.setenv("APPDATA", str(tmp_path / "outside"))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "outside"))
+    monkeypatch.setenv("SystemRoot", "test-system-root")
+    monkeypatch.setattr(e2e.sys, "platform", "win32")
+    env = box.env()
+    assert env["HOME"] == env["USERPROFILE"] == str(box.home)
+    assert env["APPDATA"] == str(tmp_path / "config")
+    assert env["LOCALAPPDATA"] == str(tmp_path / "data")
+    assert env["TEMP"] == env["TMP"] == str(tmp_path / "tmp")
+    assert any(k.upper() == "SYSTEMROOT" and v == "test-system-root"
+               for k, v in env.items())
+    import ipc_platform
+    assert box.socket_path == ipc_platform.default_endpoint_path(env)
+    assert box.socket_path.is_relative_to(tmp_path)

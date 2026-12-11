@@ -216,6 +216,68 @@ class PatchShipTests(unittest.TestCase):
 
 
 
+    def test_high_water_survives_historical_absent_version_path(self):
+        from check_version_history import first_parent_peak, recovery_version, VersionHistoryError
+        worker = self.worker1
+        path = worker / "src/version.py"
+        # Historical deletion must not erase the previous published high-water.
+        path.unlink()
+        self.git(worker, "add", "-u")
+        self.git(worker, "commit", "-m", "historical absent version")
+        missing = self.git(worker, "rev-parse", "HEAD")
+        path.write_text("MAJOR = 1\nMINOR = 2\nPATCH = 49\n", encoding="utf-8")
+        self.git(worker, "add", "src/version.py")
+        self.git(worker, "commit", "-m", "restore older version")
+        base = self.git(worker, "rev-parse", "HEAD")
+        previous_cwd = Path.cwd()
+        os.chdir(worker)
+        self.addCleanup(os.chdir, previous_cwd)
+        self.assertEqual(first_parent_peak(base), (1, 2, 51))
+        self.assertEqual(recovery_version(base), (1, 2, 52))
+        with self.assertRaises(VersionHistoryError):
+            first_parent_peak(missing)  # current base must still have a version
+        path.write_text("invalid version source!", encoding="utf-8")
+        self.git(worker, "commit", "-am", "malformed version")
+        path.write_text("MAJOR = 1\nMINOR = 2\nPATCH = 50\n", encoding="utf-8")
+        self.git(worker, "commit", "-am", "restore valid version")
+        with self.assertRaises(VersionHistoryError):
+            first_parent_peak(self.git(worker, "rev-parse", "HEAD"))
+
+    def test_serial_queue_recovers_above_published_peak_without_reusing_patch(self):
+        worker = self.worker1
+        version = worker / "src/version.py"
+        version.write_text("MAJOR = 1\nMINOR = 2\nPATCH = 52\n", encoding="utf-8")
+        self.git(worker, "commit", "-am", "previous published high-water")
+        version.write_text("MAJOR = 1\nMINOR = 2\nPATCH = 49\n", encoding="utf-8")
+        self.git(worker, "commit", "-am", "simulate bad integration")
+        base = self.git(worker, "rev-parse", "HEAD")
+        self.pending_code(worker, "recovery-source")
+        source = self.git(worker, "rev-parse", "HEAD")
+        previous_cwd = Path.cwd()
+        os.chdir(worker)
+        self.addCleanup(os.chdir, previous_cwd)
+        branch = "sc/issue-4725-recovery"
+        candidate = integration_queue.prepare(base, source, branch)
+        self.assertEqual(ship_patch.parsed(self.git(worker, "show", f"{candidate}:src/version.py")),
+                         (1, 2, 53))
+        self.assertEqual(self.git(worker, "show", "-s", "--format=%s", candidate),
+                         integration_queue.RECOVERY_SUBJECT)
+        self.assertEqual(integration_queue.prepare(base, candidate, branch), candidate)
+        self.assertTrue(integration_queue.ancestor(source, candidate))
+        self.assertEqual(self.git(worker, "rev-parse", "HEAD"), source)
+        from check_pr_identity import validate
+        from check_version_history import VersionHistoryError, check_integrated_tip
+        stale = ship_patch.shipment_source(version.read_text(), source)
+        version.write_text(stale, encoding="utf-8")
+        self.git(worker, "commit", "-am", integration_queue.SUBJECT)
+        ordinary = self.git(worker, "rev-parse", "HEAD")
+        with self.assertRaises(VersionHistoryError):
+            validate(base, ordinary, branch)
+        merged = integration_queue.commit_tree(
+            self.git(worker, "rev-parse", candidate + "^{tree}"),
+            [base, candidate], "integrated recovery")
+        check_integrated_tip(merged)
+
     def test_serial_queue_reallocates_stale_tail_without_rewriting_source(self):
         self.pending_code(self.worker1, "first")
         self.pending_code(self.worker2, "second")

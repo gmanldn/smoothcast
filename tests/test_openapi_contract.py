@@ -12,7 +12,7 @@ from test_room_conformance import RoomHarness
 
 ROOT = Path(__file__).resolve().parents[1]
 # Route literals live wherever the portal split put them (#689).
-SOURCES = ("portal.py", "portal_routing.py", "portal_screens_http.py", "portal_mesh_http.py", "portal_library_http.py",
+SOURCES = ("portal.py", "portal_routing.py", "portal_sender_http.py", "portal_screens_http.py", "portal_mesh_http.py", "portal_library_http.py",
            "library_replication.py")
 
 
@@ -21,7 +21,7 @@ def source_routes() -> set[str]:
     for name in SOURCES:
         text = (ROOT / "src" / name).read_text(encoding="utf-8")
         for match in re.finditer(
-                r'''["'`](\^?/(?:api|mesh)/[^"'`\s?\\)]*|/screen|/nodes|/silence\.wav)''', text):
+                r'''["'`](\^?/(?:api|mesh)/[^"'`\s?\\)]*|/companion(?:/[\w.-]+)?|/screen|/nodes|/silence\.wav)''', text):
             found.add(re.split(r"\(", match.group(1).lstrip("^"))[0])
     return {route for route in found if "*" not in route}  # docstring wildcards are prose, not routes
 

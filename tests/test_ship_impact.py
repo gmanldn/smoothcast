@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
 import sys
 
@@ -24,6 +25,30 @@ def _repo(tmp_path: Path) -> Path:
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(text)
     return tmp_path
+
+
+def _git_repo(tmp_path: Path) -> Path:
+    repo = _repo(tmp_path)
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    return repo
+
+
+def test_proven_unchanged_files_are_reused_and_a_changed_dependency_reruns(tmp_path):
+    """Ship reuses a pass only while its complete key - file, imports and context - holds."""
+    repo = _git_repo(tmp_path)
+    assert si.record_passes(["tests/test_leaf.py", "src/leaf.py"], root=repo) == 1  # tests only
+    proven, run, note = si.reuse(["tests/test_leaf.py"], root=repo)
+    assert proven == ["tests/test_leaf.py"] and run == [] and "already proven" in note
+    (repo / "src" / "leaf.py").write_text("X = 2\n")  # a dependency edit invalidates the pass
+    assert si.reuse(["tests/test_leaf.py"], root=repo) == ([], ["tests/test_leaf.py"], "")
+
+
+def test_without_a_shared_cache_every_selected_file_still_runs(tmp_path):
+    """An unindexed tree fails open to a full run, never to a skip."""
+    repo = _repo(tmp_path)
+    assert si.record_passes(["tests/test_leaf.py"], root=repo) == 0
+    assert si.reuse(["tests/test_leaf.py"], root=repo) == ([], ["tests/test_leaf.py"], "")
+    assert si.reuse([], root=repo) == ([], [], "")
 
 
 def test_ship_runs_depth_one_and_defers_the_rest_durably(tmp_path):
@@ -77,9 +102,12 @@ def test_stale_deferrals_are_reported(tmp_path):
     assert bc.stale_deferrals(ledger, max_age=10**12) == []
 
 
-def test_timer_units_run_consume_and_are_bounded():
+def test_timer_units_reconcile_hosted_evidence_and_are_bounded():
     service, tmr = timer.units(Path("/r"), interval_min=30)
-    assert "batch_certify.py consume" in service and "Nice=19" in service
+    command = next(line for line in service.splitlines() if line.startswith("ExecStart="))
+    assert command.endswith("/scripts/ci/batch_certify.py reconcile-hosted")
+    assert " consume" not in command and "pytest" not in command
+    assert "Nice=19" in service and "TimeoutStartSec=900" in service
     assert "OnUnitActiveSec=30min" in tmr and "Persistent=true" in tmr
 
 
@@ -141,4 +169,4 @@ def test_board_shows_pending_deferrals_and_that_consume_is_manual(tmp_path):
     bc.record_deferral("b", ["tests/test_b.py"], ledger, files=["src/b.py"])
     line = bc.board_lines(ledger)[0]
     assert line.startswith("batch certification: 2 pending deferral(s), 1 with ship-UNVERIFIED files")
-    assert "batch_certify.py consume" in line
+    assert "batch_certify.py reconcile-hosted" in line  # #3766: hosted evidence, no local pytest

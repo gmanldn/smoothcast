@@ -1,5 +1,7 @@
 """Static contract for the Media pane markup/script (no browser needed)."""
 import re
+import shutil
+import subprocess
 
 import pytest
 
@@ -29,11 +31,29 @@ def test_each_category_has_tab_count_and_glyph(html, kind):
 
 
 def test_only_first_tab_selected_and_tabbable(html):
-    markup = html.split("</style>", 1)[1].split("<script>", 1)[0]
-    assert markup.count('aria-selected="true"') == 1
-    assert 'id="mediaTabVideo" data-kind="video" aria-selected="true"' in html
-    tabs = re.findall(r'<button[^>]*role="tab"[^>]*>', markup)
-    assert len(tabs) == 4 and sum('tabindex="-1"' in t for t in tabs) == 3
+    from html.parser import HTMLParser
+
+    class Tabs(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.tabs = []
+
+        def handle_starttag(self, tag, attrs):
+            attributes = dict(attrs)
+            if tag == "button" and attributes.get("role") == "tab":
+                assert len(attributes) == len(attrs), "duplicate tab attributes"
+                self.tabs.append(attributes)
+
+    parser = Tabs()
+    parser.feed(html.split("</style>", 1)[1].split("<script>", 1)[0])
+    assert [tab["id"] for tab in parser.tabs] == [
+        "mediaTabVideo", "mediaTabMusic", "mediaTabPictures", "mediaTabOther"]
+    for index, (tab, kind) in enumerate(zip(parser.tabs, ("video", "music", "pictures", "other"))):
+        assert tab["data-kind"] == kind
+        assert tab["type"] == "button" and tab["aria-controls"] == "mediaList"
+        assert tab["aria-selected"] == ("true" if index == 0 else "false")
+        assert tab.get("tabindex", "0") == ("0" if index == 0 else "-1")
+        assert tab.get("title", "").strip()
 
 
 def test_no_external_assets(html):
@@ -52,7 +72,7 @@ def test_every_getElementById_target_exists(html):
     script = html.split("<script>", 1)[1]
     ids = set(re.findall(r'\$\("([A-Za-z]+)"\)', script))
     ids |= set(re.findall(r'getElementById\("([A-Za-z]+)"\)', script))
-    ids.discard("dashboard")          # supplied by the host page
+    ids -= {"dashboard", "videoFile"}  # supplied by the host page
     for ident in ids:
         assert f'id="{ident}"' in html, ident
 
@@ -68,3 +88,64 @@ def test_empty_states_and_pagination_wired(html):
         assert f"{kind}:" in html
     assert 'id="mediaMore"' in html and "hidden" in html
     assert "AbortController" in html     # superseded loads are cancelled
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node.js unavailable")
+def test_media_resend_buttons_open_guarded_file_chooser(html):
+    import portal
+    import portal_page_js
+
+    assert 'id="videoFile"' in portal._HTML
+    main = portal_page_js.JS
+    helper = main.split("function chooseQueueUpload(){", 1)[1].split(
+        '$("homeUpload").addEventListener', 1)[0]
+    helper = "function chooseQueueUpload(){" + helper
+    start = "  function chooseResendFile(){"
+    # Include the actual action handlers and the host's guarded queue entry.
+    actions = start + html.split(start, 1)[1].split("  function cell(", 1)[0]
+    asks = "  function renderAsks(" + html.split("  function renderAsks(", 1)[1].split(
+        "  function renderNodes(", 1)[0]
+    harness = r"""
+const assert=require("node:assert/strict");
+let uploading=false,pendingUpload=null,batchFiles=null,quickCastIntent=true;
+let clicks=0,updates=0,errors=[],requests=0;
+const location={hash:"#mediaPanel"};
+class Element{
+  constructor(){this.children=[];this.dataset={};this.listeners={};this.checked=false}
+  setAttribute(){}
+  append(...kids){this.children.push(...kids)}
+  replaceChildren(...kids){this.children=kids}
+  addEventListener(name,fn){this.listeners[name]=fn}
+  click(){if(this.listeners.click)this.listeners.click();else clicks++}
+  focus(){}
+}
+const nodes={videoFile:new Element(),uploadQueue:new Element(),mediaAsks:new Element()};
+const $=id=>nodes[id];
+const el=()=>new Element();
+function updateUploadControls(){updates++}
+function showError(id,message){errors.push([id,message])}
+function act(){requests++}
+"""
+    checks = r"""
+const buttons=[action({source:"shared",state:"gone",mine:true,title:"film"}),
+  (renderAsks([{id:"ask",by:"Guest",title:"film"}]),nodes.mediaAsks.children[0].children[1].children[0])];
+for(const button of buttons){
+  clicks=updates=0;quickCastIntent=true;nodes.uploadQueue.checked=false;location.hash="#mediaPanel";
+  button.click();
+  assert.equal(clicks,1);assert.equal(updates,1);assert.equal(location.hash,"#uploadCard");
+  assert.equal(quickCastIntent,false);assert.equal(nodes.uploadQueue.checked,true);
+  for(const busy of ["active","pending","batch"]){
+    uploading=busy==="active";pendingUpload=busy==="pending"?{id:"held"}:null;batchFiles=busy==="batch"?["held"]:null;
+    quickCastIntent=true;nodes.uploadQueue.checked=false;location.hash="#mediaPanel";
+    const before=errors.length;
+    button.click();
+    assert.equal(clicks,1);assert.equal(updates,1);assert.equal(errors.length,before+1);
+    assert.equal(location.hash,"#uploadCard");assert.equal(quickCastIntent,true);
+    assert.equal(nodes.uploadQueue.checked,false);
+    uploading=false;pendingUpload=null;batchFiles=null;
+  }
+}
+assert.equal(requests,0);
+"""
+    subprocess.run(["node", "-"], input=harness + helper + actions + asks + checks,
+                   text=True, check=True, timeout=30)

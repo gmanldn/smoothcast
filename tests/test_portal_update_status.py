@@ -37,8 +37,15 @@ def test_restart_is_mentioned_only_when_one_is_needed():
     none = pus.home_status({"state": "available", "restart_scope": "none"}, can_start=True)
     core = pus.home_status({"state": "available", "restart_scope": "core"}, can_start=True)
     unknown = pus.home_status({"state": "available"}, can_start=True)
-    assert none["restarts"] is False and none["action_label"] == "Install update"
+    assert none["restarts"] is False and none["action_label"] == ""
+    # #1976: a determined "none" scope is applied in the background, so the page
+    # must offer no control at all - and say so truthfully.
+    assert none["action"] is None
+    assert "applies automatically" in none["detail"].lower()
+    assert "restart" not in none["headline"].lower()
     assert core["restarts"] is True and unknown["restarts"] is True
+    # core and unknown keep today's actionable button.
+    assert core["action"] == "update" and unknown["action"] == "update"
     assert pus.home_status({"state": "current"}, can_start=True)["restarts"] is False
 
 
@@ -85,7 +92,9 @@ def test_install_status_reports_staged_restart_and_settings(tmp_path, monkeypatc
     assert out["available"] and out["settings"]["check_release_updates"] is True
     assert out["state"] in ("ready", "unconfirmed") and out["headline"]
     if out["state"] == "ready":
-        assert out["restart_needed"] is True and "not yet running" in out["headline"]
+        assert out["restart_needed"] is True
+        assert out["headline"] == "Update ready"
+        assert "Restart to activate" in out["detail"]
 
 
 def test_install_status_degrades_on_bad_input_and_defaults_settings():
@@ -205,3 +214,89 @@ def test_service_deferred_and_paused_are_not_activation_faults():
         assert not result["restart_needed"]
         assert result["detail"] == "Service owns activation"
     assert staged["restart_needed"]
+
+
+def test_deferred_update_rechecks_promptly_once_idle_without_bypassing_inflight(monkeypatch):
+    from concurrent.futures import Future
+    from types import SimpleNamespace
+    monkeypatch.delenv("SMOOTHCAST_TEST_CONTEXT", raising=False)
+    now, jobs = [0.0], []
+    runner = SimpleNamespace(check=lambda: None)
+
+    def submit(*args):
+        jobs.append(Future())
+        return jobs[-1]
+
+    runtime = SimpleNamespace(scope=lambda **kw: None, submit=submit)
+
+    def check(casting):
+        return pus.schedule_check(runner, {"state": "deferred", "casting": casting},
+                                  clock=lambda: now[0], runtime=runtime)
+
+    assert check(True)
+    now[0] = 10
+    assert not check(False)  # previous check still in flight
+    jobs[-1].set_result(None)
+    assert not check(True)  # keep backoff while playback active
+    assert check(False)  # idle candidate advances at next service tick
+    jobs[-1].set_result(None)
+    now[0] = 19
+    assert not check(False)
+    now[0] = 20
+    assert check(False)
+
+
+def test_expired_queued_check_is_cancelled_and_replaced_but_running_check_is_not():
+    from concurrent.futures import Future
+    from types import SimpleNamespace
+    now, jobs = [0.0], []
+    runner = SimpleNamespace(check=lambda: None)
+
+    def submit(*args):
+        jobs.append(Future())
+        return jobs[-1]
+
+    runtime = SimpleNamespace(scope=lambda **kw: None, submit=submit)
+
+    def request():
+        return pus.request_check(runner, {"state": "deferred"}, manual=True,
+                                 clock=lambda: now[0], runtime=runtime)
+
+    assert request() == "scheduled"
+    now[0] = 119
+    assert request() == "in_progress"
+    now[0] = 120
+    assert request() == "scheduled"
+    assert jobs[0].cancelled()
+    assert jobs[1].set_running_or_notify_cancel()
+    now[0] = 241
+    assert request() == "overdue"
+    assert len(jobs) == 2 and not jobs[1].cancelled()
+    jobs[1].set_result(None)
+    assert request() == "scheduled"
+    assert len(jobs) == 3
+
+
+def test_manual_admission_distinguishes_refused_executor_and_ineligible_state():
+    from types import SimpleNamespace
+    runtime = SimpleNamespace(scope=lambda **kw: None, submit=lambda *args: None)
+    runner = SimpleNamespace(check=lambda: None)
+    assert pus.request_check(runner, {"state": "idle"}, manual=True, runtime=runtime) == "unavailable"
+    assert pus.request_check(runner, {"state": "restarting"}, manual=True, runtime=runtime) == "ineligible"
+    assert pus.request_check(runner, {"state": "checking"}, manual=True, runtime=runtime) == "in_progress"
+
+
+def test_restart_free_staged_candidate_does_not_raise_offline_restart_flag(monkeypatch):
+    import update_facts
+    from update_status import UpdateFacts
+    facts = UpdateFacts(running_commit="a" * 40, active_commit="a" * 40,
+                        candidate="b" * 40, staged_commit="b" * 40,
+                        checks_enabled=True, phase="staged", pinned=True,
+                        qualified=True, restart_scope="none")
+    from dataclasses import replace
+    monkeypatch.setattr(update_facts, "facts_for_preferences",
+                        lambda *a, **kw: replace(facts, playing=kw["playing"]))
+    for playing in (False, True):
+        status = pui.install_status({}, "/unused", playing=playing)
+        assert status["available"] and status["state"] == "settlement_pending"
+        assert status["restart_needed"] is False and status["tone"] == "info"

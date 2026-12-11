@@ -6,6 +6,16 @@ push to `develop`.
 
 `develop` is the only active development line; `main` is release-only.
 
+## Granite 1 — mandatory for every change
+
+Follow [Granite 1](../GRANITE_1.md): before coding, state preserved behaviour and acceptance; add or identify tests. Before shipping, declare test impact, evidence, unverified checks and intentional test replacements.
+
+Put the [structured test-impact declaration](../TEST_IMPACT.md) in the PR body,
+bound to the final source-only head and actual merge-base (not a self-SHA
+commit). Run optional preflight in native checkouts; hosted agents declare
+unverified tests explicitly. Never invent evidence. Only the coordinator
+integrates; exact-SHA qualification governs acceptance.
+
 ## Start and work
 
 1. `python3 scripts/agent.py start [ISSUE]` claims one ready ticket and creates
@@ -22,7 +32,7 @@ push to `develop`.
    three times; stop on uncertainty. Work leases default 30/45/60 minutes;
    `--ttl` permits 30–180.
    Never set `SMOOTHCAST_PYTEST_PERMIT=0` except for nested runs; it bypasses the host-wide test permit (#3271).
-2. Keep the change small, stage **named files** and commit via
+2. Stage a small change's **named files** and ship via
    `python3 scripts/agent.py ship --message "fix: concrete outcome (Refs #N)"`.
    **Lazy, risk-weighted CI**: skip optional checks that delay a coherent slice
    and report them UNVERIFIED; correctness, safety and mandatory integrity
@@ -33,17 +43,14 @@ push to `develop`.
    `<git dir>/sc-agent-logs/` and is never committed.
    **Never `git stash`**: worktrees share one `refs/stash`. Use a temporary
    commit or `git diff > file` (hook-enforced, #3562).
-3. `ship` pushes only the issue branch, creates or reuses its PR, and requests
-   automatic merge into `develop`, fenced to the exact reviewed head SHA. It never pushes `develop`. GitHub merges the
-   PR when merge rules permit; otherwise the PR and worktree remain for recovery. A confirmed
-   stale `develop` tip is retried in the same shipment (up to five attempts):
-   reconcile the exact pending SHA first, recover only generated metadata,
-   rebase source and allocate the next PATCH. A current PR waiting for checks
-   retains its exact head. Genuine source conflicts or uncertain ancestry stop
-   with the worktree preserved; rerun `ship` after resolving the blocker.
+3. `ship` pushes only the issue branch, creates or reuses its source-only PR,
+   and labels it `sc-integration-ready`. Only the coordinator reconciles
+   develop, allocates the PATCH, and requests an exact-head merge. If stopped,
+   work stays queued; no classic fallback or independent merge.
+   Preserve genuine conflicts and uncertain receipts for explicit recovery.
 4. Resume a clean pending-delivery worktree before creating another. Recover
-   its exact receipt after winning the claim; `finish` retries stale PATCH via
-   `ship`. Never use `--fresh` to escape a conflict. Open same-repo
+   its exact receipt after winning the claim; `finish` reconciles queued receipts; legacy unmerged
+   receipts require explicit coordinator handoff. Never use `--fresh` to escape a conflict. Open same-repo
    `sc/issue-N-*` PRs to develop exclude automatic coding (even
    `--include-skipped`). Recover on the original host with `start N` or via
    serial integration. Recheck PR feed under the lease; ambiguous ownership
@@ -60,9 +67,9 @@ contract: [COORDINATION](../COORDINATION.md#fleet-operating-contract).
 
 ## Lazy test-to-close reconciliation
 
-Never hold leases to poll CI. Half-hour qualification sweeps deferred closure
-receipts against the prior completed `test` tip. Merged PRs, lightweight PATCH
-checks and red runs are not acceptance. On idle cycles use
+Never hold leases to poll CI. Each qualification sweeps receipts against its
+own snapshot (#3766): named tests passing on every platform close, despite
+unrelated reds. Merged PRs and PATCH checks are not acceptance. On idle cycles use
 `agent.py reconcile --close-tested --limit 30`.
 
 - Partial implementation: normal `finish --next "specific remaining work"`.
@@ -75,12 +82,10 @@ checks and red runs are not acceptance. On idle cycles use
   the lease is released. Do not queue missing features, hardware acceptance,
   native installer checks or owner decisions as if they only need CI.
 
-At the start/end of a cycle, spend one bounded pass reviewing the queue instead
-of polling every job:
+At cycle boundaries, review the queue once instead of polling every job:
 
 ```sh
-# Close every finished ticket (a --defer-close receipt whose source, acceptance
-# and lease still hold) whose required tests passed in the green run.
+# Close eligible --defer-close receipts with passing required tests.
 python3 scripts/agent.py reconcile --close-tested
 python3 scripts/agent.py reconcile --limit 10 --check-tests
 python3 scripts/agent.py reconcile 123 --tested-sha FULL_TESTED_SHA
@@ -110,12 +115,10 @@ changelog in a ticket PR; generate the journal with
 
 ### Serial integration and required identity
 
-See [release flow](../RELEASE_FLOW.md) for serial integration and identity.
-Enrolled clones submit source-only PRs through outages; set
-`SC_INTEGRATION_QUEUE=1` on new clones. Preserve pending receipts; never redo
-source or allocate a competing PATCH. The coordinator alone reconciles develop
-and allocates PATCH. Source checks do not qualify the integrated tree. Classic
-allocations retain legacy recovery; emergency override is for new shipments only.
+See [release flow](../RELEASE_FLOW.md). Queue use is mandatory (#3910),
+including fresh clones and outages. The old queue flag is inert; environment cannot select classic shipment. Source checks do not qualify
+the integrated tree. Preserve old unmerged allocated receipts for explicit
+coordinator handoff; never reallocate them independently.
 
 ## Main — manual owner action only
 
@@ -142,9 +145,8 @@ content is merged and accepted.
 - `python3 scripts/agent.py prune` removes only clean issue worktrees whose
   branch head is already merged into `origin/develop` and whose issue has no
   active claim. It preserves dirty, unmerged, leased, owner, Kilo, Claude and manual worktrees.
-- The hosted GitHub connector follows the same branch → PR → merge path;
-  connector code that updates `develop` directly must fail closed.
+- Hosted connector: same branch → PR → merge path; direct `develop` updates
+  must fail closed.
 
-See [coordination](../COORDINATION.md), [testing](testing.md), and
-[sandbox networking](sandbox-network.md) for detailed claim, check and
-transport behavior.
+Details: [coordination](../COORDINATION.md), [testing](testing.md),
+[sandbox networking](sandbox-network.md).

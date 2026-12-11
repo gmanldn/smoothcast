@@ -1,0 +1,60 @@
+"""Transport commands (play/pause, stop, seek, volume, mute) for the headless portal host.
+
+Split from ``headless_portal`` as a mixin; portal and MPRIS share ``_transport``.
+"""
+from __future__ import annotations
+
+from portal_errors import PortalRequestError
+
+NO_RECEIVER_REASON = "No receiver is attached to SmoothCast yet. Ask the host to select a TV or speaker."
+
+
+class HeadlessTransportMixin:
+    """Receiver-owner transport commands."""
+
+    def _after_portal_command(self) -> None:
+        """Publish at once, then follow the receiver closely while it applies the command
+        (#4000); with nothing playing, no extra receiver reads."""
+        self._publish_portal_status()
+        if self.owner.own_playback() or self.owner.external.active():
+            self.external_watch.poke()
+
+    def _transport(self, operation: str, payload: dict) -> str:
+        """play_pause, stop and seek through the receiver owner (portal and MPRIS share this)."""
+        status = self.owner.room.snapshot()["playback"]["status"]
+        args: dict = {}
+        if operation == "play_pause":
+            command = "pause" if status == "playing" else "resume"
+            external = self._external_status(self.now_playing is not None)
+            if external is not None:  # another app's media: toggle from what the receiver shows
+                command = "resume" if external["paused"] else "pause"
+        elif operation == "stop":
+            command = "stop"
+        elif operation == "volume":
+            value = payload.get("value")
+            if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 100:
+                raise PortalRequestError(400, "Volume must be from 0 to 100")
+            command, args = "volume", {"level": value / 100}
+        elif operation == "mute":
+            muted = payload.get("value")  # absent: toggle from a fresh receiver read
+            if muted is not None and not isinstance(muted, bool):
+                raise PortalRequestError(400, "Mute must be on or off")
+            command, args = "mute", {"muted": muted}
+        else:
+            value = payload.get("value")
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise PortalRequestError(400, "Seek position must be a number")
+            command, args = "seek", {"position": float(value)}
+        reply = self.owner.handle(command, args)
+        self._publish_portal_status()
+        if not reply.get("accepted"):
+            if reply.get("reason") == "no_volume_control":
+                raise PortalRequestError(409, f"Receiver {command} is unavailable")
+            if reply.get("reason") == "not_seekable":
+                raise PortalRequestError(409, "This stream cannot be moved from SmoothCast")
+            if reply.get("reason") == "mute_state_unknown":
+                raise PortalRequestError(409, "The receiver did not report its mute state")
+            raise PortalRequestError(409, NO_RECEIVER_REASON if reply.get("reason") == "no_receiver_owner"
+                                     else "There is nothing playing" if reply.get("reason") == "not_playing"
+                                     else "The receiver did not accept that command.")
+        return "Command received; checking receiver state."

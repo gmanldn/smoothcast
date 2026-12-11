@@ -6,6 +6,8 @@ Text reaches the DOM only through ``textContent``/attributes, never ``innerHTML`
 from __future__ import annotations
 
 import design_tokens
+import portal_reduce_motion
+import smoothcast_assets
 import ui_tokens
 import version
 
@@ -15,9 +17,15 @@ KNOWN_MIMES_JS = (
 )
 
 
-def screen_page() -> bytes:
+def screen_page(*, pin_required: bool = True) -> bytes:
     return (_SCREEN_HTML.replace("__MIMES__", KNOWN_MIMES_JS)
+            .replace("__SC_MOTION_KEY__", portal_reduce_motion.PREFERENCE_KEY)
+            .replace("__SC_MOTION_ATTR__", portal_reduce_motion.ATTRIBUTE)
+            .replace("__SCREEN_PIN_LABEL_ATTRS__", "" if pin_required else " hidden")
+            .replace("__SCREEN_PIN_INPUT_ATTRS__", " required" if pin_required else " hidden disabled")
             .replace("__SC_VERSION__", version.identity_label())
+            .replace("__SC_SCREEN_JOIN_BRAND__", smoothcast_assets.brand_svg("scScreenJoin"))
+            .replace("__SC_SCREEN_START_BRAND__", smoothcast_assets.brand_svg("scScreenStart"))
             .replace("/*TOKENS*/", design_tokens.css() + ui_tokens.web_css())).encode("utf-8")
 
 
@@ -29,29 +37,43 @@ def panel_html() -> str:
 _SCREEN_HTML = r"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="color-scheme" content="dark light"><meta name="theme-color" content="#101722" media="(prefers-color-scheme: dark)"><meta name="theme-color" content="#f4f7fb" media="(prefers-color-scheme: light)">
+<meta name="color-scheme" content="dark light"><meta name="theme-color" content="#141A21" media="(prefers-color-scheme: dark)"><meta name="theme-color" content="#F5F7F8" media="(prefers-color-scheme: light)">
 <title>SmoothCast Screen</title>
+<script id="scScreenMotion">(()=>{
+  const key="__SC_MOTION_KEY__",attr="__SC_MOTION_ATTR__",root=document.documentElement;
+  function apply(){
+    try{
+      if(localStorage.getItem(key)==="1")root.setAttribute(attr,"1");
+      else root.removeAttribute(attr);
+    }catch(_){}
+  }
+  apply();
+  window.addEventListener("storage",event=>{
+    try{if(event.storageArea===localStorage&&(event.key===key||event.key===null))apply()}catch(_){}
+  });
+})();</script>
 <style>/*TOKENS*/
 :root{font:var(--sc-type-body)/1.4 var(--sc-font-family)}
 *{box-sizing:border-box}html,body{height:100%}
 body{margin:0;background:var(--bg);color:var(--text);overflow:hidden;-webkit-tap-highlight-color:transparent}
 [hidden]{display:none!important}
 .stage{position:fixed;inset:0;display:grid;justify-items:center;align-items:start;align-items:safe center;overflow:auto;padding:max(20px,env(safe-area-inset-top)) max(20px,env(safe-area-inset-right)) max(20px,env(safe-area-inset-bottom)) max(20px,env(safe-area-inset-left))}
-.card{width:min(30rem,100%);background:var(--card);border:1px solid var(--line);border-radius:var(--sc-radius-lg);padding:28px;box-shadow:0 24px 60px rgba(0,0,0,.5)}
-.brand{display:flex;align-items:center;gap:12px;margin-bottom:6px}
-.logo{width:40px;height:40px;border-radius:var(--sc-radius-sm);background:linear-gradient(135deg,var(--accent),var(--vote-on));display:grid;place-items:center;font-weight:800;color:var(--on-accent);font-size:1.25rem}
-h1{font-size:1.35rem;margin:0;letter-spacing:-.02em}p{color:var(--muted);line-height:1.5;margin:.5rem 0}
-label{display:block;margin:16px 0 6px;font-size:.9rem;color:var(--muted)}
+.card{width:min(30rem,100%);background:var(--card);border:1px solid var(--line);border-radius:var(--sc-radius-lg);padding:28px;box-shadow:none}
+.brand{display:flex;align-items:center;gap:var(--sc-space-md);margin-bottom:6px}
+.logo{width:40px;height:40px;border-radius:var(--sc-radius-sm);background:var(--media-surface);display:grid;place-items:center}
+.logo svg{width:30px;height:30px}
+h1{font-size:1.4rem;margin:0;letter-spacing:-.025em;font-weight:800}p{color:var(--muted);line-height:1.5;margin:.5rem 0}
+label{display:block;margin:var(--sc-space-lg) 0 6px;font-size:.9rem;color:var(--muted)}
 input{width:100%;min-height:52px;font:inherit;color:var(--text);background:var(--input);border:1px solid var(--border);border-radius:var(--sc-radius-md);padding:10px 14px}
 #pin{letter-spacing:.3em;font-size:1.3rem;text-align:center}
-button{font:inherit;font-weight:700;min-height:52px;border:0;border-radius:var(--sc-radius-md);padding:0 22px;color:var(--on-accent);background:var(--accent);cursor:pointer;width:100%;margin-top:18px}
+button{font:inherit;font-weight:700;min-height:52px;border:0;border-radius:var(--sc-radius-md);padding:0 var(--sc-space-xl);color:var(--on-accent);background:var(--accent);cursor:pointer;width:100%;margin-top:18px}
 button:disabled{opacity:.65;cursor:wait}
-button.ghost{background:var(--nav);color:var(--on-nav);width:auto;margin:0;min-height:44px;padding:0 16px}
+button.ghost{background:var(--nav);color:var(--on-nav);width:auto;margin:0;min-height:44px;padding:0 var(--sc-space-lg)}
 button:focus-visible,input:focus-visible{outline:3px solid var(--focus);outline-offset:3px}
 .err{color:var(--danger);min-height:1.4em;margin:.6rem 0 0}
 .big{font-size:clamp(1.6rem,5vw,2.6rem);font-weight:750;letter-spacing:-.03em;margin:0;display:flex;align-items:center;justify-content:center;gap:.6rem}
 .slate{text-align:center;max-width:44rem}
-.join-qr{margin:24px auto 0;max-width:min(26rem,90vw);display:grid;justify-items:center;gap:4px}
+.join-qr{margin:24px auto 0;max-width:min(26rem,90vw);display:grid;justify-items:center;gap:var(--sc-space-xs)}
 .join-qr img{display:block;width:min(180px,36vw);height:auto;aspect-ratio:1;background:var(--qr-paper);border:8px solid var(--qr-paper);border-radius:var(--sc-radius-sm)}
 .join-qr strong{color:var(--text);overflow-wrap:anywhere}
 /* Idle with items still queued: small corner code. Queue empty: large centred code (#420). */
@@ -72,17 +94,18 @@ video{width:100%;height:100%;object-fit:contain;background:rgb(0,0,0)}
 .paused .bars i{animation-play-state:paused}
 @keyframes eq{50%{height:100%}}
 @media(prefers-reduced-motion:reduce){.bars i,.dot{animation:none}}
-#hud{position:absolute;left:0;right:0;bottom:0;padding:16px max(22px,env(safe-area-inset-right)) max(20px,env(safe-area-inset-bottom)) max(22px,env(safe-area-inset-left));background:var(--media-surface);color:var(--media-text);transition:opacity .3s}
+html[__SC_MOTION_ATTR__] .bars i,html[__SC_MOTION_ATTR__] .dot{animation:none}
+#hud{position:absolute;left:0;right:0;bottom:0;padding:var(--sc-space-lg) max(var(--sc-space-xl),env(safe-area-inset-right)) max(20px,env(safe-area-inset-bottom)) max(var(--sc-space-xl),env(safe-area-inset-left));background:var(--media-surface);color:var(--media-text);transition:opacity .3s}
 #hud.hide{opacity:0;pointer-events:none}
 #hud .title{font-size:1.15rem;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#hud .meta{display:flex;justify-content:space-between;gap:12px;color:var(--media-text);font-size:.9rem;margin-top:6px}
+#hud .meta{display:flex;justify-content:space-between;gap:var(--sc-space-md);color:var(--media-text);font-size:.9rem;margin-top:6px}
 .bar{height:6px;border-radius:3px;background:rgba(255,255,255,.2);margin-top:10px;overflow:hidden}.bar>i{display:block;height:100%;width:0;background:var(--accent)}
-#banner{position:absolute;top:max(76px,calc(env(safe-area-inset-top) + 62px));left:50%;transform:translateX(-50%);background:var(--media-surface);color:var(--media-text);border:1px solid var(--media-text);border-radius:var(--sc-radius-pill);padding:8px 16px;font-size:.9rem;max-width:90vw;text-align:center}
-#tools{position:absolute;top:max(14px,env(safe-area-inset-top));right:max(14px,env(safe-area-inset-right));display:flex;gap:8px;transition:opacity .3s}
+#banner{position:absolute;top:max(76px,calc(env(safe-area-inset-top) + 62px));left:50%;transform:translateX(-50%);background:var(--media-surface);color:var(--media-text);border:1px solid var(--media-text);border-radius:var(--sc-radius-pill);padding:var(--sc-space-sm) var(--sc-space-lg);font-size:.9rem;max-width:90vw;text-align:center}
+#tools{position:absolute;top:max(14px,env(safe-area-inset-top));right:max(14px,env(safe-area-inset-right));display:flex;gap:var(--sc-space-sm);transition:opacity .3s}
 #tools.hide{opacity:0;pointer-events:none}#tools.hide:focus-within{opacity:1;pointer-events:auto}
 /* #591: Home back to the room on every view; during untouched video it fades
    with the other tools and returns on any pointer, key or focus. */
-.home-link{position:fixed;z-index:40;top:max(14px,env(safe-area-inset-top));left:max(14px,env(safe-area-inset-left));display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 18px 0 13px;border-radius:var(--sc-radius-pill);background:var(--accent);color:var(--on-accent);font-weight:750;text-decoration:none;box-shadow:0 8px 22px rgba(0,0,0,.35);transition:opacity .3s}
+.home-link{position:fixed;z-index:40;top:max(14px,env(safe-area-inset-top));left:max(14px,env(safe-area-inset-left));display:inline-flex;align-items:center;gap:var(--sc-space-sm);min-height:44px;padding:0 18px 0 13px;border-radius:var(--sc-radius-pill);background:var(--accent);color:var(--on-accent);font-weight:750;text-decoration:none;box-shadow:0 8px 22px rgba(0,0,0,.35);transition:opacity .3s}
 .home-link svg{width:22px;height:22px;fill:currentColor}
 .home-link.hide{opacity:0;pointer-events:none}.home-link:focus-visible{opacity:1;pointer-events:auto;outline:3px solid var(--focus);outline-offset:3px}
 .screen-version{position:fixed;z-index:40;top:max(24px,calc(env(safe-area-inset-top) + 10px));left:calc(max(14px,env(safe-area-inset-left)) + 118px);max-width:calc(100vw - 150px);font-size:.74rem;font-weight:650;color:var(--muted);background:var(--card);border:1px solid var(--line);border-radius:var(--sc-radius-pill);padding:3px 9px;white-space:normal;line-height:1.2;text-align:center;transition:opacity .3s}
@@ -96,18 +119,23 @@ video{width:100%;height:100%;object-fit:contain;background:rgb(0,0,0)}
   .card{padding:20px}
 }
 @media(prefers-reduced-motion:reduce){#hud,#tools,.home-link,.screen-version{transition:none}}
+html[__SC_MOTION_ATTR__] #hud,html[__SC_MOTION_ATTR__] #tools,html[__SC_MOTION_ATTR__] .home-link,html[__SC_MOTION_ATTR__] .screen-version{transition:none}
 @media(forced-colors:active){.home-link{border:2px solid ButtonText}}
+/* #4444: lean-back (10-foot) focus for TV browsers: an always-visible ring and larger
+   targets on wide screens, so a remote can drive /screen without a pointer. */
+a:focus-visible{outline:3px solid var(--focus);outline-offset:3px}
+@media(min-width:900px){button,.home-link{min-height:56px;font-size:1rem}#hud .title{font-size:1.35rem}}
 </style></head><body>
 <a class="home-link" id="homeLink" href="/" title="Back to the SmoothCast room"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M12 3.2 2.6 11a1 1 0 0 0 1.3 1.5l.8-.7V20a1 1 0 0 0 1 1h4.3v-5.5h4v5.5h4.3a1 1 0 0 0 1-1v-8.2l.8.7a1 1 0 1 0 1.3-1.5z"/></svg><span>Home</span></a><span class="sc-version screen-version" id="scVersion" aria-label="Host version __SC_VERSION__">__SC_VERSION__</span>
 <div class="stage" id="loginView" hidden><form class="card" id="loginForm" autocomplete="off">
-<div class="brand"><div class="logo" aria-hidden="true">S</div><h1>Make this a SmoothCast screen</h1></div>
+<div class="brand"><div class="logo" aria-hidden="true">__SC_SCREEN_JOIN_BRAND__</div><h1>Make this a SmoothCast screen</h1></div>
 <p>Play movies and music from the room on this device. Nothing to install.</p>
 <label for="name">Name this screen</label><input id="name" maxlength="32" placeholder="Living room TV" required>
-<label for="pin">House PIN shown in SmoothCast</label><input id="pin" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" autocomplete="one-time-code" required>
+<label for="pin"__SCREEN_PIN_LABEL_ATTRS__>House PIN shown in SmoothCast</label><input id="pin" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" autocomplete="one-time-code"__SCREEN_PIN_INPUT_ATTRS__>
 <p class="err" id="loginError" role="alert"></p><button id="loginSubmit" type="submit">Join the room</button></form></div>
 
 <div class="stage" id="startView" hidden><div class="card">
-<div class="brand"><div class="logo" aria-hidden="true">S</div><h1 id="startName">Screen</h1></div>
+<div class="brand"><div class="logo" aria-hidden="true">__SC_SCREEN_START_BRAND__</div><h1 id="startName">Screen</h1></div>
 <p>One tap lets this browser play sound and video when the room sends it something. You can leave it running; it reconnects by itself.</p>
 <p class="err" id="startError" role="alert"></p><button id="startButton" type="button">Start screen</button></div></div>
 
@@ -167,7 +195,7 @@ async function api(method,path,body,timeout=REQUEST_TIMEOUT){
 async function login(e){
   e.preventDefault();if(joining)return;joining=true;
   const button=$("loginSubmit");button.disabled=true;button.textContent="Joining…";
-  $("loginError").textContent="";const name=$("name").value.trim(),pin=$("pin").value.trim();
+  $("loginError").textContent="";const name=$("name").value.trim(),pin=$("pin").disabled?"":$("pin").value.trim();
   try{const d=await requestJSON("/api/login",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({pin,name})});
     if(!d.csrf)throw Error("Invalid room response. Please try again.");csrf=d.csrf;store.set("sc_screen_name",name);$("pin").value="";await enter(name)}
   catch(err){$("loginError").textContent=err.message||"Could not join. Please try again."}
@@ -190,7 +218,7 @@ async function begin(){
     return}
   finally{starting=false;button.disabled=false;button.textContent="Start screen"}
   started=true;stopped=false;show("slate");setSlate(READY,"ok");keepAwake();loop();heartbeat()}
-function relogin(){reportSlot=null;csrf="";screenId="";started=false;show("loginView");$("loginError").textContent="Your session ended. Enter the room PIN again."}
+function relogin(){reportSlot=null;csrf="";screenId="";started=false;show("loginView");$("loginError").textContent="Your session ended. Join the room again."}
 function slateLayout(queueEmpty){$("slate").classList.toggle("corner",queueEmpty===false);$("slate").classList.toggle("empty",queueEmpty===true)}
 function setSlate(text,tone){$("slateText").textContent=text;$("dot").className="dot"+(tone==="bad"?" bad":tone==="warn"?" warn":"")}
 const DIM_HINT="Your browser may still dim the screen. For an iPad on a stand, turn on Guided Access in its Settings to keep it awake.";
@@ -339,9 +367,64 @@ function recover(){
 }
 function wake(){const hud=$("hud"),tools=$("tools"),home=$("homeLink"),ver=$("scVersion");hud.classList.remove("hide");tools.classList.remove("hide");home.classList.remove("hide");ver.classList.remove("hide");clearTimeout(hideTimer);
   hideTimer=setTimeout(()=>{if(!video.paused&&!$("player").hidden){hud.classList.add("hide");tools.classList.add("hide");home.classList.add("hide");ver.classList.add("hide")}},3500)}
-document.addEventListener("pointermove",wake);document.addEventListener("keydown",e=>{wake();if(!e.repeat&&!e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&!e.target?.isContentEditable&&!["INPUT","TEXTAREA","SELECT","BUTTON"].includes(e.target?.tagName)&&(!$("slate").hidden||!$("player").hidden)&&(e.key==="f"||e.key==="F")){e.preventDefault();fullscreen()}});
+document.addEventListener("pointermove",wake);
+// One keydown listener keeps the full-screen shortcut and adds #4444 lean-back navigation.
+document.addEventListener("keydown",e=>{
+  wake();
+  const tag=e.target&&e.target.tagName;
+  const typing=tag==="INPUT"||tag==="TEXTAREA"||tag==="SELECT"||!!(e.target&&e.target.isContentEditable);
+  if(e.altKey||e.ctrlKey||e.metaKey||e.shiftKey)return;
+  if(!e.repeat&&!typing&&tag!=="BUTTON"&&(!$("slate").hidden||!$("player").hidden)&&(e.key==="f"||e.key==="F")){e.preventDefault();fullscreen();return}
+  if(typing)return;
+  if(e.key==="ArrowRight"||e.key==="ArrowDown"){if(navStep(1,e.key==="ArrowDown"))e.preventDefault()}
+  else if(e.key==="ArrowLeft"||e.key==="ArrowUp"){if(navStep(-1,e.key==="ArrowUp"))e.preventDefault()}
+  else if(e.key==="Escape"){
+    if(document.fullscreenElement){document.exitFullscreen()}
+    else if(document.activeElement&&document.activeElement!==document.body){document.activeElement.blur()}
+    else{return}
+    e.preventDefault();
+  }
+  else if(e.key==="Enter"&&(!document.activeElement||document.activeElement===document.body)){if(navStep(1))e.preventDefault()}
+});
 function fullscreen(){const el=document.documentElement;if(document.fullscreenElement){document.exitFullscreen()}else if(el.requestFullscreen){el.requestFullscreen().catch(()=>{})}}
 $("fsButton").addEventListener("click",e=>{e.stopPropagation();fullscreen()});$("fsSlate").addEventListener("click",fullscreen);
+// #4444: lean-back D-pad navigation for TV browsers. Arrow keys move focus across the
+// visible primary controls, Enter activates the focused control (native button/link
+// behaviour) and Escape exits full screen or clears focus. Hidden views are skipped so
+// no invisible control can trap the remote.
+function navControls(){
+  if(typeof document.querySelectorAll!=="function")return [];
+  return [...document.querySelectorAll("a[href],button,input,select")]
+    .filter(el=>!el.disabled&&!el.hidden&&el.tabIndex>=0
+      &&getComputedStyle(el).visibility==="visible"
+      &&typeof el.getClientRects==="function"&&el.getClientRects().length>0
+      &&((el.classList&&el.classList.contains("home-link"))
+        ||(typeof el.closest==="function"&&!!el.closest("#loginView,#startView,#slate,#tools,#hud,#player"))));
+}
+function navStep(dir,vertical=false){
+  const list=navControls();
+  if(!list.length)return false;
+  const at=list.indexOf(document.activeElement);
+  let i=at<0?(dir>0?0:list.length-1):(at+dir+list.length)%list.length;
+  if(at>=0){
+    const from=list[at].getBoundingClientRect();
+    let best=Infinity;
+    for(let n=0;n<list.length;n++){
+      if(n===at)continue;
+      const rect=list[n].getBoundingClientRect();
+      const dx=(rect.left+rect.right-from.left-from.right)/2;
+      const dy=(rect.top+rect.bottom-from.top-from.bottom)/2;
+      const forward=dir*(vertical?dy:dx);
+      if(forward<=0)continue;
+      // Prefer nearby controls along the intended axis. At an edge, retain
+      // the original circular focus order so every control remains reachable.
+      const score=forward+2*Math.abs(vertical?dx:dy);
+      if(score<best){best=score;i=n}
+    }
+  }
+  list[i].focus();
+  return true;
+}
 $("startButton").addEventListener("click",begin);
 $("loginForm").addEventListener("submit",login);
 window.addEventListener("pagehide",()=>{if(screenId&&csrf)safe(()=>fetch(`/api/screens/${screenId}`,{method:"DELETE",credentials:"same-origin",keepalive:true,headers:{"X-CSRF-Token":csrf}}))});

@@ -75,6 +75,20 @@ def test_pid_alive_real_process_and_dead_pid():
     assert not L.pid_alive(2 ** 22 + 12345)
 
 
+def test_pid_alive_never_signals_on_windows(monkeypatch):
+    # os.kill(pid, 0) on Windows is GenerateConsoleCtrlEvent(CTRL_C_EVENT): it
+    # interrupted the whole xdist console group at ~12% of the suite (#4139).
+    def boom(*_a):
+        raise AssertionError("os.kill must never run on Windows")
+    probed = []
+    monkeypatch.setattr(L, "_IS_WINDOWS", True)
+    monkeypatch.setattr(L.os, "kill", boom)
+    monkeypatch.setattr(L, "_pid_alive_windows", lambda pid: probed.append(pid) or pid == 4242)
+    assert L.pid_alive(4242) and not L.pid_alive(4243)
+    assert not L.pid_alive(0) and not L.pid_alive(-1) and not L.pid_alive(2 ** 40)
+    assert probed == [4242, 4243]
+
+
 def test_ship_hook_claims_only_diff_lease_paths_with_short_ttl_and_releases(monkeypatch, tmp_path):
     seen, rel = [], []
     monkeypatch.setattr(agent, "agent_id", lambda: "me")

@@ -7,7 +7,18 @@ from __future__ import annotations
 
 import functools
 import threading
+import time
 import weakref
+
+
+def _write_diagnostic(message, **kwargs) -> bool:
+    """Keep diagnostic failures out of restart decisions; expose the outcome."""
+    try:
+        import error_log
+        error_log.log(message, **kwargs)
+    except Exception:  # noqa: BLE001 - the logging backend itself may be unavailable
+        return False
+    return True
 
 
 class Admission:
@@ -16,6 +27,7 @@ class Admission:
         self._active = 0
         self._reserved = False
         self._probes = []
+        self.diagnostic_failed = False
 
     def register_probe(self, probe):
         with self._lock:
@@ -46,15 +58,21 @@ class Admission:
                 return False
             self._reserved = True
             probes = [ref() for ref in self._probes]
+        admitted = False
         try:
-            if not busy() and not any(probe() for probe in probes if probe is not None):
-                return True
+            # Only an explicit idle result is proof. Unknown, malformed and
+            # falsey non-boolean values must not authorise an update restart.
+            admitted = (busy() is False and
+                        all(probe() is False for probe in probes if probe is not None))
+            return admitted
         except Exception:  # noqa: BLE001 - unknown activity must not permit a restart
-            import error_log
-            error_log.log("Update admission could not read activity; treating the room as busy",
-                          exc_info=True, code="runtime.background_job_failed")
-        self.release()
-        return False
+            self.diagnostic_failed = not _write_diagnostic(
+                "Update admission could not read activity; treating the room as busy",
+                exc_info=True, code="runtime.background_job_failed")
+            return False
+        finally:
+            if not admitted:
+                self.release()
 
     def release(self):
         with self._lock:
@@ -62,3 +80,46 @@ class Admission:
 
 
 shared = Admission()
+
+
+class RefusalLog:
+    """Why an update did not bounce (#4081): a stable reason code, logged at most once per
+    distinct reason per INTERVAL_S and kept for status. It never changes the decision."""
+
+    INTERVAL_S = 60.0
+
+    def __init__(self, clock=time.monotonic, label="bounce"):
+        self.reason, self._clock, self._logged, self._label = None, clock, {}, label
+        self.diagnostic_failed = False
+
+    def __call__(self, reason: str) -> bool:
+        self.reason = reason
+        now, last = self._clock(), self._logged.get(reason)
+        if last is None or now - last >= self.INTERVAL_S:
+            self._logged[reason] = now
+            self.diagnostic_failed = not _write_diagnostic(
+                f"Update {self._label} deferred: reason={reason}")
+        return False
+
+
+prepare_refusal = RefusalLog(label="prepare")  # last pre-bounce preparation refusal (#4081)
+
+
+def prepared_key(tip, baseline):
+    """Identity of finished preparation: the candidate and the baseline it was prepared against.
+
+    A baseline that moved after preparation makes the old receipt stale, so the latch must not hold."""
+    try:
+        return tip, (baseline() if baseline else None)
+    except Exception:  # noqa: BLE001 - an unreadable baseline never equals an earlier key, so it forces a fresh attempt
+        return tip, object()
+
+
+def log_failure(key: str, exc: BaseException) -> bool:
+    """Report whether the throttled diagnostic call returned, not durable log storage."""
+    try:
+        import error_log
+        error_log.log_throttled(key, f"Update step failed ({type(exc).__name__})", code="app.update_prepare_failed")
+    except Exception:  # noqa: BLE001 - diagnostics must never strand update recovery
+        return False
+    return True

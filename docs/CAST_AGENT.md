@@ -255,6 +255,14 @@ All in the existing isolated harness: `scripts/headless_e2e.py` (`Sandbox`,
 `start_service`, `wait_for_socket`, `PortalClient`, `reap`), `tests/fake_receivers.py`
 (`FakeCast`, `FakeDlnaRenderer`, deterministic `advance`). Never real receivers, never GTK.
 
+Owner release ruling (5 December 2026, #3756): physical receiver availability is
+not a release or integration gate for 2.7.0. Deterministic fake receivers, isolated
+synthetic streams, subprocess/IPC tests and fault injection are the required
+receiver evidence. Record physical interoperability as not tested, not as a
+blocking failure. Exact-SHA automated software qualification and native artifact
+checks on the supported platforms remain required. Never claim an unexecuted
+mock or hardware test passed.
+
 - Unit: protocol golden fixture; idempotent `op_id`; `busy` on concurrent mutation;
   event ring coalescing and `resync`; journal replay; closure ratchet.
 - Agent in-process with fakes: load/pause/seek/stop through IPC; `stop(send_stop=false)`

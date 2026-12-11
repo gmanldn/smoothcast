@@ -26,7 +26,7 @@ env:
 
 # Preserve a running full qualification; superseded pending builds remain unqualified.
 concurrency:
-  group: smoothcast-develop-regression-${{ github.ref }}${{ inputs.full && '-qualify' || '' }}
+  group: smoothcast-develop-regression-${{ github.ref }}${{ inputs.full && format('-qualify-{0}', github.run_id) || '' }}
   cancel-in-progress: false
 
 jobs:
@@ -38,6 +38,7 @@ jobs:
     timeout-minutes: 10
     outputs:
       class: ${{ steps.classify.outputs.class }}
+      macos_advisory: ${{ steps.classify.outputs.macos_advisory }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -95,6 +96,8 @@ jobs:
           # Use the same cumulative range for the release class. A skipped or
           # failed MINOR/MAJOR cannot become qualified by a later PATCH.
           python3 scripts/ci/release_class.py --before "$BASE" --after "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+          # Owner #4754: native macOS suite advisory only during 2.7.0 preparation.
+          python3 -c 'from scripts.ci.release_qualification import canonical_version, macos_native_advisory; print("macos_advisory=" + str(macos_native_advisory(canonical_version())).lower())' >> "$GITHUB_OUTPUT"
           # Qualification for test never takes the PATCH free pass (last value wins).
           if [ "$FORCE_FULL" = true ]; then
             echo "class=minor_major" >> "$GITHUB_OUTPUT"
@@ -106,12 +109,21 @@ jobs:
           node --version
           python3 tests/test_portal_refresh_splash.py
 
+      - name: Early architectural ratchets (feedback only)
+        if: inputs.full != true
+        run: python3 scripts/ci/fast_ratchets.py
+
   portable:
-    name: Regression suite (${{ matrix.os }})
+    name: ${{ matrix.os == 'macos-15' && needs.classify.outputs.macos_advisory == 'true' && 'Native macOS advisory (2.7.0)' || format('Regression suite ({0})', matrix.os) }}
     needs: classify
+    # Retain actual logs, artifacts and exit receipts; do not claim a Mac pass.
+    continue-on-error: ${{ matrix.os == 'macos-15' && needs.classify.outputs.macos_advisory == 'true' }}
     if: inputs.full == true && needs.classify.outputs.class == 'minor_major'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 35
+    # Dedicated hosted runner: no desktop or live receiver to yield CPU/I/O to.
+    env:
+      SMOOTHCAST_TEST_PRIORITY: normal
     strategy:
       fail-fast: false
       matrix:
@@ -136,7 +148,7 @@ jobs:
       - name: Install the application and declared test dependencies
         # Use the same dependency contract as the portal security job.
         # Explicit setuptools is needed by isolated setup.py metadata tests.
-        run: python -m pip install 'setuptools>=77' 'packaging>=24.2' wheel 'pytest>=8,<10' 'pytest-xdist>=3,<4' 'hypothesis>=6,<7' -e '.[dev]'
+        run: python -m pip install 'setuptools>=77' 'packaging>=24.2' wheel 'pytest>=8,<10' 'pytest-xdist>=3,<4' 'pytest-timeout>=2.3,<3' 'hypothesis>=6,<7' -e '.[dev]'
       - name: Verify the portable interpreter has no PyGObject
         run: python -c "import importlib.util; import sys; sys.exit('PyGObject must be absent from the portable regression lane' if importlib.util.find_spec('gi') else 0)"
       - name: Compile application and launchers
@@ -147,8 +159,21 @@ jobs:
         # Every portable lane exercises real media tools. No missing-tool
         # false failures from uploads, and no skipped headless acceptance.
         run: python scripts/ci/ensure_ffmpeg.py
+      - name: Prove native timeout recovery and JUnit attribution
+        timeout-minutes: 2
+        run: python scripts/ci/native_watchdog_probe.py
       - name: Run full portable regression suite
-        run: python -m pytest -q tests -p no:cacheprovider --tb=short --durations=25 -n auto --junitxml=regression-results.xml
+        # Keep time for evidence publication; an interrupted suite never has a
+        # normal exit receipt and cannot certify its partial JUnit.
+        timeout-minutes: 28
+        shell: bash
+        run: |
+          rm -f regression-exit.txt regression-results.xml regression-identity.txt
+          code=0
+          python -m pytest -q tests -p no:cacheprovider --tb=short --durations=25 -n auto --timeout=180 --timeout-method=thread --max-worker-restart=8 --junitxml=regression-results.xml || code=$?
+          printf '%s\n' "$code" > regression-exit.txt
+          printf '%s %s %s\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > regression-identity.txt
+          exit "$code"
       - name: Summarise regression cost from existing JUnit
         if: always() && hashFiles('regression-results.xml') != ''
         shell: bash
@@ -160,80 +185,22 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: regressions-${{ github.sha }}-${{ matrix.os }}
-          path: regression-results.xml
-          if-no-files-found: error
-          retention-days: 30
-
-  # Optional extra native coverage on a dedicated isolated public-CI worker.
-  # Never register a private development runner or reuse its service account,
-  # credentials, home or caches here. Event filters are not an isolation boundary.
-  # This is the only regression-suite lane that provisions native GTK.
-  # GTK LANE (#961): optional (verdict accepts skipped); DELETE with the verdict wiring at
-  # cutover (docs/GTK_DELETION_MANIFEST.md C2, step 8).
-  selfhosted:
-    name: Regression suite (isolated GTK)
-    needs: classify
-    if: >-
-      inputs.full == true && needs.classify.outputs.class == 'minor_major' &&
-      vars.SELFHOSTED_GTK == '1' && github.repository == 'gmanldn/smoothcast' &&
-      github.ref == 'refs/heads/develop' &&
-      github.event_name != 'pull_request' && github.event_name != 'pull_request_target'
-    runs-on: [self-hosted, linux, x64, smoothcast-public-isolated]
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-          ref: ${{ github.sha }}
-      - name: Prove this lane really has GTK (its whole reason to exist)
-        run: |
-          python3 -c "import gi; gi.require_version('Gtk', '4.0'); gi.require_version('Adw', '1'); from gi.repository import Gtk, Adw; print('GTK import preflight passed')"
-      - name: Sanity-check exact checkout and complete running identity
-        shell: bash
-        run: |
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          python3 -c 'import os,sys,subprocess; sys.path.insert(0,"src"); import version,commit_identity; sha=os.environ["GITHUB_SHA"]; from datetime import datetime,timezone; stamp=int(subprocess.check_output(["git","show","-s","--format=%ct",sha],text=True).strip()); date=datetime.fromtimestamp(stamp,timezone.utc).strftime("%Y-%m-%d %H%M%S"); assert version.RUNNING_REVISION==sha; assert version.RUNNING_COMMIT_DATE==date; assert version.identity_label()==f"{version.label()} - {date} - {commit_identity.release_codename(version.label(),sha)}"; assert commit_identity.release_codename(version.label(),sha)'
-          echo "Tested commit: $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
-      - name: Check every version transition in the shipment
-        shell: bash
-        env:
-          BASE: ${{ github.event.before }}
-        run: |
-          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
-            BASE="$(git rev-parse HEAD^)"
-          fi
-          python3 scripts/ci/check_version_history.py --before "$BASE" --after "$GITHUB_SHA"
-      - name: Create an isolated interpreter that still sees the system GTK
-        # Ubuntu's python3-gi is built for the system Python, so a venv with system
-        # packages keeps the real Gtk/Adw typelibs without touching system site-packages.
-        run: |
-          python3 -m venv --system-site-packages "$RUNNER_TEMP/gtk"
-          "$RUNNER_TEMP/gtk/bin/python" -m pip install --quiet --upgrade pip
-          "$RUNNER_TEMP/gtk/bin/python" -m pip install --quiet 'setuptools>=77' 'packaging>=24.2' wheel 'pytest>=8,<10' 'pytest-xdist>=3,<4' 'hypothesis>=6,<7' -e '.[dev]'
-          echo "$RUNNER_TEMP/gtk/bin" >> "$GITHUB_PATH"
-      - name: Compile application and launchers
-        run: |
-          python -m compileall -q src scripts setup tests
-          python -m py_compile sc.py smoothcast
-      - name: Run the complete regression suite on real GTK
-        run: nice -n 15 python -m pytest -q tests -p no:cacheprovider --tb=short --durations=25 -n 2 --junitxml=regression-results.xml
-      - name: Preserve runner test evidence
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: regressions-${{ github.sha }}-isolated-gtk
-          path: regression-results.xml
+          path: |
+            regression-results.xml
+            regression-exit.txt
+            regression-identity.txt
+          overwrite: true
           if-no-files-found: error
           retention-days: 30
 
   windows-artifact:
-    name: Windows artifact qualification (native and Wine)
+    name: Native artifact qualification (Linux, macOS, Windows and Wine)
     needs: classify
     if: inputs.full == true && needs.classify.outputs.class == 'minor_major'
     uses: ./.github/workflows/package.yml
     with:
-      windows_only: true
+      windows_only: false
+      qualification: true
 
   verdict:
     # A PATCH-class push passes by owner policy (29 Nov 2026) without running any
@@ -242,7 +209,7 @@ jobs:
       ${{ needs.classify.result == 'success' && needs.classify.outputs.class == 'patch'
       && inputs.full != true && 'PATCH: not qualified (no suites run)'
       || 'Exact-SHA regression verdict' }}
-    needs: [classify, portable, selfhosted, windows-artifact]
+    needs: [classify, portable, windows-artifact]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -253,7 +220,7 @@ jobs:
           CLASS: ${{ needs.classify.outputs.class }}
           FORCE_FULL: ${{ inputs.full }}
           PORTABLE: ${{ needs.portable.result }}
-          SELFHOSTED: ${{ needs.selfhosted.result }}
+          MACOS_ADVISORY: ${{ needs.classify.outputs.macos_advisory }}
           WINDOWS_ARTIFACT: ${{ needs.windows-artifact.result }}
         run: |
           echo "Commit: $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
@@ -273,13 +240,11 @@ jobs:
             echo "Await the half-hourly full qualification; no deployment approval." >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
-          echo "Hosted Linux/macOS/Windows: $PORTABLE" >> "$GITHUB_STEP_SUMMARY"
-          echo "Optional isolated GTK lane: $SELFHOSTED" >> "$GITHUB_STEP_SUMMARY"
-          echo "Windows artifact (native + Wine): $WINDOWS_ARTIFACT" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$MACOS_ADVISORY" = true ]; then
+            echo "Hosted Linux/Windows required; native macOS advisory, not a qualification claim (#4754)." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Hosted Linux/macOS/Windows: $PORTABLE" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "Native packages (Linux, macOS, Windows + Wine): $WINDOWS_ARTIFACT" >> "$GITHUB_STEP_SUMMARY"
           test "$PORTABLE" = success
           test "$WINDOWS_ARTIFACT" = success
-          case "$SELFHOSTED" in
-            success) ;;
-            skipped) echo "GTK lane skipped: optional isolated public-CI worker not enabled." >> "$GITHUB_STEP_SUMMARY" ;;
-            *) exit 1 ;;
-          esac

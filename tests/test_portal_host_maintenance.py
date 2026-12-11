@@ -156,13 +156,17 @@ def test_link_setup_is_host_only_single_flight_and_reports_without_paths(monkeyp
     hm.link_setup_response(guest)
     assert guest.errors[0][0] == 403 and not started
     host = _Handler()
+    refreshed = []
+    host.server.refresh_link_readiness = lambda: refreshed.append(True)
     hm.link_setup_response(host)
     assert host.sent == [(202, {"ok": True, "state": "running"})] and len(started) == 1
+    assert refreshed == []
     again = _Handler()
     hm.link_setup_response(again)
     assert again.errors[0][0] == 409 and len(started) == 1
     started[0](True, "Qualified search tools: curl.")
     assert hm.link_setup_status()["state"] == "ok"
+    assert refreshed == [True]
     hm._link.update(state="idle", message="")
 
 
@@ -256,3 +260,118 @@ def test_panel_exposes_signal_meter_and_action_is_routed():
     for ident in ("hostSignal", "hostSignalBars", "hostSignalHint"):
         assert f'id="{ident}"' in html
     assert hm.ACTIONS["signal"] == "signal_response"
+
+
+def test_folders_and_playback_answer_civilly_when_the_owner_returns_no_mapping():
+    """A non-mapping owner result is one polite 500, never an unhandled TypeError."""
+    for answer in (hm.folders_response, hm.playback_response):
+        handler = _Handler()
+        handler._body_cache = {"op": "state"}
+        handler.server.dispatch = lambda _op, _payload: "accepted"
+        answer(handler)
+        assert handler.sent == []
+        assert handler.errors == [(500, "SmoothCast could not read that setting just now.")]
+
+
+def test_folders_response_splats_a_mapping_and_keeps_owner_refusals():
+    from portal_errors import PortalRequestError
+
+    handler = _Handler()
+    handler._body_cache = {"op": "state"}
+    handler.server.dispatch = lambda _op, _payload: {"library": []}
+    hm.folders_response(handler)
+    assert handler.sent == [(200, {"ok": True, "library": []})]
+
+    def refuse(_op, _payload):
+        raise PortalRequestError(403, "Only the host computer can change folders")
+
+    refused = _Handler()
+    refused._body_cache = {"op": "library_add"}
+    refused.server.dispatch = refuse
+    hm.folders_response(refused)
+    assert refused.sent == []
+    assert refused.errors == [(403, "Only the host computer can change folders")]
+
+
+
+def test_manual_check_route_reports_real_admission(monkeypatch):
+    import portal_update_http as http
+    import portal_update_status as status
+
+    class H(_Handler):
+        client_address = ("192.168.1.9", 1)
+        def __init__(self, host=True):
+            super().__init__(host)
+            self.server.update_runner = SimpleNamespace(snapshot=lambda: {"state": "deferred"})
+        def _body(self): return {"action": "check"}
+
+    for admission, expected in (("scheduled", 202), ("in_progress", 202),
+                                ("overdue", 409), ("ineligible", 409), ("unavailable", 503)):
+        monkeypatch.setattr(status, "request_check", lambda *a, **k: admission)
+        handler = H()
+        assert http.route(handler, "POST", "/api/update")
+        (code, body), = handler.sent
+        assert code == expected and body["ok"] is (expected == 202)
+        assert body["check_admission"] == admission
+        if expected != 202:
+            assert body["message"]
+    def forbidden(*a, **k):
+        raise AssertionError("guest attempted check")
+    monkeypatch.setattr(status, "request_check", forbidden)
+    guest = H(host=False)
+    assert http.route(guest, "POST", "/api/update")
+    assert guest.errors[0][0] == 403
+
+
+def test_diagnostics_preview_is_host_only_bounded_and_redacted(monkeypatch, tmp_path):
+    import attempt_log
+    import diagnostics_preview
+    import paths
+    monkeypatch.setattr(paths, "cache_dir", lambda: tmp_path)
+    a = attempt_log.begin(tmp_path, argv=["ffmpeg", "-i", "/home/zed/private.mkv"], plan_reason="x")
+    a.write("stderr.txt", "open /home/zed/private.mkv token=SYNTHSECRET9")
+    a.finish("failed", "exit 1")
+    guest = _Handler(host=False)
+    hm.diagnostics_preview_response(guest)
+    assert guest.errors == [(403, "Only the host computer can use this")] and not guest.sent
+    host = _Handler()
+    hm.diagnostics_preview_response(host)
+    (status, body), = host.sent
+    assert status == 200 and body["truncated"] is False
+    assert "zed" not in body["text"] and "SYNTHSECRET9" not in body["text"]
+    assert not list(tmp_path.glob("smoothcast-diagnostics-*"))
+    monkeypatch.setattr(diagnostics_preview, "PREVIEW_MAX_CHARS", 50)
+    small = _Handler()
+    hm.diagnostics_preview_response(small)
+    assert len(small.sent[0][1]["text"]) == 50 and small.sent[0][1]["truncated"] is True
+
+
+def test_diagnostics_preview_failure_hides_detail(monkeypatch, tmp_path):
+    import diagnostics_preview
+    import paths
+    monkeypatch.setattr(paths, "cache_dir", lambda: tmp_path)
+    monkeypatch.setattr(diagnostics_preview, "preview_default",
+                        lambda root: (_ for _ in ()).throw(RuntimeError("/secret/path")))
+    handler = _Handler()
+    hm.diagnostics_preview_response(handler)
+    assert handler.errors == [(500, "Could not prepare the diagnostics preview")]
+
+
+def test_preview_route_rejects_guest_and_serves_host_through_update_route(monkeypatch):
+    import portal_update_http as http
+    monkeypatch.setattr(hm, "release_notes", lambda: [])
+    import diagnostics_preview
+    monkeypatch.setattr(diagnostics_preview, "preview_default", lambda root: {"text": "{}", "truncated": False})
+
+    class H(_Handler):
+        client_address = ("192.168.1.9", 1)
+        def __init__(self, body, host=True):
+            super().__init__(host)
+            self.server.update_runner = SimpleNamespace(snapshot=lambda: {"state": "idle"})
+            self._b = body
+        def _body(self): return self._b
+
+    denied = H({"action": "diagnostics_preview"}, host=False)
+    assert http.route(denied, "POST", "/api/update") and denied.errors[0][0] == 403 and not denied.sent
+    ok = H({"action": "diagnostics_preview"})
+    assert http.route(ok, "POST", "/api/update") and ok.sent[0][0] == 200 and ok.sent[0][1]["text"] == "{}"

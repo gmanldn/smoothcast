@@ -45,9 +45,9 @@ database as the running GUI. Run as the same desktop user with the same XDG
 environment, never the CI service account or root.
 
 ```sh
-python3 scripts/publish_telemetry.py --install-root "$HOME/.local/opt/SmoothCast" --doctor
-python3 scripts/publish_telemetry.py --install-root "$HOME/.local/opt/SmoothCast" --enroll
-python3 scripts/publish_telemetry.py --install-root "$HOME/.local/opt/SmoothCast" --publish --interval 60
+python3 scripts/publish_telemetry.py --install-root "$HOME/.local/opt/smoothcast" --doctor
+python3 scripts/publish_telemetry.py --install-root "$HOME/.local/opt/smoothcast" --enroll
+python3 scripts/publish_telemetry.py --install-root "$HOME/.local/opt/smoothcast" --publish --interval 60
 ```
 
 Enrollment is explicit, requires an existing database, and is revocable by

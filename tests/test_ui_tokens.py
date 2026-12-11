@@ -76,15 +76,18 @@ def test_room_sections_exist_on_the_web_surface():
     assert blades <= {i["web"] for i in ui_tokens.ROOM_SECTIONS}, "web panel missing from the model"
 
 
-def test_web_nav_orders_room_third_find_fourth_with_settings_last():
+def test_web_nav_orders_media_third_with_settings_last():
     nav = ui_tokens.web_room_nav_html()
     assert re.findall(r'href="#([^"]+)"', nav) == [
-        "homePanel", "queuePanel", "peoplePanel", "findPanel", "mediaPanel", "meshPanel",
+        "homePanel", "queuePanel", "mediaPanel", "peoplePanel", "findPanel", "meshPanel",
         "screensPanel", "advancedPanel",
     ]
     assert nav in portal._HTML
-    # Live and Queue remain first; Room third, Find fourth, Settings last.
-    assert nav.index(">Queue</a>") < nav.index(">Room</a>") < nav.index(">Find</a>")
+    assert nav.count('class="sc-nav-icon"') == 8
+    assert nav.count('aria-hidden="true" focusable="false"') == 8
+    assert "ui-rounded" not in ui_tokens.FONT_FAMILY
+    # Live and Queue remain first; Media immediately follows Queue.
+    assert nav.index(">Queue</a>") < nav.index(">Media</a>") < nav.index(">Room</a>") < nav.index(">Find</a>")
     assert nav.endswith(">Settings</a></nav>")
     assert [key for key, _, _ in ui_tokens.gtk_panel_tabs()] == [
         "queue", "room", "devices", "settings", "info",
@@ -113,3 +116,22 @@ def test_page_stylesheet_spacing_uses_shared_tokens():
     css = portal_page_css.CSS
     assert css.count("var(--sc-space-") > 100
     assert not re.search(r"(?<![\w-])(?:gap|padding|margin)(?:-[a-z]+)?:(?:[^;}]* )?(?:4|8|12|16|22)px(?=[ ;}])", css)
+
+
+def test_screen_page_spacing_uses_shared_tokens():
+    # /screen and its dashboard panel are served standalone, so their geometry
+    # must also come from the shared spacing tokens (#708, "/screen not yet restyled").
+    from src import portal_screen_page
+    html = portal_screen_page._SCREEN_HTML + portal_screen_page._PANEL_HTML
+    assert "var(--sc-space-" in html
+    assert not re.search(r"(?<![\w-])(?:gap|padding|margin)(?:-[a-z]+)?:(?:[^;}]* )?(?:4|8|12|16|22)px(?=[ ;}])", html)
+
+
+def test_nodes_page_uses_shared_geometry_tokens():
+    # The /nodes computers page was also "not yet restyled" (#708); its geometry
+    # must come from the shared spacing and radius tokens, not raw pixels.
+    html = portal._NODES_HTML
+    assert "var(--sc-space-" in html and "var(--sc-radius-pill)" in html
+    assert not re.search(r"(?<![\w-])(?:gap|padding|margin)(?:-[a-z]+)?:(?:[^;}]* )?(?:4|8|12|16|22)px(?=[ ;}])", html)
+    assert not re.search(r"border-radius:(?:8|9|1\d|2\d|99\d?)px", html)
+

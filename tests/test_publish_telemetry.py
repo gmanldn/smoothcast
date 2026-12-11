@@ -188,16 +188,49 @@ def test_invalid_remote_blob_never_written(size, content):
     assert len(calls) == 2
 
 
+def _helper(monkeypatch, code):
+    import sys
+    monkeypatch.setattr(telemetry, "API_COMMAND", [sys.executable, "-c", code])
+
+
 def test_api_sends_large_request_via_stdin(monkeypatch):
-    from types import SimpleNamespace
+    _helper(monkeypatch, "import sys;d=sys.stdin.buffer.read();sys.stdout.buffer.write(b'ok%d'%len(d))")
+    assert telemetry.api("--input", "-", input_data=b"x" * 200_000) == b"ok200000"
 
-    def run(args, **kwargs):
-        assert args == ["gh", "api", "--input", "-"]
-        assert kwargs["input"] == b"x" * 200_000
-        return SimpleNamespace(returncode=0, stdout=b"ok")
 
-    monkeypatch.setattr(telemetry.subprocess, "run", run)
-    assert telemetry.api("--input", "-", input_data=b"x" * 200_000) == b"ok"
+def test_api_bounds_noisy_stdout_while_collecting(monkeypatch):
+    import time
+    _helper(monkeypatch, "import sys\nwhile 1:\n sys.stdout.buffer.write(b'x'*65536);sys.stdout.flush()")
+    monkeypatch.setattr(telemetry, "MAX_API_OUTPUT", 1000)
+    start = time.monotonic()
+    with pytest.raises(RuntimeError, match="private telemetry transport failed"):
+        telemetry.api()
+    assert time.monotonic() - start < 10
+
+
+def test_api_bounds_noisy_stderr_without_exposing_it(monkeypatch):
+    _helper(monkeypatch, "import sys\nwhile 1:\n sys.stderr.buffer.write(b'SECRET'*10000);sys.stderr.flush()")
+    monkeypatch.setattr(telemetry, "MAX_API_OUTPUT", 1000)
+    with pytest.raises(RuntimeError) as caught:
+        telemetry.api()
+    assert "SECRET" not in str(caught.value)
+
+
+def test_api_times_out_stuck_helper_and_reports_failure_generically(monkeypatch):
+    _helper(monkeypatch, "import time;time.sleep(60)")
+    with pytest.raises(RuntimeError, match="private telemetry transport failed"):
+        telemetry.api(timeout=0.3)
+
+
+def test_api_rejects_oversized_result_after_exit_and_nonzero_exit(monkeypatch):
+    _helper(monkeypatch, "import sys;sys.stdout.write('x'*5000)")
+    monkeypatch.setattr(telemetry, "MAX_API_OUTPUT", 1000)
+    with pytest.raises(RuntimeError):
+        telemetry.api()
+    _helper(monkeypatch, "import sys;sys.stderr.write('boom');sys.exit(3)")
+    with pytest.raises(RuntimeError) as caught:
+        telemetry.api()
+    assert "boom" not in str(caught.value)
 
 
 def test_attempt_cooldown_persists_and_recovers_from_clock_reset(tmp_path):
@@ -357,3 +390,71 @@ def test_retired_error_code_does_not_poison_historical_ring():
             telemetry.advance({"schema": 1, "snapshots": [bad]}, fresh)
     with pytest.raises(ValueError):
         telemetry.advance({"schema": 1, "snapshots": []}, legacy)
+
+
+def test_enrollment_survives_clean_reinstall_and_managed_generations(tmp_path, monkeypatch):
+    import shutil
+    import sqlite3
+
+    state = tmp_path / "user-state"
+    monkeypatch.setattr(telemetry.install_store.paths, "install_state_dir", lambda: state)
+    root = tmp_path / "smoothcast"
+
+    def install_generation(sha):
+        release = root / "releases" / sha
+        release.mkdir(parents=True)
+        (root / "sc.py").touch()
+        (release / "sc.py").touch()
+        return release
+
+    first = install_generation("a" * 40)
+    db = telemetry.selected_database(install_root=root)
+    with sqlite3.connect(db) as connection:
+        connection.execute("CREATE TABLE fixture (value INTEGER)")
+        connection.execute("INSERT INTO fixture VALUES (42)")
+    connection.close()
+    telemetry.enroll(db)
+    marker = db.with_name("developer-telemetry.enabled")
+    assert telemetry.selected_database(install_root=first) == db
+    assert telemetry.developer_command_telemetry.enrolled(db)
+
+    # A full replacement of the application tree is stronger than a normal
+    # clean runtime rebuild. No consent/state may live inside that tree.
+    shutil.rmtree(root)
+    second = install_generation("b" * 40)
+    assert telemetry.selected_database(install_root=root) == db
+    assert telemetry.selected_database(install_root=second) == db
+    assert marker.is_file()
+    with sqlite3.connect(db) as connection:
+        assert connection.execute("SELECT value FROM fixture").fetchone() == (42,)
+    connection.close()
+    assert telemetry.developer_command_telemetry.enrolled(db)
+
+    # Removing the marker is an explicit revocation: even another clean
+    # reinstall must never reconstruct it from historical state.
+    marker.unlink()
+    shutil.rmtree(root)
+    third = install_generation("c" * 40)
+    assert telemetry.selected_database(install_root=third) == db
+    assert not telemetry.developer_command_telemetry.enrolled(db)
+    assert not marker.exists()
+
+
+def test_enrollment_is_not_inherited_by_a_different_root_or_account(tmp_path, monkeypatch):
+    state = [tmp_path / "user-one"]
+    monkeypatch.setattr(telemetry.install_store.paths, "install_state_dir", lambda: state[0])
+    first, second = tmp_path / "smoothcast", tmp_path / "custom"
+    for root in (first, second):
+        root.mkdir()
+        (root / "sc.py").touch()
+    db = telemetry.selected_database(install_root=first)
+    db.touch()
+    telemetry.enroll(db)
+    other = telemetry.selected_database(install_root=second)
+    assert other != db
+    assert not telemetry.developer_command_telemetry.enrolled(other)
+    state[0] = tmp_path / "user-two"
+    other_account = telemetry.selected_database(install_root=first)
+    assert other_account != db
+    assert not telemetry.developer_command_telemetry.enrolled(other_account)
+    assert telemetry.developer_command_telemetry.enrolled(db)

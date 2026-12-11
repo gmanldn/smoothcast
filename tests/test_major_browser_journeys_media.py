@@ -77,7 +77,7 @@ PANE = r"""() => {
   return {
     sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth
       + panel.scrollWidth - panel.clientWidth,
-    small: [...panel.querySelectorAll('button, input, a, [role=tab]')].filter(shown)
+    small: [...panel.querySelectorAll('button, input, select, a, [role=tab]')].filter(shown)
       .map(el => [el.getAttribute('aria-label') || el.textContent.trim().slice(0, 40),
                   Math.round(box(el).width), Math.round(box(el).height)])
       .filter(([, w, h]) => w < 44 || h < 44),
@@ -112,10 +112,25 @@ def test_media_pane_browses_a_large_library_with_reachable_44px_controls(viewpor
             ann.open("mediaPanel")
             _wait_rows(page, "n === 120")
             assert time.monotonic() - started < 10, "the first page is slow"
+            box = page.locator("#smartUploadBox")
+            assert box.is_visible()
+            assert box.locator("#smartUploadFiles").is_visible()
+            assert box.locator("#smartUploadStart").is_visible()
+            assert box.locator("#smartUploadStart").is_disabled()
+            assert box.bounding_box()["y"] < page.locator("#mediaSearch").bounding_box()["y"]
             pane = page.evaluate(PANE)
             assert pane["tabs"] == ["Video 5,000", "Music 3,000", "Pictures 0", "Other 0"], pane["tabs"]
             assert pane["sideways"] == 0
             assert pane["small"] == [], f"controls under 44 px: {pane['small'][:4]}"
+            # Every visible catalogue action explains its actual effect.
+            missing = page.evaluate("""() => [...document.querySelectorAll(
+              '#mediaPanel button,#mediaPanel input,#mediaPanel select,#mediaPanel a'
+            )].filter(el => !el.hidden && el.offsetParent !== null && !el.title.trim())
+              .map(el => el.id || el.textContent.trim())""")
+            assert missing == [], missing
+            assert "already loaded" in page.locator("#mediaSort").get_attribute("title")
+            assert "without replacing" in page.locator("#mediaList button").first.get_attribute("title") or (
+                "Up Next" in page.locator("#mediaList button").first.get_attribute("title"))
 
             page.locator("#mediaTabVideo").focus()
             page.keyboard.press("ArrowRight")
@@ -124,9 +139,30 @@ def test_media_pane_browses_a_large_library_with_reachable_44px_controls(viewpor
             assert page.evaluate("() => document.activeElement.id") == "mediaTabMusic"
             pane = page.evaluate(PANE)
             assert pane["selected"] == "mediaTabMusic"
+            assert "does not start a background download" in page.locator(
+                '#mediaList button[aria-label="Request Track 00000 when Den PC is back"]'
+            ).get_attribute("title")
             assert "Request Track 00000 when Den PC is back" in page.evaluate(
                 "() => [...document.querySelectorAll('#mediaList button')].map(b => b.getAttribute('aria-label')).join('|')")
             assert pane["small"] == [], f"controls under 44 px on the Music tab: {pane['small'][:4]}"
+
+            # Sort and filter the loaded rows without losing pagination.
+            sort = page.locator("#mediaSort")
+            titles = page.locator("#mediaList .media-title strong")
+            sort.select_option("title-desc")
+            assert titles.first.inner_text() == "Track 00119"
+            page.locator("#mediaAvailability").select_option("unavailable")
+            _wait_rows(page, "n === 24")
+            assert page.locator("#mediaList .media-item.away").count() == 24
+            assert "24 shown of 120 loaded" in page.locator("#mediaStatus").inner_text()
+            page.locator("#mediaSource").select_option("shared")
+            _wait_rows(page, "n === 0")
+            assert not page.locator("#mediaMore").is_hidden()
+            page.locator("#mediaSource").select_option("all")
+            page.locator("#mediaAvailability").select_option("all")
+            sort.select_option("title")
+            _wait_rows(page, "n === 120")
+            assert titles.first.inner_text() == "Track 00000"
 
             page.locator("#mediaSearch").fill("00042")
             _wait_rows(page, "n === 1")
@@ -146,6 +182,9 @@ def test_media_pane_browses_a_large_library_with_reachable_44px_controls(viewpor
             assert page.evaluate("() => document.activeElement.id") == "mediaMore", "Show more keeps focus"
             assert page.evaluate(PANE)["sideways"] == 0
             assert ("video", 240, "") in library.calls, "paging asks the library for the next page only"
+            page.locator("#mediaSort").select_option("title-desc")
+            assert page.locator("#mediaList .media-title strong").first.inner_text().startswith("Film 00359")
+            assert "360 shown of 360 loaded" in page.locator("#mediaStatus").inner_text()
             ann.assert_clean()
     finally:
         room.close()

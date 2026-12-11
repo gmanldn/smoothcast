@@ -35,6 +35,12 @@ class Candidate:
     kind: str
 
 
+def _allocated_bytes(info: os.stat_result) -> int:
+    """Allocated bytes where reported, otherwise logical bytes (e.g. Windows)."""
+    blocks = getattr(info, "st_blocks", None)
+    return blocks * 512 if blocks is not None else info.st_size
+
+
 def dir_size(path: Path) -> int:
     """Bytes under ``path`` without following symlinks; unreadable entries count 0."""
     total = 0
@@ -47,7 +53,7 @@ def dir_size(path: Path) -> int:
                         if e.is_dir(follow_symlinks=False):
                             stack.append(e.path)
                         else:
-                            total += e.stat(follow_symlinks=False).st_blocks * 512
+                            total += _allocated_bytes(e.stat(follow_symlinks=False))
                     except OSError:
                         continue
         except OSError:
@@ -81,8 +87,16 @@ def open_paths(proc: str = "/proc") -> set[str] | None:
 
 
 def in_use(path: Path, held: set[str]) -> bool:
-    prefix = str(path).rstrip("/") + "/"
-    return any(h == str(path) or h.startswith(prefix) for h in held)
+    """Compare native path components, including Windows case and separators."""
+    target = os.path.normcase(os.path.abspath(path))
+    for handle in held:
+        try:
+            candidate = os.path.normcase(os.path.abspath(handle))
+            if os.path.commonpath((target, candidate)) == target:
+                return True
+        except ValueError:  # different drives cannot share a directory
+            continue
+    return False
 
 
 def _owned_old_dir(path: Path, cutoff: float, uid: int | None) -> os.stat_result | None:
@@ -191,7 +205,7 @@ def mib(n: int) -> str:
 def top_consumers(tmp: str | os.PathLike | None = None, count: int = 3) -> list[tuple[str, int]]:
     """The ``count`` largest top-level entries of the temp dir (name, bytes), read-only.
 
-    Sizes use st_blocks so tmpfs usage is what is reported; unreadable entries count 0.
+    Sizes use allocated blocks where available, logical bytes otherwise.
     """
     root = Path(tmp if tmp is not None else tempfile.gettempdir())
     sizes = []
@@ -199,7 +213,7 @@ def top_consumers(tmp: str | os.PathLike | None = None, count: int = 3) -> list[
         for e in os.scandir(root):
             try:
                 sizes.append((e.name, dir_size(Path(e.path)) if e.is_dir(follow_symlinks=False)
-                              else e.stat(follow_symlinks=False).st_blocks * 512))
+                              else _allocated_bytes(e.stat(follow_symlinks=False))))
             except OSError:
                 continue
     except OSError:

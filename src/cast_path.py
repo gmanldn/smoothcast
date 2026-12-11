@@ -390,20 +390,22 @@ class CastPathMixin:
                     if direct_error is not None and outcome != "rejected":
                         raise direct_error
                     if outcome == "rejected":
-                        if receiver_key:
-                            learned.record(receiver_key, codec_key, "direct", False)
                         failed_session, session = session, None
                         failed_session.stop(device, send_stop=False)
                         if (cancel.is_set()
                                 or attempt is not getattr(self, "_playback_attempt", None)):
                             raise streamer.StreamError(
                                 "Cast cancelled before the HLS fallback started.")
+                        # IDLE after a failed command permits the safe fallback,
+                        # but does not prove the receiver rejected these media bytes.
+                        if receiver_key and direct_id:
+                            learned.record(receiver_key, codec_key, "direct", False)
                         session = streamer.Session()
                     else:
                         # The LOAD confirmation recorded the content identity.
                         # Never rebind it from a later title-only status sample.
                         stop_if_cancelled_after_start()
-                        if outcome == "accepted" and receiver_key:
+                        if outcome == "accepted" and receiver_key and direct_id:
                             learned.record(receiver_key, codec_key, "direct", True)
                         return session, media
                 try:

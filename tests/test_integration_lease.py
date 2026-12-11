@@ -72,6 +72,12 @@ def test_a_racing_machine_loses_the_compare_and_swap(clones, monkeypatch):
     assert not q.lease_acquire("host-b:2", now=1060, ttl=120)       # lease-fenced push refused
 
 
+def _reset_pressure():
+    """Forget any stand-down left behind by another test."""
+    q._pressure_since[0] = None
+    q._clear_since[0] = None
+
+
 def test_pressure_skips_on_low_memory_high_load_or_disk(tmp_path):
     ok_mem = tmp_path / "ok"
     ok_mem.write_text("MemAvailable:    4096000 kB\n")
@@ -79,6 +85,7 @@ def test_pressure_skips_on_low_memory_high_load_or_disk(tmp_path):
     low_mem.write_text("MemAvailable:     100000 kB\n")
     calm, busy = (lambda: (0.1, 0, 0)), (lambda: (50.0, 0, 0))
     big, small = (lambda p: type("U", (), {"free": 10 * 1024**3})), (lambda p: type("U", (), {"free": 10 * 1024**2}))
+    _reset_pressure()
     assert q.pressure(str(ok_mem), calm, big) == ""
     assert "memory" in q.pressure(str(low_mem), calm, big)
     assert "CPU" in q.pressure(str(ok_mem), busy, big)
@@ -96,31 +103,59 @@ def _gates(tmp_path):
 def test_cpu_gate_opens_after_the_starvation_cap_and_logs_it(tmp_path, capsys):
     mem, big = _gates(tmp_path)
     busy, now = (lambda: (40.0, 0, 0)), [1000.0]
-    q._cpu_since[0] = None
+    _reset_pressure()
     assert "CPU" in q.pressure(mem, busy, big, clock=lambda: now[0])
-    now[0] += q.CPU_STARVATION_CAP - 1
+    now[0] += q.PRESSURE_STARVATION_CAP - 1
     assert "CPU" in q.pressure(mem, busy, big, clock=lambda: now[0])
     now[0] += 1
     assert q.pressure(mem, busy, big, clock=lambda: now[0]) == ""
-    assert "proceeding despite load: starvation cap" in capsys.readouterr().out
+    assert "starvation cap reached: proceeding despite CPU load is high" in capsys.readouterr().out
 
 
-def test_starvation_cap_never_bypasses_memory_or_disk(tmp_path):
+def test_memory_gate_opens_after_the_same_starvation_cap(tmp_path, capsys):
     low = tmp_path / "low"
     low.write_text("MemAvailable:     100000 kB\n")
     _, big = _gates(tmp_path)
+    calm, now = (lambda: (0.1, 0, 0)), [1000.0]
+    _reset_pressure()
+    assert "memory" in q.pressure(str(low), calm, big, clock=lambda: now[0])
+    now[0] += q.PRESSURE_STARVATION_CAP
+    assert q.pressure(str(low), calm, big, clock=lambda: now[0]) == ""
+    assert "starvation cap reached: proceeding despite memory available below 768 MiB" in capsys.readouterr().out
+
+
+def test_oscillating_load_cannot_re_arm_the_cap(tmp_path, capsys):
+    """A host whose load crosses the threshold must not hold the queue down forever."""
+    mem, big = _gates(tmp_path)
+    busy, calm = (lambda: (40.0, 0, 0)), (lambda: (0.1, 0, 0))
+    now = [1000.0]
+    _reset_pressure()
+    assert "CPU" in q.pressure(mem, busy, big, clock=lambda: now[0])
+    now[0] += q.PRESSURE_CLEAR_GRACE - 1
+    assert q.pressure(mem, calm, big, clock=lambda: now[0]) == ""      # a calm sample still works
+    now[0] += 2
+    assert "CPU" in q.pressure(mem, busy, big, clock=lambda: now[0])   # but does not re-arm the cap
+    now[0] += q.PRESSURE_STARVATION_CAP
+    assert q.pressure(mem, busy, big, clock=lambda: now[0]) == ""
+    assert "starvation cap reached" in capsys.readouterr().out
+
+
+def test_starvation_cap_opens_memory_but_never_disk(tmp_path):
+    low = tmp_path / "low"
+    low.write_text("MemAvailable:     100000 kB\n")
+    mem, big = _gates(tmp_path)
     def small(_path):
         return type("U", (), {"free": 10 * 1024**2})
 
     def busy():
         return (40.0, 0, 0)
-    q._cpu_since[0] = 0.0  # CPU has been starved for ages
-    assert "memory" in q.pressure(str(low), busy, big, clock=lambda: 10**6)
-    mem, _ = _gates(tmp_path)
-    assert "disk" in q.pressure(mem, busy, small, clock=lambda: 10**6)
+    _reset_pressure()
+    q._pressure_since[0] = 0.0  # starved for ages, so the cap has already opened
+    assert q.pressure(str(low), busy, big, clock=lambda: 10**6) == ""    # memory releases the queue
+    assert "disk" in q.pressure(mem, busy, small, clock=lambda: 10**6)   # disk still holds it
 
 
-def test_cap_stays_open_while_work_is_queued_and_rearms_when_empty(tmp_path, monkeypatch):
+def test_cap_stays_open_while_work_is_queued_and_rearms_after_sustained_calm(tmp_path, monkeypatch):
     mem, big = _gates(tmp_path)
 
     def busy():
@@ -129,21 +164,26 @@ def test_cap_stays_open_while_work_is_queued_and_rearms_when_empty(tmp_path, mon
     def calm():
         return (0.1, 0, 0)
 
-    q._cpu_since[0] = 0.0
-    assert q.pressure(mem, calm, big, clock=lambda: 10**6) == ""
-    assert q._cpu_since[0] is None  # calm load re-arms
+    now = [1000.0]
+    _reset_pressure()
+    q._pressure_since[0] = 0.0
+    assert q.pressure(mem, calm, big, clock=lambda: now[0]) == ""
+    assert q._pressure_since[0] == 0.0  # one calm sample is not enough to re-arm
+    now[0] += q.PRESSURE_CLEAR_GRACE
+    assert q.pressure(mem, calm, big, clock=lambda: now[0]) == ""
+    assert q._pressure_since[0] is None  # calm that lasts does re-arm
     real = q.pressure
-    q._cpu_since[0] = 0.0
+    q._pressure_since[0] = 0.0
     monkeypatch.setattr(q, "gh", lambda *a: '[{"number": 1}, {"number": 2}]')
     monkeypatch.setattr(q, "pressure", lambda: "")
     seen = []
     monkeypatch.setattr(q, "integrate", lambda n, a, h: seen.append(n) or True)
     q.sweep(True, 20, "host")
-    assert seen == [1, 2] and q._cpu_since[0] == 0.0  # backlog does not re-arm the timer
+    assert seen == [1, 2] and q._pressure_since[0] == 0.0  # backlog does not re-arm the timer
     assert real(mem, busy, big, clock=lambda: 10**6) == ""  # still open for the next ticket
     monkeypatch.setattr(q, "gh", lambda *a: "[]")
     q.sweep(True, 20, "host")
-    assert q._cpu_since[0] is None
+    assert q._pressure_since[0] is None
     assert "CPU" in real(mem, busy, big, clock=lambda: 10**6 + 1)
 
 
@@ -210,6 +250,55 @@ def test_sweep_rechecks_pressure_between_prs(monkeypatch):
     seen = []
     monkeypatch.setattr(q, "integrate", lambda number, apply, holder: seen.append(number) or True)
     assert q.sweep(True, 20, "host")
+    assert seen == [1]
+
+
+def test_persistent_coordinator_fences_changed_helpers_before_prepare(monkeypatch):
+    loaded, base, head = "a" * 40, "b" * 40, "c" * 40
+    monkeypatch.setenv("SC_INTEGRATION_SERVICE_REFRESH", "1")
+    monkeypatch.setattr(q, "require_lease", lambda holder: None)
+    monkeypatch.setattr(q, "inspect", lambda number: {
+        "headRefName": "sc/issue-4744-test", "headRefOid": head})
+    monkeypatch.setattr(q, "remembered_conflict", lambda *args: False)
+    monkeypatch.setattr(q, "refresh_ticket", lambda *args: base)
+    monkeypatch.setattr(q, "ancestor", lambda a, b: (a, b) == (loaded, base))
+    commands = []
+
+    def git(*args):
+        commands.append(args)
+        if args == ("rev-parse", "HEAD"):
+            return loaded
+        assert args == ("diff", "--name-only", loaded, base, "--", *q.RUNTIME_HELPERS)
+        return "scripts/ci/ship_patch.py"
+
+    monkeypatch.setattr(q, "git", git)
+    monkeypatch.setattr(q, "prepare", lambda *args: pytest.fail("stale allocator executed"))
+    with pytest.raises(q.RuntimeReload, match="restart before allocation"):
+        q.integrate(4744, True, "holder")
+    assert len(commands) == 2
+
+
+def test_runtime_fence_allows_unchanged_helpers_but_refuses_divergent_base(monkeypatch):
+    loaded, base = "a" * 40, "b" * 40
+    monkeypatch.setattr(q, "git", lambda *args: loaded if args == ("rev-parse", "HEAD") else "")
+    monkeypatch.setattr(q, "ancestor", lambda *args: True)
+    q.require_current_runtime(base)
+    monkeypatch.setattr(q, "ancestor", lambda *args: False)
+    with pytest.raises(q.RuntimeReload, match="no longer descends"):
+        q.require_current_runtime(base)
+
+
+def test_runtime_reload_stops_sweep_before_younger_tickets(monkeypatch):
+    monkeypatch.setattr(q, "pressure", lambda: "")
+    seen = []
+
+    def integrate(number, apply, holder):
+        seen.append(number)
+        raise q.RuntimeReload("refresh required")
+
+    monkeypatch.setattr(q, "integrate", integrate)
+    with pytest.raises(q.RuntimeReload):
+        q.sweep(True, 20, "holder", rows=[1, 2])
     assert seen == [1]
 
 
@@ -425,7 +514,7 @@ def test_publication_checks_only_when_publishing(monkeypatch, needs_push, expect
                         lambda sha: observed.append(sha) or "pass")
     monkeypatch.setattr(q, "gh", lambda *args: merges.append(args))
     monkeypatch.setattr(q, "refresh", lambda: "d" * 40)
-    monkeypatch.setattr(q, "ancestor", lambda *args: True)
+    monkeypatch.setattr(q, "exact_merge_readback", lambda b, c, d: (b, c, d) == (base, candidate, "d" * 40))
     assert q.integrate(42, True, "holder")
     assert observed == [candidate]
     assert len(inspections) == expected_reads
@@ -735,7 +824,7 @@ def test_uncertain_remote_mutation_pauses_entire_sweep(monkeypatch, stage):
     assert mutations == ["push" if stage == "publish" else "merge"]
 
 
-def test_merge_timeout_with_confirmed_ancestry_is_recovered(monkeypatch):
+def test_merge_timeout_with_confirmed_exact_publication_is_recovered(monkeypatch):
     base, candidate = "a" * 40, "b" * 40
     monkeypatch.setattr(q, "require_lease", lambda holder: None)
     monkeypatch.setattr(q, "remembered_conflict", lambda *args: False)
@@ -744,11 +833,88 @@ def test_merge_timeout_with_confirmed_ancestry_is_recovered(monkeypatch):
     monkeypatch.setattr(q, "remote_base", lambda: base)
     monkeypatch.setattr(q, "prepare", lambda *args: candidate)
     monkeypatch.setattr(q, "hosted_identity_state", lambda sha: "pass")
-    monkeypatch.setattr(q, "refresh", lambda: candidate)
-    monkeypatch.setattr(q, "ancestor", lambda a, b: a == b)
+    merged = "c" * 40
+    monkeypatch.setattr(q, "refresh", lambda: merged)
+    monkeypatch.setattr(q, "exact_merge_readback", lambda b, c, d: (b, c, d) == (base, candidate, merged))
 
     def timed_out(*args):
         raise subprocess.TimeoutExpired("gh pr merge", 45)
 
     monkeypatch.setattr(q, "gh", timed_out)
     assert q.integrate(42, True, "holder")
+
+
+@pytest.fixture
+def publication_repo(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    _git(tmp_path, "init", "-q", "-b", "develop")
+    _git(tmp_path, "config", "user.name", "Fixture")
+    _git(tmp_path, "config", "user.email", "fixture@example.invalid")
+    version = tmp_path / "version.txt"
+    version.write_text("738\n", encoding="utf-8")
+    _git(tmp_path, "add", ".")
+    _git(tmp_path, "commit", "-qm", "base")
+    base = q.git("rev-parse", "HEAD")
+    _git(tmp_path, "checkout", "-qb", "candidate")
+    version.write_text("739\n", encoding="utf-8")
+    _git(tmp_path, "commit", "-qam", "certified source")
+    candidate = q.git("rev-parse", "HEAD")
+    _git(tmp_path, "checkout", "-q", "develop")
+    return tmp_path, base, candidate
+
+
+@pytest.mark.parametrize("scenario", ["exact", "later", "wrong_tree", "stale_base", "fast_forward", "absent"])
+def test_exact_merge_readback_real_git(publication_repo, scenario):
+    root, base, candidate = publication_repo
+    if scenario == "absent":
+        assert not q.exact_merge_readback(base, candidate, base)
+        return
+    if scenario == "stale_base":
+        (root / "extra").write_text("new base", encoding="utf-8")
+        _git(root, "add", ".")
+        _git(root, "commit", "-qm", "unreviewed intervening commit")
+    if scenario == "fast_forward":
+        _git(root, "merge", "--ff-only", "candidate")
+    else:
+        _git(root, "merge", "--no-ff", "-qm", "integration", "candidate")
+    if scenario == "wrong_tree":
+        (root / "version.txt").write_text("729\n", encoding="utf-8")
+        _git(root, "add", ".")
+        _git(root, "commit", "--amend", "--no-edit", "-q")
+    elif scenario == "later":
+        (root / "extra").write_text("later valid work", encoding="utf-8")
+        _git(root, "add", ".")
+        _git(root, "commit", "-qm", "later")
+    current = q.git("rev-parse", "HEAD")
+    if scenario in ("exact", "later"):
+        assert q.exact_merge_readback(base, candidate, current)
+    else:
+        assert q.ancestor(candidate, current)
+        with pytest.raises(q.MutationUncertain, match="published merge differs"):
+            q.exact_merge_readback(base, candidate, current)
+
+
+@pytest.mark.parametrize("timeout", [False, True])
+def test_integrate_stops_on_incorrect_publication(monkeypatch, timeout):
+    base, candidate, merged = "a" * 40, "b" * 40, "c" * 40
+    monkeypatch.setattr(q, "require_lease", lambda h: None)
+    monkeypatch.setattr(q, "remembered_conflict", lambda *args: False)
+    monkeypatch.setattr(q, "inspect", lambda n: {"headRefName": "sc/issue-42-work", "headRefOid": candidate})
+    monkeypatch.setattr(q, "refresh_ticket", lambda *args: base)
+    monkeypatch.setattr(q, "remote_base", lambda: base)
+    monkeypatch.setattr(q, "prepare", lambda *args: candidate)
+    monkeypatch.setattr(q, "hosted_identity_state", lambda sha: "pass")
+    monkeypatch.setattr(q, "refresh", lambda: merged)
+
+    def merge(*args):
+        if timeout:
+            raise subprocess.TimeoutExpired("gh pr merge", 45)
+
+    def readback(b, c, d):
+        assert (b, c, d) == (base, candidate, merged)
+        raise q.MutationUncertain("published merge differs")
+
+    monkeypatch.setattr(q, "gh", merge)
+    monkeypatch.setattr(q, "exact_merge_readback", readback)
+    with pytest.raises(q.MutationUncertain, match="published merge differs"):
+        q.integrate(42, True, "holder")

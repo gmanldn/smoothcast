@@ -136,6 +136,20 @@ def _fake_permit(monkeypatch, slots=3):
     return acquired
 
 
+def _write_junit(cmd, *, outcome="passed"):
+    from xml.etree.ElementTree import Element, SubElement, ElementTree
+
+    suite = Element("testsuite")
+    for path in [c for c in cmd if c.startswith("tests/") and c.endswith(".py")]:
+        case = SubElement(suite, "testcase", classname=path[:-3].replace("/", "."), name="test_case")
+        if outcome != "passed":
+            SubElement(case, outcome)
+    ElementTree(suite).write(cmd[cmd.index("--junitxml") + 1], encoding="utf-8")
+    Path(cmd[2]).write_text(json.dumps({"version": 1, "passed": {
+        path: 1 for path in cmd if path.startswith("tests/") and path.endswith(".py")
+        and outcome == "passed"}}), encoding="utf-8")
+
+
 def _fake_budget(monkeypatch, script):
     """Replace process_budget.run_bounded; *script* maps a test file to a (status, rc, out) result."""
     calls = []
@@ -144,6 +158,8 @@ def _fake_budget(monkeypatch, script):
         calls.append({"files": [c for c in cmd if c.endswith(".py") and c.startswith("tests/")],
                       "timeout": timeout, "wait": wait})
         f = calls[-1]["files"][0]
+        if script[f][:2] == ("ok", 0):
+            _write_junit(cmd)
         return bc.process_budget.Result(*script[f])
 
     monkeypatch.setattr(bc.process_budget, "run_bounded", fake)
@@ -191,6 +207,7 @@ def test_red_group_retries_only_unproven_files(monkeypatch):
         calls.append(files)
         if len(files) == 2:
             return bc.process_budget.Result("failed", 1, "FAILED tests/test_a.py::test_x - AssertionError")
+        _write_junit(cmd)
         return bc.process_budget.Result("ok", 0, "1 passed")
     monkeypatch.setattr(bc.process_budget, "run_bounded", fake)
     # Never queue on the real host pool: inside a batch that already holds a slot this
@@ -274,6 +291,7 @@ def test_one_slot_means_one_shard_one_permit_held_for_the_whole_batch(monkeypatc
 
     def fake(cmd, *, timeout, wait, permit=None, **kw):
         ran.append(permit)
+        _write_junit(cmd)
         return bc.process_budget.Result("ok", 0, "")
 
     monkeypatch.setattr(bc.process_budget, "run_bounded", fake)
@@ -380,3 +398,440 @@ def test_cache_context_unknown_is_never_a_hit(tmp_path, monkeypatch):
     cache.record("tests/test_b.py", idx, True)
     assert not cache.hit("tests/test_b.py", idx)
     assert not cache.passed
+
+
+# ---------------------------------------------------------------- hosted evidence (#3766)
+
+def _hosted(run_id, sha, cases):
+    return bc.hosted_run(run_id, sha, f"https://ci/{run_id}", [cases])
+
+
+def _ancestry(pairs):
+    return lambda old, new: old == new or (old, new) in pairs
+
+
+def test_hosted_pass_drains_deferral_without_any_local_pytest(tmp_path, monkeypatch):
+    """A descendant hosted run with passing JUnit certifies; pytest is never invoked."""
+    monkeypatch.setattr(bc.process_budget, "run_bounded",
+                        lambda *a, **k: (_ for _ in ()).throw(AssertionError("local pytest ran")))
+    ledger = tmp_path / "l.json"
+    bc.record_deferral("a" * 40, ["tests/test_a.py", "tests/sub/test_b.py"], ledger,
+                       files=["src/a.py"], issue=7, unverified=["tests/test_a.py"])
+    run = _hosted(5, "t" * 40, [("tests.test_a", "test_x", "passed"), ("tests.test_a", "test_y", "skipped"),
+                                ("tests.sub.test_b.TestB", "test_z", "passed")])
+    out = bc.reconcile_hosted(ledger, [run], is_ancestor=_ancestry({("a" * 40, "t" * 40)}),
+                              exists=lambda sha, path: True)
+    entry = json.loads(ledger.read_text())["a" * 40]
+    assert out["a" * 40] == entry
+    assert entry["verdict"] == "certified" and entry["tip"] == "t" * 40 and entry["source"] == "hosted"
+    assert entry["runs"] == ["https://ci/5"] and entry["issue"] == 7 and entry["tests"] == 2
+
+
+def test_red_skipped_and_unreported_files_stay_deferred_and_visible(tmp_path):
+    ledger = tmp_path / "l.json"
+    tests = ["tests/test_ok.py", "tests/test_red.py", "tests/test_skip.py", "tests/test_absent.py"]
+    bc.record_deferral("a" * 40, tests, ledger, unverified=["tests/test_ok.py", "tests/test_skip.py"])
+    run = _hosted(5, "t" * 40, [("tests.test_ok", "t", "passed"), ("tests.test_red", "t1", "passed"),
+                                ("tests.test_red", "t2", "failure"), ("tests.test_skip", "t", "skipped")])
+    bc.reconcile_hosted(ledger, [run], is_ancestor=_ancestry({("a" * 40, "t" * 40)}),
+                        exists=lambda sha, path: True)
+    entry = json.loads(ledger.read_text())["a" * 40]
+    assert entry["verdict"] == "deferred"
+    assert entry["tests"] == ["tests/test_absent.py", "tests/test_red.py", "tests/test_skip.py"]
+    assert entry["hosted"] == {"drained": 1, "red": ["tests/test_red.py"], "runs": ["https://ci/5"]}
+    assert entry["unverified"] == ["tests/test_skip.py"]
+    assert bc.pending_deferrals(ledger)  # still counted, never silently green
+    assert "1 red in hosted CI" in bc.board_lines(ledger)[0]
+
+
+def test_non_descendant_runs_and_off_develop_shas_are_never_evidence(tmp_path):
+    ledger = tmp_path / "l.json"
+    bc.record_deferral("a" * 40, ["tests/test_a.py"], ledger)
+    run = _hosted(5, "t" * 40, [("tests.test_a", "t", "passed")])
+    assert bc.reconcile_hosted(ledger, [run], is_ancestor=_ancestry(set()),
+                               exists=lambda sha, path: True) == {}
+    assert json.loads(ledger.read_text())["a" * 40]["verdict"] == "deferred"
+
+
+def test_file_deleted_at_the_tested_tip_is_no_longer_owed(tmp_path):
+    ledger = tmp_path / "l.json"
+    bc.record_deferral("a" * 40, ["tests/test_a.py", "tests/test_gone.py"], ledger)
+    run = _hosted(5, "t" * 40, [("tests.test_a", "t", "passed")])
+    bc.reconcile_hosted(ledger, [run], is_ancestor=_ancestry({("a" * 40, "t" * 40)}),
+                        exists=lambda sha, path: path != "tests/test_gone.py")
+    entry = json.loads(ledger.read_text())["a" * 40]
+    assert entry["verdict"] == "certified" and entry["gone"] == 1 and entry["tests"] == 1
+
+
+def test_older_descendant_pass_discharges_a_file_red_at_the_newest_tip(tmp_path):
+    """Evidence accumulates across descendant runs; a later red never blames the deferred commit."""
+    ledger = tmp_path / "l.json"
+    bc.record_deferral("a" * 40, ["tests/test_a.py"], ledger)
+    newest = _hosted(9, "n" * 40, [("tests.test_a", "t", "failure")])
+    older = _hosted(5, "o" * 40, [("tests.test_a", "t", "passed")])
+    pairs = {("a" * 40, "n" * 40), ("a" * 40, "o" * 40)}
+    bc.reconcile_hosted(ledger, [newest, older], is_ancestor=_ancestry(pairs), exists=lambda s, p: True)
+    entry = json.loads(ledger.read_text())["a" * 40]
+    assert entry["verdict"] == "certified" and entry["tip"] == "o" * 40
+
+
+def test_dry_run_writes_nothing_and_concurrent_deferral_is_not_lost(tmp_path):
+    ledger = tmp_path / "l.json"
+    bc.record_deferral("a" * 40, ["tests/test_a.py", "tests/test_b.py"], ledger)
+    run = _hosted(5, "t" * 40, [("tests.test_a", "t", "passed")])
+    before = ledger.read_text()
+    out = bc.reconcile_hosted(ledger, [run], is_ancestor=_ancestry({("a" * 40, "t" * 40)}),
+                              exists=lambda s, p: True, dry_run=True)
+    assert out["a" * 40]["tests"] == ["tests/test_b.py"] and ledger.read_text() == before
+    # The drain reads the ledger under its lock: a deferral added before it is kept.
+    bc.record_deferral("a" * 40, ["tests/test_c.py"], ledger)
+    bc.reconcile_hosted(ledger, [run], is_ancestor=_ancestry({("a" * 40, "t" * 40)}),
+                        exists=lambda s, p: True)
+    assert json.loads(ledger.read_text())["a" * 40]["tests"] == ["tests/test_b.py", "tests/test_c.py"]
+
+
+def test_batch_certify_timer_reconciles_hosted_evidence_only():
+    """#3766: the periodic unit never runs local pytest; consume stays a manual command."""
+    import install_batch_certify_timer as timer
+    service, _timer = timer.units(Path("/repo"))
+    assert "batch_certify.py reconcile-hosted" in service
+    assert " consume" not in service
+
+
+def test_fetch_skips_plan_only_ticks_once_and_reports_no_evidence(tmp_path, monkeypatch):
+    """#3766: per-push plan ticks have no JUnit; they cost one artifacts call ever, then are remembered."""
+    tick = {"id": 9, "head_sha": "t" * 40, "conclusion": "success"}
+    calls = []
+
+    def gh(path):
+        calls.append(path)
+        if "/workflows/" in path:
+            return {"workflow_runs": [tick]}
+        return {"artifacts": []}
+    monkeypatch.setattr(bc, "_gh_json", gh)
+    assert bc.fetch_hosted_runs("o/r", tmp_path / "c") == []
+    first = len(calls)
+    assert bc.fetch_hosted_runs("o/r", tmp_path / "c") == []
+    assert sum("/artifacts" in c for c in calls[first:]) == 0
+    monkeypatch.setattr(bc, "ledger_path", lambda *a: tmp_path / "l.json")
+    bc.record_deferral("a" * 40, ["tests/test_a.py"], tmp_path / "l.json")
+    monkeypatch.setattr(bc.subprocess, "run", lambda *a, **k: type("R", (), {"returncode": 0, "stdout": ""})())
+    assert bc.main(["reconcile-hosted"]) == 1
+
+
+def test_cache_reuses_unaffected_pass_but_invalidates_fixture_helper(tmp_path):
+    repo = _repo(tmp_path, {**FILES, "tests/conftest.py": "import helper\n",
+                            "tests/helper.py": "import shared\n",
+                            "src/shared.py": "VALUE = 1\n",
+                            "src/unrelated.py": "VALUE = 1\n"})
+    cache = rc.ResultCache(None)
+    test = "tests/test_a.py"
+    cache.record(test, imp.build_index(repo), True)
+    assert cache.hit(test, imp.build_index(repo))
+    (repo / "src/unrelated.py").write_text("VALUE = 2\n")
+    assert cache.hit(test, imp.build_index(repo))
+    (repo / "src/shared.py").write_text("VALUE = 2\n")
+    assert not cache.hit(test, imp.build_index(repo))
+
+
+def test_cache_broken_graph_is_never_a_hit(tmp_path):
+    repo = _repo(tmp_path)
+    cache = rc.ResultCache(None)
+    test = "tests/test_a.py"
+    cache.record(test, imp.build_index(repo), True)
+    (repo / "src/broken.py").write_text("def invalid(\n")
+    idx = imp.build_index(repo)
+    assert idx.broken
+    assert not cache.hit(test, idx)
+    assert rc.key_for("tests/missing.py", idx) is None
+    cache.record(test, idx, True)
+    assert not cache.passed
+
+
+def test_junit_cache_evidence_rejects_missing_ambiguous_or_red_results(tmp_path):
+    import pytest
+
+    group = ["tests/test_a.py", "tests/test_b.py"]
+    report, receipt = tmp_path / "report.xml", tmp_path / "positive.json"
+    def put_receipt(paths):
+        receipt.write_text(json.dumps({"version": 1, "passed": {p: 1 for p in paths}}))
+    put_receipt(group)
+    with pytest.raises(bc.Incomplete):
+        bc.positive_cache_files(report, group, "", receipt)
+    a = '<testcase classname="tests.test_a" name="test_a"/>'
+    b = '<testcase classname="tests.test_b.TestB" name="test_b"/>'
+    def put(*cases):
+        report.write_text("<testsuite>" + "".join(cases) + "</testsuite>")
+    put(a, b)
+    assert bc.positive_cache_files(report, group, "2 passed", receipt) == group
+    assert bc.positive_cache_files(report, group, "2 passed, 3 deselected", receipt) == []
+    put(a, b.replace("/>", "><skipped/></testcase>"))
+    put_receipt(group[:1])
+    assert bc.positive_cache_files(report, group, "1 passed, 1 skipped", receipt) == group[:1]
+    put_receipt(group)
+    for cases in [(a,), (a, a, b), (a, b.replace("tests.test_b", "tests.other")),
+                  (a, b.replace("/>", "><failure/></testcase>"))]:
+        put(*cases)
+        with pytest.raises(bc.Incomplete):
+            bc.positive_cache_files(report, group, "", receipt)
+    put(a, b)
+    receipt.write_text(json.dumps({"version": 1, "passed": {group[0]: 2}}))
+    with pytest.raises(bc.Incomplete):
+        bc.positive_cache_files(report, group, "", receipt)
+
+
+def test_exit_zero_without_junit_does_not_certify_or_cache(monkeypatch, tmp_path):
+    _fake_permit(monkeypatch)
+    monkeypatch.setattr(bc.process_budget, "run_bounded",
+                        lambda *a, **k: bc.process_budget.Result("ok", 0, "1 passed"))
+    cache = rc.ResultCache(None)
+    out = bc.certify(["c1"], {"c1": ["src/a.py"]}, tip="t", repo=_repo(tmp_path),
+                     cache=cache, runner=bc.pytest_runner(shards=1))
+    assert out["c1"]["verdict"] == "unverified"
+    assert not cache.passed
+
+
+def test_old_exit_code_only_records_are_not_reused(tmp_path):
+    path = tmp_path / "old-cache.json"
+    path.write_text(json.dumps({"version": 3, "passed": {"tests/test_a.py": "old"}}))
+    assert not rc.ResultCache(path).passed
+
+
+def test_red_batch_reuses_only_complete_passing_siblings(monkeypatch):
+    calls, passed = [], []
+    def fake(cmd, **kwargs):
+        files = [s for s in cmd if s.startswith("tests/")]
+        calls.append(files)
+        if len(files) == 3:
+            report = Path(cmd[cmd.index("--junitxml") + 1])
+            report.write_text('<testsuite><testcase classname="tests.test_a" name="x">'
+                              '<failure/></testcase><testcase classname="tests.test_b" name="x"/>'
+                              '<testcase classname="tests.test_c" name="x"/></testsuite>')
+            # C has a passing case, but its collection was not fully executed.
+            Path(cmd[2]).write_text(json.dumps({"version": 1, "passed": {"tests/test_b.py": 1}}))
+            return bc.process_budget.Result("failed", 1, "FAILED tests/test_a.py::x - AssertionError")
+        _write_junit(cmd)
+        return bc.process_budget.Result("ok", 0, "1 passed")
+    monkeypatch.setattr(bc.process_budget, "run_bounded", fake)
+    _fake_permit(monkeypatch)
+    run = bc.pytest_runner(shards=1, files_per_run=8)
+    run.on_pass = passed.extend
+    assert run(["tests/test_a.py", "tests/test_b.py", "tests/test_c.py"]) == ["tests/test_a.py::x"]
+    assert calls == [["tests/test_a.py", "tests/test_b.py", "tests/test_c.py"], ["tests/test_c.py"]]
+    assert passed == ["tests/test_b.py", "tests/test_c.py"]
+
+
+def test_real_positive_receipt_launcher_does_not_cache_skipped_or_red_files(tmp_path, monkeypatch):
+    import os
+    import subprocess
+
+    # The synthetic child is a separate pytest session. Inherited outer
+    # selection, plugins or basetemp must not suppress cases or erase its input
+    # and output. Keep the inherited receiver/network safety fence intact.
+    monkeypatch.setenv("PYTEST_ADDOPTS", "--collect-only")
+    monkeypatch.setenv("PYTEST_PLUGINS", "nonexistent_outer_pytest_plugin")
+    env = os.environ.copy()
+    for key in ("PYTEST_ADDOPTS", "PYTEST_PLUGINS", "PYTEST_XDIST_WORKER",
+                "PYTEST_XDIST_WORKER_COUNT", "PYTEST_XDIST_TESTRUNUID"):
+        env.pop(key, None)
+    env["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
+    config = tmp_path / "pytest.ini"
+    config.write_text("[pytest]\n", encoding="utf-8")
+    tests = tmp_path / "tests"
+    tests.mkdir()
+    (tests / "test_a.py").write_text("def test_pass(): assert True\n")
+    (tests / "test_b.py").write_text("def test_red(): assert False\n")
+    (tests / "test_c.py").write_text("import pytest\n@pytest.mark.skip(reason='skip')\ndef test_skip(): pass\n")
+    receipt, report = tmp_path / "receipt.json", tmp_path / "junit.xml"
+    launcher = Path(bc.__file__).with_name("batch_pytest_receipt.py")
+    group = ["tests/test_a.py", "tests/test_b.py", "tests/test_c.py"]
+    run = subprocess.run([sys.executable, str(launcher), str(receipt), "-q",
+                          "-c", str(config), "--basetemp", str(tmp_path / "child-tmp"),
+                          "--maxfail=0", "--junitxml", str(report), *group], cwd=tmp_path,
+                         env=env, capture_output=True, text=True, timeout=45)
+    diagnostics = (run.stdout + run.stderr)[-6000:]
+    assert run.returncode == 1, diagnostics
+    assert report.is_file() and receipt.is_file(), diagnostics
+    assert bc.positive_cache_files(report, group, run.stdout, receipt, allow_red=True) == group[:1]
+    import hashlib
+
+    raw = receipt.read_bytes()
+    expected = {"tests/test_a.py::test_pass", "tests/test_b.py::test_red",
+                "tests/test_c.py::test_skip"}
+    assert rc.read_hosted_case_receipt(raw, receipt_sha256=hashlib.sha256(raw).hexdigest(),
+                                      expected_cases=expected) == {
+        "tests/test_a.py::test_pass": "passed", "tests/test_b.py::test_red": "failed",
+        "tests/test_c.py::test_skip": "skipped"}
+
+
+
+def _hosted_git(repo, *args):
+    import subprocess
+
+    return subprocess.run(
+        ["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+         "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false", *args],
+        cwd=repo, check=True, capture_output=True,
+    ).stdout
+
+
+def _hosted_commit(repo):
+    _hosted_git(repo, "add", "-A")
+    _hosted_git(repo, "commit", "-m", "fixture")
+
+
+def test_hosted_repository_fingerprint_tracks_assets_and_collection(tmp_path):
+    repo = _repo(tmp_path)
+    # Canonical bytes even on Windows; this fixture deliberately controls EOLs.
+    for rel, source in FILES.items():
+        (repo / rel).write_bytes(source.encode())
+    _hosted_git(repo, "init")
+    asset = repo / "src" / "player.js"
+    asset.write_bytes(b"const player = 1;\n")
+    _hosted_commit(repo)
+    full = rc.hosted_repository_fingerprint(imp.build_index(repo))
+    assert full is not None
+    first = rc.hosted_repository_fingerprint(imp.build_index(repo), include_indexed=False)
+    assert first is not None
+    # Python contents are handled by the per-test import key, not by this
+    # global supplement; Python path additions still change collection topology.
+    (repo / "src/a.py").write_bytes(b"A = 2\n")
+    _hosted_commit(repo)
+    assert rc.hosted_repository_fingerprint(imp.build_index(repo), include_indexed=False) == first
+    after_python = rc.hosted_repository_fingerprint(imp.build_index(repo))
+    assert after_python is not None and after_python != full
+    asset.write_bytes(b"const player = 2;\n")
+    _hosted_commit(repo)
+    changed = rc.hosted_repository_fingerprint(imp.build_index(repo), include_indexed=False)
+    assert changed is not None and changed != first
+    extra = repo / "tests/test_new.py"
+    extra.write_bytes(b"def test_new(): pass\n")
+    _hosted_commit(repo)
+    added = rc.hosted_repository_fingerprint(imp.build_index(repo), include_indexed=False)
+    assert added is not None and added != changed
+    extra.unlink()
+    _hosted_commit(repo)
+    assert rc.hosted_repository_fingerprint(imp.build_index(repo), include_indexed=False) == changed
+    asset.unlink()
+    _hosted_commit(repo)
+    removed = rc.hosted_repository_fingerprint(imp.build_index(repo), include_indexed=False)
+    assert removed is not None and removed != changed
+
+
+def test_hosted_repository_fingerprint_rejects_dirty_stale_or_hidden_inputs(tmp_path):
+    repo = _repo(tmp_path)
+    # Canonical bytes even on Windows; this fixture deliberately controls EOLs.
+    for rel, source in FILES.items():
+        (repo / rel).write_bytes(source.encode())
+    assert rc.hosted_repository_fingerprint(imp.build_index(repo)) is None
+    _hosted_git(repo, "init")
+    _hosted_commit(repo)
+    idx = imp.build_index(repo)
+    assert rc.hosted_repository_fingerprint(idx) is not None
+    unknown = repo / "fixture.json"
+    unknown.write_bytes(b"{}")
+    assert rc.hosted_repository_fingerprint(idx) is None
+    unknown.unlink()
+    (repo / "src/a.py").write_bytes(b"A = 3\n")
+    assert rc.hosted_repository_fingerprint(idx) is None
+    _hosted_commit(repo)
+    assert rc.hosted_repository_fingerprint(idx) is None
+    current = imp.build_index(repo)
+    assert rc.hosted_repository_fingerprint(current) is not None
+    _hosted_git(repo, "update-index", "--assume-unchanged", "src/a.py")
+    assert rc.hosted_repository_fingerprint(current) is None
+
+
+
+def test_hosted_repository_fingerprint_rejects_clean_filtered_checkout(tmp_path):
+    repo = _repo(tmp_path)
+    # Canonical bytes even on Windows; this fixture deliberately controls EOLs.
+    for rel, source in FILES.items():
+        (repo / rel).write_bytes(source.encode())
+    _hosted_git(repo, "init")
+    (repo / ".gitattributes").write_bytes(b"*.py text eol=crlf\n")
+    # Write canonical LF bytes, commit, then request the actual CRLF checkout.
+    for rel in FILES:
+        (repo / rel).write_bytes(FILES[rel].encode())
+    _hosted_commit(repo)
+    idx = imp.build_index(repo)
+    assert rc.hosted_repository_fingerprint(idx) is not None
+    (repo / "src/a.py").unlink()
+    _hosted_git(repo, "checkout", "--", "src/a.py")
+    assert (repo / "src/a.py").read_bytes() == b"A = 1\r\n"
+    assert _hosted_git(repo, "status", "--porcelain") == b""
+    assert rc.hosted_repository_fingerprint(idx) is None
+    assert rc.hosted_repository_fingerprint(imp.build_index(repo)) is None
+
+
+def test_hosted_observations_require_verified_current_complete_pass():
+    from dataclasses import replace
+
+    row = rc.HostedObservation(
+        case="tests/test_a.py::test_a", input_key="a" * 64,
+        environment_key="b" * 64, selector_key="c" * 64, source_sha="d" * 40,
+        run_id=10, attempt=1, artifact_sha256="e" * 64,
+        completed_at=1000, outcome="passed", complete=True)
+
+    def lookup(rows, **overrides):
+        kwargs = dict(case=row.case, input_key=row.input_key,
+                      environment_key=row.environment_key, selector_key=row.selector_key,
+                      now=1100, verify=lambda observation: True)
+        kwargs.update(overrides)
+        return rc.reusable_hosted_observation(rows, **kwargs)
+
+    assert lookup([row]) == row
+    assert lookup([row], verify=lambda observation: False) is None
+    assert lookup([row], now=1000 + 7 * 24 * 60 * 60 + 1) is None
+    assert lookup([row], now=999) is None
+    assert lookup([row], input_key="f" * 64) is None
+    assert lookup([row], environment_key="f" * 64) is None
+    assert lookup([row], selector_key="f" * 64) is None
+    assert lookup([replace(row, complete=False)]) is None
+    assert lookup([replace(row, artifact_sha256="invalid")]) is None
+    for outcome in ("failed", "error", "skipped", "xfail", "incomplete"):
+        newer = replace(row, outcome=outcome, attempt=2, completed_at=1050)
+        assert lookup([row, newer]) is None
+        assert lookup([newer, row]) is None
+        assert lookup([row, newer], verify=lambda observation: observation == row) is None
+    assert lookup([row, replace(row, outcome="failed")]) is None
+    changed = replace(row, input_key="f" * 64, run_id=11, completed_at=1050)
+    assert lookup([changed, row]) is None
+    assert lookup([row, changed], input_key=changed.input_key) == changed
+
+
+def test_hosted_case_receipt_requires_complete_independent_collection_and_digest():
+    import hashlib
+
+    node = "tests/test_a.py::test_a"
+    good = [["setup", "passed"], ["call", "passed"], ["teardown", "passed"]]
+    data = {"version": 1, "passed": {"tests/test_a.py": 1},
+            "case_receipt": {"version": 1, "exitstatus": 0,
+                             "collected": [node], "phases": {node: good}}}
+
+    def check(expected=None):
+        raw = json.dumps(data).encode()
+        return rc.read_hosted_case_receipt(
+            raw, receipt_sha256=hashlib.sha256(raw).hexdigest(),
+            expected_cases={node} if expected is None else expected)
+
+    assert check() == {node: "passed"}
+    assert check({node, "tests/test_a.py::test_b"}) is None
+    raw = json.dumps(data).encode()
+    assert rc.read_hosted_case_receipt(
+        raw, receipt_sha256="0" * 64, expected_cases={node}) is None
+    receipt = data["case_receipt"]
+    receipt["collected"] = [node, node]
+    assert check() is None
+    receipt["collected"] = [node]
+    receipt["phases"][node] = good[:2]
+    assert check() is None  # missing teardown contradicts green exit
+    receipt["exitstatus"] = 1
+    assert check() == {node: "incomplete"}
+    receipt["phases"][node] = [good[0], good[0], good[2]]
+    assert check() is None
+    receipt["phases"][node] = [good[0], ["call", "xfail-or-xpass"], good[2]]
+    assert check() == {node: "xfail"}
+    raw = b'{"version":1,"version":1}'
+    assert rc.read_hosted_case_receipt(
+        raw, receipt_sha256=hashlib.sha256(raw).hexdigest(), expected_cases={node}) is None

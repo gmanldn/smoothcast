@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable
 import hashlib
+from itertools import islice
 import threading
 import time
 from typing import Any
@@ -51,17 +52,20 @@ class DiscoveryAdapter:
         self.updates = 0
 
     def update(self, cast_devices: Iterable[Any], dlna_renderers: Iterable[Any]) -> bool:
-        """Record one scan result. Returns True when the set of receivers changed."""
+        """Record one scan result. Returns True when receiver identity or advertised evidence changes."""
         now = self._clock()
         entries: dict[str, dict[str, Any]] = {}
-        for device in list(cast_devices or ())[:_MAX]:
+        for device in islice(cast_devices or (), _MAX):
             host = str(getattr(device, "host", "") or "")
-            port = int(getattr(device, "port", 0) or CAST_PORT)
+            try:
+                port = int(getattr(device, "port", 0) or CAST_PORT)
+            except (TypeError, ValueError, OverflowError):
+                port = 0
             entries[cast_id(device)] = {
                 "kind": "cast", "name": str(getattr(device, "name", "") or "Chromecast"),
                 "model": str(getattr(device, "model", "") or ""),
                 "probe": _probe_target(host, port), "formats": ("video/mp4", "audio/mpeg")}
-        for renderer in list(dlna_renderers or ())[:_MAX]:
+        for renderer in islice(dlna_renderers or (), _MAX):
             try:
                 parts = urlsplit(str(getattr(renderer, "location", "") or ""))
                 host = str(getattr(renderer, "host", "") or parts.hostname or "")
@@ -74,7 +78,8 @@ class DiscoveryAdapter:
                 "probe": _probe_target(host, port), "formats": ("video/mp4",)}
         with self._lock:
             changed = set(entries) != self._present or any(
-                self._known.get(k, {}).get("name") != v["name"] for k, v in entries.items())
+                any(self._known.get(k, {}).get(field) != value for field, value in v.items())
+                for k, v in entries.items())
             for key, value in entries.items():
                 self._known[key] = {**value, "last": now}
             for key in self._present - set(entries):

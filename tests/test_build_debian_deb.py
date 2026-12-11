@@ -1,0 +1,116 @@
+"""Native Debian package assembly tests using a synthetic frozen payload."""
+import os
+from pathlib import Path
+import platform
+import shutil
+import stat
+import subprocess
+
+import pytest
+
+from scripts.ci.build_debian_deb import build
+
+pytestmark = pytest.mark.skipif(
+    platform.machine() not in {"x86_64", "AMD64"}
+    or not shutil.which("dpkg-deb") or not Path("/etc/os-release").is_file()
+    or 'VERSION_ID="13"' not in Path("/etc/os-release").read_text(encoding="utf-8")
+    or "ID=debian" not in Path("/etc/os-release").read_text(encoding="utf-8").splitlines(),
+    reason="native Debian 13 packaging fixture",
+)
+
+
+@pytest.fixture
+def inputs(tmp_path):
+    payload = tmp_path / "payload"
+    payload.mkdir()
+    for name in ("SmoothCast", "SmoothCastCLI"):
+        path = payload / name
+        path.write_bytes(b"#!/bin/sh\nexit 0\n")
+        path.chmod(0o755)
+    (payload / "alias").symlink_to("SmoothCast")
+    notice = tmp_path / "copyright"
+    notice.write_text("Synthetic fixture only\n", encoding="utf-8")
+    return payload, tmp_path / "out", notice
+
+
+def assemble(inputs, **overrides):
+    payload, output, notice = inputs
+    kwargs = dict(version="2.8.0", dependencies="ffmpeg, libc6",
+                  copyright_notice=notice, maintainer="Fixture <fixture@example.invalid>")
+    kwargs.update(overrides)
+    return build(payload, output, **kwargs)
+
+
+def test_native_package_metadata_and_layout(inputs, tmp_path):
+    result = assemble(inputs)
+    assert result.name == "smoothcast_2.8.0_amd64.deb"
+    for field, expected in (("Package", "smoothcast"), ("Version", "2.8.0"),
+                            ("Architecture", "amd64"), ("Depends", "ffmpeg, libc6")):
+        actual = subprocess.check_output(["dpkg-deb", "-f", str(result), field], text=True)
+        assert actual.strip() == expected
+    extracted = tmp_path / "extracted"
+    subprocess.run(["dpkg-deb", "-x", str(result), str(extracted)], check=True)
+    assert (extracted / "usr/lib/smoothcast/alias").readlink() == Path("SmoothCast")
+    assert (extracted / "usr/bin/smoothcast").stat().st_mode & 0o111
+    assert (extracted / "usr/share/doc/smoothcast/copyright").read_bytes() == inputs[2].read_bytes()
+    with pytest.raises(FileExistsError):
+        assemble(inputs)
+
+
+@pytest.mark.parametrize("overrides", [dict(version="../2.8.0"), dict(version="02.8.0"),
+                                     dict(dependencies="ffmpeg\nMaintainer: injected"),
+                                     dict(dependencies=""), dict(maintainer="Not an email")])
+def test_refuses_bad_control_fields(inputs, overrides):
+    with pytest.raises(ValueError):
+        assemble(inputs, **overrides)
+    assert not inputs[1].exists()
+
+
+def test_refuses_outside_symlink(inputs, tmp_path):
+    (inputs[0] / "outside").symlink_to(tmp_path / "copyright")
+    with pytest.raises(ValueError, match="unsafe payload symlink"):
+        assemble(inputs)
+    assert not inputs[1].exists()
+
+
+def test_refuses_privileged_executable(inputs):
+    (inputs[0] / "SmoothCast").chmod(0o4755)
+    with pytest.raises(ValueError, match="unsafe payload entry"):
+        assemble(inputs)
+
+
+def test_refuses_missing_payload_executable(inputs):
+    (inputs[0] / "SmoothCastCLI").unlink()
+    with pytest.raises(ValueError, match="missing native executable"):
+        assemble(inputs)
+
+
+@pytest.mark.parametrize("umask", [0o022, 0o077])
+def test_package_modes_are_independent_of_builder_permissions(inputs, tmp_path, umask):
+    payload = inputs[0]
+    (payload / "SmoothCast").chmod(0o777)
+    nested = payload / "assets"
+    nested.mkdir(mode=0o777)
+    nested.chmod(0o777)
+    data = nested / "data.txt"
+    data.write_text("fixture", encoding="ascii")
+    data.chmod(0o666)
+    previous = os.umask(umask)
+    try:
+        result = assemble(inputs)
+    finally:
+        os.umask(previous)
+    extracted = tmp_path / "permissions"
+    subprocess.run(["dpkg-deb", "-x", str(result), str(extracted)], check=True)
+    for rel in ("usr", "usr/lib", "usr/lib/smoothcast", "usr/lib/smoothcast/assets",
+                "usr/bin", "usr/share/doc/smoothcast"):
+        assert stat.S_IMODE((extracted / rel).stat().st_mode) == 0o755
+    for rel in ("usr/lib/smoothcast/SmoothCast", "usr/bin/smoothcast"):
+        assert stat.S_IMODE((extracted / rel).stat().st_mode) == 0o755
+    assert stat.S_IMODE((extracted / "usr/lib/smoothcast/assets/data.txt").stat().st_mode) == 0o644
+    assert stat.S_IMODE((extracted / "usr/share/doc/smoothcast/copyright").stat().st_mode) == 0o644
+    assert (extracted / "usr/lib/smoothcast/alias").readlink() == Path("SmoothCast")
+    assert stat.S_IMODE(data.stat().st_mode) == 0o666
+    assert stat.S_IMODE((payload / "SmoothCast").stat().st_mode) == 0o777
+    listing = subprocess.check_output(["dpkg-deb", "--contents", str(result)], text=True)
+    assert all(row.split()[1] == "root/root" for row in listing.splitlines())

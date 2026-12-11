@@ -142,7 +142,7 @@ def _main() -> int:
     # Default: start (or find) the windowless service and open the web UI (#2007).
     import browser_open
     import daemon_launch
-    return daemon_launch.main(sys.argv[1:], opener=browser_open.make_opener())
+    return daemon_launch.main(sys.argv[1:], opener=browser_open.launch_opener())
 
 
 if __name__ == "__main__":

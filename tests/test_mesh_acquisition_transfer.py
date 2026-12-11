@@ -226,3 +226,245 @@ def test_fetch_survives_non_ascii_token_without_raising_value_error(server, tmp_
         transfer.fetch("127.0.0.1", server.port, "job-00000001", "té" * 10, tmp_path / "out.mp4",
                        expect_size=10, expect_sha="0" * 64, attempts=1)
     assert not list(tmp_path.glob("*.part"))
+
+@pytest.mark.parametrize("same_digest", [False, True])
+def test_superseded_transfer_cannot_enqueue_or_revoke_new_worker(tmp_path, same_digest):
+    ledger = core.AssignmentLedger()
+    job = "job-00000001"
+    ledger.create(job, core.source_key("youtube", VIDEO), 0.0)
+    ledger.assign(job, "worker-a", 0.0)
+    ledger.finished(job, "worker-a", 1, SHA, 1.0)
+    calls, delivered, fetched = [], [], []
+    replacement = DATA if same_digest else b"different verified media"
+    replacement_sha = hashlib.sha256(replacement).hexdigest()
+
+    def send(node, msg):
+        calls.append((node, msg["t"], msg["gen"]))
+        return {"ok": True, "port": 12345, "token": "t" * 24,
+                "size": len(DATA if msg["gen"] == 1 else replacement), "ext": ".mp4"}
+
+    def fetcher(host, port, jid, token, destination, *, expect_size, expect_sha):
+        fetched.append((destination, expect_sha))
+        if len(fetched) == 1:
+            assert expect_sha == SHA
+            destination.write_bytes(DATA)
+            ledger.mark_ambiguous(job, "worker-a", 1)
+            ledger.resolve_ambiguous(job, executor_confirmed_stopped=True)
+            ledger.assign(job, "worker-b", 2.0)
+            ledger.finished(job, "worker-b", 2, replacement_sha, 3.0)
+        else:
+            assert expect_sha == replacement_sha
+            destination.write_bytes(replacement)
+        return destination
+
+    host = wire.HostCoordinator(ledger, send)
+    collector = transfer.TransferHost(host, tmp_path, lambda node: "127.0.0.1",
+                                      lambda jid, path: delivered.append(path), fetcher=fetcher)
+    assert collector.collect(job) == "failed"
+    assert not delivered and not fetched[0][0].exists()
+    assert calls == [("worker-a", "ticket", 1)]
+    assert ledger.jobs[job].state == "transfer" and not ledger.jobs[job].enqueued
+    assert collector.collect(job) == "queued"
+    assert len(delivered) == 1 and delivered[0].read_bytes() == replacement
+    assert fetched[0][0] != fetched[1][0]
+    assert calls[-2:] == [("worker-b", "ticket", 2), ("worker-b", "cancel", 2)]
+
+
+def test_cancel_during_fetch_discards_verified_but_unaccepted_copy(tmp_path):
+    ledger = core.AssignmentLedger()
+    job = "job-00000001"
+    ledger.create(job, core.source_key("youtube", VIDEO), 0.0)
+    ledger.assign(job, NODE, 0.0)
+    ledger.finished(job, NODE, 1, SHA, 1.0)
+    calls, delivered = [], []
+
+    def send(node, msg):
+        calls.append(msg["t"])
+        return {"ok": True, "port": 12345, "token": "t" * 24,
+                "size": len(DATA), "ext": ".mp4"}
+
+    def fetcher(host, port, jid, token, destination, **kwargs):
+        destination.write_bytes(DATA)
+        ledger.cancel(job)
+        return destination
+
+    collector = transfer.TransferHost(wire.HostCoordinator(ledger, send), tmp_path,
+                                      lambda node: "127.0.0.1",
+                                      lambda jid, path: delivered.append(path), fetcher=fetcher)
+    assert collector.collect(job) == "not_ready"
+    assert ledger.jobs[job].state == "cancelled"
+    assert not delivered and not list(tmp_path.iterdir())
+    assert calls == ["ticket"]
+
+
+def test_overlapping_collection_cannot_touch_same_destination(tmp_path):
+    ledger = core.AssignmentLedger()
+    job = "job-00000001"
+    ledger.create(job, core.source_key("youtube", VIDEO), 0.0)
+    ledger.assign(job, NODE, 0.0)
+    ledger.finished(job, NODE, 1, SHA, 1.0)
+    calls, delivered = [], []
+
+    def send(node, msg):
+        calls.append(msg["t"])
+        return {"ok": True, "port": 12345, "token": "t" * 24,
+                "size": len(DATA), "ext": ".mp4"}
+
+    def fetcher(host, port, jid, token, destination, **kwargs):
+        assert collector.collect(job) == "not_ready"
+        destination.write_bytes(DATA)
+        return destination
+
+    collector = transfer.TransferHost(wire.HostCoordinator(ledger, send), tmp_path,
+                                      lambda node: "127.0.0.1",
+                                      lambda jid, path: delivered.append(path), fetcher=fetcher)
+    assert collector.collect(job) == "queued"
+    assert len(delivered) == 1 and delivered[0].read_bytes() == DATA
+    assert calls == ["ticket", "cancel"]
+    assert not collector._collecting
+    assert collector.collect(job) == "not_ready"
+
+
+def test_background_rate_is_conservative_and_recovers():
+    rate = transfer.background_rate
+    mib = 1 << 20
+    assert rate({}) == 2 * mib
+    assert rate({"kind": "wired", "speed_mbps": 1000}) == 16 * mib
+    assert rate({"kind": "wifi", "speed_mbps": 1000}) == 4 * mib
+    assert rate({"kind": "wifi", "speed_mbps": 1000,
+                 "wifi": {"quality_percent": 25}}) == mib
+    assert rate({"kind": "wired", "speed_mbps": 1000,
+                 "errors_per_s": 2}) == mib
+    assert rate({"kind": "wired", "speed_mbps": 1000,
+                 "errors_per_s": 0}) == 16 * mib
+    assert rate({"kind": "wired", "speed_mbps": 10}) < mib
+
+
+def test_shared_background_pacer_reserves_aggregate_budget():
+    now = [100.0]
+    waits = []
+    pacer = transfer._BackgroundPacer(lambda: 1024,
+                                      clock=lambda: now[0])
+    def wait(seconds):
+        waits.append(seconds)
+        return False
+    # Both callers see the same clock, as concurrent handlers can.
+    assert pacer.admit(256, wait)
+    assert pacer.admit(256, wait)
+    assert waits == [0.25, 0.5]
+    now[0] = 102
+    assert pacer.admit(256, wait)
+    assert waits[-1] == 0.25
+    assert not pacer.admit(256, lambda seconds: True)
+
+
+def test_background_server_paces_each_chunk(server, tmp_path, monkeypatch):
+    data = b"x" * (transfer.SEND_CHUNK * 2 + 17)
+    job, token, _ = served(server, tmp_path, data=data)
+    calls = []
+    monkeypatch.setattr(server._pacer, "admit",
+                        lambda size, wait: calls.append(size) or True)
+    dest = tmp_path / "paced.mp4"
+    transfer.fetch("127.0.0.1", server.port, job, token, dest,
+                   expect_size=len(data), expect_sha=hashlib.sha256(data).hexdigest())
+    assert calls == [transfer.SEND_CHUNK, transfer.SEND_CHUNK, 17]
+    assert dest.read_bytes() == data
+
+
+def test_background_transfer_telemetry_counts_written_payload(server, tmp_path):
+    initial = server.diagnostics()
+    assert initial["active_transfers"] == initial["bytes_sent"] == 0
+    job, token, _ = served(server, tmp_path)
+    transfer.fetch("127.0.0.1", server.port, job, token, tmp_path / "telemetry.mp4",
+                   expect_size=len(DATA), expect_sha=SHA)
+    final = server.diagnostics()
+    assert final["bytes_sent"] == len(DATA)
+    assert final["rate_bytes_s"] > 0
+    assert final["pacing_wait_s"] >= 0
+    assert set(final) == {"active_transfers", "bytes_sent", "rate_bytes_s", "pacing_wait_s"}
+    assert server.diagnostics()["bytes_sent"] == len(DATA)
+
+
+def test_background_pacer_reports_rate_and_actual_wait():
+    now = [100.0]
+    pacer = transfer._BackgroundPacer(lambda: 1024, clock=lambda: now[0])
+    def wait(delay):
+        now[0] += delay
+        return False
+    assert pacer.admit(256, wait)
+    assert pacer.diagnostics() == {"rate_bytes_s": 1024, "pacing_wait_s": 0.25}
+    assert not pacer.admit(256, lambda _: True)
+    assert pacer.diagnostics()["pacing_wait_s"] == 0.25
+
+
+@pytest.mark.parametrize("replace", [False, True])
+def test_revocation_during_pacing_stops_active_payload(server, tmp_path, monkeypatch, replace):
+    job, token, path = served(server, tmp_path, data=b"x" * (transfer.SEND_CHUNK + 1))
+    original = server._pacer.admit
+    replacement = []
+    def admit(size, wait):
+        if replace:
+            replacement.append(server.register(job, path, path.stat().st_size))
+        else:
+            server.revoke(job)
+        return True
+
+    monkeypatch.setattr(server._pacer, "admit", admit)
+    conn = http.client.HTTPConnection("127.0.0.1", server.port, timeout=3)
+    try:
+        conn.request("GET", f"/acq/{job}/{token}")
+        response = conn.getresponse()
+        assert response.status == 200
+        assert response.read(1) == b""
+    finally:
+        conn.close()
+    assert server.diagnostics()["bytes_sent"] == 0
+    monkeypatch.setattr(server._pacer, "admit", original)
+    if replace:
+        data = path.read_bytes()
+        dest = tmp_path / "replacement.mp4"
+        transfer.fetch("127.0.0.1", server.port, job, replacement[0], dest,
+                       expect_size=len(data), expect_sha=hashlib.sha256(data).hexdigest())
+        assert dest.read_bytes() == data
+
+
+def test_receiving_cancellation_discards_partial_and_stops_reading(server, tmp_path, monkeypatch):
+    import threading
+    data = b"x" * (transfer.SEND_CHUNK * 4)
+    job, token, _ = served(server, tmp_path, data=data)
+    cancelled = threading.Event()
+    def admit(size, wait):
+        cancelled.set()
+        return True
+    monkeypatch.setattr(server._pacer, "admit", admit)
+    dest = tmp_path / "cancelled.mp4"
+    with pytest.raises(transfer.TransferCancelled):
+        transfer.fetch("127.0.0.1", server.port, job, token, dest,
+                       expect_size=len(data), expect_sha=hashlib.sha256(data).hexdigest(),
+                       cancelled=cancelled.is_set)
+    assert not dest.exists()
+    assert not dest.with_name(dest.name + ".part").exists()
+
+
+def test_collection_cancellation_after_fetch_never_enqueues(tmp_path):
+    import threading
+    cancelled = threading.Event()
+    ledger = core.AssignmentLedger()
+    job = "job-00000001"
+    ledger.create(job, core.source_key("youtube", VIDEO), 0.0)
+    ledger.assign(job, NODE, 0.0)
+    ledger.finished(job, NODE, 1, SHA, 1.0)
+    def send(node, msg):
+        return {"ok": True, "port": 12345, "token": "t" * 24,
+                "size": len(DATA), "ext": ".mp4"}
+    def fetcher(host, port, jid, token, destination, **kwargs):
+        assert kwargs["cancelled"]() is False
+        destination.write_bytes(DATA)
+        cancelled.set()
+        return destination
+    collector = transfer.TransferHost(wire.HostCoordinator(ledger, send), tmp_path,
+                                      lambda node: "127.0.0.1",
+                                      lambda *a: pytest.fail("cancelled delivery"), fetcher=fetcher)
+    assert collector.collect(job, cancelled=cancelled.is_set) == "cancelled"
+    assert not ledger.jobs[job].enqueued
+    assert not list(tmp_path.iterdir())

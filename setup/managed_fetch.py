@@ -15,6 +15,7 @@ import http.client
 import json
 import os
 from collections import OrderedDict
+from datetime import datetime, timezone
 from pathlib import Path
 import re
 import shutil
@@ -28,6 +29,7 @@ API = f"https://api.github.com/repos/{REPO}"
 ARCHIVE = f"https://codeload.github.com/{REPO}/tar.gz/{{sha}}"
 HOSTS = ("api.github.com", "codeload.github.com")
 MAX_BYTES = 256 * 1024 * 1024
+ARCHIVE_BUDGET_S = 120.0  # elapsed transfer budget, checked between bounded reads
 MAX_JSON = 1024 * 1024
 # Ancestry (#3003, #2985): never a single large GitHub `compare` answer (it grows with the gap and
 # its `files` list is unbounded). Walk the tip's commit list in fixed-size pages instead; every
@@ -49,6 +51,38 @@ _CACHE_MAX = 32
 
 class FetchError(RuntimeError):
     """The archive could not be fetched, bounded or verified."""
+
+
+class RateLimitError(FetchError):
+    """GitHub explicitly asked this client to stop making REST requests."""
+
+    def __init__(self, status: int, headers):
+        self.reset_at = None
+        headers = headers or {}
+        try:
+            reset = int(headers.get("X-RateLimit-Reset", "0"))
+            if 0 < reset < 253402300799:
+                self.reset_at = reset
+        except (TypeError, ValueError):
+            pass
+        try:
+            retry = int(headers.get("Retry-After", "0"))
+            if 0 < retry <= 86400:
+                self.reset_at = max(self.reset_at or 0, int(time.time()) + retry)
+        except (TypeError, ValueError):
+            pass
+        detail = f"HTTP {status} (GitHub API rate limit exhausted)"
+        limit = headers.get("X-RateLimit-Limit", "")
+        if isinstance(limit, str) and re.fullmatch(r"[0-9]{1,8}", limit):
+            if headers.get("X-RateLimit-Remaining") == "0":
+                detail += f"; 0/{limit} requests remaining"
+        if self.reset_at:
+            try:
+                reset_text = datetime.fromtimestamp(self.reset_at, timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+                detail += f"; retry after {reset_text}"
+            except (OSError, OverflowError, ValueError):
+                self.reset_at = None
+        super().__init__(detail + " fetching api.github.com")
 
 
 def official_url(url: object) -> bool:
@@ -85,7 +119,22 @@ def _open(url: str, opener, accept: str, timeout: float, etag: str = ""):
     try:
         return (opener or default_open)(request, timeout=timeout)
     except (OSError, http.client.HTTPException) as exc:
-        raise FetchError(f"{type(exc).__name__} fetching {url.split('/')[2]}") from exc
+        host = url.split("/")[2]
+        if isinstance(exc, urllib.error.HTTPError):
+            detail = f"HTTP {exc.code}"
+            headers = exc.headers or {}
+            if host == "api.github.com" and (
+                exc.code == 429 or exc.code == 403 and (
+                    headers.get("X-RateLimit-Remaining") == "0" or headers.get("Retry-After")
+                )
+            ):
+                raise RateLimitError(exc.code, headers) from exc
+        elif isinstance(exc, urllib.error.URLError):
+            # Report the exception category, never proxy URLs or credentials.
+            detail = f"URLError ({type(exc.reason).__name__})"
+        else:
+            detail = type(exc).__name__
+        raise FetchError(f"{detail} fetching {host}") from exc
 
 
 def _json(url: str, opener, timeout: float = 15.0, limit: int = MAX_JSON, cache: bool = True):
@@ -124,14 +173,21 @@ def _decode(raw: bytes):
     return data
 
 
+def latest_tip_checked(opener=None, branch: str = "develop") -> str:
+    """Exact official tip, retaining safe diagnostics for explicit maintenance."""
+    data = _json(f"{API}/commits/{branch}", opener)
+    sha = data.get("sha") if isinstance(data, dict) else None
+    if not isinstance(sha, str) or not _SHA.fullmatch(sha):
+        raise FetchError("official GitHub tip response did not contain an exact commit SHA")
+    return sha
+
+
 def latest_tip(opener=None, branch: str = "develop") -> str | None:
     """Exact tip of ``branch`` or None (offline, rate-limited, odd answer)."""
     try:
-        data = _json(f"{API}/commits/{branch}", opener)
-        sha = data.get("sha") if isinstance(data, dict) else None
+        return latest_tip_checked(opener, branch)
     except FetchError:
         return None
-    return sha if isinstance(sha, str) and _SHA.fullmatch(sha) else None
 
 
 def recent_history(count: int, opener=None, branch: str = "develop") -> list[str]:
@@ -144,7 +200,8 @@ def recent_history(count: int, opener=None, branch: str = "develop") -> list[str
 
 
 def is_forward(installed: str | None, tip: str, opener=None, *, max_pages: int = MAX_WALK_PAGES,
-               budget_s: float = WALK_BUDGET_S, clock=time.monotonic) -> bool:
+               budget_s: float = WALK_BUDGET_S, clock=time.monotonic,
+               raise_rate_limit: bool = False) -> bool:
     """``installed`` is an ancestor of (or equal to) ``tip``; unknown installed allowed.
 
     Bounded: pages of ``WALK_PAGE`` commits reachable from ``tip`` are read newest first until
@@ -164,9 +221,15 @@ def is_forward(installed: str | None, tip: str, opener=None, *, max_pages: int =
         try:
             data = _json(f"{API}/commits?sha={tip}&per_page={WALK_PAGE}&page={page}", opener,
                          limit=MAX_PAGE_JSON, cache=False)
+        except RateLimitError:
+            if raise_rate_limit:
+                raise
+            return False
         except FetchError:
             return False
-        shas = [item.get("sha") for item in data if isinstance(item, dict)] if isinstance(data, list) else []
+        if not isinstance(data, list):
+            return False  # an invalid API payload cannot prevent an independent proof
+        shas = [item.get("sha") for item in data if isinstance(item, dict)]
         if (len(shas) != len(data) or len(shas) > WALK_PAGE
                 or not all(isinstance(x, str) and _SHA.fullmatch(x) for x in shas)
                 or (page == 1 and (not shas or shas[0] != tip))):
@@ -223,10 +286,21 @@ def fetch_stage(stage_root: Path, tip: str, opener=None) -> Path:
         raise FetchError(f"staging failed: {type(exc).__name__}") from exc
     try:
         archive = scratch / "source.tar.gz"
+        deadline = time.monotonic() + ARCHIVE_BUDGET_S
         with _open(ARCHIVE.format(sha=tip), opener, "application/octet-stream", 60.0) as response, \
                 open(archive, "wb") as out:
             total = 0
-            for chunk in iter(lambda: response.read(1 << 20), b""):
+            # HTTPResponse.read1 returns available bytes without waiting to fill
+            # the whole buffer. Retain read for compatible injected transports.
+            read = getattr(response, "read1", response.read)
+            while True:
+                if time.monotonic() >= deadline:
+                    raise FetchError("archive transfer exceeded its time budget")
+                chunk = read(1 << 20)
+                if time.monotonic() >= deadline:
+                    raise FetchError("archive transfer exceeded its time budget")
+                if not chunk:
+                    break
                 total += len(chunk)
                 if total > MAX_BYTES:
                     raise FetchError("archive larger than the allowed size")
@@ -236,7 +310,7 @@ def fetch_stage(stage_root: Path, tip: str, opener=None) -> Path:
             managed_archive.unpack_archive(archive, tree, strip_prefix=f"smoothcast-{tip}")
         except managed_generations.StageError as exc:
             raise FetchError(f"archive refused: {exc}") from exc
-        (tree / MARKER).write_text(f"{tip}\n{date}\n", encoding="utf-8")
+        (tree / MARKER).write_bytes(f"{tip}\n{date}\n".encode("ascii"))
         if final.exists() or final.is_symlink():
             verify_stage(final, tip)
         else:

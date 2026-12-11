@@ -6,6 +6,8 @@ identity. Provider I/O runs in the caller's existing bounded background worker.
 """
 from __future__ import annotations
 
+import time
+
 from config_defaults import DEFAULTS
 from external_duration import DurationResolver
 from playback_state import (MAX_EXTERNAL_RUNTIME, ExternalDuration, external_display_duration, external_title_identity,
@@ -18,25 +20,35 @@ def _valid_duration(seconds):
 
 
 class Observation:
-    def __init__(self, provider, start):
+    def __init__(self, provider, start, *, clock=time.monotonic, knowledge=None):
         self.provider = provider
+        self.knowledge = knowledge
         self._key = None
         self.generation = 0
+        # One superseded provider call may still be unwinding. Reserve a second
+        # bounded slot so the current stream need not wait for that network I/O.
         self._resolver = DurationResolver(self._lookup, start, generation_aware=True,
-                                          max_inflight=1)
+                                          max_inflight=2, negative_ttl=2.0,
+                                          negative_ttl_max=60.0, clock=clock)
 
     def _lookup(self, identity, generation):
-        if generation != self.generation:
-            return None
         key = self._key
-        if key is None:
+        if key is None or key[1] != identity or generation != self.generation:
             return None
-        _receiver, _identity, _session, query, youtube_id, network = key
+        _receiver, _identity, _session, query, youtube_id, network, finite_hint = key
         cancelled = lambda: generation != self.generation  # noqa: E731
-        seconds = None
-        if youtube_id and callable(getattr(self.provider, "youtube_duration", None)):
+        from media_knowledge import identity_key
+        cache = self.knowledge
+        video_key = identity_key(youtube_id) if youtube_id else None
+        seconds = cache.get(video_key) if cache is not None and video_key else None
+        if not _valid_duration(seconds) and cache is not None and video_key and finite_hint and not cancelled():
+            seconds = cache.remembered_video_duration(video_key)
+        if (not _valid_duration(seconds) and youtube_id and not cancelled()
+                and callable(getattr(self.provider, "youtube_duration", None))):
             try:
                 seconds = self.provider.youtube_duration(youtube_id, cancelled)
+                if cache is not None and _valid_duration(seconds) and not cancelled():
+                    cache.put(video_key, seconds)
             except (OSError, ValueError, TimeoutError):
                 pass  # provider failure must not prevent the next qualified stage
         local = getattr(self.provider, "library_duration", None)
@@ -45,10 +57,14 @@ class Observation:
                 seconds = local(query, cancelled)  # local library: no third party, no consent
             except (OSError, ValueError, TimeoutError):
                 pass
+        if not _valid_duration(seconds) and query and cache is not None and not cancelled():
+            seconds = cache.title_duration(query)
         if not _valid_duration(seconds) and query and network and not cancelled():
             lookup = getattr(self.provider, "title_duration", None)
             if callable(lookup):
                 seconds = lookup(query, cancelled)
+                if cache is not None and _valid_duration(seconds) and not cancelled():
+                    cache.put_title(query, seconds)
         if not _valid_duration(seconds) or cancelled():
             return None
         return ExternalDuration(identity, generation, seconds)
@@ -59,12 +75,14 @@ class Observation:
             self.generation += 1
 
     def observe(self, info, receiver, *, enabled, title_enabled=False, request=True):
-        youtube_id = external_video_identity(info) if enabled else None
+        from playback_state import external_is_mirroring
+        youtube_id = external_video_identity(info) if enabled and not external_is_mirroring(info) else None
         local = callable(getattr(self.provider, "library_duration", None))
-        query = external_title_query(info) if (title_enabled or local) else None
+        query = external_title_query(info) if (title_enabled or local or self.knowledge is not None) else None
         identity = youtube_id or (external_title_identity(info) if query else None)
         media_session = info.get("media_session_id") if isinstance(info, dict) else None
-        key = (receiver, identity, media_session, query, youtube_id, bool(title_enabled)) if identity else None
+        finite_hint = bool(youtube_id and isinstance(info, dict) and info.get("stream_type") == "BUFFERED")
+        key = (receiver, identity, media_session, query, youtube_id, bool(title_enabled), finite_hint) if identity else None
         if key != self._key:
             self._key = key
             self.generation += 1
@@ -72,16 +90,31 @@ class Observation:
             return None, self.generation
         if request:
             self._resolver.request(identity, self.generation)
-        return self._resolver.get(identity, self.generation), self.generation
+        result = self._resolver.get(identity, self.generation)
+        if result is None and self.knowledge is not None:
+            from media_knowledge import identity_key
+            # Exact public video or film/episode only. Bare titles require the
+            # background ambiguity check across editions. The worker still
+            # runs and can replace a title estimate with a local library match.
+            exact = identity_key(youtube_id, query)
+            seconds = self.knowledge.peek(exact)
+            if _valid_duration(seconds):
+                result = ExternalDuration(identity, self.generation, seconds)
+        return result, self.generation
 
 
 LOOKUP_KEY = "external_duration_lookup"
 TITLE_LOOKUP_KEY = "external_title_duration_lookup"
 
 
-def label(info, total, provenance):
+def label(info, total, provenance, *, catalogue_runtime=0.0):
     from playback_state import external_length_label
 
+    if provenance == "mirroring":
+        if catalogue_runtime > 0:
+            text = external_length_label({"duration": catalogue_runtime})
+            return f"{text} film runtime (estimated)"
+        return "Tab mirroring"
     if provenance == "live":
         return "Live"
     if total <= 0:

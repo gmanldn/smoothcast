@@ -25,7 +25,7 @@ promise, the guarantees behind it and the honest limits today.
 5. **It stays yours.** No account, no cloud, no tracking, never reachable from
    outside your home. Being on the home Wi-Fi is the invitation: SmoothCast
    trusts the people on your LAN (see the [trust model](VISION.md#trust-model-the-trusted-home-lan)).
-   The room PIN that exists today is being made optional.
+   The House PIN is optional; trusted-LAN rooms can be PIN-free.
 
 The long-term direction — one mesh of nodes, web clients and targets controlled
 as one, with a shared queue — is set out in [VISION.md](VISION.md).
@@ -34,7 +34,7 @@ as one, with a shared queue — is set out in [VISION.md](VISION.md).
 
 | Role | Needs | Can do |
 | --- | --- | --- |
-| **Host** (desktop app) | The media, GTK app, FFmpeg | Owns the queue and receivers; casts to Chromecast/DLNA; serves media to screens; hosts the room |
+| **Host** (headless daemon) | Media, Python runtime, FFmpeg | Owns the queue and receivers; casts to Chromecast/DLNA; serves media to screens; hosts the room |
 | **Controller** (guest browser) | A browser (and the house PIN, if set) | Add/upload media, vote, reorder, play, pause, seek, volume |
 | **Screen / speaker** (any browser) | A browser, the house PIN if set, one tap | Plays the shared queue on itself, direct or host-converted |
 | **Cast / DLNA target** | A compatible TV or speaker | Plays what the host sends |
@@ -55,11 +55,10 @@ owner wants to listen privately, also a speaker.
 - **Honest errors.** When something cannot work (unsupported format, no FFmpeg,
   receiver busy, screens disabled) the user sees why.
 
-## Honest limits today
+## Current implementation and limits
 
 - The room is plain HTTP on the trusted home LAN by design; HTTPS (#340) is
-  only needed where browsers demand a secure context. Today the room still
-  asks for a PIN; per the vision it becomes an optional house PIN.
+  only needed where browsers demand a secure context. The House PIN is optional; screen and controller access remain separately permission-checked.
 - Screens are driven from the room; the host's output dropdown does not yet list
   screens as a Cast-style receiver (#356) and screens do not synchronise with
   each other (multi-room sync is future work).
@@ -70,7 +69,8 @@ owner wants to listen privately, also a speaker.
 
 ## Roadmap pointers
 
+The compact Queue add toolbar (#4347), more resilient upload lifecycle (#1244), international metadata/artwork enrichment (#4173, #4918) and Media **Smart Upload** (#4930) are owner-directed requirements, not completed features. Follow the issue tracker and normal prioritization; the owner has lifted the #4787 release freeze.
+
 Automatic node membership (#418, replacing manual pairing #358), shared host
-libraries (#349), node-to-node transfers (#357), a headless host without a
-window (#213) and an event-push room channel (#316). The order of work, and what
+libraries (#349), node-to-node transfers (#357), the now-default headless host (#2007) and event-push room channel (#316). The order of work, and what
 is deferred, is in [#511](https://github.com/gmanldn/smoothcast/issues/511).

@@ -171,6 +171,53 @@ def test_content_less_sample_right_after_our_playback_is_ours_until_grace_ends()
     assert model.snapshot() is not None
 
 
+def test_late_receiver_duration_does_not_rewind_cached_position(monkeypatch):
+    import position_tracker
+    now = [1000.0]
+    monkeypatch.setattr(position_tracker.time, "monotonic", lambda: now[0])
+    model = he.ExternalPlayback(clock=Clock())
+    sample = {k: v for k, v in YOUTUBE.items() if k != "duration"}
+    model.observe("tv", sample, ours=False)
+    now[0] += 4
+    assert model.snapshot()["position"] == pytest.approx(65.0)
+    assert model.observe("tv", {**sample, "duration": 600.0}, ours=False)
+    snap = model.snapshot()
+    assert snap["position"] == pytest.approx(65.0)
+    assert snap["duration"] == 600.0
+    assert snap["duration_provenance"] == "receiver"
+    now[0] += 1
+    assert model.snapshot()["position"] == pytest.approx(66.0)
+    model.observe("tv", {**sample, "duration": 600.0, "current_time": 0.0}, ours=False)
+    assert model.snapshot()["position"] == pytest.approx(0.0)
+
+
+@pytest.mark.parametrize("state", ["PAUSED", "BUFFERING"])
+def test_external_stationary_seek_pushes_new_position(state):
+    model = he.ExternalPlayback(clock=Clock())
+    port = FakePort(info={**YOUTUBE, "player_state": state})
+    frames = []
+    watch = he.ExternalWatch(model, lambda: port, lambda: False,
+                             lambda: frames.append(model.snapshot()))
+    assert watch.tick()
+    port.info = {**port.info, "current_time": 0.0}
+    assert watch.tick()
+    assert frames[-1]["position"] == 0.0
+    if state == "PAUSED":
+        assert not watch.tick()
+
+
+def test_external_new_session_reanchors_even_with_same_position(monkeypatch):
+    import position_tracker
+    now = [1000.0]
+    monkeypatch.setattr(position_tracker.time, "monotonic", lambda: now[0])
+    model = he.ExternalPlayback(clock=Clock())
+    sample = {**YOUTUBE, "media_session_id": 1}
+    model.observe("tv", sample, ours=False)
+    now[0] += 4
+    model.observe("tv", {**sample, "media_session_id": 2}, ours=False)
+    assert model.snapshot()["position"] == pytest.approx(61.0)
+
+
 def test_a_playhead_tick_alone_is_not_a_contract_change():
     model = he.ExternalPlayback(clock=Clock())
     assert model.observe("tv", YOUTUBE, ours=False) is True
@@ -199,6 +246,28 @@ def _lookup_model(cfg, provider):
     pending = []
     model._submit = lambda work, done: pending.append((work, done)) or True
     return model, pending, published
+
+
+def test_external_film_release_resolves_before_network_and_remains_display_only():
+    model = he.ExternalPlayback()
+    sample = {
+        "player_state": "PLAYING", "current_time": 47 * 60 + 17,
+        "title": "The.Man.Who.Skied.Down.Everest.1975.1080p.BluRay.x264.AAC-[YTS.MX].mp4",
+        "display_name": "Default Media Receiver", "supported_media_commands": 3,
+    }
+    model.observe("receiver", sample, ours=False)
+    snap = model.snapshot()
+    assert snap["duration"] == 86 * 60
+    assert snap["duration_label"] == "1:26:00 (estimated)"
+    assert snap["duration_provenance"] == "estimate"
+    assert snap["can_seek"] is False
+    model.observe("receiver", {**sample, "duration": 84 * 60}, ours=False)
+    assert model.snapshot()["duration_provenance"] == "receiver"
+    assert model.snapshot()["duration"] == 84 * 60
+    for changed in ({"current_time": 90 * 60}, {"stream_type": "LIVE"},
+                    {"title": sample["title"].replace("1975", "1976")}):
+        model.observe("receiver", {**sample, **changed}, ours=False)
+        assert model.snapshot()["duration"] is None
 
 
 def test_youtube_duration_lookup_fills_a_missing_length_as_an_estimate():
@@ -412,9 +481,11 @@ def test_cast_port_observes_without_launching_an_app_and_backs_off(monkeypatch):
     assert commands == [("pause",), ("seek", "12.5"), ("play",), ("stop",), ("volume", "30"),
                         ("volumemute", "true")]
     assert launched == [] and routed == []  # an observer never takes process-wide routing
-    port._connect()  # our own LOAD path still launches the media receiver, once
+    # Attaching our own receiver takes process-wide routing; the media app is
+    # launched by the LOAD helper, never by an attach (#4609).
     port._connect()
-    assert launched == [cast_receiver_port.DEFAULT_APP] and routed == ["backend", "helper"]
+    port._connect()
+    assert launched == [] and routed == ["backend", "helper"]
 
     down = cast_receiver_port.CastReceiverPort("192.168.1.21:8009", backend_factory=lambda d: backend)
     monkeypatch.setattr(pychromecast, "get_chromecast_from_host",
@@ -605,3 +676,405 @@ def test_late_short_runtime_cannot_rewind_repeated_cached_sample(monkeypatch):
     model.observe("tv", sample, ours=False)
     assert model.snapshot()["position"] == pytest.approx(261.0)
     assert model.snapshot()["duration"] is None
+
+
+def test_cached_bare_external_title_publishes_runtime_without_network():
+    """A known film must update Live without a provider or a new receiver sample."""
+    import tempfile
+    from pathlib import Path
+    from media_knowledge import MediaKnowledge, identity_key
+
+    with tempfile.TemporaryDirectory() as root:
+        cache = MediaKnowledge(Path(root) / "metadata.sqlite3")
+        cache.put(identity_key(query=("film", "deadpool", 2016, 0)), 6480)
+        pending, published = [], []
+        model = he.ExternalPlayback(
+            cfg=lambda: {"external_duration_lookup": False, "external_title_duration_lookup": False},
+            submit=lambda work, done: pending.append((work, done)) or True,
+            on_change=lambda: published.append(model.snapshot()))
+        model.duration_cache = MediaKnowledge(cache.path)
+        sample = {"player_state": "PLAYING", "title": "Deadpool",
+                  "stream_type": "LIVE", "current_time": 120.0}
+        model.observe("tv", sample, ours=False)
+        assert model.snapshot()["duration"] is None
+        while pending:
+            work, done = pending.pop(0)
+            work()
+            done()
+        snap = model.snapshot()
+        assert snap["duration"] == 6480
+        assert snap["duration_label"] == "1:48:00 (estimated)"
+        assert snap["position"] >= 120
+        assert not snap["can_seek"]
+        assert published[-1]["duration"] == 6480
+
+
+@pytest.mark.parametrize("warm", [True, False], ids=["warm-exact-cache", "cold-disk-cache"])
+def test_mirroring_never_invents_a_source_timeline(tmp_path, warm):
+    from media_knowledge import MediaKnowledge, identity_key
+
+    cache = MediaKnowledge(tmp_path / "metadata.sqlite3")
+    cache.put(identity_key(query=("film", "deadpool", 2016, 0)), 6480)
+    pending, published = [], []
+    model = he.ExternalPlayback(
+        submit=lambda work, done: pending.append((work, done)) or True,
+        on_change=lambda: published.append(model.snapshot()))
+    model.duration_cache = cache if warm else MediaKnowledge(cache.path)
+    sample = {"player_state": "PLAYING", "title": "Chrome tab casting",
+              "display_name": "Chrome Mirroring", "stream_type": "LIVE",
+              "current_time": 50.0}
+    port = FakePort(info=sample)
+    watch = he.ExternalWatch(model, lambda: port, lambda: False,
+                             lambda: published.append(model.snapshot()))
+    assert watch.tick()
+    snap = model.snapshot()
+    assert snap["duration"] is None and snap["duration_label"] == "Tab mirroring"
+    assert not pending and not snap["can_seek"]
+    port.info = {**sample, "media_metadata": {"title": "Deadpool (2016)"}}
+    assert watch.tick()
+    label = "1:48:00 film runtime (estimated)"
+    assert published[-1]["duration_label"] == (label if warm else "Tab mirroring")
+    before = len(published)
+    assert pending  # the worker can refine local/provider evidence
+    while pending:
+        work, done = pending.pop(0)
+        work()
+        done()
+    snap = model.snapshot()
+    assert snap["title"] == "Deadpool (2016)"
+    assert snap["duration_label"] == label
+    assert snap["duration"] is None and not snap["can_seek"]
+    assert snap["position"] >= 50
+    assert published[-1]["duration_label"] == label
+    # Warm exact evidence has already been published by tick; cold disk
+    # evidence must push the late result without waiting for another read.
+    assert len(published) == before + (0 if warm else 1)
+    port.info = sample
+    assert watch.tick()
+    assert published[-1]["duration_label"] == "Tab mirroring"
+
+
+@pytest.mark.parametrize("mirroring", [True, False], ids=["mirror", "content-less"])
+def test_source_switch_within_transport_rearms_bounded_fast_observation(mirroring):
+    sample = {"player_state": "PLAYING", "title": "Heat (1995)", "current_time": 10.0,
+              "display_name": "Chrome Mirroring" if mirroring else "Default Media Receiver",
+              "media_session_id": 7, "content_id": "mirror-transport" if mirroring else None}
+    model = he.ExternalPlayback(clock=Clock())
+    port = FakePort(info=sample)
+    published = []
+    watch = he.ExternalWatch(model, lambda: port, lambda: False,
+                             lambda: published.append(model.snapshot()))
+    assert watch.tick()
+    assert all(watch.next_interval() == he.NEW_MEDIA_INTERVAL for _ in range(he.NEW_MEDIA_READS))
+    assert watch.next_interval() == he.ACTIVE_INTERVAL
+    # Repeated samples and moving playhead must not indefinitely restart the burst.
+    port.info = {**sample, "current_time": 11.0}
+    assert watch.tick()
+    assert watch.next_interval() == he.ACTIVE_INTERVAL
+    port.info = {**sample, "title": "Deadpool (2016)", "current_time": 11.0}
+    assert watch.tick()
+    assert published[-1]["title"] == "Deadpool (2016)"
+    assert watch.next_interval() == he.NEW_MEDIA_INTERVAL
+    assert not port.sent and not port.loaded
+
+
+def test_headless_nested_title_survives_generic_receiver_and_late_runtime():
+    provider = Provider()
+    model, pending, published = _lookup_model({}, provider)
+    sample = {"player_state": "PLAYING", "current_time": 10.0,
+              "title": "Default Media Receiver", "display_name": "Default Media Receiver",
+              "media_session_id": 1, "content_id": "opaque-external-content",
+              "media_metadata": {"title": "2001.A.Space.Odyssey.1968.1080p.mkv"}}
+    model.observe("tv", sample, ours=False)
+    assert "2001" in model.snapshot()["title"]
+    assert model.snapshot()["duration"] is None
+    work, done = pending.pop()
+    work()
+    done()
+    snap = model.snapshot()
+    assert provider.calls == [("title", ("film", "2001 a space odyssey", 1968, 0))]
+    assert snap["duration"] == 5400.0 and snap["duration_provenance"] == "provider"
+    assert snap["position"] >= 10.0 and not snap["can_seek"]
+    assert published == [1]
+    model.observe("tv", {**sample, "player_state": "IDLE"}, ours=False)
+    assert model.snapshot() is None
+
+
+def test_receiver_metadata_title_beats_opaque_transport_title_on_first_sample():
+    model = he.ExternalPlayback()
+    sample = {**YOUTUBE, "title": "e4a1f8c0980a4c72ad113b95d39f990f",
+              "content_id": "e4a1f8c0980a4c72ad113b95d39f990f",
+              "media_metadata": {"title": "The Iron Giant (1999)"}}
+    model.observe("tv", sample, ours=False)
+    assert model.snapshot()["title"] == "The Iron Giant (1999)"
+    assert he.playback_state.external_title_query(sample) == ("film", "the iron giant", 1999, 0)
+
+
+def test_mirror_sender_status_title_on_first_sample_without_catalogue():
+    from types import SimpleNamespace
+    from pychromecast_backend import PyChromecastBackend
+    media = SimpleNamespace(player_state="PLAYING", current_time=14.0,
+                            stream_type="LIVE", media_metadata={"title": "Chrome tab casting"})
+    cast = SimpleNamespace(display_name="Chrome Mirroring",
+                           status_text="Casting: The Iron Giant (1999)")
+    info = PyChromecastBackend._status_dict(None, media, cast)
+    assert info["status_text"] == cast.status_text
+    model = he.ExternalPlayback(cfg=lambda: {"external_duration_lookup": False,
+                                             "external_title_duration_lookup": False})
+    model.observe("tv", info, ours=False)
+    snap = model.snapshot()
+    assert snap["title"] == "The Iron Giant (1999)"
+    assert snap["duration"] is None and not snap["can_seek"]
+    assert he.playback_state.external_title_query(info) == ("film", "the iron giant", 1999, 0)
+    model.observe("tv", {**info, "media_metadata": {"title": "Another Film (2020)"}}, ours=False)
+    assert model.snapshot()["title"] == "Another Film (2020)"
+    for status in ("Casting tab", "Casting: Chrome Mirroring", "Casting: https://private.example/secret"):
+        empty = {**info, "status_text": status}
+        model.observe("tv", empty, ours=False)
+        assert model.snapshot()["title"] == "Title unavailable"
+        assert he.playback_state.external_title_query(empty) is None
+
+
+def test_mirror_explicit_top_level_media_title_is_not_discarded():
+    info = {"display_name": "Chrome Mirroring", "title": "Example Film (2020)",
+            "player_state": "PLAYING", "stream_type": "LIVE", "current_time": 15}
+    assert he.playback_state.external_title_query(info) == ("film", "example film", 2020, 0)
+    model = he.ExternalPlayback(cfg=lambda: {"external_duration_lookup": False,
+                                             "external_title_duration_lookup": False})
+    model.observe("tv", info, ours=False)
+    assert model.snapshot()["title"] == "Example Film (2020)"
+
+
+def test_paired_sender_source_timeline_is_read_only_and_fenced_to_mirror_session():
+    now = Clock()
+    model = he.ExternalPlayback(clock=now, cfg=lambda: {"external_duration_lookup": False,
+                                                         "external_title_duration_lookup": False})
+    assert model.bind_sender() is None
+    mirror = {"display_name": "Chrome Mirroring", "app_id": "mirror",
+              "receiver_session_id": "session-a", "player_state": "PLAYING",
+              "title": "Chrome tab casting", "current_time": 5, "stream_type": "LIVE"}
+    model.observe("tv", mirror, ours=False)
+    token = model.bind_sender()
+    assert token
+    report = {"title": "Example Film (2020)", "duration": 5400, "position": 100,
+              "paused": False, "rate": 1}
+    assert model.report_sender(token, 0, report)
+    snap = model.snapshot()
+    assert snap["title"] == "Example Film (2020)"
+    assert snap["position"] == 100 and snap["duration"] == 5400
+    assert snap["duration_provenance"] == "sender" and not snap["can_seek"]
+    now.now += 2
+    assert model.snapshot()["position"] == 102
+    assert model.report_sender(token, 1, {**report, "position": 102, "paused": True})
+    now.now += 2
+    assert model.snapshot()["paused"] and model.snapshot()["position"] == 102
+    model.observe("tv", {**mirror, "receiver_session_id": "session-b"}, ours=False)
+    assert not model.report_sender(token, 2, report)
+    assert model.snapshot()["duration_provenance"] == "mirroring"
+    assert model.snapshot()["duration"] is None
+
+
+def test_cyrano_release_metadata_disambiguates_catalogue_and_survives_sparse_status(tmp_path):
+    from types import SimpleNamespace
+    from media_knowledge import MediaKnowledge
+    from pychromecast_backend import PyChromecastBackend
+
+    cache = MediaKnowledge(tmp_path / "metadata.sqlite3")
+    for year, seconds in ((1950, 113 * 60), (1990, 137 * 60)):
+        query = ("film", "cyrano de bergerac", year, 0)
+        cache.put_title(query, seconds)
+    for year, seconds in ((1950, 113 * 60), (1990, 137 * 60)):
+        media = SimpleNamespace(player_state="PLAYING", current_time=30.0,
+                                media_session_id=7, content_id="opaque", stream_type="BUFFERED",
+                                media_metadata={"title": "Cyrano de Bergerac",
+                                                "metadataType": 1, "releaseDate": f"{year}-01-01"})
+        cast = SimpleNamespace(display_name="Default Media Receiver", app_id="A123")
+        info = PyChromecastBackend._status_dict(None, media, cast)
+        assert he.playback_state.external_title_query(info) == ("film", "cyrano de bergerac", year, 0)
+        pending = []
+        model = he.ExternalPlayback(submit=lambda work, done: pending.append((work, done)) or True)
+        model.duration_cache = cache
+        model.observe("tv", info, ours=False)
+        sparse = {**info, "media_metadata": {"title": "Cyrano de Bergerac"}}
+        model.observe("tv", sparse, ours=False)
+        while pending:
+            work, done = pending.pop(0)
+            work()
+            done()
+        assert model.snapshot()["duration"] == seconds
+        assert model.snapshot()["position"] >= 30
+        assert not model.snapshot()["can_seek"]
+
+
+def test_film_year_conflict_and_episode_airdate_do_not_authorize_wrong_runtime():
+    sample = {"title": "Cyrano de Bergerac (1950)", "media_metadata": {
+        "metadataType": 1, "releaseDate": "1990-01-01"}}
+    assert he.playback_state.external_title_query(sample) is None
+    sample = {"title": "Cyrano de Bergerac", "media_metadata": {
+        "metadataType": 2, "releaseDate": "1990-01-01"}}
+    assert he.playback_state.external_title_query(sample) == ("programme", "cyrano de bergerac", 0, 0)
+
+
+def test_mirrored_cyrano_catalogue_runtime_never_becomes_fake_source_position(tmp_path):
+    from media_knowledge import MediaKnowledge
+    cache = MediaKnowledge(tmp_path / "metadata.sqlite3")
+    cache.put_title(("film", "cyrano de bergerac", 1990, 0), 137 * 60)
+    pending = []
+    model = he.ExternalPlayback(submit=lambda work, done: pending.append((work, done)) or True)
+    model.duration_cache = cache
+    info = {"player_state": "PLAYING", "display_name": "Chrome Mirroring",
+            "stream_type": "LIVE", "current_time": 20.0, "media_metadata": {
+                "title": "Cyrano de Bergerac", "metadataType": 1, "releaseDate": "1990"}}
+    model.observe("tv", info, ours=False)
+    while pending:
+        work, done = pending.pop(0)
+        work()
+        done()
+    snap = model.snapshot()
+    assert snap["duration_label"] == "2:17:00 film runtime (estimated)"
+    assert snap["duration"] is None and not snap["can_seek"]
+    assert snap["position"] >= 20
+
+
+def test_external_acquisition_identity_only_exposes_qualified_public_id_or_title():
+    sample = {"display_name": "YouTube", "content_id": "https://www.youtube.com/watch?v=abcdefghijk",
+              "title": "Example Film (2020)"}
+    assert he._acquisition_identity(sample) == {
+        "youtube_id": "abcdefghijk", "query": "example film (2020)"}
+    assert he._acquisition_identity({"content_id": "http://private.local/token",
+                                    "title": "Curb Your Enthusiasm S02E03"}) == {
+        "youtube_id": None, "query": "curb your enthusiasm S02E03"}
+    assert he._acquisition_identity({"display_name": "Chrome Mirroring",
+                                    "title": "Chrome tab casting",
+                                    "content_id": "http://private.local/token"}) == {
+        "youtube_id": None, "query": None}
+
+
+def test_measured_external_length_survives_sparse_session_status_without_lookup():
+    model = he.ExternalPlayback(cfg=lambda: {"external_duration_lookup": False,
+                                             "external_title_duration_lookup": False})
+    first = {"player_state": "PLAYING", "current_time": 20.0, "duration": 5400,
+             "title": "Example Film (2020)", "stream_type": "BUFFERED",
+             "app_id": "app", "media_session_id": 1, "content_id": "opaque"}
+    model.observe("tv", first, ours=False)
+    sparse = {**first, "current_time": 25.0, "duration": None}
+    model.observe("tv", sparse, ours=False)
+    snap = model.snapshot()
+    assert snap["duration"] == 5400 and snap["duration_provenance"] == "receiver"
+    assert snap["position"] >= 25
+    model.observe("tv", {**sparse, "current_time": 30.0}, ours=False)
+    assert model.snapshot()["duration"] == 5400
+    model.observe("tv", {**sparse, "duration": 5401}, ours=False)
+    assert model.snapshot()["duration"] == 5401
+
+
+@pytest.mark.parametrize("changes", [
+    {"duration": 0}, {"duration": -1}, {"stream_type": "LIVE"},
+    {"media_session_id": 2}, {"app_id": "other"}, {"content_id": "new"},
+    {"title": "Different Film (2021)"}, {"current_time": 5500},
+])
+def test_sparse_runtime_never_crosses_media_or_explicit_receiver_evidence(changes):
+    model = he.ExternalPlayback(cfg=lambda: {"external_duration_lookup": False,
+                                             "external_title_duration_lookup": False})
+    first = {"player_state": "PLAYING", "current_time": 20.0, "duration": 5400,
+             "title": "Example Film (2020)", "stream_type": "BUFFERED",
+             "app_id": "app", "media_session_id": 1, "content_id": "opaque"}
+    model.observe("tv", first, ours=False)
+    model.observe("tv", {**first, "duration": None, **changes}, ours=False)
+    assert model.snapshot()["duration"] is None
+
+
+def test_passive_swarm_harvests_secondary_receivers_without_switching_live(tmp_path):
+    from media_knowledge import MediaKnowledge
+
+    cache = MediaKnowledge(tmp_path / "metadata.sqlite3")
+    clock, jobs = Clock(), []
+    model = he.ExternalPlayback(clock=clock, submit=lambda work, done: jobs.append((work, done)) or True)
+    model.duration_cache = cache
+    devices = [SimpleNamespace(host=f"192.0.2.{n}", port=8009, name=f"TV {n}") for n in (1, 2, 3)]
+    keys = [f"{d.host}:8009" for d in devices]
+    ports = {}
+    for n, key in enumerate(keys, 1):
+        ports[key] = Observer(key, {"player_state": "PLAYING", "title": f"Example {n} (2020)",
+                                   "duration": 600 + n, "stream_type": "BUFFERED",
+                                   "current_time": 12, "content_id": f"opaque-{n}"})
+    bound, ours = [None], [False]
+    watch = he.ExternalWatch(model, lambda: bound[0], lambda: ours[0], lambda: None,
+                            discovered=lambda: (devices, []),
+                            observer=lambda kind, device: ports[f"{device.host}:8009"])
+
+    def drain():
+        while jobs:
+            work, done = jobs.pop(0)
+            work()
+            done()
+
+    try:
+        watch.tick()
+        assert model.receiver() == keys[0]
+        assert len(jobs) == 2  # foreground persistence and one secondary read
+        watch.tick()
+        assert len(jobs) == 2  # no competing secondary read
+        drain()
+        clock.now += he.ACTIVE_INTERVAL + 0.01
+        watch.tick()
+        drain()
+        assert model.receiver() == keys[0] and model.snapshot()["duration"] == 601
+        reopened = MediaKnowledge(cache.path)
+        for n in (1, 2, 3):
+            assert reopened.title_duration(("film", f"example {n}", 2020, 0)) == 600 + n
+
+        # Our selected receiver is not duplicated by the passive observers.
+        bound[0], ours[0] = ports[keys[0]], True
+        ports[keys[1]].info = {**ports[keys[1]].info, "title": "New Film (2021)", "duration": 777}
+        clock.now += he.ACTIVE_INTERVAL + 0.01
+        watch.tick()
+        drain()
+        assert model.snapshot() is None
+        assert watch.port_for(keys[0]) is None
+        assert reopened.title_duration(("film", "new film", 2021, 0)) == 777
+        assert all(not port.sent and not port.loaded for port in ports.values())
+    finally:
+        watch.close()
+        drain()
+
+
+def test_secondary_harvest_drops_queued_read_after_observer_retired(tmp_path):
+    from media_knowledge import MediaKnowledge
+    model = he.ExternalPlayback(clock=Clock(), submit=lambda work, done: jobs.append((work, done)) or True)
+    jobs = []
+    model.duration_cache = MediaKnowledge(tmp_path / "metadata.sqlite3")
+    port = Observer("192.0.2.2:8009", {"player_state": "PLAYING", "title": "Retired Film (2020)",
+                                       "duration": 123, "stream_type": "BUFFERED"})
+    watch = he.ExternalWatch(model, lambda: None, lambda: False, lambda: None)
+    watch._observers[port.name] = (port, "Secondary")
+    watch._sweep_knowledge(dict(watch._observers), exclude="foreground")
+    assert len(jobs) == 1
+    watch.close()
+    work, done = jobs.pop()
+    work()
+    done()
+    assert model.duration_cache.title_duration(("film", "retired film", 2020, 0)) is None
+    assert not jobs and port.released == 1
+
+
+def test_receiver_artwork_retains_later_approved_cdn_candidate():
+    from pychromecast_backend import _metadata_summary
+    from portal_cover_external import external_art_url
+
+    canonical = "https://image.tmdb.org/t/p/w500/abc123.jpg"
+    metadata = {"images": [
+        {"url": "https://example.com/unknown.jpg"},
+        {"url": "https://image.tmdb.org/t/p/original/abc123.jpg?token=private"},
+        {"url": canonical},
+        {"url": "https://other.example.com/private.jpg"},
+        {"url": "https://image.tmdb.org.evil.example/t/p/w500/evil.jpg"},
+    ]}
+    summary = _metadata_summary(metadata)
+    assert summary["images"] == [
+        {"url": "https://example.com/unknown.jpg"}, {"url": canonical}]
+    assert external_art_url({"media_metadata": summary}) == canonical
+
+    # Do not walk arbitrarily long receiver-provided image lists.
+    summary = _metadata_summary({"images": [None] * 8 + [{"url": canonical}]})
+    assert "images" not in summary

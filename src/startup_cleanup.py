@@ -41,10 +41,19 @@ class CleanupReport:
     retained_stream: bool = False
 
 
+# Only the isolated explicit-maintenance child supplies additional exact
+# registered application paths. No executable-name-only matching is allowed.
+EXTRA_SERVER_SCRIPTS: tuple[str, ...] = ()
+
+
+def _server_script(argv: tuple[str, ...]) -> str:
+    return argv[1] if len(argv) > 1 and argv[1] in EXTRA_SERVER_SCRIPTS else str(streamer.SERVER_SCRIPT)
+
+
 def process_kind(argv: tuple[str, ...]) -> str | None:
     """Only helper roles with project-specific markers, not generic catt."""
     kind = process_identity.role_of(
-        argv, server_script=str(streamer.SERVER_SCRIPT),
+        argv, server_script=_server_script(argv),
         progress_file=str(streamer.PROGRESS_FILE),
     )
     return kind if kind in {"server", "encoder", "monitor", "local"} else None
@@ -131,7 +140,7 @@ def _stop_orphans(processes: list[Process], proc_root: Path,
                 process.pid, process.kind,
                 expected_start=process.start_ticks / 1_000_000,
                 expected_argv=process.argv,
-                server_script=str(streamer.SERVER_SCRIPT),
+                server_script=_server_script(process.argv),
                 progress_file=str(streamer.PROGRESS_FILE),
                 force=force,
             )

@@ -57,6 +57,9 @@ def test_complete_manual_html_renders_without_pdf_dependencies():
     assert markup.endswith("</body></html>")
     assert 'class="unique-legend"' in markup
     assert "reference-divider" in markup
+    assert 'data-sc-scene="manual-cover"' in markup
+    assert 'data-sc-scene="manual-back"' in markup
+    assert "__SCENE_ACCENT__" not in markup
     assert markup.count('class="chapter ') == sum(len(part["chapters"]) for part in data["parts"])
 
 

@@ -75,7 +75,7 @@ PATHS: dict[str, dict] = {
               method_body="Cover", content="image/jpeg", ok="Cover art image"),
         "security": [{"session": [], "csrf": []}],
         "responses": {
-            "200": {"description": "Cover art image", "content": {"image/jpeg": {}, "image/png": {}}},
+            "200": {"description": "Cover art image", "content": {"image/jpeg": {}, "image/png": {}, "image/webp": {}}},
             "202": {"description": "Lookup pending", "content": {JSON: {}}},
             "404": {"description": "No cover art for this media", "content": {JSON: {}}},
             "4XX": ERR}}},
@@ -124,7 +124,7 @@ PATHS: dict[str, dict] = {
         "get": _op("Media known to the room: shared libraries, earlier uploads and unfinished shares",
                    params=[_p("kind", desc="video, music, pictures or other"), _p("q"), _p("cursor")],
                    tag="search"),
-        "post": _op("Ask for a file again, note a wanted library item, or queue an earlier upload",
+        "post": _op("Ask for a file again, note a wanted library item, queue or remove an earlier upload",
                     csrf=True, method_body="PoolAction", tag="search")},
     "/api/network": {"get": _op("This computer's measured LAN link and discovered SmoothCast computers",
                                 tag="mesh")},
@@ -154,7 +154,7 @@ PATHS: dict[str, dict] = {
         "put": _op("Send one chunk (Content-Range)", params=[_p("id", "path")], csrf=True, tag="uploads"),
         "delete": _op("Cancel an upload", params=[_p("id", "path")], csrf=True, tag="uploads")},
     "/api/uploads/{id}/complete": {"post": _op(
-        "Finish an upload and queue it", params=[_p("id", "path")], csrf=True, tag="uploads")},
+        "Finish an upload using its reserved delivery intent (storage_only: true for storage without playback)", params=[_p("id", "path")], csrf=True, tag="uploads")},
     "/api/screens": {"get": _op("List browser screens", tag="screens"),
                      "post": _op("Register this browser as a screen or speaker", csrf=True,
                                  tag="screens")},
@@ -171,6 +171,28 @@ PATHS: dict[str, dict] = {
                                    params=[_p("id", "path")], content="application/octet-stream",
                                    tag="screens")},
     "/screen": {"get": _op("The screen page (HTML)", auth=False, content="text/html", tag="screens")},
+    "/companion": {"get": _op("Install guide for the SmoothCast Companion browser extension (HTML)",
+                              auth=False, content="text/html", tag="companion")},
+    "/companion/smoothcast-companion.zip": {"get": _op(
+        "The SmoothCast Companion browser extension, unpacked", auth=False,
+        content="application/zip", tag="companion")},
+    "/api/external/identify": {"post": _op(
+        "Search film and TV catalogues for a typed title of the unrecognised stream now playing",
+        csrf=True, method_body="ExternalIdentify")},
+    "/api/external/confirm": {"post": _op(
+        "Attach one returned candidate (and optionally the current position) to that stream",
+        csrf=True, method_body="ExternalConfirm")},
+    "/api/external/forget": {"post": _op("Remove the confirmed title from the stream", csrf=True)},
+    "/api/sender/session": {"get": _op("The session's CSRF token, for the companion extension",
+                                       tag="companion")},
+    "/api/sender/bind": {"post": _op(
+        "Pair the companion's chosen tab with the observed tab-mirroring session (409 when none)",
+        csrf=True, method_body="SenderBind", tag="companion")},
+    "/api/sender/report": {"post": _op(
+        "Report the paired tab's title and clock (410 once the lease ended)",
+        csrf=True, method_body="SenderReport", tag="companion")},
+    "/api/sender/release": {"post": _op("Stop sharing the paired tab", csrf=True,
+                                        method_body="SenderRelease", tag="companion")},
     "/nodes": {"get": _op("Fallback list of SmoothCast computers (HTML)", auth=False,
                           content="text/html")},
     "/silence.wav": {"get": _op("One second of silence for lock-screen controls", auth=False,
@@ -188,7 +210,7 @@ PATHS: dict[str, dict] = {
                                         tag="mesh-library")},
     "/mesh/library/entry/{key}": {"get": _op(
         "Revalidate a shared library entry by opaque key", auth=False,
-        params=[_p("key", "path"), _p("revalidate", required=True)], tag="mesh-library")},
+        params=[_p("key", "path"), _p("revalidate", required=True), _p("artwork")], tag="mesh-library")},
     "/mesh/file/{key}": {"get": _op("Ranged bytes by content key (served or proxied; HEAD supported)",
                                     auth=False, params=[_p("key", "path")],
                                     content="application/octet-stream", tag="mesh-library")},
@@ -209,6 +231,8 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str | None] = {
     ("/silence.wav", "get"): None,
     ("/screen", "get"): None,
     ("/nodes", "get"): None,
+    ("/companion", "get"): None,
+    ("/companion/smoothcast-companion.zip", "get"): None,
     # Mesh library reads are public and read-only.
     ("/mesh/library/generation", "get"): None,
     ("/mesh/library/changes", "get"): None,
@@ -258,6 +282,14 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str | None] = {
     ("/api/screens/{id}/report", "post"): "room:write",
     ("/api/screens/{id}/command", "post"): "room:write",
     ("/api/update", "post"): "room:write",
+    ("/api/external/identify", "post"): "room:write",
+    ("/api/external/confirm", "post"): "room:write",
+    ("/api/external/forget", "post"): "room:write",
+    # Companion extension: session cookie, CSRF token, extension Origin (portal_sender_http).
+    ("/api/sender/session", "get"): "room:write",
+    ("/api/sender/bind", "post"): "room:write",
+    ("/api/sender/report", "post"): "room:write",
+    ("/api/sender/release", "post"): "room:write",
     # Uploads.
     ("/api/browser-source/{id}/poll", "get"): "uploads:manage",
     ("/api/browser-source/{id}/{request}", "put"): "uploads:manage",
@@ -318,6 +350,26 @@ SCHEMAS = {
                     "preview_id": {"type": "string", "minLength": 32, "maxLength": 32},
                     "position": {"type": "number", "minimum": 0, "maximum": 86400},
                     "exact": {"type": "boolean"}}},
+    "ExternalIdentify": {"type": "object", "additionalProperties": False, "required": ["query"],
+                         "properties": {"query": {"type": "string", "minLength": 2, "maxLength": 120}}},
+    "ExternalConfirm": {"type": "object", "additionalProperties": False, "required": ["choice"],
+                        "properties": {"choice": {"type": "integer", "minimum": 0, "maximum": 3},
+                                       "position": {"type": ["number", "null"], "minimum": 0}}},
+    "SenderBind": {"type": "object", "additionalProperties": False, "properties": {
+        "expect": {"type": "string", "maxLength": 32,
+                   "description": "Renew only for this previously paired session"}}},
+    "SenderReport": {"type": "object", "additionalProperties": False,
+                     "required": ["token", "sequence", "title", "duration", "position", "paused", "rate"],
+                     "properties": {
+                         "token": {"type": "string", "maxLength": 64},
+                         "sequence": {"type": "integer", "minimum": 0},
+                         "title": {"type": ["string", "null"], "maxLength": 200},
+                         "duration": {"type": ["number", "null"], "exclusiveMinimum": 0},
+                         "position": {"type": ["number", "null"], "minimum": 0},
+                         "paused": {"type": "boolean"},
+                         "rate": {"type": "number", "minimum": 0.05, "maximum": 4}}},
+    "SenderRelease": {"type": "object", "additionalProperties": False, "required": ["token"],
+                      "properties": {"token": {"type": "string", "maxLength": 64}}},
     "Cover": {"type": "object", "required": ["cover_id"], "additionalProperties": False, "properties": {
         "cover_id": {"type": "string", "minLength": 32, "maxLength": 32}}},
     "RoomName": {"type": "object", "required": ["name"], "properties": {
@@ -350,7 +402,7 @@ SCHEMAS = {
         "required": ["archive", "webtorrent", "dht", "result_limit", "trackers"], "properties": {
             "archive": {"type": "boolean"}, "webtorrent": {"type": "boolean"},
             "dht": {"type": "boolean"}, "result_limit": {"type": "integer", "minimum": 1, "maximum": 8},
-            "trackers": {"type": "array", "maxItems": 8, "items": {"type": "string", "maxLength": 256}},
+            "trackers": {"type": "array", "maxItems": 32, "items": {"type": "string", "maxLength": 256}},
             "use_harvested_trackers": {"type": "boolean"}}},
     "MagnetSearch": {"type": "object", "required": ["q"], "properties": {
         "q": {"type": "string", "minLength": 1, "maxLength": 200}}},
@@ -363,12 +415,22 @@ SCHEMAS = {
     "LinkRetry": {"type": "object", "required": ["id"], "properties": {
         "id": {"type": "string"}}},
     "PoolAction": {"type": "object", "required": ["action", "id"], "properties": {
-        "action": {"type": "string", "enum": ["ask", "dismiss", "play", "want", "unwant"]},
+        "action": {"type": "string", "enum": ["ask", "dismiss", "play", "want", "unwant", "remove"]},
         "id": {"type": "string"}}},
     "UploadProbe": {"type": "object", "required": ["key", "size"], "properties": {
         "key": {"type": "string", "pattern": "^qh:[0-9a-f]{32}$"}, "size": {"type": "integer", "minimum": 1}}},
     "UploadStart": {"type": "object", "required": ["name", "size"], "properties": {
-        "name": {"type": "string"}, "size": {"type": "integer"}, "queue": {"type": "boolean"}}},
+        "name": {"type": "string"}, "size": {"type": "integer"}, "queue": {"type": "boolean"},
+        "storage_only": {"type": "boolean", "description": "Store without queue or cast; omit queue, cast_target and fingerprint."},
+        "expected_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$",
+                            "description": "Full file digest required for storage_only."},
+        # Browser v3 sampled fingerprint: when the requester's own verified copy
+        # is already stored, the host casts/queues it and answers 200
+        # {existing: id} instead of 201 with a new upload (#4014).
+        "fingerprint": {"type": "string", "pattern": "^[0-9a-f]{16}$"},
+        # Seconds read by the browser from the media header: a provisional length
+        # for Now Playing until the host's ffprobe confirms it (#4000).
+        "duration": {"type": "number", "exclusiveMinimum": 0}}},
 }
 
 

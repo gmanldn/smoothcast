@@ -23,13 +23,13 @@ class InstallLocationTests(unittest.TestCase):
         home = Path("/tmp/example home")
         env = {"LOCALAPPDATA": r"C:\Users\Example\AppData\Local"}
         self.assertEqual(install_location.default_directory("linux", home=home),
-                         home / ".local" / "opt" / "SmoothCast")
+                         home / ".local" / "opt" / "smoothcast")
         self.assertEqual(install_location.default_directory("macos", home=home),
-                         home / "Applications" / "SmoothCast")
+                         home / "Applications" / "smoothcast")
         self.assertIn("Programs", str(install_location.default_directory(
             "windows", home=home, env=env)))
-        self.assertIn("SmoothCast", str(install_location.default_directory(
-            "windows", home=home, env=env)))
+        self.assertEqual(install_location.default_directory(
+            "windows", home=home, env=env).name, "smoothcast")
 
     def test_destination_prompts_only_for_interactive_install(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -45,7 +45,7 @@ class InstallLocationTests(unittest.TestCase):
                     "linux", home=home, env={}, yes=True,
                     input_fn=lambda _: self.fail("--yes prompted"))
                 self.assertTrue(os.path.samefile(unprompted.parents[2], home))
-                self.assertEqual(unprompted.parts[-3:], (".local", "opt", "SmoothCast"))
+                self.assertEqual(unprompted.parts[-3:], (".local", "opt", "smoothcast"))
                 checked = install_location.select_directory(
                     "linux", home=home, env={}, check=True,
                     input_fn=lambda _: self.fail("--check prompted"))
@@ -63,6 +63,8 @@ class InstallLocationTests(unittest.TestCase):
             install_location.remember_directory("linux", chosen, home=home, env=env)
             self.assertEqual(install_location.previous_directory("linux", home=home, env=env),
                              None)  # not a valid install yet
+            self.assertEqual(install_location.saved_directory("linux", home=home, env=env),
+                             chosen.resolve())
             (chosen / "setup").mkdir(parents=True)
             (chosen / "setup" / "bootstrap.py").write_text("# app\n")
             self.assertEqual(install_location.previous_directory("linux", home=home, env=env),

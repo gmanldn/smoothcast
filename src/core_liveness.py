@@ -17,11 +17,14 @@ snapshot reports ``alive``, ``seq``, ``uptime_s``, ``beat_age_ms``,
 
 For an out-of-process supervisor (the #1232/#692 direction) the current beat is
 mirrored to a bounded, atomic, owner-only ``core-liveness.json`` in the
-per-user state dir. The mirror is written only after the in-memory beat
-advances, is a single small rename and is never fsynced: a lost, torn or
-foreign mirror reads as not-alive, while a failed write can never stop the
-thread. ``gui_age_ms`` is the only value posted by the GUI; it is optional and
-never required for the core beat.
+per-user state dir. The in-memory beat still advances every ``INTERVAL_S``, but
+the mirror is rewritten at most once per ``MIRROR_INTERVAL_S`` (10 s) while
+idle, so an idle daemon does not rename the file 86,400 times a day (#3626).
+The record carries ``interval_s = MIRROR_INTERVAL_S`` so a reader derives the
+30 s staleness window from the file itself. The mirror is a single small rename
+and is never fsynced: a lost, torn or foreign mirror reads as not-alive while a
+failed write can never stop the thread. ``gui_age_ms`` is the only value posted
+by the GUI; it is optional and never required for the core beat.
 """
 from __future__ import annotations
 
@@ -42,6 +45,7 @@ import task_runtime
 INTERVAL_S = 1.0           # seconds between beats
 JOIN_TIMEOUT_S = 0.2       # short: shutdown plans give each step <= 0.4 s
 STALE_INTERVALS = 3.0      # a beat older than three intervals is not alive
+MIRROR_INTERVAL_S = 10.0   # disk mirror cadence; the in-memory beat stays at INTERVAL_S
 FILE_NAME = "core-liveness.json"
 FILE_SCHEMA = 1
 MAX_FILE_BYTES = 512       # the fixed record is ~150 bytes; bound any read/write
@@ -100,6 +104,7 @@ class CoreLiveness:
         self._started_mono = _STARTING
         self._beat_at: float | None = None
         self._gui_at: float | None = None
+        self._mirror_at: float | None = None
         self.epoch = secrets.token_hex(4)
         self.seq = 0
         self.errors = 0
@@ -198,14 +203,24 @@ class CoreLiveness:
             self.beat()
 
     def _publish(self) -> None:
-        """Best-effort atomic mirror of the current beat; never raises."""
+        """Best-effort atomic mirror of the current beat; never raises.
+
+        The in-memory beat advances every ``INTERVAL_S``, but the disk mirror is
+        rewritten at most once per ``MIRROR_INTERVAL_S`` while idle (#3626); a
+        reader stays correct because the record carries that longer interval.
+        """
         path = self._path
         if path is None:
             return
+        now = self._clock()
         wall = self._wall()
         with self._lock:
+            previous = self._mirror_at
+            if previous is not None and now - previous < MIRROR_INTERVAL_S:
+                return
+            self._mirror_at = now
             record = {"schema": FILE_SCHEMA, "epoch": self.epoch, "seq": self.seq,
-                      "at": float(wall), "interval_s": round(self._interval, 3),
+                      "at": float(wall), "interval_s": round(MIRROR_INTERVAL_S, 3),
                       "pid": os.getpid()}
         payload = json.dumps(record, separators=(",", ":"), sort_keys=True).encode("ascii")
         if len(payload) > MAX_FILE_BYTES:
@@ -230,7 +245,7 @@ class CoreLiveness:
 
 def _replace_atomically(path: Path, payload: bytes) -> None:
     """Write one bounded owner-only record and rename it over *path*."""
-    # A heartbeat, rewritten every interval: atomic but not fsynced, as before.
+    # A heartbeat, mirrored at most every MIRROR_INTERVAL_S: atomic but not fsynced.
     store.replace_bytes(path, payload, durable=False)
 
 

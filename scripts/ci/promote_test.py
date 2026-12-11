@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 import json
 import os
@@ -53,7 +54,13 @@ BLOCKED = 11  # lanes ran but the baseline-relative rule found new failures or n
 ID_LIMIT = 40  # failing ids listed per issue body; the rest are counted, not dropped silently
 JOURNAL_LIMIT = 40
 MARK_LIMIT = 100  # tickets commented per run; the rest are listed, not dropped silently
-QUALIFICATION_INTERVAL = 1800
+INCOMPLETE_RETRY_DELAY = 300
+# One-time owner-approved recovery of the 29 November test tip (#4256).
+_BOOTSTRAP_TEST = "66be282328d801b54849e1bbdd3f8f9feefa277f"
+_BOOTSTRAP_BASELINE = "13fe7e0ded99f88fd433dde4f4e07aa923c75ef9"
+# Automatic ticks share one admission policy; only explicit owner dispatch may
+# repeat deterministic red, and incomplete admitted runs get one bounded retry.
+AUTOMATIC_EVENTS = ("schedule", "push")
 MARK_LOOKBACK_DAYS = 7  # a rerun of the same qualification finds its own markers
 SHA = re.compile(r"[0-9a-f]{40}\Z")
 # Same boundary rule as agent.py ticket_commits: #12 never matches #123 or 1#2.
@@ -137,7 +144,12 @@ def pr_body(*, sha: str, previous: str, version: str, previous_version: str,
             subjects: list[str], total: int, run_url: str, lanes: dict[str, str],
             known_red: int = 0) -> str:
     """Promotion record: what moved, what proved it. Pure."""
+    from release_qualification import macos_native_advisory
+    advisory = macos_native_advisory(version.removeprefix("v"))
     lines = [
+        "Automatic promotion of a `develop` commit to `test` under owner #4754: "
+        "required gates passed; native macOS qualification deferred (not a pass)."
+        if advisory and not known_red else
         "Automatic promotion of a fully qualified `develop` commit to `test`."
         if not known_red else
         "Automatic promotion of a `develop` commit to `test`: no new failures against the "
@@ -148,7 +160,8 @@ def pr_body(*, sha: str, previous: str, version: str, previous_version: str,
         f"- Integrated changes: {total}",
         f"- Evidence: {run_url}",
         "",
-        "## Qualification (exact commit, every lane ran)",
+        ("## Qualification (exact commit, required lanes only; native macOS advisory)"
+         if advisory else "## Qualification (exact commit, every lane ran)"),
     ]
     lines += [f"- {name}: **{result}**" for name, result in sorted(lanes.items())]
     lines += ["", "## Changes since the previous test"]
@@ -168,7 +181,9 @@ def issue_body(*, sha: str, test: str, behind: int, run_url: str, lanes: dict[st
                new_failures: Optional[dict] = None, reasons: Optional[list] = None) -> str:
     """Single tracking issue body, rewritten in place on every red run. Pure."""
     lines = [
-        "The newest fully tested `develop` commit could not advance `test`.",
+        ("The admitted `develop` qualification was incomplete; `test` did not advance."
+         if any(result not in ("success", "failure") for result in lanes.values())
+         else "The newest fully tested `develop` commit could not advance `test`."),
         "",
         f"- Failing commit: `{sha}`",
         f"- Last promoted (test): `{test}`",
@@ -219,7 +234,10 @@ def tested_comment(*, issue: int, sha: str, previous: str, version: str, run_url
     Never starts with "claim" or mentions a claim release: agent.py's lease
     parser must ignore it. It records CI evidence only, never acceptance.
     """
-    verdict = ("passed every qualification lane" if not known_red else
+    from release_qualification import macos_native_advisory
+    advisory = macos_native_advisory(version.removeprefix("v"))
+    verdict = (("passed required qualification gates (native macOS deferred, #4754)"
+                if advisory else "passed every qualification lane") if not known_red else
                f"had no new failures against the baseline ({known_red} known-red test id(s) remain)")
     if scoped:
         head = (f"Tested (scoped): develop `{sha[:12]}` ({version}) was NOT promoted to `test`; "
@@ -322,19 +340,82 @@ def run_jobs(repo: str, run_id: int, get=api) -> dict:
     raise PromoteError("qualification job list truncated")
 
 
-def load_junit(jobs: dict, sha: str, evidence_dir: str) -> dict:
-    """Job name -> failing ids from downloaded artefacts, None when absent or unreadable."""
+def strict_run_jobs(repo: str, run_id: int, attempt: int, sha: str, get=api) -> dict:
+    """Exact-attempt job metadata for the strict release verdict.
+
+    Unlike the legacy baseline reader, refuse ambiguous names, incomplete
+    pages and stale provenance. An unfinished job cannot supply a pass.
+    """
+    if (type(run_id) is not int or run_id <= 0 or type(attempt) is not int
+            or attempt <= 0):
+        raise PromoteError("invalid strict run identity")
+    _check_sha(sha)
+    jobs: dict = {}
+    total = None
+    for page in range(1, 6):
+        payload = get(f"repos/{repo}/actions/runs/{run_id}/attempts/{attempt}/jobs"
+                      f"?per_page=100&page={page}")
+        rows = payload.get("jobs") if isinstance(payload, dict) else None
+        count = payload.get("total_count") if isinstance(payload, dict) else None
+        if (not isinstance(rows, list) or len(rows) > 100 or type(count) is not int
+                or not 0 < count <= 500 or (total is not None and count != total)):
+            raise PromoteError("strict qualification job list unavailable or changing")
+        total = count
+        for row in rows:
+            if (not isinstance(row, dict) or not isinstance(row.get("name"), str)
+                    or not row["name"] or row["name"] in jobs):
+                raise PromoteError("ambiguous strict qualification job identity")
+            if (row.get("run_id") != run_id
+                    or row.get("run_attempt", attempt) != attempt
+                    or row.get("head_sha", sha) != sha):
+                raise PromoteError("strict qualification job provenance mismatch")
+            jobs[row["name"]] = (row.get("conclusion")
+                                 if row.get("status") == "completed" else None)
+        if len(jobs) == total:
+            return jobs
+        if len(rows) < 100 or len(jobs) > total:
+            raise PromoteError("strict qualification job list truncated")
+    raise PromoteError("strict qualification job list truncated")
+
+
+def load_junit(jobs: dict, sha: str, evidence_dir: str, *,
+               native_identity: tuple[int, int] | None = None) -> dict:
+    """Load per-lane failing IDs; strict callers bind all JUnit to run/attempt."""
+    if native_identity is not None and (len(native_identity) != 2 or
+            any(type(value) is not int or value <= 0 for value in native_identity)):
+        raise PromoteError("invalid regression evidence identity")
     junit: dict = {}
     for job in jobs:
         name = qb.artifact_name(job, sha)
         if name is None or jobs[job] == "skipped":
             continue
-        found = [f for f in sorted((Path(evidence_dir) / name).glob("*.xml"))
+        directory = Path(evidence_dir) / name
+        found = [f for f in sorted(directory.glob("*.xml"))
                  if f.is_file() and not f.is_symlink()]
         try:
+            if native_identity is not None:
+                run_id, attempt = native_identity
+                provenance = directory / ("verify-identity.txt" if name.startswith("verify-")
+                                          else "regression-identity.txt")
+                if (directory.is_symlink() or provenance.is_symlink() or not provenance.is_file()
+                        or provenance.stat().st_size > 128
+                        or provenance.read_text(encoding="ascii").strip() != f"{sha} {run_id} {attempt}"):
+                    junit[job] = None
+                    continue
+            if job in qb.REQUIRED_JOBS or job == "Verify / Focused behavioural contracts":
+                # Pytest can emit a partial XML report after interruption.
+                # Only an ordinary completed suite exit can excuse known reds.
+                receipt = directory / "regression-exit.txt"
+                if receipt.is_symlink() or not receipt.is_file() or receipt.stat().st_size > 16:
+                    junit[job] = None
+                    continue
+                expected = {"success": "0", "failure": "1"}.get(jobs[job])
+                if expected is None or receipt.read_text(encoding="ascii").strip() != expected:
+                    junit[job] = None
+                    continue
             junit[job] = (frozenset().union(*(qb.junit_failures(f.read_bytes()) for f in found))
                           if found else None)
-        except (OSError, qb.BaselineError):
+        except (OSError, UnicodeError, qb.BaselineError):
             junit[job] = None
     return junit
 
@@ -382,7 +463,17 @@ def judge(args, sha: str, test: str, lanes: dict) -> qb.Verdict:
         return qb.Verdict(False, ["no run evidence supplied (--run-id and --evidence-dir)"])
     try:
         baseline = qb.parse_baseline(read_at(test, qb.BASELINE_PATH))
-        if baseline is None and args.seed_baseline:
+        if baseline is None and test == _BOOTSTRAP_TEST and not args.seed_baseline:
+            # Owner-approved recovery (#4256), bounded to the original stalled
+            # tip and existing approved baseline. No new debt may enter the seed.
+            approved = qb.parse_baseline(read_at(_BOOTSTRAP_BASELINE, qb.BASELINE_PATH))
+            candidate = qb.parse_baseline(read_at(sha, qb.BASELINE_PATH))
+            if approved is None or candidate is None:
+                return qb.Verdict(False, ["one-time bootstrap baseline missing"])
+            if qb.widened(approved, candidate):
+                return qb.Verdict(False, ["snapshot widens the approved bootstrap baseline"])
+            baseline = candidate
+        elif baseline is None and args.seed_baseline:
             baseline = qb.parse_baseline(read_at(sha, qb.BASELINE_PATH))  # owner-invoked seed
         elif baseline is not None:
             grown = qb.widened(baseline, qb.parse_baseline(read_at(sha, qb.BASELINE_PATH)) or {})
@@ -429,45 +520,169 @@ def _run_rows(payload) -> list[dict]:
 
 def qualification_due(repo: str, sha: str, run_id: int, event: str, now: float,
                       get=api) -> tuple[bool, str]:
-    """One expensive admission per half hour; no automatic retry of unchanged work.
+    """Admit changed heads immediately; retry an incomplete exact SHA once.
 
-    Read completed runs and their actual first lane jobs, not workflow success
-    (a no-op plan also succeeds). Never use a skipped run as test evidence.
-    This runs inside the existing singleton workflow concurrency group.
+    The workflow's singleton owns serialization. Inspect only exact-SHA history:
+    neither a previous candidate's duration nor a no-op tick spends this budget.
+    An attempt that wrote no promotion receipt (the workflow's own incomplete
+    marker job ran) produced no verdict, so a refused token/API call there is not
+    proof of a deterministic red and keeps the bounded retry (#4833).
     """
+    if event == "workflow_dispatch":
+        return True, "explicit owner retry"
     endpoint = f"repos/{repo}/actions/workflows/qualify-test.yml/runs"
-    recent = _run_rows(get(endpoint + "?branch=develop&status=completed&per_page=100"))
     exact = _run_rows(get(endpoint + f"?branch=develop&head_sha={sha}&status=completed&per_page=100"))
-    candidates = {}
-    for row in recent:
-        if row["id"] != run_id and _timestamp(row.get("updated_at")) >= now - QUALIFICATION_INTERVAL:
-            candidates[row["id"]] = row
-    if event == "schedule":
-        for row in exact:
-            if row["id"] != run_id:
-                candidates[row["id"]] = row
-    for number, row in candidates.items():
-        payload = get(f"repos/{repo}/actions/runs/{number}/jobs?per_page=100")
+    if len(exact) >= 100:
+        return False, "unchanged snapshot history saturated; manual review required"
+    attempts = []
+    for row in exact:
+        if row["id"] == run_id:
+            continue
+        payload = get(f"repos/{repo}/actions/runs/{row['id']}/jobs?per_page=100")
         jobs = payload.get("jobs") if isinstance(payload, dict) else None
         if not isinstance(jobs, list) or len(jobs) >= 100:
             raise PromoteError("qualification job history unavailable or truncated")
-        # These are the entry jobs of the two expensive reusable workflows.
-        # Missing jobs on skipped/no-op plans do not count as admissions.
-        starts = [_timestamp(job.get("started_at")) for job in jobs
-                  if isinstance(job, dict) and job.get("name") in
-                  ("Regressions / Classify release bump", "Verify / Test lane")
-                  and job.get("conclusion") != "skipped" and job.get("started_at")]
-        if not starts:
-            continue
-        if now - max(starts) < QUALIFICATION_INTERVAL:
-            return False, "half-hour cooldown: previous qualification started less than 30 minutes ago"
-        if event == "schedule" and row.get("head_sha") == sha:
-            return False, "unchanged snapshot already attempted; await new develop or manual retry"
-    if event == "schedule" and len(exact) == 100:
-        # An old attempt may precede the bounded history of idle ticks.
-        return False, "unchanged snapshot history saturated; manual review required"
-    return True, "half-hour budget available"
+        if any(isinstance(job, dict) and job.get("name") in
+               ("Regressions / Classify release bump", "Verify / Test lane")
+               and job.get("conclusion") != "skipped" and job.get("started_at")
+               for job in jobs):
+            # A cancelled or timed-out attempt is incomplete; so is one whose own
+            # incomplete marker job actually ran, because the marker is written only
+            # when no promotion receipt exists. Only a red receipt ends the budget.
+            incomplete = row.get("conclusion") in ("cancelled", "timed_out") or any(
+                isinstance(job, dict) and (job.get("conclusion") in ("cancelled", "timed_out")
+                                           or (job.get("name") == qb.INCOMPLETE_JOB
+                                               and job.get("started_at")))
+                for job in jobs)
+            attempts.append((row, incomplete))
+            # One completed deterministic attempt or two incomplete attempts
+            # already prove this exact SHA is not due. Do not spend another
+            # API request per historical no-op tick once the verdict is fixed.
+            if not incomplete or len(attempts) >= 2:
+                return False, "unchanged snapshot already attempted; await new develop or manual retry"
+    if not attempts:
+        return True, "unattempted snapshot; no cooldown"
+    if len(attempts) == 1 and attempts[0][1]:
+        if now - _timestamp(attempts[0][0].get("updated_at")) >= INCOMPLETE_RETRY_DELAY:
+            return True, "one bounded retry of incomplete qualification"
+        return False, "incomplete qualification retry backoff"
+    return False, "unchanged snapshot already attempted; await new develop or manual retry"
 
+
+EARLY_JOB = "Early portable rejection proof"
+RECOVERY_JOB = "Dispatch recovery for definitively red candidate"
+# These non-JUnit checks cannot be excused by a test-id baseline.
+HARD_RED_JOBS = frozenset({
+    "Regressions / Classify release bump", "Verify / Fast syntax",
+    "Verify / Ruff lint", "Verify / Type check (mypy)", "Verify / Dependency audit (pip-audit)",
+    "Verify / Mesh protocol safety (headless)", "Verify / Fake Cast reliability benchmark",
+    "Verify / FFmpeg MKV/SRT runtime integration",
+})
+
+
+def definitive_rejection(jobs: dict, junit: dict, baseline, *, strict: bool) -> list[str]:
+    """Only irreversible red proof; never infer failure from pending/missing evidence."""
+    red = []
+    for name, result in sorted(jobs.items()):
+        if result not in ("failure", "cancelled", "timed_out"):
+            continue
+        if name in HARD_RED_JOBS or (strict and name in qb.STRICT_RELEASE_JOBS):
+            red.append(f"{name}: {result}")
+        elif result == "failure" and baseline is not None and qb.artifact_name(name, ""):
+            fresh = (junit.get(name) or frozenset()) - baseline.get(name, frozenset())
+            if fresh:
+                red.append(f"{name}: {len(fresh)} failing id(s) outside the approved baseline")
+    return red
+
+
+def cmd_early_rejection(args) -> int:
+    sha = _check_sha(args.sha)
+    run = api(f"repos/{args.repo}/actions/runs/{args.run_id}")
+    if (run.get("head_sha") != sha or run.get("head_branch") != DEVELOP
+            or run.get("run_attempt") != int(os.environ["GITHUB_RUN_ATTEMPT"])):
+        raise PromoteError("early rejection run identity mismatch")
+    test = remote_tip(TEST)
+    if test is None:
+        raise PromoteError("test tip unavailable")
+    if is_ancestor(sha, test):
+        set_output(rejected=False)
+        return 0
+    # Use the approved bootstrap baseline, not a potentially smaller candidate
+    # baseline. This is deliberately conservative: unknown history never opens
+    # a recovery slot, and approved red may only shrink thereafter.
+    baseline = qb.parse_baseline(read_at(test, qb.BASELINE_PATH))
+    if baseline is None and test == _BOOTSTRAP_TEST:
+        baseline = qb.parse_baseline(read_at(_BOOTSTRAP_BASELINE, qb.BASELINE_PATH))
+    strict = args.strict or version_label(git("show", f"{sha}:src/version.py")).startswith("v2.7.")
+    jobs = run_jobs(args.repo, args.run_id)
+    reasons = definitive_rejection(jobs, load_junit(jobs, sha, args.evidence_dir), baseline, strict=strict)
+    set_output(rejected=bool(reasons))
+    print("Definitive rejection: " + ("; ".join(reasons) if reasons else "not proved; preserve normal admission"))
+    return 0
+
+
+def recovery_admission(repo: str, sha: str, current: int, parent: int | None, *, get=api,
+                       ancestor=is_ancestor) -> tuple[bool, str]:
+    """Two fixed workflow slots; recovery needs an older run's explicit proof.
+
+    Never cancel a running candidate. Uncertain/duplicate/competing admission
+    defers to the next ordinary tick. Recovery does not recursively dispatch.
+    """
+    endpoint = f"repos/{repo}/actions/workflows/qualify-test.yml/runs"
+    payload = get(endpoint + "?branch=develop&status=in_progress&per_page=100")
+    active = _run_rows(payload)
+    if len(active) >= 100 or payload.get("total_count", len(active)) > len(active):
+        # Retry without the branch query filter and verify the complete result.
+        alternate = get(endpoint + "?status=in_progress&per_page=100")
+        active = _run_rows(alternate)
+        if (len(active) >= 100 or alternate.get("total_count") != len(active)
+                or len({row["id"] for row in active}) != len(active)
+                or any(not isinstance(row.get("head_branch"), str)
+                       or not row["head_branch"] for row in active)
+                or not any(row["id"] == current and row["head_branch"] == DEVELOP
+                           for row in active)):
+            raise PromoteError("active qualification history truncated")
+        active = [row for row in active if row["head_branch"] == DEVELOP]
+    others = [row for row in active if row["id"] != current]
+    if parent is None:
+        if others:
+            return False, "another qualification slot is active"
+        return True, "ordinary slot available"
+    if parent == current or parent <= 0:
+        raise PromoteError("invalid recovery parent")
+    if any(row["id"] != parent for row in others):
+        return False, "another qualification is active"
+    previous = get(f"repos/{repo}/actions/runs/{parent}")
+    previous_sha = previous.get("head_sha", "")
+    if (previous.get("id") != parent or previous.get("head_branch") != DEVELOP
+            or str(previous.get("path", "")).split("@", 1)[0] != ".github/workflows/qualify-test.yml"
+            or not SHA.fullmatch(previous_sha) or previous_sha == sha
+            or not ancestor(previous_sha, sha)):
+        return False, "recovery parent is not an older qualification ancestor"
+    # Only this conditional dispatch job can issue a recovery token. It is
+    # created after the read-only definitive-red proof, never on a green candidate.
+    payload = get(f"repos/{repo}/actions/runs/{parent}/jobs?per_page=100")
+    rows = payload.get("jobs")
+    if not isinstance(rows, list) or len(rows) >= 100:
+        raise PromoteError("recovery parent job history unavailable")
+    if not any(row.get("name") == RECOVERY_JOB and
+               (row.get("status") == "in_progress" or row.get("conclusion") == "success")
+               for row in rows if isinstance(row, dict)):
+        return False, "recovery dispatch has no definitive-red proof"
+    exact = _run_rows(get(endpoint + f"?branch=develop&head_sha={sha}&status=completed&per_page=100"))
+    if len(exact) >= 100:
+        return False, "exact recovery history saturated"
+    for row in exact:
+        if row["id"] == current:
+            continue
+        jobs = get(f"repos/{repo}/actions/runs/{row['id']}/jobs?per_page=100").get("jobs")
+        if not isinstance(jobs, list) or len(jobs) >= 100:
+            raise PromoteError("recovery attempt history unavailable")
+        if any(job.get("name") in ("Regressions / Classify release bump", "Verify / Test lane")
+               and job.get("started_at") and job.get("conclusion") != "skipped"
+               for job in jobs if isinstance(job, dict)):
+            return False, "recovery snapshot already attempted"
+    return True, "bounded recovery slot: older candidate definitively rejected"
 
 def cmd_plan(args) -> int:
     sha = _check_sha(args.sha)
@@ -478,11 +693,21 @@ def cmd_plan(args) -> int:
     if qualify and args.cadence:
         run_id = os.environ.get("GITHUB_RUN_ID", "")
         event = os.environ.get("GITHUB_EVENT_NAME", "")
-        if not run_id.isdecimal() or event not in ("schedule", "workflow_dispatch"):
+        if event == "workflow_dispatch" and os.environ.get("SC_QUALIFICATION_CONTINUATION") == "true":
+            event = "push"  # internal dispatch is not an owner retry
+        if not run_id.isdecimal() or event not in (*AUTOMATIC_EVENTS, "workflow_dispatch"):
             raise PromoteError("missing scheduled qualification identity")
-        due, why = qualification_due(args.repo, sha, int(run_id), event, time.time(), get=api)
-        if not due:
-            qualify, reason = False, why
+        if args.guard_active or args.recovery_from is not None:
+            if args.recovery_from is not None and event != "workflow_dispatch":
+                raise PromoteError("recovery requires workflow_dispatch")
+            due, why = recovery_admission(args.repo, sha, int(run_id), args.recovery_from,
+                                          get=api, ancestor=is_ancestor)
+            if not due:
+                qualify, reason = False, why
+        if qualify and args.recovery_from is None:
+            due, why = qualification_due(args.repo, sha, int(run_id), event, time.time(), get=api)
+            if not due:
+                qualify, reason = False, why
     print(f"qualify={'true' if qualify else 'false'}")
     print(f"reason={reason}")
     # The range this run will test; promotion moves test, so record it first.
@@ -493,10 +718,27 @@ def cmd_plan(args) -> int:
 def scoped_tickets(args, sha: str, previous: str, tickets: list) -> tuple:
     """Tickets of a red snapshot that no new failing test touches, plus the comment note.
 
-    Lane evidence must still exist (missing, skipped or cancelled lanes block); crash or
-    no-JUnit failures name no test, so they are reported but cannot hold a ticket back.
+    Normal marking still requires the baseline verdict. The advisory
+    partial-receipts mode scopes reported failures only; missing lanes are
+    neither green nor evidence of a failure in a particular ticket. Positive
+    named acceptance evidence is checked separately by reconcile.
     """
     lanes = parse_lanes(args.lane)
+    if getattr(args, "partial_receipts", False):
+        # Only used by the advisory closure sweep, which additionally requires
+        # positive named acceptance evidence. Never used to mark or promote.
+        if not args.run_id or not args.evidence_dir:
+            raise PromoteError("partial receipt scoping requires exact-run evidence")
+        jobs = run_jobs(args.repo, args.run_id)
+        reports = load_junit(jobs, sha, args.evidence_dir)
+        ids = {test for failures in reports.values() if failures for test in failures}
+        browser = Path(args.evidence_dir) / f"browser-journeys-{sha}" / "browser-journeys.xml"
+        if browser.is_file():
+            try:
+                ids.update(qb.junit_failures(browser.read_bytes()))
+            except (OSError, qb.BaselineError) as exc:
+                raise PromoteError("unreadable browser failure scope") from exc
+        return scope_reported_failures(sha, previous, tickets, sorted(ids)), "partial receipt scoping"
     if qualified(lanes):
         return tickets, ""
     test = remote_tip(TEST)
@@ -509,17 +751,22 @@ def scoped_tickets(args, sha: str, previous: str, tickets: list) -> tuple:
     if hard:
         raise PromoteError("scoped marking refused: " + "; ".join(hard))
     ids = sorted({i for found in verdict.new.values() for i in found})
+    clear = scope_reported_failures(sha, previous, tickets, ids)
+    for reason in verdict.soft:
+        print(f"::warning::unattributed red, not scoped to any ticket: {reason}")
+    return clear, f"{len(ids)} new failing test(s) elsewhere keep the snapshot red"
+
+
+def scope_reported_failures(sha: str, previous: str, tickets: list, ids: list) -> list:
     names = git("ls-tree", "-r", "--name-only", sha, "--", "src", "scripts")
     known = frozenset(Path(n).stem for n in names.splitlines() if n.endswith(".py"))
     hit = scope.implicated(ids, lambda path: read_at(sha, path), known=known)
     raw = git("log", "--no-merges", "--name-only", "--format=%x1e%B%x1f", f"{previous}..{sha}")
     clear, held = scope.split_tickets(scope.parse_log(raw), covered_tickets, hit)
     clear = [n for n in clear if n in set(tickets)]
-    print(f"scoped: {len(ids)} new failing test id(s); held {len(held)} ticket(s): "
+    print(f"scoped: {len(ids)} reported failing test id(s); held {len(held)} ticket(s): "
           + (" ".join(f"#{n}" for n in held) or "none") + f"; clear {len(clear)}")
-    for reason in verdict.soft:
-        print(f"::warning::unattributed red, not scoped to any ticket: {reason}")
-    return clear, f"{len(ids)} new failing test(s) elsewhere keep the snapshot red"
+    return clear
 
 
 def cmd_mark(args) -> int:
@@ -540,28 +787,43 @@ def cmd_mark(args) -> int:
     since = time.strftime("%Y-%m-%dT%H:%M:%SZ",
                           time.gmtime(time.time() - MARK_LOOKBACK_DAYS * 86400))
     marked, skipped, failed, overflow = [], 0, [], []
-    for number in tickets:
-        if len(marked) >= args.limit:
-            overflow.append(number)
-            continue
+    # Read-only preflight is bounded; mutation and output remain serial.
+    # Do not prefetch beyond the remaining write budget.
+    def preflight(number):
         try:
             issue = api(f"repos/{repo}/issues/{number}", ok_missing=True)
             if not issue or "pull_request" in issue or issue.get("state") != "open":
-                skipped += 1
-                continue
+                return False, None
             comments = api(f"repos/{repo}/issues/{number}/comments?per_page=100&since={since}")
             marker = tested_marker(number, sha)
-            if any(marker in str(c.get("body") or "") for c in comments or []):
-                skipped += 1
-                continue
-            if not args.dry_run:
-                api(f"repos/{repo}/issues/{number}/comments", "POST", {"body": tested_comment(
-                    issue=number, sha=sha, previous=previous, version=version, run_url=args.run_url,
-                    known_red=args.known_red, scoped=note)})
-            marked.append(number)
+            return not any(marker in str(c.get("body") or "") for c in comments or []), None
         except PromoteError as exc:
-            failed.append(number)
-            print(f"::warning::could not mark #{number}: {exc}")
+            return False, exc
+
+    with ThreadPoolExecutor(max_workers=4) as readers:
+        offset = 0
+        while offset < len(tickets):
+            remaining = args.limit - len(marked)
+            if remaining <= 0:
+                overflow.extend(tickets[offset:])
+                break
+            batch = tickets[offset:offset + min(4, remaining)]
+            offset += len(batch)
+            for number, (eligible, error) in zip(batch, readers.map(preflight, batch)):
+                try:
+                    if error is not None:
+                        raise error
+                    if not eligible:
+                        skipped += 1
+                        continue
+                    if not args.dry_run:
+                        api(f"repos/{repo}/issues/{number}/comments", "POST", {"body": tested_comment(
+                            issue=number, sha=sha, previous=previous, version=version, run_url=args.run_url,
+                            known_red=args.known_red, scoped=note)})
+                    marked.append(number)
+                except PromoteError as exc:
+                    failed.append(number)
+                    print(f"::warning::could not mark #{number}: {exc}")
     print(f"{'would mark' if args.dry_run else 'marked'} {len(marked)} ticket(s) tested at {sha[:12]} ({version}): "
           + (" ".join(f"#{n}" for n in marked) or "none"))
     print(f"skipped {skipped} closed, pull-request or already-marked reference(s)")
@@ -569,6 +831,30 @@ def cmd_mark(args) -> int:
         print(f"::warning::{len(overflow)} ticket(s) over the {args.limit}-per-run limit were not "
               "marked: " + " ".join(f"#{n}" for n in overflow))
     return 1 if failed else 0
+
+
+def cmd_held(args) -> int:
+    """Tickets the snapshot's closure sweep must not close: those a new failing test touches.
+
+    By default use the conservative marking verdict. With partial receipts,
+    scope known failures; require positive acceptance evidence in the subsequent
+    closure sweep. Unidentifiable reported failures still hold all tickets.
+    Writes nothing to GitHub.
+    """
+    sha, previous = _check_sha(args.sha), _check_sha(args.previous)
+    if not is_ancestor(previous, sha):
+        raise PromoteError("previous test is not an ancestor of the tested commit")
+    tickets = covered_tickets(git("log", "--no-merges", "--format=%B", f"{previous}..{sha}"))
+    try:
+        clear, _note = scoped_tickets(args, sha, previous, tickets)
+    except PromoteError as exc:
+        print(f"::warning::closure held for every ticket: {exc}")
+        held = "all"
+    else:
+        held = ",".join(str(n) for n in sorted(set(tickets) - set(clear)))
+    print(f"held={held}")
+    set_output(held=held)
+    return 0
 
 
 def cmd_promote(args) -> int:
@@ -612,8 +898,20 @@ def cmd_promote(args) -> int:
         if existing["object"]["sha"] != sha:
             raise PromoteError(f"{branch} exists at a different commit")
     opened = api(f"repos/{repo}/pulls?state=open&base={TEST}&head={owner}:{branch}")
-    pull = opened[0] if opened else api(f"repos/{repo}/pulls", "POST", {
-        "title": pr_title(version, sha), "body": body, "head": branch, "base": TEST})
+    if opened:
+        pull = opened[0]
+    else:
+        try:
+            pull = api(f"repos/{repo}/pulls", "POST", {
+                "title": pr_title(version, sha), "body": body, "head": branch, "base": TEST})
+        except PromoteError as exc:
+            # The pinned branch needs contents write; the promotion record needs a
+            # pull-request permission as well. Name that remedy and say plainly that
+            # test did not move, so a refusal is not mistaken for a red snapshot.
+            raise PromoteError(
+                f"the promotion PR was refused ({exc}); the pushing token (SC_PATCH_TOKEN in CI) "
+                "needs 'Pull requests: read and write' in addition to branch contents access; "
+                f"test is unchanged at {test[:12]}") from exc
     number = pull["number"]
     if pull["head"]["sha"] != sha or pull["base"]["ref"] != TEST:
         raise PromoteError(f"PR #{number} does not pin the tested commit")
@@ -671,6 +969,43 @@ def cmd_seed(args) -> int:
     return 0
 
 
+def strict_red_report(args, sha: str, incomplete: list[str]) -> qb.Verdict:
+    """Explain a strict refusal, without using diagnostics as acceptance evidence."""
+    from release_qualification import macos_native_advisory
+
+    reasons = ["strict mode: every required lane must pass", *incomplete]
+    try:
+        attempt = int(os.environ["GITHUB_RUN_ATTEMPT"])
+        if type(args.run_id) is not int or args.run_id <= 0 or attempt <= 0:
+            raise PromoteError("strict rejection run identity unavailable")
+        endpoint = f"repos/{args.repo}/actions/runs/{args.run_id}"
+
+        def check_identity():
+            run = api(endpoint)
+            if (not isinstance(run, dict) or run.get("id") != args.run_id
+                    or run.get("head_sha") != sha or run.get("head_branch") != DEVELOP
+                    or run.get("run_attempt") != attempt):
+                raise PromoteError("strict rejection run identity mismatch")
+
+        check_identity()
+        jobs = strict_run_jobs(args.repo, args.run_id, attempt, sha)
+        source = read_at(sha, "src/version.py")
+        if source is None:
+            raise PromoteError("strict rejection candidate version unavailable")
+        advisory = macos_native_advisory(version_label(source).removeprefix("v"))
+        details = qb.strict_required_failures(jobs, macos_advisory=advisory)
+        required = set(qb.STRICT_RELEASE_JOBS)
+        details.extend(f"{job}: {result}" for job, result in sorted(qb.gating_jobs(jobs).items())
+                       if job not in required and result in ("failure", "cancelled", "timed_out"))
+        check_identity()
+        reasons.extend(details)
+        if advisory:
+            reasons.append("Native macOS qualification deferred under #4754; not a pass")
+    except (KeyError, OSError, TypeError, ValueError, PromoteError):
+        reasons.append("Exact-attempt job diagnostics unavailable or stale; see the linked run")
+    return qb.Verdict(False, reasons)
+
+
 def cmd_red(args) -> int:
     sha, repo = _check_sha(args.sha), args.repo
     lanes = parse_lanes(args.lane)
@@ -679,8 +1014,19 @@ def cmd_red(args) -> int:
     test = remote_tip(TEST)
     if test is None:
         raise PromoteError("the test branch does not exist; the owner must seed it")
+    if is_ancestor(sha, test):
+        print("superseded red candidate: test already contains this SHA")
+        return 0
     behind = int(git("rev-list", "--first-parent", "--count", f"{test}..{sha}"))
-    verdict = judge(args, sha, test, lanes) if args.run_id is not None and args.evidence_dir else None
+    incomplete = [f"{name}: {result}; no qualification evidence"
+                  for name, result in sorted(lanes.items())
+                  if result not in ("success", "failure")]
+    if args.strict:
+        verdict = strict_red_report(args, sha, incomplete)
+    elif incomplete:
+        verdict = qb.Verdict(False, incomplete)
+    else:
+        verdict = judge(args, sha, test, lanes) if args.run_id is not None and args.evidence_dir else None
     body = issue_body(sha=sha, test=test, behind=behind, run_url=args.run_url, lanes=lanes,
                       new_failures=verdict.new if verdict else None,
                       reasons=verdict.reasons if verdict else None)
@@ -690,6 +1036,11 @@ def cmd_red(args) -> int:
                       {"title": ISSUE_TITLE, "body": body, "labels": [LABEL]})
         print(f"opened tracking issue #{created['number']}")
     else:
+        previous = api(f"repos/{repo}/issues/{issues[0]}")
+        match = re.search(r"(?m)^- Failing commit: `([0-9a-f]{40})`$", previous.get("body") or "")
+        if match and match[1] != sha and is_ancestor(sha, match[1]):
+            print("superseded red candidate: a newer blocker is already recorded")
+            return 0
         api(f"repos/{repo}/issues/{issues[0]}", "PATCH", {"body": body})
         print(f"updated tracking issue #{issues[0]}")
     return 0
@@ -699,16 +1050,22 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
     for name, handler in (("plan", cmd_plan), ("seed", cmd_seed), ("promote", cmd_promote), ("red", cmd_red),
-                          ("mark", cmd_mark)):
+                          ("mark", cmd_mark), ("held", cmd_held), ("early-rejection", cmd_early_rejection)):
         command = sub.add_parser(name)
         command.add_argument("--sha", required=True)
         command.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", REPOSITORY))
         if name == "plan":
             command.add_argument("--cadence", action="store_true",
-                                 help="enforce the automatic half-hour admission budget")
-        elif name != "seed":
+                                 help="enforce exact-SHA automatic admission and bounded retry")
+            command.add_argument("--guard-active", action="store_true")
+            command.add_argument("--recovery-from", type=int)
+        elif name == "early-rejection":
+            command.add_argument("--run-id", type=int, required=True)
+            command.add_argument("--evidence-dir", required=True)
+            command.add_argument("--strict", action="store_true")
+        elif name not in ("seed", "held"):
             command.add_argument("--run-url", required=True)
-        if name in ("promote", "red", "mark"):
+        if name in ("promote", "red", "mark", "held"):
             command.add_argument("--lane", action="append", default=[], metavar="NAME=RESULT")
             command.add_argument("--run-id", type=int, help="Actions run whose jobs are judged")
             command.add_argument("--evidence-dir", help="downloaded per-lane JUnit artefacts")
@@ -725,6 +1082,11 @@ def main(argv: Optional[list[str]] = None) -> int:
             command.add_argument("--run-id", type=int, required=True, help="the Actions run whose JUnit is read")
             command.add_argument("--evidence-dir", required=True, help="gh run download target")
             command.add_argument("--baseline-out", required=True, help="e.g. docs/test-baseline.json")
+        if name == "held":
+            command.add_argument("--partial-receipts", action="store_true",
+                                 help="advisory closure only: scope reported failures; require positive named tests")
+            command.add_argument("--from", dest="previous", required=True,
+                                 help="the test tip before this run promoted")
         if name == "mark":
             command.add_argument("--scoped", action="store_true",
                                  help="red snapshot: mark only tickets no new failing test touches")

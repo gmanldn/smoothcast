@@ -1,5 +1,6 @@
 import hashlib
 import os
+from pathlib import Path
 import sqlite3
 
 import pytest
@@ -216,12 +217,24 @@ def test_every_catalogue_call_releases_its_file_handle(tmp_path):
 
 def test_digest_file_opens_in_binary_mode_for_windows(tmp_path, monkeypatch):
     # Windows text mode drops CR and stops at 0x1A, breaking upload finalize (#2400).
-    monkeypatch.setattr(os, "O_BINARY", 0x8000, raising=False)
-    seen = []
-    real_open = os.open
-    monkeypatch.setattr(os, "open", lambda p, flags, *a: (seen.append(flags), real_open(p, flags & ~0x8000, *a))[1])
+    native = getattr(os, "O_BINARY", None)
+    binary = native if native is not None else 0x8000
     payload = b"a\r\nb\x1ac"
     path = tmp_path / "clip.bin"
     path.write_bytes(payload)
-    assert MediaCatalogue.digest_file(path) == (hashlib.sha256(payload).hexdigest(), len(payload))
-    assert seen and seen[0] & 0x8000
+    seen = []
+    real_open = os.open
+
+    def spy(p, flags, *args, **kwargs):
+        seen.append((p, flags))
+        # Only strip the synthetic flag on hosts that do not provide O_BINARY.
+        return real_open(p, flags if native is not None else flags & ~binary,
+                         *args, **kwargs)
+
+    # os is a shared module; never expose pytest's cleanup to this spy.
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "O_BINARY", binary, raising=False)
+        patch.setattr(os, "open", spy)
+        result = MediaCatalogue.digest_file(path)
+    assert result == (hashlib.sha256(payload).hexdigest(), len(payload))
+    assert len(seen) == 1 and Path(seen[0][0]) == path and seen[0][1] & binary

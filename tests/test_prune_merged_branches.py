@@ -143,9 +143,13 @@ def test_main_defaults_to_dry_run_and_verifies_repository(monkeypatch, capsys):
     monkeypatch.setattr(cleanup, "prune",
                         lambda number, branch, sha, **kwargs:
                         recorded.append(kwargs["apply"]) or "READY sample")
+    monkeypatch.setattr(cleanup, "prune_ancestor",
+                        lambda branch, sha, **kwargs:
+                        recorded.append(kwargs["apply"]) or "READY sample")
     assert cleanup.main(["--event", "backfill"]) == 0
-    assert recorded == [False] * 32
-    assert capsys.readouterr().out.count("READY sample") == 32
+    total = len(cleanup.BACKFILL) + len(cleanup.ANCESTOR_BACKFILL)
+    assert recorded == [False] * total
+    assert capsys.readouterr().out.count("READY sample") == total
 
 
 def test_main_refuses_other_remote(monkeypatch):
@@ -200,3 +204,45 @@ def test_real_git_lease_deletes_only_exact_remote_sha(tmp_path):
     git("push", "--porcelain", f"--force-with-lease={ref}:{second}",
         "origin", f":{ref}")
     assert not git("ls-remote", "--heads", "origin", ref).stdout.strip()
+
+
+@pytest.mark.parametrize("case", ["approved", "advanced", "open", "unknown",
+                                  "unproven", "unapproved", "protected"])
+def test_ancestor_pruning_fails_closed_and_uses_exact_lease(case):
+    branch, sha = cleanup.ANCESTOR_BACKFILL[0]
+    if case == "unapproved":
+        branch = "sc/other"
+    if case == "protected":
+        branch = "develop"
+    calls, git = git_fixture(branch=branch, sha="b" * 40 if case == "advanced" else sha)
+    refs = None if case == "unknown" else (
+        {(cleanup.REPOSITORY, branch)} if case == "open" else set()
+    )
+    result = cleanup.prune_ancestor(
+        branch, sha, check=lambda head: case != "unproven",
+        git=git, apply=True, open_refs=refs,
+    )
+    if case == "approved":
+        assert result.startswith("DELETED ")
+        ref = f"refs/heads/{branch}"
+        assert calls[-1] == ("push", "--porcelain", f"--force-with-lease={ref}:{sha}",
+                             "origin", f":{ref}")
+    else:
+        assert result.startswith("SKIP ")
+        assert not any(call[0] == "push" for call in calls)
+
+
+@pytest.mark.parametrize("payload,accepted", [
+    ({"ahead_by": 0, "status": "behind", "merge_base_commit": {"sha": SHA}}, True),
+    ({"ahead_by": 0, "status": "identical", "merge_base_commit": {"sha": SHA}}, True),
+    ({"ahead_by": 1, "status": "diverged", "merge_base_commit": {"sha": SHA}}, False),
+    ({"ahead_by": 0, "status": "behind", "merge_base_commit": {"sha": "b" * 40}}, False),
+    ({"ahead_by": False, "status": "behind", "merge_base_commit": {"sha": SHA}}, False),
+    ({"ahead_by": 0, "status": "behind", "merge_base_commit": None}, False),
+    ([], False),
+])
+def test_github_ancestor_requires_exact_merge_base(payload, accepted):
+    import json
+    with mock.patch.object(cleanup, "urlopen") as get:
+        get.return_value.__enter__.return_value.read.return_value = json.dumps(payload).encode()
+        assert cleanup.github_ancestor(SHA) is accepted

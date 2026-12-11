@@ -102,6 +102,22 @@ def test_concurrent_staging_of_same_commit_publishes_only_one_generation(
     assert list((root / "releases").iterdir()) == [published[0]]
 
 
+@pytest.mark.parametrize("separator", [b"\n", b"\r\n"])
+def test_archive_build_marker_line_endings_canonicalised(tmp_path, separator):
+    source, root, files = sample(tmp_path)
+    date = "2026-12-03 090000"
+    canonical = f"{COMMIT}\n{date}\n".encode("ascii")
+    supplied = canonical.replace(b"\n", separator)
+    (source / "src" / ".smoothcast-build").write_bytes(supplied)
+    files = {**files, "src/.smoothcast-build": {
+        "size": len(supplied), "sha256": hashlib.sha256(supplied).hexdigest()}}
+    released = mg.stage_local_snapshot(root, source, COMMIT, files, commit_date=date)
+    assert (released / "src" / ".smoothcast-build").read_bytes() == canonical
+    manifest = json.loads((released / "stage-manifest.json").read_text())
+    assert manifest["files"]["src/.smoothcast-build"] == {
+        "size": len(canonical), "sha256": hashlib.sha256(canonical).hexdigest()}
+
+
 def test_rejects_candidate_supplied_build_marker(tmp_path):
     source, root, files = sample(tmp_path)
     data = b"forged\n"
@@ -541,3 +557,31 @@ def test_accepts_only_the_byte_identical_build_marker(tmp_path):
         "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}}
     release = mg.stage_local_snapshot(root, source, COMMIT, files, commit_date="2026-12-03 090000")
     assert (release / "src" / ".smoothcast-build").read_bytes() == data
+
+
+def test_staged_generation_can_be_verified_and_activated_on_native_platform(tmp_path):
+    import managed_activation as ma
+
+    source, root, files = sample(tmp_path)
+    released = mg.stage_local_snapshot(root, source, COMMIT, files)
+    ma.verify_release(root, COMMIT)
+    txn = ma.activate(root, COMMIT, probe=lambda path: path == released)
+    assert ma.acknowledge(root, txn, COMMIT) == "acked"
+    assert ma.read_active(root)["current"] == COMMIT
+    second = "b" * 40
+    mg.stage_local_snapshot(root, source, second, files)
+    ma.activate(root, second, probe=lambda _path: True, clock=lambda: 100.0)
+    assert ma.recover(root, clock=lambda: 10000.0) == "rolled_back"
+    assert ma.read_active(root)["current"] == COMMIT
+
+
+@pytest.mark.parametrize("filename", ["src/entry.py", "stage-manifest.json"])
+def test_native_verification_rejects_hardlinked_release(tmp_path, filename):
+    import managed_activation as ma
+
+    source, root, files = sample(tmp_path)
+    released = mg.stage_local_snapshot(root, source, COMMIT, files)
+    os.link(released / filename, tmp_path / "alias")
+    with pytest.raises(ma.ActivationError, match="link|ordinary private file"):
+        ma.verify_release(root, COMMIT)
+    assert ma.read_active(root)["current"] is None

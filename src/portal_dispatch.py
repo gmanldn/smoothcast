@@ -80,13 +80,22 @@ class BoundedOwnerScheduler:
                     return
                 token, callback = self._pending.popleft()
                 if not token.set_running_or_notify_cancel():
+                    del token, callback
                     continue
             try:
-                result = callback()
-            except BaseException as exc:  # noqa: BLE001 - report failed callback and keep owner alive
-                token.set_exception(exc)
-            else:
-                token.set_result(result)
+                try:
+                    result = callback()
+                except BaseException as exc:  # noqa: BLE001 - report failed callback and keep owner alive
+                    token.set_exception(exc)
+                else:
+                    try:
+                        token.set_result(result)
+                    finally:
+                        del result
+            finally:
+                # This thread can remain idle indefinitely. Do not root the
+                # last request, result or exception traceback in its frame.
+                del token, callback
 
     def shutdown(self, budget: float = 0.25) -> bool:
         """Reject new work, cancel pending callbacks and report a blocked owner."""
@@ -137,16 +146,38 @@ def dispatch(w, operation: str, payload: dict, *,
         except Exception as exc:  # noqa: BLE001 - any handler failure is returned to the waiting caller
             result.append(exc)
         finally:
-            completed.set()
-            try:
-                w._publish_portal_status()
-            except Exception:  # noqa: BLE001 - status publish is best-effort
-                error_log.log_throttled("Portal status publish after a command failed", "Portal status publish after a command failed", code="portal.dispatch_cleanup_failed")
+            # Queue edits are synchronous: a successful receipt must not race
+            # the cached status read that immediately follows it. Other commands
+            # keep their existing prompt acknowledgement semantics.
+            queue_edit = operation in {"queue_remove", "queue_move", "queue_next", "queue_clear",
+                                       "queue_add_key"}
+            if not queue_edit:
+                completed.set()
+            # Republishing the status is a best-effort convenience for HTTP
+            # readers. A host that does not offer the hook is simply skipped
+            # instead of being reported as a failed cleanup; a hook that is
+            # present but raises is still logged as a cleanup failure.
+            publish = getattr(w, "_publish_portal_status", None)
+            if publish is not None:
+                try:
+                    publish()
+                except Exception:  # noqa: BLE001 - status publish is best-effort
+                    error_log.log_throttled("Portal status publish after a command failed", "Portal status publish after a command failed", code="portal.dispatch_cleanup_failed")
+            if queue_edit:
+                completed.set()
         return False
 
     run = command_trace.propagate(run) or run
     owner = scheduler if scheduler is not None else _glib()
     source_id = owner.idle_add(run)
+    if isinstance(source_id, Future):
+        # Cancellation before execution is terminal. A shutting-down owner
+        # must not leave its HTTP waiter asleep until the ordinary deadline.
+        def wake_cancelled(token: Future) -> None:
+            if token.cancelled():
+                completed.set()
+
+        source_id.add_done_callback(wake_cancelled)
     if not completed.wait(4):
         cancelled.set()
         try:
@@ -154,6 +185,8 @@ def dispatch(w, operation: str, payload: dict, *,
         except Exception:  # noqa: BLE001 - removing an already-gone source is harmless
             error_log.log_throttled("Removing a timed-out portal command source failed", "Removing a timed-out portal command source failed", code="portal.dispatch_cleanup_failed")
         raise PortalRequestError(503, "SmoothCast did not respond in time")
+    if isinstance(source_id, Future) and source_id.cancelled():
+        raise PortalRequestError(503, "SmoothCast cancelled the queued command")
     if result and isinstance(result[0], Exception):
         raise result[0]
     return result[0] if result else {}

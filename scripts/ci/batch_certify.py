@@ -14,11 +14,24 @@ the exact tip SHA the tests ran at, ``failed`` for the commit a bisect blames,
 ``deferred`` for work a cheap ship check handed over. A quarantined test (live
 tests/quarantine.json entry) is reported but does not fail a commit. Nothing is
 skipped without the impact map; nothing red is cached.
+
+    python3 scripts/ci/batch_certify.py reconcile-hosted [--runs N] [--dry-run]
+
+drains deferrals from HOSTED evidence instead (#3766): no local pytest. A deferred
+test file is discharged when a completed hosted qualify-test or Verify run at a
+develop descendant of the deferred SHA reported it with at least one passed case
+and no failed or errored case. Red, skipped-only and unreported files stay
+deferred (UNVERIFIED, red ones annotated); a red at a descendant tip never blames
+the deferred commit. An entry with nothing left is ``certified`` at that tip.
 """
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import concurrent.futures
+from dataclasses import dataclass, field
+import functools
+import shutil
 import json
 import os
 from pathlib import Path
@@ -55,6 +68,46 @@ def failing_ids(output: str, chunk: list[str]) -> list[str]:
     return ids
 
 
+def positive_cache_files(report: Path, group: list[str], output: str, receipt: Path,
+                         *, allow_red: bool = False) -> list[str]:
+    """Cross-check actual collected case completion against JUnit evidence."""
+    import closure_evidence as ce
+
+    try:
+        cases = ce.load_report(report)
+        data = json.loads(receipt.read_text(encoding="utf-8"))
+    except (ce.EvidenceError, OSError, ValueError) as exc:
+        raise Incomplete("pytest lacks readable positive case evidence") from exc
+    if (not isinstance(data, dict) or data.get("version") != 1
+            or not isinstance(data.get("passed"), dict)):
+        raise Incomplete("invalid positive receipt")
+    claimed = data["passed"]
+    if any(path not in group or type(count) is not int or count <= 0
+           for path, count in claimed.items()):
+        raise Incomplete("invalid positive file receipt")
+    modules = {path[:-3].replace("/", "."): path for path in group}
+    outcomes = {path: [] for path in group}
+    seen = set()
+    for cls, name, outcome in cases:
+        matches = [path for module, path in modules.items()
+                   if cls == module or cls.startswith(module + ".")]
+        if len(matches) != 1 or (cls, name) in seen:
+            raise Incomplete("ambiguous or unexpected JUnit case identity")
+        seen.add((cls, name))
+        outcomes[matches[0]].append(outcome)
+    if not allow_red:
+        if any(not values for values in outcomes.values()):
+            raise Incomplete("JUnit lacks a selected test file")
+        if any(value in ("failure", "error") for values in outcomes.values() for value in values):
+            raise Incomplete("successful pytest exit contradicts JUnit outcomes")
+    if re.search(r"\b[1-9][0-9]* deselected\b", output):
+        return []
+    for path, count in claimed.items():
+        if outcomes[path] != ["passed"] * count:
+            raise Incomplete("positive receipt contradicts JUnit outcomes")
+    return [path for path in group if path in claimed]
+
+
 def pytest_runner(root: Path = ROOT, shards: int = DEFAULT_SHARDS, timeout: float = 600.0,
                   wait: float = 600.0, files_per_run: int = 8):
     """Sharded pytest runner. ``timeout`` bounds each pytest process's execution only; the
@@ -64,26 +117,38 @@ def pytest_runner(root: Path = ROOT, shards: int = DEFAULT_SHARDS, timeout: floa
         pending = [files[k:k + files_per_run] for k in range(0, len(files), files_per_run)]
         while pending:
             group = pending.pop(0)
-            cmd = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *group]
-            res = process_budget.run_bounded(cmd, cwd=root, wait=wait, timeout=timeout, permit=run.permit)
-            if res.status in ("timeout", "budget-wait"):
-                return f"{res.status}: {res.output[-200:]}"
-            if res.status == "ok" and res.returncode == 0:
-                if run.on_pass:
-                    run.on_pass(group)
-                continue
-            failed = failing_ids(res.output, group)
-            # Interrupted collection, internal errors, no tests and ambiguous
-            # failures cannot establish a pass or a bisectable test failure.
-            if res.returncode != 1 or not failed:
-                return f"pytest incomplete (exit {res.returncode}): {res.output[-200:]}"
-            if any(f.split("::")[0] not in group for f in failed):
-                return "pytest failure outside selected group"
-            run.failures.extend(failed)
-            # A red invocation may have stopped early. Re-run only files
-            # lacking a verdict, individually, and cache confirmed passes.
-            bad = {f.split("::")[0] for f in failed}
-            pending[:0] = [[t] for t in group if t not in bad]
+            with tempfile.TemporaryDirectory(prefix="sc-batch-junit-") as tmp:
+                report = Path(tmp) / "results.xml"
+                receipt = Path(tmp) / "positive.json"
+                launcher = Path(__file__).resolve().with_name("batch_pytest_receipt.py")
+                cmd = [sys.executable, str(launcher), str(receipt), "-q", "-p", "no:cacheprovider",
+                       "--maxfail=0", "--junitxml", str(report), *group]
+                res = process_budget.run_bounded(cmd, cwd=root, wait=wait, timeout=timeout, permit=run.permit)
+                if res.status in ("timeout", "budget-wait"):
+                    return f"{res.status}: {res.output[-200:]}"
+                if res.status == "ok" and res.returncode == 0:
+                    try:
+                        proven = positive_cache_files(report, group, res.output, receipt)
+                    except Incomplete as exc:
+                        return str(exc)
+                    if run.on_pass and proven:
+                        run.on_pass(proven)
+                    continue
+                failed = failing_ids(res.output, group)
+                if res.returncode != 1 or not failed:
+                    return f"pytest incomplete (exit {res.returncode}): {res.output[-200:]}"
+                if any(f.split("::")[0] not in group for f in failed):
+                    return "pytest failure outside selected group"
+                run.failures.extend(failed)
+                bad = {f.split("::")[0] for f in failed}
+                try:
+                    proven = set(positive_cache_files(report, group, res.output, receipt, allow_red=True)) - bad
+                except Incomplete:
+                    proven = set()
+                if run.on_pass and proven:
+                    run.on_pass(sorted(proven))
+                # Only rerun siblings without complete positive evidence.
+                pending[:0] = [[t] for t in group if t not in bad and t not in proven]
         return None
 
     def run(tests: list[str]) -> list[str]:
@@ -154,18 +219,30 @@ def _load(path: Path | None, *, strict: bool = False) -> dict:
 
 
 def _store(path: Path | None, updates: dict[str, dict]) -> None:
+    def merge(data: dict) -> dict:
+        out = {}
+        for sha, entry in updates.items():
+            previous = data.get(sha, {})
+            if entry["verdict"] == previous.get("verdict") == "deferred":
+                entry = {**entry, "tests": sorted(set(entry["tests"]) | set(previous["tests"]))}
+            out[sha] = entry
+        return out
+    _update(path, merge)
+
+
+def _update(path: Path | None, change: Callable[[dict], dict]) -> dict:
+    """Apply ``change(current ledger) -> {sha: entry}`` under the ledger lock; returns the updates."""
     if path is None:
-        return
+        return {}
     # Worktrees share this ledger. Serialize only the short read/merge/write,
     # never the expensive test run. The kernel releases the lock on crash.
     path.parent.mkdir(parents=True, exist_ok=True)
     with process_budget.acquire(slots=1, wait=10, root=path.with_name(path.name + ".lock")):
         data = _load(path, strict=True)
-        for sha, entry in updates.items():
-            previous = data.get(sha, {})
-            if entry["verdict"] == previous.get("verdict") == "deferred":
-                entry = {**entry, "tests": sorted(set(entry["tests"]) | set(previous["tests"]))}
-            data[sha] = entry
+        updates = change(data)
+        if not updates:
+            return {}
+        data.update(updates)
         # Named temporary file avoids same-PID collisions between threads.
         with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, prefix=path.name + ".",
                                          suffix=".tmp", delete=False, encoding="utf-8") as handle:
@@ -182,6 +259,7 @@ def _store(path: Path | None, updates: dict[str, dict]) -> None:
             os.replace(tmp, path)
         finally:
             tmp.unlink(missing_ok=True)
+        return updates
 
 
 def record_deferral(sha: str, tests: list[str], ledger: Path | None = None, files: list[str] | None = None,
@@ -215,9 +293,10 @@ def board_lines(ledger: Path | None, now: float | None = None) -> list[str]:
     if pending:
         oldest = max(0.0, now - min(v.get("ts", now) for v in pending.values())) / 3600
         unverified = sum(1 for v in pending.values() if v.get("unverified"))
+        red_hosted = sum(1 for v in pending.values() if (v.get("hosted") or {}).get("red"))
         lines.append(f"batch certification: {len(pending)} pending deferral(s), {unverified} with ship-UNVERIFIED "
-                     f"files, oldest {oldest:.1f}h; nothing consumes them automatically: "
-                     "python3 scripts/ci/batch_certify.py consume")
+                     f"files, {red_hosted} red in hosted CI, oldest {oldest:.1f}h; drained from hosted "
+                     "evidence by: python3 scripts/ci/batch_certify.py reconcile-hosted")
     else:
         lines.append("batch certification: no pending deferrals")
     for sha, v in sorted(red.items(), key=lambda kv: kv[1].get("ts", 0), reverse=True)[:8]:
@@ -255,6 +334,232 @@ def consume(*, repo: Path = ROOT, tip: str, ledger: Path | None, runner=None,
     if keep:
         _store(ledger, keep)
     return {**out, **keep}
+
+
+# ---------------------------------------------------------------- hosted evidence (#3766)
+
+HOSTED_WORKFLOWS = ("qualify-test.yml", "verify.yml")
+HOSTED_RUNS = 6  # newest completed runs per workflow; older ones add little and cost downloads
+_HOSTED_ARTIFACT = re.compile(r"(?:regressions|verify)-([0-9a-f]{40})-[A-Za-z0-9_.-]+\Z")
+_SHA40 = re.compile(r"[0-9a-f]{40}\Z")
+
+
+@dataclass
+class HostedRun:
+    """One completed hosted run's per-module JUnit outcome counts at its exact head SHA."""
+    run_id: int
+    sha: str
+    url: str
+    modules: dict[str, Counter] = field(default_factory=dict)
+
+    def status(self, test_file: str) -> str:
+        """``pass`` (>=1 passed, nothing failed/errored), ``red``, or ``uncovered`` (absent or skipped only)."""
+        module = test_file[:-3].replace("/", ".") if test_file.endswith(".py") else test_file
+        seen = self.modules.get(module, Counter())
+        if seen["failure"] or seen["error"]:
+            return "red"
+        return "pass" if seen["passed"] else "uncovered"
+
+
+def hosted_run(run_id: int, sha: str, url: str, reports: list[list[tuple[str, str, str]]]) -> HostedRun:
+    """Index outcome counts under every dotted prefix of each classname, so a test file's
+    module (``tests.sub.test_x``) sees its own cases and its classes' cases in O(1)."""
+    modules: dict[str, Counter] = {}
+    for cases in reports:
+        for cls, _name, outcome in cases:
+            parts = cls.split(".")
+            for end in range(1, len(parts) + 1):
+                modules.setdefault(".".join(parts[:end]), Counter())[outcome] += 1
+    return HostedRun(run_id, sha, url, modules)
+
+
+def drain_entry(sha: str, entry: dict, runs: list[HostedRun], *, is_ancestor: Callable[[str, str], bool],
+                exists: Callable[[str, str], bool], now: int) -> dict | None:
+    """Pure: the replacement ledger entry for one deferral, or None when no hosted run applies.
+
+    Only runs whose head descends from *sha* count. A file passing in any of them is
+    discharged; a file absent from that tree was deleted and is no longer owed.
+    """
+    usable = [r for r in runs if is_ancestor(sha, r.sha)]
+    if not usable:
+        return None
+    remaining = set(entry.get("tests") or [])
+    before = len(remaining)
+    red: set[str] = set()
+    used: list[HostedRun] = []
+    gone = 0
+    for run in usable:
+        hit = False
+        for test in sorted(remaining):
+            if not exists(run.sha, test):
+                remaining.discard(test)
+                gone += 1
+                continue
+            state = run.status(test)
+            if state == "pass":
+                remaining.discard(test)
+                red.discard(test)
+                hit = True
+            elif state == "red":
+                red.add(test)
+        if hit:
+            used.append(run)
+    red &= remaining
+    if len(remaining) == before:
+        return None
+    keep = {k: entry[k] for k in ("issue", "files", "ts") if k in entry}
+    if not remaining:
+        tip = used[0] if used else usable[0]
+        return {**keep, "verdict": "certified", "tip": tip.sha, "ts": now, "source": "hosted",
+                "tests": before - gone, "gone": gone, "runs": sorted({r.url for r in used})}
+    out = {**keep, "verdict": "deferred", "tests": sorted(remaining),
+           "hosted": {"drained": before - len(remaining), "red": sorted(red),
+                      "runs": sorted({r.url for r in used} | set((entry.get("hosted") or {}).get("runs", [])))}}
+    owed = sorted(set(entry.get("unverified") or []) & remaining)
+    if owed:
+        out["unverified"] = owed
+    return out
+
+
+def reconcile_hosted(ledger: Path | None, runs: list[HostedRun], *, is_ancestor: Callable[[str, str], bool],
+                     exists: Callable[[str, str], bool], dry_run: bool = False) -> dict[str, dict]:
+    """Drain every pending deferral against *runs*. The read-compute-write happens under the
+    ledger lock, so a ship deferral recorded meanwhile is never lost."""
+    now = int(time.time())
+
+    def change(data: dict) -> dict:
+        out = {}
+        for sha, entry in data.items():
+            if isinstance(entry, dict) and entry.get("verdict") == "deferred":
+                new = drain_entry(sha, entry, runs, is_ancestor=is_ancestor, exists=exists, now=now)
+                if new is not None:
+                    out[sha] = new
+        return out
+    if dry_run:
+        return change(_load(ledger))
+    return _update(ledger, change)
+
+
+def _gh_json(path: str):
+    res = subprocess.run(["gh", "api", path], cwd=ROOT, capture_output=True, text=True, timeout=60)
+    if res.returncode:
+        return None
+    try:
+        return json.loads(res.stdout)
+    except ValueError:
+        return None
+
+
+def fetch_hosted_runs(repo: str, cache: Path, limit: int = HOSTED_RUNS) -> list[HostedRun]:
+    """Newest-first completed develop runs with exact-SHA JUnit; downloads are cached per run id.
+
+    Only success/failure runs count (a cancelled run proves nothing). An unreadable or
+    unsafe report is skipped, never guessed around: its files simply stay deferred.
+    """
+    import closure_evidence as ce  # bounded, safe JUnit reader
+
+    out: list[HostedRun] = []
+    cache.mkdir(parents=True, exist_ok=True)
+    keep: set[str] = set()
+    # Plan-only ticks (one per develop push) carry no JUnit: remember them, never re-ask.
+    empty_path = cache / "no-evidence.json"
+    try:
+        empty = set(json.loads(empty_path.read_text(encoding="utf-8")))
+    except (OSError, ValueError, TypeError):
+        empty = set()
+    for workflow in HOSTED_WORKFLOWS:
+        payload = _gh_json(f"repos/{repo}/actions/workflows/{workflow}/runs"
+                           f"?branch=develop&status=completed&per_page=100")
+        rows = payload.get("workflow_runs") if isinstance(payload, dict) else None
+        taken = 0
+        for row in rows or []:
+            if taken >= limit:
+                break
+            if (not isinstance(row, dict) or type(row.get("id")) is not int
+                    or row.get("conclusion") not in ("success", "failure")
+                    or not _SHA40.match(str(row.get("head_sha"))) or row["id"] in empty):
+                continue
+            run_id, sha = row["id"], row["head_sha"]
+            arts = _gh_json(f"repos/{repo}/actions/runs/{run_id}/artifacts?per_page=100")
+            if not isinstance(arts, dict) or not isinstance(arts.get("artifacts"), list):
+                continue  # transient: ask again next time
+            names = [a.get("name") for a in arts["artifacts"] if isinstance(a, dict)
+                     and a.get("expired") is False and (m := _HOSTED_ARTIFACT.match(str(a.get("name"))))
+                     and m.group(1) == sha]
+            if not names:
+                empty.add(run_id)
+                continue
+            taken += 1
+            where = cache / str(run_id)
+            keep.add(where.name)
+            done = where / ".complete"
+            if not done.exists():
+                shutil.rmtree(where, ignore_errors=True)
+                args = ["gh", "run", "download", str(run_id), "--repo", repo, "--dir", str(where)]
+                for name in names:
+                    args += ["--name", name]
+                res = subprocess.run(args, cwd=ROOT, capture_output=True, text=True, timeout=300)
+                if res.returncode:
+                    print(f"run {run_id}: artifact download failed; skipped", file=sys.stderr)
+                    continue
+                done.write_text("ok\n")
+            reports = []
+            for xml in sorted(where.rglob("*.xml")):
+                try:
+                    reports.append(ce.load_report(xml))
+                except ce.EvidenceError as exc:
+                    print(f"run {run_id}: {xml.parent.name}: {exc}; report skipped", file=sys.stderr)
+            if reports:
+                out.append(hosted_run(run_id, sha, row.get("html_url") or str(run_id), reports))
+    try:
+        empty_path.write_text(json.dumps(sorted(empty)[-2000:]), encoding="utf-8")
+    except OSError:
+        pass
+    for stale in cache.iterdir():
+        if stale.is_dir() and stale.name not in keep:
+            shutil.rmtree(stale, ignore_errors=True)
+    # Prefer the newest tested tree: it supersedes older evidence for the same file.
+    return sorted(out, key=lambda r: r.run_id, reverse=True)
+
+
+def _reconcile_hosted_cli(args) -> int:
+    ledger = ledger_path()
+    if not pending_deferrals(ledger):
+        print("no pending deferrals")
+        return 0
+    subprocess.run(["git", "fetch", "-q", "origin", "develop"], cwd=ROOT, timeout=300, check=False)
+    cache = ledger.with_name("sc-hosted-evidence") if ledger else Path(tempfile.mkdtemp(prefix="sc-hosted-"))
+    runs = fetch_hosted_runs(args.repo, cache, args.runs)
+    if not runs:
+        # A stalled consumer must be visible (systemd marks the unit failed), never a quiet 0.
+        print("UNVERIFIED: no hosted JUnit evidence could be read (gh unavailable or no completed "
+              "qualification/Verify run with artifacts); deferrals unchanged", file=sys.stderr)
+        return 1
+    develop = _git("rev-parse", "origin/develop").strip()
+
+    @functools.lru_cache(maxsize=None)
+    def ancestor(old: str, new: str) -> bool:
+        return all(subprocess.run(["git", "merge-base", "--is-ancestor", a, b], cwd=ROOT,
+                                  capture_output=True, timeout=60).returncode == 0
+                   for a, b in ((old, new), (new, develop)))
+
+    trees: dict[str, frozenset] = {}
+
+    def exists(sha: str, path: str) -> bool:
+        if sha not in trees:
+            trees[sha] = frozenset(_git("ls-tree", "-r", "--name-only", sha, "--", "tests").splitlines())
+        return path in trees[sha]
+    out = reconcile_hosted(ledger, runs, is_ancestor=ancestor, exists=exists, dry_run=args.dry_run)
+    verb = "would update" if args.dry_run else "updated"
+    certified = sorted(s for s, v in out.items() if v["verdict"] == "certified")
+    print(f"hosted evidence: {len(runs)} run(s) " + " ".join(f"{r.run_id}@{r.sha[:12]}" for r in runs))
+    print(f"{verb} {len(out)} deferral(s): {len(certified)} certified, "
+          f"{sum(len(v.get('hosted', {}).get('red', [])) for v in out.values())} red file(s) kept deferred")
+    left = {s: v for s, v in {**pending_deferrals(ledger), **out}.items() if v["verdict"] == "deferred"}
+    owed = {t for v in left.values() for t in v.get("tests", [])}
+    print(f"still UNVERIFIED: {len(left)} deferral(s) owing {len(owed)} distinct test file(s) "
+          "with no hosted pass yet (newer than the last full qualification, red, or never reported)")
+    return 0
 
 
 def certify(commits: list[str], changed: dict[str, list[str]], *, tip: str, repo: Path = ROOT,
@@ -383,6 +688,11 @@ def main(argv: list[str] | None = None) -> int:
     con.add_argument("--timeout", type=float, default=600.0)
     con.add_argument("--wait", type=float, default=600.0)
     con.add_argument("--max-age", type=float, default=7200.0, help="seconds before a deferral counts as stale")
+    hosted = sub.add_parser("reconcile-hosted",
+                            help="drain deferrals from hosted CI JUnit; never runs pytest locally")
+    hosted.add_argument("--runs", type=int, default=HOSTED_RUNS, help="newest completed runs per workflow")
+    hosted.add_argument("--repo", default="gmanldn/smoothcast")
+    hosted.add_argument("--dry-run", action="store_true", help="report what would change; write nothing")
     st = sub.add_parser("status")
     st.add_argument("sha")
     args = parser.parse_args(argv)
@@ -397,6 +707,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if entry["verdict"] == "certified" else 1
     if args.cmd == "consume":
         return _consume_cli(args)
+    if args.cmd == "reconcile-hosted":
+        return _reconcile_hosted_cli(args)
     tip = _git("rev-parse", args.tip).strip()
     if tip != _git("rev-parse", "HEAD").strip() or _git("status", "--porcelain").strip():
         print("UNVERIFIED: batch requires a clean checkout of the exact requested tip", file=sys.stderr)

@@ -66,7 +66,7 @@ def attach_registered(root: Path, args: list[str], *, call=subprocess.call) -> i
     script = (
         "import sys, daemon_launch, browser_open, start_minimised; "
         "args=sys.argv[1:]; quiet='--boot' in args or start_minimised.requested(args); "
-        "rc=daemon_launch.attach(quiet=quiet, opener=browser_open.make_opener()); "
+        "rc=daemon_launch.attach(quiet=quiet, opener=browser_open.launch_opener()); "
         "daemon_launch.queue_media(daemon_launch._media(args)) if rc==0 else None; "
         "sys.exit(rc)"
     )

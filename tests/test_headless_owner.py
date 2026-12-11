@@ -433,3 +433,21 @@ def test_rejected_worker_does_not_leave_pending_play():
     assert o.handle("play", {"media": "a"}) == {
         "accepted": False, "reason": "closing", "command": "play"}
     assert o.snapshot()["playback"]["owner"] is None
+
+
+def test_unconfirmed_finish_and_input_loss_never_autoload_the_next_episode():
+    for evidence in (
+        {},
+        {"idle_reason": "FINISHED", "is_active_input": False},
+        {"idle_reason": "FINISHED", "is_stand_by": True},
+    ):
+        o, r, status, rw = watched_owner(settings=lambda: {"autonext": True, "loop": True})
+        assert o.handle("play", {"media": "a"})["accepted"]
+        watch = rw.ReceiverWatch(status.on_event)
+        watch.arm("a", generation=o._load_generation)
+        watch.feed({"player_state": "PLAYING", "content_id": "owned-url"})
+        watch.feed({"player_state": "IDLE", "content_id": "owned-url", **evidence})
+        assert [call for call in r.calls if call[0] == "load"] == [("load", "a")]
+        assert ("stop",) not in r.calls
+        assert o.snapshot()["playback"]["status"] == "idle"
+        assert o.snapshot()["playback"]["owner"] is None

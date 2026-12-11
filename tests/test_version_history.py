@@ -6,10 +6,12 @@ import importlib.util
 from pathlib import Path
 import subprocess
 import tempfile
+import sys
 import unittest
 from unittest import mock
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts/ci/check_version_history.py"
+sys.path.insert(0, str(SCRIPT.parent))
 spec = importlib.util.spec_from_file_location("check_version_history", SCRIPT)
 assert spec and spec.loader
 guard = importlib.util.module_from_spec(spec)
@@ -18,6 +20,39 @@ spec.loader.exec_module(guard)
 
 def source(major=1, minor=2, patch=1):
     return f"MAJOR = {major}\nMINOR = {minor}\nPATCH = {patch}\n"
+
+
+def batch_version_sources(root: Path, revisions: list[str]) -> list[str | None]:
+    """Read the immutable version files in one Git process, preserving order."""
+    if not revisions:
+        return []
+    queries = [f"{rev}:src/version.py" for rev in revisions]
+    data = subprocess.run(
+        ["git", "cat-file", "--batch"], cwd=root,
+        input=("\n".join(queries) + "\n").encode("ascii"),
+        capture_output=True, check=True, timeout=45,
+    ).stdout
+    cursor = 0
+    sources = []
+    for query in queries:
+        end = data.index(b"\n", cursor)
+        header = data[cursor:end].decode("ascii")
+        cursor = end + 1
+        if header == query + " missing":
+            sources.append(None)
+            continue
+        name, kind, size_text = header.split()
+        size = int(size_text)
+        if kind != "blob" or not 0 <= size <= 131072 or len(name) not in (40, 64):
+            raise ValueError("invalid release history blob")
+        stop = cursor + size
+        if data[stop:stop + 1] != b"\n":
+            raise ValueError("incomplete release history blob")
+        sources.append(data[cursor:stop].decode("utf-8").strip())
+        cursor = stop + 1
+    if cursor != len(data):
+        raise ValueError("unexpected release history batch output")
+    return sources
 
 
 class ReleaseIdentityMonotonicityTests(unittest.TestCase):
@@ -46,14 +81,24 @@ class ReleaseIdentityMonotonicityTests(unittest.TestCase):
         sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
         import commit_identity
 
+        # A known invalid interval is not a sequence of valid releases. It
+        # remains red until the exact coordinator recovery is demonstrated.
+        affected = guard.recovered_incident_span(self._git("rev-parse", "HEAD"))
         builds = []
-        for revision in self._git("log", "--first-parent", f"-{self.WINDOW}", "--format=%H",
-                                  "HEAD", "--", "src/version.py").splitlines():
+        rows = [line.split("\t") for line in self._git(
+            "log", "--first-parent", f"-{self.WINDOW}", "--format=%H%x09%cI",
+            "HEAD", "--", "src/version.py").splitlines()]
+        rows = [(revision, date) for revision, date in rows if revision not in affected]
+        sources = batch_version_sources(Path(__file__).resolve().parents[1],
+                                        [revision for revision, _date in rows])
+        for (revision, date_text), version_source in zip(rows, sources):
+            if version_source is None:
+                continue
             try:
-                version = guard.parse_version(self._git("show", f"{revision}:src/version.py"))
-            except (guard.VersionHistoryError, subprocess.CalledProcessError):
-                continue                      # historical or unreadable format: not our window
-            date = self._when(self._git("show", "-s", "--format=%cI", revision))
+                version = guard.parse_version(version_source)
+            except guard.VersionHistoryError:
+                continue                      # historical format: not our window
+            date = self._when(date_text)
             label = f"v{version[0]}.{version[1]}.{version[2]}"
             # The word a released build displays is release_codename: its weapon is
             # PATCH-derived, so it is distinct for every build in the window.
@@ -78,6 +123,36 @@ class ReleaseIdentityMonotonicityTests(unittest.TestCase):
 
 
 class VersionHistoryTests(unittest.TestCase):
+    def test_batch_release_sources_match_individual_git_reads(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+
+            def git(*args):
+                return subprocess.run(["git", *args], cwd=root, check=True,
+                                      capture_output=True, text=True).stdout.strip()
+
+            git("init", "-q")
+            git("config", "user.email", "test@example.invalid")
+            git("config", "user.name", "Test")
+            path = root / "src/version.py"
+            path.parent.mkdir()
+            path.write_text(source(patch=1), encoding="utf-8")
+            git("add", ".")
+            git("commit", "-qm", "first")
+            first = git("rev-parse", "HEAD")
+            git("rm", "src/version.py")
+            git("commit", "-qm", "deleted")
+            missing = git("rev-parse", "HEAD")
+            path.parent.mkdir(exist_ok=True)
+            path.write_text(source(patch=2), encoding="utf-8")
+            git("add", ".")
+            git("commit", "-qm", "second")
+            second = git("rev-parse", "HEAD")
+            self.assertEqual(batch_version_sources(root, [second, missing, first]),
+                             [git("show", f"{second}:src/version.py"), None,
+                              git("show", f"{first}:src/version.py")])
+            self.assertEqual(batch_version_sources(root, []), [])
+
     def test_exactly_one_literal_bounded_version(self):
         self.assertEqual(guard.parse_version(source()), (1, 2, 1))
         for candidate in (
@@ -203,6 +278,31 @@ class TicketPatchHistoryTests(unittest.TestCase):
         jumped = self.commit(4, "skipped release")
         with self.assertRaisesRegex(guard.VersionHistoryError, "must advance exactly one"):
             guard.check_integrated_tip(jumped)
+
+    def test_unallocated_merges_require_a_new_versioned_tip(self):
+        # #4849: two source-only merges left the public tip at the same
+        # version. Preserve their history, but never qualify either as a tip.
+        main = self.git("rev-parse", "--abbrev-ref", "HEAD")
+        self.commit(2, "valid allocation")
+        for index in range(2):
+            branch = f"unallocated-{index}"
+            self.git("checkout", "-qb", branch)
+            self.commit(2, f"source only {index}", extra=True)
+            self.git("checkout", "-q", main)
+            self.git("merge", "--no-ff", "-qm", f"unallocated merge {index}", branch)
+            with self.assertRaisesRegex(guard.VersionHistoryError, "must advance exactly one"):
+                guard.check_integrated_tip(self.git("rev-parse", "HEAD"))
+
+        # A fresh coordinator allocation, not a history waiver, restores
+        # qualification of the cumulative range and the newly integrated tip.
+        self.git("checkout", "-qb", "recovery")
+        self.commit(2, "release regression coverage", extra=True)
+        self.commit(3, "version allocation")
+        self.git("checkout", "-q", main)
+        self.git("merge", "--no-ff", "-qm", "integrate recovery", "recovery")
+        tip = self.git("rev-parse", "HEAD")
+        self.assertEqual(guard.check_range(self.base, tip), 8)
+        guard.check_integrated_tip(tip)
 
     def test_integrated_merge_inherits_exact_pr_version(self):
         main = self.git("rev-parse", "--abbrev-ref", "HEAD")
