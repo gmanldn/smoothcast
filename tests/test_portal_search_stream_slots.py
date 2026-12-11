@@ -18,8 +18,10 @@ def _server():
     srv._search_streams = {}
     srv.stopping = threading.Event()
     srv.session_participant = lambda token: "p1"
-    srv.acquire_search_stream = portal._PortalHTTPServer.acquire_search_stream.__get__(srv)
-    srv.release_search_stream = portal._PortalHTTPServer.release_search_stream.__get__(srv)
+    for name in ("acquire_search_stream", "release_search_stream"):
+        method = getattr(portal._PortalHTTPServer, name, None)
+        if method is not None:
+            setattr(srv, name, method.__get__(srv))
     srv.library_search_stream = lambda text, limit: iter([("results", {}), ("done", {})])
     return srv
 
@@ -72,7 +74,9 @@ class _Stub:
 
 
 def _run(stub):
-    stub._serve_search_stream = types.MethodType(portal._Handler._serve_search_stream, stub)
+    serve = getattr(portal._Handler, "_serve_search_stream", None)
+    if serve is not None:
+        stub._serve_search_stream = types.MethodType(serve, stub)
     return portal._Handler._search_stream(stub)
 
 
@@ -100,19 +104,28 @@ def test_total_cap_refuses():
     assert stub.sent[0][0] == 429
 
 
-def test_normal_end_returns_slot():
+def test_normal_end_holds_a_slot_while_streaming_then_returns_it():
     srv = _server()
+    held = []
+
+    def gen(text, limit):
+        held.append(dict(srv._search_streams))
+        yield "results", {}
+        yield "done", {}
+    srv.library_search_stream = gen
     stub = _Stub(srv)
     _run(stub)
+    assert held == [{"p1": 1}]
     assert b"event: done" in stub.wfile.data
     assert srv._search_streams == {}
 
 
 def test_client_disconnect_returns_slot_and_closes_generator():
     srv = _server()
-    closed = []
+    closed, held = [], []
 
     def gen(text, limit):
+        held.append(dict(srv._search_streams))
         try:
             yield "results", {}
             yield "done", {}
@@ -122,17 +135,22 @@ def test_client_disconnect_returns_slot_and_closes_generator():
     _run(_Stub(srv, wfile=_Wfile(fail=True)))
     assert srv._search_streams == {}
     assert closed == [True]
+    assert held == [{"p1": 1}]
 
 
 def test_generator_error_returns_slot():
     srv = _server()
 
+    held = []
+
     def gen(text, limit):
+        held.append(dict(srv._search_streams))
         raise RuntimeError("boom")
         yield
     srv.library_search_stream = gen
     with pytest.raises(RuntimeError):
         _run(_Stub(srv))
+    assert held == [{"p1": 1}]
     assert srv._search_streams == {}
 
 
