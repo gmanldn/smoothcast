@@ -4,10 +4,14 @@ from __future__ import annotations
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 
 import pytest
 
-SOURCE = "\n".join((Path(__file__).resolve().parents[1] / "src" / n).read_text("utf-8") for n in ("portal.py", "portal_page_js.py"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+import portal
+
+SOURCE = portal._page().decode("utf-8")  # the composed page a browser receives (#5370 split the script across modules)
 
 
 def _js() -> str:
