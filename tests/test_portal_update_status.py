@@ -126,6 +126,9 @@ def test_live_blocker_overrides_offline_restart_recommendation():
     assert current["state"] == "current" and current["restart_needed"] is False
     assert current["tone"] == "ok" and "restart" not in current["headline"].lower()
     assert current["settings"] == staged["settings"]
+    retained = pus.reconcile_install_status(staged, {"state": "available", "discovery_failed": True})
+    assert retained["restart_needed"] is False and retained["tone"] == "warn"
+    assert "check again" in retained["headline"] and retained["settings"] == staged["settings"]
     assert staged["restart_needed"]
 
 
