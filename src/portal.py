@@ -1310,6 +1310,13 @@ class _Handler(BaseHTTPRequestHandler):
         if not self.server.acquire_event_stream(participant_id):
             return self._send(429, {"ok": False, "error": "Too many room streams are open. Close one and retry.",
                                     "code": "room.rate_limited"}, extra_headers={"Retry-After": "5"})
+        # The admitted slot is returned exactly once, on every exit below.
+        try:
+            return self._serve_events(session_token, participant_id)
+        finally:
+            self.server.release_event_stream(participant_id)
+
+    def _serve_events(self, session_token: str | None, participant_id: str) -> None:
         # Capture the wake cursor BEFORE building the first payload. A newer
         # publication during enrichment must wake the stream after first paint,
         # not be mistaken for a revision already delivered to the browser.
@@ -1319,7 +1326,6 @@ class _Handler(BaseHTTPRequestHandler):
             is_host = self.server.session_is_host(session_token)
             first = self._room_payload(participant_id, host=is_host)
         except PortalRequestError as exc:
-            self.server.release_event_stream(participant_id)
             return self._error(exc.status, exc.message)
         # Last-Event-ID is an untrusted hint; authentication has already passed.
         # Replay is scoped to the participant, then a full current snapshot
@@ -1386,8 +1392,6 @@ class _Handler(BaseHTTPRequestHandler):
                     last_write = now
         except (OSError, ValueError):
             pass
-        finally:
-            server.release_event_stream(participant_id)
 
     def _search_stream(self) -> None:
         """Server-sent events: cached results at once, late origins as they answer."""
