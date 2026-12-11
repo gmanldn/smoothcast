@@ -23,6 +23,7 @@ from typing import Any
 import castctl
 import config_defaults
 import error_log
+import headless_pace
 import headless_position
 import streamer
 from pychromecast_backend import PyChromecastBackend
@@ -86,6 +87,7 @@ class CastReceiverPort:
         self._load_cancel = threading.Event()
         self._cancelled_load_stopped = False
         self._audio: dict = {"volume": None, "muted": None}  # last acknowledged or observed
+        self.pace = headless_pace.PaceWatch()  # #5549: an encode slower than playback
 
     # -- connection -------------------------------------------------------
     def _attach(self) -> str:
@@ -197,8 +199,9 @@ class CastReceiverPort:
         try:
             session = self._session_factory()
             cfg = self._cfg
+            quality = self.pace.quality(media, cfg["quality"])  # lighter once stepped down
             session.start_transcode(
-                info, start, device=device, quality=cfg["quality"], audio_profile=cfg["audio"],
+                info, start, device=device, quality=quality, audio_profile=cfg["audio"],
                 subs_file=None, burn_subs=False,
                 title=str(getattr(info, "title", "") or "").strip() or pathlib.Path(media).stem,
                 device_ip=self.host, **cancel_kw)
@@ -222,6 +225,7 @@ class CastReceiverPort:
             self.clock.start(offset if isinstance(offset, (int, float)) else start,
                              duration if isinstance(duration, (int, float)) else 0.0,
                              speed if isinstance(speed, (int, float)) else 1.0)
+        self.pace.start(session, media, info, quality)
         return True
 
     def _command(self, *args: str) -> bool:
@@ -291,6 +295,17 @@ class CastReceiverPort:
                     or state.file != str(pathlib.Path(media))):
                 return None
             return self.clock.display()
+
+    def pace_view(self, media: str) -> dict | None:
+        """The loaded stream's encode pace for the room status (cached; no I/O)."""
+        with self._lock:
+            session = self._session if self._loaded.is_set() else None
+        return self.pace.view(session, media)
+
+    def starving(self) -> bool:
+        """The receiver never started, is buffering or has nearly played all that is encoded."""
+        progress = getattr(self._session, "progress", None)
+        return self.clock.starving(getattr(progress(), "out_time", None) if callable(progress) else None)
 
     def duration(self) -> float | None:
         """Source runtime of the current stream, or None."""
@@ -373,6 +388,7 @@ class CastReceiverPort:
         return self._command("stop")
 
     def _stop_session(self, session, *, send_stop: bool) -> bool:
+        self.pace.stop(session)
         try:
             return bool(session.stop(self._device, send_stop=send_stop))
         except Exception:  # noqa: BLE001 - cleanup must not mask the operation result

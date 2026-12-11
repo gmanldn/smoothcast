@@ -19,6 +19,7 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 import cast_first_paint
+import encode_pace
 import error_log
 import headless_portal_room
 import portal
@@ -236,12 +237,15 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
         playing_state = "BUFFERING" if starting else room["status"].upper()
         if not starting and active and observed in {"PLAYING", "PAUSED", "BUFFERING"}:
             playing_state = observed
+        pace = self.owner.encode_pace(item) if active else None
         doc = {"session_id": session_id, "revision": revision,
                 # Now Playing names it as Media and Up Next do, like the desktop's display_title (#3568).
                 "title": title,
                 "state": playing_state,
-                "state_label": (f"Starting on {receiver}…" if receiver else "Starting…")
-                if starting else playing_state.title(), "active": active,
+                # #5549: an encode slower than playback is said in words, never a bare spinner.
+                "state_label": encode_pace.starting(receiver, pace) if starting
+                else encode_pace.label(playing_state.title(), pace),
+                "active": active,
                 "receiver": receiver,
                 **self.owner.receiver_audio(),
                 "busy": False, "last_error": self.owner.last_error,
