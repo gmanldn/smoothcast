@@ -2,11 +2,12 @@
 import shutil
 import subprocess
 
-import numpy as np
 import pytest
 
 import audio_delay
 import subtitle_delay
+
+np = pytest.importorskip("numpy")  # absent on the portable CI images
 
 FFMPEG = shutil.which("ffmpeg")
 RATE, WIDTH, HEIGHT = 16000, 320, 180
