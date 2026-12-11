@@ -35,6 +35,7 @@ import agent_leases  # noqa: E402
 import queue_health  # noqa: E402
 import agent_network  # noqa: E402
 import agent_snapshot  # noqa: E402
+import gh_tally  # noqa: E402
 import ticket_digest as td  # noqa: E402
 from ci import ship_patch, changelog, closure_evidence, process_budget, ship_slots, ship_telemetry, finish_resolve, ship_impact, conflict_markers  # noqa: E402
 from ci import regression_attribution, selective_receipt  # noqa: E402
@@ -63,7 +64,8 @@ SHARED = {"CHANGELOG.md", "pyproject.toml", "docs/complexity-baseline.json", ".g
 # and develop then collects a fresh violation per merge behind the recorded red one (#5622).
 RATCHETS = ("tests/test_complexity_budget.py", "tests/test_a11y_inventory.py",
             "tests/test_no_silent_swallow.py", "tests/test_broad_except_ratchet.py",
-            "tests/test_request_path_file_openers_ratchet.py", "tests/test_settings_key_literals.py")
+            "tests/test_request_path_file_openers_ratchet.py", "tests/test_settings_key_literals.py",
+            "tests/test_openapi_drift.py")
 PLAN_FIRST = {"src/cast_session.py", "src/streamer.py", "src/startup_cleanup.py", "src/dlna.py"}
 _MARK = re.compile(r"<!--\s*sc-(claim|release)\s+v1\s+([^>]*?)\s*-->")
 _PATH = re.compile(r"(?<![\w/.-])((?:src|tests|scripts|setup|docs|packaging|fakecast|\.github)/[\w./-]+\.(?:py|md|yml|json|toml|sh))")
@@ -366,8 +368,24 @@ def gh(*args: str) -> object:
     return json.loads(out) if out.strip() else None
 
 
+_viewer_memo: list = []
+
+
+def viewer_login() -> str | None:
+    """The signed-in GitHub login, asked once per process; failures and empty answers are never remembered."""
+    if _viewer_memo:
+        return _viewer_memo[0]
+    who = gh("user")
+    login = who.get("login") if isinstance(who, dict) else None
+    if isinstance(login, str) and login:
+        _viewer_memo.append(login)
+        return login
+    return None
+
+
 def gh_cli(*args: str) -> subprocess.CompletedProcess:
     """One stubbable seam for `gh` CLI calls (ticket PRs); tests replace it offline."""
+    gh_tally.note(args)
     return subprocess.run(["gh", *args], cwd=ROOT, capture_output=True, text=True)
 
 
@@ -474,6 +492,32 @@ def _write_feed_cache(path: Path, state: dict) -> None:
             pass
 
 
+FEED_TMP_STALE_S = 300
+
+
+def _sweep_feed_tmp(directory: Path) -> None:
+    """Remove ``sc-feed-cache.json.<pid>.tmp`` left by a writer that died, once old and its pid is gone (#5805)."""
+    try:
+        names = [p for p in directory.iterdir() if p.name.startswith("sc-feed-cache.json.") and p.name.endswith(".tmp")]
+    except OSError:
+        return
+    for path in names:
+        pid = path.name[len("sc-feed-cache.json."):-len(".tmp")]
+        try:
+            if not pid.isdigit() or time.time() - path.stat().st_mtime < FEED_TMP_STALE_S:
+                continue
+            try:
+                os.kill(int(pid), 0)
+                continue                    # the writer is still alive (or not ours to signal)
+            except ProcessLookupError:
+                pass
+            except PermissionError:
+                continue
+            path.unlink()
+        except (OSError, ValueError):
+            continue
+
+
 def _locked_feed_cache(directory: Path):
     """Exclusive advisory lock on the cache; yields False when it cannot be taken in time."""
     from contextlib import contextmanager
@@ -526,6 +570,7 @@ def recent_comments(hours: float = TTL_MAX / 60 + 0.5, pages: int = 12) -> list[
         if not locked:
             return _fetch_feed(window_start, pages)       # no safe shared state: read it all
         path = directory / "sc-feed-cache.json"
+        _sweep_feed_tmp(directory)
         state = _read_feed_cache(path)
         comments = state["comments"]
         full = (state["hours"] < hours or time.time() - state["full_at"] > FEED_FULL_REFRESH_S
@@ -1777,10 +1822,10 @@ def _claim_remote(a: argparse.Namespace, issue: dict, files: set[str], phase: st
     if not getattr(a, "renewal", False):
         try:
             gh("-X", "POST", f"repos/{ISSUE_REPO}/issues/{a.number}/labels", "-f", "labels[]=in-flight")
-            login = gh("user")
-            if isinstance(login, dict) and login.get("login"):
+            login = viewer_login()
+            if login:
                 gh("-X", "POST", f"repos/{ISSUE_REPO}/issues/{a.number}/assignees",
-                   "-f", f"assignees[]={login['login']}")
+                   "-f", f"assignees[]={login}")
         except td.DigestError as exc:
             print(f"claim confirmed; advisory labels/assignees unavailable: {exc}")
     print(f"claimed #{a.number} as {me}; {phase} lease {ttl} min (heartbeat to extend). "
@@ -2118,12 +2163,14 @@ def release(number: int, note: str, as_agent: str | None = None) -> None:
         return
     left = active_claims(parse_events(current), utcnow())
     if not any(c["issue"] == number for c in left):
+        gh_tally.note(["api", "-X", "DELETE", f"repos/{ISSUE_REPO}/issues/{number}/labels/in-flight"])
         subprocess.run(["gh", "api", "-X", "DELETE", f"repos/{ISSUE_REPO}/issues/{number}/labels/in-flight"],
                        capture_output=True)
-        me_login = gh("user")
-        if isinstance(me_login, dict) and me_login.get("login"):
+        me_login = viewer_login()
+        if me_login:
+            gh_tally.note(["api", "-X", "DELETE", f"repos/{ISSUE_REPO}/issues/{number}/assignees"])
             subprocess.run(["gh", "api", "-X", "DELETE", f"repos/{ISSUE_REPO}/issues/{number}/assignees",
-                            "-f", f"assignees[]={me_login['login']}"], capture_output=True)
+                            "-f", f"assignees[]={me_login}"], capture_output=True)
 
 
 def local_holders(number: int, me: str) -> list[str]:
@@ -2252,7 +2299,7 @@ STATIC_GUARDS = tuple("tests/" + name for name in (
     "test_raw_threads.py", "test_no_raw_replace.py", "test_store.py",
     "test_settings_key_literals.py", "test_request_path_file_openers_ratchet.py",
     "test_no_source_text_tests.py", "test_broad_except_ratchet.py",
-    "test_no_silent_swallow.py", "test_complexity_budget.py"))
+    "test_no_silent_swallow.py", "test_complexity_budget.py", "test_mypy_gate_paths.py"))
 
 
 def ship_local_tests(environ=os.environ) -> bool:
@@ -2269,6 +2316,34 @@ def central_split(selected: list[str], *, local: bool, root: Path | None = None)
     return guards, [t for t in selected if t not in guards]
 
 
+def _mypy_version() -> str:
+    try:
+        from importlib import metadata
+        return metadata.version("mypy")
+    except Exception:  # noqa: BLE001 - an unreadable version only makes the cache key coarser
+        return "unknown"
+
+
+def mypy_cache_dir() -> str:
+    """One incremental mypy cache shared by every worktree, keyed by python and mypy version.
+
+    A per-worktree ``.mypy_cache`` is cold for every ticket, so a whole-scope run overran the
+    ship budget (#5794). mypy validates entries by source hash, so sharing across worktrees is safe.
+    """
+    override = os.environ.get("SMOOTHCAST_MYPY_CACHE_DIR")
+    base = Path(override) if override else (
+        Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+        / "smoothcast" / "mypy" / f"py{sys.version_info[0]}.{sys.version_info[1]}-mypy-{_mypy_version()}")
+    base.mkdir(parents=True, exist_ok=True)
+    return str(base)
+
+
+def mypy_owed_note(cmd: list[str]) -> str:
+    """Loud, named record of a mypy run that did not finish: owed, never a pass."""
+    files = [c for c in cmd[1:] if c.endswith(".py")]
+    return f"mypy (UNVERIFIED; owed to batch certification: {', '.join(files) or 'whole gated scope'})"
+
+
 def plan_checks(changed: list[str], tests: dict[str, str], extra: list[str] = (),
                 skip: list[str] = ()) -> list[tuple[str, list[str]]]:
     """Checks for *changed*; *skip* drops test files already proven unchanged (ship reuse)."""
@@ -2277,8 +2352,10 @@ def plan_checks(changed: list[str], tests: dict[str, str], extra: list[str] = ()
     if py:
         steps.append(("compile", [sys.executable, "-m", "compileall", "-q", *py]))
         steps.append(("ruff", ["ruff", "check", *py]))
-    if any(f in mypy_gated() for f in changed):
-        steps.append(("mypy", ["mypy"]))
+    gated = mypy_gated()
+    typed = sorted(f for f in changed if f in gated)
+    if typed:
+        steps.append(("mypy", ["mypy", "--cache-dir", mypy_cache_dir(), *typed]))
     skipped = set(skip)
     chosen = [t for t in tests_for(changed, tests) if t not in skipped]
     chosen += [t for t in extra if t not in chosen and t not in skipped]
@@ -2304,6 +2381,7 @@ _TEST_FILE = re.compile(r"^tests/.+\.py$")
 PYTEST_BATCH_MIN = 4  # a couple of files is cheaper as a single invocation
 PYTEST_BATCH_CAP = 2  # per-agent fan-out; the shared limiter caps the host
 PYTEST_WORKER_MIB = 600  # budget per concurrent pytest process when sizing the pool
+_MYPY_SECONDS = 240      # mypy gets its own, longer cap: a cold cache fill is slow once, then incremental
 SHIP_CHECK_SECONDS = 90  # per-phase cap for ship's local checks; overflow is UNVERIFIED + deferred
 PRIORITY_FILES = 8       # the most relevant files get one budget extension before UNVERIFIED
 
@@ -3514,7 +3592,11 @@ def _cmd_ship(a: argparse.Namespace) -> int:
                 print(f"  pytest (0 files): {len(proven)} proven unchanged test file(s) reused")
             for label, cmd in plan_checks(changed, tests, near, skip=[*proven, *central]):
                 started = time.time()
-                res, unavailable = run_headless_check(cmd)
+                res, unavailable = run_headless_check(cmd, _MYPY_SECONDS if label == "mypy" else 0)
+                if res is None and label == "mypy":
+                    unverified_checks.append(mypy_owed_note(cmd))
+                    print(f"  MYPY NOT RUN: {unavailable}. {mypy_owed_note(cmd)}")
+                    continue
                 if res is None:
                     owed = (ship_impact.defer_unverified([t for t in cmd if _TEST_FILE.match(t)], changed,
                                                          issue=(task or {}).get("issue"))

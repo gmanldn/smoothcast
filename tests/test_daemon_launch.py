@@ -353,3 +353,23 @@ def test_is_core_process_without_proc_falls_back_to_the_liveness_the_caller_alre
 def test_is_core_process_for_a_gone_pid_with_proc_present(tmp_path):
     (tmp_path / "proc").mkdir()
     assert core_process.is_core_process(4242, proc_root=tmp_path / "proc") is False
+
+
+def test_owner_launch_prefers_published_loopback_to_lan_alias(endpoint, monkeypatch):
+    direct = "http://192.168.1.5:8080/"
+    local = "http://127.0.0.1:8080/"
+    dl.write_endpoint(direct, None, path=endpoint, owner_url=local)
+    record = dl.read_endpoint(endpoint)
+    assert record["owner_url"] == local
+    monkeypatch.delenv(dl.BROWSER_FREE_ENV, raising=False)
+    monkeypatch.setattr(dl, "verified_entry_url", lambda *a: pytest.fail("owner launch must not resolve LAN alias"))
+    opened = []
+    dl.announce(record, out=io.StringIO(), opener=opened.append)
+    assert opened == [local]
+
+
+@pytest.mark.parametrize("bad", ["http://evil.invalid:8080/", "http://127.0.0.1:8081/",
+                                  "http://127.0.0.1:8080/path", "http://127.0.0.1:8080/#x"])
+def test_owner_endpoint_rejects_unrelated_destination(endpoint, bad):
+    with pytest.raises(ValueError):
+        dl.write_endpoint("http://192.168.1.5:8080/", None, path=endpoint, owner_url=bad)

@@ -260,6 +260,20 @@ def test_a_suspected_node_refutes_by_raising_its_incarnation():
     assert b.node.local.incarnation == before + 1
 
 
+def test_a_forged_ping_cannot_inflate_the_incarnation_and_silence_the_beacon():
+    w = settled(2, seed=15)
+    a, b = w.running()
+    before = b.node.local.incarnation
+    reply = b.node.membership._on_ping("x", {"suspect": mb.mesh_model._MAX_COUNTER - 1})
+    assert b.node.local.incarnation == before and reply["incarnation"] == before
+    b.node.local.incarnation = mb.mesh_model._MAX_COUNTER     # however it got there
+    b.node.membership.notify_wake()                           # must not overflow the wire
+    w.run(20)
+    assert b.node.local.incarnation == mb.mesh_model._MAX_COUNTER
+    assert not a.node.downs()
+    assert a.node.membership.member(b.node_id).status == mem.ALIVE
+
+
 def test_a_higher_incarnation_beat_clears_suspicion_and_reports_refutation():
     w = settled(2, seed=16)
     a, b = w.running()

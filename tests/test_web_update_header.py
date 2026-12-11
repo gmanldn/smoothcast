@@ -58,7 +58,7 @@ BLOCK
 (async()=>{
   window.updateTick(); await new Promise(setImmediate);
   assert.equal(btn.hidden,false);
-  assert.equal(btn.textContent,"Check for updates");
+  assert.equal(btn.textContent,"Up to date");
   assert.equal(btn.dataset.action,undefined); // not a playback transport action
   assert.equal(btn.dataset.updateAction,"check");
   const healthyTick=ticks.find(([,ms])=>ms===5000)[0];
@@ -257,7 +257,7 @@ async function tick(){now+=5000;window.updateTick();await new Promise(setImmedia
   assert.equal(btn.textContent,"Update pending");
   payload={ok:true,state:"current",can_start:true,home:{state:"current",action:"check",headline:"Up to date",tone:"ok"}};
   await tick();
-  assert.equal(btn.dataset.statusDetail,"Up to date");
+  assert.equal(btn.dataset.statusDetail,undefined);
   assert.equal(btn.dataset.updateReady,undefined);
   assert.equal(sent.length,1);
   assert.ok(reads>=5);
@@ -266,3 +266,56 @@ async function tick(){now+=5000;window.updateTick();await new Promise(setImmedia
 })().catch(e=>{console.error(e);process.exitCode=1});
 """.replace("BLOCK", block)
     subprocess.run(["node", "-e", harness], check=True, timeout=10)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node.js not installed")
+def test_retained_candidate_header_is_check_only():
+    js = portal_page_js.JS
+    start = js.index('(function(){\n  const btn=document.getElementById("updateBtn")')
+    block = js[start:js.index("\n})();", start) + len("\n})();")]
+    stale = {"state": "available", "discovery_failed": True, "can_update": False,
+             "target_version": "2.8.0", "message": "Update retained."}
+    host = {**stale, "ok": True, "can_start": True,
+            "home": portal_update_status.home_status(stale, can_start=True)}
+    guest = {**host, "can_start": False,
+             "home": portal_update_status.home_status(stale, can_start=False)}
+    harness = r"""
+const assert=require("node:assert/strict");
+const btn={hidden:true,disabled:false,dataset:{},addEventListener(_e,fn){this.click=fn},
+  setAttribute(){},removeAttribute(){}};
+const line={hidden:true,dataset:{}};
+const document={hidden:false,getElementById:id=>id==="updateBtn"?btn:line,addEventListener(){}};
+const window={addEventListener(){}},clientHeaders={};
+let csrf="paired",stalePage=false,now=100000,payload=HOST,sent=[];
+Date.now=()=>now;
+const reloadForChangedBuild=()=>false,showError=()=>{};
+const fetch=async()=>({ok:true,json:async()=>payload});
+const post=async(_path,body)=>{sent.push(body);return {ok:true}};
+const setInterval=()=>1,clearInterval=()=>{};
+BLOCK
+async function tick(){now+=60001;window.updateTick();await new Promise(setImmediate)}
+(async()=>{
+  await tick();
+  assert.equal(btn.textContent,"Check for updates");
+  assert.equal(btn.dataset.updateAction,"check");
+  assert.equal(btn.dataset.updateReady,undefined);
+  assert.equal(btn.dataset.statusDetail,"Check again");
+  assert.doesNotMatch(btn.title,/restart|reboot|to install/i);
+  await btn.click();
+  assert.deepEqual(sent,[{action:"check"}]);
+  payload=GUEST;await tick();
+  assert.equal(btn.disabled,true);
+  assert.equal(btn.dataset.updateAction,undefined);
+  assert.equal(btn.dataset.updateReady,undefined);
+  assert.doesNotMatch(btn.title,/restart|reboot|to install/i);
+  await btn.click();
+  assert.equal(sent.length,1);
+  payload={ok:true,state:"available",can_start:true,can_update:true,
+    home:{state:"available",headline:"Update ready",restarts:true,action:"update"}};
+  await tick();
+  assert.equal(btn.textContent,"Update and restart page");
+  assert.equal(btn.dataset.updateReady,"ready");
+})().catch(e=>{console.error(e);process.exitCode=1});
+""".replace("HOST", json.dumps(host)).replace("GUEST", json.dumps(guest)).replace("BLOCK", block)
+    result = subprocess.run(["node", "-"], input=harness, text=True, capture_output=True, timeout=15)
+    assert result.returncode == 0, result.stderr

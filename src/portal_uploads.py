@@ -22,6 +22,7 @@ from typing import BinaryIO, Callable
 
 import cache_privacy
 import early_cast_policy
+import error_log
 import growing_http
 import media_catalogue
 from portal_upload_identity import (  # noqa: F401 - re-exported
@@ -257,6 +258,7 @@ class UploadManager:
         self._media_catalogue_lock = threading.Lock()
         self._media_catalogue_instance: media_catalogue.MediaCatalogue | None = None
         self._last_sweep = 0.0
+        self._sweep_thread: threading.Thread | None = None
         self.sweep_stale(force=True)
         self._recover_uploads()
 
@@ -397,6 +399,38 @@ class UploadManager:
                 self._remove_stale_completed(pinned | retained)
         finally:
             self._lock.release()
+
+    def sweep_stale_soon(self) -> None:
+        """Run the hourly sweep off the caller's thread; at most one sweep in flight.
+
+        A sweep lists the upload directory and the media catalogue, so on a big
+        library it takes hundreds of milliseconds. The request path only checks
+        the clock and hands the work to a background thread.
+        """
+        if self._clock() - self._last_sweep < SWEEP_INTERVAL_SECONDS:
+            return
+        with self._verify_lock:
+            if self._closed or (self._sweep_thread is not None and self._sweep_thread.is_alive()):
+                return
+            runtime = task_runtime.shared()
+
+            def run(_scope: task_runtime.Scope) -> None:
+                try:
+                    self.sweep_stale()
+                except Exception:  # noqa: BLE001 - retention never blocks a request
+                    error_log.log_throttled("Portal upload retention sweep failed",
+                                            "Portal upload retention sweep failed",
+                                            code="upload.retention_sweep_failed")
+            self._sweep_thread = runtime.spawn_daemon(
+                "upload-sweep", runtime.scope(), run, thread_name="upload-sweep")
+
+    def wait_for_sweep(self, timeout: float = 5.0) -> bool:
+        """Test/diagnostic hook: wait for an in-flight background sweep."""
+        thread = self._sweep_thread
+        if thread is not None:
+            thread.join(timeout)
+            return not thread.is_alive()
+        return True
 
     def _catalogue_pins(self) -> frozenset[str] | None:
         """Fail closed on an unreadable catalogue; never rehash media in a sweep."""

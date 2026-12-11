@@ -80,7 +80,9 @@ def single_open(opener: Callable[[str], bool], *, marker=None, ttl: float = OPEN
 
         def reserve(data):
             nonlocal reuse
-            if _live(data, now, ttl):
+            # A local owner launch must not refresh an old LAN/guest tab.
+            local = urlsplit(url).hostname == "127.0.0.1"
+            if _live(data, now, ttl) and (not local or data.get("url") == url):
                 reuse = True
                 data["request"] = token
             else:

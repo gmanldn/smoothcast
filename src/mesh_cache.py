@@ -383,6 +383,8 @@ def persist_control_timing(read: Callable[[], dict], generation: str, *,
         if not valid_timer_admission(admission):
             return False
         payload["timer_admission"] = dict(admission)
+    from sqlite_observe import metrics as db_metrics
+    payload["sqlite_timing"] = db_metrics.snapshot()
     return store.Store(target.with_name("control-timing.json")).write(payload)
 
 

@@ -247,3 +247,15 @@ def test_qualification_runs_ubuntu_313_once_and_preserves_coverage():
     from scripts.ci.qualify_baseline import STRICT_RELEASE_JOBS
     assert "Verify / Portable regressions (Python 3.13)" not in STRICT_RELEASE_JOBS
     assert "Regressions / Regression suite (ubuntu-24.04)" in STRICT_RELEASE_JOBS
+
+
+def test_browser_shards_cache_chromium_by_playwright_version_but_install_system_packages_fresh():
+    text = workflow("qualify-test.yml")
+    assert "importlib.metadata as m; print(m.version(\"playwright\"))" in text
+    assert "path: ~/.cache/ms-playwright" in text
+    assert "key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}" in text
+    # The cache restore sits between the version read and the (always executed) install.
+    order = [text.index(marker) for marker in (
+        "id: playwright", "path: ~/.cache/ms-playwright",
+        "python -m playwright install --with-deps chromium")]
+    assert order == sorted(order)

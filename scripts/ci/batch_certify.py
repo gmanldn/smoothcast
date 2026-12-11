@@ -888,6 +888,7 @@ def certify(commits: list[str], changed: dict[str, list[str]], *, tip: str, repo
 
 
 POINTER_REF = "refs/heads/certified"
+OWED_FROM_MARKER = "owed-from-cutoff-v1"   # the first develop commit containing this line is the cutoff
 POINTER_WINDOW = 3000   # first-parent commits scanned; a base older than this is refused
 
 
@@ -929,7 +930,8 @@ def introduced_map(history: list[str], parents: dict[str, list[str]]) -> dict[st
 
 
 def pointer_decision(ledger: dict, history: list[str], base: str | None,
-                     introduced: dict[str, list[str]] | None = None) -> PointerDecision:
+                     introduced: dict[str, list[str]] | None = None,
+                     owed_from: str | None = None) -> PointerDecision:
     """Pure: the newest develop commit every commit up to which is certified or owes nothing.
 
     *history* is develop's first-parent list oldest first; *base* is the published
@@ -937,17 +939,26 @@ def pointer_decision(ledger: dict, history: list[str], base: str | None,
     older, and stops before the first commit whose ledger verdict is anything but
     ``certified`` (deferred, suspect, failed, blocked-by-*, unverified): a deferral
     is only discharged once reconcile has turned its entry ``certified``. A commit with
-    no entry at all owes nothing (ship ran its checks and recorded no deferral).
+    no entry at all owes nothing (ship ran its checks and recorded no deferral) EXCEPT from
+    *owed_from* onward (the first develop commit carrying this rule, see ``owed_cutoff``):
+    there, a commit with no record is owed and blocks the pointer. History before the
+    cutoff is untouched, so no backlog appears.
     """
     if not base:
         return PointerDecision(None, "no pointer published; seed one with --bootstrap SHA")
     if base not in history:
         return PointerDecision(None, "pointer is not on develop's first-parent history; refusing")
     target, unrecorded, moved = None, 0, 0
+    cut = history.index(owed_from) if owed_from in history else len(history)
     for index in range(history.index(base) + 1, len(history)):
         sha = history[index]
         keys = [sha, *(introduced or {}).get(sha, ())]
         found = [(k, ledger[k]) for k in keys if k in ledger]
+        if not found and index >= cut:
+            note = f"{sha[:12]} (no certification record)"
+            if target is None:
+                return PointerDecision(None, f"blocked by {note}", sha)
+            return PointerDecision(target, f"advance {moved}; next blocked by {note}", sha, moved, unrecorded)
         bad = next(((k, e.get("verdict")) for k, e in found
                     if not isinstance(e, dict) or e.get("verdict") != "certified"), None)
         if bad is not None:
@@ -961,6 +972,16 @@ def pointer_decision(ledger: dict, history: list[str], base: str | None,
     if target is None:
         return PointerDecision(None, "up to date")
     return PointerDecision(target, f"advance {moved}; reaches develop tip", None, moved, unrecorded)
+
+
+def owed_cutoff(develop: str, history: list[str]) -> str | None:
+    """The first first-parent develop commit that introduced ``OWED_FROM_MARKER``, or None.
+
+    Derived from history (never a hand-written SHA): None until the change is on develop.
+    """
+    out = _git("log", "--first-parent", "-m", "--reverse", "--format=%H", "-S" + OWED_FROM_MARKER,
+               develop, "--", "scripts/ci/batch_certify.py").split()
+    return next((s for s in out if s in set(history)), None)
 
 
 def pointer_lag(history: list[str], pointer: str | None, times: dict[str, float], now: float) -> dict | None:
@@ -985,10 +1006,10 @@ def pointer_lag_line(lag: dict | None) -> str:
 def run_pointer(ledger: dict, history: list[str], remote_pointer: str | None, bootstrap: str | None,
                 times: dict[str, float], *, push: bool, pusher: Callable[[str], None],
                 now: float, out: Callable[[str], None] = print,
-                introduced: dict[str, list[str]] | None = None) -> int:
+                introduced: dict[str, list[str]] | None = None, owed_from: str | None = None) -> int:
     """Decide, print, and publish only when *push* is set. Dry run (default) never writes."""
     base = remote_pointer or bootstrap
-    decision = pointer_decision(ledger, history, base, introduced)
+    decision = pointer_decision(ledger, history, base, introduced, owed_from)
     out(pointer_lag_line(pointer_lag(history, remote_pointer, times, now)))
     if decision.target is None:
         out(f"no advance: {decision.reason}")
@@ -1019,7 +1040,7 @@ def _pointer_cli(args) -> int:
         subprocess.run(["git", "push", args.remote, f"{sha}:{POINTER_REF}"], cwd=ROOT, check=True, timeout=120)
     return run_pointer(_load(ledger_path()), history, pointer, args.bootstrap,
                        {k: float(v) for k, v in stamps.items()}, push=args.push, pusher=pusher, now=time.time(),
-                       introduced=introduced_map(history, parents))
+                       introduced=introduced_map(history, parents), owed_from=owed_cutoff(args.develop, history))
 
 
 def _git(*args: str) -> str:

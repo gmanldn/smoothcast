@@ -314,6 +314,9 @@ class HostedPortal:
         if self.loopback_notice:
             print(f"SmoothCast: {self.loopback_notice}", file=sys.stderr, flush=True)
             error_log.log(self.loopback_notice)
+        if host._save is save_config:
+            from config_persistence import confirm_room_name
+            self.server.confirm_room_name = confirm_room_name
         self.server.status_peek = host._portal_status.peek
         self.server.status_wait = host._portal_status.wait_newer
         self.server.survey_receivers = host.receivers.discovered  # passive catalogue (#710)
@@ -355,7 +358,10 @@ class HostedPortal:
         if write is not None:
             write(self.url, pin)
         else:
-            daemon_launch.write_endpoint(self.url, pin, build=portal.page_build())
+            local_bound = (str(self.server.server_address[0]) == "127.0.0.1"
+                           or any(str(m.server_address[0]) == "127.0.0.1" for m in self.loopback))
+            local = f"http://127.0.0.1:{self.port}/" if local_bound else None
+            daemon_launch.write_endpoint(self.url, pin, build=portal.page_build(), owner_url=local)
 
     def _pin_rotated(self, pin: str) -> None:
         self.pin = pin

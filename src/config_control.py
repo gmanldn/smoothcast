@@ -520,6 +520,9 @@ def refresh_file(path: Path, cfg: dict, defaults: dict) -> bool:
     return True
 
 
+WRITER_IDLE_EXIT_S = 2.0
+
+
 class DebouncedWriter:
     """Coalesce bursty config updates onto one serialized background writer."""
 
@@ -566,7 +569,13 @@ class DebouncedWriter:
             while not scope.cancelled:
                 with self._condition:
                     while self._pending is None and not scope.cancelled:
-                        self._condition.wait(0.25)
+                        if not self._condition.wait(WRITER_IDLE_EXIT_S) and self._pending is None:
+                            # Retire atomically with admission; a new submit owns a new scope.
+                            if self._thread is threading.current_thread():
+                                self._thread = None
+                                self._scope = None
+                            scope.cancel()
+                            return
                     if scope.cancelled:
                         return
                     sequence, cfg, deadline = self._pending
