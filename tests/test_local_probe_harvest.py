@@ -99,3 +99,49 @@ def test_harvest_failure_logs_coded_diagnostic_and_clears_pending(tmp_path, monk
     harvester.observe(path, identity, probe())
     assert logged == [("knowledge.harvest", "knowledge.harvest_failed")]
     assert identity not in harvester._pending
+
+
+def test_partial_probe_can_upgrade_to_finite_timeline_without_rehashing_duplicates(tmp_path):
+    path = tmp_path / "movie.mkv"
+    path.write_bytes(b"x" * 12)
+    index = MediaIndexStore(tmp_path / "index")
+    work, hashes = [], []
+    harvester = LocalProbeHarvester(index=index, submit=lambda fn: work.append(fn) or True,
+                                   key_of=lambda p: hashes.append(p) or "qh:example")
+    identity = file_identity(path)
+    harvester.observe(path, identity, probe("N/A"))
+    assert len(work) == 1
+    work.pop()()
+    assert index.get("qh:example") is None
+    assert index.get_facts("qh:example")["size"] == 12
+    harvester.observe(path, identity, probe("N/A"))
+    assert not work and len(hashes) == 1
+    harvester.observe(path, identity, probe())
+    assert len(work) == 1
+    work.pop()()
+    reopened = MediaIndexStore(index.root)
+    assert reopened.get("qh:example").duration == 120
+    assert reopened.get_facts("qh:example")["streams"][0]["codec_name"] == "hevc"
+    harvester.observe(path, identity, probe("N/A"))
+    harvester.observe(path, identity, probe())
+    assert not work and len(hashes) == 2
+
+
+def test_file_replaced_during_hash_cannot_inherit_probe(tmp_path):
+    path = tmp_path / "movie.mkv"
+    path.write_bytes(b"a" * 12)
+    work = []
+    index = MediaIndexStore(tmp_path / "index")
+
+    def replace_during_hash(name):
+        name.write_bytes(b"different bytes")
+        return "qh:example"
+
+    harvester = LocalProbeHarvester(index=index, submit=lambda fn: work.append(fn) or True,
+                                   key_of=replace_during_hash)
+    identity = file_identity(path)
+    harvester.observe(path, identity, probe())
+    work.pop()()
+    assert index.get("qh:example") is None
+    assert not index.get_facts("qh:example")
+    assert identity not in harvester._pending and identity not in harvester._recent
