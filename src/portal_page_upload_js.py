@@ -666,8 +666,8 @@ async function restoreUpload(){
 }
 function updateUploadControls(){
   const files=batchFiles?batchFiles.slice(batchIndex):Array.from($("videoFile").files);
-  const file=files[0],audio=files.length>0&&files.every(item=>/\.(mp3|aac|m4a|flac|ogg|opus|wav|aiff|aif)$/i.test(item.name));
-  const invalid=files.find(item=>!Number.isSafeInteger(item.size)||item.size<=0||!/\.(mp4|m4v|mkv|mov|avi|webm|ts|mpeg|mpg|wmv|mp3|aac|m4a|flac|ogg|opus|wav|aiff|aif)$/i.test(item.name));
+  const file=files[0],audio=files.length>0&&files.every(item=>/\.(mp3|aac|m4a|flac|ogg|opus|wav|aiff|aif|wma|oga|mka)$/i.test(item.name));
+  const invalid=files.find(item=>!Number.isSafeInteger(item.size)||item.size<=0||!/\.(mp4|m4v|mkv|mov|avi|webm|ts|mpeg|mpg|wmv|m2ts|mts|vob|flv|ogv|3gp|3g2|mp3|aac|m4a|flac|ogg|opus|wav|aiff|aif|wma|oga|mka)$/i.test(item.name));
   const target=typeof shortcutState!=="undefined"?shortcutState?.receiver:null;
   // Audio is always queued per file, but a mixed selection may still request
   // playback of video. Never overwrite a locked batch's requested intent.
@@ -899,7 +899,7 @@ $("uploadButton").addEventListener("click",async()=>{
       if(selected.length>1)announceBatch(selected,1);
     }
     while(batchIndex<batchFiles.length&&!cancelUpload){
-      const file=batchFiles[batchIndex],audio=/\.(mp3|aac|m4a|flac|ogg|opus|wav|aiff|aif)$/i.test(file.name);
+      const file=batchFiles[batchIndex],audio=/\.(mp3|aac|m4a|flac|ogg|opus|wav|aiff|aif|wma|oga|mka)$/i.test(file.name);
       let queueOnly=pendingUpload?.queueOnly??(audio||batchQueueOnly||batchIndex>0);
       monitorText("transferFileName",(batchIndex+1)+"/"+batchFiles.length+" · "+file.name);
       monitorText("transferDelivery",queueOnly?"Up Next requested":"Play now requested");
