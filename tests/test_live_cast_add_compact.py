@@ -76,7 +76,7 @@ def test_compact_row_puts_the_label_beside_five_equal_actions():
 
 
 def test_compact_row_keeps_touch_targets_and_wraps_long_labels():
-    rule = _rule(QUICK + " .primary-action,#dashboard #homePanel #playback #quickCastCard #identifyExternal")
+    rule = _rule(QUICK + " .primary-action,#dashboard #homePanel #playback #quickCastCard [data-entry-action]")
     assert "min-height:44px" in rule and "white-space:normal" in rule and "overflow-wrap:anywhere" in rule
 
 
