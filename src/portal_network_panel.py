@@ -67,7 +67,7 @@ _PANEL = r"""
 #netPanel .net-inspector-controls{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
 #netPanel .net-inspector-controls>div{display:grid;gap:4px;min-width:0}
 #netPanel .net-inspector-controls label{font-size:.76rem;font-weight:650}
-#netPanel .net-inspector-controls input,#netPanel .net-inspector-controls select{box-sizing:border-box;width:100%;min-height:42px}
+#netPanel .net-inspector-controls input,#netPanel .net-inspector-controls select{box-sizing:border-box;width:100%;min-height:44px}
 #netPanel .net-inspector-detail{padding:10px 12px;border:var(--hair);border-radius:var(--sc-radius-sm);background:var(--card);min-width:0}
 #netPanel .net-inspector-detail h4{margin:0;font-size:.92rem;overflow-wrap:anywhere}
 #netPanel .net-inspector-detail p{margin:4px 0 8px;color:var(--muted);font-size:.8rem;overflow-wrap:anywhere}
