@@ -19,6 +19,7 @@ from portal_errors import PortalRequestError
 from play_from_search import UNAVAILABLE as UNAVAILABLE_COPY
 import portal_uploads
 from queue_component import QueueComponent
+import queue_duplicate
 import queue_metadata
 from queue_metadata import portal_queue_id
 import media_names
@@ -480,6 +481,17 @@ class PortalQueueController:
                 # Already queued: move it after the current item (fenced, #4407).
                 return self._portal_queue_action(
                     "queue_next", {**payload, "id": portal_queue_id(str(path))})
+            if position is None:
+                # A plain re-add says where the title already is instead of
+                # claiming a second add (#4459); one file is one row. A
+                # playing title with no row is only held back for a caller
+                # that asked to be warned and can therefore "add anyway".
+                notice = queue_duplicate.duplicate_notice(
+                    w.queue, getattr(w, "now_playing", None) or getattr(w, "_local_video_path", None),
+                    str(path), portal_queue_id(str(path)))
+                if notice is not None and (
+                        payload.get("warn_duplicate") is True or str(path) in w.queue):
+                    return notice
             # Like validated uploads, a library queue edit does not own the receiver.
             w._portal_enqueue_contributed(str(path), w._portal_contributor(payload), "library",
                                           position=position, expected_revision=revision)
