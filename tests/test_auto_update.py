@@ -724,6 +724,51 @@ def test_unexpected_failure_before_exit_leaves_running_node_untouched(monkeypatc
     assert not st["intent"] or st["intent"][-1] == ("clear",)
 
 
+def _slow_world(monkeypatch, tmp_path, *, confirm_at, primaries=(111,), selected=(111,)):
+    import types
+    import version
+    clock = {"t": 0.0}
+    fake = types.ModuleType("launch")
+    fake.gui_instances = lambda **_k: list(primaries)
+    monkeypatch.setitem(sys.modules, "launch", fake)
+    monkeypatch.setattr(A, "installation_primaries", lambda _i: list(selected))
+    monkeypatch.setattr(version, "live_revision",
+                        lambda *a: TIP if clock["t"] >= confirm_at else None)
+    import paths
+    monkeypatch.setattr(paths, "cache_dir", lambda: tmp_path)
+    return clock
+
+
+def _await(clock, tmp_path, progress):
+    def sleep(seconds):
+        clock["t"] += seconds + 4.5          # coarse steps keep the test fast
+    return A.await_live_build(tmp_path, TIP, timeout=60.0, sleep=sleep, log=lambda m: None,
+                              clock=lambda: clock["t"], progress=progress)
+
+
+def test_slow_start_that_keeps_working_is_confirmed_not_rolled_back(monkeypatch, tmp_path):
+    clock = _slow_world(monkeypatch, tmp_path, confirm_at=150.0)
+    assert _await(clock, tmp_path, progress=lambda pid: int(clock["t"]))
+
+
+def test_stalled_start_gives_up_after_the_stall_window(monkeypatch, tmp_path):
+    clock = _slow_world(monkeypatch, tmp_path, confirm_at=10_000.0)
+    assert not _await(clock, tmp_path, progress=lambda pid: 7)       # CPU never advances
+    assert clock["t"] < 60.0 + A.SLOW_START_STALL_S + 10
+
+
+def test_working_but_never_confirming_start_stops_at_the_hard_cap(monkeypatch, tmp_path):
+    clock = _slow_world(monkeypatch, tmp_path, confirm_at=10_000.0)
+    assert not _await(clock, tmp_path, progress=lambda pid: int(clock["t"]))
+    assert 300.0 <= clock["t"] < 320.0
+
+
+def test_no_selected_primary_is_not_extended(monkeypatch, tmp_path):
+    clock = _slow_world(monkeypatch, tmp_path, confirm_at=150.0, primaries=(), selected=(111,))
+    assert not _await(clock, tmp_path, progress=lambda pid: int(clock["t"]))
+    assert clock["t"] < 70.0
+
+
 # ---- installed-node apply helper ----------------------------------------------------------
 
 def _stage_dir(tmp_path):
