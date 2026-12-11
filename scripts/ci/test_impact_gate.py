@@ -17,6 +17,8 @@ KINDS = ("unit", "regression", "mutation", "smoke")
 DISPOSITIONS = {"added", "updated", "existing", "not_applicable"}
 STATUSES = {"passed", "failed", "skipped", "unverified"}
 LIMIT = 128 * 1024
+MAX_NODE_FILES = 100
+RATCHET_NAMES = {"test_complexity_budget.py", "test_no_source_text_tests.py", "test_raw_threads.py"}
 
 
 class Invalid(ValueError):
@@ -164,6 +166,107 @@ def validate(declaration, *, base, head, changes, exists):
     return sorted(set(unverified))
 
 
+def _selector_scope(selector):
+    if not isinstance(selector, str):
+        return None, False
+    path, sep, node = selector.partition("::")
+    if not sep or not test_path(path) or not nonempty(node):
+        return None, False
+    return f"{path}::{node.split('[', 1)[0]}", "[" in node
+
+
+def _declared_selectors(declaration):
+    result = []
+    for row in declaration.get("impact", []):
+        checks = row.get("checks") if isinstance(row, dict) else None
+        if isinstance(checks, dict):
+            for check in checks.values():
+                tests = check.get("tests") if isinstance(check, dict) else None
+                if isinstance(tests, list):
+                    result.extend(tests)
+    return result
+
+
+def node_review(root, base, head, changes, declaration, head_files):
+    """Static advisory comparison of pytest scopes and existing review tripwires."""
+    import review_tripwires
+
+    selectors = _declared_selectors(declaration)
+    retired = declaration.get("retired_test_nodes", {})
+    records = retired if isinstance(retired, dict) else {}
+    paths = {path for path in changes if test_path(path)}
+    for selector in selectors:
+        scope, _parameterized = _selector_scope(selector)
+        if scope:
+            paths.add(scope.partition("::")[0])
+    for old, record in records.items():
+        scope, _parameterized = _selector_scope(old)
+        if scope:
+            paths.add(scope.partition("::")[0])
+        replacements = record.get("replacements") if isinstance(record, dict) else None
+        if isinstance(replacements, list):
+            for replacement in replacements:
+                scope, _parameterized = _selector_scope(replacement)
+                if scope:
+                    paths.add(scope.partition("::")[0])
+    if len(paths) > MAX_NODE_FILES:
+        raise ValueError("too many files for static test-node review")
+
+    old_files = paths & test_files(root, base)
+    new_files = paths & head_files
+    old_nodes, old_params = review_tripwires.test_inventory(root, base, old_files)
+    new_nodes, new_params = review_tripwires.test_inventory(root, head, new_files)
+    messages, declared_scopes = set(), set()
+    for selector in selectors:
+        scope, parameterized = _selector_scope(selector)
+        if scope is None:
+            messages.add(f"REVIEW-TEST-SELECTOR-INVALID: {ascii(str(selector)[:180])}")
+        elif scope not in new_nodes:
+            messages.add(f"REVIEW-TEST-SELECTOR-MISSING: {ascii(selector[:180])}")
+        else:
+            declared_scopes.add(scope)
+            if parameterized:
+                messages.add(f"REVIEW-TEST-PARAMETER-ID-UNVERIFIED: {ascii(selector[:180])}")
+
+    removed = old_nodes - new_nodes
+    if not isinstance(retired, dict):
+        messages.add("REVIEW-TEST-RETIREMENT-MAP-INVALID: retired_test_nodes must be an object")
+    for node in sorted(removed):
+        record = records.get(node)
+        if not isinstance(record, dict) or not nonempty(record.get("reason")):
+            messages.add(f"REVIEW-TEST-NODE-REMOVED: {ascii(node)}; add reason and replacement")
+            continue
+        replacements = record.get("replacements")
+        scopes = [_selector_scope(value)[0] for value in replacements] if isinstance(replacements, list) else []
+        if not scopes or any(scope is None or scope not in new_nodes for scope in scopes):
+            messages.add(f"REVIEW-TEST-NODE-REPLACEMENT-MISSING: {ascii(node)}")
+        else:
+            messages.add(f"REVIEW-TEST-NODE-RETIREMENT-DECLARED: {ascii(node)}; manual review required")
+            for value in replacements:
+                if isinstance(value, str) and _selector_scope(value)[1]:
+                    messages.add(f"REVIEW-TEST-PARAMETER-ID-UNVERIFIED: {ascii(value[:180])}")
+
+    for old in records:
+        scope, _parameterized = _selector_scope(old)
+        if scope not in removed:
+            messages.add(f"REVIEW-TEST-RETIREMENT-STALE: {ascii(str(old)[:180])}")
+    for node in sorted(new_nodes - old_nodes - declared_scopes):
+        messages.add(f"REVIEW-TEST-NODE-ADDED-UNNAMED: {ascii(node)}")
+    for node in sorted(old_nodes & new_nodes):
+        if old_params.get(node) != new_params.get(node):
+            messages.add(f"REVIEW-TEST-PARAMETERIZATION-CHANGED: {ascii(node)}")
+
+    for path in sorted(changes):
+        name = Path(path).name.lower()
+        if test_path(path) and (Path(path).name in RATCHET_NAMES
+                                or any(term in name for term in ("ratchet", "budget", "invariant", "guard"))):
+            messages.add(f"REVIEW-TEST-RATCHET-TOUCHED: {ascii(path)}")
+    for path, kind, scope in review_tripwires.audit(root, base, head):
+        if kind != "test-removed":
+            messages.add(f"REVIEW-TEST-DRIFT: {ascii(path)}::{ascii(scope)}: {kind}")
+    return sorted(messages)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", required=True)
@@ -183,6 +286,12 @@ def main(argv=None):
     print("Test-impact declaration VALID; self-reported evidence is not qualification.")
     if missing:
         print("UNVERIFIED or nonpassing: " + ", ".join(missing))
+    try:
+        for line in node_review(args.root, args.base, args.head, changes, declaration, files):
+            print(line)
+    except (ImportError, Invalid, OSError, UnicodeError, subprocess.SubprocessError,
+            ValueError, SyntaxError) as exc:
+        print(f"INCOMPLETE-TEST-AUDIT: {type(exc).__name__}: {ascii(str(exc)[:180])}")
     return 0
 
 
