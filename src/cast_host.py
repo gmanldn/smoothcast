@@ -140,7 +140,8 @@ class RecordingSink(UiSink):
             try:
                 callback(kind, data)
             except Exception:  # noqa: BLE001 - a bad subscriber must not break the engine
-                error_log.log_throttled("host.subscriber:" + kind, "Host view subscriber failed",
+                error_log.log_throttled("host.subscriber:" + kind,
+                                        error_log.site_tag("host_subscriber") + "Host view subscriber failed",
                                         code="runtime.background_job_failed")
 
     def snapshot(self) -> dict:

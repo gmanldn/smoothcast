@@ -15,6 +15,7 @@ import time
 from typing import Callable
 from urllib.parse import urlencode, urlsplit
 
+import cache_policy
 import egress
 import federated_search
 import house_fetch
@@ -303,7 +304,7 @@ class MeshLibrary:
         return sources[0] if sources else None
 
     def fetch_remote(self, key: str, source: dict, cancelled: Callable[[], bool] = lambda: False,
-                     budget_gb: float = 20.0, keep: set[str] | None = None,
+                     budget_gb: float | None = None, keep: set[str] | None = None,
                      progress: Callable[[int | None, int | None, str], None] | None = None) -> Path:
         """Copy the file into the house cache (verified), trying other computers on failure.
 
@@ -329,7 +330,10 @@ class MeshLibrary:
                     raise
                 failure = exc
                 continue
-            house_fetch.evict(self.cache_dir, int(budget_gb * 1024 ** 3),
+            # The Mesh cache size setting bounds the folder unless a caller overrides it.
+            budget = (cache_policy.configured_mesh_cache_bytes() if budget_gb is None
+                      else int(budget_gb * 1024 ** 3))
+            house_fetch.evict(self.cache_dir, budget,
                               keep={str(path), *(keep or set())})
             return path
         raise failure or house_fetch.FetchError("No computer has that file right now.")

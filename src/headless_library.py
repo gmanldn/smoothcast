@@ -44,12 +44,14 @@ class DaemonLibrary:
         try:
             self._ensure(self.host, folders)
         except Exception:  # noqa: BLE001 - the room serves without a library
-            error_log.log("Library indexer could not start for the web room", exc_info=True,
+            error_log.log(error_log.site_tag("library_start") + "Library indexer could not start for the web room",
+                          exc_info=True,
                           code="runtime.background_job_failed")
 
     def close(self) -> None:
         try:
             self._stop(self.host)
         except Exception:  # noqa: BLE001 - shutdown must finish
-            error_log.log("Library indexer did not stop cleanly", exc_info=True,
+            error_log.log(error_log.site_tag("library_stop") + "Library indexer did not stop cleanly",
+                          exc_info=True,
                           code="runtime.background_job_failed")

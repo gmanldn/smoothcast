@@ -83,6 +83,8 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
         self.on_queue_delivery: Callable[[str], bool] | None = None
         self.queue_delivery_authorised = True  # production profile binding may deny ownership
         self._portal_status = portal_status.PublishedStatus()
+        self._early_cast_keys: dict[str, tuple] = {}  # upload id -> (session key, name) of an early cast
+        owner.on_load_failed = self._early_load_failed
         self.fence = portal_commands.CommandFence(generation=lambda: (self.now_playing,))
         self._lock = threading.RLock()
         # No scan source (tests, embedders) means no discovery: never the real LAN by default.
@@ -359,7 +361,8 @@ class HostedPortal:
         try:
             listener(pin)
         except Exception:  # noqa: BLE001 - the new PIN is already in force for the room
-            error_log.log("Could not republish the new House PIN", exc_info=True,
+            error_log.log(error_log.site_tag("house_pin_republish") + "Could not republish the new House PIN",
+                          exc_info=True,
                           code="runtime.background_job_failed")
 
     def _save_survey_scan(self, value: bool) -> None:

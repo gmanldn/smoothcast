@@ -14,6 +14,7 @@ import threading
 from collections.abc import Callable
 from typing import Protocol
 
+import error_log
 import headless_external
 from headless_owner_status import ReceiverStatusMixin
 from room_service import RoomService
@@ -85,6 +86,8 @@ class HeadlessOwner(ReceiverStatusMixin):
         self._detaching = False
         self._closing = False
         self._load_dispatched = False
+        # Told, off the owner lock, when the receiver refused a LOAD that was still ours (#5510).
+        self.on_load_failed: Callable[[str], None] | None = None
         self._init_status(status, settings)  # receiver status watch (#3369)
         # Another app's cast on the bound receiver (#3920): fed by the hosted room's
         # ``headless_external.ExternalWatch``; transport commands act on it when we own nothing.
@@ -523,3 +526,8 @@ class HeadlessOwner(ReceiverStatusMixin):
             self.last_error = "The receiver did not accept the media."
             self._send("release")
             self._offer_recovery(port, media, start)
+        if self.on_load_failed is not None and not self._closing:
+            try:
+                self.on_load_failed(media)
+            except Exception:  # noqa: BLE001 - a listener must never cost the load worker
+                error_log.log("Refused-load listener failed", exc_info=True)

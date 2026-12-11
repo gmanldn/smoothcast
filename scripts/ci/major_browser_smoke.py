@@ -40,6 +40,7 @@ EXISTING_BROWSER_SUITES = (
     "tests/test_portal_live_poster.py",
     "tests/test_live_pane_contract.py",
     "tests/test_portal_live_external.py",
+    "tests/test_portal_audio_tab_browser.py",
     "tests/test_sender_companion.py",
     "tests/test_external_identify.py",
     "tests/test_portal_live_first_paint.py",

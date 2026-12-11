@@ -221,8 +221,16 @@ def test_room_member_can_delete_another_members_managed_media(tmp_path):
         assert rig.call("POST", "/api/pool", action)[0].status in (401, 403)
         assert rig.call("POST", "/api/pool", action, {"Cookie": bob["Cookie"]})[0].status == 403
         assert stored.exists()
+        # Its background mesh-cache copy goes with it; other cached media stays (#5547).
+        import mesh_upload_cache
+        cache = tmp_path / "house"
+        rig.server.library_browser.cache_dir = cache
+        assert mesh_upload_cache.store(stored, cache, 1 << 30) == "cached"
+        other = cache / ("0" * 32 + ".mp4")
+        other.write_bytes(b"someone else's")
         assert rig.call("POST", "/api/pool", action, bob)[0].status == 200
         assert not stored.exists()
+        assert [p.name for p in cache.iterdir()] == [other.name]
         for session in (alice, bob):
             doc = rig.call("GET", "/api/pool?kind=video", headers=session)[1]
             assert {row["title"] for row in doc["items"]} == {"Alien"}

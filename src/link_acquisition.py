@@ -1751,13 +1751,14 @@ class LinkJobs:
                                      error="Queue accepted media but its receipt could not be saved. Check Up Next.")
             except LinkError as exc:
                 if delivered:
-                    error_log.log("Link download queue delivery failed", exc_info=True,
-                                  code="runtime.background_job_failed")
+                    error_log.log(error_log.site_tag("link_delivery") + "Link download queue delivery failed",
+                                  exc_info=True, code="runtime.background_job_failed")
                 outcome = dict(stage="cancelled" if cancelled() and not delivered else
                                "delivery_uncertain" if delivered else "failed", error=exc.message, rate=None)
             except Exception:  # noqa: BLE001 - unknown failure resolves to a delivery-aware outcome
-                error_log.log("Link download queue delivery failed" if delivered
-                              else "Link download failed unexpectedly", exc_info=True,
+                error_log.log(error_log.site_tag("link_delivery" if delivered else "link_download")
+                              + ("Link download queue delivery failed" if delivered
+                                 else "Link download failed unexpectedly"), exc_info=True,
                               code="runtime.background_job_failed")
                 outcome = dict(stage="delivery_uncertain" if delivered else
                                "cancelled" if cancelled() else "failed",

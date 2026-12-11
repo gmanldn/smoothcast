@@ -1472,3 +1472,18 @@ def test_ship_pytest_checks_fail_fast_and_use_a_90s_cap(monkeypatch):
     monkeypatch.setattr(agent, "_run_once", lambda cmd, timeout: seen.append(timeout) or (None, "x"))
     agent.run_headless_check(["pytest", "-q"])
     assert seen == [90]
+
+
+def test_develop_log_reads_utf8_and_treats_absent_output_as_no_history(monkeypatch, tmp_path):
+    """Windows can hand back stdout=None after a locale-codec decode failure: no history, no crash."""
+    from types import SimpleNamespace
+    agent_dispatch = agent.agent_dispatch
+    seen = {}
+
+    def fake_run(cmd, **kwargs):
+        seen.update(kwargs)
+        return SimpleNamespace(returncode=0, stdout=None)
+
+    monkeypatch.setattr(agent_dispatch.subprocess, "run", fake_run)
+    assert agent_dispatch.develop_log(tmp_path) == ({}, {})
+    assert seen["encoding"] == "utf-8" and seen["errors"] == "replace"
