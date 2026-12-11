@@ -29,7 +29,7 @@ Rules for new or changed connections:
 | `src/mesh_roles.py` | mesh roles | default | synchronous=EXTRA; budget to classify |
 | `src/replica_store.py` | mesh replica | 5 s | observed |
 | `src/library_index.py` | library index v1 | 5 s | busy_timeout=5000 |
-| `src/library_index_v2.py` | library index v2 | 5 s | busy_timeout=5000 |
+| `src/library_index_v2.py` | library index v2 | 5 s | `sqlite_busy.connect_bounded("background")` |
 | `src/importers.py` | foreign DB import | default | read-only |
 | `src/diagnostics.py` | diagnostics probe | default | read-only / :memory: |
 | `src/sqlite_backup.py` | backup/verify | 5 s | read-only source |
