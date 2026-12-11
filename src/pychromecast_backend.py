@@ -34,6 +34,11 @@ StatusListener = Callable[[ReceiverInfo], None]
 _MEDIA_NAMESPACE = "urn:x-cast:com.google.cast.media"
 
 
+def _library_error() -> type[Exception]:
+    from pychromecast.error import PyChromecastError  # lazy: keeps the library off the import path
+    return PyChromecastError
+
+
 def _request_passive_media_status(receiver: Any) -> None:
     """Read the existing app only; never fall back to a launch-capable controller."""
     socket = receiver.socket_client
@@ -383,6 +388,8 @@ class PyChromecastBackend:
             # Never hold the shared registry lock during that request.
             try:
                 _request_passive_media_status(cast)
+            except _library_error():
+                pass  # connecting or just closed (#5608): status is requested again on connect
             except Exception:  # noqa: BLE001 - the initial status request is optional
                 error_log.log("Initial Cast status request failed", exc_info=True, code="cast.backend_cleanup_failed")
             return identifier
