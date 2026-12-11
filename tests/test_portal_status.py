@@ -57,13 +57,13 @@ def test_desktop_paused_heartbeats_reuse_identical_snapshot_until_target_changes
     timer = SimpleNamespace(w=window)
 
     copy_calls = []
-    real_deepcopy = portal_status.deepcopy
+    real_deepcopy = portal_status._detach
 
     def count_copy(value):
         copy_calls.append(value)
         return real_deepcopy(value)
 
-    monkeypatch.setattr(portal_status, "deepcopy", count_copy)
+    monkeypatch.setattr(portal_status, "_detach", count_copy)
     assert publish(timer) is True
     assert snapshot.peek() == (1, {
         "active": False, "state": "PAUSED", "mode": "", "target": "Receiver A",
@@ -103,7 +103,7 @@ def test_readers_complete_while_replacement_is_prepared(monkeypatch):
     new = {"queue": [{"title": "New"}], "target": "B"}
     assert snapshot.publish(old) == 1
     preparing, release = Event(), Event()
-    real_copy = portal_status.deepcopy
+    real_copy = portal_status._detach
 
     def blocked_copy(value):
         if value is new:
@@ -111,7 +111,7 @@ def test_readers_complete_while_replacement_is_prepared(monkeypatch):
             assert release.wait(10), "test did not release publisher"
         return real_copy(value)
 
-    monkeypatch.setattr(portal_status, "deepcopy", blocked_copy)
+    monkeypatch.setattr(portal_status, "_detach", blocked_copy)
     with ThreadPoolExecutor(max_workers=11) as pool:
         publisher = pool.submit(snapshot.publish, new)
         try:
@@ -179,3 +179,71 @@ def test_event_key_changes_when_a_screen_joins_or_leaves_but_not_on_its_playhead
     assert _Handler._event_key(handler) == joined
     rows.clear()
     assert _Handler._event_key(handler) == empty
+
+
+def _json_status():
+    return {"state": "PLAYING", "position": 12.5, "muted": False, "owner": None,
+            "queue": [{"id": "a", "artwork": [{"url": "u", "w": 3}], "flags": {"x": 1}}],
+            "devices": [{"name": "TV"}]}
+
+
+def test_json_shaped_status_is_detached_without_generic_deepcopy(monkeypatch):
+    def forbidden(value, *args):
+        raise AssertionError("generic deepcopy used for a JSON-shaped tree")
+
+    monkeypatch.setattr(portal_status, "deepcopy", forbidden)
+    snapshot = portal_status.PublishedStatus()
+    state = _json_status()
+    assert snapshot.publish(state) == 1
+    assert snapshot.read()["queue"] == state["queue"]
+
+
+def test_publish_and_read_never_share_nested_containers_with_caller_or_reader():
+    snapshot = portal_status.PublishedStatus()
+    state = _json_status()
+    snapshot.publish(state)
+    state["queue"][0]["artwork"][0]["w"] = 99
+    state["devices"].append({"name": "late"})
+    first = snapshot.read()
+    assert first["queue"][0]["artwork"][0]["w"] == 3 and len(first["devices"]) == 1
+    first["queue"][0]["flags"]["x"] = 5
+    first["devices"].clear()
+    second = snapshot.read()
+    assert second["queue"][0]["flags"] == {"x": 1} and len(second["devices"]) == 1
+    _version, peeked = snapshot.peek()
+    assert peeked["queue"][0]["flags"] == {"x": 1}
+    assert peeked is not state and peeked["queue"] is not state["queue"]
+
+
+def test_non_json_values_are_still_deep_copied():
+    inner = [1, 2]
+    snapshot = portal_status.PublishedStatus()
+    snapshot.publish({"pair": (inner, "x"), "tags": {"a", "b"}})
+    inner.append(3)
+    got = snapshot.read()
+    assert got["pair"] == ([1, 2], "x") and got["tags"] == {"a", "b"}
+    got["pair"][0].append(9)
+    assert snapshot.read()["pair"][0] == [1, 2]
+
+
+def test_unchanged_republish_neither_advances_nor_wakes_waiters():
+    import threading
+    snapshot = portal_status.PublishedStatus()
+    version = snapshot.publish(_json_status())
+    woke = []
+    waiter = threading.Thread(target=lambda: woke.append(snapshot.wait_newer(version, 0.3)))
+    waiter.start()
+    assert snapshot.publish(_json_status()) == version
+    waiter.join(5)
+    assert woke == [version]
+    changed = _json_status()
+    changed["position"] = 13.0
+    assert snapshot.publish(changed) == version + 1
+
+
+def test_detach_matches_deepcopy_for_json_trees():
+    from copy import deepcopy
+    state = _json_status()
+    assert portal_status._detach(state) == deepcopy(state)
+    assert type(portal_status._detach(True)) is bool
+    assert portal_status._detach({"d": {}, "l": []}) == {"d": {}, "l": []}

@@ -8,6 +8,28 @@ import time
 from typing import Callable
 
 
+_ATOMS = frozenset({str, int, float, bool, type(None)})
+
+
+def _clone(value):
+    kind = type(value)
+    if kind in _ATOMS:
+        return value
+    if kind is dict:
+        return {key: _clone(item) for key, item in value.items()}
+    if kind is list:
+        return [_clone(item) for item in value]
+    return deepcopy(value)  # tuples, sets, subclasses and custom objects keep full semantics
+
+
+def _detach(state):
+    """Independent copy of a status tree; JSON-shaped trees skip the generic deepcopy walk."""
+    try:
+        return _clone(state)
+    except RecursionError:  # a cyclic tree: deepcopy's memo handles it
+        return deepcopy(state)
+
+
 @dataclass(frozen=True)
 class _Published:
     version: int
@@ -42,7 +64,7 @@ class PublishedStatus:
                 return current.version
 
         # Prepare potentially large snapshots without holding up readers.
-        detached = deepcopy(state)
+        detached = _detach(state)
         with self._lock:
             current = self._current
             if current is not None and current.state == state:
@@ -74,7 +96,7 @@ class PublishedStatus:
             current = self._current
         if current is None:
             return None
-        result = deepcopy(current.state)
+        result = _detach(current.state)
         result["snapshot_version"] = current.version
         result["snapshot_age_ms"] = max(0, int((self._clock() - current.at) * 1000))
         return result
