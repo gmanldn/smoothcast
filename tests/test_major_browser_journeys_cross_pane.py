@@ -11,6 +11,8 @@ import pathlib
 
 import pytest
 
+from portal_errors import PortalRequestError
+
 from browser_journeys import OPT_IN, SKIP_REASON, Guest, Room, chromium, shown, wait_until
 
 pytestmark = [pytest.mark.e2e, pytest.mark.major_browser,
@@ -76,6 +78,87 @@ def test_find_result_queued_then_played_from_queue_and_a_peer_follows_every_pane
                 guest.page.locator("#title").filter(has_text="cross-pane-song.mp3").wait_for(state="attached", timeout=8000)
             ben.page.wait_for_function(
                 "() => [...document.querySelectorAll('#queue .queue-item .chip')].some(c => c.textContent === 'Playing now')")
+            ann.assert_clean()
+            ben.assert_clean()
+    finally:
+        room.close()
+
+
+class TwoReceivers:
+    """The headless directory's contract over two receivers, with its own refusal to switch while
+    a cast is active (``headless_discovery``: "Stop this cast before switching receivers.")."""
+
+    OPS = frozenset({"list", "select"})
+    ROWS = {"cast:192.168.1.40:8009": "Living room TV (test)", "cast:192.168.1.41:8009": "Kitchen speaker (test)"}
+
+    def __init__(self, host) -> None:
+        self.host = host
+
+    def apply(self, op, payload):
+        if op == "select":
+            name = self.ROWS.get(payload.get("id"))
+            if name is None:
+                raise PortalRequestError(404, "That receiver is not available. Scan again.")
+            if self.host.now_playing is not None and name != self.host.receiver:
+                raise PortalRequestError(409, "Stop this cast before switching receivers.")
+            self.host.receiver = name
+            self.host._changed()
+            return {"selected": name}
+        return {"receivers": [{"id": rid, "name": name, "kind": "cast", "host": rid.split(":")[1], "model": "",
+                               "selectable": True, "selected": name == self.host.receiver}
+                              for rid, name in self.ROWS.items()], "receivers_scanning": False}
+
+
+def test_receiver_change_mid_playback_is_refused_everywhere_then_applies_once_stopped():
+    songs = [f"/private/up-next/song{i}.mp3" for i in range(2)]
+    room = Room(songs)
+    room.app.receivers = TwoReceivers(room.app)
+    room.app._cast_path(songs[0], 12.0)
+    try:
+        with chromium() as browser:
+            room.server.is_host_client = lambda client: True  # the role is fixed at login
+            ann = Guest(browser, room, "Ann", (1280, 900))
+            room.server.is_host_client = lambda client: False
+            ben = Guest(browser, room, "Ben", (390, 844))
+            ben.open("queuePanel")
+            ann.open("advancedPanel")
+            ann.page.locator('#settingsJump a[href="#roomAccessPanel"]').click()  # "Room and network"
+            kitchen = ann.page.locator("#hostReceiverList button").filter(has_text="Kitchen speaker")
+            kitchen.wait_for(timeout=10000)
+            ann.page.locator("#hostReceiverList button").filter(has_text="Living room TV (test) (in use)").wait_for()
+            before = list(room.app.actions)
+
+            # Mid-playback: the host refuses, nothing moves, no transport command is sent.
+            kitchen.click()
+            ann.page.locator("#hostReceiverStatus").filter(has_text="Stop this cast before switching receivers.").wait_for()
+            assert room.app.receiver == "Living room TV (test)"
+            assert room.app.now_playing == songs[0] and room.app.state == "PLAYING"
+            assert not {"stop", "play_pause", "seek"} & set(room.app.actions[len(before):]), room.app.actions
+            assert ann.http_errors == ["POST /api/receivers -> 409"], ann.http_errors
+            ann.http_errors.clear()
+            ben.page.locator("#queue .queue-item").filter(has_text=shown(songs[0])).locator(".chip", has_text="Playing now").wait_for()
+
+            # Stop from the guest on Queue/Home, then the same click switches and every pane agrees.
+            ben.open("homePanel")
+            ben.page.get_by_role("button", name="Stop", exact=True).click()
+            wait_until(lambda: room.app.now_playing is None, "the guest stop", pump=ann.page)
+            kitchen.click()
+            wait_until(lambda: room.app.receiver == "Kitchen speaker (test)", "the receiver switch", pump=ann.page)
+            ann.page.locator("#hostReceiverList button").filter(has_text="Kitchen speaker (test) (in use)").wait_for()
+            ann.page.locator("#hostReceiverList button").filter(has_text="Living room TV (test)").and_(
+                ann.page.locator(":not(:disabled)")).wait_for()
+            ben.open("queuePanel")
+            ben.page.locator("#queue .queue-item").filter(has_text=shown(songs[1])).wait_for()
+            assert room.app.queue == songs, "switching receivers must not touch Up Next"
+            assert room.app.now_playing is None
+
+            # The next play lands on the new receiver, and both guests show it.
+            ben.page.get_by_role("button", name=f"Play {shown(songs[1])} now").click()
+            wait_until(lambda: room.app.now_playing == songs[1], "playback on the new receiver", pump=ann.page)
+            assert room.app.status()["receiver"] == "Kitchen speaker (test)"
+            ann.open("homePanel")
+            for guest in (ann, ben):
+                guest.page.locator("#state").filter(has_text="Playing").wait_for(state="attached", timeout=8000)
             ann.assert_clean()
             ben.assert_clean()
     finally:
