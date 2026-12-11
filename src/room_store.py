@@ -51,7 +51,7 @@ def _is_int(value) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
-def _validate(queue: list[tuple[str, str]], event: Event) -> None:
+def _validate(queue: list[tuple[str, str]], event: Event, ids: set | None = None) -> None:
     """Reject an event the store could never have committed, before any mutation."""
     if not isinstance(event, Event):
         raise ValueError("not a room event")
@@ -65,31 +65,41 @@ def _validate(queue: list[tuple[str, str]], event: Event) -> None:
         return
     if not isinstance(event.item, str) or not event.item:
         raise ValueError(f"event {event.seq} needs a non-empty item id")
-    present = any(e[0] == event.item for e in queue)
+    present = event.item in ids if ids is not None else any(e[0] == event.item for e in queue)
     if event.kind == ADD and present:
         raise ValueError(f"event {event.seq} adds duplicate item")
     if event.kind != ADD and not present:
         raise ValueError(f"event {event.seq} targets an unknown item")
 
 
-def apply(queue: list[tuple[str, str]], event: Event) -> list[tuple[str, str]]:
+def apply(queue: list[tuple[str, str]], event: Event,
+          ids: set | None = None) -> list[tuple[str, str]]:
     """Pure transition; replay is a fold of this over the event log.
 
     Atomic: a malformed event raises ``ValueError`` and the input is untouched.
+    ``ids`` is an optional set of the queue's item ids that the caller keeps in step;
+    it turns the membership test from a queue scan into a lookup and is advanced here
+    only after the event is known to be valid (#6029).
     """
-    _validate(queue, event)
+    _validate(queue, event, ids)
     q = list(queue)
     if event.kind == ADD:
         entry = (event.item, event.title)
         q.insert(len(q) if event.index < 0 else min(event.index, len(q)), entry)
+        if ids is not None:
+            ids.add(event.item)
     elif event.kind == REMOVE:
         q = [e for e in q if e[0] != event.item]
+        if ids is not None:
+            ids.discard(event.item)
     elif event.kind == MOVE:
         entry = next(e for e in q if e[0] == event.item)
         q.remove(entry)
         q.insert(max(0, min(event.index, len(q))), entry)
     else:
         q = []
+        if ids is not None:
+            ids.clear()
     return q
 
 
@@ -112,27 +122,32 @@ class RoomStore:
     def revision(self) -> int:
         return len(self.events)
 
-    @property
-    def queue(self) -> list[tuple[str, str]]:
-        """Replay result, folding only the events added since the last read (#5970).
+    def _fold(self) -> tuple[list[tuple[str, str]], set]:
+        """The replayed queue and its item-id set, folding only new events (#5970, #6029).
 
         The cache is reused only while it is the same list, still holds the event it
         last folded at the same position, and has only grown; anything else replays.
+        Callers must not mutate the returned values.
         """
         events, total = self.events, len(self.events)
         cached = self._folded
         if (cached is not None and cached[0] is events and 0 < cached[1] <= total
                 and events[cached[1] - 1] is cached[2]):
-            queue, start = cached[3], cached[1]
+            queue, ids, start = cached[3], cached[4], cached[1]
         else:
-            queue, start = [], 0
-        for index in range(start, total):
-            queue = apply(queue, events[index])
-        if total:
-            self._folded = (events, total, events[total - 1], queue)
-        else:
+            queue, ids, start = [], set(), 0
+        if start < total:
+            self._folded = None  # a failed fold must not leave a half-advanced id set cached
+            for index in range(start, total):
+                queue = apply(queue, events[index], ids)
+            self._folded = (events, total, events[total - 1], queue, ids)
+        elif not total:
             self._folded = None
-        return list(queue)
+        return queue, ids
+
+    @property
+    def queue(self) -> list[tuple[str, str]]:
+        return list(self._fold()[0])
 
     def snapshot(self) -> Snapshot:
         """Publish one detached view without exposing mutable replay state."""
@@ -206,7 +221,7 @@ class RoomStore:
     def _decide(self, cmd: Command) -> Result:
         if cmd.base_revision is not None and cmd.base_revision != self.revision:
             return Result(False, "stale_revision")
-        ids = [i for i, _ in self.queue]
+        ids = self._fold()[1]
         if cmd.kind == ADD:
             if not cmd.item or cmd.item in ids:
                 return Result(False, "duplicate_item" if cmd.item else "missing_item")
