@@ -35,6 +35,17 @@ def test_unmeasured_metrics_remain_unknown_and_do_not_pass_as_zero():
     assert M.invariants(summary) == []
 
 
+def test_unmeasured_latency_is_unknown_and_never_a_vacuous_gate():
+    # An empty (or junk-only) distribution must report no p95, so gate_coverage
+    # names it instead and absolute_gate cannot pass the size bound on a
+    # fabricated 0 ms percentile, which would be a vacuous green gate.
+    summary = M.summarise({"bytes": 0, "elapsed_s": 1, "operation_ms": []})
+    assert summary["operation_ms"] is None
+    assert M.absolute_gate(summary, "2m") == []
+    assert M.gate_coverage(summary, "2m") == ["fairness", "p95 operation latency"]
+    assert M.summarise({**RUN, "operation_ms": [float("nan"), True]})["operation_ms"] is None
+
+
 def test_missing_integrity_and_zero_delivery_are_not_reported_as_success():
     missing = M.summarise({"bytes": 0, "elapsed_s": 1})
     assert missing["corrupt_bytes"] is None
