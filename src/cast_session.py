@@ -570,6 +570,7 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
                     audio_delay_ms=audio_delay.get(self.cfg, file_path),
                     music_autogain=settings.AudioSettings.from_config(self.cfg).music_autogain,
                     picture_config=picture_config,
+                    **({"master_strip": typed.audio} if streamer.master_strip_filters(typed.audio) else {}),
                 )
             except Exception:  # noqa: BLE001 - preserve the primary restart-startup failure after best-effort teardown
                 # Preserve the startup failure; cleanup must not replace it.
@@ -604,6 +605,9 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
             gain = _session.state.audio_gain_db if _session.state else 0.0
             chain, hint = streamer.monitor_summary(
                 audio, gain, streamer.state_loudness(_session.state))
+            if streamer.master_strip_filters(typed.audio):
+                chain = list(_session.audio_chain)
+                hint += " · Manual master EQ"
             self._start_monitor(media_result.path, target, chain)
             self._set_levels_hint(hint)
             self.tracker.start(target, media_result.duration, not was_paused, rate=speed)
@@ -989,6 +993,10 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
             if session.mode == "transcode":
                 chain, hint = streamer.monitor_summary(
                     state.audio, gain, streamer.state_loudness(state))
+                master_filters = streamer.master_strip_filters(streamer.state_master_strip(state))
+                if master_filters:
+                    chain += master_filters
+                    hint += " · Manual master EQ"
             else:
                 chain = []
                 hint = "Original audio (direct play)"
