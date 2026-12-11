@@ -31,7 +31,9 @@ class OwnerCIPolicyTests(unittest.TestCase):
 
     def test_develop_regression_gate_is_exact_sha_and_all_platforms(self):
         text = workflow("develop-regressions.yml")
-        self.assertIn("    branches: [develop]", triggers(text))
+        self.assertNotIn("  push:", triggers(text))
+        self.assertIn("  workflow_call:", triggers(text))
+        self.assertIn("  workflow_dispatch:", triggers(text))
         self.assertIn("ref: ${{ github.sha }}", text)
         self.assertIn("group: smoothcast-develop-regression-${{ github.ref }}", text)
         self.assertIn("cancel-in-progress: false", text)
