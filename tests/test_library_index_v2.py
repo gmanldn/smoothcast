@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import sys
 import threading
+import types
 
 import pytest
 
@@ -303,3 +304,66 @@ def test_changed_during_probe_does_not_publish_evidence(tmp_path):
     (lib / "sample.mkv").write_bytes(b"x" * 50)
     idx.scan_all()
     assert idx.count() == 0
+
+
+def test_walk_never_revisits_a_directory_that_re_enters_an_ancestor(tmp_path, monkeypatch):
+    """A bind mount (or reparse point) can show an ancestor again as a real dir.
+
+    Creating one needs root, so the re-entrant entry is faked: ``b/back``
+    resolves to ``b`` itself (same ``st_dev``/``st_ino``, exactly what a bind
+    mount reports). Without the guard the walk pushes ``back`` forever; the
+    call budget turns that regression into a fast failure, not a hang.
+    """
+    idx, _folder, lib = make(tmp_path)
+    b_dir = lib / "b"
+    b_dir.mkdir()
+    (b_dir / "clip.mkv").write_bytes(b"x" * 32)
+    back = b_dir / "back"
+    calls: list[str] = []
+
+    class Entry:
+        def __init__(self, path, directory):
+            self.path, self.name, self._dir = str(path), Path(path).name, directory
+
+        def is_symlink(self):
+            return False
+
+        def is_dir(self, follow_symlinks=False):
+            return self._dir
+
+        def is_file(self, follow_symlinks=False):
+            return not self._dir
+
+    real_scandir, real_stat = os.scandir, os.stat
+
+    class Listing:
+        def __init__(self, directory):
+            self.entries = list(real_scandir(directory))
+            if Path(directory) == b_dir:
+                self.entries.append(Entry(back, True))
+
+        def __enter__(self):
+            return iter(self.entries)
+
+        def __exit__(self, *exc):
+            return False
+
+    def fake_scandir(directory):
+        calls.append(str(directory))
+        if len(calls) > 12:
+            raise AssertionError(f"walk revisited directories: {calls}")
+        return Listing(b_dir if Path(directory) == back else directory)
+
+    def fake_stat(path, *args, **kwargs):
+        return real_stat(b_dir if Path(str(path)) == back else path, *args, **kwargs)
+
+    monkeypatch.setattr(li, "os", types.SimpleNamespace(
+        scandir=fake_scandir, stat=fake_stat, path=os.path, sep=os.sep))
+    try:
+        found, complete = idx._walk(lib)
+    finally:
+        idx._conn.close()
+    assert complete is True
+    assert [rel for rel, _ in found] == ["b/clip.mkv"]
+    assert str(back) not in calls, calls      # deduped, never scanned
+    assert sorted(calls) == sorted([str(lib), str(b_dir)]), calls

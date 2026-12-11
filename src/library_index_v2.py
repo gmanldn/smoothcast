@@ -368,9 +368,20 @@ class LibraryIndexer:
         found: list[tuple[str, os.stat_result]] = []
         complete = True
         stack = [root]
+        visited: set[tuple[int, int]] = set()
         while stack:
             directory = stack.pop()
             try:
+                # A bind mount (or a Windows reparse point) can re-enter an
+                # ancestor as an ordinary directory: never walk the same
+                # directory twice, or the walk never ends. 0 means the
+                # filesystem reports no stable identity, so do not dedupe on it.
+                here = os.stat(directory)
+                if here.st_ino:
+                    identity = (here.st_dev, here.st_ino)
+                    if identity in visited:
+                        continue
+                    visited.add(identity)
                 with os.scandir(directory) as entries:
                     for item in entries:
                         try:
