@@ -537,3 +537,75 @@ def test_webp_admission_rejects_oversized_animated_and_inconsistent_rasters():
         replace(lossless, len(lossless) - 1, b"\xff"),  # invalid RIFF padding
     ):
         assert pc._sniff(invalid) is None
+
+
+@pytest.mark.parametrize("tv,rows,expected", [
+    (None, [], ("almost famous", 2000)),
+    ([], [{"kind": "feature-movie", "trackName": "Almost Famous", "releaseDate": "2000-09-13"}],
+     ("almost famous", 2000)),
+    ([], [], None),
+    ([{"show": {"name": "Almost Famous"}}], [], None),
+    ([], [{"kind": "feature-movie", "trackName": "Almost Famous", "releaseDate": "2000-09-13"},
+          {"kind": "feature-movie", "trackName": "Almost Famous", "releaseDate": "2024-01-01"}], None),
+])
+def test_independent_art_fallback_requires_qualified_film(tv, rows, expected):
+    calls, qualified = [], []
+
+    def fetch(url):
+        return tv if "tvmaze.com" in url else {"results": rows}
+
+    def fallback(name, year, fetcher, cancelled):
+        calls.append((name, year))
+        assert fetcher is fetch and not cancelled()
+        return "licensed-art"
+
+    result = art.catalogue_url(("programme", "almost famous", 0, 0), fetch, lambda: False,
+                               film_fallback=fallback,
+                               qualified_film=lambda name, year: qualified.append((name, year)))
+    assert result == ("licensed-art" if expected else None)
+    assert calls == ([expected] if expected else [])
+    assert qualified == calls
+
+
+@pytest.mark.parametrize("tv", [None, []])
+@pytest.mark.parametrize("failure", ["storefront_no_art", "cdn_failure"])
+def test_qualified_bare_film_falls_back_and_reuses_persistent_art(tmp_path, monkeypatch, tv, failure):
+    import hashlib
+    from urllib.parse import quote
+
+    import wikimedia_duration
+    from portal_cover_cache import PreparedCoverCache
+
+    monkeypatch.delenv("SMOOTHCAST_LINK_SANDBOX", raising=False)
+    filename = "Almost_Famous_film.jpg"
+    digest = hashlib.md5(filename.encode(), usedforsecurity=False).hexdigest()
+    commons = (f"https://upload.wikimedia.org/wikipedia/commons/{digest[0]}/{digest[:2]}/"
+               + quote(filename, safe=""))
+    assert art._approved_image_variant(commons)
+    movie = {"kind": "feature-movie", "trackName": "Almost Famous", "releaseDate": "2000-09-13"}
+    if failure == "cdn_failure":
+        movie["artworkUrl100"] = APPLE
+    fallback_calls, images = [], []
+
+    def fallback(name, year, _fetch, cancelled):
+        assert not cancelled()
+        fallback_calls.append((name, year))
+        return commons
+
+    monkeypatch.setattr(wikimedia_duration, "film_image_url", fallback)
+
+    def fetch(url):
+        return tv if "tvmaze.com" in url else {"results": [movie]}
+
+    def image(url):
+        images.append(url)
+        return JPEG if url == commons else None
+
+    query = ("programme", "almost famous", 0, 0)
+    assert art.resolve(query, None, lambda: False, cache=PreparedCoverCache(tmp_path),
+                       fetch=fetch, fetch_image=image) == pc.Art(JPEG, "image/jpeg")
+    assert fallback_calls == [("almost famous", 2000)]
+    assert images == ([CANON, APPLE, commons] if failure == "cdn_failure" else [commons])
+    assert art.resolve(query, None, lambda: False, cache=PreparedCoverCache(tmp_path),
+                       fetch=lambda _: pytest.fail("cache miss"),
+                       fetch_image=lambda _: pytest.fail("cache miss")) == pc.Art(JPEG, "image/jpeg")
