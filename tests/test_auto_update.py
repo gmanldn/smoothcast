@@ -792,7 +792,7 @@ def test_unexpected_failure_before_exit_leaves_running_node_untouched(monkeypatc
     monkeypatch.setattr(A, "prepare_generation", boom if step == "prepare" else (lambda *a, **k: True))
     ok = A.handoff_and_install(tmp_path, tmp_path / "s", TIP, quit_app=boom if step == "quit" else (lambda: True),
                                timeout=0.0, sleep=lambda s: None,
-                               install=lambda *a: st["events"].append("install") or True,
+                               install=None if step == "prepare" else (lambda *a: st["events"].append("install") or True),
                                launch_app=lambda i: st["events"].append("launch"), log=lambda m: None)
     assert not ok and st["events"] == []
     assert not st["intent"] or st["intent"][-1] == ("clear",)
