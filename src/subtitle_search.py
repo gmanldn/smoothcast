@@ -7,10 +7,12 @@ matches the film stem are considered; similarly named films are rejected.
 """
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 import os
 from pathlib import Path
 import re
+
+import language_prefs
 
 SUBTITLE_EXTS = frozenset({".srt", ".vtt", ".ttml", ".ass", ".ssa"})
 CAST_SUBTITLE_EXTS = frozenset({".srt", ".vtt", ".ttml"})
@@ -69,6 +71,42 @@ def language_of(path: Path | str, media_stem: str = "") -> str:
     return ""
 
 
+def preferred_codes(preferred: Iterable[str]) -> list[str]:
+    """Ordered, deduplicated canonical language codes for user preferences (#5133).
+
+    Config stores ISO 639-2/T codes while a sidecar suffix is usually the short
+    ISO 639-1 tag, so both sides are compared through ``language_prefs.normalize``.
+    The user's order is kept: the first preference that matches a sidecar wins.
+    """
+    codes: list[str] = []
+    if preferred is None or isinstance(preferred, str):
+        return codes
+    for index, language in enumerate(preferred):
+        if index >= language_prefs.MAX_LANGUAGES * 4:
+            break
+        code = language_prefs.normalize(language)
+        if code and code not in codes:
+            codes.append(code)
+        if len(codes) >= language_prefs.MAX_LANGUAGES:
+            break
+    return codes
+
+
+def language_rank(path: Path | str, media_stem: str, wanted: Sequence[str]) -> int:
+    """Position of the sidecar's language in *wanted*; one past the end when unmatched.
+
+    Both sides are normalised, so a stored ``fra`` and a sidecar's ``fr`` agree and
+    the user's own ordering decides between several matching sidecars (#5133).
+    """
+    code = language_prefs.normalize(language_of(path, media_stem))
+    position = 0
+    for entry in wanted:
+        if code and language_prefs.normalize(entry) == code:
+            return position
+        position += 1
+    return position
+
+
 def _matches(stem: str, media_stem: str) -> bool:
     return stem == media_stem or stem.startswith(media_stem + ".")
 
@@ -107,12 +145,11 @@ def _scan(folder: str, media_stem: str):
                     yield Path(entry.path)
 
 
-def _rank(path: Path, media_stem: str, wanted: set[str]):
+def _rank(path: Path, media_stem: str, wanted: Sequence[str]):
     stem = path.stem.casefold()
-    language = language_of(path, media_stem)
     suffix = path.suffix.lower()
     return (
-        0 if language and language in wanted else 1,
+        language_rank(path, media_stem, wanted),
         0 if stem == media_stem else 1,
         0 if suffix in CAST_SUBTITLE_EXTS else 1,
         0 if suffix == ".srt" else 1,
@@ -125,8 +162,7 @@ def candidates(media: Path | str, folders: object,
     """Ranked matching sidecars from the configured search folders."""
     media_path = Path(media)
     media_stem = media_path.stem.casefold()
-    wanted = {lang.casefold() for lang in preferred
-              if isinstance(lang, str) and lang}
+    wanted = preferred_codes(preferred)
     found: list[Path] = []
     for folder in clean_folders(folders):
         found.extend(_scan(folder, media_stem))
