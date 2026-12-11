@@ -95,6 +95,13 @@ class MediaKnowledge:
             raise
         return db
 
+    def _read_connect(self):
+        """Open existing knowledge without creating files or executing schema DDL."""
+        if self.path.is_symlink():
+            raise ValueError("metadata database must not be a symlink")
+        return sqlite3.connect(self.path.absolute().as_uri() + "?mode=ro",
+                               uri=True, timeout=0.15)
+
     def statistics(self):
         """Local aggregate counters; no titles, IDs or playback history."""
         with self._lock:
@@ -138,7 +145,7 @@ class MediaKnowledge:
                 self._hot.pop(key, None)
             try:
                 if self.path.is_file():
-                    with closing(self._connect()) as db:
+                    with closing(self._read_connect()) as db:
                         row = db.execute(
                             "SELECT seconds, observed_at FROM estimates_v1 "
                             "WHERE identity=? AND schema=? AND provenance='provider'",
@@ -224,7 +231,7 @@ class MediaKnowledge:
             return None
         now = self.clock()
         try:
-            with closing(self._connect()) as db:
+            with closing(self._read_connect()) as db:
                 tables = {row[0] for row in db.execute(
                     "SELECT name FROM sqlite_master WHERE type='table'")}
                 candidates = set()
@@ -242,7 +249,7 @@ class MediaKnowledge:
                 estimates = db.execute(
                     "SELECT identity, seconds FROM estimates_v1 WHERE " + where
                     + " AND schema=? AND provenance='provider' AND observed_at>? AND observed_at<=? LIMIT 65",
-                    (*args, SCHEMA, now - TTL, now)).fetchall()
+                    (*args, SCHEMA, now - TTL, now)).fetchall() if "estimates_v1" in tables else []
                 if len(estimates) > 64:
                     return None
                 for key, seconds in estimates:
@@ -315,7 +322,7 @@ class MediaKnowledge:
         if not isinstance(identity, str) or not self.path.is_file():
             return []
         try:
-            with closing(self._connect()) as db:
+            with closing(self._read_connect()) as db:
                 rows = db.execute(
                     "SELECT facts, observed_at FROM receiver_facts_v1 WHERE identity=? "
                     "ORDER BY observed_at DESC LIMIT 8", (identity,)).fetchall()
