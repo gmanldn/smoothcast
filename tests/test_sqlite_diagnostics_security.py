@@ -74,3 +74,25 @@ def test_wal_sidecar_symlink_fails_closed_without_reading_target(tmp_path):
     assert wal.is_symlink()
     assert target.read_bytes() == before_target
     assert database.read_bytes() == before_database
+
+
+def test_process_metrics_export_counts_without_sql_paths_or_error_text(tmp_path):
+    import sqlite_observe
+    import threading
+
+    metrics = sqlite_observe.Metrics()
+    secret = str(tmp_path / "SECRET-DB-PATH.sqlite3")
+    with pytest.raises(sqlite3.OperationalError):
+        with metrics.operation("replica_search", threading.Lock()):
+            raise sqlite3.OperationalError(f"unable to open {secret} SELECT SECRET-QUERY")
+    metrics.cache_result("miss")
+
+    with mock.patch.object(sqlite_observe, "metrics", metrics):
+        result = diagnostics.sqlite_diagnostics(tmp_path)
+
+    exported = result["process_metrics"]
+    assert exported["operations"]["replica_search"]["failed"] == 1
+    assert exported["cache_results"]["miss"] == 1
+    encoded = json.dumps(result)
+    for leaked in (str(tmp_path), "SECRET-DB-PATH", "SECRET-QUERY"):
+        assert leaked not in encoded

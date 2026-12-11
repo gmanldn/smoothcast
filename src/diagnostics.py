@@ -308,7 +308,11 @@ def sqlite_diagnostics(home: Path) -> dict:
         pass
     cache = paths.legacy_cache_dir(home)
     data = paths.data_dir(home)
+    import sqlite_observe
+    observed = sqlite_observe.metrics.snapshot()
     return {"runtime_version": sqlite3.sqlite_version, "capabilities": capabilities,
+            # This process only: closed counters/latency buckets, no SQL, paths or errors.
+            "process_metrics": observed if sqlite_observe.valid(observed) else None,
             "coverage": "default paths only; storage metadata, not integrity or latency proof",
             "databases": {
                 "library": sqlite_storage(cache / "library_v2.sqlite3"),
