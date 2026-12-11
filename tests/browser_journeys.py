@@ -273,6 +273,7 @@ class Guest:
         self.http_errors: list[str] = []
         self.device_confirm = True
         self.clear_confirm = False
+        self.accept_confirms: tuple[str, ...] = ()  # exact confirm() prefixes this journey expects
         self.confirmations: list[str] = []
         self.context = browser.new_context(
             viewport={"width": viewport[0], "height": viewport[1]}, service_workers="block")
@@ -298,6 +299,8 @@ class Guest:
         elif (dialog.type == "confirm" and self.clear_confirm
               and message.startswith("Clear ")
               and message.endswith(" from Up Next for everyone? This does not stop what is currently playing.")):
+            dialog.accept()
+        elif dialog.type == "confirm" and self.accept_confirms and message.startswith(self.accept_confirms):
             dialog.accept()
         else:
             self.errors.append(f"unexpected dialog: {message}")
