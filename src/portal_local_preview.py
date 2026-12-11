@@ -48,6 +48,7 @@ CSS = """
 #dashboard #homePanel #playback #localPreview .local-preview-bar{gap:var(--sc-space-xs);align-items:center}
 #dashboard #homePanel #playback #localPreview .local-preview-bar button{width:auto;min-height:44px}
 #dashboard #homePanel #playback .np-timeline{padding:var(--sc-space-sm);gap:var(--sc-space-xs)}
+#dashboard #homePanel #playback .np-timeline[hidden]{display:none}
 #dashboard #homePanel #playback #progress{height:6px;margin:var(--sc-space-xs) 0}
 #dashboard #homePanel #playback .np-description{padding:var(--sc-space-sm);gap:2px}
 #dashboard #homePanel #playback .np-description #title.big{margin:0;font-size:clamp(1.15rem,1.8vw,1.65rem);line-height:1.18}
@@ -334,6 +335,15 @@ function chooseAudio(value){
   void prepareLocal(nativeGeneration||preparedGeneration,position,index,true);
 }
 audioPick.addEventListener("change",()=>chooseAudio(audioPick.value));
+// The room timeline (Start / Position / End, seek) describes the TV or speaker.
+// While a file plays in this window and nothing is casting it describes nothing,
+// and the video's own controls already scrub: hide it rather than show dashes (#5599).
+let roomBusy=false;
+function syncRoomTimeline(){
+  const timeline=document.querySelector?.("#playback .np-timeline");
+  const own=running&&!roomBusy;
+  if(timeline&&timeline.hidden!==own)timeline.hidden=own;
+}
 function clear(){
   endDialogue();epoch++;if(request)request.abort();request=null;
   wantsPlayback=false;metadataReady=false;
@@ -341,7 +351,7 @@ function clear(){
   audioChoice=null;playingAudio=null;audioLoadedFor="";audioRow.hidden=true;audioPick.disabled=true;
   pathPending=null;showPath(null);
   if(video.hasAttribute("src")){video.pause();video.removeAttribute("src");video.load()}
-  video.hidden=true;stop.hidden=true;play.hidden=false;play.disabled=false;syncControls();
+  video.hidden=true;stop.hidden=true;play.hidden=false;play.disabled=false;syncControls();syncRoomTimeline();
   if(was)changed();
 }
 // Delivery path chip (#5153): what this device actually plays, never a plan.
@@ -484,7 +494,7 @@ async function begin(){
   if(!source||!session||running)return;
   removed=false;preparedAttempted=false;nativeGeneration=null;wantsPlayback=true;metadataReady=false;
   const selected=source,token=++epoch,controller=new AbortController();
-  request=controller;running=true;play.hidden=true;stop.hidden=false;syncControls();changed();
+  request=controller;running=true;play.hidden=true;stop.hidden=false;syncControls();syncRoomTimeline();changed();
   note("Opening local preview…");
   const url="/api/media/"+selected.id+"?preview=1";
   try{
@@ -603,9 +613,11 @@ window.scLocalPreview={
     // Mount below the room timeline before any local playback starts.
     const timeline=document.querySelector?.("#playback .np-timeline");
     if(timeline&&root.previousElementSibling!==timeline)timeline.after(root);
+    roomBusy=!!(s&&(s.active||s.preparing));
     const changedSession=session!==credential;
     if(changedSession){clear();source=null;session=credential;removed=false;chosenLocal=null;picture.open=false;resetPicture()}
     updatePlaylist(credential?s:null);
+    syncRoomTimeline();
     if(running){
       const current=playlist.find(row=>row.id===source?.id);
       if(current){source={...source,title:current.title};root.hidden=false;if(device)device.disabled=false;syncControls();return}
@@ -618,7 +630,7 @@ window.scLocalPreview={
     play.disabled=!source;if(device)device.disabled=!source;syncControls();
     if(removed)note("Local playback stopped: the current item was removed from the room queue.");
   },
-  reset(){clear();source=session=null;removed=false;chosenLocal=null;picture.open=false;resetPicture();updatePlaylist(null);root.hidden=true;note("")},
+  reset(){roomBusy=false;clear();source=session=null;removed=false;chosenLocal=null;picture.open=false;resetPicture();updatePlaylist(null);root.hidden=true;note("")},
   active(){return running}
 };
 })();
