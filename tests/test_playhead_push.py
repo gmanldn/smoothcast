@@ -429,6 +429,14 @@ def test_page_paints_a_parked_seek_before_it_waits():
     assert 'if(action==="seek")paintParkedSeek(value);' in parked
 
 
+def test_seek_bar_owns_its_touch_gesture_so_a_diagonal_drag_is_not_cancelled():
+    """#5480: a drag that turned into a page scroll fired pointercancel and dropped the seek."""
+    import re
+    rule = re.search(r"#seek\{appearance:none[^}]*\}", portal._HTML)
+    assert rule and "touch-action:none" in rule.group(0)
+    assert '$("seek").addEventListener("pointercancel",cancelSeekPreview);' in portal._HTML
+
+
 def test_page_sends_seek_optimistically_and_releases_on_failure():
     script = portal._HTML
     assert 'if(!busy&&action==="seek")optimisticTransport(action,value);' in script

@@ -162,7 +162,7 @@ CSS += r"""
 #playback #elapsed,#playback #duration,#playback #timelineStart{font-size:clamp(.9rem,2vw,1.12rem);font-weight:750;color:var(--text);font-variant-numeric:tabular-nums}
 #playback #progress{height:10px;margin:var(--sc-space-md) 0 var(--sc-space-sm)}
 @media(forced-colors:none){
-  #playback #seek{appearance:none;-webkit-appearance:none;width:100%;cursor:pointer;min-height:44px}
+  #playback #seek{appearance:none;-webkit-appearance:none;width:100%;cursor:pointer;min-height:44px;touch-action:none}
   #playback #seek::-webkit-slider-runnable-track{height:8px;border-radius:4px;background:linear-gradient(to right,var(--accent) 0 var(--sc-seek-fill,0%),var(--border) var(--sc-seek-fill,0%) 100%)}
   #playback #seek::-webkit-slider-thumb{-webkit-appearance:none;width:20px;height:20px;margin-top:-6px;border:2px solid var(--text);border-radius:50%;background:var(--accent)}
   #playback #seek::-moz-range-track{height:8px;border-radius:4px;background:var(--border)}
