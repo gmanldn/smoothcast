@@ -74,8 +74,8 @@ class OwnerCIPolicyTests(unittest.TestCase):
         self.assertIn("PATCH-class push", text)
         self.assertIn('test "$CLASSIFY" = success', text)
         self.assertIn("contents: read", text)
-        # Owner #4754 permits only the native macOS advisory lane during
-        # 2.6.x preparation and exactly 2.7.0. Never soften Linux/Windows.
+        # Owner #4754 (widened 11 Dec 2026) makes only the native macOS lane
+        # advisory, for every well-formed release. Never soften Linux/Windows.
         exception = ("    continue-on-error: ${{ matrix.os == 'macos-15' && "
                      "needs.classify.outputs.macos_advisory == 'true' }}")
         portable = text.split("\n  portable:\n", 1)[1].split("\n  windows-artifact:\n", 1)[0]
