@@ -240,13 +240,13 @@ def _dynamics_display() -> str:
         + bars("In", "IN") +
         '<div class="audio-dynamics-dial"><strong>Net chain gain</strong>'
         '<svg viewBox="0 0 240 100" role="img" aria-label="Net change in RMS level, minus 24 to plus 24 dB">'
-        '<path class="audio-dial-arc" d="M24 78 Q120 -32 216 78"/>'
-        '<path class="audio-dial-tick" d="M24 78L33 72 M67 43L73 50 M120 23V34 M167 43L173 50 M216 78L207 72"/>'
-        '<g class="audio-dial-scale"><text x="24" y="96">−24</text><text x="68" y="39">−12</text>'
-        '<text x="120" y="17">0</text><text x="172" y="39">+12</text><text x="216" y="96">+24</text></g>'
+        '<path class="audio-dial-arc" d="M61 60 A65 65 0 0 1 179 60"/>'
+        '<path class="audio-dial-tick" d="M61 60L70 65 M85 33L90 41 M120 23V33 M155 33L150 41 M179 60L170 65"/>'
+        '<g class="audio-dial-scale"><text x="49" y="57">−24</text><text x="78" y="24">−12</text>'
+        '<text x="120" y="13">0</text><text x="162" y="24">+12</text><text x="191" y="57">+24</text></g>'
         '<line id="audioDynNeedle" x1="120" y1="88" x2="120" y2="28" hidden/>'
         '<circle cx="120" cy="88" r="4" fill="currentColor"/></svg>'
-        '<output id="audioDynGain">Unavailable</output>'
+        '<output id="audioDynGain" aria-live="off">Unavailable</output>'
         '<small>Analysed window · includes all processing, not compressor-only attenuation.</small></div>'
         + bars("Out", "OUT") +
         '<p id="audioDynStatus" class="audio-levels">No analysed input/output reading yet</p></div>')
