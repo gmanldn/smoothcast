@@ -2307,13 +2307,15 @@ def ship_local_tests(environ=os.environ) -> bool:
     return environ.get("SC_SHIP_LOCAL_TESTS", "").strip() == "1"
 
 
-def central_split(selected: list[str], *, local: bool, root: Path | None = None) -> tuple[list[str], list[str]]:
-    """(guards to run here, test files owed to central certification)."""
+def central_split(selected: list[str], *, local: bool, root: Path | None = None,
+                  own: tuple[str, ...] = ()) -> tuple[list[str], list[str]]:
+    """(static guards and author-edited tests to run here, centrally owed tests)."""
     if local:
         return [], []
     base = ROOT if root is None else root
     guards = [g for g in STATIC_GUARDS if (base / g).is_file()]
-    return guards, [t for t in selected if t not in guards]
+    chosen = list(dict.fromkeys([*guards, *own]))
+    return chosen, [t for t in selected if t not in chosen]
 
 
 def _mypy_version() -> str:
@@ -3574,8 +3576,10 @@ def _cmd_ship(a: argparse.Namespace) -> int:
                 print(f"  {note}")
             selected = tests_for(changed, tests)
             selected += [t for t in near if t not in selected]
-            guards, central = central_split(selected, local=ship_local_tests())
-            if guards:
+            own = tuple(sorted(set(changed) & tests.keys()))
+            local = ship_local_tests()
+            guards, central = central_split(selected, local=local, own=own)
+            if not local:
                 owed = (ship_impact.defer_unverified(central, changed, issue=(task or {}).get("issue"))
                         if central else None)
                 if central:
@@ -3616,6 +3620,9 @@ def _cmd_ship(a: argparse.Namespace) -> int:
                         print(f"  reuse: remembered {remembered} passing test file(s)")
                 if res.returncode:
                     ids = failing_ids(res.stdout)
+                    if label.startswith("pytest") and any(i.split("::")[0] in own for i in ids):
+                        print("Author-edited test failed; refusing shipment")
+                        return abandon_generated(remote_before, 1)
                     verdicts = (attribute_failures(ids, res.stdout)
                                 if ids and label.startswith("pytest") else
                                 {i: {"verdict": "new", "reason": "failed (not attributable to a base test)"}
