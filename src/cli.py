@@ -75,7 +75,10 @@ def _main() -> int:
         from pathlib import Path
         from version import build_label, read_checkout_revision
         source_root = Path(__file__).resolve().parents[1]
-        print(f"SmoothCast {build_label(read_checkout_revision(source_root))}")
+        # An installed build is not a checkout: a .git planted beside the
+        # payload must never name the running code (#533).
+        revision = None if is_frozen() else read_checkout_revision(source_root)
+        print(f"SmoothCast {build_label(revision)}")
         return 0
     if sys.argv[1:] in (["--version"], ["-V"]):
         from version import label
