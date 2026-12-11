@@ -8,8 +8,8 @@ playback thread. A missing meter is a normal answer, never a delay.
 """
 from __future__ import annotations
 
-import time
 import math
+import time
 
 FLOOR_DB = -60.0
 PEAK_HOLD_S = 1.5   # how long the peak tick lingers before it decays to the level
