@@ -38,7 +38,7 @@ JS = r"""
   function position(){
     const r=btn.getBoundingClientRect();
     panel.style.top=Math.max(0,r.bottom)+"px";
-    panel.style.right=Math.max(8,window.innerWidth-r.right)+"px";
+    panel.style.right="clamp(8px, "+Math.max(8,window.innerWidth-r.right)+"px, max(8px, calc(100vw - 28rem - 8px)))";
     panel.style.maxHeight=Math.max(0,window.innerHeight-r.bottom-8)+"px";
   }
   function close(){
