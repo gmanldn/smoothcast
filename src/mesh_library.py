@@ -124,7 +124,7 @@ class MeshLibrary:
         self.files = mesh_files.MeshFiles(indexer.resolve_path, self._peers_with, self.fetcher.url_of)
         self._poll_times: dict[str, float] = {}
         self._clock = clock
-        self._lock = threading.Lock()
+        self._lock = self.store.lock
 
     # -- sources for federated search ------------------------------------
     def _local_rows(self, text: str, limit: int) -> list[dict]:
