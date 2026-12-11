@@ -305,6 +305,73 @@ class CastTests(unittest.TestCase):
         probe.assert_not_called()
 
 
+class CastSubtitlePreferenceTests(unittest.TestCase):
+    """Automatic sidecar choice on the headless path follows the stored preference (#5133).
+
+    ``cast_av`` already passes ``preferred_subtitle_languages`` to
+    ``streamer.find_subtitles``; the CLI cast path is the remaining caller that
+    did not, so it silently picked the alphabetically first tagged sidecar.
+    """
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.film = self.root / "Film.mkv"
+        self.film.write_bytes(b"x")
+        for name in ("Film.en.srt", "Film.fr.srt"):
+            (self.root / name).write_text("1\n00:00:01,000 --> 00:00:02,000\nhi\n")
+        self.config = self.root / "config"
+        self.config.mkdir()
+        self.session = mock.MagicMock()
+        self.session.state = mock.Mock(stream_url="")
+        for patcher in (mock.patch.object(streamer, "load_session", return_value=None),
+                        mock.patch.object(streamer, "Session", return_value=self.session),
+                        mock.patch("paths.config_dir", return_value=self.config)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def preference(self, languages) -> None:
+        (self.config / "config.json").write_text(
+            json.dumps({"preferred_subtitle_languages": languages}), encoding="utf-8")
+
+    def cast(self, *extra: str):
+        probe = mock.patch.object(streamer, "ffprobe",
+                                  return_value=mock.Mock(direct_ok=True, duration=600.0))
+        with probe:
+            code, payload = as_json("cast", str(self.film), "-d", DEVICE, *extra)
+        self.assertEqual(code, 0)
+        return payload
+
+    def test_stored_preference_decides_the_automatic_sidecar(self):
+        self.preference(["fr"])
+        self.cast()
+        self.assertEqual(self.session.start_direct.call_args.kwargs["subs_file"].name,
+                         "Film.fr.srt")
+
+    def test_no_preference_keeps_the_established_file_name_order(self):
+        self.cast()                                              # no config at all
+        self.assertEqual(self.session.start_direct.call_args.kwargs["subs_file"].name,
+                         "Film.en.srt")
+        self.preference([])                                      # configured but empty
+        self.cast()
+        self.assertEqual(self.session.start_direct.call_args.kwargs["subs_file"].name,
+                         "Film.en.srt")
+        self.preference(["de"])                                  # no German sidecar here
+        self.cast()
+        self.assertEqual(self.session.start_direct.call_args.kwargs["subs_file"].name,
+                         "Film.en.srt")
+
+    def test_an_explicit_or_absent_choice_ignores_the_preference(self):
+        self.preference(["fr"])
+        chosen = self.root / "Film.en.srt"
+        self.cast("--subs", str(chosen))
+        self.assertEqual(self.session.start_direct.call_args.kwargs["subs_file"], chosen)
+        self.cast("--no-subs")
+        kwargs = self.session.start_direct.call_args.kwargs
+        self.assertEqual((kwargs["subs_file"], kwargs["subs_disabled"]), (None, True))
+
+
 class OutputContractTests(unittest.TestCase):
     def test_json_mode_prints_exactly_one_object_and_nothing_on_stderr(self):
         with mock.patch.object(castctl, "info", return_value=INFO), \

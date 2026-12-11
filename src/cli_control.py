@@ -32,6 +32,7 @@ import time
 
 import castctl
 import diagnose_bundle
+import language_prefs
 import paths
 import playback_state
 import command_trace
@@ -222,7 +223,8 @@ def cmd_cast(args: argparse.Namespace) -> dict:
         if not subs.is_file():
             raise CliError(EXIT_USAGE, f"no such subtitle file: {subs}")
     elif not args.no_subs:
-        subs = streamer.find_subtitles(path)
+        # The same stored preference the GUI uses decides the automatic sidecar (#5133).
+        subs = streamer.find_subtitles(path, language_prefs.load(path).subtitles)
     mode = args.mode
     if mode == "auto":
         mode = "direct" if media.direct_ok else "transcode"
