@@ -239,3 +239,51 @@ def test_atomic_write_failure_keeps_old_config_and_leaves_no_temp(tmp_path):
         config_control._atomic_write(target, {"bad": float("nan")})
     assert json.loads(target.read_text(encoding="utf-8")) == {"keep": True}
     assert [p.name for p in tmp_path.iterdir()] == ["config.json"]
+
+
+def test_idle_debounced_writer_exits_instead_of_polling_and_respawns_on_submit(monkeypatch):
+    monkeypatch.setattr(config_control, "WRITER_IDLE_EXIT_S", 0.05)
+    writes = []
+    writer = config_control.DebouncedWriter(lambda cfg: writes.append(cfg) or True, delay=0.0)
+    writer.submit({"v": 1})
+    assert writer.flush()
+    thread = writer._thread
+    if thread is not None:
+        thread.join(2)
+        assert not thread.is_alive()          # no thread left waking at idle
+    assert writer._thread is None
+    writer.submit({"v": 2})                    # a later save still lands
+    assert writer.flush()
+    assert writes == [{"v": 1}, {"v": 2}]
+
+
+def test_idle_debounced_writer_makes_no_periodic_wakeups(monkeypatch):
+    import threading
+    import time
+    monkeypatch.setattr(config_control, "WRITER_IDLE_EXIT_S", 0.05)
+    waits = []
+
+    class Counting(threading.Condition):
+        def wait(self, timeout=None):
+            waits.append(timeout)
+            return super().wait(timeout)
+
+    writer = config_control.DebouncedWriter(lambda cfg: True, delay=0.0)
+    writer._condition = Counting()
+    writer.submit({"v": 1})
+    assert writer.flush()
+    time.sleep(0.4)                            # well past the idle exit
+    settled = len(waits)
+    time.sleep(0.5)                            # old code woke every 0.25 s here
+    assert len(waits) == settled
+    assert writer._thread is None
+
+
+def test_debounced_writer_submit_racing_the_idle_exit_is_never_lost(monkeypatch):
+    monkeypatch.setattr(config_control, "WRITER_IDLE_EXIT_S", 0.001)
+    writes = []
+    writer = config_control.DebouncedWriter(lambda cfg: writes.append(cfg["v"]) or True, delay=0.0)
+    for value in range(60):
+        writer.submit({"v": value})
+        assert writer.flush()
+    assert writes[-1] == 59

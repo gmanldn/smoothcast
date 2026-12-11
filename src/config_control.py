@@ -499,6 +499,9 @@ def refresh_file(path: Path, cfg: dict, defaults: dict) -> bool:
     return True
 
 
+WRITER_IDLE_EXIT_S = 2.0   # an idle config writer thread exits instead of polling
+
+
 class DebouncedWriter:
     """Coalesce bursty config updates onto one serialized background writer."""
 
@@ -545,7 +548,13 @@ class DebouncedWriter:
             while not scope.cancelled:
                 with self._condition:
                     while self._pending is None and not scope.cancelled:
-                        self._condition.wait(0.25)
+                        if not self._condition.wait(WRITER_IDLE_EXIT_S) and self._pending is None:
+                            # Idle: retire under the lock so a racing submit() sees no
+                            # thread and spawns a fresh one; nothing wakes at idle.
+                            self._thread = None
+                            self._scope = None
+                            scope.cancel()
+                            return
                     if scope.cancelled:
                         return
                     sequence, cfg, deadline = self._pending
