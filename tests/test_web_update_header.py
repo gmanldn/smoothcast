@@ -58,7 +58,7 @@ BLOCK
 (async()=>{
   window.updateTick(); await new Promise(setImmediate);
   assert.equal(btn.hidden,false);
-  assert.equal(btn.textContent,"Check for updates");
+  assert.equal(btn.textContent,"Up to date");
   assert.equal(btn.dataset.action,undefined); // not a playback transport action
   assert.equal(btn.dataset.updateAction,"check");
   const healthyTick=ticks.find(([,ms])=>ms===5000)[0];
@@ -257,7 +257,7 @@ async function tick(){now+=5000;window.updateTick();await new Promise(setImmedia
   assert.equal(btn.textContent,"Update pending");
   payload={ok:true,state:"current",can_start:true,home:{state:"current",action:"check",headline:"Up to date",tone:"ok"}};
   await tick();
-  assert.equal(btn.dataset.statusDetail,"Up to date");
+  assert.equal(btn.dataset.statusDetail,undefined);
   assert.equal(btn.dataset.updateReady,undefined);
   assert.equal(sent.length,1);
   assert.ok(reads>=5);
