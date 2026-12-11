@@ -18,6 +18,7 @@ import time
 import threading
 
 import cache_privacy
+from sqlite_observe import metrics as db_metrics
 
 TTL = 30 * 86400
 LIMIT = 10_000
@@ -133,13 +134,14 @@ class MediaKnowledge:
     def get(self, key):
         if not isinstance(key, str) or len(key) > 2048:
             return None
-        with self._lock:
+        with db_metrics.operation("knowledge_get", self._lock):
             now = self.clock()
             cached = self._hot.get(key)
             if cached is not None:
                 seconds, observed, loaded = cached
                 if 0 <= now - observed < TTL and 0 <= now - loaded < HOT_TTL:
                     self._hot.move_to_end(key)
+                    db_metrics.cache_result("ram_hit")
                     self._counts["ram_hits"] += 1
                     return seconds
                 self._hot.pop(key, None)
@@ -152,10 +154,14 @@ class MediaKnowledge:
                             (key, SCHEMA)).fetchone()
                     if row and valid(row[0]) and 0 <= now - row[1] < TTL:
                         self._remember(key, row[0], row[1], now)
+                        db_metrics.cache_result("disk_hit")
                         self._counts["disk_hits"] += 1
                         return float(row[0])
             except (sqlite3.Error, OSError, ValueError, TypeError):
-                pass
+                db_metrics.cache_result("error")
+                self._counts["misses"] += 1
+                return None
+            db_metrics.cache_result("miss")
             self._counts["misses"] += 1
             return None
 
