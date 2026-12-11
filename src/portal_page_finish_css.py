@@ -424,7 +424,7 @@ CSS += r"""
 }
 #dashboard #roomIdentityPrefix{flex:none;font-size:1rem;font-weight:400;color:var(--on-nav);white-space:nowrap}
 /* The room name itself carries the highlight: bold letters with a soft green glow, no box. */
-#dashboard #homePanel #homeHeading{margin:0;min-width:0;font-size:clamp(1.3rem,2.8vw,1.75rem);font-weight:850;line-height:1.2;overflow-wrap:anywhere;
+#dashboard #homePanel #homeHeading{margin:0;min-width:0;font-size:clamp(1.15rem,2.8vw,1.75rem);font-weight:850;line-height:1.2;overflow-wrap:anywhere;
   color:var(--text);text-shadow:0 0 1px var(--room-glow),0 0 6px var(--room-glow),0 0 14px color-mix(in srgb,var(--room-glow) 55%,transparent)}
 /* Keep screen-reader heading focus on join/navigation without painting a box around static text.
    The interactive rename link retains its own visible keyboard focus indicator. */
