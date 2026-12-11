@@ -169,6 +169,10 @@ MUTATIONS = (
              "key=lambda item: item[:3]",
              "key=lambda item: (item[0], item[1], -ord(item[2][0]))",
              "tests/test_mesh_route_contract.py::test_route_preference_is_cost_then_latency_then_id_with_stickiness"),
+    Mutation("cast-cleanup-sends-remote-stop", "src/cast_receiver_port.py",
+             "session.stop(self._device, send_stop=send_stop)",
+             "session.stop(self._device, send_stop=True)",
+             "tests/test_cast_receiver_port_switch.py::test_failed_initial_start_retires_candidate_without_remote_stop"),
     Mutation("upload-receipt-no-path", "src/portal_upload_activity.py",
              "path is None or upload.cancelled or not upload.cast_submitted",
              "upload.cancelled or not upload.cast_submitted",
@@ -322,8 +326,19 @@ def _pytest(tree, test, report):
     env = os.environ.copy()
     for key in ("PYTEST_ADDOPTS", "PYTEST_PLUGINS", "PYTHONPATH"):
         env.pop(key, None)
+    try:
+        import pytest
+    except ImportError:
+        pytest_root = None
+    else:
+        pytest_root = str(Path(pytest.__file__).resolve().parent.parent)
+    python_path = [str(tree / path) for path in ("src", "tests")]
+    if pytest_root is not None:
+        # Tests isolate HOME, which can hide a user-site pytest from child Python.
+        # Pass only the package root for this interpreter, never inherited paths.
+        python_path.append(pytest_root)
     env.update(SMOOTHCAST_TEST_CONTEXT="1", PYTHONDONTWRITEBYTECODE="1",
-               PYTHONPATH=os.pathsep.join(str(tree / path) for path in ("src", "tests")))
+               PYTHONPATH=os.pathsep.join(python_path))
     # Avoid inherited xdist/last-failed options and cached bytecode.
     proc = subprocess.run(
         [sys.executable, "-m", "scripts.ci.mutation_pytest", "-o", "addopts=", "-q", test,
