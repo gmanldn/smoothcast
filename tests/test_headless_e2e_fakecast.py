@@ -439,6 +439,31 @@ def _stream_facts(service) -> dict:
             "playlists": sorted(path.name for path in cache.parent.glob("*.m3u8"))}
 
 
+def scrub_timeout_report(service, value, before, room_before, facts_before, seen) -> str:
+    """Everything a red scrub run needs: what moved, the stream facts and the daemon's own report (#6159)."""
+    return (f"scrub to {value}: LOAD/SEEK before={before} now="
+            f"{(len(service.calls('LOAD')), len(service.calls('SEEK')))}\n"
+            f"room before={room_before}\nstream before={facts_before}\n"
+            f"stream now={_stream_facts(service)}\nrecent status={seen}\n{service.failure()}")
+
+
+def test_scrub_timeout_report_carries_the_daemon_failure_report_and_receiver_counts():
+    class Stub:
+        sandbox = None
+
+        def calls(self, kind):
+            return [{"type": kind}] * (2 if kind == "LOAD" else 0)
+
+        def failure(self):
+            return "DAEMON-LOG-TAIL and receiver calls"
+
+    stub = Stub()
+    stub.sandbox = type("S", (), {"root": Path("/nonexistent-sandbox")})()
+    report = scrub_timeout_report(stub, 60.0, (1, 0), {"state": "PLAYING"}, {"mode": "transcode"}, [])
+    assert "DAEMON-LOG-TAIL and receiver calls" in report
+    assert "now=(2, 0)" in report and "scrub to 60.0" in report
+
+
 def _upload_in_chunks(client, path: Path) -> None:
     """The browser's flow for a file larger than one PUT: create, ranged PUTs, complete."""
     data = path.read_bytes()
@@ -487,9 +512,8 @@ def test_guest_scrub_outside_the_retained_hls_window_restarts_there_and_plays(au
         room_before, facts_before = service.status()["room"]["playback"], _stream_facts(service)
         guest.action("seek", value=value)
         assert until(lambda: (len(service.calls("LOAD")), len(service.calls("SEEK")))
-                     == (before[0] + loads, before[1] + seeks), LOAD_WAIT), (
-            value, before, len(service.calls("LOAD")), len(service.calls("SEEK")), room_before,
-            facts_before, _stream_facts(service), seen[-2:])
+                     == (before[0] + loads, before[1] + seeks), LOAD_WAIT), scrub_timeout_report(
+            service, value, before, room_before, facts_before, seen[-2:])
         if not settles:
             return
 
