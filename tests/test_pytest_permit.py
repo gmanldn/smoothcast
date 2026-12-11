@@ -68,6 +68,7 @@ def test_held_by_parent_does_not_double_count(tmp_path, monkeypatch):
 
 def test_worker_and_opt_out_never_acquire(monkeypatch):
     monkeypatch.delenv(plugin.HELD, raising=False)
+    monkeypatch.setattr(plugin, "overload_reason", lambda *a, **k: None)  # a busy host ignores the opt-out
     plugin._STATE.clear()
     worker = session(numprocesses=2)
     worker.config.workerinput = {}
