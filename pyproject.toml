@@ -593,6 +593,7 @@ py-modules = [
     "slo_gate",
     "speaker_presets",
     "sqlite_backup",
+    "sqlite_busy",
     "sqlite_observe",
     "stall_capture_analysis",
     "stall_diagnostics",
