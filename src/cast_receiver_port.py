@@ -36,6 +36,24 @@ TRANSPORT_TIMEOUT = 3.0
 ATTACH_RETRY = 30.0  # back-off after a failed passive attach for external observation
 
 
+# In-stream seeks stay this far inside the retained HLS window: FFmpeg may delete the
+# oldest segments while the receiver fetches them, and the receiver needs whole
+# segments ahead of the target to resume without buffering.
+SEEK_WINDOW_MARGIN = 2 * streamer.HLS_SEGMENT_SECONDS
+
+
+def hls_window_contains(encoded: float, stream: float, *, finished: bool = False) -> bool:
+    """Whether stream second ``stream`` is safely inside the retained window that ends at
+    ``encoded`` stream seconds (FFmpeg's ``out_time``). A finished encode deletes nothing
+    more and its tail is complete, so only the segments already deleted are out of reach."""
+    retained = streamer.HLS_SEGMENT_SECONDS * streamer.HLS_PLAYLIST_SEGMENTS
+    oldest = max(0.0, encoded - retained)
+    if finished:
+        return oldest <= stream <= encoded
+    low = oldest + SEEK_WINDOW_MARGIN if oldest > 0 else 0.0
+    return low <= stream <= encoded - SEEK_WINDOW_MARGIN
+
+
 class CastReceiverPort:
     EXTERNAL_READ_IS_CACHED = True  # castctl.info on the pychromecast backend reads its push cache
 
@@ -231,8 +249,27 @@ class CastReceiverPort:
         return ok
 
     def reload_at_seek(self, position: float) -> bool:
-        """The current HLS stream cannot seek before its source offset."""
-        return self.clock.stream_time(position) is None
+        """True when the receiver cannot reach ``position`` inside the current stream.
+
+        A transcode is a sliding live HLS window: FFmpeg keeps the newest
+        ``HLS_PLAYLIST_SEGMENTS`` segments and deletes the rest, and it has only
+        encoded up to its own progress. A target before the stream's offset, behind
+        the retained window or ahead of the encoder is not in the playlist, so the
+        transcode restarts there, as the desktop always did. Unknown progress
+        restarts too: a guessed window would strand the receiver."""
+        stream = self.clock.stream_time(position)
+        if stream is None:
+            return True
+        with self._lock:
+            session = self._session
+        if getattr(getattr(session, "state", None), "mode", None) != "transcode":
+            return False  # a direct cast is one seekable file
+        try:
+            progress = session.progress()
+            encoded, finished = float(progress.out_time), bool(progress.done)
+        except Exception:  # noqa: BLE001 - unreadable progress is unknown, never "seekable"
+            return True
+        return not hls_window_contains(encoded, stream, finished=finished)
 
     def observe(self, info: dict | None, active: bool) -> None:
         """A status sample of the current stream (from ``receiver_watch``)."""
