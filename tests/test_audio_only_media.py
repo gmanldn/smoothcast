@@ -404,5 +404,50 @@ class AudioOnlyMediaTests(unittest.TestCase):
         )
 
 
+    def test_queue_does_not_advance_once_the_window_is_closing(self):
+        source = main_window_methods()["_on_finished"]
+        namespace = {
+            "pathlib": pathlib,
+            "playback_state": __import__("playback_state"),
+            "session_plan": __import__("session_plan"),
+            "settings": __import__("settings"),
+            "reliability_metrics": reliability_metrics,
+            "Async": type("Async", (), {
+                "run": staticmethod(lambda work, done=None, failed=None, **_kw:
+                                     done(work()) if done else work()),
+            }),
+            "GLib": type("GLib", (), {
+                "idle_add": staticmethod(lambda callback: callback()),
+            }),
+        }
+        body = "class Extracted:\n" + "\n".join(
+            "    " + line if line else "" for line in source.splitlines()
+        )
+        exec(compile(body, "<closing-queue-completion>", "exec"), namespace)
+        window = namespace["Extracted"]()
+        window.queue = ["a.mp4", "b.mp4"]
+        window.cfg = {"loop": False, "autonext": True, "loop_all": False}
+        window.busy = False
+        window.now_playing = "a.mp4"
+        window._finished_handled = False
+        window._device = lambda: "Cast fake"
+        for name in ("_record_watch", "_stop_monitor", "_sync_encoder_supervision",
+                     "_set_levels_hint", "_refresh_controls", "_rebuild_queue",
+                     "_notify", "toast"):
+            setattr(window, name, lambda *_a, **_k: None)
+        window._cast_path = unittest.mock.Mock()
+
+        class EndedSession:
+            def stop(self, _device, *, send_stop):
+                window._closing = True  # the user quits during the cleanup
+                return True
+
+        window._closing = False
+        window.session = EndedSession()
+        window._on_finished()
+        window._cast_path.assert_not_called()
+        self.assertFalse(window.busy)
+
+
 if __name__ == "__main__":
     unittest.main()
