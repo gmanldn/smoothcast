@@ -274,13 +274,15 @@ class MediaKnowledge:
                         facts = json.loads(raw)
                         if not isinstance(facts, dict):
                             continue
+                        # A known release is ambiguity evidence even when its
+                        # receiver never reported a usable runtime.
+                        if bare and key != bare:
+                            releases.add(key)
                         seconds = facts.get("duration")
                         if facts.get("stream_type") == "LIVE":
                             continue
                         if valid(seconds):
                             candidates.add(float(seconds))
-                            if bare and key != bare:
-                                releases.add(key)
                         elif exact is not None:
                             estimate = _finite_file_estimate(facts)
                             if estimate is not None:
