@@ -120,7 +120,13 @@ def test_master_strip_session_roundtrip_rebuilds_safe_filters():
     assert streamer.master_strip_filters(streamer.state_master_strip(old)) == []
 
 
-def test_manual_trim_changes_actual_decoded_audio():
+@pytest.mark.parametrize("key,gain,frequency,expected,tolerance", [
+    ("strip_trim", -6, 1000, -6, 0.1),
+    ("strip_mid", -3, 1000, -3, 0.15),
+    ("strip_bass", 6, 30, 6, 1.0),
+    ("strip_top", 6, 18000, 6, 1.0),
+])
+def test_manual_master_changes_actual_decoded_audio(key, gain, frequency, expected, tolerance):
     import math
     import shutil
     import struct
@@ -132,14 +138,17 @@ def test_manual_trim_changes_actual_decoded_audio():
     if not ffmpeg:
         pytest.skip("FFmpeg is required for decoded master-strip proof")
 
-    def rms(filters):
+    def rms(filters, hz):
         cmd = [ffmpeg, "-v", "error", "-f", "lavfi", "-i",
-               "sine=frequency=1000:sample_rate=48000:duration=0.4"]
+               f"sine=frequency={hz}:sample_rate=48000:duration=0.6"]
         if filters:
             cmd += ["-af", ",".join(filters)]
         data = subprocess.check_output(cmd + ["-f", "f32le", "-acodec", "pcm_f32le", "-"], timeout=10)
-        samples = [v[0] for v in struct.iter_unpack("<f", data)]
+        samples = [v[0] for v in struct.iter_unpack("<f", data)][4800:-4800]
         return math.sqrt(sum(v*v for v in samples)/len(samples))
 
-    manual = settings.AudioSettings.from_config({"strip_mode": "manual", "strip_trim": -6})
-    assert 20*math.log10(rms(streamer.master_strip_filters(manual))/rms([])) == pytest.approx(-6, abs=0.1)
+    manual = settings.AudioSettings.from_config({"strip_mode": "manual", key: gain})
+    filters = streamer.master_strip_filters(manual)
+    assert 20 * math.log10(rms(filters, frequency) / rms([], frequency)) == pytest.approx(expected, abs=tolerance)
+    if key in ("strip_bass", "strip_top"):
+        assert 20 * math.log10(rms(filters, 1000) / rms([], 1000)) == pytest.approx(0, abs=0.5)
