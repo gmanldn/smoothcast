@@ -83,6 +83,8 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
         self.on_queue_delivery: Callable[[str], bool] | None = None
         self.queue_delivery_authorised = True  # production profile binding may deny ownership
         self._portal_status = portal_status.PublishedStatus()
+        self._early_cast_keys: dict[str, tuple] = {}  # upload id -> (session key, name) of an early cast
+        owner.on_load_failed = self._early_load_failed
         self.fence = portal_commands.CommandFence(generation=lambda: (self.now_playing,))
         self._lock = threading.RLock()
         # No scan source (tests, embedders) means no discovery: never the real LAN by default.
