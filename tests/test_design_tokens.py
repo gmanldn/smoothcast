@@ -55,7 +55,10 @@ def test_served_page_follows_light_dark_and_contrast_preferences():
     style = html[html.index("<style>"):html.index("</style>")]
     root_end = style.index("@media(prefers-contrast:more) and (prefers-color-scheme:light)")
     rest = style[style.index("}}", root_end) + 2:]
-    assert re.findall(r"#[0-9a-fA-F]{3,8}\b", rest) == [], "hard-coded colour outside the token block"
+    # CSS comments cannot apply colour, so the literal-colour rule is checked
+    # against declarations only; issue references such as /* #5490 */ are not colours.
+    declarations = re.sub(r"/\*.*?\*/", "", rest, flags=re.DOTALL)
+    assert re.findall(r"#[0-9a-fA-F]{3,8}\b", declarations) == [], "hard-coded colour outside the token block"
     assert "button.secondary{background:var(--secondary);color:var(--on-secondary)}" in style
 
 
