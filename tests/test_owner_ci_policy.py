@@ -223,3 +223,15 @@ class OwnerCIPolicyTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_qualification_runs_ubuntu_313_once_and_preserves_coverage():
+    verify = workflow("verify.yml")
+    assert "fromJSON(inputs.skip_native_suite" in verify
+    assert "'[\"3.10\"]'" in verify
+    regressions = workflow("develop-regressions.yml")
+    assert 'coverage_args=(--cov=src --cov-report=term --cov-fail-under=38)' in regressions
+    assert 'python -m coverage report --include="src/settings_catalog.py" --fail-under=97' in regressions
+    from scripts.ci.qualify_baseline import STRICT_RELEASE_JOBS
+    assert "Verify / Portable regressions (Python 3.13)" not in STRICT_RELEASE_JOBS
+    assert "Regressions / Regression suite (ubuntu-24.04)" in STRICT_RELEASE_JOBS
