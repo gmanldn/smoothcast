@@ -141,6 +141,8 @@ def test_first_run_to_restart_as_a_web_only_user(journey):
 
     # 2. Add a library folder from the computer's own disks.
     go(host, "Settings")
+    # Settings shows one section at a time; the folder controls live in "Library and folders".
+    host.locator("#settingsJump .settings-jump-links a", has_text="Library and folders").click()
     host.locator("#hostLibraryAdd").click()
     host.locator("#hostFolderBrowser").wait_for(state="visible", timeout=10000)
     host.locator("#hostFolderEntries button", has_text="Music").first.click()
