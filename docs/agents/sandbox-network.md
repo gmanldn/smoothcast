@@ -16,6 +16,26 @@ create or reuse a source-only PR with base `develop`, label it
 the PR is merged before recording integration. Use `Refs #N` in the PR body
 instead of `Fixes #N`; issue closure remains an evidence-based `finish` action.
 
+### Mandatory branch preflight (#5934)
+
+Before creating a branch or labelling a PR, validate its name against the
+coordinator's exact full-match expression
+`sc/issue-[1-9][0-9]*-[a-zA-Z0-9._-]+`. The numeric component is the
+implementation issue, not the PR number. Example: `sc/issue-5934-branch-handoff-guard`.
+Never use `agent/`, `fix/` or other prefixes for a coordinator submission.
+
+Read back the PR metadata before applying the ready label: same repository,
+open, non-draft, base develop, canonical source branch and intended exact SHA,
+no independent auto-merge. If validation fails, correct it first. For an existing
+misnamed submission, create a canonical branch at its immutable source SHA,
+open a replacement PR and confirm exact head equality; cross-link and close
+the superseded PR, then apply the ready label to the replacement. Do not
+discard the old branch, close the implementation issue, or bypass the
+coordinator. The PR identity gate flags invalid labelled branches and queue
+health lists the reason even when the branch name is invalid; investigate at
+10 minutes, escalate at 30. A corrected name is not proof of integration or
+qualification.
+
 The hosted connector transport in `scripts/connector_ship.mjs` that updates
 the `develop` ref directly is retired and deliberately fails closed. Do not
 use its former manifests, PATCH candidates, changelog candidate or `update_ref`

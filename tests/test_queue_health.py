@@ -149,8 +149,10 @@ def test_recovery_inventory_canonical_branches_and_malformed_rows(tmp_path):
                 "base": {"ref": "develop"}}
     rows = [
         pr(7, "sc/issue-7-fix"), pr(123, "sc/issue-123-good_slug.v2"),
-        pr(0, "sc/issue-7-fix"), pr(8, "sc/issue-08-leading-zero"),
-        pr(9, "sc/issue-9-invalid/slash"), pr(10, "sc/issue-10-"),
+        pr(0, "sc/issue-7-fix"),
+        {**pr(8, "sc/issue-08-leading-zero"), "labels": []},
+        {**pr(9, "sc/issue-9-invalid/slash"), "labels": []},
+        {**pr(10, "sc/issue-10-"), "labels": []},
         {**pr(11, "sc/issue-11-fix"), "head": "bad"},
         {**pr(12, "sc/issue-12-fix"), "base": []},
         {**pr(13, "sc/issue-13-fix"), "head": {"repo": {"full_name": 123}}},
@@ -171,3 +173,23 @@ def test_inventory_marks_stale_conflict_memo_as_changed_head(tmp_path):
     assert "head changed since last block" in out[1] and "owner recovery" not in out[1]
     memo.write_text(json.dumps({"8": {"head": "c" * 40}}))
     assert "exact-head conflict" in q.recovery_lines(lambda _: [pr], NOW, memo)[1]
+
+
+def test_invalid_labelled_branches_are_visible_and_escalated(tmp_path):
+    def pr(n, age, branch, labels=(q.LABEL,), repo="gmanldn/smoothcast"):
+        return {**row(age, n, labels=labels), "draft": False,
+                "head": {"sha": "a" * 40, "ref": branch, "repo": {"full_name": repo}},
+                "base": {"ref": "develop"}}
+
+    rows = [pr(1, 9, "agent/1-fix"), pr(2, 10, "agent/2-fix"),
+            pr(3, 30, "agent/3-fix"), pr(4, 1, "sc/issue-4-valid"),
+            pr(5, 40, "release/other", labels=()),
+            pr(6, 40, "agent/6-fix", repo="some/fork")]
+    out = q.recovery_lines(lambda _: rows, NOW, tmp_path / "missing")
+    assert out[0] == "PR recovery inventory: 4 open ticket PRs (oldest first)"
+    assert "#3 " in out[1] and "ESCALATE" in out[1] and "invalid ticket branch" in out[1]
+    assert "#2 " in out[2] and "INVESTIGATE" in out[2] and "invalid ticket branch" in out[2]
+    assert "#1 " in out[3] and "invalid ticket branch" in out[3]
+    assert "INVESTIGATE" not in out[3] and "ESCALATE" not in out[3]
+    assert "same source SHA" in out[1]
+    assert "#4 " in out[4] and "queued" in out[4]
