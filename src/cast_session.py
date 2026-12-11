@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import owner_loop  # the state owner's timers: GLib on the desktop, OwnerLoop headless (#2007)
 import pathlib
+import recency_map
 
 from cast_ab_repeat_ui import AbRepeatUiMixin
 from cast_path import CastPathMixin
@@ -110,7 +111,7 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
             self._reset_ab_repeat()
         pos = self.tracker.value()
         if self.media is not None and pos is not None:
-            self.cfg.setdefault("positions", {})[str(self.media.path)] = pos
+            recency_map.remember(self.cfg, "positions", self.media.path, pos)
             save_config(self.cfg)
         if self.busy:
             restart_token = getattr(self, "_restart_token", None)
