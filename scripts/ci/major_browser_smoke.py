@@ -174,14 +174,14 @@ def shard_files(index: int, count: int = BROWSER_SHARDS) -> list[str]:
 
 
 def export_timings(report: Path) -> str:
-    """Use observed module costs including failures; timing is not a verdict."""
+    """Export only fully passing module costs for scheduling, never as evidence."""
     try:
         from scripts.ci.junit_profile import profile
     except ImportError:
         from junit_profile import profile
     return json.dumps({module: round(seconds, 3)
-                       for module, seconds, _count, _red, skipped in profile(report)
-                       if not skipped and 0 < seconds <= 86400}, sort_keys=True,
+                       for module, seconds, _count, red, skipped in profile(report)
+                       if not red and not skipped and 0 < seconds <= 86400}, sort_keys=True,
                       separators=(",", ":"))
 
 
