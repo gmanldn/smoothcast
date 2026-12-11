@@ -64,7 +64,8 @@ SHARED = {"CHANGELOG.md", "pyproject.toml", "docs/complexity-baseline.json", ".g
 # and develop then collects a fresh violation per merge behind the recorded red one (#5622).
 RATCHETS = ("tests/test_complexity_budget.py", "tests/test_a11y_inventory.py",
             "tests/test_no_silent_swallow.py", "tests/test_broad_except_ratchet.py",
-            "tests/test_request_path_file_openers_ratchet.py", "tests/test_settings_key_literals.py")
+            "tests/test_request_path_file_openers_ratchet.py", "tests/test_settings_key_literals.py",
+            "tests/test_openapi_drift.py")
 PLAN_FIRST = {"src/cast_session.py", "src/streamer.py", "src/startup_cleanup.py", "src/dlna.py"}
 _MARK = re.compile(r"<!--\s*sc-(claim|release)\s+v1\s+([^>]*?)\s*-->")
 _PATH = re.compile(r"(?<![\w/.-])((?:src|tests|scripts|setup|docs|packaging|fakecast|\.github)/[\w./-]+\.(?:py|md|yml|json|toml|sh))")
