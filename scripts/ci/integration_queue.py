@@ -738,7 +738,7 @@ def _merge_exact(number, base, candidate):
             print(f"PR #{number}: merged (acknowledgement recovered)", flush=True)
             return True
         if current_base != base:
-            raise StaleBase("develop advanced during merge")
+            raise StaleBase("develop advanced during merge") from exc
         if not isinstance(exc, Refused):
             raise MutationUncertain("merge transport interrupted; reobserve next sweep") from exc
         failed = required_check_failures(number, candidate)
@@ -746,7 +746,7 @@ def _merge_exact(number, base, candidate):
             # Do not change the failed head or its handoff label. The next
             # ticket must still qualify independently against current develop.
             raise Refused("terminal required checks failed; repair or rerun: "
-                          + ", ".join(failed[:5]))
+                          + ", ".join(failed[:5])) from exc
         return False
     return None
 
