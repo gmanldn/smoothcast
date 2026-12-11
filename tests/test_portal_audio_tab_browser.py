@@ -182,3 +182,20 @@ def test_graph_drag_previews_then_saves_one_real_setting(tab):
     page.mouse.up()
     assert page.evaluate("window.audioSaved") == [["strip_bass", "6"]]
     assert page.locator("#audioSetting-strip_bass").input_value() == "6"
+
+
+def test_graph_does_not_commit_over_a_changed_host_setting(tab):
+    page = tab(1440, 1000, "dark")
+    graph = page.locator("#audioToneGraph")
+    bounds = graph.bounding_box()
+    assert bounds is not None
+    x = bounds["x"] + bounds["width"] / 6
+    y = bounds["y"] + bounds["height"] * 0.4
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.evaluate("document.getElementById('hostSetting-strip_bass').value = '-2'")
+    page.mouse.move(x, bounds["y"] + bounds["height"] * 0.3)
+    page.mouse.up()
+    assert page.evaluate("window.audioSaved") == []
+    assert page.evaluate("document.getElementById('hostSetting-strip_bass').value") == "-2"
+    page.wait_for_function("() => document.getElementById('audioSetting-strip_bass').value === '-2'")
