@@ -87,3 +87,49 @@ def test_mesh_cache_size_setting(tmp_path):
     assert config_control.sanitise_config({"mesh_cache_gb": 10 ** 7}, defaults)["mesh_cache_gb"] == 20
     control = settings_catalog.HOST_CONTROLS["mesh_cache_gb"]
     assert control["title"] == "Mesh cache size (GB)" and control["default"] == 20
+
+
+def test_forget_leaves_a_copy_that_is_playing_or_of_unknown_state(tmp_path):
+    source, cache = _upload(tmp_path), tmp_path / "house"
+    assert muc.store(source, cache, GB) == "cached"
+    key = muc.key_of(source)
+    copy = house_fetch.cache_path(cache, key, ".mkv")
+    library = SimpleNamespace(cache_dir=cache)
+
+    def server(provider):
+        return SimpleNamespace(library_browser=library, uploads=SimpleNamespace(
+            _checkpoint=None, _active_playback_path=provider))
+
+    def broken():
+        raise RuntimeError("player state unavailable")
+    assert muc.forget(server(lambda: str(copy)), key) == 0 and copy.is_file()
+    assert muc.forget(server(broken), key) == 0 and copy.is_file()
+    assert muc.forget(server(lambda: 7), key) == 0 and copy.is_file()
+    assert muc.forget(server(lambda: str(source)), key) == 1 and not copy.exists()
+
+
+def test_forget_leaves_a_queued_copy(tmp_path, monkeypatch):
+    source, cache = _upload(tmp_path), tmp_path / "house"
+    assert muc.store(source, cache, GB) == "cached"
+    key = muc.key_of(source)
+    copy = house_fetch.cache_path(cache, key, ".mkv")
+    state = SimpleNamespace(error=None, items=[str(copy)])
+    monkeypatch.setattr(muc.room_checkpoint, "load_checkpoint", lambda _p: state)
+    server = SimpleNamespace(library_browser=SimpleNamespace(cache_dir=cache),
+                             uploads=SimpleNamespace(_checkpoint=tmp_path / "cp.json",
+                                                     _active_playback_path=None))
+    assert muc.forget(server, key) == 0 and copy.is_file()
+    state.error = "unreadable"
+    state.items = []
+    assert muc.forget(server, key) == 0 and copy.is_file()
+    state.error = None
+    assert muc.forget(server, key) == 1 and not copy.exists()
+
+
+def test_upload_and_cast_completion_offers_the_file_after_the_cast_is_accepted():
+    import inspect
+    import portal
+    source = inspect.getsource(portal)
+    accepted = source.index("finish_dispatch(token, upload_id, accepted=True)")
+    offered = source.index("mesh_upload_cache.offer(self.server, media_path)")
+    assert accepted < offered < source.index("note_finished(self.server, upload_id, complete=True)", accepted)
