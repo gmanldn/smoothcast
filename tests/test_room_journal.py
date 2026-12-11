@@ -874,3 +874,51 @@ def test_repeated_starts_do_not_requarantine(tmp_path):
     assert path.read_bytes() == repaired
     assert [p.name for p in tmp_path.glob("*.tail-quarantine*")
             if not p.name.startswith("journal.log.commit")] == ["journal.log.tail-quarantine"]
+
+
+@pytest.mark.parametrize("duplicate", ["seq_low", "seq_high", "offset", "schema"])
+def test_duplicate_commit_mark_fields_cannot_authorise_repair(tmp_path, duplicate):
+    path = tmp_path / "journal.log"
+    first, second = _events(2)
+    journal = room_journal.RoomJournal(path)
+    assert journal.append(first, "k1")
+    offset = path.stat().st_size
+    # A duplicate field must be refused even when its last value describes
+    # an otherwise valid prefix. No repair, new receipt or watermark rewrite.
+    fields = {
+        "seq_low": f'"schema":1,"seq":2,"seq":1,"offset":{offset}',
+        "seq_high": f'"schema":1,"seq":0,"seq":1,"offset":{offset}',
+        "offset": f'"schema":1,"seq":1,"offset":1,"offset":{offset}',
+        "schema": f'"schema":1,"schema":1,"seq":1,"offset":{offset}',
+    }
+    ambiguous = ("{" + fields[duplicate] + "}").encode()
+    _mark(path).write_bytes(ambiguous)
+    with path.open("ab") as handle:
+        handle.write(b"torn")
+    before = path.read_bytes()
+    with pytest.raises(room_journal.JournalRecoveryError, match="journal_commit_unreadable"):
+        room_journal.open_store(path)
+    assert not room_journal.RoomJournal(path).append(second, "k2")
+    assert path.read_bytes() == before
+    assert _mark(path).read_bytes() == ambiguous
+
+
+@pytest.mark.parametrize("field", [b'"kind":"remove",', b'"key":"k1",'])
+def test_duplicate_checksummed_event_fields_preserve_corrupt_history(tmp_path, field):
+    import zlib
+
+    path = tmp_path / "journal.log"
+    prefix = _seed(path, 1)
+    watermark = _mark(path).read_bytes()
+    payload = (b'{"seq":2,' + field
+               + b'"kind":"add","item":"new","title":"New","index":-1,"key":"k2"}')
+    before = prefix + b"%08x %s\n" % (zlib.crc32(payload), payload)
+    path.write_bytes(before)
+    journal = room_journal.RoomJournal(path)
+    assert journal.recover() == _events(1)
+    assert journal.recovery_error == "journal_record_corrupt"
+    with pytest.raises(room_journal.JournalRecoveryError, match="journal_record_corrupt"):
+        room_journal.open_store(path)
+    assert not journal.append(_events(2)[1], "k2")
+    assert path.read_bytes() == before
+    assert _mark(path).read_bytes() == watermark

@@ -42,6 +42,14 @@ def encode(event: room_store.Event, key: str) -> bytes:
     return b"%08x %s\n" % (zlib.crc32(payload), payload)
 
 
+def _unique_object(pairs):
+    """A valid checksum must not legitimise ambiguous JSON fields."""
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("duplicate journal JSON key")
+    return obj
+
+
 def _decode(line: bytes) -> tuple[room_store.Event, str] | None:
     if not line or len(line) > MAX_RECORD_BYTES:
         return None
@@ -55,8 +63,8 @@ def _decode(line: bytes) -> tuple[room_store.Event, str] | None:
     if zlib.crc32(payload) != crc:
         return None
     try:
-        fields = json.loads(payload)
-    except ValueError:
+        fields = json.loads(payload, object_pairs_hook=_unique_object)
+    except (ValueError, RecursionError):
         return None
     if not isinstance(fields, dict) or set(fields) != set(_FIELDS):
         return None
@@ -151,8 +159,8 @@ class RoomJournal:
         if len(raw) > MAX_COMMIT_BYTES:
             raise _CommitMarkUnreadable("commit mark is oversized")
         try:
-            value = json.loads(raw.decode("utf-8"))
-        except (ValueError, UnicodeError) as exc:
+            value = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object)
+        except (ValueError, RecursionError) as exc:
             raise _CommitMarkUnreadable("commit mark is not valid JSON") from exc
         if (not isinstance(value, dict) or set(value) != {"schema", "seq", "offset"}
                 or type(value["schema"]) is not int or value["schema"] != COMMIT_SCHEMA
