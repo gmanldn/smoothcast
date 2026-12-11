@@ -3585,6 +3585,11 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
 
 """
 
+# Explains the header update control (#5487). Runs first so it sees every status that control reads.
+from portal_page_update_details_js import JS as UPDATE_DETAILS_JS  # noqa: E402
+
+JS += UPDATE_DETAILS_JS
+
 from portal_page_update_js import JS as UPDATE_JS  # noqa: E402
 
 JS += UPDATE_JS

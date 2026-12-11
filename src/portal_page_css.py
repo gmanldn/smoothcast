@@ -858,6 +858,11 @@ CSS += r"""
 .recovery-strip details{margin:0}
 """
 
+# Update details panel (#5487): before the Live and finish layers, which stay last.
+from portal_page_update_details_js import CSS as UPDATE_DETAILS_CSS  # noqa: E402
+
+CSS += UPDATE_DETAILS_CSS
+
 # Live front page layout (#3983, #3985): its own module, appended last (#4123).
 from portal_page_live_css import LIVE_CSS  # noqa: E402
 

@@ -295,16 +295,16 @@ CSS += r"""
 CSS += r"""
 :root:has(#appBar){--bar-h:72px}
 #appBar{background:linear-gradient(100deg,color-mix(in srgb,var(--info) 15%,var(--bg)),var(--bg) 55%);border-bottom:2px solid color-mix(in srgb,var(--info) 65%,var(--header-line))}
-#appBar .brand{gap:12px}
-#appBar .brand .site-mark{display:grid;width:58px;height:58px;border-radius:10px;background:linear-gradient(145deg,#153b65,#102237 70%);border:1px solid #387cba;box-shadow:inset 0 0 14px #2764f526}
+#appBar .brand{gap:var(--sc-space-md)}
+#appBar .brand .site-mark{display:grid;width:58px;height:58px;border-radius:var(--sc-radius-sm);background:linear-gradient(145deg,#153b65,#102237 70%);border:1px solid #387cba;box-shadow:inset 0 0 14px #2764f526}
 #appBar .brand .site-mark svg{width:46px;height:46px}
 #appBar .brand h1{color:var(--info);font-size:clamp(1.65rem,2.6vw,2.05rem);font-weight:850;letter-spacing:-.045em;line-height:1.06}
 #appBar .brand .sc-version{font-size:.78rem;font-weight:650;line-height:1.25;color:var(--muted)}
 #appBar .brand .site-mark:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 @media(max-width:760px){
  :root:has(#appBar){--bar-h:64px}
- #appBar{gap:8px}
- #appBar .brand{gap:8px}
+ #appBar{gap:var(--sc-space-sm)}
+ #appBar .brand{gap:var(--sc-space-sm)}
  #appBar .brand .site-mark{width:46px;height:46px}
  #appBar .brand .site-mark svg{width:36px;height:36px}
  #appBar .brand h1{font-size:1.28rem}
