@@ -38,11 +38,19 @@ INCIDENT_LOW = (2, 6, 729)
 _SHA = re.compile(r"[a-fA-F0-9]{40,64}\Z")
 
 
-_PARSED: dict[str, tuple[int, int, int]] = {}  # version blob name -> parsed SemVer
-
-
 class VersionHistoryError(ValueError):
     """An invalid or unsafe release-number transition."""
+
+
+# Parsed version of a version-file blob, by blob object name. A blob name is the
+# hash of its content, so the parse result can never change. Without this the
+# long-running coordinator re-parsed every historical version file (one distinct
+# blob per PATCH, thousands of AST parses) twice per candidate and again on every
+# sweep: over 99% of a pass, growing with each merge (#5551). In-process only, so
+# every value was parsed here from an object this process read; object existence
+# and type are still re-checked against the repository on every call.
+_BLOB_VERSION_LIMIT = 50000
+_blob_versions: dict[str, tuple[int, int, int]] = {}
 
 
 def parse_version(source: str) -> tuple[int, int, int]:
@@ -137,13 +145,11 @@ def first_parent_peak(base: str) -> tuple[int, int, int]:
     if not blobs:
         raise VersionHistoryError("no published version history")
     peak = revision_version(base)
-    # #5535: a blob name is a content hash, so its parsed version never changes.
-    # Without this memo every call re-parsed thousands of historical files
-    # (about two minutes of CPU per integrated ticket in a long-lived worker).
-    known = [_PARSED[blob] for blob in blobs if blob in _PARSED]
+    known = [_blob_versions[blob] for blob in blobs if blob in _blob_versions]
     if known:
         peak = max(peak, max(known))
-    ordered = sorted(blob for blob in blobs if blob not in _PARSED)
+    ordered = sorted(blob for blob in blobs if blob not in _blob_versions)
+    parsed: dict[str, tuple[int, int, int]] = {}
     for offset in range(0, len(ordered), 128):
         batch = ordered[offset:offset + 128]
         try:
@@ -161,13 +167,17 @@ def first_parent_peak(base: str) -> tuple[int, int, int]:
                 if (name != blob or kind != "blob" or not 0 < size <= 131072
                         or proc.stdout[stop:stop + 1] != b"\n"):
                     raise VersionHistoryError("invalid published version blob")
-                parsed = _PARSED[blob] = parse_version(proc.stdout[start:stop].decode("utf-8"))
-                peak = max(peak, parsed)
+                parsed[blob] = parse_version(proc.stdout[start:stop].decode("utf-8"))
+                peak = max(peak, parsed[blob])
                 cursor = stop + 1
             if cursor != len(proc.stdout):
                 raise VersionHistoryError("unexpected version blob output")
         except (OSError, ValueError, UnicodeError, subprocess.SubprocessError) as exc:
             raise VersionHistoryError("cannot establish published version high-water") from exc
+    # Remember only after the whole history validated; a refused scan teaches nothing.
+    if len(_blob_versions) + len(parsed) > _BLOB_VERSION_LIMIT:
+        _blob_versions.clear()
+    _blob_versions.update(parsed)
     return peak
 
 
