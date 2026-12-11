@@ -393,6 +393,18 @@ class PortalClient:
         assert status in (200, 202), f"{action} returned {status}: {data}"
         return data
 
+    def device_target(self) -> str:
+        """The confirmed playback device id, read exactly as the room page does (#5291)."""
+        status, data, _ = self.request("POST", "/api/uploads/target", {})
+        assert status == 200, f"uploads/target returned {status}: {data}"
+        assert data["receiver"] and len(data["target_id"]) == 64, data
+        return data["target_id"]
+
+    def play_queue_item(self, item_id: str, *, target: str | None = None) -> dict:
+        """Play an Up Next row the way the page does: confirm the device, then play on it."""
+        return self.action("queue_play", id=item_id,
+                           cast_target=self.device_target() if target is None else target)
+
     def queue_edit(self, action: str, **fields) -> dict:
         """Revision-checked queue edit (remove/move) with a fresh command id."""
         return self.action(action, queue_command_id=f"e2e-{uuid.uuid4().hex}",

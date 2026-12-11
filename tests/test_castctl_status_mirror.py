@@ -30,11 +30,13 @@ class FakeChromecast:
             status=SimpleNamespace(
                 player_state="UNKNOWN", media_session_id=session, content_id=None,
                 current_time=0.0, duration=None, idle_reason=None),
-            update_status=self._update_media)
+            update_status=self._launch_capable_update)
         self.socket_client = SimpleNamespace(
             app_namespaces=list(namespaces),
+            send_app_message=self._send_app_message,
             receiver_controller=SimpleNamespace(update_status=self._update_receiver))
-        self.media_updates = 0
+        self.media_updates = 0  # launch-capable controller calls: the mirror must never make one (#5437)
+        self.passive_requests = 0
         self.receiver_updates = 0
         self.disconnected = False
 
@@ -49,8 +51,14 @@ class FakeChromecast:
         if self.answers and callback_function is not None:
             callback_function(True, {})
 
-    def _update_media(self):
+    def _launch_capable_update(self):
+        """pychromecast's controller update can launch the default media app."""
         self.media_updates += 1
+
+    def _send_app_message(self, namespace, message):
+        """A passive GET_STATUS to the running app; the app answers only if it joined."""
+        assert namespace == MEDIA_NS and message == {"type": "GET_STATUS"}
+        self.passive_requests += 1
         if self.media_after_update:
             self.media_controller.status.media_session_id = 5
             self.media_controller.status.player_state = "PLAYING"
@@ -83,6 +91,7 @@ def test_stale_kept_connection_is_replaced_by_a_fresh_one(monkeypatch):
 
     assert status is not None and status["player_state"] == "PLAYING"
     assert stale.disconnected and created == [fresh]
+    assert fresh.passive_requests == 1 and fresh.media_updates == 0 and stale.media_updates == 0
     assert mirror._casts["10.0.0.5"] is fresh
 
 
@@ -107,6 +116,8 @@ def test_kept_connection_that_never_joins_the_running_app_reconnects(monkeypatch
 
     assert status["player_state"] == "PLAYING"
     assert joined_nothing.disconnected and created == [fresh]
+    assert joined_nothing.passive_requests == 1 and joined_nothing.media_updates == 0
+    assert fresh.media_updates == 0
 
 
 def test_app_without_a_media_channel_is_reported_without_waiting(monkeypatch):
@@ -119,7 +130,7 @@ def test_app_without_a_media_channel_is_reported_without_waiting(monkeypatch):
 
     assert time.monotonic() - started < 1.0  # used to burn 1.5 s per poll
     assert status is not None and status["app_id"] == "E8C28D3C"
-    assert backdrop.media_updates == 0 and not backdrop.disconnected
+    assert backdrop.media_updates == 0 and backdrop.passive_requests == 0 and not backdrop.disconnected
 
 
 def test_first_connection_with_no_media_session_reports_honestly(monkeypatch):

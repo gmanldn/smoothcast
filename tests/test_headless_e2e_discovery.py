@@ -90,8 +90,10 @@ def test_discover_select_play_and_reconnect_after_restart():
         client.upload(media)
         item = client.queue_ids()[0]
         # No receiver yet: playback is refused, and the discovered TV is published.
-        status, _, _ = client.request("POST", "/api/action", {"action": "queue_play", "id": item})
-        assert status == 409
+        status, _, _ = client.request("POST", "/api/uploads/target", {})
+        assert status == 409, "no device is selected, so there is nothing to confirm"
+        status, refused, _ = client.request("POST", "/api/action", {"action": "queue_play", "id": item})
+        assert status == 409 and "Confirm Play to Device" in refused["error"]
         rows = wait_for(lambda: receivers(client))
         assert rows[0]["name"] == "Fake TV" and rows[0]["selectable"] and not rows[0]["selected"]
         assert wait_for(lambda: client.state().get("receivers"))[0]["id"] == rows[0]["id"]
@@ -99,7 +101,7 @@ def test_discover_select_play_and_reconnect_after_restart():
         status, data, _ = client.request("POST", "/api/receivers", {"op": "select", "id": rows[0]["id"]})
         assert status == 200 and data["selected"] == "Fake TV"
         assert receivers(client)[0]["selected"] is True
-        client.action("queue_play", id=item)
+        client.play_queue_item(item)
         assert client.state()["active"] is True
         wait_for(lambda: any(p.get("type") == "LOAD" for _, p in receiver.calls), timeout=120)
 

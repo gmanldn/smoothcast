@@ -92,7 +92,7 @@ def test_step_add_three_media_to_queue(service):
 
 def test_step_play(service):
     first = service.client.queue_ids()[0]
-    service.client.action("queue_play", id=first)
+    service.client.play_queue_item(first)
     assert service.client.state()["active"] is True
 
 
@@ -149,7 +149,12 @@ def test_driver_is_correct_against_in_process_room(tmp_path):
                 client.upload(path)
         ids = client.queue_ids()
         assert len(ids) == 3
-        client.action("queue_play", id=ids[0])
+        status, refused, _ = client.request(
+            "POST", "/api/action", {"action": "queue_play", "id": ids[0], "cast_target": "0" * 64})
+        assert status == 409 and "Confirm Play to Device" in refused["error"], (
+            "a play for a device the person never confirmed must stay refused (#5291)")
+        assert client.state()["active"] is not True
+        client.play_queue_item(ids[0])
         assert client.state()["active"] is True
         client.queue_edit("queue_move", id=ids[-1], position=0)
         assert client.queue_ids()[0] == ids[-1]
