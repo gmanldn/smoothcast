@@ -3192,6 +3192,39 @@ def resume_queued_shipment(task: dict) -> int:
                 or row.get("isCrossRepository") is not False or row.get("isDraft") is not False):
             return 7
         if row.get("state") == "OPEN":
+            # A worker may have force-with-lease-rebased the original ticket
+            # branch after this worktree last wrote its receipt. Do not report
+            # the old source as handed off again: first prove the PR and branch
+            # still name the same head, then adopt only a fast-forward from the
+            # receipt's exact source. Divergent rebases remain explicit owner
+            # recovery; nothing here force-pushes or resolves conflicts.
+            pr_head = row.get("headRefOid")
+            state, remote_tip = remote_branch_tip(branch)
+            if (not isinstance(pr_head, str) or not re.fullmatch(r"[0-9a-f]{40}", pr_head)
+                    or state != "ok" or remote_tip != pr_head):
+                print(f"queued PR #{number} head does not match its remote branch; preserving receipt")
+                return 7
+            local_head = git("rev-parse", "HEAD").strip()
+            if local_head != pr_head:
+                if (local_head != source
+                        or _git_rc("merge-base", "--is-ancestor", local_head, pr_head).returncode):
+                    print(f"queued PR #{number} advanced outside the receipt's fast-forward; "
+                          "manual recovery required")
+                    return 7
+                fetch = _git_rc("fetch", "-q", "origin", branch)
+                if fetch.returncode:
+                    print(f"cannot fetch queued PR #{number} head; preserving receipt")
+                    return 7
+                ff = _git_rc("merge", "--ff-only", pr_head)
+                if ff.returncode or git("rev-parse", "HEAD").strip() != pr_head:
+                    print(f"cannot fast-forward to queued PR #{number} head; preserving receipt")
+                    return 7
+                updated = requeue_rebased_head(task, receipt, pr_head)
+                if updated is None:
+                    print(f"queued PR #{number} head failed source-only revalidation; "
+                          "preserving receipt")
+                    return 7
+                receipt, source = updated, pr_head
             labels = {label.get("name") for label in row.get("labels", [])}
             if row.get("autoMergeRequest") is not None:
                 print("independent auto-merge is enabled; refusing queue handoff")
