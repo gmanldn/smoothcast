@@ -216,6 +216,80 @@ def test_snapshot_and_restore_reprove_the_previous_revision(tmp_path):
     assert (installed / "src" / "app.py").read_text(encoding="utf-8") == "old\n"
 
 
+def _snap(tmp_path, previous="b" * 40):
+    installed = _install_tree(tmp_path / "app", previous)
+    return installed, A.snapshot_install(installed, tmp_path / "cache", log=lambda _m: None)
+
+
+def test_restore_refuses_a_corrupted_snapshot(tmp_path):
+    previous = "b" * 40
+    installed, snapshot = _snap(tmp_path)
+    (snapshot / "src" / "app.py").write_text("truncated\n", encoding="utf-8")   # marker still proves the revision
+    (installed / "src" / "app.py").write_text("new\n", encoding="utf-8")
+    logs = []
+    assert A.restore_install(installed, snapshot, previous, log=logs.append) is False
+    assert (installed / "src" / "app.py").read_text(encoding="utf-8") == "new\n" and logs
+
+
+def test_reused_snapshot_is_reverified_and_rebuilt_when_damaged(tmp_path):
+    previous = "b" * 40
+    installed, snapshot = _snap(tmp_path)
+    (snapshot / "sc.py").write_text("damaged\n", encoding="utf-8")
+    again = A.snapshot_install(installed, tmp_path / "cache", log=lambda _m: None)
+    assert again == snapshot and (snapshot / "sc.py").read_text(encoding="utf-8") == "old\n"
+    assert A.restore_install(installed, again, previous, log=lambda _m: None)
+
+
+def test_snapshot_without_a_digest_is_not_trusted(tmp_path):
+    previous = "b" * 40
+    installed, snapshot = _snap(tmp_path)
+    (snapshot / A.SNAPSHOT_DIGEST).unlink()
+    assert A.restore_install(installed, snapshot, previous, log=lambda _m: None) is False
+
+
+def test_existing_digestless_snapshot_is_rebuilt_without_a_gap(tmp_path, monkeypatch):
+    previous = "b" * 40
+    installed, snapshot = _snap(tmp_path)
+    (snapshot / A.SNAPSHOT_DIGEST).unlink()          # a copy made before digests existed
+    seen = []
+    real_rename = Path.rename
+
+    def watching(self, target):
+        seen.append(any((snapshot.parent / n).is_dir() for n in os.listdir(snapshot.parent)
+                        if n == previous or n.startswith(".snapshot-old-")))
+        return real_rename(self, target)
+    monkeypatch.setattr(Path, "rename", watching)
+    again = A.snapshot_install(installed, tmp_path / "cache", log=lambda _m: None)
+    monkeypatch.undo()
+    assert seen and all(seen)                         # a rollback copy existed before every rename
+    assert again == snapshot and A._snapshot_intact(snapshot, previous)
+    assert A.restore_install(installed, snapshot, previous, log=lambda _m: None)
+    assert not [p for p in snapshot.parent.iterdir() if p.name.startswith(".snapshot-")]
+
+
+def test_leaked_snapshot_temp_dir_never_evicts_a_real_snapshot(tmp_path):
+    root = tmp_path / "rollback"
+    for index, name in enumerate(("a" * 40, "b" * 40)):
+        (root / name).mkdir(parents=True)
+        os.utime(root / name, (1000 + index, 1000 + index))
+    leaked = root / ".snapshot-abc"
+    leaked.mkdir()
+    os.utime(leaked, (5000, 5000))               # newest of all
+    A._prune_snapshots(root, now=5001)
+    assert (root / ("a" * 40)).is_dir() and (root / ("b" * 40)).is_dir() and leaked.is_dir()
+    A._prune_snapshots(root, now=5000 + A.STALE_SNAPSHOT_TEMP_S + 1)
+    assert not leaked.exists() and (root / ("a" * 40)).is_dir()
+
+
+def test_prune_stays_bounded(tmp_path):
+    root = tmp_path / "rollback"
+    for index in range(6):
+        (root / f"{index:040d}").mkdir(parents=True)
+        os.utime(root / f"{index:040d}", (1000 + index, 1000 + index))
+    A._prune_snapshots(root)
+    assert sorted(p.name for p in root.iterdir()) == [f"{4:040d}", f"{5:040d}"]
+
+
 def test_snapshot_requires_a_proven_revision(tmp_path):
     (tmp_path / "app" / "src").mkdir(parents=True)
     assert A.snapshot_install(tmp_path / "app", tmp_path / "cache", log=lambda _m: None) is None
