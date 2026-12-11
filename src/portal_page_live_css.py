@@ -199,13 +199,24 @@ LIVE_CSS += r"""
 #playback .np-control-deck{display:grid;grid-template-columns:minmax(0,1.8fr) minmax(0,1fr);gap:var(--sc-space-md);align-items:center}
 #playback .np-control-deck .np-audio{margin:0;padding:0;border:0}
 #playback .np-control-deck .np-transport{margin:0}
-#dashboard #homePanel #playback #quickCastCard{margin:var(--sc-space-md) 0 0;padding:var(--sc-space-sm) 0 0;border:0;border-top:var(--hair);border-radius:0;background:transparent;box-shadow:none}
-#dashboard #homePanel #playback #quickCastHeading{font-size:.85rem;font-weight:650;color:var(--muted);margin:0 0 var(--sc-space-xs)}
+/* #5490: Cast & add leads the Live pane as one compact row: label, then the four actions. */
+#dashboard #homePanel #playback #quickCastCard{display:grid;grid-template-columns:max-content minmax(0,1fr);align-items:center;column-gap:var(--sc-space-sm);margin:0 0 var(--sc-space-sm);padding:0 0 var(--sc-space-sm);border:0;border-bottom:var(--hair);border-radius:0;background:transparent;box-shadow:none}
+#dashboard #homePanel #playback #quickCastHeading{font-size:.85rem;font-weight:650;color:var(--muted);margin:0}
 #dashboard #homePanel #playback #quickCastCard .actions{grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--sc-space-xs);margin:0}
+#dashboard #homePanel #playback #quickCastCard>p{grid-column:1/-1;font-size:.76rem}
+/* Phones keep play/pause on the first screen: there the row follows the transport, as it did before. */
+@media(max-width:760px){#dashboard #homePanel #playback{display:flex;flex-direction:column}#dashboard #homePanel #playback>#recoverCast{align-self:flex-start}#dashboard #homePanel #playback #quickCastCard,#dashboard #homePanel #playback>#homeActions{order:1}#dashboard #homePanel #playback>#npFine,#dashboard #homePanel #playback>#nowMore{order:2}#dashboard #homePanel #playback #quickCastCard{grid-template-columns:minmax(0,1fr);margin:var(--sc-space-md) 0 0;padding:var(--sc-space-sm) 0 0;border-bottom:0;border-top:var(--hair)}#dashboard #homePanel #playback #quickCastCard .actions{grid-template-columns:repeat(2,minmax(0,1fr))}#dashboard #homePanel #playback>#homeActions{margin:var(--sc-space-xs) 0 0}}
+/* #5490: the first-open Companion offer is a slim strip under the player, not a second hero card. */
+#dashboard #homePanel #companionOffer{display:grid;grid-template-columns:minmax(0,1fr) max-content;align-items:center;gap:var(--sc-space-xs) var(--sc-space-lg);margin:0;padding:var(--sc-space-sm) var(--sc-space-md);border-radius:var(--sc-radius-sm);background:var(--card);border-color:var(--line);box-shadow:none}
+#dashboard #homePanel #companionOffer h2{grid-column:1;margin:0;font-size:1rem;font-weight:700;line-height:1.3;letter-spacing:0;text-transform:none}
+#dashboard #homePanel #companionOffer p{grid-column:1;margin:0;max-width:92ch;font-size:.84rem;line-height:1.4;color:var(--muted)}
+#dashboard #homePanel #companionOffer .actions{grid-column:2;grid-row:1/span 2;display:flex;flex-wrap:nowrap;gap:var(--sc-space-xs);margin:0}
+#dashboard #homePanel #companionOffer .actions button{width:auto;min-height:44px;padding:0 var(--sc-space-lg);font-size:.88rem;white-space:nowrap;box-shadow:none}
+@media(max-width:760px){#dashboard #homePanel #companionOffer{grid-template-columns:minmax(0,1fr)}#dashboard #homePanel #companionOffer .actions{grid-column:1;grid-row:auto}#dashboard #homePanel #companionOffer .actions button{flex:1 1 0;min-width:0;padding:0 var(--sc-space-sm);white-space:normal}}
 #dashboard #homePanel #playback #quickCastCard .primary-action,#dashboard #homePanel #playback #quickCastCard #identifyExternal{grid-column:auto;min-width:0;min-height:44px;font-size:.85rem;white-space:normal;overflow-wrap:anywhere}
 #dashboard #homePanel #playback #quickCastCard .actions a,#dashboard #homePanel #playback #quickCastCard .actions button{min-width:0;font-size:.85rem;white-space:normal}
 #playback #quickCastStatus,#playback #externalAcquireStatus{margin:var(--sc-space-xs) 0 0}
-#dashboard #homePanel #playback .home-actions{grid-template-columns:repeat(4,minmax(0,1fr));margin:var(--sc-space-xs) 0 0;gap:var(--sc-space-xs)}
+#dashboard #homePanel #playback .home-actions{grid-template-columns:repeat(4,minmax(0,1fr));margin:0 0 var(--sc-space-sm);gap:var(--sc-space-xs)}
 #dashboard #homePanel #playback .home-actions[hidden]{display:none}
 #dashboard #homePanel #playback .home-actions .home-action{min-width:0;background:var(--input);padding:var(--sc-space-xs) var(--sc-space-sm);box-shadow:none}
 #playback #npFine,#playback #nowMore{margin-top:var(--sc-space-sm)}

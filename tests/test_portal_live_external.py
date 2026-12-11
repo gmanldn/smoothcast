@@ -36,9 +36,10 @@ def _home() -> str:
 
 def test_live_card_leads_with_title_and_adjacent_preview_before_timeline():
     home = _home()
-    order = ['id="playback"', 'id="title"', 'id="nowApp"', 'id="receiver"', '<figure id="livePoster"', '<img id="nowArt"',
-             'class="np-timeline"', 'class="actions np-transport"', 'class="np-audio"', 'id="quickCastCard"',
-             'id="homeActions"', 'id="npFine"', 'id="nowMore"', 'id="streamHealth"', 'id="glance"', 'class="home-grid"']
+    # Cast & add leads the card (#5490); the title, preview and transport follow it.
+    order = ['id="playback"', 'id="quickCastCard"', 'id="homeActions"', 'id="title"', 'id="nowApp"', 'id="receiver"',
+             '<figure id="livePoster"', '<img id="nowArt"', 'class="np-timeline"', 'class="actions np-transport"',
+             'class="np-audio"', 'id="npFine"', 'id="nowMore"', 'id="streamHealth"', 'id="glance"', 'class="home-grid"']
     positions = [home.index(n) for n in order]
     assert positions == sorted(positions), list(zip(order, positions))
     transport = home[home.index('class="actions np-transport"'):home.index("</div>", home.index("np-transport"))]
