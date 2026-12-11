@@ -331,6 +331,11 @@ def lane_line(issue: dict, files: set[str], **kwargs) -> str:
 
 
 
+def _repo_rel(path: Path, root: Path | None = None) -> str:
+    """Repo-relative path with forward slashes on every platform, as git reports changed files."""
+    return path.relative_to(ROOT if root is None else root).as_posix()
+
+
 def tests_for(changed: list[str], tests: dict[str, str]) -> list[str]:
     """Tests worth running for a change, most relevant first: own and name-matched tests,
     then ratchets, then importers. Order is the priority order the gate schedules in."""
@@ -3622,7 +3627,7 @@ def _cmd_ship(a: argparse.Namespace) -> int:
             print("CONFLICT MARKERS; refusing to ship. Resolve the merge in: " + conflict_markers.describe(marked))
             return abandon_generated(remote_before, 1)
         if not a.skip_checks and recheck:
-            tests = {str(p.relative_to(ROOT)): p.read_text(errors="replace")
+            tests = {_repo_rel(p): p.read_text(errors="replace")
                      for p in (ROOT / "tests").glob("test_*.py")}
             near, note = ship_impact.extra_tests(changed, tests_for(changed, tests))
             if note:
@@ -3698,7 +3703,7 @@ def _cmd_ship(a: argparse.Namespace) -> int:
             checked_base = git("rev-parse", "origin/develop").strip()
         elif a.skip_checks:
             print("  checks skipped by request; this push is UNVERIFIED")
-            guard_tests = {str(p.relative_to(ROOT)): p.read_text(errors="replace")
+            guard_tests = {_repo_rel(p): p.read_text(errors="replace")
                            for p in (ROOT / "tests").glob("test_*.py")}
             skipped_doc_guards = doc_guard_steps(changed, guard_tests)
             if skipped_doc_guards:
