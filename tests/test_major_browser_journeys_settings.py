@@ -411,3 +411,65 @@ def test_host_settings_that_cannot_load_say_so_instead_of_vanishing(path, status
                                    arg=status_id, timeout=30000)  # retried by itself
     finally:
         room.close()
+
+
+@pytest.mark.parametrize("pin_required", [False, True])
+def test_restored_guest_on_owner_computer_can_reauthenticate_settings(pin_required):
+    """A real local request with an old guest cookie must offer safe recovery."""
+    room = Room([])
+    try:
+        with chromium() as browser:
+            recognize = room.server.is_host_client
+            guest = _join(browser, room, "Owner", (1280, 900), host=False)
+            page = guest.page
+            old_cookie = next(c["value"] for c in guest.context.cookies()
+                              if c["name"] == "sc_portal_session")
+            assert not room.server.session_is_host(old_cookie)
+            room.server.is_host_client = recognize
+            room.server.pin_required = pin_required
+            page.reload(wait_until="domcontentloaded")
+            guest.open("advancedPanel")
+            page.locator("#hostAccessRecovery").wait_for(state="visible")
+            assert page.locator("#hostSettingsControls").is_hidden()
+            assert page.locator("#hostAccessLogin").is_visible()
+            if pin_required:
+                page.locator("#hostAccessPin").fill("wrong")
+                page.locator("#hostAccessSubmit").click()
+                page.locator("#hostAccessStatus").filter(has_text="Incorrect PIN").wait_for()
+                assert not room.server.session_is_host(old_cookie)
+                assert page.locator("#hostSettingsControls").is_hidden()
+                page.locator("#hostAccessPin").fill("1234")
+            else:
+                assert page.locator("#hostAccessPin").is_hidden()
+            page.locator("#hostAccessSubmit").click()
+            page.locator("#hostSettingsControls").wait_for(state="attached")
+            page.wait_for_function(
+                "() => !document.getElementById('hostSettingsControls').hidden")
+            new_cookie = next(c["value"] for c in guest.context.cookies()
+                              if c["name"] == "sc_portal_session")
+            assert new_cookie != old_cookie and room.server.session_is_host(new_cookie)
+            assert not room.server.session_is_host(old_cookie)
+            assert page.locator("#hostAccessRecovery").is_hidden()
+            assert room.app.now_playing is None
+            assert not guest.errors and not guest.blocked
+            assert all(e == "POST /api/login -> 401" for e in guest.http_errors)
+            guest.context.close()
+    finally:
+        room.close()
+
+
+def test_remote_guest_gets_local_settings_guidance_not_a_host_login_form():
+    room = Room([])
+    try:
+        with chromium() as browser:
+            guest = _join(browser, room, "Guest", (390, 844), host=False)
+            guest.open("advancedPanel")
+            page = guest.page
+            page.locator("#hostAccessRecovery").wait_for(state="visible")
+            assert page.locator("#hostAccessLogin").is_hidden()
+            assert page.locator("#hostAccessLocal").get_attribute("href") == (
+                f"http://127.0.0.1:{room.port}/#advancedPanel")
+            assert page.locator("#hostSettingsControls").is_hidden()
+            guest.assert_clean()
+    finally:
+        room.close()

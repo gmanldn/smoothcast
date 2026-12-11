@@ -156,6 +156,7 @@ if(!PIN_REQUIRED)configureOpenJoin();
 else $("loginHint").textContent="Your device must be on the same Wi-Fi. Joining needs the House PIN.";
 function enterRoom(d){
   if(csrf!==d.csrf)resetSmartUpload();
+  window.scSetLocalHostAccess?.(d.local_host===true);
   csrf=d.csrf;
   try{localStorage.setItem("sc_name",d.participant.name)}catch(_){}
   $("displayName").value=d.participant.name;
@@ -1958,7 +1959,42 @@ async function saveHostSetting(key,input){
   show(0);
   if(location.hash)openFor(location.hash.slice(1));
 })();
+// Explicit host reauthentication uses the existing server-side PIN/address check.
+(()=>{
+  const notice=$("hostAccessRecovery"),form=$("hostAccessLogin"),link=$("hostAccessLocal"),
+    pin=$("hostAccessPin"),submit=$("hostAccessSubmit"),status=$("hostAccessStatus");
+  if(!notice||!form||!link||!pin||!submit||!status)return;
+  let local=false;
+  window.scSetLocalHostAccess=value=>{local=value===true};
+  window.scRenderHostAccess=room=>{
+    const guest=room?.can_rename===false;
+    if(notice.hidden===guest)notice.hidden=!guest;
+    if(form.hidden===local)form.hidden=!local;
+    link.hidden=local;
+    link.href="http://127.0.0.1"+(location.port?":"+location.port:"")+"/#advancedPanel";
+    pin.hidden=!PIN_REQUIRED;pin.required=PIN_REQUIRED;
+    $("hostAccessPinLabel").hidden=!PIN_REQUIRED;
+  };
+  form.addEventListener("submit",async event=>{
+    event.preventDefault();
+    if(!local||submit.disabled||stalePage||!csrf)return;
+    if(uploading||window.scHasDrafts?.()){
+      status.textContent="Finish the active upload or save your edits before signing in again.";
+      return;
+    }
+    submit.disabled=true;status.textContent="Checking host access…";
+    try{
+      const d=await post("/api/login",{pin:pin.value.trim(),name:$("displayName").value.trim()});
+      if(!matchingBuild(d))return;
+      if(d.room?.can_rename!==true)throw Error("This connection is not recognised as the host. Open SmoothCast directly on the node.");
+      pin.value="";
+      location.reload();
+    }catch(error){status.textContent=error.message||"Host access could not be confirmed."}
+    finally{submit.disabled=false}
+  });
+})();
 function renderRoomIdentity(room){
+  window.scRenderHostAccess?.(room);
   const canRename=room?.can_rename===true;
   const hostControls=$("hostSettingsControls"),shareFolder=$("queueShareFolder");
   if(shareFolder)shareFolder.hidden=!canRename;
