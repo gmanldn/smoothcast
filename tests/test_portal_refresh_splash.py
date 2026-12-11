@@ -245,8 +245,21 @@ function rollOver(){}
 """
     checks = r"""
 show({ok:true,state:"current",can_start:true,home:{state:"current",action:"check",action_label:"Check for updates",headline:"Up to date",tone:"ok"}});
-assert.equal(btn.textContent,"Check for updates");assert.equal(btn.dataset.statusDetail,"Up to date");
+assert.equal(btn.textContent,"Up to date");assert.equal(btn.dataset.statusDetail,undefined);
 assert.equal(btn.dataset.updateAction,"check");assert.equal(line.hidden,true);
+assert.equal(btn.disabled,false);assert.match(btn["aria-label"],/Press to check for updates/);
+const current={ok:true,state:"current",can_start:true,home:{state:"current",action:"check",headline:"Up to date",tone:"ok"},
+ install:{available:true,restart_needed:true,tone:"warn",headline:"Obsolete staged update; reboot"}};
+show(current);
+assert.equal(btn.textContent,"Up to date");assert.equal(btn.dataset.statusDetail,undefined);
+assert.equal(btn.dataset.statusTone,"ok");assert.doesNotMatch(btn.title,/restart|reboot/i);
+show({...current,runtime:{stale:true,headline:"New code on disk",detail:"Quit and reopen."}});
+assert.equal(btn.textContent,"Restart needed");assert.equal(btn.dataset.statusTone,"warn");
+assert.equal(btn.dataset.statusDetail,undefined);assert.equal(btn.dataset.updateAction,"check");
+assert.match(btn.title,/New code on disk/);assert.doesNotMatch(btn.title,/up to date|reboot/i);
+show({...current,can_start:false,home:{...current.home,action:null}});
+assert.equal(btn.textContent,"Up to date");assert.equal(btn.disabled,true);
+assert.equal(btn.dataset.updateAction,undefined);assert.equal(btn.dataset.statusDetail,undefined);
 assert.equal(rolloverAttempted,false);
 rolling=true;rolloverAttempted=true;
 show({ok:true,state:"deferred",needs_restart:true,auto_restart:true,message:"Restart automatically when safe",target_version:"2.6.553",home:{state:"deferred",headline:"Update ready",tone:"warn"}});
