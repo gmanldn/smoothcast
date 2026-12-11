@@ -281,9 +281,9 @@ def test_skipped_save_keeps_a_newer_value_written_by_another_process_view(tmp_pa
     defaults = {"a": 1, "b": 1}
     mine = config_control.load_file(path, defaults)
     config_control.save_file(path, mine)
-    other = config_control.load_file(path, defaults)
-    other["b"] = 2
-    config_control.save_file(path, other)
+    external = json.loads(path.read_text(encoding="utf-8"))
+    external["b"] = 2                                  # another process saved a newer value
+    path.write_text(json.dumps(external), encoding="utf-8")
     assert config_control.save_file(path, mine)      # unchanged here: nothing of ours to write
     assert json.loads(path.read_text(encoding="utf-8"))["b"] == 2
     assert mine["b"] == 2
