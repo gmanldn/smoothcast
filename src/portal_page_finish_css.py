@@ -424,7 +424,7 @@ CSS += r"""
   box-shadow:0 0 3px var(--nav-outline),0 0 10px color-mix(in srgb,var(--nav-active) 52%,transparent),inset 0 0 9px color-mix(in srgb,var(--nav-active) 14%,transparent)
 }
 #dashboard #roomIdentityPrefix{flex:none;font-size:1rem;font-weight:400;color:var(--on-nav);white-space:nowrap}
-#dashboard #homePanel #homeHeading{margin:0;min-width:0;font-size:clamp(1.3rem,2.8vw,1.75rem);font-weight:850;line-height:1.2;overflow-wrap:anywhere}
+#dashboard #homePanel #homeHeading{margin:0;min-width:0;font-size:clamp(1.15rem,2.8vw,1.75rem);font-weight:850;line-height:1.2;overflow-wrap:anywhere}
 #dashboard #roomRenameLink{position:absolute;inset:0;display:block;border-radius:inherit;cursor:pointer;text-decoration:none}
 #dashboard #roomRenameLink[hidden]{display:none}
 #dashboard #roomRenameLink:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
