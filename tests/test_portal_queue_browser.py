@@ -650,6 +650,7 @@ def test_panes_are_isolated_at_every_width_and_nested_anchors_clear_navigation(w
                         "queuePanel": ("queueAddToolbar", "queue", "clearQueue"),
                         "findPanel": ("findHeading", "findInput", "findSubmit"),
                         "mediaPanel": ("mediaHeading", "mediaSearch", "mediaTabVideo"),
+                        "audioPanel": ("audioHeading", "audioVolume", "audioMute"),
                         "meshPanel": ("meshTitle", "localLiveHeading"),
                         "screensPanel": ("screensPanelHeading",),
                         "peoplePanel": ("peopleHeading",),
