@@ -96,8 +96,15 @@ class PersistentStageRunner:
             self._advance_lock.release()
 
     def _ready_tip(self, tip) -> bool:
-        return (bool(tip) and self.enabled() and not self._restarting
-                and self.runner.snapshot().get("state") == "available"
+        if not tip or not self.enabled() or self._restarting:
+            return False
+        # The previous available answer may be retained solely for display.
+        # Neither an explicit click nor a later admission recheck may turn it
+        # into activation authority before discovery has succeeded again.
+        snapshot = self.runner.snapshot()
+        return (snapshot.get("state") == "available"
+                and snapshot.get("discovery_failed") is not True
+                and snapshot.get("rechecking") is not True
                 and self.runner.tip == tip)
 
     def _advance(self) -> bool:
