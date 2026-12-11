@@ -2599,8 +2599,33 @@ def test_request_reclaims_stale_uploads_for_a_long_running_host(tmp_path):
         now[0] += portal.portal_uploads.SWEEP_INTERVAL_SECONDS + 1
         status, _body, _headers = rig.request("GET", "/")
         assert status == 200
+        assert uploads.wait_for_sweep()
         assert not stale.exists()
     finally:
+        rig.close()
+
+
+def test_request_does_not_wait_for_a_slow_hourly_upload_sweep(tmp_path):
+    now = [time.time()]
+    uploads = portal.portal_uploads.UploadManager(tmp_path, clock=lambda: now[0],
+                                                  disk_usage=lambda _path: None)
+    release = threading.Event()
+    real = uploads.sweep_stale
+
+    def slow(*args, **kwargs):
+        release.wait(5)
+        return real(*args, **kwargs)
+    uploads.sweep_stale = slow
+    rig = PortalRig(uploads=uploads)
+    try:
+        now[0] += portal.portal_uploads.SWEEP_INTERVAL_SECONDS + 1
+        t0 = time.monotonic()
+        status, _body, _headers = rig.request("GET", "/")
+        assert status == 200
+        assert time.monotonic() - t0 < 2.0
+    finally:
+        release.set()
+        uploads.wait_for_sweep()
         rig.close()
 
 
