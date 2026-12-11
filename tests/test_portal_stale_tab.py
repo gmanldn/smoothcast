@@ -35,6 +35,7 @@ def test_build_change_reloads_once_and_preserves_active_upload():
 const assert = require("node:assert/strict");
 const PAGE_BUILD="old",CLIENT_SCHEMA=1;
 let stalePage=false,uploading=false,casting=false,reloads=0,stops=0,ready=0;
+const watches=[],setInterval=fn=>watches.push(fn),clearInterval=id=>{watches[id-1]=null};
 const elements=new Map();
 const document={getElementById(id){
   if(!elements.has(id))elements.set(id,{hidden:false,files:[],focus(){},addEventListener(){}});
@@ -67,6 +68,10 @@ document.getElementById("videoFile").files=[{name:"selected.mp4"}];
 showUpdateNotice();
 assert.equal(reloads,1);
 assert.equal(ready,2);
+// #5512: the page flips forward by itself once the blocker clears, exactly once.
+assert.equal(watches.length,2);watches[1]();assert.equal(reloads,1,"still blocked by a selected file");
+document.getElementById("videoFile").files=[];
+watches[1]();assert.equal(reloads,2);assert.equal(watches[1],null);
 """
     subprocess.run(["node", "-"], input=harness + script + checks,
                    text=True, check=True, timeout=30)
@@ -92,6 +97,7 @@ def test_acknowledged_settings_and_cleared_link_do_not_block_rollover():
 const assert=require("node:assert/strict"),elements=new Map(),listeners={};
 const PAGE_BUILD="old",CLIENT_SCHEMA=1;
 let stalePage=false,uploading=false,casting=false,csrf="paired",reloads=0,fail=false;
+const setInterval=()=>0,clearInterval=()=>{};
 function $(id){
   if(!elements.has(id))elements.set(id,{id,value:"",files:[],matches(){return true},focus(){},addEventListener(){}});
   return elements.get(id);
@@ -126,3 +132,9 @@ async function post(path,{key,value}){if(fail)throw Error("offline");return {set
 """
     subprocess.run(["node", "-"], input=harness + script + save + reload + checks,
                    text=True, check=True, timeout=30)
+
+
+def test_update_notice_floats_over_the_room_instead_of_pushing_it_down():
+    # #5512: an in-flow notice shifted every pane when it appeared.
+    assert "#updateNotice{position:fixed;" in portal._HTML
+    assert "#updateNotice[hidden]{display:none}" in portal._HTML
