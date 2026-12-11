@@ -338,7 +338,7 @@ def test_repoint_runs_on_the_shared_task_runtime_and_a_closed_runtime_frees_the_
     runtime = task_runtime.Runtime()
     monkeypatch.setattr(task_runtime, "shared", lambda: runtime)
     ran = []
-    repoint = hf._Repoint()
+    repoint = hf._Repoint(hf.report_indexer)
     repoint.submit(lambda folders: ran.append(folders), ["a"])
     assert runtime.shutdown(budget=5.0) and ran == [["a"]]  # shutdown drains the pool: no sleeps
     repoint.submit(lambda folders: ran.append(folders), ["b"])  # closed runtime: dropped and logged
@@ -354,7 +354,7 @@ def test_repoint_failure_is_retried_a_bounded_number_of_times_then_stops(monkeyp
         calls.append(folders)
         raise RuntimeError("boom")
 
-    repoint = hf._Repoint()
+    repoint = hf._Repoint(hf.report_indexer)
     repoint.submit(always, ["a"], spawn=lambda target: target())
     assert len(calls) == 1 + hf._Repoint.RETRIES
     assert repoint._running is False and repoint._pending is None
@@ -363,7 +363,7 @@ def test_repoint_failure_is_retried_a_bounded_number_of_times_then_stops(monkeyp
 def test_repoint_retry_succeeds_and_a_newer_edit_supersedes_the_retry(monkeypatch):
     monkeypatch.setattr(portal_repoint.error_log, "log", lambda *a, **k: None)
     seen = []
-    repoint = hf._Repoint()
+    repoint = hf._Repoint(hf.report_indexer)
 
     def fails_once_then_newer_edit(folders):
         seen.append(folders)
@@ -377,6 +377,25 @@ def test_repoint_retry_succeeds_and_a_newer_edit_supersedes_the_retry(monkeypatc
 
 def test_repoint_success_runs_once_without_retry():
     seen = []
-    repoint = hf._Repoint()
+    repoint = hf._Repoint(hf.report_indexer)
     repoint.submit(lambda f: seen.append(f), ["a"], spawn=lambda target: target())
     assert seen == [["a"]]
+
+
+def test_repoint_reports_terminal_outcomes_through_injected_callback(monkeypatch):
+    monkeypatch.setattr(portal_repoint.error_log, "log", lambda *a, **k: None)
+    outcomes = []
+    repoint = hf._Repoint(outcomes.append)
+
+    def broken(_folders):
+        raise RuntimeError("indexer failed")
+
+    def inline(target):
+        target()
+
+    repoint.submit(broken, ["a"], spawn=inline)
+    assert outcomes == [True]
+    repoint.submit(lambda _folders: None, ["b"], spawn=inline)
+    assert outcomes == [True, False]
+    repoint._abandon(RuntimeError("runtime closed"))
+    assert outcomes == [True, False, True]
