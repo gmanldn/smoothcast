@@ -155,16 +155,16 @@ JS = r"""(function(){
       const d=await r.json();
       if(!sessionCurrent(session))return;
       updateFailures=r.ok?0:Math.min(updateFailures+1,3);
-      if(r.ok)window.scUpdateSnapshot={at:Date.now(),d};
-      if(reloadForChangedBuild(d))return;
+      if(reloadForChangedBuild(d)){window.scUpdateSnapshot=null;return}
       show(r.ok?d:null);
+      window.scUpdateSnapshot=r.ok?{at:Date.now(),d}:null;
       if(!r.ok){
         // A restarted host may have invalidated the old session. Check the
         // public build endpoint rather than depending on room traffic.
         const config=await fetch("/api/config",{credentials:"same-origin",cache:"no-store",signal:controller.signal});
         if(config.ok&&sessionCurrent(session)){const data=await config.json();if(sessionCurrent(session))reloadForChangedBuild(data)}
       }
-    }catch(_){if(sessionCurrent(session)){updateFailures=Math.min(updateFailures+1,3);if(csrf)show(null)}}
+    }catch(_){if(sessionCurrent(session)){updateFailures=Math.min(updateFailures+1,3);if(csrf)show(null);window.scUpdateSnapshot=null}}
     finally{
       if(updateFailures&&timer){clearInterval(timer);timer=0}clearTimeout(deadline);loading=false;window.scUpdateInflight=null;settle();
       // A refresh can restore a session while the public identity read is
@@ -238,7 +238,7 @@ JS = r"""(function(){
   let last=-Infinity,lastSession=null;
   window.updateTick=function(){
     if(document.hidden||stalePage||loading)return;
-    if(lastSession!==csrf){lastSession=csrf;last=-Infinity;updateFailures=0;checkUntil=0;checkShown=0}
+    if(lastSession!==csrf){window.scUpdateSnapshot=null;lastSession=csrf;last=-Infinity;updateFailures=0;checkUntil=0;checkShown=0}
     const n=Date.now();if(n-last<(updateFailures?Math.min(60000,10000*2**updateFailures):5000))return;last=n;void load();
   };
   // Independent of SSE traffic: an idle room and an unjoined tab both
