@@ -99,6 +99,7 @@ FALLBACK_PORTS = 32  # PORT .. PORT+31 are scanned for a free port or our own se
 SERVER_PROBE_SECONDS = 0.4
 SERVER_SCAN_SECONDS = 2.0
 HLS_NAME = "movie.m3u8"
+SEGMENT_POLL_SECONDS = 0.05  # how often the start wait re-reads the playlist (cheap stat/read)
 SEGMENT_GLOB = "segment-*.ts"
 HLS_SEGMENT_SECONDS = 2
 HLS_PLAYLIST_SEGMENTS = 24
@@ -2709,8 +2710,8 @@ class Session:
                 # playlist references segments that actually exist.
                 return self.ffmpeg.returncode == 0 and self._playlist_is_complete(playlist)
             if cancel is None:
-                time.sleep(0.25)
-            elif cancel.wait(0.25):
+                time.sleep(SEGMENT_POLL_SECONDS)
+            elif cancel.wait(SEGMENT_POLL_SECONDS):
                 return False
         return False
 
