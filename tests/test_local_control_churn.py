@@ -26,23 +26,29 @@ def page(browser):
     page.route("**/*", lambda route: route.abort())
     page.set_content('''<video></video><div id="controls">
       <button id="back"></button><button id="forward"></button><button id="replay"></button>
+      <button id="framePrev"></button><button id="frameNext"></button>
       <details id="picture"></details><button id="previous"></button><button id="nextItem"></button>
       <select id="picker"><option value="a">A</option><option value="b">B</option></select>
       <select id="rate"><option value="1">1</option><option value="1.5">1.5</option></select>
       <input id="volume" type="range" min="0" max="100"><output id="volumeText"></output>
-      <button id="mute"></button></div>''')
+      <button id="mute"></button>
+      <span id="audioRow"></span><select id="audioPick">
+        <option value="">Default</option><option value="1">eng</option></select></div>''')
     block = 'function syncControls(){' + SCRIPT.split('function syncControls(){', 1)[1].split(
         'root.addEventListener("keydown"', 1)[0]
     page.add_script_tag(content='''
 const video=document.querySelector('video');
 const controls=document.getElementById('controls'),back=document.getElementById('back'),
  forward=document.getElementById('forward'),replay=document.getElementById('replay'),
+ framePrev=document.getElementById('framePrev'),frameNext=document.getElementById('frameNext'),
  picture=document.getElementById('picture'),previous=document.getElementById('previous'),
  nextItem=document.getElementById('nextItem'),picker=document.getElementById('picker'),
  rate=document.getElementById('rate'),volume=document.getElementById('volume'),
- volumeText=document.getElementById('volumeText'),mute=document.getElementById('mute');
+ volumeText=document.getElementById('volumeText'),mute=document.getElementById('mute'),
+ audioRow=document.getElementById('audioRow'),audioPick=document.getElementById('audioPick');
 let running=true,metadataReady=true,session='auth',source={id:'a',kind:'video'};
 let playlist=[{id:'a'},{id:'b'}];const rates=new Set([1,1.5]);
+let audioTracks=[],audioChoice=null;
 function localReady(){return running&&video.hasAttribute('src')&&!video.hidden}
 video.setAttribute('src','/synthetic');
 const state={duration:120,ended:false,error:null,videoWidth:160};
