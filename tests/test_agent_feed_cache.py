@@ -73,6 +73,8 @@ def test_the_first_scan_is_full_and_a_repeat_scan_reads_one_page(cache, monkeypa
 
 
 def test_a_full_read_is_the_baseline_cost_without_the_cache(monkeypatch):
+    monkeypatch.setenv("SC_FEED_CACHE", "off")
+    monkeypatch.setattr(agent, "utcnow", lambda: NOW)
     fake = serve(monkeypatch, [make(i, 200 - i) for i in range(1, 160)])
     agent.recent_comments()
     agent.recent_comments()
