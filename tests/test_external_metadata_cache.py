@@ -1,0 +1,124 @@
+"""Persistent external metadata cache identity and search contracts."""
+from __future__ import annotations
+
+import json
+import sqlite3
+
+from external_metadata_cache import MetadataCache, TTL, _identity
+
+NOW = 1_800_000_000.0
+
+
+def _film(provider_id, title, *, year=2024, description="A measured catalogue description."):
+    return {
+        "kind": "film",
+        "title": title,
+        "year": year,
+        "provider": "Apple",
+        "provider_id": provider_id,
+        "confidence": 0.99,
+        "match_basis": "exact_title_year_unique",
+        "description": description,
+        "genres": ["Drama"],
+    }
+
+
+def test_conflicting_provider_id_cannot_own_an_existing_exact_alias(tmp_path):
+    now = [NOW]
+    path = tmp_path / "external.sqlite3"
+    query = ("film", "The Long Way Home", 2024, 0)
+    cache = MetadataCache(path, clock=lambda: now[0])
+
+    assert cache.put(query, _film(101, "The Long Way Home"))
+    assert cache.get(query)["identity_id"] == "apple:movie:101"
+    assert cache.put(query, _film(202, "The Long Way Home"))
+
+    # The two catalogue identities remain available by their own IDs, but
+    # neither may silently win a now-ambiguous title/year alias.
+    reopened = MetadataCache(path, clock=lambda: now[0])
+    assert reopened.get(query) is None
+    assert reopened.get_identity("apple:movie:101")["title"] == "The Long Way Home"
+    assert reopened.get_identity("apple:movie:202")["title"] == "The Long Way Home"
+
+    now[0] += TTL
+    assert reopened.get(query) is None
+    assert reopened.put(query, _film(303, "The Long Way Home"))
+    assert MetadataCache(path, clock=lambda: now[0]).get(query)["identity_id"] == "apple:movie:303"
+
+
+def test_stale_v1_write_cannot_replace_v2_identity(tmp_path):
+    path = tmp_path / "external.sqlite3"
+    query = ("film", "Current Edition", 2024, 0)
+    cache = MetadataCache(path, clock=lambda: NOW)
+
+    assert cache.put(query, _film(515, "Current Edition", description="Fresh v2 evidence."),
+                     metadata_revision=2)
+    assert cache.put(query, _film(515, "Stale Edition", year=1998,
+                                  description="Old v1 evidence."),
+                     metadata_revision=1)
+
+    result = MetadataCache(path, clock=lambda: NOW).get(query)
+    assert result is not None
+    assert result["identity_id"] == "apple:movie:515"
+    assert result["title"] == "Current Edition"
+    assert result["year"] == 2024
+    assert result["description"] == "Fresh v2 evidence."
+
+
+def test_legacy_promotion_requires_query_title_and_year(tmp_path):
+    path = tmp_path / "legacy.sqlite3"
+    query = ("film", "The Quiet Orchard", 2014, 0)
+    wrong_title = ("film", "A Different Orchard", 2014, 0)
+    legacy = _film(700, "The Quiet Orchard", year=2014)
+    observed_at = NOW - 60
+
+    with sqlite3.connect(path) as db:
+        db.execute("CREATE TABLE external_metadata_v1 "
+                   "(identity TEXT PRIMARY KEY, metadata TEXT NOT NULL, observed_at REAL NOT NULL)")
+        encoded = json.dumps(legacy)
+        db.execute("INSERT INTO external_metadata_v1 VALUES (?, ?, ?)",
+                   (_identity(query), encoded, observed_at))
+        db.execute("INSERT INTO external_metadata_v1 VALUES (?, ?, ?)",
+                   (_identity(wrong_title), encoded, observed_at))
+
+    cache = MetadataCache(path, clock=lambda: NOW)
+    promoted = cache.get(query)
+    assert promoted is not None
+    assert promoted["identity_id"] == "apple:movie:700"
+    assert promoted["title"] == "The Quiet Orchard"
+    with sqlite3.connect(path) as db:
+        revision = db.execute(
+            "SELECT metadata_revision FROM external_metadata_v2 WHERE identity_id=?",
+            ("apple:movie:700",),
+        ).fetchone()
+    assert revision == (1,)
+    assert cache.get(wrong_title) is None
+
+
+def test_search_indexes_rich_fields_and_excludes_expired_rows(tmp_path):
+    now = [NOW]
+    path = tmp_path / "external.sqlite3"
+    cache = MetadataCache(path, clock=lambda: now[0])
+    target = ("film", "Night Crossing", 2024, 0)
+    other = ("film", "Hill Climb", 2023, 0)
+    assert cache.put(target, _film(
+        801, "Night Crossing",
+        description="An alpine lantern guides a night crossing through ice."))
+    assert cache.put(other, _film(
+        802, "Hill Climb",
+        year=2023, description="A quiet ascent above the tree line."))
+
+    with sqlite3.connect(path) as db:
+        fts = db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='external_metadata_fts'"
+        ).fetchone() is not None
+    if fts:
+        hits = cache.search("alpine lantern")
+        assert [row["identity_id"] for row in hits] == ["apple:movie:801"]
+    else:
+        # SQLite builds without FTS5 retain the documented title-prefix path.
+        hits = cache.search("night")
+        assert [row["identity_id"] for row in hits] == ["apple:movie:801"]
+
+    now[0] += TTL
+    assert MetadataCache(path, clock=lambda: now[0]).search("night") == []
