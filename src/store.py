@@ -42,6 +42,23 @@ def classify_error(exc: OSError) -> str:
     return "io_error"
 
 
+def is_sqlite_corruption(exc: BaseException) -> bool:
+    """Positive corruption evidence only; never mistake admission/I/O for damage.
+
+    Python 3.10 lacks sqlite_errorcode. Recognise only SQLite's precise legacy
+    corruption messages there. Result codes (including extended codes) take
+    precedence when present. The caller decides whether its domain is rebuildable.
+    """
+    import sqlite3
+
+    if not isinstance(exc, sqlite3.DatabaseError):
+        return False
+    code = getattr(exc, "sqlite_errorcode", None)
+    if isinstance(code, int):
+        return code & 0xff in (11, 26)  # SQLITE_CORRUPT, SQLITE_NOTADB
+    return str(exc).lower() in ("database disk image is malformed", "file is not a database")
+
+
 QUARANTINED: list[str] = []  # names of corrupt records set aside this run (#701)
 FUTURE_SET_ASIDE: list[str] = []  # names of newer-schema records set aside this run (#701)
 
