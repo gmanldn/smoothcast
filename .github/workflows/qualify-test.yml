@@ -38,10 +38,14 @@ permissions:
   contents: read
   actions: read
 
-# One non-preemptive slot. Pending ticks may coalesce, admitted cycles may not.
+# One non-preemptive slot. Keep a bounded queue so push bursts cannot cancel
+# every pending qualification. Old queued push snapshots exit at the plan job;
+# an admitted exact-SHA candidate runs to completion and dispatches the latest
+# head afterward. Promotion remains bound to the tested SHA.
 concurrency:
   group: smoothcast-qualify-test
   cancel-in-progress: false
+  queue: max
 
 jobs:
   plan:
