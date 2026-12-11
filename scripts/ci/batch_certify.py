@@ -425,8 +425,29 @@ def drain_entry(sha: str, entry: dict, runs: list[HostedRun], *, is_ancestor: Ca
     return out
 
 
+_MAJOR_MARKER = re.compile(r"^[^#\n]*\bmark\.major_browser\b", re.M)
+MAJOR_WAIVER = ("owes only MAJOR browser-journey files (marked pytest.mark.major_browser, #2354); "
+                "those gate MAJOR releases only and are not part of develop certification")
+
+
+def is_major_only(source: str | None) -> bool:
+    """True when a test file's own source carries the major_browser marker (comments ignored)."""
+    return bool(source and _MAJOR_MARKER.search(source))
+
+
+def waive_major_only(entry: dict, is_major: Callable[[str], bool], tip: str, now: int) -> dict | None:
+    """Pure: a certified replacement when a deferral owes ONLY major-gate files, else None."""
+    owed = sorted(entry.get("tests") or [])
+    if entry.get("verdict") != "deferred" or not owed or not all(is_major(t) for t in owed):
+        return None
+    keep = {k: entry[k] for k in ("issue", "files") if k in entry}
+    return {**keep, "verdict": "certified", "tip": tip, "ts": now, "source": "major-gate-waiver",
+            "waiver": MAJOR_WAIVER, "waived": owed, "tests": 0}
+
+
 def reconcile_hosted(ledger: Path | None, runs: list[HostedRun], *, is_ancestor: Callable[[str, str], bool],
-                     exists: Callable[[str, str], bool], dry_run: bool = False) -> dict[str, dict]:
+                     exists: Callable[[str, str], bool], dry_run: bool = False,
+                     is_major: Callable[[str], bool] | None = None, waiver_tip: str = "") -> dict[str, dict]:
     """Drain every pending deferral against *runs*. The read-compute-write happens under the
     ledger lock, so a ship deferral recorded meanwhile is never lost."""
     now = int(time.time())
@@ -436,6 +457,9 @@ def reconcile_hosted(ledger: Path | None, runs: list[HostedRun], *, is_ancestor:
         for sha, entry in data.items():
             if isinstance(entry, dict) and entry.get("verdict") == "deferred":
                 new = drain_entry(sha, entry, runs, is_ancestor=is_ancestor, exists=exists, now=now)
+                if is_major is not None and (new is None or new["verdict"] == "deferred"):
+                    new = waive_major_only({**entry, **(new or {}), "verdict": "deferred"}, is_major,
+                                           waiver_tip, now) or new
                 if new is not None:
                     out[sha] = new
         return out
@@ -616,7 +640,14 @@ def _reconcile_hosted_cli(args) -> int:
         if sha not in trees:
             trees[sha] = frozenset(_git("ls-tree", "-r", "--name-only", sha, "--", "tests").splitlines())
         return path in trees[sha]
-    out = reconcile_hosted(ledger, runs, is_ancestor=ancestor, exists=exists, dry_run=args.dry_run)
+    sources: dict[str, bool] = {}
+
+    def major(path: str) -> bool:
+        if path not in sources:  # membership is read from the marker in the file at develop
+            sources[path] = is_major_only(_show(f"{develop}:{path}"))
+        return sources[path]
+    out = reconcile_hosted(ledger, runs, is_ancestor=ancestor, exists=exists, dry_run=args.dry_run,
+                           is_major=major, waiver_tip=develop)
     if not args.dry_run:
         moved = _supersede_cli(ledger, cache, args.repo, develop)
         if moved:
