@@ -6,6 +6,7 @@ import subprocess
 import pytest
 
 import portal_page_js
+import update_js_slice
 import portal_update_status
 
 
@@ -26,7 +27,7 @@ def test_update_header_discoverable_for_authorized_viewer():
 def test_header_state_and_check_click_in_isolated_javascript():
     js = portal_page_js.JS
     start = js.index('(function(){\n  const btn=document.getElementById("updateBtn")')
-    block = js[start:js.index("\n})();", start) + len("\n})();")]
+    block = update_js_slice.with_rollover(js, js[start:js.index("\n})();", start) + len("\n})();")])
     payload = {"ok": True, "state": "current", "can_start": True,
                "home": portal_update_status.home_status({"state": "current"}, can_start=True)}
     harness = """
@@ -194,7 +195,7 @@ def test_service_pending_update_rechecks_without_apply_or_reload():
     """Exercise the served update IIFE, not a duplicate button state machine."""
     js = portal_page_js.JS
     start = js.index('(function(){\n  const btn=document.getElementById("updateBtn")')
-    block = js[start:js.index("\n})();", start) + len("\n})();")]
+    block = update_js_slice.with_rollover(js, js[start:js.index("\n})();", start) + len("\n})();")])
     harness = r"""
 const assert=require("node:assert/strict");
 const btn={hidden:true,disabled:false,dataset:{},addEventListener(_event,fn){this.click=fn},
@@ -273,7 +274,7 @@ async function tick(){now+=5000;window.updateTick();await new Promise(setImmedia
 def test_retained_candidate_header_is_check_only(state):
     js = portal_page_js.JS
     start = js.index('(function(){\n  const btn=document.getElementById("updateBtn")')
-    block = js[start:js.index("\n})();", start) + len("\n})();")]
+    block = update_js_slice.with_rollover(js, js[start:js.index("\n})();", start) + len("\n})();")])
     stale = {"state": state, "discovery_failed": True, "can_update": False,
              "auto_restart": True, "needs_restart": True, "casting": True,
              "target_version": "2.8.0", "message": "Update retained."}

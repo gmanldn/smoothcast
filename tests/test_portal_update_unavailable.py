@@ -9,6 +9,7 @@ import pytest
 
 import portal
 import portal_page_js
+import update_js_slice
 import portal_update_status
 from test_portal import PortalRig, decode, login
 
@@ -51,7 +52,7 @@ def test_header_shows_disabled_neutral_button_and_failures_stay_amber(rig):
     _status, payload, _cookie = _get(rig)
     js = portal_page_js.JS
     start = js.index('(function(){\n  const btn=document.getElementById("updateBtn")')
-    block = js[start:js.index("\n})();", start) + len("\n})();")]
+    block = update_js_slice.with_rollover(js, js[start:js.index("\n})();", start) + len("\n})();")])
     harness = """
 const assert=require("node:assert/strict");
 const btn={hidden:false,disabled:false,dataset:{},addEventListener(){},setAttribute(k,v){this[k]=v},removeAttribute(k){delete this[k]}};
