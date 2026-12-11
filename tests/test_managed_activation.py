@@ -262,6 +262,40 @@ def test_live_lease_blocks_second_activator_but_expiry_allows_takeover(root):
     assert ma.acknowledge(root, txn2, B, clock=clock) == "acked"
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX lock")
+def test_two_takers_of_an_expired_lease_never_both_win(root, monkeypatch):
+    """#5570: taker A judges the lease expired, then taker B completes a takeover before A
+    acts. A must not rename B's fresh live lease away and install its own."""
+    hook = lambda _point: None  # noqa: E731
+    ma._take_lease(root, "dead", 0.0, 10.0, hook)           # expired at now=100
+    outcome, real, injected = {}, ma._lease_live, []
+
+    def take(name):
+        try:
+            ma._take_lease(root, name, 100.0, 60.0, hook)
+            outcome[name] = "won"
+        except ma.ActivationError:
+            outcome[name] = "refused"
+
+    def interleaved(path, now):
+        verdict = real(path, now)
+        if not injected and threading.current_thread() is threading.main_thread():
+            injected.append(1)
+            rival = threading.Thread(target=take, args=("rival",))
+            rival.start()
+            rival.join(0.5)          # unfixed: the rival finishes its whole takeover here
+        return verdict
+
+    monkeypatch.setattr(ma, "_lease_live", interleaved)
+    take("first")
+    for thread in threading.enumerate():
+        if thread is not threading.main_thread():
+            thread.join(5)
+    assert sorted(outcome.values()) == ["refused", "won"], outcome
+    winner = [n for n, v in outcome.items() if v == "won"][0]
+    assert json.loads((root / ma.LEASE).read_text())["txn"] == winner
+
+
 @pytest.mark.skipif(os.name == "nt", reason="POSIX ownership model")
 def test_lease_for_another_user_fails_closed(root):
     clock = Clock()
