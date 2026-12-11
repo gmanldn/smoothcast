@@ -2,7 +2,7 @@
 
 **Authority:** [GitHub Issues](../ISSUES.md). Work only in a private
 `sc/issue-N-*` worktree, PR to `develop`; never check out, commit or push
-directly to it. `main` is owner-controlled release-only.
+directly to it. `develop` is the only active development branch; `main` is owner-controlled release-only.
 
 ## Granite 1 — mandatory for every change
 
@@ -37,7 +37,7 @@ Only the coordinator integrates; exact-SHA qualification governs acceptance.
    certification and reported UNVERIFIED. Author-test failures block shipment.
    Do not run broad pytest locally to compensate; `SC_SHIP_LOCAL_TESTS=1` opts in
    to the full selected suite for one invocation.
-   **Risk-weighted CI**: defer optional checks as UNVERIFIED; retain mandatory
+   **Lazy, risk-weighted CI**: defer optional checks as UNVERIFIED; retain mandatory
    correctness, safety and integrity checks. Record reproduced baseline failures
    by test ID; they do not block unrelated integration. New/unclassified reds
    block, and no red counts as acceptance. Failures print a bounded summary;
