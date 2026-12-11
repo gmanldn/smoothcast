@@ -199,6 +199,6 @@ def test_live_preview_height_is_bounded_and_collapses_without_artwork():
 def test_live_preview_and_transport_precede_secondary_cards():
     page = portal._page().decode("utf-8")
     home = page[page.index('id="homePanel"'):page.index('id="queuePanel"')]
-    order = [home.index(x) for x in ('id="livePoster"', 'class="actions np-transport"', 'id="quickCastCard"')]
+    order = [home.index(x) for x in ('id="quickCastCard"', 'id="livePoster"', 'class="actions np-transport"', 'id="glance"')]
     assert order == sorted(order)
     assert 'id="queue"' not in home and 'id="selectVisibleQueue"' not in home
