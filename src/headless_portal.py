@@ -19,6 +19,7 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 import cast_first_paint
+import encode_pace
 import error_log
 import headless_portal_room
 import portal
@@ -83,6 +84,8 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
         self.on_queue_delivery: Callable[[str], bool] | None = None
         self.queue_delivery_authorised = True  # production profile binding may deny ownership
         self._portal_status = portal_status.PublishedStatus()
+        self._early_cast_keys: dict[str, tuple] = {}  # upload id -> (session key, name) of an early cast
+        owner.on_load_failed = self._early_load_failed
         self.fence = portal_commands.CommandFence(generation=lambda: (self.now_playing,))
         self._lock = threading.RLock()
         # No scan source (tests, embedders) means no discovery: never the real LAN by default.
@@ -234,12 +237,15 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
         playing_state = "BUFFERING" if starting else room["status"].upper()
         if not starting and active and observed in {"PLAYING", "PAUSED", "BUFFERING"}:
             playing_state = observed
+        pace = self.owner.encode_pace(item) if active else None
         doc = {"session_id": session_id, "revision": revision,
                 # Now Playing names it as Media and Up Next do, like the desktop's display_title (#3568).
                 "title": title,
                 "state": playing_state,
-                "state_label": (f"Starting on {receiver}…" if receiver else "Starting…")
-                if starting else playing_state.title(), "active": active,
+                # #5549: an encode slower than playback is said in words, never a bare spinner.
+                "state_label": encode_pace.starting(receiver, pace) if starting
+                else encode_pace.label(playing_state.title(), pace),
+                "active": active,
                 "receiver": receiver,
                 **self.owner.receiver_audio(),
                 "busy": False, "last_error": self.owner.last_error,
@@ -363,7 +369,8 @@ class HostedPortal:
                 listener(pin)
         except Exception:  # noqa: BLE001 - the new PIN is already in force for the room
             self._withdraw_stale_endpoint()
-            error_log.log("Could not republish the new House PIN", exc_info=True,
+            error_log.log(error_log.site_tag("house_pin_republish") + "Could not republish the new House PIN",
+                          exc_info=True,
                           code="runtime.background_job_failed")
 
     @staticmethod
@@ -373,7 +380,8 @@ class HostedPortal:
         try:
             daemon_launch.clear_endpoint()
         except Exception:  # noqa: BLE001 - best effort; the republish failure is logged by the caller
-            error_log.log("Could not withdraw the stale launcher endpoint", exc_info=True,
+            error_log.log(error_log.site_tag("house_pin_republish") + "Could not withdraw the stale launcher endpoint",
+                          exc_info=True,
                           code="runtime.background_job_failed")
 
     def _save_survey_scan(self, value: bool) -> None:

@@ -24,6 +24,7 @@ class QueueReply:
     queue_command_id: object = None
     conflict: bool = False
     error_code: str | None = None
+    duplicate: dict | None = None
 
 
 def dispatch_queue_edit(host: PortalHost, participant_id: str, action: str,
@@ -41,7 +42,8 @@ def dispatch_queue_edit(host: PortalHost, participant_id: str, action: str,
         status, message = host.execute_queue_command(
             participant_id, body, session_key=session_key)
         return QueueReply(status, message, body.get("queue_command_id"),
-                          conflict=status == 409)
+                          conflict=status == 409,
+                          duplicate=getattr(message, "duplicate", None))
     if action in {"queue_remove", "queue_move"} and "ids" in body:
         ids = body["ids"]
         if (not isinstance(ids, list) or not 1 <= len(ids) <= 1000

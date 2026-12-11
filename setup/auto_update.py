@@ -2280,7 +2280,12 @@ def _launch_after_install(installed: Path, tip: str, previous: str | None,
             log("SmoothCast update: a node is running; refusing failed-install restoration.")
             return False
         # A nonzero bootstrap exit does not prove that the old sources survived.
-        if not restore_install(installed, snapshot, previous, log=log):
+        try:
+            restored = restore_install(installed, snapshot, previous, log=log)
+        except Exception as exc:  # noqa: BLE001 - never let a restore fault escape the update cycle (#5559)
+            log(f"SmoothCast update: restoration failed unexpectedly ({type(exc).__name__}).")
+            restored = False
+        if not restored:
             log("SmoothCast update: failed installation could not be restored; refusing to launch.")
             return False
     try:
@@ -2288,7 +2293,7 @@ def _launch_after_install(installed: Path, tip: str, previous: str | None,
             launch_app(installed)
         else:
             _spawn_app(installed, quiet)
-    except OSError as exc:
+    except Exception as exc:  # noqa: BLE001 - a failed relaunch must be reported, not crash the cycle (#5559)
         log(f"SmoothCast update: could not launch the control plane ({type(exc).__name__}).")
         if launch_app is None and target_name() == "linux" and ok:
             return _verify_or_rollback(installed, tip, previous, snapshot, log=log, quiet=quiet)
@@ -2437,11 +2442,19 @@ def handoff_and_install(installed: Path, stage: Path, tip: str, *, log=print, ti
         return False
     cache = paths.cache_dir()
     previous = checkout_refresh.installed_revision(Path(installed))
-    snapshot = snapshot_install(Path(installed), cache, log=log) if previous else None
+    try:
+        snapshot = snapshot_install(Path(installed), cache, log=log) if previous else None
+    except Exception as exc:  # noqa: BLE001 - nothing has changed yet: keep the running node (#5559)
+        log(f"SmoothCast update: rollback copy failed unexpectedly ({type(exc).__name__}).")
+        snapshot = None
     if previous and snapshot is None:
         log("SmoothCast update: rollback copy unavailable; leaving the running node untouched.")
         return False
-    if install is None and not prepare_generation(installed, stage, tip, log=log):
+    try:
+        if install is None and not prepare_generation(installed, stage, tip, log=log):
+            return False
+    except Exception as exc:  # noqa: BLE001 - nothing has changed yet: keep the running node (#5559)
+        log(f"SmoothCast update: generation prepare failed unexpectedly ({type(exc).__name__}).")
         return False
     # Preparing may take time. Do not ask a replacement primary to quit.
     if install is None and pids != launch.gui_instances(all_installations=True):
@@ -2455,7 +2468,7 @@ def handoff_and_install(installed: Path, stage: Path, tip: str, *, log=print, ti
     try:
         if not quit_app():
             log("SmoothCast update: quit request was not acknowledged; checking for exit.")
-    except (OSError, subprocess.SubprocessError) as exc:
+    except Exception as exc:  # noqa: BLE001 - a delivered quit may still take effect: observe the exit (#5559)
         log(f"SmoothCast update: quit request failed ({type(exc).__name__}); checking for exit.")
     # Start the exit budget after the bounded request; a failed reply can
     # still have been delivered, so observe whether the primary actually exits.
@@ -2471,7 +2484,11 @@ def handoff_and_install(installed: Path, stage: Path, tip: str, *, log=print, ti
         restart_intent.clear(cache)        # the old primary keeps running, untouched
         log("SmoothCast update: the running node did not hand off; it is untouched.")
         return False
-    ok = (install or install_update)(installed, stage, tip)
+    try:
+        ok = (install or install_update)(installed, stage, tip)
+    except Exception as exc:  # noqa: BLE001 - the old primary is gone: always recover the previous build (#5559)
+        log(f"SmoothCast update: install failed unexpectedly ({type(exc).__name__}).")
+        ok = False
     if not ok:
         log("SmoothCast update: could not verify the new build; restarting the previous one.")
     return _launch_after_install(Path(installed), tip, previous, snapshot, ok, launch_app, log=log)

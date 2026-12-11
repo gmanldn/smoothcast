@@ -61,14 +61,17 @@ class Trace:
     def mark(self, name: str, *, code: int | None = None) -> None:
         if name not in _STAGE_NAMES:
             return
-        elapsed = max(0, min(3_600_000, round((time.monotonic() - self.started) * 1000)))
-        event: dict = {"stage": name, "elapsed_ms": elapsed}
-        if type(code) is int and 0 <= code <= 999:
-            event["code"] = code
-        with _LOCK:
-            self.stages.append(event)
-            if len(self.stages) > MAX_STAGES:
-                del self.stages[:len(self.stages) - MAX_STAGES]
+        try:
+            elapsed = max(0, min(3_600_000, round((time.monotonic() - self.started) * 1000)))
+            event: dict = {"stage": name, "elapsed_ms": elapsed}
+            if type(code) is int and 0 <= code <= 999:
+                event["code"] = code
+            with _LOCK:
+                self.stages.append(event)
+                if len(self.stages) > MAX_STAGES:
+                    del self.stages[:len(self.stages) - MAX_STAGES]
+        except Exception:  # noqa: BLE001 - recording must never fail the command it observes (#4455)
+            return
 
 
 def current_id() -> str | None:
@@ -180,14 +183,8 @@ def observe_receiver(target: str, state: str) -> None:
             record.mark("unconfirmed")
 
 
-@contextmanager
-def scope(source: str, action: str, *, command_id: str | None = None,
-          client_id: str | None = None) -> Iterator[Trace]:
-    """Keep a single identity for duplicate commands and nested operations."""
-    active = _ACTIVE.get()
-    if active is not None:
-        yield active
-        return
+def _open(source: str, action: str, command_id: str | None, client_id: str | None) -> Trace:
+    """Find or create the ring entry; a retried command keeps its first identity."""
     if command_id is not None and client_id is not None:
         digest = hmac.new(_ID_KEY, (client_id + "\0" + command_id).encode("utf-8"),
                           hashlib.sha256).hexdigest()[:24]
@@ -202,6 +199,21 @@ def scope(source: str, action: str, *, command_id: str | None = None,
             _RECORDS.move_to_end(digest)
         while len(_RECORDS) > MAX_TRACES:
             _RECORDS.popitem(last=False)
+    return record
+
+
+@contextmanager
+def scope(source: str, action: str, *, command_id: str | None = None,
+          client_id: str | None = None) -> Iterator[Trace]:
+    """Keep a single identity for duplicate commands and nested operations."""
+    active = _ACTIVE.get()
+    if active is not None:
+        yield active
+        return
+    try:
+        record = _open(source, action, command_id, client_id)
+    except Exception:  # noqa: BLE001 - an unrecordable command still runs, untraced (#4455)
+        record = Trace(secrets.token_hex(12), "other", "other")
     token = _ACTIVE.set(record)
     record.mark("replayed" if record.stages else "received")
     try:
@@ -228,11 +240,34 @@ def propagate(callback: Callable | None) -> Callable | None:
     return wrapped
 
 
+# Failures first; a late matching status read supersedes an earlier mismatch.
+_OUTCOMES = (("rejected", "rejected"), ("receiver_failed", "failed"),
+             ("receiver_confirmed", "confirmed"), ("unconfirmed", "unconfirmed"),
+             ("completed", "completed"))
+
+
+def _outcome(stages: list[dict]) -> str:
+    """Classify the latest attempt only; a retry must not inherit an older result."""
+    names: list[str] = []
+    for event in stages:
+        if event["stage"] in ("received", "replayed"):
+            names = []
+        else:
+            names.append(event["stage"])
+    return next((label for stage_name, label in _OUTCOMES if stage_name in names), "pending")
+
+
 def recent(limit: int = MAX_EXPORT) -> list[dict]:
-    """Return detached, bounded, data-minimised traces for support bundles."""
+    """Return detached, bounded, data-minimised traces for support bundles.
+
+    Each row says who (allowlisted source label, never a client or device
+    identity), what (allowlisted action label), when and with what outcome.
+    """
     bounded = min(MAX_EXPORT, max(0, limit)) if type(limit) is int else 0
     with _LOCK:
-        return [{"id": rec.id, "source": rec.source, "action": rec.action,
+        return [{"id": rec.id, "started_at": rec.started_epoch,
+                 "source": rec.source, "action": rec.action,
+                 "outcome": _outcome(rec.stages),
                  "stages": [dict(e) for e in rec.stages]}
                 for rec in list(_RECORDS.values())[-bounded:]] if bounded else []
 

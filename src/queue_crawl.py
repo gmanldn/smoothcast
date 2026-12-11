@@ -201,7 +201,8 @@ class QueueCrawler:
                 self._on_change()
             except Exception:  # noqa: BLE001 - observers must never break the crawl
                 import error_log
-                error_log.log_throttled("queue-crawl-observer", "Up Next crawl observer failed",
+                error_log.log_throttled("queue-crawl-observer",
+                                        error_log.site_tag("queue_crawl_observer") + "Up Next crawl observer failed",
                                         code="runtime.background_job_failed")
 
     def _work(self, job: Job) -> None:
@@ -240,7 +241,8 @@ class QueueCrawler:
                 self._prepare(job.path, summary, cancelled)
             except Exception:  # noqa: BLE001 - optional enrichment must not stop the crawl
                 import error_log
-                error_log.log_throttled("queue-prepare", "Queued media enrichment failed",
+                error_log.log_throttled("queue-prepare",
+                                        error_log.site_tag("queue_crawl_prepare") + "Queued media enrichment failed",
                                         code="runtime.background_job_failed")
             if cancelled():
                 return

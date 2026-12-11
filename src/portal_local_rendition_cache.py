@@ -102,7 +102,8 @@ def _discard_unpublished(directory: Path) -> None:
                 continue
             break
     # The existing startup reclaim can retry an unreferenced directory later.
-    error_log.log_throttled("local-rendition-cleanup", "Unpublished local rendition cleanup failed",
+    error_log.log_throttled("local-rendition-cleanup",
+                            error_log.site_tag("rendition_cleanup") + "Unpublished local rendition cleanup failed",
                             code="runtime.background_job_failed")
 
 
@@ -354,7 +355,8 @@ class RenditionCache:
         except Exception as exc:  # noqa: BLE001 - worker failure releases admission
             failure = "storage" if worker.storage_exhaustion(exc) else "media"
             if not cancelled():
-                error_log.log_throttled("local-rendition", "Local rendition preparation failed",
+                error_log.log_throttled("local-rendition",
+                                        error_log.site_tag("rendition_prepare") + "Local rendition preparation failed",
                                         code="runtime.background_job_failed")
         finally:
             published = False

@@ -118,11 +118,25 @@ def test_cpu_gate_opens_after_the_starvation_cap_and_logs_it(tmp_path, capsys):
     busy, now = (lambda: (40.0, 0, 0)), [1000.0]
     _reset_pressure()
     assert "CPU" in q.pressure(mem, busy, big, clock=lambda: now[0])
-    now[0] += q.PRESSURE_STARVATION_CAP - 1
+    now[0] += q.CPU_STARVATION_CAP - 1
     assert "CPU" in q.pressure(mem, busy, big, clock=lambda: now[0])
     now[0] += 1
     assert q.pressure(mem, busy, big, clock=lambda: now[0]) == ""
     assert "starvation cap reached: proceeding despite CPU load is high" in capsys.readouterr().out
+
+
+def test_cpu_load_alone_delays_the_queue_for_a_minute_not_ten(tmp_path):
+    """A permanently loaded host cost ten minutes at every service restart (#5551)."""
+    assert q.CPU_STARVATION_CAP <= 60 < q.PRESSURE_STARVATION_CAP
+    low = tmp_path / "low"
+    low.write_text("MemAvailable:     100000 kB\n")
+    _, big = _gates(tmp_path)
+    busy, now = (lambda: (40.0, 0, 0)), [1000.0]
+    _reset_pressure()
+    assert "memory" in q.pressure(str(low), busy, big, clock=lambda: now[0])
+    now[0] += q.CPU_STARVATION_CAP + 1
+    # Low memory is reported first and keeps the long cap, loaded CPU or not.
+    assert "memory" in q.pressure(str(low), busy, big, clock=lambda: now[0])
 
 
 def test_memory_gate_opens_after_the_same_starvation_cap(tmp_path, capsys):
@@ -144,11 +158,12 @@ def test_oscillating_load_cannot_re_arm_the_cap(tmp_path, capsys):
     now = [1000.0]
     _reset_pressure()
     assert "CPU" in q.pressure(mem, busy, big, clock=lambda: now[0])
-    now[0] += q.PRESSURE_CLEAR_GRACE - 1
+    now[0] += q.CPU_STARVATION_CAP / 2
     assert q.pressure(mem, calm, big, clock=lambda: now[0]) == ""      # a calm sample still works
     now[0] += 2
     assert "CPU" in q.pressure(mem, busy, big, clock=lambda: now[0])   # but does not re-arm the cap
-    now[0] += q.PRESSURE_STARVATION_CAP
+    now[0] += q.CPU_STARVATION_CAP / 2 - 2
+    # Measured from the first busy sample, not from the calm one in between.
     assert q.pressure(mem, busy, big, clock=lambda: now[0]) == ""
     assert "starvation cap reached" in capsys.readouterr().out
 

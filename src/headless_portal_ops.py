@@ -34,13 +34,54 @@ class HeadlessOpsMixin:
             state=view["state"], has_info=view["has_info"], active=view["active"])
 
     def _cast_upload(self, payload: dict) -> str:
-        """A guest's finished upload, cast now: the desktop's ``portal_cast_upload`` (#3507)."""
-        if payload.get("early"):
-            # No growing-file HLS here, and a partial file must never be direct-cast.
+        """A guest's upload, cast now: the desktop's ``portal_cast_upload`` (#3507).
+
+        An upload that is still arriving starts early only on a receiver port that
+        transcodes a growing file (#5510); a partial file is never direct-cast."""
+        upload_id, early = payload.get("upload_id"), bool(payload.get("early"))
+        if early and not getattr(self.owner.bound_port(), "GROWING_INPUTS", False):
             # Transient: the finished upload is cast when it completes.
             raise PortalRequestError(409, "Casting starts when the upload finishes.")
         self._upload_contributor = PortalQueueController(self)._portal_contributor(payload)
-        return portal_cast_upload.cast_upload(self, payload)
+        casting = getattr(self, "_portal_cast_uploads", None) or {}
+        for stale, (path, _started) in list(casting.items()):
+            if path != self.now_playing:  # superseded or finished: nothing left to recover
+                casting.pop(stale, None)
+                self._early_cast_keys.pop(stale, None)
+        if early and isinstance(upload_id, str):
+            self._early_cast_keys[upload_id] = (payload.get("_portal_auth_key"), payload.get("name"))
+        try:
+            return portal_cast_upload.cast_upload(self, payload)
+        except Exception:
+            if early:
+                self._early_cast_keys.pop(upload_id, None)
+            raise
+
+    def _early_load_failed(self, media: str) -> None:
+        """The receiver refused an early cast: cast the finished upload instead, once.
+
+        Runs on the owner's load worker. Only a refusal reaches here; a cast that someone
+        replaced is left alone. While the upload is still arriving its completion casts
+        it (the receipt is released); a finished one is re-submitted here."""
+        casting = getattr(self, "_portal_cast_uploads", None) or {}
+        server = getattr(self._portal, "server", None)
+        uploads = getattr(server, "uploads", None)
+        for upload_id, (path, _started) in list(casting.items()):
+            if path != media or casting.pop(upload_id, None) is None:
+                continue
+            key, name = self._early_cast_keys.pop(upload_id, (None, None))
+            getattr(self, "_portal_accepted_uploads", set()).discard(upload_id)
+            if uploads is None:
+                continue
+            uploads.mark_early_cast(upload_id, accepted=False)
+            target = uploads.recovery_target(upload_id, path)
+            if target:  # all bytes arrived and its completion was already answered
+                try:
+                    server.dispatch("cast_upload", {
+                        "path": path, "name": name, "upload_id": upload_id, "early": False,
+                        "cast_target": target, "_portal_source": "upload", "_portal_auth_key": key})
+                except PortalRequestError:
+                    pass  # reported through the room's last error and its recovery offer
 
     def set_selection(self, path: str) -> None:
         """Select a cast-now upload, adding it to Up Next for its guest if needed."""

@@ -302,7 +302,10 @@ def test_magnets_are_copyable_without_acquisition_worker():
 def test_find_play_button_sends_play_key_and_shows_server_message():
     html = page()
     assert 'play.textContent="Play"' in html
-    assert 'action:"play_key",key:it.id' in html
+    # #5291: Play needs the confirmed device target, so the request carries cast_target.
+    assert 'const target=await confirmDeviceTarget(session);' in html
+    assert 'action:"play_key",cast_target:target,key:it.id' in html
+    assert 'if(!target){feedback.textContent="Device playback not requested.";return}' in html
     assert 'feedback.textContent=err.message||"Could not play media. Retry."' in html
     assert 'a.append(play,add)' in html
     assert 'if(!(it.copies||[]).some(c=>c.online)){play.disabled=true' in html
