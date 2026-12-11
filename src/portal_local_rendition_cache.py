@@ -2,7 +2,9 @@
 
 Only trusted callers with freshly authorized queue sources and verified full
 content digests may request or lease a rendition. No client paths, HTTP routes,
-receiver actions or peer/network sharing. All preparation is off-thread.
+receiver actions or peer transport: an output offered by an authorised peer may
+be adopted here only after this cache independently re-verifies its exact size
+and full-content SHA-256 (#5065). All preparation is off-thread.
 
 Verified outputs and their content-keyed identities are recorded in a private,
 atomically written manifest so a compatible prepared rendition is reused after
@@ -15,9 +17,12 @@ from __future__ import annotations
 from collections import OrderedDict
 from contextlib import contextmanager
 from dataclasses import dataclass
+import hashlib
 import json
+import os
 from pathlib import Path
 import re
+import secrets
 import shutil
 import threading
 import time
@@ -43,6 +48,44 @@ class _Entry:
     generation: str
     size: int
     leases: int = 0
+    sha256: str | None = None      # exact output digest, computed on demand (#5065)
+
+
+def _verified_sha256(path: Path, *, size: int | None = None, generation: str | None = None,
+                     cancelled=lambda: False) -> str | None:
+    """Full SHA-256 of one private regular file, fenced against in-place change.
+
+    ``None`` when the file cannot be opened as a regular non-symlink file, does
+    not match the expected size/generation, or changes while it is read. The
+    digest is the only reuse evidence, so it is never inferred from a path,
+    timestamp or sampled hash.
+    """
+    try:
+        handle, _actual = portal_media.open_regular(path)
+    except portal_media.MediaError:
+        return None
+    digest = hashlib.sha256()
+    try:
+        with handle:
+            info = os.fstat(handle.fileno())
+            current = portal_media.file_generation(info)
+            if (info.st_size <= 0 or (size is not None and info.st_size != size)
+                    or (generation is not None and current != generation)):
+                return None
+            remaining = info.st_size
+            while remaining:
+                if cancelled():
+                    return None
+                chunk = handle.read(min(1024**2, remaining))
+                if not chunk:
+                    return None
+                digest.update(chunk)
+                remaining -= len(chunk)
+            if cancelled() or portal_media.file_generation(os.fstat(handle.fileno())) != current:
+                return None
+    except OSError:
+        return None
+    return digest.hexdigest()
 
 
 def _discard_unpublished(directory: Path) -> None:
@@ -126,6 +169,9 @@ class RenditionCache:
                 or not isinstance(generation, str) or not _HEX64.fullmatch(generation)
                 or type(size) is not int or not 0 < size <= self._job_bytes):
             return None
+        recorded_sha = record.get("sha256")
+        if not (recorded_sha is None or (isinstance(recorded_sha, str) and _HEX64.fullmatch(recorded_sha))):
+            recorded_sha = None      # malformed evidence is discarded, never trusted
         path = self._root / name / "media.mp4"
         try:
             if (path.parent.is_symlink() or path.is_symlink() or not path.is_file()
@@ -135,7 +181,7 @@ class RenditionCache:
                 return None
         except (OSError, portal_media.MediaError):
             return None
-        return _Entry(path, generation, size)
+        return _Entry(path, generation, size, sha256=recorded_sha)
 
     def _reclaim(self, referenced):
         """Remove job directories a crash left unreferenced by the manifest."""
@@ -183,7 +229,7 @@ class RenditionCache:
             return
         payload = {"version": _MANIFEST_VERSION, "entries": {
             key: {"dir": entry.path.parent.name, "generation": entry.generation,
-                  "size": entry.size}
+                  "size": entry.size, **({"sha256": entry.sha256} if entry.sha256 else {})}
             for key, entry in self._entries.items()}}
         try:
             cache_privacy.write_private_json_atomic(self._manifest, payload)
@@ -328,6 +374,95 @@ class RenditionCache:
                             self._failed.popitem(last=False)
                     self._pending = None
                     self._finish_close()
+
+    def verified_rendition(self, source, generation, digest, kind, *, route=None,
+                           cancelled=lambda: False):
+        """Reuse identity of one currently verified rendition, or ``None`` (#5065).
+
+        The exact full-content SHA-256 of the prepared output is computed once,
+        on demand, and remembered, so an authorised peer can be offered the
+        output's integrity evidence without a second read. The caller never
+        receives a filesystem path, and a stale source, changed output or
+        cancelled read is never offered.
+        """
+        key = worker.rendition_key(digest, kind, route=route)
+        with self._lock:
+            if self._closed or not self._current(source, generation):
+                return None
+            entry = self._entries.get(key)
+            if entry is None or not self._current(entry.path, entry.generation):
+                return None
+            self._entries.move_to_end(key)
+            known = entry.sha256
+        if known is None:
+            known = _verified_sha256(entry.path, size=entry.size,
+                                     generation=entry.generation, cancelled=cancelled)
+            if known is None:
+                return None
+            with self._lock:
+                if self._closed or self._entries.get(key) is not entry:
+                    return None
+                if entry.sha256 is None:
+                    entry.sha256 = known
+                    self._write_manifest()
+                else:
+                    known = entry.sha256
+        return {"key": key, "digest": digest, "kind": kind, "size": entry.size,
+                "sha256": known, "generation": entry.generation}
+
+    def adopt_verified(self, source, generation, digest, kind, path, size, sha256, *,
+                       route=None, cancelled=lambda: False) -> bool:
+        """Publish one independently verified output as a reusable rendition.
+
+        The received file is verified here first: exact declared size, full
+        SHA-256 of its own bytes and a still-current source generation. Only
+        then is it moved into a private job directory and recorded, so a
+        stale, partial, conflicting or oversized file never becomes a cache
+        hit. On ``True`` the cache owns the file; on ``False`` nothing was
+        recorded and the caller still owns *path* and prepares locally.
+        """
+        key = worker.rendition_key(digest, kind, route=route)
+        path = Path(path)
+        if (not path.is_absolute() or not _HEX64.fullmatch(sha256 or "")
+                or type(size) is not int or not 0 < size <= self._job_bytes):
+            return False
+        with self._lock:
+            if (self._closed or self._pending is not None
+                    or not self._current(source, generation) or not self._room()):
+                return False
+        if _verified_sha256(path, size=size, cancelled=cancelled) != sha256:
+            return False
+        directory = self._root / f"{_JOB_PREFIX}{secrets.token_hex(8)}"
+        target = directory / "media.mp4"
+        try:
+            cache_privacy.ensure_private_directory(directory)
+            os.replace(path, target)      # same filesystem: atomic publication
+        except OSError:
+            try:
+                shutil.copyfile(path, target)   # staged elsewhere: bounded copy
+            except OSError:
+                shutil.rmtree(directory, ignore_errors=True)
+                return False
+            try:
+                path.unlink()
+            except OSError:
+                pass
+        try:
+            entry = _Entry(target, worker._generation(target), size, sha256=sha256)
+        except (OSError, portal_media.MediaError):
+            shutil.rmtree(directory, ignore_errors=True)
+            return False
+        with self._lock:
+            if self._closed or self._pending is not None:
+                published = False
+            else:
+                self._entries[key] = entry
+                self._entries.move_to_end(key)
+                self._write_manifest()
+                published = True
+        if not published:
+            shutil.rmtree(directory, ignore_errors=True)
+        return published
 
     @contextmanager
     def lease(self, source, generation, digest, kind, *, route=None):
