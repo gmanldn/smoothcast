@@ -510,10 +510,13 @@ def test_non_canonical_content_length_is_rejected_before_dispatch(rpc, value):
     assert seen == [] and loop.callbacks == []
 
 
-def test_oversized_content_length_is_413_without_reading_body(rpc):
-    transport, _ = rpc
-    response = _raw_post(transport.port, mesh_http.MAX_RPC_BYTES + 1)
+@pytest.mark.parametrize("length", [mesh_http.MAX_RPC_BYTES + 1, "9" * 5000],
+                         ids=["over-limit", "oversized-decimal"])
+def test_oversized_content_length_is_413_without_reading_body(rpc, length):
+    transport, loop = rpc
+    response = _raw_post(transport.port, length)
     assert response.startswith(b"HTTP/1.1 413 ")
+    assert loop.callbacks == []
 
 
 def test_truncated_body_is_400_without_dispatch(rpc):
@@ -525,13 +528,14 @@ def test_truncated_body_is_400_without_dispatch(rpc):
     assert loop.callbacks == []
 
 
-def test_body_read_error_closes_quietly_instead_of_raising(rpc):
+@pytest.mark.parametrize("length", ["4", "0" * 5000 + "4"], ids=["plain", "zero-padded"])
+def test_body_read_error_closes_quietly_instead_of_raising(rpc, length):
     transport, loop = rpc
     handler_cls = transport._server.RequestHandlerClass
     handler = handler_cls.__new__(handler_cls)
     handler.client_address = ("127.0.0.1", 1)
     handler.path = mesh_http.PATH
-    handler.headers = {"Content-Length": "4"}
+    handler.headers = {"Content-Length": length}
 
     class Boom:
         def read(self, _n):
@@ -559,7 +563,9 @@ def test_peer_vanishing_mid_exchange_logs_no_traceback(rpc, capsys):
 
 
 @pytest.mark.parametrize("address", ["127.0.0.1:²", "127.0.0.1:0", "127.0.0.1:65536",
-                                     "127.0.0.1:99999999999", "127.0.0.1:", "127.0.0.1"])
+                                     "127.0.0.1:99999999999",
+                                     pytest.param("127.0.0.1:" + "9" * 5000, id="oversized-decimal"),
+                                     "127.0.0.1:", "127.0.0.1"])
 def test_malformed_or_out_of_range_peer_port_is_unreachable_without_a_worker(rpc, address):
     transport, loop = rpc
     results = []
@@ -567,6 +573,16 @@ def test_malformed_or_out_of_range_peer_port_is_unreachable_without_a_worker(rpc
     loop.drain()
     assert results == [(None, "unreachable")]
     assert transport._runtime.tasks == {"network": [], "network_probe": []}
+
+
+def test_zero_padded_port_remains_eligible_for_worker_admission(rpc):
+    transport, loop = rpc
+    results = []
+    transport.request("127.0.0.1:" + "0" * 5000 + "8888", b"x",
+                      lambda r, e: results.append((r, e)))
+    assert len(transport._runtime.tasks["network"]) == 1
+    loop.drain()
+    assert results == []
 
 
 def test_slow_callback_does_not_leak_outbound_admission(rpc):
