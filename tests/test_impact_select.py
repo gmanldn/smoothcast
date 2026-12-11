@@ -44,6 +44,19 @@ def test_unrelated_change_selects_only_its_tests(tmp_path):
     assert sorted(sel.tests) == ["tests/test_dyn.py", "tests/test_lonely.py"]
 
 
+def test_nonliteral_dynamic_import_tracks_possible_production_targets(tmp_path):
+    files = {
+        **BASE,
+        "src/loader.py": "import importlib\ndef load(name): return importlib.import_module(name)\n",
+        "src/late.py": "VALUE = 1\n",
+        "tests/test_loader.py": "import loader\ndef test_load(): pass\n",
+    }
+    sel = imp.select(["src/late.py"], _repo(tmp_path, files))
+    assert "tests/test_loader.py" in sel.tests
+    assert "tests/test_lonely.py" not in sel.tests
+    assert "tests/test_top.py" not in sel.tests
+
+
 def test_changed_test_file_selects_itself(tmp_path):
     repo = _repo(tmp_path, BASE)
     assert imp.select(["tests/test_top.py"], repo).tests == ["tests/test_top.py"]

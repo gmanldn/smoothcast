@@ -714,6 +714,14 @@ class MeshService:
                 "activities": _heartbeat_activities(primary_id, names, nodes, targets,
                                                     ready, clients)}
 
+    def control_pressure(self) -> bool:
+        """Generation-fenced, read-only adverse control-probe signal."""
+        membership = getattr(self, "membership", None)
+        return (self.state == "running" and not self._retired.is_set()
+                and membership is not None and membership.control_pressure()
+                and self.membership is membership and self.state == "running"
+                and not self._retired.is_set())
+
     def background_snapshot(self) -> dict | None:
         """Read only the local aggregate counters while this owner is live."""
         if self.state != "running" or self._retired.is_set():

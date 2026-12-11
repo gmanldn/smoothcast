@@ -274,7 +274,7 @@ def _probe_source() -> str:
 PROBE_HARNESS = r"""
 const assert=require("node:assert/strict");
 let made=[],revoked=[],timers=[];
-const document={createElement:tag=>{const el={tag,removeAttribute(){this.src=""},load(){}};made.push(el);return el}};
+const document={createElement:tag=>{const el={tag,attrs:{},setAttribute(k,v){this.attrs[k]=v},removeAttribute(){this.src=""},load(){}};made.push(el);return el}};
 const URL={createObjectURL:()=>"blob:1",revokeObjectURL:u=>revoked.push(u)};
 function setTimeout(fn){timers.push(fn);return timers.length}function clearTimeout(){}
 """
@@ -285,7 +285,7 @@ def test_browser_length_probe_resolves_once_and_always_revokes():
 (async()=>{
   let p=probeMediaDuration({name:"film.mkv",type:"video/x-matroska"});
   made[0].duration=5400.5;made[0].onloadedmetadata();
-  assert.equal(await p,5400.5);assert.equal(made[0].tag,"video");assert.deepEqual(revoked,["blob:1"]);
+  assert.equal(await p,5400.5);assert.equal(made[0].tag,"video");assert.equal(made[0].attrs.disableremoteplayback,"","the hidden probe element can never be cast");assert.deepEqual(revoked,["blob:1"]);
   assert.equal(made[0].src,"","the element lets go of the file");
   p=probeMediaDuration({name:"song.mp3",type:""});
   assert.equal(made[1].tag,"audio");made[1].duration=Infinity;made[1].onloadedmetadata();

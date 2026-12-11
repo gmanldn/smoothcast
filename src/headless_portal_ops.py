@@ -52,7 +52,7 @@ class HeadlessOpsMixin:
             self._early_cast_keys[upload_id] = (payload.get("_portal_auth_key"), payload.get("name"))
         try:
             return portal_cast_upload.cast_upload(self, payload)
-        except Exception:
+        except Exception:  # noqa: BLE001 - undo the early-cast bookkeeping, then re-raise
             if early:
                 self._early_cast_keys.pop(upload_id, None)
             raise
@@ -104,7 +104,12 @@ class HeadlessOpsMixin:
             if operation == "settings_read":
                 return portal_host_ops.settings_read(self.cfg)
             if operation == "room_rename":
-                return portal_host_ops.room_rename(self.cfg, payload, save=self._save)
+                previous = self.cfg.get("room_name")
+                renamed = portal_host_ops.room_rename(self.cfg, payload, save=self._save)
+                if renamed["name"] == previous and getattr(server, "confirm_room_name", None) is not None:
+                    # Retry an earlier unconfirmed write, even if the in-memory name is unchanged.
+                    self._save(self.cfg)
+                return renamed
             return portal_host_ops.settings_update(self.cfg, payload, save=self._save)
         if operation == "host_receivers":
             return portal_host_receivers.apply(self, payload)

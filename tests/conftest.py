@@ -218,6 +218,25 @@ def short_ipc_path():
 
 
 @pytest.fixture(autouse=True)
+def _agent_feed_cache_off(monkeypatch):
+    """The coordination script's shared claim-feed cache lives in the git common dir; a test that
+    wants it points SC_FEED_CACHE at a temporary directory (#5667)."""
+    monkeypatch.setenv("SC_FEED_CACHE", "off")
+
+
+@pytest.fixture(autouse=True)
+def _agent_viewer_login_forgotten():
+    """The per-process signed-in login memo must not leak between tests (#5804)."""
+    agent = sys.modules.get("agent")
+    if agent is not None:
+        agent._viewer_memo.clear()
+    yield
+    agent = sys.modules.get("agent")
+    if agent is not None:
+        agent._viewer_memo.clear()
+
+
+@pytest.fixture(autouse=True)
 def _never_touch_real_runtime_dir():
     """Fail a test whose IPC endpoint or core lock resolved into the real runtime dir (#3593)."""
     _real_runtime_hits.clear()
@@ -267,6 +286,15 @@ def _no_real_cast_status_connection():
     with mock.patch.object(castctl._StatusMirror, "info", lambda self, host, timeout: None), \
          mock.patch.object(castctl._StatusMirror, "connected", lambda self, host: False):
         yield
+
+
+@pytest.fixture(autouse=True)
+def _forget_media_stream_linger():
+    """A film streamed by one test must not read as "somebody is watching" in the next (#5600)."""
+    yield
+    module = sys.modules.get("media_activity")
+    if module is not None:
+        module.shared.reset()
 
 
 @pytest.fixture(autouse=True)

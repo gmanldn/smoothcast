@@ -42,6 +42,18 @@ def test_inspect_accepts_valid_row_with_junk_label_entries(monkeypatch):
     assert q.inspect(5)["headRefOid"] == SHA
 
 
+def test_inspect_reads_the_pr_body_for_advisory_test_impact(monkeypatch):
+    import json
+    body = "```sc-test-impact-v1\n{}\n```"
+
+    def gh(*args):
+        assert "body" in args[4].split(",")
+        return json.dumps(_pr(body=body))
+
+    monkeypatch.setattr(q, "gh", gh)
+    assert q.inspect(5)["body"] == body
+
+
 def test_queue_numbers_skips_junk_and_sorts_unique():
     rows = [{"number": 9}, None, "x", {"number": True}, {"number": "4"}, {},
             {"number": 3}, {"number": 9}, {"number": -2}, {"number": 0}]

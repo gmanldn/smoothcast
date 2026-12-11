@@ -1,11 +1,12 @@
 """GTK-free publication of detached room status for HTTP readers."""
 from __future__ import annotations
 
-from copy import deepcopy
 from dataclasses import dataclass
 import threading
 import time
 from typing import Callable
+
+from status_clone import detach as _detach
 
 
 @dataclass(frozen=True)
@@ -42,7 +43,7 @@ class PublishedStatus:
                 return current.version
 
         # Prepare potentially large snapshots without holding up readers.
-        detached = deepcopy(state)
+        detached = _detach(state)
         with self._lock:
             current = self._current
             if current is not None and current.state == state:
@@ -74,7 +75,7 @@ class PublishedStatus:
             current = self._current
         if current is None:
             return None
-        result = deepcopy(current.state)
+        result = _detach(current.state)
         result["snapshot_version"] = current.version
         result["snapshot_age_ms"] = max(0, int((self._clock() - current.at) * 1000))
         return result

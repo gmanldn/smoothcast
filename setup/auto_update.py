@@ -698,20 +698,50 @@ def _verify_stage(work: Path, tip: str, run) -> None:
 def _sync_cache(stage_root: Path, origin: str, run) -> Path:
     """One persistent bare repo of develop: first run clones, later runs fetch only the new commits."""
     cache = Path(stage_root) / ".cache.git"
-    if cache.is_symlink():
-        raise StageError("download cache must not be a symlink")
+    previous = cache.with_name(".cache-previous.git")
+    for path in (cache, previous):
+        if path.is_symlink() or (path.exists() and not path.is_dir()):
+            raise StageError("download cache must be a real directory")
+    # Recover a process interrupted between the two same-filesystem renames.
+    # If both directories exist, publication completed; retain the previous
+    # directory until a successful fetch confirms the published cache is usable.
+    if previous.exists() and not cache.exists():
+        os.replace(previous, cache)
     if (cache / "HEAD").is_file():
         try:
             _git("fetch", "--quiet", "--no-tags", origin, "+refs/heads/develop:refs/heads/develop",
                  cwd=cache, timeout=120.0, run=run)
+            if previous.exists():
+                shutil.rmtree(previous, ignore_errors=True)
             return cache
         except FileNotFoundError:
             raise                          # missing Git does not invalidate the cache
         except (OSError, subprocess.SubprocessError):
             pass                               # damaged cache: rebuild it once below
-    shutil.rmtree(cache, ignore_errors=True)
-    _git("clone", "--quiet", "--bare", "--no-tags", "--single-branch", "--branch", "develop", origin,
-         str(cache.absolute()), timeout=600.0, run=run)
+    if previous.exists():
+        # Two existing caches with failed validation are ambiguous. Never
+        # overwrite the only remaining recovery copy.
+        raise StageError("download cache recovery pending; previous cache retained")
+    # Rebuild beside the old cache: a failed clone (the network that broke the fetch
+    # is usually still down) must not also destroy the cache we already have.
+    fresh = Path(tempfile.mkdtemp(prefix=".cache-rebuild-", dir=stage_root))
+    try:
+        _git("clone", "--quiet", "--bare", "--no-tags", "--single-branch", "--branch", "develop", origin,
+             str((fresh / "repo").absolute()), timeout=600.0, run=run)
+        if cache.exists():
+            os.replace(cache, previous)
+        try:
+            os.replace(fresh / "repo", cache)
+        except OSError:
+            # If the rollback also fails, leave the recovery copy outside
+            # scratch cleanup; the next sync restores it before any fetch.
+            if previous.exists() and not cache.exists():
+                os.replace(previous, cache)
+            raise
+        if previous.exists():
+            shutil.rmtree(previous, ignore_errors=True)
+    finally:
+        shutil.rmtree(fresh, ignore_errors=True)
     return cache
 
 
@@ -2004,14 +2034,74 @@ def _snapshot_revision(path: Path) -> str | None:
     return value if _SHA.fullmatch(value) else None
 
 
-def _prune_snapshots(root: Path, *, keep: int = 2) -> None:
+SNAPSHOT_DIGEST = ".snapshot-digest"
+STALE_SNAPSHOT_TEMP_S = 3600.0
+
+
+def _snapshot_digest(root: Path) -> str | None:
+    """sha256 over every managed file's path and bytes; None if anything is not a plain file."""
+    import hashlib
+    import install_location
+    digest = hashlib.sha256()
     try:
-        entries = sorted((p for p in root.iterdir() if p.is_dir() and not p.is_symlink()),
-                         key=lambda p: p.stat().st_mtime, reverse=True)
+        for name in install_location.APP_DIRS + install_location.APP_FILES:
+            top = Path(root) / name
+            if top.is_symlink():
+                return None
+            if top.is_file():
+                files = [top]
+            elif top.is_dir():
+                files = []
+                for base, dirs, names in os.walk(top, followlinks=False):
+                    dirs.sort()
+                    for entry in dirs:
+                        if (Path(base) / entry).is_symlink():
+                            return None
+                    files.extend(Path(base) / entry for entry in sorted(names))
+            else:
+                continue
+            for path in files:
+                if path.is_symlink() or not path.is_file():
+                    return None
+                digest.update(path.relative_to(root).as_posix().encode("utf-8", "surrogateescape") + b"\0")
+                with open(path, "rb") as handle:
+                    for chunk in iter(lambda: handle.read(1 << 20), b""):
+                        digest.update(chunk)
+                digest.update(b"\0")
+    except OSError:
+        return None
+    return digest.hexdigest()
+
+
+def _snapshot_intact(path: Path, previous: str) -> bool:
+    """The copy proves ``previous`` AND still hashes to what was copied (#5568).
+
+    A marker alone says nothing about the other sources, so a truncated or edited copy
+    would otherwise be restored over a good install. A copy without a digest (older
+    builds) is not trusted either: the caller rebuilds it from the running install.
+    """
+    if _snapshot_revision(path) != previous:
+        return False
+    try:
+        recorded = (Path(path) / SNAPSHOT_DIGEST).read_text(encoding="ascii").strip()
+    except (OSError, UnicodeError):
+        return False
+    return bool(recorded) and recorded == _snapshot_digest(path)
+
+
+def _prune_snapshots(root: Path, *, keep: int = 2, now: float | None = None) -> None:
+    """Keep the ``keep`` newest real snapshots. ``.snapshot-*`` temp dirs (a crashed copy)
+    are never ranked as snapshots, so they cannot evict one; stale ones are removed."""
+    now = time.time() if now is None else now
+    try:
+        found = [p for p in root.iterdir() if p.is_dir() and not p.is_symlink()]
+        real = sorted((p for p in found if not p.name.startswith(".snapshot-")),
+                      key=lambda p: p.stat().st_mtime, reverse=True)
+        leaked = [p for p in found if p.name.startswith(".snapshot-")
+                  and now - p.stat().st_mtime > STALE_SNAPSHOT_TEMP_S]
     except OSError:
         return
-    for stale in entries[keep:]:
-        import shutil
+    for stale in real[keep:] + leaked:
         shutil.rmtree(stale, ignore_errors=True)
 
 
@@ -2027,7 +2117,7 @@ def snapshot_install(installed: Path, cache_root: Path, *, log=print) -> Path | 
         return None
     root = Path(cache_root) / "rollback"
     destination = root / previous
-    if _snapshot_revision(destination) == previous:
+    if _snapshot_intact(destination, previous):
         return destination
     try:
         root.mkdir(parents=True, exist_ok=True)
@@ -2044,9 +2134,28 @@ def snapshot_install(installed: Path, cache_root: Path, *, log=print) -> Path | 
                 shutil.copy2(source, temporary / name)
         if _snapshot_revision(temporary) != previous:
             raise OSError("rollback copy does not prove the running revision")
+        digest = _snapshot_digest(temporary)
+        if digest is None:
+            raise OSError("rollback copy is not plain files")
+        (temporary / SNAPSHOT_DIGEST).write_text(digest + "\n", encoding="ascii")
         if destination.exists() or destination.is_symlink():
-            shutil.rmtree(temporary, ignore_errors=True)
-            return destination if _snapshot_revision(destination) == previous else None
+            if _snapshot_intact(destination, previous):   # a concurrent updater won the race
+                shutil.rmtree(temporary, ignore_errors=True)
+                return destination
+            # Replace, never delete first: rename the old copy aside, move the new one in,
+            # then drop the old one, so a crash leaves a rollback copy at every moment.
+            log("SmoothCast update: replacing an unverified rollback copy.")
+            aside = root / f".snapshot-old-{os.getpid()}-{previous[:12]}"
+            shutil.rmtree(aside, ignore_errors=True)
+            destination.rename(aside)
+            try:
+                temporary.rename(destination)
+            except OSError:
+                aside.rename(destination)
+                raise
+            _prune_snapshots(root)
+            shutil.rmtree(aside, ignore_errors=True)
+            return destination
         temporary.rename(destination)
         _prune_snapshots(root)
         return destination
@@ -2061,7 +2170,7 @@ def restore_install(installed: Path, snapshot: Path, previous: str, *, log=print
     import checkout_refresh
     import install_location
     installed, snapshot = Path(installed), Path(snapshot)
-    if _snapshot_revision(snapshot) != previous:
+    if not _snapshot_intact(snapshot, previous):
         log("SmoothCast update: rollback copy does not match the previous build; not restored.")
         return False
     marker = _read_build_marker(snapshot)
@@ -2346,6 +2455,7 @@ def _verified_daemon_pid(pid: int, *, read_endpoint=None, cmdline=None) -> bool:
     recycled pid or a forged endpoint file fail closed. Off Linux the endpoint alone
     decides (UNVERIFIED: no Windows/macOS host).
     """
+    import core_process
     import daemon_launch
     try:
         endpoint = (read_endpoint or daemon_launch.read_endpoint)()
@@ -2353,20 +2463,7 @@ def _verified_daemon_pid(pid: int, *, read_endpoint=None, cmdline=None) -> bool:
         return False
     if not endpoint or endpoint.get("pid") != pid:
         return False
-    if cmdline is None:
-        proc = Path("/proc") / str(pid)
-        if not proc.is_dir():
-            return not Path("/proc").is_dir()
-        try:
-            if proc.stat().st_uid != os.getuid():
-                return False
-            argv = [part.decode("utf-8", "replace")
-                    for part in (proc / "cmdline").read_bytes().split(b"\0") if part]
-        except OSError:
-            return False
-    else:
-        argv = cmdline(pid)
-    return any(Path(part.replace("\\", "/")).name == "sc_core_daemon.py" for part in argv[1:3])
+    return core_process.is_core_process(pid, cmdline=cmdline)
 
 
 def request_primary_quit(pid: int, *, run=subprocess.run, kill=None, daemon_check=None) -> bool:
@@ -2405,22 +2502,53 @@ def request_primary_quit(pid: int, *, run=subprocess.run, kill=None, daemon_chec
         return False
 
 
+SLOW_START_CAP_FACTOR = 5          # hard cap = 5 x timeout = 300 s, the ack-lease length (derived, not measured)
+SLOW_START_STALL_S = 60.0          # an extension ends after this long without CPU progress
+
+
+def _process_progress(pid: int, proc: Path = Path("/proc")):
+    """A token that changes while ``pid`` is doing work (utime+stime ticks), or None where unreadable."""
+    try:
+        fields = (Path(proc) / str(pid) / "stat").read_text(encoding="ascii", errors="replace")
+        rest = fields[fields.rindex(")") + 2:].split()
+        return int(rest[11]) + int(rest[12])
+    except (OSError, ValueError, IndexError):
+        return None
+
+
 def await_live_build(installed: Path, tip: str, *, timeout: float = 60.0,
-                     sleep=time.sleep, log=print) -> bool:
-    """Require a matching first-paint receipt, not just a successful Popen."""
+                     sleep=time.sleep, log=print, clock=time.monotonic, progress=_process_progress) -> bool:
+    """Require a matching first-paint receipt, not just a successful Popen.
+
+    A slow but healthy start is not rolled back (#5571): after ``timeout`` the wait continues
+    only while the one selected primary is alive AND still making progress (its CPU time
+    advanced within SLOW_START_STALL_S; where that is unreadable, alive is enough), up to
+    SLOW_START_CAP_FACTOR x ``timeout``. No primary, a different set of primaries, or a stalled
+    one ends the wait at the base deadline or the stall, as before.
+    """
     import launch
     import paths
     import version
-    deadline = time.monotonic() + timeout
+    started = clock()
+    deadline = started + timeout
+    cap = started + timeout * SLOW_START_CAP_FACTOR
+    last_token, last_moved = None, started
     # Re-resolve each poll: the launcher may still be settling the switch.
     while True:
         pids = launch.gui_instances(all_installations=True)
         selected = installation_primaries(installed)
+        now = clock()
         if len(pids) == 1 and pids == selected:
             if version.live_revision(paths.cache_dir(), pids[0], installed) == tip:
                 log(f"SmoothCast update: running build {tip[:12]} acknowledged first paint.")
                 return True
-        if time.monotonic() >= deadline:
+            token = progress(pids[0])
+            if token is None or token != last_token:
+                last_token, last_moved = token, now
+            if now >= deadline and now < cap and now - last_moved < SLOW_START_STALL_S:
+                sleep(0.5)
+                continue
+        if now >= deadline:
             log(f"SmoothCast update: build {tip[:12]} installed but live activation is unverified.")
             return False
         sleep(0.5)

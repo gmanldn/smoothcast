@@ -360,7 +360,7 @@ class Beacon:
     def notify_wake(self) -> None:
         """The machine resumed from sleep: re-announce and re-seed immediately."""
         if self._started and not self._closed:
-            self.local.incarnation += 1
+            self.local.incarnation = min(self.local.incarnation + 1, mesh_model._MAX_COUNTER)
             self._burst()
             self._contact_seeds(force=True)
             self._ensure_periodic()

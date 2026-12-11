@@ -216,6 +216,80 @@ def test_snapshot_and_restore_reprove_the_previous_revision(tmp_path):
     assert (installed / "src" / "app.py").read_text(encoding="utf-8") == "old\n"
 
 
+def _snap(tmp_path, previous="b" * 40):
+    installed = _install_tree(tmp_path / "app", previous)
+    return installed, A.snapshot_install(installed, tmp_path / "cache", log=lambda _m: None)
+
+
+def test_restore_refuses_a_corrupted_snapshot(tmp_path):
+    previous = "b" * 40
+    installed, snapshot = _snap(tmp_path)
+    (snapshot / "src" / "app.py").write_text("truncated\n", encoding="utf-8")   # marker still proves the revision
+    (installed / "src" / "app.py").write_text("new\n", encoding="utf-8")
+    logs = []
+    assert A.restore_install(installed, snapshot, previous, log=logs.append) is False
+    assert (installed / "src" / "app.py").read_text(encoding="utf-8") == "new\n" and logs
+
+
+def test_reused_snapshot_is_reverified_and_rebuilt_when_damaged(tmp_path):
+    previous = "b" * 40
+    installed, snapshot = _snap(tmp_path)
+    (snapshot / "sc.py").write_text("damaged\n", encoding="utf-8")
+    again = A.snapshot_install(installed, tmp_path / "cache", log=lambda _m: None)
+    assert again == snapshot and (snapshot / "sc.py").read_text(encoding="utf-8") == "old\n"
+    assert A.restore_install(installed, again, previous, log=lambda _m: None)
+
+
+def test_snapshot_without_a_digest_is_not_trusted(tmp_path):
+    previous = "b" * 40
+    installed, snapshot = _snap(tmp_path)
+    (snapshot / A.SNAPSHOT_DIGEST).unlink()
+    assert A.restore_install(installed, snapshot, previous, log=lambda _m: None) is False
+
+
+def test_existing_digestless_snapshot_is_rebuilt_without_a_gap(tmp_path, monkeypatch):
+    previous = "b" * 40
+    installed, snapshot = _snap(tmp_path)
+    (snapshot / A.SNAPSHOT_DIGEST).unlink()          # a copy made before digests existed
+    seen = []
+    real_rename = Path.rename
+
+    def watching(self, target):
+        seen.append(any((snapshot.parent / n).is_dir() for n in os.listdir(snapshot.parent)
+                        if n == previous or n.startswith(".snapshot-old-")))
+        return real_rename(self, target)
+    monkeypatch.setattr(Path, "rename", watching)
+    again = A.snapshot_install(installed, tmp_path / "cache", log=lambda _m: None)
+    monkeypatch.undo()
+    assert seen and all(seen)                         # a rollback copy existed before every rename
+    assert again == snapshot and A._snapshot_intact(snapshot, previous)
+    assert A.restore_install(installed, snapshot, previous, log=lambda _m: None)
+    assert not [p for p in snapshot.parent.iterdir() if p.name.startswith(".snapshot-")]
+
+
+def test_leaked_snapshot_temp_dir_never_evicts_a_real_snapshot(tmp_path):
+    root = tmp_path / "rollback"
+    for index, name in enumerate(("a" * 40, "b" * 40)):
+        (root / name).mkdir(parents=True)
+        os.utime(root / name, (1000 + index, 1000 + index))
+    leaked = root / ".snapshot-abc"
+    leaked.mkdir()
+    os.utime(leaked, (5000, 5000))               # newest of all
+    A._prune_snapshots(root, now=5001)
+    assert (root / ("a" * 40)).is_dir() and (root / ("b" * 40)).is_dir() and leaked.is_dir()
+    A._prune_snapshots(root, now=5000 + A.STALE_SNAPSHOT_TEMP_S + 1)
+    assert not leaked.exists() and (root / ("a" * 40)).is_dir()
+
+
+def test_prune_stays_bounded(tmp_path):
+    root = tmp_path / "rollback"
+    for index in range(6):
+        (root / f"{index:040d}").mkdir(parents=True)
+        os.utime(root / f"{index:040d}", (1000 + index, 1000 + index))
+    A._prune_snapshots(root)
+    assert sorted(p.name for p in root.iterdir()) == [f"{4:040d}", f"{5:040d}"]
+
+
 def test_snapshot_requires_a_proven_revision(tmp_path):
     (tmp_path / "app" / "src").mkdir(parents=True)
     assert A.snapshot_install(tmp_path / "app", tmp_path / "cache", log=lambda _m: None) is None
@@ -718,10 +792,55 @@ def test_unexpected_failure_before_exit_leaves_running_node_untouched(monkeypatc
     monkeypatch.setattr(A, "prepare_generation", boom if step == "prepare" else (lambda *a, **k: True))
     ok = A.handoff_and_install(tmp_path, tmp_path / "s", TIP, quit_app=boom if step == "quit" else (lambda: True),
                                timeout=0.0, sleep=lambda s: None,
-                               install=lambda *a: st["events"].append("install") or True,
+                               install=None if step == "prepare" else (lambda *a: st["events"].append("install") or True),
                                launch_app=lambda i: st["events"].append("launch"), log=lambda m: None)
     assert not ok and st["events"] == []
     assert not st["intent"] or st["intent"][-1] == ("clear",)
+
+
+def _slow_world(monkeypatch, tmp_path, *, confirm_at, primaries=(111,), selected=(111,)):
+    import types
+    import version
+    clock = {"t": 0.0}
+    fake = types.ModuleType("launch")
+    fake.gui_instances = lambda **_k: list(primaries)
+    monkeypatch.setitem(sys.modules, "launch", fake)
+    monkeypatch.setattr(A, "installation_primaries", lambda _i: list(selected))
+    monkeypatch.setattr(version, "live_revision",
+                        lambda *a: TIP if clock["t"] >= confirm_at else None)
+    import paths
+    monkeypatch.setattr(paths, "cache_dir", lambda: tmp_path)
+    return clock
+
+
+def _await(clock, tmp_path, progress):
+    def sleep(seconds):
+        clock["t"] += seconds + 4.5          # coarse steps keep the test fast
+    return A.await_live_build(tmp_path, TIP, timeout=60.0, sleep=sleep, log=lambda m: None,
+                              clock=lambda: clock["t"], progress=progress)
+
+
+def test_slow_start_that_keeps_working_is_confirmed_not_rolled_back(monkeypatch, tmp_path):
+    clock = _slow_world(monkeypatch, tmp_path, confirm_at=150.0)
+    assert _await(clock, tmp_path, progress=lambda pid: int(clock["t"]))
+
+
+def test_stalled_start_gives_up_after_the_stall_window(monkeypatch, tmp_path):
+    clock = _slow_world(monkeypatch, tmp_path, confirm_at=10_000.0)
+    assert not _await(clock, tmp_path, progress=lambda pid: 7)       # CPU never advances
+    assert clock["t"] < 60.0 + A.SLOW_START_STALL_S + 10
+
+
+def test_working_but_never_confirming_start_stops_at_the_hard_cap(monkeypatch, tmp_path):
+    clock = _slow_world(monkeypatch, tmp_path, confirm_at=10_000.0)
+    assert not _await(clock, tmp_path, progress=lambda pid: int(clock["t"]))
+    assert 300.0 <= clock["t"] < 320.0
+
+
+def test_no_selected_primary_is_not_extended(monkeypatch, tmp_path):
+    clock = _slow_world(monkeypatch, tmp_path, confirm_at=150.0, primaries=(), selected=(111,))
+    assert not _await(clock, tmp_path, progress=lambda pid: int(clock["t"]))
+    assert clock["t"] < 70.0
 
 
 # ---- installed-node apply helper ----------------------------------------------------------
@@ -2003,6 +2122,127 @@ def test_existing_cache_fetch_uses_official_url(tmp_path):
     cmd = run.calls[0]
     assert cmd[cmd.index("fetch") + 3] == A.ORIGIN
     assert "+refs/heads/develop:refs/heads/develop" in cmd
+
+
+def test_failed_cache_rebuild_keeps_the_existing_cache(tmp_path):
+    cache = tmp_path / ".cache.git"
+    cache.mkdir()
+    (cache / "HEAD").write_text("ref: refs/heads/develop\n")
+    (cache / "objects-marker").write_text("kept")
+    offline = subprocess.CalledProcessError(128, ["git"], stderr="unable to access")
+    run = _fake(lambda _cmd: offline)
+    with pytest.raises(subprocess.CalledProcessError):
+        A._sync_cache(tmp_path, A.ORIGIN, run)
+    assert (cache / "objects-marker").read_text() == "kept"
+    assert [p.name for p in tmp_path.iterdir()] == [".cache.git"]
+
+
+def test_successful_cache_rebuild_replaces_a_damaged_cache(tmp_path):
+    cache = tmp_path / ".cache.git"
+    cache.mkdir()
+    (cache / "HEAD").write_text("ref: refs/heads/develop\n")
+    (cache / "damaged").write_text("x")
+
+    def run(cmd, **kw):
+        if "fetch" in cmd:
+            raise subprocess.CalledProcessError(128, cmd, stderr="corrupt")
+        target = Path(cmd[-1])
+        target.mkdir(parents=True)
+        (target / "HEAD").write_text("ref: refs/heads/develop\n")
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    assert A._sync_cache(tmp_path, A.ORIGIN, run) == cache
+    assert (cache / "HEAD").is_file() and not (cache / "damaged").exists()
+    assert [p.name for p in tmp_path.iterdir()] == [".cache.git"]
+
+
+def test_failed_cache_publication_restores_previous(tmp_path, monkeypatch):
+    cache = tmp_path / ".cache.git"
+    cache.mkdir()
+    (cache / "HEAD").write_text("old")
+    (cache / "objects-marker").write_bytes(b"original objects")
+    real_replace = A.os.replace
+
+    def run(cmd, **kw):
+        if "fetch" in cmd:
+            raise subprocess.CalledProcessError(128, cmd, stderr="corrupt")
+        target = Path(cmd[-1])
+        target.mkdir(parents=True)
+        (target / "HEAD").write_text("new")
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    def fail_publish(src, dst):
+        if Path(src).name == "repo" and Path(dst) == cache:
+            raise OSError("publication refused")
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(A.os, "replace", fail_publish)
+    with pytest.raises(OSError):
+        A._sync_cache(tmp_path, A.ORIGIN, run)
+    assert (cache / "objects-marker").read_bytes() == b"original objects"
+    assert (cache / "HEAD").read_text() == "old"
+    assert list(tmp_path.iterdir()) == [cache]
+
+
+def test_interrupted_cache_swap_recovers_before_fetch(tmp_path):
+    cache = tmp_path / ".cache.git"
+    previous = tmp_path / ".cache-previous.git"
+    previous.mkdir()
+    (previous / "HEAD").write_text("old")
+    (previous / "objects-marker").write_text("original")
+    run = _fake(lambda _cmd: "")
+    assert A._sync_cache(tmp_path, A.ORIGIN, run) == cache
+    assert (cache / "objects-marker").read_text() == "original"
+    assert len(run.calls) == 1 and "fetch" in run.calls[0]
+    assert not previous.exists()
+
+
+def test_failed_publish_and_restore_preserve_recovery_copy(tmp_path, monkeypatch):
+    cache = tmp_path / ".cache.git"
+    previous = tmp_path / ".cache-previous.git"
+    cache.mkdir()
+    (cache / "HEAD").write_text("old")
+    real_replace = A.os.replace
+
+    def run(cmd, **kw):
+        if "fetch" in cmd:
+            raise subprocess.CalledProcessError(128, cmd, stderr="corrupt")
+        target = Path(cmd[-1])
+        target.mkdir(parents=True)
+        (target / "HEAD").write_text("new")
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    def fail_both(src, dst):
+        if Path(dst) == cache:
+            raise OSError("replacement refused")
+        return real_replace(src, dst)
+
+    with monkeypatch.context() as patcher:
+        patcher.setattr(A.os, "replace", fail_both)
+        with pytest.raises(OSError):
+            A._sync_cache(tmp_path, A.ORIGIN, run)
+    assert not cache.exists()
+    assert (previous / "HEAD").read_text() == "old"
+    assert list(tmp_path.iterdir()) == [previous]
+    assert A._sync_cache(tmp_path, A.ORIGIN, _fake(lambda _cmd: "")) == cache
+    assert (cache / "HEAD").read_text() == "old"
+
+
+def test_completed_cache_swap_keeps_backup_until_fetch_succeeds(tmp_path):
+    cache = tmp_path / ".cache.git"
+    previous = tmp_path / ".cache-previous.git"
+    for path, marker in ((cache, "new"), (previous, "old")):
+        path.mkdir()
+        (path / "HEAD").write_text(marker)
+    offline = subprocess.CalledProcessError(128, ["git"], stderr="offline")
+    run = _fake(lambda _cmd: offline)
+    with pytest.raises(A.StageError, match="previous cache retained"):
+        A._sync_cache(tmp_path, A.ORIGIN, run)
+    assert (cache / "HEAD").read_text() == "new"
+    assert (previous / "HEAD").read_text() == "old"
+    assert len(run.calls) == 1
+    assert A._sync_cache(tmp_path, A.ORIGIN, _fake(lambda _cmd: "")) == cache
+    assert not previous.exists()
 
 
 def test_develop_update_policy_ignores_release_candidate_ci(tmp_path, monkeypatch):

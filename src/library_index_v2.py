@@ -27,8 +27,10 @@ import media_tools
 import paths
 import task_runtime
 
-VIDEO_EXT = {".mkv", ".mp4", ".mov", ".avi", ".webm", ".m4v", ".ts", ".mpeg", ".mpg", ".wmv"}
-AUDIO_EXT = {".mp3", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".wav", ".aif", ".aiff", ".wma"}
+VIDEO_EXT = {".mkv", ".mp4", ".mov", ".avi", ".webm", ".m4v", ".ts", ".mpeg", ".mpg", ".wmv",
+             ".m2ts", ".mts", ".vob", ".flv", ".ogv", ".3gp", ".3g2"}
+AUDIO_EXT = {".mp3", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".wav", ".aif", ".aiff", ".wma",
+             ".oga", ".mka"}
 MAX_ENTRIES = 200_000
 MAX_STRING = 512
 MISSING_GRACE_SECONDS = 24 * 3600

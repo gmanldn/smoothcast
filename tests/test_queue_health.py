@@ -69,13 +69,52 @@ def test_conflict_memo_lists_prs_waiting_on_an_owner_rebase_oldest_first(tmp_pat
     assert q.conflict_lines(NOW, memo) == []
 
 
-def test_report_appends_the_conflict_memo(monkeypatch, tmp_path):
+def test_report_filters_conflict_memo_against_one_current_pull_snapshot(monkeypatch, tmp_path):
+    memo = tmp_path / "m.json"
+    memo.write_text(json.dumps({str(n): {"head": head, "since": int(NOW.timestamp()), "paths": [f"{n}.py"]}
+                                for n, head in ((7, "a" * 40), (8, "b" * 40),
+                                                (9, "c" * 40), (10, "d" * 40))}))
+
+    def pr(n, head, *, draft=False, labels=(q.LABEL,)):
+        return {**row(n, n, labels=labels), "draft": draft,
+                "head": {"sha": head, "ref": f"sc/issue-{n}-work",
+                         "repo": {"full_name": "gmanldn/smoothcast"}},
+                "base": {"ref": "develop"}}
+
+    current = [pr(8, "e" * 40), pr(9, "c" * 40, draft=True), pr(10, "d" * 40)]
+    calls = []
+
+    def fetch(path):
+        calls.append(path)
+        if "/issues?" in path:
+            return []
+        if "/pulls?" in path:
+            return current
+        raise AssertionError(path)
+
+    monkeypatch.setattr(q, "_memo_path", lambda: memo)
+    monkeypatch.setattr(q, "coordinator_reason", lambda: None)
+    out = q.report(fetch, NOW)
+    conflicts = [line for line in out if line.startswith("  waiting on owner rebase:")]
+    assert len(conflicts) == 1 and "#10" in conflicts[0]
+    assert any("#8" in line and "head changed since last block" in line for line in out)
+    assert any("#9" in line and "draft" in line for line in out)
+    assert not any("#7" in line for line in out)
+    assert sum("/pulls?" in path for path in calls) == 1
+
+
+def test_report_does_not_claim_conflicts_when_open_pull_inventory_is_unavailable(monkeypatch, tmp_path):
     memo = tmp_path / "m.json"
     memo.write_text(json.dumps({"7": {"head": "a" * 40, "since": int(NOW.timestamp()), "paths": ["a.py"]}}))
     monkeypatch.setattr(q, "_memo_path", lambda: memo)
     monkeypatch.setattr(q, "coordinator_reason", lambda: None)
-    out = q.report(lambda path: [], NOW)
-    assert out[0] == "integration queue: empty" and out[1].startswith("  waiting on owner rebase: #7 since 06:00Z")
+
+    def fetch(path):
+        return [] if "/issues?" in path else None
+
+    out = q.report(fetch, NOW)
+    assert not any("waiting on owner rebase" in line for line in out)
+    assert any("PR recovery inventory: unavailable" in line for line in out)
 
 
 def test_all_open_ticket_prs_classified_without_stale_conflict(tmp_path):
