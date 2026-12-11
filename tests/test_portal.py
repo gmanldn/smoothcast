@@ -1987,6 +1987,8 @@ def test_phone_inflight_controls_keep_latest_intent_visible():
 const assert=require("node:assert/strict");
 const pendingControls=new Map(),messages=[],requests=[];
 const showError=(id,value)=>messages.push(value);
+// The served script registers its play-to-device listener and confirms on window.
+const window={addEventListener:()=>{},confirm:()=>true};
 let busy=false,csrf="session",stalePage=false,rateDelayUntil=0,statusFailures=0,queueRevision=0,queueCommandSeq=0;
 let statusRequest=null;
 let release=null,refreshes=0;
@@ -2321,6 +2323,10 @@ const pendingControls=new Map(),messages=[],requests=[],timers=new Map();
 let busy=false,csrf="session",stalePage=false,rateDelayUntil=0,statusFailures=0,queueRevision=0,queueCommandSeq=0;
 let statusRequest=null,refreshes=0,sequence=0,respond=null;
 const clientHeaders={},showError=(_id,value)=>messages.push(value),$=()=>({textContent:""});
+const window={addEventListener:()=>{},confirm:()=>true};
+// Explicit device-consent fixture: the action body must carry the confirmed target.
+const confirmedTarget="a".repeat(64);
+const confirmDeviceTarget=async()=>confirmedTarget;
 const refresh=()=>refreshes++;
 const optimisticTransport=()=>{},paintParkedSeek=()=>{},rollbackTransport=()=>{};let transportRollback=null;
 const setTimeout=(fn,ms)=>{timers.set(++sequence,{fn,ms});return sequence};
@@ -2346,7 +2352,7 @@ const fetch=(url,options)=>{
   [...timers.values()][0].fn();
   await first;
   assert.ok(messages.some(m=>/timed out.*may have changed/i.test(m)));
-  assert.deepEqual(requests,[{action:"queue_play",id:"first"},{action:"stop"}]);
+  assert.deepEqual(requests,[{action:"queue_play",id:"first",cast_target:confirmedTarget},{action:"stop"}]);
   respond({ok:true,json:async()=>({message:"Stop requested"})});
   for(let i=0;i<12;i++)await Promise.resolve();
   assert.equal(busy,false);
@@ -2536,6 +2542,7 @@ const noop=()=>{};
 const syncScrubPreview=noop;
 const applyAccentPreset=noop,renderPlaybackToggle=noop,monitorText=(id,value)=>{$(id).textContent=String(value)},nowPlayingTitle=String,playbackFeedback=noop,
 mediaKindLabel=noop,syncMediaSession=noop,trackPlayhead=noop,renderQueueDestination=noop,
+renderLevels=noop,
 renderQueue=noop,renderHomeQueue=noop,renderRoomTransfers=noop,renderLibraryCopies=noop,
 renderLinkJobs=noop,renderRoom=noop,renderPeers=noop,renderNetworkActivity=noop,
 showError=noop,showJoinedRoom=noop,renderSharedQueue=noop,renderExtraTransport=noop,

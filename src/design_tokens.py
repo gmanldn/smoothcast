@@ -115,8 +115,13 @@ _CINEMATIC = {
     "scene_panel_text": "#D4E3F4",
     "scene_link": "#A7D9FB",
 }
-DARK.update(_CINEMATIC)
-LIGHT.update(_CINEMATIC)
+# The room masthead keeps the owner-approved emblem blues in both schemes (#5138);
+# the literals live here so the served stylesheet only references tokens.
+_MASTHEAD = {"brand_mark_from": "#153B65", "brand_mark_to": "#102237",
+             "brand_mark_edge": "#387CBA", "brand_mark_glow": "#2764F526"}
+for _palette in (DARK, LIGHT):
+    _palette.update(_CINEMATIC)
+    _palette.update(_MASTHEAD)
 SCHEMES = {"dark": DARK, "light": LIGHT}
 # Overrides applied on top of the active scheme for prefers-contrast: more.
 HIGH_CONTRAST = {"muted": "text", "dim": "text", "border": "text", "header_line": "text",
@@ -154,6 +159,8 @@ FORCED = {
     "scene_panel": "Canvas",
     "scene_panel_text": "CanvasText",
     "scene_link": "LinkText",
+    "brand_mark_from": "Canvas", "brand_mark_to": "Canvas",
+    "brand_mark_edge": "ButtonBorder", "brand_mark_glow": "Canvas",
 }
 
 
