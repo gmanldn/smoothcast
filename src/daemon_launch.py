@@ -33,7 +33,7 @@ import web_launch
 ENDPOINT_NAME = "core.json"
 LOG_NAME = "core.log"
 READY_TIMEOUT_S = 30.0
-ATTACH_TIMEOUT_S = 10.0
+ATTACH_TIMEOUT_S = READY_TIMEOUT_S
 ALREADY_RUNNING = 3  # mirrors sc_core_daemon.ALREADY_RUNNING (kept here to stay import-light)
 MAX_ENDPOINT_BYTES = 4096
 BROWSER_FREE_ENV = "SMOOTHCAST_NO_BROWSER"
@@ -292,10 +292,12 @@ def attach(*, quiet: bool = False, out: TextIO | None = None,
     The endpoint is announced only when its pid is verified as a SmoothCast daemon: a
     killed daemon's leftover endpoint (its pid possibly recycled) is never shown (#5567).
     """
-    endpoint = wait_endpoint(timeout=timeout, verify=verify or core_process.is_core_process)
+    endpoint = wait_endpoint(timeout=timeout, alive=core_running,
+                             verify=verify or core_process.is_core_process)
     if endpoint is None:
-        print("SmoothCast is already running but is not serving the web UI. "
-              f"See {log_path()}; stop that process and retry.", file=out or sys.stderr, flush=True)
+        print("SmoothCast is already running, but its web UI did not become ready. "
+              f"Check {log_path()} for startup errors and retry once it is ready.",
+              file=out or sys.stderr, flush=True)
         return ALREADY_RUNNING
     announce(endpoint, out=out, opener=opener, open_browser=not quiet)
     return 0
