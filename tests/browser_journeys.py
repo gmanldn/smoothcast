@@ -24,6 +24,7 @@ from typing import Callable, Iterator
 import portal
 import portal_commands
 import portal_host_folders
+import portal_host_ops
 import portal_host_playback
 import portal_host_receivers
 import portal_uploads
@@ -131,12 +132,20 @@ class RoomHost(PortalQueueMixin):
     def on_prev(self) -> None:
         self._step(-1)
 
+    def _portal_upload_target(self) -> dict:
+        # The actual target-identity function over the synthetic receiver only.
+        return portal_host_ops.upload_target(
+            {}, receiver=self.receiver, host="192.168.1.40", state=self.state,
+            has_info=True, active=self.now_playing is not None)
+
     # Portal dispatch: what the GTK window would answer.
     def dispatch(self, action: str, payload: dict):
         with self._lock:
             if action == "status":
                 return self.status()
             self.actions.append(action)
+            if action == "upload_target":
+                return self._portal_upload_target()
             if action == "settings_read":
                 return dict(self.settings)
             if action == "settings_update":
@@ -251,16 +260,36 @@ class Guest:
         self.errors: list[str] = []
         self.blocked: list[str] = []
         self.http_errors: list[str] = []
+        self.device_confirm = True
+        self.clear_confirm = False
+        self.confirmations: list[str] = []
         self.context = browser.new_context(
             viewport={"width": viewport[0], "height": viewport[1]}, service_workers="block")
         self.page = page = self.context.new_page()
         page.on("pageerror", lambda error: self.errors.append(f"pageerror: {error}"))
         page.on("response", self._record_failure)
+        page.on("dialog", self._handle_dialog)
         page.route(lambda url: not url.startswith(room.origin + "/"), self._only_room)
         page.goto(room.origin + "/", wait_until="domcontentloaded")
         page.locator("#name").fill(name)
         page.locator("#loginForm button").click()
         page.locator("#playbackHeading").wait_for(state="attached")
+
+    def _handle_dialog(self, dialog) -> None:
+        message = dialog.message
+        self.confirmations.append(message)
+        prefix = f"Play this media on {self.room.app.receiver}?"
+        if dialog.type == "confirm" and message in (
+                prefix + " This replaces current playback.",
+                prefix + " This may wake the TV or switch its input to Chromecast."):
+            (dialog.accept if self.device_confirm else dialog.dismiss)()
+        elif (dialog.type == "confirm" and self.clear_confirm
+              and message.startswith("Clear ")
+              and message.endswith(" from Up Next for everyone? This does not stop what is currently playing.")):
+            dialog.accept()
+        else:
+            self.errors.append(f"unexpected dialog: {message}")
+            dialog.dismiss()
 
     def _only_room(self, route) -> None:
         # Only foreign URLs are routed: sync Playwright services a routed room request
