@@ -358,3 +358,22 @@ assert.deepEqual(window.scUpdateSnapshot,{at:1,d:{ok:true}});
 """)
     result = subprocess.run(["node", "-"], input=script, capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("state", ["available", "deferred"])
+@pytest.mark.parametrize("failed,checking", [(True, False), (False, True), (True, True)])
+@pytest.mark.parametrize("host", [False, True])
+def test_candidate_details_prioritise_discovery_fence_over_activation(state, failed, checking, host):
+    result = details.details({"state": state, "target_version": "2.8.0",
+                              "discovery_failed": failed, "rechecking": checking,
+                              "needs_restart": False, "restart_scope": "none",
+                              "message": "Restart when playback finishes."},
+                             identity=IDENTITY, can_start=host)
+    shown = rows(result)
+    assert shown["New version"] == "2.8.0"
+    assert "check" in (result["headline"] + shown["Status"] + shown["Next"]).lower()
+    assert "restart" not in shown["Status"].lower()
+    assert "restarts" not in shown["Next"].lower()
+    assert "Press Update" not in shown["Next"]
+    assert "automatically" not in shown["Next"].lower()
+    assert result["tone"] == ("busy" if checking else "warn")
