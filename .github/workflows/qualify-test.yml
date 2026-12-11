@@ -46,7 +46,12 @@ concurrency:
 jobs:
   plan:
     name: Plan qualification
-    if: github.repository == 'gmanldn/smoothcast' && github.ref == 'refs/heads/develop'
+    # develop pushes, ticks and continuations run at develop. An owner dispatch may instead pin
+    # a branch or tag; plan refuses it unless its tip descends from test and is on develop, and
+    # promotion then fast-forwards test to exactly that SHA ("dispatch at a ref").
+    if: >-
+      github.repository == 'gmanldn/smoothcast' &&
+      (github.ref == 'refs/heads/develop' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -372,7 +377,7 @@ jobs:
           def check_run_identity():
               run = pt.api(endpoint)
               if (run.get("id") != run_id or run.get("head_sha") != sha
-                      or run.get("head_branch") != "develop"
+                      or run.get("head_branch") != os.environ["GITHUB_REF_NAME"]
                       or run.get("run_attempt") != attempt):
                   raise SystemExit("Strict release: run identity does not match candidate")
 
