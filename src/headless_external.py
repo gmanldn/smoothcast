@@ -417,7 +417,7 @@ class ExternalPlayback:
                     self._total, self._provenance = 0.0, "unknown"
             if fresh:
                 self._tracker = playback_state.external_display_clock(
-                    info, state, metadata, generation=generation)
+                    info, state, metadata, generation=generation, clock=self._clock)
             else:
                 self._tracker.duration = self._total
             self._label = observation.label(
