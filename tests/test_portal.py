@@ -550,7 +550,13 @@ def test_dashboard_html_is_local_and_contains_no_pin_or_status_data(rig):
     assert "Select Resume to retry" in page
     assert "Audio always goes into Up Next" in page
     assert "compatible video may start playing" in page
-    assert 'id="videoFile" type="file" accept=".mp4,.m4v,.mkv,.mov,.avi,.webm,.ts,.mpeg,.mpg,.wmv,.mp3,.aac,.m4a,.flac,.ogg,.opus,.wav,.aiff,.aif" multiple' in page
+    from portal_upload_names import AUDIO_SUFFIXES, VIDEO_SUFFIXES
+    for field in ("videoFile", "smartUploadFiles"):
+        tag = re.search(r'<input\b[^>]*\bid="' + field + r'"[^>]*>', page)
+        assert tag is not None
+        accepted = re.search(r'\baccept="([^"]+)"', tag.group())
+        assert accepted is not None and "multiple" in tag.group()
+        assert set(accepted.group(1).split(",")) == AUDIO_SUFFIXES | VIDEO_SUFFIXES
     assert "while(batchIndex<batchFiles.length" in page
     assert "six-digit House PIN" in page
     assert 'inputmode="numeric"' in page

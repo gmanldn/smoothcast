@@ -1257,7 +1257,7 @@ function paintIncoming(){
       cancel:own?{kind:"upload"}:null});
   }
   localUploads.forEach((l,i)=>{if(l&&!seen.has(l.transferId))rows.push({id:"l"+i+"|"+l.name,cls:"incoming",title:l.name,stage:l.stage,
-    received:l.received,size:l.size,kind:/\.(mp3|aac|m4a|flac|ogg|opus|wav|aiff|aif)$/i.test(l.name)?"audio":"video",source:"This device → room",local:i===localUploadIndex&&l.stage!=="waiting",note:"From this device",cancel:{kind:"upload"}})});
+    received:l.received,size:l.size,kind:/\.(mp3|aac|m4a|flac|ogg|opus|wav|aiff|aif|wma|oga|mka)$/i.test(l.name)?"audio":"video",source:"This device → room",local:i===localUploadIndex&&l.stage!=="waiting",note:"From this device",cancel:{kind:"upload"}})});
   for(const job of queueLinkJobs)rows.push({id:"j"+job.id,cls:"incoming",title:job.title||"Download",stage:job.stage,
     received:Number.isSafeInteger(job.received)?job.received:null,size:Number.isSafeInteger(job.total)?job.total:0,rate:job.rate,elapsed:job.elapsed,kind:job.kind,source:job.executor||"Link acquisition",note:"Link download",cancel:job.can_cancel?{kind:"link",id:String(job.id)}:null,cancelling:!!job.cancelling});
   for(const copy of queueLibraryCopies)rows.push({id:"m"+copy.id,cls:"incoming",title:copy.title||"Shared media",stage:"copying",received:Number.isSafeInteger(copy.received)?copy.received:null,size:Number.isSafeInteger(copy.size)?copy.size:0,source:copy.origin||"Mesh peer",note:"Shared-library copy"});
@@ -2715,7 +2715,7 @@ async function smartUploadRun(){
   const files=Array.from($("smartUploadFiles").files),session=csrf;
   if(!smartTransfer){
     if(!files.length)return;
-    if(files.some(f=>!validUploadProgress(0,f.size)||!/\.(mp4|m4v|mkv|mov|avi|webm|ts|mpeg|mpg|wmv|mp3|aac|m4a|flac|ogg|opus|wav|aiff|aif)$/i.test(f.name))){
+    if(files.some(f=>!validUploadProgress(0,f.size)||!/\.(mp4|m4v|mkv|mov|avi|webm|ts|mpeg|mpg|wmv|m2ts|mts|vob|flv|ogv|3gp|3g2|mp3|aac|m4a|flac|ogg|opus|wav|aiff|aif|wma|oga|mka)$/i.test(f.name))){
       showError("smartUploadStatus","Choose non-empty supported video or audio files.");return;
     }
     smartTransfer={files,index:0,id:null,digest:null,session};
@@ -2888,7 +2888,7 @@ $("videoFile").addEventListener("change",()=>{
   // #4000 ruling 3: read the first few lengths now, so the upload never waits on a header.
   for(const picked of Array.from($("videoFile").files).slice(0,3))void lengthFor(picked);
   if(quick&&file){
-    if($("videoFile").files.length!==1||/\.(mp3|aac|m4a|flac|ogg|opus|wav|aiff|aif)$/i.test(file.name)){
+    if($("videoFile").files.length!==1||/\.(mp3|aac|m4a|flac|ogg|opus|wav|aiff|aif|wma|oga|mka)$/i.test(file.name)){
       $("uploadQueue").checked=true;updateUploadControls();
       showError("uploadStatus","Choose one video for Cast Now. Audio and batches can be added to Up Next.");return;
     }

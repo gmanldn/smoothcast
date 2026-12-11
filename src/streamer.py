@@ -169,10 +169,10 @@ VAAPI_TEN_BIT = frozenset({"yuv420p10le", "p010le"})
 
 VIDEO_EXTS = {
     ".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v", ".ts",
-    ".mpeg", ".mpg", ".wmv", ".flv", ".ogv",
+    ".mpeg", ".mpg", ".wmv", ".flv", ".ogv", ".m2ts", ".mts", ".vob", ".3gp", ".3g2",
 }
 AUDIO_EXTS = {
-    ".mp3", ".aac", ".m4a", ".flac", ".ogg", ".opus", ".wav", ".aiff", ".aif",
+    ".mp3", ".aac", ".m4a", ".flac", ".ogg", ".opus", ".wav", ".aiff", ".aif", ".wma", ".oga", ".mka",
 }
 MEDIA_EXTS = VIDEO_EXTS | AUDIO_EXTS
 DIRECT_EXTS = {".mp4", ".m4v", ".mov"}
