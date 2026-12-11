@@ -44,7 +44,7 @@ class LocalProbeHarvester:
         with self._lock:
             if identity in self._pending or len(self._pending) >= MAX_PENDING:
                 return
-            if identity in self._recent:
+            if self._recent.get(identity) is True:
                 self._recent.move_to_end(identity)
                 return
             self._pending.add(identity)
@@ -69,13 +69,21 @@ class LocalProbeHarvester:
                 with self._lock:
                     self._pending.discard(identity)
                     if saved:
-                        self._recent[identity] = None
+                        self._recent[identity] = summary is not None
                         while len(self._recent) > MAX_RECENT:
                             self._recent.popitem(last=False)
 
         try:
             summary = media_index.parse_probe(data)
             facts = summary.facts if summary is not None else media_probe_facts.extract(data)
+            with self._lock:
+                if summary is None and identity in self._recent:
+                    # Technical-only evidence is useful, but never marks a
+                    # finite timeline as complete. Suppress duplicate partial
+                    # observations without blocking a later measured length.
+                    self._recent.move_to_end(identity)
+                    self._pending.discard(identity)
+                    return
             if summary is not None or facts:
                 admitted = self.submit(work)
                 if isinstance(admitted, Future):
