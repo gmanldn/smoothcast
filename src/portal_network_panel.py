@@ -24,7 +24,7 @@ _PANEL = r"""
 #netPanel .net-live{display:inline-flex;align-items:center;gap:7px;font-size:.76rem;font-weight:650;color:var(--muted)}
 #netPanel .net-live i{width:8px;height:8px;border-radius:50%;background:var(--ok)}
 #netMap{display:block;width:100%;height:auto;max-height:440px;margin-top:8px;border-radius:var(--r-md);background:radial-gradient(ellipse at 50% 45%,color-mix(in srgb,var(--boot-glow-from) 30%,transparent),transparent 70%),var(--bg)}
-#netMapScroll{overflow-x:auto}
+#netMapScroll{overflow-x:auto}#netMapScroll:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 @media(max-width:640px){#netMap{min-width:620px}#netMap text{font-size:14px}#netMap .sub{font-size:12px}}
 #netMap text{font-family:var(--font);fill:var(--text);font-size:12px}
 #netMap .sub{fill:var(--muted);font-size:10.5px}
@@ -96,7 +96,7 @@ _PANEL = r"""
 </style>
 <div id="netPanel">
 <section class="net-card" aria-labelledby="netMapHeading"><div class="net-head"><h3 id="netMapHeading">Live map</h3><span class="net-live" id="netLive" role="status"><i aria-hidden="true"></i><span id="netLiveText">Waiting for the room…</span></span></div>
-<div id="netMapScroll"><svg id="netMap" viewBox="0 0 720 400" role="img" aria-labelledby="netMapSummary"><title id="netMapSummary">Map of this room's network</title></svg></div>
+<div id="netMapScroll" tabindex="0" role="region" aria-label="Scrollable live network map"><svg id="netMap" viewBox="0 0 720 400" role="img" aria-labelledby="netMapSummary"><title id="netMapSummary">Map of this room's network</title></svg></div>
 <div id="netLegend" aria-hidden="true"><span><i class="k-self"></i>This computer</span><span><i></i>In the mesh</span><span><i class="k-out"></i>Found, not joined</span><span><i class="k-recv"></i>TV, speaker or screen</span><span><i class="k-people"></i>People here</span></div></section>
 <div class="net-two">
 <section class="net-card" aria-labelledby="netMachinesHeading"><div class="net-head"><h3 id="netMachinesHeading">Machines on your network</h3><span id="netMachineCount" class="net-live"></span></div>

@@ -6,6 +6,17 @@ import pytest
 from portal_network_panel import panel_html
 
 
+def test_network_map_scroll_region_is_keyboard_accessible_and_motion_safe():
+    markup = panel_html()
+    assert ('<div id="netMapScroll" tabindex="0" role="region" '
+            'aria-label="Scrollable live network map">' in markup)
+    assert ('#netMapScroll:focus-visible{'
+            'outline:2px solid var(--accent);outline-offset:2px}' in markup)
+    assert '#netMapScroll{overflow-x:auto}' in markup
+    assert '@media(max-width:640px){#netMap{min-width:620px}' in markup
+    assert '@media(prefers-reduced-motion:no-preference)' in markup
+
+
 @pytest.mark.skipif(not shutil.which("node"), reason="Node.js unavailable")
 def test_network_measurement_freshness_and_delayed_session_fence():
     script = panel_html().split("<script>", 1)[1].split("</script>", 1)[0]
