@@ -2824,7 +2824,7 @@ def resume_queued_shipment(task: dict) -> int:
                         return 7
                 title = git("log", "-1", "--format=%s", source).strip()[:240]
                 created = gh_cli("pr", "create", "--repo", REPO, "--head", branch, "--base", "develop",
-                                 "--title", title, "--body",
+                                 "--title", title, "--label", QUEUE_LABEL, "--body",
                                  f"Refs #{task['issue']}\n\nQueued source SHA: {source}\n"
                                  f"Source checks: {receipt.get('verification', 'not run (unverified)')}\n"
                                  "Serial coordinator owns PATCH allocation; integrated tree unverified.")

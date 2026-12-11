@@ -155,6 +155,10 @@ def queue_pr(monkeypatch, remote, task):
             assert receipt["queued"] is True
             assert run(remote, "rev-parse", f"refs/heads/{branch}") == source
             state.update(creates=state["creates"] + 1, source=source)
+            # The label is applied atomically by create; the edit stays a fallback.
+            if "--label" in args and args[args.index("--label") + 1] == agent.QUEUE_LABEL:
+                state["labels"] += 1
+                state["label_on_create"] = True
             return subprocess.CompletedProcess(args, 0, "https://example.invalid/pull/9", "")
         elif cmd == ("pr", "view"):
             payload = {"number": 9, "headRefName": branch, "headRefOid": state["source"],
@@ -166,6 +170,7 @@ def queue_pr(monkeypatch, remote, task):
         elif cmd == ("pr", "edit"):
             assert agent.private_task()["pending_pr"]["pr"] == 9
             state["labels"] += 1
+            state["edits"] = state.get("edits", 0) + 1
             return subprocess.CompletedProcess(args, 0, "", "")
         else:
             pytest.fail(f"unexpected queue operation: {args}")
@@ -604,6 +609,23 @@ def test_claim_freshness_rejects_rival_and_reclaims_expired(monkeypatch):
     monkeypatch.setattr(agent, "cmd_claim", lambda args: reclaimed.append(args.number) or 0)
     assert agent.ensure_live_task_claim(task) is True
     assert reclaimed == [584]
+
+
+def test_queue_pr_is_created_with_label_and_needs_no_edit(monkeypatch, tmp_path):
+    remote, first, worker = seed_git(tmp_path)
+    monkeypatch.setattr(agent, "ROOT", worker)
+    task = ticket(worker)
+    monkeypatch.setattr(agent, "private_task", lambda: task)
+    monkeypatch.setattr(agent, "gh", lambda *args: {"state": "open"})
+    monkeypatch.setattr(agent, "ensure_live_task_claim", lambda *a, **kw: True)
+    monkeypatch.setattr(agent, "persist_private_task", lambda task: True)
+    state = queue_pr(monkeypatch, remote, task)
+    commit(worker, "native_result.txt", "finished\n")
+    args = agent.build_parser().parse_args(["ship", "--skip-checks"])
+    agent.cmd_ship(args)
+    assert state["creates"] == 1
+    assert state.get("label_on_create") is True
+    assert state.get("edits", 0) == 0
 
 
 def test_legacy_assign_patch_flag_does_not_allocate(monkeypatch, tmp_path):
