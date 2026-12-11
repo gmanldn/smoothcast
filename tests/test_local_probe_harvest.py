@@ -127,7 +127,7 @@ def test_partial_probe_can_upgrade_to_finite_timeline_without_rehashing_duplicat
     assert reopened.get_facts("qh:example")["streams"][0]["codec_name"] == "hevc"
     harvester.observe(path, identity, probe("N/A"))
     harvester.observe(path, identity, probe())
-    assert not work and len(hashes) == 2
+    assert not work and len(hashes) == 1
 
 
 def test_file_replaced_during_hash_cannot_inherit_probe(tmp_path):
@@ -197,3 +197,88 @@ def test_partial_facts_accumulate_without_inventing_tracks_or_accepting_bad_sche
     assert index.get_facts(key) == {}
     assert index.put_facts(key, {"size": 12})
     assert index.get_facts(key) == {"size": 12}
+
+
+@pytest.mark.parametrize("duration", ["120", "N/A"])
+def test_richer_probe_updates_recognised_media_without_rehash(tmp_path, duration):
+    path = tmp_path / "film.mkv"
+    path.write_bytes(b"a" * 12)
+    index = MediaIndexStore(tmp_path / "index")
+    work, hashes = [], []
+    harvester = LocalProbeHarvester(index=index, submit=lambda fn: work.append(fn) or True,
+                                   key_of=lambda p: hashes.append(p) or "qh:example")
+    identity = file_identity(path)
+    initial = probe(duration)
+    initial["format"]["tags"] = {"title": "Example"}
+    harvester.observe(path, identity, initial)
+    work.pop()()
+    later = probe("N/A")
+    later["format"]["tags"] = {"genre": "Drama"}
+    later["format"]["bit_rate"] = "123456"
+    harvester.observe(path, identity, later)
+    assert len(work) == 1
+    work.pop()()
+    assert len(hashes) == 1
+    reopened = MediaIndexStore(index.root)
+    known = reopened.get_facts("qh:example")
+    assert known["tags"] == {"title": "Example", "genre": "Drama"}
+    assert known["bit_rate"] == 123456
+    timeline = reopened.get("qh:example")
+    assert (timeline.duration if timeline else None) == (120 if duration == "120" else None)
+    for observation in (initial, later, initial, later):
+        harvester.observe(path, identity, observation)
+    assert not work and len(hashes) == 1
+
+
+def test_cached_content_key_is_not_reused_after_file_replacement(tmp_path):
+    path = tmp_path / "film.mkv"
+    path.write_bytes(b"a" * 12)
+    index = MediaIndexStore(tmp_path / "index")
+    work, hashes = [], []
+
+    def key_of(p):
+        hashes.append(p.read_bytes())
+        return "qh:old" if hashes[-1] == b"a" * 12 else "qh:new"
+
+    harvester = LocalProbeHarvester(index=index, submit=lambda fn: work.append(fn) or True,
+                                   key_of=key_of)
+    identity = file_identity(path)
+    harvester.observe(path, identity, probe())
+    work.pop()()
+    richer = probe("N/A")
+    richer["format"]["tags"] = {"genre": "Drama"}
+    harvester.observe(path, identity, richer)
+    assert len(work) == 1
+    path.write_bytes(b"b" * 13)
+    work.pop()()
+    assert "tags" not in index.get_facts("qh:old")
+    assert index.get_facts("qh:new") == {}
+    harvester.observe(path, file_identity(path), richer)
+    work.pop()()
+    assert hashes == [b"a" * 12, b"b" * 13]
+    assert index.get_facts("qh:new")["tags"] == {"genre": "Drama"}
+
+
+def test_failed_richer_save_does_not_mark_evidence_known(tmp_path, monkeypatch):
+    path = tmp_path / "film.mkv"
+    path.write_bytes(b"a" * 12)
+    index = MediaIndexStore(tmp_path / "index")
+    work, hashes = [], []
+    harvester = LocalProbeHarvester(index=index, submit=lambda fn: work.append(fn) or True,
+                                   key_of=lambda p: hashes.append(p) or "qh:example")
+    identity = file_identity(path)
+    harvester.observe(path, identity, probe())
+    work.pop()()
+    richer = probe("N/A")
+    richer["format"]["tags"] = {"genre": "Drama"}
+    real_put = index.put_facts
+    monkeypatch.setattr(index, "put_facts", lambda *_: False)
+    harvester.observe(path, identity, richer)
+    work.pop()()
+    assert "tags" not in index.get_facts("qh:example")
+    monkeypatch.setattr(index, "put_facts", real_put)
+    harvester.observe(path, identity, richer)
+    assert len(work) == 1
+    work.pop()()
+    assert index.get_facts("qh:example")["tags"] == {"genre": "Drama"}
+    assert len(hashes) == 1
