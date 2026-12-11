@@ -15,6 +15,7 @@ import portal_host_receivers
 import portal_sender_http
 from cast_portal_queue import PortalQueueController
 from portal_errors import PortalRequestError
+from settings import RoomSettings
 
 TRANSPORT_OPERATIONS = frozenset({"play_pause", "stop", "seek", "volume", "mute"})
 
@@ -104,7 +105,7 @@ class HeadlessOpsMixin:
             if operation == "settings_read":
                 return portal_host_ops.settings_read(self.cfg)
             if operation == "room_rename":
-                previous = self.cfg.get("room_name")
+                previous = RoomSettings.from_config(self.cfg).name
                 renamed = portal_host_ops.room_rename(self.cfg, payload, save=self._save)
                 if renamed["name"] == previous and getattr(server, "confirm_room_name", None) is not None:
                     # Retry an earlier unconfirmed write, even if the in-memory name is unchanged.
