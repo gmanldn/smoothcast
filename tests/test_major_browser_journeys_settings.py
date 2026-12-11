@@ -284,8 +284,9 @@ def _fail_op(page, path, method, match, message):
     page.route(lambda url: url.split("?", 1)[0].endswith(path), handle)
 
 
-def _confirm(page):
-    page.on("dialog", lambda dialog: dialog.accept())  # confirm() is auto-dismissed otherwise
+def _confirm(guest, *prefixes):
+    # The guest's own dialog handler dismisses unexpected dialogs first; name the confirm to accept.
+    guest.accept_confirms = prefixes
 
 
 # One write per host panel, failed at its own route and op, must say so in that panel (#3587).
@@ -318,7 +319,7 @@ def test_every_host_panel_shows_its_failed_write(panel):
                                  "transfer": "hostMaintenance"}.get(panel, "roomAccessPanel"))
             if panel == "room-lock":  # the toggle is usable only once the lock state is known
                 page.locator("#roomLockToggle:enabled").wait_for(timeout=8000)
-            _confirm(page)
+            _confirm(host, "Sign everyone out?")
             _fail_op(page, path, "GET" if path == "/api/export" else "POST", match, "Injected failure (test)")
             page.evaluate(trigger)
             page.wait_for_function("sel => /Injected failure \\(test\\)/.test(document.querySelector(sel).textContent)",
