@@ -122,3 +122,29 @@ def test_search_indexes_rich_fields_and_excludes_expired_rows(tmp_path):
 
     now[0] += TTL
     assert MetadataCache(path, clock=lambda: now[0]).search("night") == []
+
+
+def test_every_cache_connection_uses_the_shared_interactive_budget(tmp_path, monkeypatch):
+    import sqlite_busy
+
+    budgets, raw = [], []
+    real_bounded, real_connect = sqlite_busy.connect_bounded, sqlite3.connect
+
+    def bounded(database, budget="background", **kwargs):
+        budgets.append(budget)
+        return real_bounded(database, budget, **kwargs)
+
+    def connect(*args, **kwargs):
+        raw.append(args)
+        return real_connect(*args, **kwargs)
+
+    monkeypatch.setattr(sqlite_busy, "connect_bounded", bounded)
+    monkeypatch.setattr(sqlite3, "connect", connect)
+    cache = MetadataCache(tmp_path / "external.sqlite3", clock=lambda: NOW)
+    query = ("film", "The Long Way Home", 2024, 0)
+    assert cache.put(query, _film(101, "The Long Way Home"))
+    assert cache.get_identity("apple:movie:101")["title"] == "The Long Way Home"
+    assert cache.search("long way")
+    # put, get_identity and search each open exactly one connection, all through the helper.
+    assert budgets == ["interactive"] * 3
+    assert len(raw) == len(budgets)
