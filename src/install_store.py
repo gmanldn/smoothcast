@@ -472,17 +472,22 @@ def _redact_value(value: Any) -> Any:
     return value
 
 
-def append_activity(event_type: str, details: dict[str, Any] | None = None,
-                    *, path: Path | None = None, limit: int = ACTIVITY_LIMIT) -> int:
-    """Append one compact event, trim oldest rows, and return its row id."""
+def _activity_payload(event_type: str, details: dict[str, Any] | None) -> str:
     if not isinstance(event_type, str) or not event_type or len(event_type) > 64:
         raise ValueError("event_type must contain 1 to 64 characters")
-    if limit < 1:
-        raise ValueError("limit must be positive")
     payload = json.dumps(_redact_value(details or {}), ensure_ascii=True,
                          separators=(",", ":"), sort_keys=True)
     if len(payload) > DETAIL_LIMIT:
         raise ValueError(f"activity details exceed {DETAIL_LIMIT} characters")
+    return payload
+
+
+def append_activity(event_type: str, details: dict[str, Any] | None = None,
+                    *, path: Path | None = None, limit: int = ACTIVITY_LIMIT) -> int:
+    """Append one compact event, trim oldest rows, and return its row id."""
+    if limit < 1:
+        raise ValueError("limit must be positive")
+    payload = _activity_payload(event_type, details)
     _refuse_privileged_default_store(path)
     target = Path(path) if path is not None else database_path()
     connection = _connect(target)
@@ -501,6 +506,37 @@ def append_activity(event_type: str, details: dict[str, Any] | None = None,
         connection.commit()
         return int(cursor.lastrowid)
     except BaseException:  # noqa: BLE001 - roll back the transaction on any failure, then re-raise
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
+
+
+def append_activity_batch(events: tuple[tuple[str, dict[str, Any]], ...],
+                          *, path: Path | None = None) -> int:
+    """Persist one recorder batch atomically and trim activity once per transaction."""
+    if not events:
+        return 0
+    prepared = [(event_type, _activity_payload(event_type, details))
+                for event_type, details in events]
+    _refuse_privileged_default_store(path)
+    target = Path(path) if path is not None else database_path()
+    connection = _connect(target)
+    try:
+        connection.executemany(
+            "INSERT INTO activity(occurred_at, event_type, details_json) VALUES (?, ?, ?)",
+            ((time.time(), event_type, payload) for event_type, payload in prepared),
+        )
+        connection.execute(
+            "DELETE FROM activity WHERE (occurred_at, id) <= "
+            "(SELECT occurred_at, id FROM activity ORDER BY occurred_at DESC, id DESC LIMIT 1 OFFSET ?)",
+            (ACTIVITY_LIMIT,),
+        )
+        connection.execute("DELETE FROM activity WHERE occurred_at < ?",
+                           (time.time() - ACTIVITY_MAX_AGE_S,))
+        connection.commit()
+        return len(prepared)
+    except BaseException:  # noqa: BLE001 - roll back the complete batch on any failure
         connection.rollback()
         raise
     finally:
@@ -539,6 +575,7 @@ def start_activity_recorder(*, runtime=None, after_drain=None) -> None:
 
         _recorder = activity_recorder.start(
             lambda event_type, details: append_activity(event_type, details),
+            batch_sink=lambda events: append_activity_batch(events),
             after_drain=after_drain,
             **({} if runtime is None else {"runtime": runtime}))
     except Exception:  # noqa: BLE001 - diagnostics must never affect activation or playback
