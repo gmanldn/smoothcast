@@ -145,12 +145,12 @@ def test_transcode_route_maps_exactly_the_chosen_streams(tmp_path):
     from portal_local_rendition import MAX_BYTES, command
     built = command("ffmpeg", tmp_path / "in.mkv", tmp_path / "out.mp4", "video", MAX_BYTES,
                     route=Route("transcode", 0, 2))
-    assert [built[i + 1] for i, arg in enumerate(built) if arg == "-map"] == ["0:0", "0:2?"]
+    assert [built[i + 1] for i, arg in enumerate(built) if arg == "-map"] == ["0:0", "0:2"]
     assert built[built.index("-c:v") + 1] == "libx264"
     assert built[built.index("-c:a") + 1] == "aac"
     audio_only = command("ffmpeg", tmp_path / "in.mkv", tmp_path / "out.m4a", "audio", MAX_BYTES,
                          route=Route("transcode", None, 3))
-    assert [audio_only[i + 1] for i, arg in enumerate(audio_only) if arg == "-map"] == ["0:3?"]
+    assert [audio_only[i + 1] for i, arg in enumerate(audio_only) if arg == "-map"] == ["0:3"]
 
 
 @pytest.mark.parametrize("kind,route", [
@@ -169,7 +169,7 @@ def test_invalid_selection_is_rejected(tmp_path, kind, route):
 def test_single_stream_transcode_routes_stay_valid(tmp_path):
     from portal_local_rendition import MAX_BYTES, command, rendition_key
     for kind, route, maps in (("video", Route("transcode", 0, None), ["0:0"]),
-                              ("audio", Route("transcode", None, 3), ["0:3?"])):
+                              ("audio", Route("transcode", None, 3), ["0:3"])):
         assert rendition_key("a" * 64, kind, route=route)
         built = command("ffmpeg", tmp_path / "in.mkv", tmp_path / "out.mp4", kind, MAX_BYTES,
                         route=route)
@@ -614,3 +614,13 @@ def test_soundtrack_picker_rules_and_requests():
                             capture_output=True, text=True, timeout=20)
     assert result.returncode == 0 and result.stdout.strip() == "ok", result.stderr + result.stdout
 
+
+
+def test_selected_audio_cache_cannot_reuse_legacy_optional_map():
+    import hashlib
+    from portal_local_rendition import rendition_key
+    digest = "a" * 64
+    old = hashlib.sha256(f"local-transcode-mp4-v1:0:2:video:{digest}".encode("ascii")).hexdigest()
+    assert rendition_key(digest, "video", route=Route("transcode", 0, 2)) != old
+    silent = hashlib.sha256(f"local-transcode-mp4-v1:0:None:video:{digest}".encode("ascii")).hexdigest()
+    assert rendition_key(digest, "video", route=Route("transcode", 0, None)) == silent
