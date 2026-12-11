@@ -22,6 +22,7 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+import stat
 
 from mesh_ports import Clock, TimerHandle
 
@@ -336,8 +337,17 @@ class DurableVoter:
                          json.dumps(sorted(config.voters), separators=(",", ":")))
 
     def _connect(self) -> sqlite3.Connection:
-        if self.path.is_symlink():
+        try:
+            info = self.path.lstat()
+        except FileNotFoundError:
+            raise sqlite3.OperationalError("vote database is missing") from None
+        if stat.S_ISLNK(info.st_mode):
             raise ValueError("vote database must not be a symlink")
+        # SQLite's rollback journal is named from the database pathname.
+        # Hard-link aliases can use different journals for the same bytes;
+        # never grant a durable vote through that ambiguous configuration.
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise ValueError("vote database must be a regular, unlinked file")
         # Never implicitly create or reset election state on restart.
         db = sqlite3.connect(self.path.as_uri() + "?mode=rw", uri=True,
                              isolation_level=None, timeout=0.25)
