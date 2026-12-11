@@ -81,11 +81,17 @@ def test_find_torrent_groups_work_by_keyboard_on_a_320px_phone():
     try:
         with chromium() as browser:
             ann = Guest(browser, room, "Ann", (320, 640))
-            ann.page.evaluate("localStorage.setItem('sc_magnet_fallback','0')")
             ann.open("findPanel")
             ann.page.locator("#findInput").fill("sherlock homes")
             _search(ann)
             page = ann.page
+            assert page.locator("#findSubmit").inner_text() == "SmartFind"
+            assert page.locator("#findSubmit").get_attribute("data-entry-action") == "true"
+            assert page.locator("#youtubeSearch").inner_text() == "YouTube"
+            assert page.locator("#magnetSearch").inner_text() == "Magnet"
+            assert page.locator("#magnetAuto").count() == 0
+            field = page.locator("#findInput").bounding_box()
+            assert page.locator("#findSubmit").bounding_box()["y"] >= field["y"] + field["height"]
             assert provider.queries == ["sherlock homes"]
 
             # All four owner categories, in owner order, each with its count.
@@ -160,7 +166,6 @@ def test_find_kind_chips_filter_loaded_torrent_groups_without_a_new_query():
     try:
         with chromium() as browser:
             ann = Guest(browser, room, "Ann", (390, 844))
-            ann.page.evaluate("localStorage.setItem('sc_magnet_fallback','0')")
             ann.open("findPanel")
             page = ann.page
             page.locator("#findInput").fill("sherlock homes")
@@ -224,7 +229,6 @@ def test_repeat_search_updates_seed_counts_in_place_without_losing_focus_or_stat
     try:
         with chromium() as browser:
             ann = Guest(browser, room, "Ann", (390, 844))
-            ann.page.evaluate("localStorage.setItem('sc_magnet_fallback','0')")
             ann.open("findPanel")
             page = ann.page
             page.locator("#findInput").fill("sherlock homes")
@@ -310,7 +314,6 @@ def test_failed_refresh_marks_kept_counts_as_old_and_a_filter_never_hides_it():
     try:
         with chromium() as browser:
             ann = Guest(browser, room, "Ann", (390, 844))
-            ann.page.evaluate("localStorage.setItem('sc_magnet_fallback','0')")
             ann.open("findPanel")
             page = ann.page
             page.locator("#findInput").fill("sherlock homes")
