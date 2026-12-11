@@ -159,7 +159,7 @@ def test_find_has_explicit_sources_and_recovery_controls():
         assert html.count(f'id="{ident}"') == 1
     assert 'role="search" aria-label="Search shared libraries"' in html
     assert 'id="youtubeSearch" type="button"' in html
-    assert 'search shared libraries, then YouTube, then open-media torrents' in html
+    assert 'SmartFind searches shared libraries, then YouTube and open-media torrents' in html
     assert 'input.dispatchEvent(new Event("input"));run()' in html
     assert 'if(ul.children.length)out.append(h,ul)' in html
     assert 'if(current!==generation||csrf!==session)return;' in html
@@ -169,25 +169,25 @@ def test_find_has_explicit_sources_and_recovery_controls():
 
 def test_find_open_torrents_are_explicit_and_use_existing_acquisition():
     html = page()
-    for ident in ("magnetSearch", "magnetAuto", "magnetResultsPanel", "magnetAuthorised"):
+    for ident in ("magnetSearch", "magnetResultsPanel", "magnetAuthorised"):
         assert html.count(f'id="{ident}"') == 1
-    assert 'id="magnetAuto" type="checkbox" checked' in html
-    assert 'localStorage.getItem("sc_magnet_fallback")!=="0"' in html
-    assert 'id="findSubmit">Find</button><button id="findClear"' in html
-    assert 'id="youtubeSearch" type="button" aria-describedby=' in html
-    assert 'id="magnetSearch" type="button" aria-describedby=' in html
+    assert 'id="magnetAuto"' not in html
+    assert 'sc_magnet_fallback' not in html
+    assert 'id="findSubmit" data-entry-action="true" aria-describedby="smartFindHint">SmartFind</button>' in html
+    assert html.index('id="findInput"') < html.index('id="findSubmit"') < html.index('id="youtubeSearch"') < html.index('id="magnetSearch"')
+    assert 'id="youtubeSearch" type="button" class="secondary" aria-describedby=' in html
+    assert 'id="magnetSearch" type="button" class="secondary" aria-describedby=' in html
     assert 'input.addEventListener("sc-youtube-miss",fallback)' in html
     assert 'input.addEventListener("sc-local-miss",()=>request(true))' in html
     assert 'input.addEventListener("sc-local-hit",()=>request(true))' in html
     assert 'input.addEventListener("sc-youtube-hit",fallback)' in html
-    assert 'sc_magnet_fallback' in html
     assert 'post("/api/search/magnets",{q:job.q})' in html
     assert 'url:"magnet:?xt=urn:btih:"+result.id' in html
     assert 'job.generation===generation&&csrf===job.session' in html
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="Node.js required")
-def test_explicit_find_completion_once_and_magnet_opt_in():
+def test_explicit_smartfind_completion_once_and_magnet_cascade():
     html = page()
     start = html.index("let cascadeStarted=false;")
     complete = html[start:html.index("    if(!session)return;", start)]
@@ -199,7 +199,7 @@ let events=0, requests=0;
 let csrf="paired",session=csrf,typed="Open film",localReceived=false,localHit=false;
 let kind="",availableOnly=false,live=true,external=false;
 let lastRequested=null,lastAutomatic=null;
-const auto={checked:false},linkCapabilities={magnet_search:true};
+const linkCapabilities={magnet_search:true};
 const current=()=>live&&csrf===session;
 const input={value:typed,dispatchEvent(e){assert.ok(["sc-local-miss","sc-local-hit"].includes(e.type));events++;fallback()}};
 function request(){requests++;lastRequested=input.value.trim()}
@@ -208,18 +208,18 @@ function request(){requests++;lastRequested=input.value.trim()}
 function newSearch(){cascadeStarted=false;lastRequested=null;lastAutomatic=null}
 complete();assert.equal(events,0);
 localReceived=true;complete();assert.equal(events,0);assert.equal(requests,0);
-external=true;complete();assert.equal(events,1);assert.equal(requests,0);
-auto.checked=true;complete();assert.equal(events,1);assert.equal(requests,0);
-newSearch();localHit=true;complete();complete();assert.equal(events,2);assert.equal(requests,1);
+external=true;complete();assert.equal(events,1);assert.equal(requests,1);
+complete();assert.equal(events,1);assert.equal(requests,1);
+newSearch();localHit=true;complete();complete();assert.equal(events,2);assert.equal(requests,2);
 newSearch();localHit=false;localReceived=false;complete();complete();
-assert.equal(events,3);assert.equal(requests,2); // failed local lookup still advances
+assert.equal(events,3);assert.equal(requests,3); // failed local lookup still advances
 newSearch();typed="artist:local";input.value=typed;
-complete();assert.equal(requests,2);
-typed="Another film";input.value=typed;kind="film";complete();assert.equal(requests,2);
-kind="";availableOnly=true;complete();assert.equal(requests,2);
-availableOnly=false;live=false;complete();assert.equal(requests,2);
-live=true;input.value="Changed query";complete();assert.equal(requests,2);
-input.value=typed;complete();assert.equal(requests,3);
+complete();assert.equal(requests,3);
+typed="Another film";input.value=typed;kind="film";complete();assert.equal(requests,3);
+kind="";availableOnly=true;complete();assert.equal(requests,3);
+availableOnly=false;live=false;complete();assert.equal(requests,3);
+live=true;input.value="Changed query";complete();assert.equal(requests,3);
+input.value=typed;complete();assert.equal(requests,4);
 """
     subprocess.run(["node", "-"], input=harness + complete + fallback + checks,
                    text=True, check=True, timeout=30)
@@ -262,24 +262,21 @@ const event=type=>input.dispatchEvent(new Event(type));
 """
     checks = r"""
 (async()=>{
-  assert.equal($("magnetAuto").checked,true);
   event("input");await tick();assert.deepEqual(calls,[]);
   event("sc-find-submit");event("sc-local-miss");await tick();
   assert.deepEqual(calls.map(c=>c[0]),["/api/search/youtube","/api/search/magnets"]);
   assert.equal($("magnetResults").querySelectorAll(".queue-item").length,1);
-  for(const next of ["hit","error","unavailable","optout"]){
+  for(const next of ["hit","error","unavailable"]){
     calls=[];mode=next;linkCapabilities.youtube_search=next!=="unavailable";
-    $("magnetAuto").checked=next!=="optout";
     event("sc-find-submit");event("sc-local-hit");await tick();
-    const expected=next==="unavailable"?["/api/search/magnets"]:next==="optout"?["/api/search/youtube"]:["/api/search/youtube","/api/search/magnets"];
+    const expected=next==="unavailable"?["/api/search/magnets"]:["/api/search/youtube","/api/search/magnets"];
     assert.deepEqual(calls.map(c=>c[0]),expected);
     if(next==="hit"){
       assert.equal($("youtubeResults").children.length,1);
       assert.equal($("magnetResults").querySelectorAll(".queue-item").length,1);
     }
-    if(next==="optout")assert.equal($("magnetResults").children.length,0);
   }
-  calls=[];mode="delay";$("magnetAuto").checked=true;
+  calls=[];mode="delay";
   event("sc-find-submit");event("sc-local-miss");await tick();
   input.value="Another film";event("input");event("sc-find-submit");event("sc-local-miss");
   mode="empty";resolveOld({results:[]});await tick();await tick();

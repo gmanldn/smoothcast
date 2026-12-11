@@ -81,7 +81,8 @@ def store(path: Path, directory: Path, limit_bytes: int, *,
         return "unavailable"
 
 
-def offer(server, path: object, *, limit: Callable[[], int] | None = None) -> threading.Thread | None:
+def offer(server, path: object, *, limit: Callable[[], int] | None = None,
+          on_outcome: Callable[[str], None] | None = None) -> threading.Thread | None:
     """Cache a finished upload in the background; never blocks or raises."""
     directory = cache_dir_for(server)
     if directory is None or not isinstance(path, (str, os.PathLike)):
@@ -96,6 +97,8 @@ def offer(server, path: object, *, limit: Callable[[], int] | None = None) -> th
                                 (limit or cache_policy.configured_mesh_cache_bytes)())
             if outcome in {"full", "unavailable"}:
                 _LOG.info("Upload not added to the mesh cache: %s", outcome)
+            if on_outcome is not None:
+                on_outcome(outcome)
         except Exception:  # noqa: BLE001 - caching is a convenience beside the cast
             error_log.log_throttled("mesh.upload_cache", "Upload could not be copied into the mesh cache",
                                     code="network.mesh_cleanup_failed")
@@ -107,6 +110,32 @@ def offer(server, path: object, *, limit: Callable[[], int] | None = None) -> th
     if worker is None:
         _waiting.release()  # the runtime is closing: this copy is simply not cached
     return worker
+
+
+NOTE_LIMIT = 256
+
+
+def note_outcome(server, upload_id: object, outcome: str) -> None:
+    """Remember that an upload was left out because the cache is full (bounded)."""
+    if not isinstance(upload_id, str):
+        return
+    notes = server.__dict__.setdefault("mesh_cache_notes", {}) if hasattr(server, "__dict__") else None
+    if notes is None:
+        return
+    if outcome == "full":
+        while len(notes) >= NOTE_LIMIT:
+            notes.pop(next(iter(notes)), None)
+        notes[upload_id] = "full"
+    else:
+        notes.pop(upload_id, None)
+
+
+def row_note(server, upload_id: object) -> str:
+    """Plain-words Media pane note for an upload that was not cached, or ''."""
+    notes = getattr(server, "mesh_cache_notes", None)
+    if isinstance(notes, dict) and notes.get(upload_id) == "full":
+        return "not cached: mesh cache full"
+    return ""
 
 
 def key_of(path: object) -> str | None:

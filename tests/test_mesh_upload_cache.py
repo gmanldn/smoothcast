@@ -173,3 +173,23 @@ def test_unexpected_copy_failure_is_catalogued_and_releases_admission(tmp_path, 
     again.join(10)
     assert not again.is_alive()
     assert house_fetch.cached(cache, muc.key_of(source), ".mkv") is not None
+
+
+def test_full_cache_outcome_reaches_the_media_pane_row(tmp_path):
+    import portal_pool
+    import share_ledger
+    source, cache = _upload(tmp_path), tmp_path / "house"
+    server = SimpleNamespace(library_browser=SimpleNamespace(cache_dir=cache),
+                             uploads=SimpleNamespace(root=tmp_path / "uploads", by_id=lambda _i: None),
+                             room=SimpleNamespace(snapshot=lambda: {"participants": []}))
+    upload_id = source.stem
+    ledger = server.share_ledger = share_ledger.ShareLedger(tmp_path / "uploads")
+    ledger.note_started(upload_id, "film.mkv", source.stat().st_size, "Sam", "p1")
+    ledger.note_complete(upload_id)
+    muc.offer(server, source, limit=lambda: 0,
+              on_outcome=lambda o: muc.note_outcome(server, upload_id, o)).join(10)
+    rows, _ = portal_pool._shared_rows(server, "p1")
+    assert rows[0]["note"] == "Uploaded to this computer · not cached: mesh cache full"
+    muc.note_outcome(server, upload_id, "cached")
+    rows, _ = portal_pool._shared_rows(server, "p1")
+    assert rows[0]["note"] == "Uploaded to this computer"

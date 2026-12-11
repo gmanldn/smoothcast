@@ -634,7 +634,7 @@ def test_explicit_find_retains_all_three_source_stages(external_page, local_hit,
         magnet_search_available:true,link_capabilities:{youtube:true,magnet:true}});
       renderLinkJobs({});
       location.hash = "#findPanel";
-      document.getElementById("magnetAuto").checked = true;
+      localStorage.setItem("sc_magnet_fallback","0"); // legacy preference no longer disables SmartFind
     }""")
     page.locator("#findInput").fill("Sintel")
     page.wait_for_function("() => !document.getElementById('findStatus').textContent.includes('Searching') && !!document.getElementById('findStatus').textContent")

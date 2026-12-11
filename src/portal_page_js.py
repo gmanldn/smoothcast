@@ -988,11 +988,13 @@ function updateLinkControls(){
   if(search&&availability){
     const ready=linkCapabilities.youtube_search??linkCapabilities.youtube;
     search.disabled=false;
-    availability.textContent=ready?"Search YouTube explicitly; your house search stays local.":"YouTube search is unavailable. "+linkWorkerExplanation("youtube");
+    availability.hidden=!!ready;
+    availability.textContent=ready?"Search YouTube directly; typing stays local.":"YouTube search is unavailable. "+linkWorkerExplanation("youtube");
   }
   const magnetSearch=$("magnetSearch"),magnetAvailability=$("magnetAvailability");
   if(magnetSearch&&magnetAvailability){
     magnetSearch.disabled=false;
+    magnetAvailability.hidden=!!linkCapabilities.magnet_search&&!!linkCapabilities.magnet;
     magnetAvailability.textContent=linkCapabilities.magnet_search?(linkCapabilities.magnet?"Search titles, artists and subjects across open films and audio.":"Search and copy magnets now; no qualified download worker available."):"Magnet discovery needs a qualified HTTPS search worker and curl. Download readiness is separate.";
   }
   const input=$("linkInput"),consent=$("linkAuthorised"),button=$("linkSubmit"),label=$("linkAvailability");
@@ -3373,9 +3375,9 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
   input.addEventListener("sc-local-hit",()=>request(true));
 })();
 (()=>{
-  const input=$("findInput"),button=$("magnetSearch"),auto=$("magnetAuto"),panel=$("magnetResultsPanel"),
+  const input=$("findInput"),button=$("magnetSearch"),panel=$("magnetResultsPanel"),
     status=$("magnetSearchStatus"),out=$("magnetResults"),consent=$("magnetAuthorised");
-  if(!input||!button||!auto||!panel||!status||!out||!consent)return;
+  if(!input||!button||!panel||!status||!out||!consent)return;
   let generation=0,busy=false,pending=null,lastAutomatic=null,lastRequested=null;
   // #2070: rows keyed by validated infohash, so a repeat search for the shown query
   // updates seed counts in place (focus, collapse and filter survive) instead of re-rendering.
@@ -3384,9 +3386,8 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
   function invalidate(){
     generation++;pending=null;lastAutomatic=null;lastRequested=null;panel.hidden=true;forget();consent.checked=false;
   }
-  try{auto.checked=localStorage.getItem("sc_magnet_fallback")!=="0"}catch(_){}
   function fallback(){
-    if(!auto.checked||!csrf)return;
+    if(!csrf)return;
     const q=input.value.trim();
     if(q.length<3||lastRequested===q||lastAutomatic===q)return;
     lastAutomatic=q;request();
@@ -3522,11 +3523,6 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
   input.addEventListener("sc-find-submit",invalidate);
   input.addEventListener("sc-youtube-miss",fallback);
   input.addEventListener("sc-youtube-hit",fallback);
-  auto.addEventListener("change",()=>{
-    try{localStorage.setItem("sc_magnet_fallback",auto.checked?"1":"0")}catch(_){}
-    if(!auto.checked){invalidate();return}
-    // Re-enabling auto applies to the next explicit Find; never transmit on toggle.
-  });
   button.addEventListener("click",request);
 })();
 // #591: the Home control is always in the sticky app bar. It returns to the top
