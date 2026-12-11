@@ -206,15 +206,19 @@ def test_external_stationary_seek_pushes_new_position(state):
         assert not watch.tick()
 
 
-def test_external_new_session_reanchors_even_with_same_position(monkeypatch):
+@pytest.mark.parametrize("field,old,new", [("media_session_id", 1, 2),
+                                           ("receiver_session_id", "app-a", "app-b")])
+def test_external_new_session_reanchors_even_with_same_position(monkeypatch, field, old, new):
     import position_tracker
     now = [1000.0]
     monkeypatch.setattr(position_tracker.time, "monotonic", lambda: now[0])
     model = he.ExternalPlayback(clock=Clock())
-    sample = {**YOUTUBE, "media_session_id": 1}
+    sample = {**YOUTUBE, "media_session_id": 1, field: old}
     model.observe("tv", sample, ours=False)
+    prior_key = model.media_key()
     now[0] += 4
-    model.observe("tv", {**sample, "media_session_id": 2}, ours=False)
+    model.observe("tv", {**sample, field: new}, ours=False)
+    assert model.media_key() != prior_key
     assert model.snapshot()["position"] == pytest.approx(61.0)
 
 
@@ -1078,3 +1082,21 @@ def test_receiver_artwork_retains_later_approved_cdn_candidate():
     # Do not walk arbitrarily long receiver-provided image lists.
     summary = _metadata_summary({"images": [None] * 8 + [{"url": canonical}]})
     assert "images" not in summary
+
+
+@pytest.mark.parametrize("next_session", ["app-a", "app-b", None])
+def test_sparse_metadata_stays_with_receiver_application_session(next_session):
+    first = {"player_state": "PLAYING", "current_time": 20, "duration": 5400,
+             "title": "Example Film (2020)", "stream_type": "BUFFERED",
+             "app_id": "app", "media_session_id": 1, "content_id": "opaque",
+             "receiver_session_id": "app-a",
+             "media_metadata": {"images": [{"url": "https://image.tmdb.org/t/p/w500/example.jpg"}]}}
+    sparse = {**first, "duration": None, "media_metadata": {},
+              "receiver_session_id": next_session}
+    result = he._continuous_metadata(first, sparse)
+    if next_session == "app-a":
+        assert result["duration"] == 5400
+        assert result["media_metadata"]["images"] == first["media_metadata"]["images"]
+    else:
+        assert result == sparse
+    assert sparse["duration"] is None and sparse["media_metadata"] == {}
