@@ -458,3 +458,46 @@ def test_enrollment_is_not_inherited_by_a_different_root_or_account(tmp_path, mo
     assert other_account != db
     assert not telemetry.developer_command_telemetry.enrolled(other_account)
     assert telemetry.developer_command_telemetry.enrolled(db)
+
+
+@pytest.mark.parametrize("admission", [
+    {"refused": 0, "compacted": 0},
+    {"refused": 262145, "compacted": 2**53 - 1},
+])
+def test_timer_admission_survives_enrolled_persistence_and_publication(tmp_path, monkeypatch, admission):
+    import mesh_cache
+    import version
+
+    db = tmp_path / "install-state.sqlite3"
+    db.touch()
+    telemetry.enroll(db)
+    monkeypatch.setattr(telemetry.time, "time", lambda: 1000)
+    monkeypatch.setattr(version, "RUNNING_REVISION", "b" * 40)
+    sample = control_timing(1000)
+    sample["timer_admission"] = admission
+    assert mesh_cache.persist_control_timing(lambda: sample, "c" * 16, db_path=db)
+    projected = telemetry._control_timing(db, observed_at=1000)
+    assert projected == sample
+    current = dict(entry(1000), control_timing=projected)
+    legacy = dict(entry(999), control_timing=control_timing(999))
+    assert telemetry.valid_snapshot(current)
+    ring = telemetry.advance({"schema": 1, "snapshots": [legacy]}, current)
+    assert json.loads(telemetry.encode(ring))["snapshots"] == [legacy, current]
+    assert "timer_admission" not in legacy["control_timing"]
+
+
+@pytest.mark.parametrize("admission", [
+    None, [], {"refused": 1}, {"refused": True, "compacted": 0},
+    {"refused": -1, "compacted": 0}, {"refused": 0, "compacted": 2**53},
+    {"refused": 1, "compacted": 1, "private": "SECRET"},
+    {"refused": "1", "compacted": 0},
+])
+def test_invalid_timer_admission_never_exported(tmp_path, admission):
+    db = tmp_path / "install-state.sqlite3"
+    db.touch()
+    telemetry.enroll(db)
+    sample = control_timing(1000)
+    sample["timer_admission"] = admission
+    telemetry.store.Store(tmp_path / "control-timing.json").write(sample)
+    assert telemetry._control_timing(db, observed_at=1000) is None
+    assert not telemetry.valid_snapshot(dict(entry(1000), control_timing=sample))
