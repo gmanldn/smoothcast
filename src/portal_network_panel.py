@@ -440,8 +440,8 @@ _PANEL = r"""
       return;
     }
     selectedNodeId=selection;select.value=selection;
-    put("netNodeCount",plural(nodes.length,"mesh computer")+" match current filters · "+plural(all.length,"mesh computer")+" in feed");
     name.textContent=String(chosen.name||"SmoothCast computer");
+    put("netNodeCount",plural(nodes.length,"mesh computer")+" match current filters · "+plural(all.length,"mesh computer")+" in feed · selected: "+name.textContent);
     const membership=chosen.role==="Leaving"?"Leaving mesh":"Joined mesh";
     summary.textContent=[membership,chosen.headline].filter(value=>typeof value==="string"&&value).join(" · ")||"Node status not reported";
     const values=(key)=>Array.isArray(chosen[key])?chosen[key].filter(value=>typeof value==="string"&&value):[];
