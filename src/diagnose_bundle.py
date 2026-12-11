@@ -39,8 +39,14 @@ def collect(root: Path, *, app_version: str = "", capabilities: dict | None = No
         supervised = supervisor_health.live_snapshot()   # exhausted/STUCK services (#2815)
     except Exception:  # noqa: BLE001 - a probe must never block the bundle
         supervised = None
+    try:
+        import command_trace
+        commands = command_trace.recent()   # this process's bounded control-command ring (#4455)
+    except Exception:  # noqa: BLE001 - a probe must never block the bundle
+        commands = []
     return _redact_tree({
         **({"supervisor": supervised} if supervised is not None else {}),
+        "command_traces": commands,
         "latency": {"summary": latency.summary(), **latency.snapshot()} if latency is not None else {},
         "app_version": app_version,
         "python": sys.version.split()[0],
