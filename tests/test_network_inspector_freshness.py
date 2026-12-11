@@ -79,7 +79,6 @@ const age=()=>elements.netLinkAge.textContent;
     subprocess.run(["node", "-e", harness], check=True, timeout=10)
 
 
-@pytest.mark.skipif(not shutil.which("node"), reason="Node.js unavailable")
 def test_mesh_node_inspector_search_selection_and_session_privacy():
     script = panel_html().split("<script>", 1)[1].split("</script>", 1)[0]
     harness = r"""
@@ -96,6 +95,7 @@ class Element {
   get textContent(){return this._text!==undefined?this._text:this.children.map(child=>typeof child==="string"?child:child.textContent).join("")}
   append(...nodes){if(this._text!==undefined){this.children.push(this._text);this._text=undefined}this.children.push(...nodes)}
   replaceChildren(...nodes){this.children=nodes;this._text=undefined}
+  removeChild(node){const index=this.children.indexOf(node);if(index>=0)this.children.splice(index,1);return node}
   setAttribute(name,value){this.attributes[name]=String(value)}
   getAttribute(name){return name==="data-room-blade"?blade:this.attributes[name]||null}
   addEventListener(name,fn){this.listeners[name]=fn}
@@ -112,17 +112,23 @@ const fetch=(path,options)=>{fetches.push(String(path));return new Promise(()=>{
 """ + script + r"""
 (async()=>{
   const local={node_id:"local",name:"Living room",role:"This device",platform:"Linux",version:"2.8.0",uptime:"5 min",
-    headline:"v2.8.0 · up 5 min",capabilities:["portal"],addresses:[],ports:"mesh 7001",targets:[],clients:["Sam (room participant)"],sources:[],links:[]};
+    headline:"v2.8.0 · up 5 min",capabilities:["portal"],addresses:[],ports:"mesh 7001",targets:[],clients:["Sam (room participant)"],sources:[],
+    links:[{peer:"remote",peer_kind:"mesh",healthy:true,text:"12 ms"}]};
   const remote={node_id:"remote",name:"Office <img src=x onerror=alert(1)>",role:"Primary",platform:"Linux",version:"2.7.0",uptime:"Not reported",
     headline:"v2.7.0",capabilities:["relay"],addresses:[],ports:"mesh 7002",targets:["TV (dlna, ready)"],clients:["controller (controller)"],sources:[],links:[]};
-  window.scRenderMeshProfiles([remote,local]);
+  const leaving={node_id:"leaving",name:"Test bench",role:"Leaving",platform:"Windows",version:"2.7.1",uptime:"Unknown",
+    headline:"Leaving",capabilities:["browser","sync"],addresses:[],ports:"Not reported",targets:[],clients:[],sources:[],links:[]};
+  window.scRenderMeshProfiles([remote,leaving,local]);
   const search=elements.netNodeSearch,select=elements.netNodeSelect;
   const detail=document.getElementById("netNodeDetail");
   assert.equal(select.disabled,false);
-  assert.deepEqual(select.children.map(option=>option.value),["local","remote"],"mesh computers sort by name");
+  assert.deepEqual(select.children.map(option=>option.value),["local","remote","leaving"],"mesh computers sort by name");
   assert.equal(select.value,"local","local computer is the safe initial selection");
   assert.equal(elements.netNodeName.textContent,"Living room");
   assert.match(elements.netNodeFacts.textContent,/Private to each computer/);
+  assert.match(elements.netNodeFacts.textContent,/Joined mesh/);
+  assert.match(elements.netNodeFacts.textContent,/Received by this browser 0 s ago/);
+  assert.match(elements.netNodeFacts.textContent,/Unavailable/);
   assert.doesNotMatch(elements.netNodeFacts.textContent,/192\.0\.2\./);
 
   search.value="relay";search.dispatch("input");
@@ -134,15 +140,56 @@ const fetch=(path,options)=>{fetches.push(String(path));return new Promise(()=>{
 
   search.value="";search.dispatch("input");select.value="remote";select.dispatch("change");
   const updated={...remote,name:"Office renamed",uptime:"6 min",headline:"v2.7.0 · up 6 min"};
-  window.scRenderMeshProfiles([local,updated]);
+  window.scRenderMeshProfiles([local,updated,leaving]);
   assert.equal(select.value,"remote","refresh preserves selected node identity");
   assert.equal(elements.netNodeName.textContent,"Office renamed","selected facts refresh in place");
+  assert.match(elements.netNodeFacts.textContent,/Not reported/);
+
+  const stateFilter=elements.netNodeState,roleFilter=elements.netNodeRole,platformFilter=elements.netNodePlatform,capabilityFilter=elements.netNodeCapability;
+  stateFilter.value="leaving";stateFilter.dispatch("change");
+  assert.deepEqual(select.children.map(option=>option.value),["leaving"],"state filter distinguishes leaving membership");
+  assert.match(elements.netNodeSummary.textContent,/Leaving mesh/);
+  stateFilter.value="";roleFilter.value="Primary";roleFilter.dispatch("change");
+  assert.deepEqual(select.children.map(option=>option.value),["remote"],"role filters use reported profile roles");
+  roleFilter.value="";platformFilter.value="Windows";platformFilter.dispatch("change");
+  assert.deepEqual(select.children.map(option=>option.value),["leaving"],"platform filters use reported platforms");
+  platformFilter.value="";capabilityFilter.value="browser";capabilityFilter.dispatch("change");
+  assert.deepEqual(select.children.map(option=>option.value),["leaving"],"capability filters use reported capabilities");
+  capabilityFilter.value="";capabilityFilter.dispatch("change");
+  select.value="remote";select.dispatch("change");
+
+  const firstState={room_transfers:[{id:"opaque-transfer",title:"Private Film.mkv",stage:"receiving"}],
+    mesh_link_activity:{available:true,nodes:[{node:"remote",name:"Private node name",freshness:"live",jobs:[{id:"opaque-job",kind:"youtube",stage:"downloading",received:3,total:9,rate:1}]}]}};
+  window.scRenderNetwork(firstState);
+  window.scRenderMeshEvents({type:"snapshot",nodes:[local,updated]},"snapshot-1");
+  assert.equal(elements.netNodeEvents.children.length,0,"snapshot seeds presence without inventing a timeline event");
+  window.scRenderNetwork({room_transfers:[{id:"opaque-transfer",title:"Private Film.mkv",stage:"verifying"}],
+    mesh_link_activity:{available:true,nodes:[{node:"remote",name:"Private node name",freshness:"live",jobs:[{id:"opaque-job",kind:"youtube",stage:"queueing",received:3,total:9,rate:1}]}]}});
+  window.scRenderMeshProfiles([{...local,links:[{peer:"remote",peer_kind:"mesh",healthy:false,text:"Unavailable"}]},updated,leaving]);
+  window.scRenderMeshEvents({type:"delta",changes:[{kind:"added",node_id:"guest-id",node:{node_id:"guest-id",name:"Private remote name"}}]},"delta-1");
+  window.scRenderMeshEvents({type:"delta",changes:[{kind:"removed",node_id:"guest-id"}]},"delta-2");
+  window.scRenderMeshEvents({type:"delta",changes:[{kind:"added",node_id:"guest-id",node:{node_id:"guest-id",name:"Private remote name"}}]},"delta-3");
+  assert.match(elements.netNodeFacts.textContent,/active job · Queueing 1/);
+  assert.match(elements.netNodeFacts.textContent,/1 room transfer · Verifying 1/);
+  const eventText=elements.netNodeEvents.textContent;
+  assert.match(eventText,/Room transfer · Status changed/);
+  assert.match(eventText,/Mesh acquisition · Job status changed/);
+  assert.match(eventText,/This computer's link · Measured link degraded/);
+  assert.match(eventText,/A mesh computer rejoined/);
+  assert.doesNotMatch(eventText,/guest-id|opaque-transfer|opaque-job|Private Film|Private node name|Private remote name/,
+    "timeline omits node identifiers, titles and remote names");
+  window.scRenderNetwork({...firstState,room_transfers:[],mesh_link_activity:firstState.mesh_link_activity});
+  assert.match(elements.netNodeEvents.textContent,/No longer reported; outcome unknown/);
+  for(let index=0;index<30;index++)window.scRenderMeshEvents({type:"delta",changes:[{kind:"added",node_id:"bounded-"+index,node:{node_id:"bounded-"+index}}]},"bounded-cursor-"+index);
+  assert.equal(elements.netNodeEvents.children.length,24,"timeline retains only its newest 24 events");
   assert.equal(fetches.length,1,"search and selection do not trigger discovery or device actions");
   assert.deepEqual(fetches,["/api/network"]);
 
   csrf="room-two";window.scRenderNetwork({});
   assert.equal(search.value,"");
+  assert.equal(stateFilter.value,"");
   assert.equal(select.disabled,true);
+  assert.equal(elements.netNodeEvents.children.length,0,"room changes discard prior timeline data");
   assert.doesNotMatch(detail.textContent,/Office renamed|Sam \(room participant\)/,
     "a new room session clears prior node details");
 })().catch(error=>{console.error(error);process.exitCode=1});
