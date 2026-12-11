@@ -594,6 +594,12 @@ assert.equal(exactExternalMeshMatch("cyrano de bergerac (1990)",{...response([fi
 assert.equal(exactExternalMeshMatch("curb your enthusiasm S02E03",response([episode],"episodes")),"ep");
 assert.equal(exactExternalMeshMatch("curb your enthusiasm S02E04",response([episode],"episodes")),null);
 assert.equal(exactExternalMeshMatch("curb your enthusiasm S02E03",response([{...episode,episode:undefined}],"episodes")),null);
+assert.equal(exactExternalMeshMatch("curb your enthusiasm S02E03",response([episode],"films")),null);
+assert.equal(exactExternalMeshMatch("cyrano de bergerac (1990)",response([{...film,copies:[{online:false}]},{...film,title:"Wrong title"}])),null);
+assert.equal(exactExternalMeshMatch("cyrano de bergerac (1990)",response([film,{...film,year:1950}])),null);
+assert.equal(exactExternalMeshMatch("cyrano de bergerac (1990)",response([{...film,copies:[{online:false}]},film])),"f1990");
+assert.equal(exactExternalMeshMatch("curb your enthusiasm S02E03",response([episode,{...episode,episode:4}],"episodes")),null);
+
 """
     subprocess.run(["node", "-"], input=source+checks, text=True, check=True, timeout=10)
 
