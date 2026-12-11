@@ -451,3 +451,36 @@ def test_unconfirmed_finish_and_input_loss_never_autoload_the_next_episode():
         assert ("stop",) not in r.calls
         assert o.snapshot()["playback"]["status"] == "idle"
         assert o.snapshot()["playback"]["owner"] is None
+
+
+def test_a_transport_command_gives_up_on_a_pending_load_within_its_callers_budget():
+    """#5502: the room owner thread must not sit behind a slow LOAD for a minute."""
+    import time
+    work = []
+    r = FakeReceiver()
+    o = ho.HeadlessOwner(port=r, spawn=work.append)
+    assert o.handle("play", {"media": "a"})["accepted"]  # LOAD queued, not yet run
+    began = time.monotonic()
+    assert o.handle("pause", {}, load_wait=0.05) == {
+        "accepted": False, "reason": "loading", "command": "pause"}
+    assert time.monotonic() - began < 2
+    assert ("pause",) not in r.calls and "pause" not in r.calls
+    before = list(r.calls)
+    work.pop()()  # the LOAD settles
+    assert o.handle("pause", {}, load_wait=0.05)["accepted"]
+    assert len(r.calls) == len(before) + 2  # the load, then exactly one pause
+
+
+def test_both_load_waits_share_one_budget():
+    seen = []
+
+    class Slow(FakeReceiver):
+        def wait_loaded(self, timeout=60.0):
+            seen.append(timeout)
+            return False
+
+    o = ho.HeadlessOwner(port=Slow())
+    assert o.handle("play", {"media": "a"})["accepted"]
+    assert not o.handle("stop", {}, load_wait=1.5)["accepted"]
+    assert not o.handle("stop", {})["accepted"]
+    assert 0 <= seen[0] <= 1.5 and 1.5 < seen[1] <= ho.LOAD_WAIT
