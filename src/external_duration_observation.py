@@ -168,8 +168,9 @@ class Observation:
         if key != self._key:
             self._key = key
             self.generation += 1
-        if key is None or external_display_duration(info)[1] == "live":
-            return None, self.generation
+        provenance = external_display_duration(info)[1]
+        if key is None or provenance == "live" or (provenance == "receiver" and self.metadata_cache is None):
+            return None, self.generation      # a receiver-reported length is only looked up to enrich metadata
         if request:
             self._resolver.request(identity, self.generation)
         result = self._resolver.get(identity, self.generation)
