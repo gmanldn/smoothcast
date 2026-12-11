@@ -65,3 +65,30 @@ def test_pull_request_gates_do_not_trust_lagging_payload_base_sha():
     portal = workflow("portal-security.yml")
     assert 'BASE="$(git rev-parse HEAD^1)"' in portal
     assert 'test "$(git rev-parse HEAD^1)" = "$BASE"' not in portal
+
+
+def test_ready_branch_guard_executes_exact_workflow_python():
+    import os
+    import re
+    import subprocess
+    import sys
+    import textwrap
+
+    text = workflow("pr-identity.yml")
+    step = text.split("- name: Validate coordinator handoff branch", 1)[1].split(
+        "- name: Require serial coordinator handoff", 1)[0]
+    assert "github.event_name == 'pull_request'" in step
+    assert "contains(github.event.pull_request.labels.*.name, 'sc-integration-ready')" in step
+    assert "BRANCH: ${{ github.event.pull_request.head.ref }}" in step
+    script = textwrap.dedent(step.split("run: |", 1)[1].split("python3 - <<'PY'", 1)[1].rsplit("PY", 1)[0])
+    coordinator = (ROOT / "scripts/ci/integration_queue.py").read_text(encoding="utf-8")
+    pattern = re.search(r'BRANCH = re.compile\(r"([^"]+)"\)', coordinator).group(1)
+    for branch in ("sc/issue-1-fix", "sc/issue-999-good_slug.v2", "agent/1-fix",
+                   "sc/issue-01-fix", "sc/issue-1-", "sc/issue-1-a/b", "release/2.8",
+                   "sc/issue-1-fix;echo injected", ""):
+        result = subprocess.run([sys.executable, "-c", script],
+                                env={**os.environ, "BRANCH": branch}, capture_output=True,
+                                text=True, timeout=5)
+        assert (result.returncode == 0) == bool(re.fullmatch(pattern, branch)), branch
+        if result.returncode:
+            assert "sc/issue-<number>-<slug>" in result.stderr

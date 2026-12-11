@@ -25,6 +25,18 @@ jobs:
       # Legacy ticket clients must not independently integrate. This is a
       # handoff gate, not proof of coordinator identity; strict required
       # exact-head checks remain mandatory.
+      - name: Validate coordinator handoff branch
+        if: github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'sc-integration-ready')
+        env:
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          import sys
+          if not re.fullmatch(r"sc/issue-[1-9][0-9]*-[a-zA-Z0-9._-]+", os.environ.get("BRANCH", "")):
+              sys.exit("Invalid coordinator handoff branch; requeue the same source SHA on sc/issue-<number>-<slug>")
+          PY
       - name: Require serial coordinator handoff for ticket PRs
         if: github.event_name == 'pull_request' && startsWith(github.event.pull_request.head.ref, 'sc/issue-') && !contains(github.event.pull_request.labels.*.name, 'sc-integration-ready')
         run: |

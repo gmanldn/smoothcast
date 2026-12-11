@@ -165,7 +165,6 @@ def _recovery_snapshot(fetch, now: datetime, path: Path | None = None, *, max_pa
                 if (not isinstance(repository, str) or repository.casefold() != "gmanldn/smoothcast"
                         or base.get("ref") != "develop" or type(n) is not int or n <= 0
                         or not isinstance(branch, str)
-                        or not re.fullmatch(r"sc/issue-[1-9][0-9]*-[a-zA-Z0-9._-]+", branch)
                         or not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}", sha)):
                     continue
                 raw_labels = row.get("labels")
@@ -173,8 +172,14 @@ def _recovery_snapshot(fetch, now: datetime, path: Path | None = None, *, max_pa
                     continue
                 labels = {label["name"] for label in raw_labels if isinstance(label, dict)
                           and isinstance(label.get("name"), str)}
+                valid_branch = re.fullmatch(r"sc/issue-[1-9][0-9]*-[a-zA-Z0-9._-]+", branch)
+                if not valid_branch and LABEL not in labels:
+                    continue  # unrelated open PRs are not coordinator work
                 entry = memo.get(str(n))
-                if row.get("draft") is True:
+                if not valid_branch:
+                    reason = ("invalid ticket branch; requeue same source SHA on "
+                              "sc/issue-<number>-<slug>")
+                elif row.get("draft") is True:
                     reason = "draft; review blocker before admission"
                 elif isinstance(entry, dict) and entry.get("head") == sha:
                     reason = "exact-head conflict; owner recovery required"
@@ -191,6 +196,11 @@ def _recovery_snapshot(fetch, now: datetime, path: Path | None = None, *, max_pa
                     age = max(0, int((now - made).total_seconds() // 60))
                 except (KeyError, ValueError, TypeError):
                     age = None
+                if not valid_branch and age is not None:
+                    if age >= 30:
+                        reason = "ESCALATE: " + reason
+                    elif age >= 10:
+                        reason = "INVESTIGATE: " + reason
                 found.append((age, n, sha, reason))
             if len(rows) < 100:
                 break
