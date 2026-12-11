@@ -359,6 +359,7 @@ def test_control_timing_requires_enrolment_and_keeps_only_safe_fields(tmp_path, 
         "histograms": {lane: {"counts": [1, 2, 3, 4, 5], "max_ms": 300,
                               "private": "secret"} for lane in lanes},
         "address": "10.77.66.55",
+        "timer_admission": {"refused": 262145, "compacted": 2**53 - 1},
     }
     monkeypatch.setattr(version, "RUNNING_REVISION", "b" * 40)
 
@@ -374,10 +375,15 @@ def test_control_timing_requires_enrolment_and_keeps_only_safe_fields(tmp_path, 
     assert value["build_sha"] == "b" * 40
     assert value["generation"] == generation
     assert value["pending"] == {"urgent": 1, "normal": 2}
+    assert value["timer_admission"] == timing["timer_admission"]
     assert set(value["histograms"]) == set(lanes)
     assert "secret" not in raw and "10.77.66.55" not in raw
     assert len(raw) < 4096
 
+    timing["timer_admission"]["private"] = 1
+    assert not mc.persist_control_timing(lambda: timing, generation, db_path=db)
+    assert output.read_text() == raw
+    del timing["timer_admission"]["private"]
     timing["histograms"]["urgent_wait"]["counts"][0] = True
     assert not mc.persist_control_timing(lambda: timing, generation, db_path=db)
     assert output.read_text() == raw
