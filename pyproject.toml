@@ -192,6 +192,7 @@ py-modules = [
     "external_identify",
     "external_identity",
     "external_media_harvest",
+    "external_metadata_cache",
     "failure_boundary",
     "federated_search",
     "ffmpeg_compat",
