@@ -297,6 +297,7 @@ class MeshService:
         scope = runtime.scope(deadline=mv.PROBE_TIMEOUT_S + 0.5)
 
         def work(scope: task_runtime.Scope) -> mv.ProbeOutcome:
+            result: mv.ProbeOutcome
             try:
                 if item.kind == "cast" and item.probe is not None and castctl.passive_reachable(*item.probe):
                     result = (True, None, "")
@@ -762,7 +763,8 @@ def _background_diagnostics(reader: Callable[[], dict] | None) -> dict | None:
         if (type(active) is not int or active < 0
                 or type(sent) is not int or sent < 0
                 or (rate is not None and (type(rate) is not int or rate <= 0))
-                or type(wait) not in (int, float) or not math.isfinite(wait) or wait < 0):
+                or (type(wait) is not int and type(wait) is not float)
+                or not math.isfinite(wait) or wait < 0):
             return None
         return {"active_transfers": active, "bytes_sent": sent,
                 "rate_bytes_s": rate, "pacing_wait_s": wait}
