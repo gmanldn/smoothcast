@@ -220,3 +220,16 @@ def test_node_circle_title_carries_platform_version_and_addresses():
     title = root.find("{*}circle/{*}title").text
     assert "This device" in title and "version 2.2.10" in title and "192.168.1.5" in title
     assert "mesh 7001, room 8080" in title and "Lounge <PC>" in title
+
+
+def test_diagram_summary_counts_devices_receivers_clients_and_failing_links():
+    a = rec("a" * 32, "Lounge", targets=(mm.TargetObservation("t1", "cast", "TV"),
+                                         mm.TargetObservation("t2", "dlna", "Speaker")),
+            clients=(mm.ClientSummary("c1", "screen", name="Screen"),),
+            edges=(mm.EdgeObservation("node", "c" * 32, None, None, "timeout"),))
+    b = rec("c" * 32, "Office", edges=(mm.EdgeObservation("node", "a" * 32, 5, 9),))
+    profiles = [node_profile.profile(a, local_id=a.node_id), node_profile.profile(b)]
+    text = [t.text for t in ET.fromstring(mesh_diagram.render(profiles)).findall("{*}text")]
+    assert "2 devices · 2 receivers · 1 client · 1 failing link" in text
+    solo = [t.text for t in ET.fromstring(mesh_diagram.render([node_profile.profile(b)])).findall("{*}text")]
+    assert "1 device · 0 receivers · 0 clients · 0 failing links" in solo
