@@ -181,7 +181,7 @@ def test_first_run_to_restart_as_a_web_only_user(journey):
     assert loaded and ".m3u8" in loaded, (
         f"the fake TV never received a LOAD; dialogs {j.dialogs}; state "
         f"{host.locator('#state').inner_text(timeout=2000)!r}; "
-        f"problems {problems}")
+        f"problems {j.problems}")
     go(host, "Live")
     assert until(lambda: "Alpha" in host.locator("#title").inner_text(), 60, 1.0), \
         "Live never showed Alpha as now playing"
