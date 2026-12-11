@@ -375,7 +375,10 @@ def acquire_publisher_lock(lock_path: Path, *, now: float, stale_after: int) -> 
         fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     except FileExistsError:
         try:
-            abandoned = now - path.stat().st_mtime > stale_after
+            stamp = path.stat().st_mtime
+            # A stamp beyond the real clock (a backwards clock step after a crash) can
+            # never age out; it is as untrustworthy as an old one.
+            abandoned = now - stamp > stale_after or stamp > time.time() + stale_after
         except OSError:
             return False
         if not abandoned:
