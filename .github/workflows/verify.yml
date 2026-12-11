@@ -126,6 +126,8 @@ jobs:
 
   focused-contracts:
     name: Focused behavioural contracts
+    # Full qualification already runs these cases in every portable suite.
+    if: inputs.lane != 'full'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:

@@ -29,6 +29,16 @@ class OwnerCIPolicyTests(unittest.TestCase):
         self.assertNotIn("  pull_request:", text)
         self.assertNotIn("  schedule:", text)
 
+    def test_full_verify_skips_focused_suite_covered_by_full_regressions(self):
+        verify = workflow("verify.yml")
+        focused = verify.split("\n  focused-contracts:\n", 1)[1].split(
+            "\n  mesh-protocol-contract:\n", 1)[0]
+        self.assertIn("if: inputs.lane != 'full'", focused)
+        qualification = workflow("qualify-test.yml")
+        self.assertIn("lane: full", qualification)
+        regressions = workflow("develop-regressions.yml")
+        self.assertIn('python -m pytest -q tests "${coverage_args[@]}"', regressions)
+
     def test_develop_regression_gate_is_exact_sha_and_all_platforms(self):
         text = workflow("develop-regressions.yml")
         self.assertNotIn("  push:", triggers(text))
