@@ -137,6 +137,7 @@ const fetch=(path,options)=>{fetches.push(String(path));return new Promise(()=>{
   assert.deepEqual(select.children.map(option=>option.value),["local","remote","leaving"],"mesh computers sort by name");
   assert.equal(select.value,"local","local computer is the safe initial selection");
   assert.equal(elements.netNodeName.textContent,"Living room");
+  assert.ok(elements.netNodeCount.textContent.endsWith("· selected: Living room"),"the live status identifies the details shown");
   assert.match(elements.netNodeFacts.textContent,/Private to each computer/);
   assert.match(elements.netNodeFacts.textContent,/Joined mesh/);
   assert.match(elements.netNodeFacts.textContent,/Received by this browser 0 s ago/);
@@ -156,6 +157,7 @@ const fetch=(path,options)=>{fetches.push(String(path));return new Promise(()=>{
   assert.deepEqual(select.children.map(option=>option.value),["remote"],"search covers reported capability");
   assert.equal(select.value,"remote");
   assert.equal(elements.netNodeName.textContent,remote.name,"untrusted names remain text");
+  assert.ok(elements.netNodeCount.textContent.endsWith("· selected: "+remote.name),"selection changes are announced without inserting markup");
   assert.ok(elements.netNodeFacts.children.every(row=>row.tagName!=="img"));
   assert.doesNotMatch(elements.netNodeFacts.textContent,/Sam \(room participant\)/,"remote participant names stay private");
 
