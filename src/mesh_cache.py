@@ -25,6 +25,7 @@ import time
 
 import mesh_model as mm
 from mesh_state import MeshView
+from store import is_sqlite_corruption
 
 SCHEMA_VERSION = 1
 PEER_TTL_S = 7 * 86400
@@ -87,11 +88,14 @@ class CachedMesh:
     last_primary: str
 
 
-def _is_transient(exc: sqlite3.DatabaseError) -> bool:
-    if not isinstance(exc, sqlite3.OperationalError):
-        return False
-    text = str(exc).lower()
-    return "locked" in text or "busy" in text
+class _Unusable(sqlite3.DatabaseError):
+    """The file opened but this cache found it damaged or from a newer release."""
+
+
+def _is_unusable(exc: sqlite3.DatabaseError) -> bool:
+    """Quarantine only on positive evidence; full disk, read-only and permission
+    failures leave a healthy cache where it is."""
+    return isinstance(exc, _Unusable) or is_sqlite_corruption(exc)
 
 
 class MeshCache:
@@ -114,8 +118,8 @@ class MeshCache:
             try:
                 self._db = self._connect()
             except sqlite3.DatabaseError as exc:
-                if _is_transient(exc):
-                    raise  # another process holds the cache: never quarantine a healthy file
+                if not _is_unusable(exc):
+                    raise  # lock, full disk, permissions: never quarantine a healthy file
                 self._quarantine()
                 self._db = self._connect()
             self._prune_locked()
@@ -135,10 +139,10 @@ class MeshCache:
             db.execute("PRAGMA journal_mode=WAL")
             db.execute("PRAGMA synchronous=NORMAL")
             if db.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
-                raise sqlite3.DatabaseError("integrity check failed")
+                raise _Unusable("integrity check failed")
             version = db.execute("PRAGMA user_version").fetchone()[0]
             if version > SCHEMA_VERSION:
-                raise sqlite3.DatabaseError("cache is from a newer SmoothCast")
+                raise _Unusable("cache is from a newer SmoothCast")
             db.executescript(_SCHEMA)
             db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
             db.commit()
