@@ -84,6 +84,12 @@ def _control_timing(db, *, observed_at=None):
         if not valid_slow_callbacks(slow):
             return None
         result["slow_callbacks"] = slow
+    if "timer_admission" in value:
+        from mesh_udp import valid_timer_admission
+        admission = value["timer_admission"]
+        if not valid_timer_admission(admission):
+            return None
+        result["timer_admission"] = dict(admission)
     return result
 
 
@@ -142,11 +148,16 @@ def valid_snapshot(value, *, historical=False):
     if "control_timing" in value and value["control_timing"] is not None:
         control = value["control_timing"]
         fields = {"observed_at", "build_sha", "generation", "bucket_upper_ms", "pending", "histograms"}
-        if not isinstance(control, dict) or not fields <= set(control) <= fields | {"slow_callbacks"}:
+        if (not isinstance(control, dict)
+                or not fields <= set(control) <= fields | {"slow_callbacks", "timer_admission"}):
             return False
         if "slow_callbacks" in control:
             from mesh_udp import valid_slow_callbacks
             if not valid_slow_callbacks(control["slow_callbacks"]):
+                return False
+        if "timer_admission" in control:
+            from mesh_udp import valid_timer_admission
+            if not valid_timer_admission(control["timer_admission"]):
                 return False
         stamp, build, generation = control["observed_at"], control["build_sha"], control["generation"]
         if (type(stamp) is not int or stamp > value["observed_at"] + 10
