@@ -216,6 +216,41 @@ def test_portal_server_scope_is_cancelled_when_stopped():
     assert not thread.is_alive()
 
 
+def test_portal_stop_overlaps_the_mdns_goodbye_with_the_server_stop(monkeypatch):
+    import threading
+    server_stopping = threading.Event()
+    seen = {}
+
+    def slow_goodbye(_zeroconf, _info):
+        # The goodbye broadcasts take a quarter second; the server stop must not wait behind them.
+        seen["overlapped"] = server_stopping.wait(2.0)
+        seen["done"] = True
+
+    monkeypatch.setattr(portal.room_presence, "unadvertise", slow_goodbye)
+
+    class Server:
+        uploads = None
+
+        def shutdown(self):
+            server_stopping.set()
+
+        def server_close(self):
+            pass
+
+    class Thread:
+        def is_alive(self):
+            return False
+
+    host = object.__new__(portal.Portal)
+    host.server, host.thread, host.peers = Server(), Thread(), None
+    host._server_scope = None
+    host._zeroconf, host._service_info = object(), object()
+    host.thread.is_alive = lambda: True
+    host.thread.join = lambda timeout=None: None
+    host.stop()
+    assert seen == {"overlapped": True, "done": True}   # and stop() still waited for the goodbye
+
+
 @pytest.mark.skipif(not shutil.which("node"), reason="requires Node.js")
 def test_up_next_render_preserves_focus_and_labels_queue_actions():
     source = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
