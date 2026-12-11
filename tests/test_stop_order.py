@@ -20,7 +20,9 @@ class Proc:
 
     def terminate(self):
         self.events.append(f"terminate:{self.name}")
-        self.exit_at = self.clock[0] + self.cost
+        # Windows Popen.terminate is itself forceful (TerminateProcess).
+        # Model its repeated fallback as an immediate exit, as with kill().
+        self.exit_at = (self.clock[0] if self.exit_at is not None else self.clock[0] + self.cost)
 
     def kill(self):
         self.events.append(f"kill:{self.name}")
@@ -120,7 +122,10 @@ def test_parallel_teardown_escalates_stubborn_helpers_after_shared_grace(tmp_pat
     assert max(events.index("terminate:ffmpeg"), events.index("terminate:server")) < min(
         events.index("wait:ffmpeg"), events.index("wait:server"))
     for name in ("ffmpeg", "server"):
-        assert events.count(f"kill:{name}") == 1
+        if hasattr(streamer.signal, "SIGKILL"):
+            assert events.count(f"kill:{name}") == 1
+        else:
+            assert events.count(f"terminate:{name}") == 2
         assert events.count(f"wait:{name}") == 2  # graceful wait and final reap
     assert session.ffmpeg is None and session.server is None
     assert session.state is None
