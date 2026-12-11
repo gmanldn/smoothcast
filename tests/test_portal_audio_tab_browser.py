@@ -1,0 +1,153 @@
+"""Audio tab in a real browser (#5522): layout, touch targets, sliders, reset and meters.
+
+Loopback room, no receiver. Host settings are stood in by filling the real
+Settings inputs the tab mirrors; their ``change`` events are captured before the
+page's save handler, so the test sees exactly what the tab would have saved.
+"""
+from __future__ import annotations
+
+import pytest
+
+from test_portal_live_external import ExternalRoom, sync_playwright
+
+FILL = """() => {
+  window.audioSaved = [];
+  addEventListener('change', event => {
+    const id = event.target && event.target.id || '';
+    if (!id.startsWith('hostSetting-')) return;
+    event.stopImmediatePropagation();
+    window.audioSaved.push([id.slice(12), event.target.type === 'checkbox' ? event.target.checked : event.target.value]);
+  }, true);
+  const set = (key, value) => { const n = document.getElementById('hostSetting-' + key);
+    n.disabled = false; if (n.type === 'checkbox') n.checked = !!value; else n.value = value; };
+  set('strip_mode', 'manual'); set('strip_bass', '3'); set('strip_mid', '0'); set('strip_top', '-1.5'); set('strip_trim', '0');
+  set('audio', 'dialogue'); set('audio_gain', '6'); set('audio_loudness', 'off'); set('music_autogain', true);
+  set('preferred_audio_languages', 'en, ja'); set('language_overrides', '');
+  document.getElementById('hostSettingsStatus').textContent = 'Saved on this computer.';
+}"""
+
+
+@pytest.fixture(scope="module")
+def browser():
+    if sync_playwright is None:
+        pytest.skip("Playwright is not installed")
+    with sync_playwright() as pw:
+        try:
+            instance = pw.chromium.launch()
+        except Exception as exc:  # noqa: BLE001
+            pytest.skip(f"Chromium is not installed: {exc}")
+        yield instance
+        instance.close()
+
+
+@pytest.fixture()
+def tab(browser):
+    room = ExternalRoom()
+    opened = []
+
+    def open_tab(width=1180, height=1000, scheme="dark"):
+        context = browser.new_context(viewport={"width": width, "height": height}, color_scheme=scheme)
+        page = context.new_page()
+        errors = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.goto(f"http://{room.rig.host}/", wait_until="domcontentloaded")
+        page.locator("#name").fill("Owner")
+        page.locator("#loginForm button").click()
+        page.locator("#dashboard").wait_for()
+        page.evaluate(FILL)
+        page.locator('nav a[href="#audioPanel"]').click()
+        page.locator("#audioHeading").wait_for()
+        page.wait_for_function("() => document.getElementById('audioSetting-strip_bass').value === '3'")
+        opened.append((context, errors))
+        return page
+
+    yield open_tab
+    for context, errors in opened:
+        context.close()
+        assert not errors, errors
+    room.close()
+
+
+@pytest.mark.parametrize("width,scheme", [(320, "dark"), (390, "light"), (768, "dark"), (1180, "light")])
+def test_tab_fits_every_width_with_real_touch_targets_and_a_home_route(tab, width, scheme):
+    page = tab(width, 900, scheme)
+    seen = page.evaluate("""() => {
+      const panel = document.getElementById('audioPanel'), box = panel.getBoundingClientRect();
+      const small = [], outside = [];
+      for (const node of panel.querySelectorAll('button,select,input:not([type=checkbox])')) {
+        const r = node.getBoundingClientRect();
+        if (!r.width || !r.height) continue;
+        if (r.height < 43.5) small.push(node.id || node.textContent.trim() || node.dataset.audioRange);
+        if (r.left < box.left - 1 || r.right > box.right + 1) outside.push(node.id || node.dataset.audioRange);
+      }
+      const cards = [...panel.querySelectorAll('.audio-card:not([hidden]) h3 span:first-child')].map(n => n.textContent);
+      return {sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth, small, outside, cards,
+        home: !!document.querySelector('header a[href="#homePanel"],header [data-home],#homeButton,.masthead a[href="#homePanel"]')
+          || [...document.querySelectorAll('header a,header button')].some(n => /home/i.test(n.textContent + (n.getAttribute('aria-label') || ''))),
+        guest: document.getElementById('audioShapingGuest').hidden, later: document.getElementById('audioLaterHeading').offsetHeight > 0};
+    }""")
+    assert seen["sideways"] <= 0 and not seen["small"] and not seen["outside"], seen
+    assert seen["cards"] == ["This film", "Tone", "Voices and loudness", "Languages"], seen
+    assert seen["home"] and seen["guest"] and seen["later"], seen
+    assert page.locator("#audioShapingStatus").text_content() == "Saved on this computer."
+
+
+def test_slider_keyboard_typing_and_reset_save_once_through_the_settings_inputs(tab):
+    page = tab()
+    slider = page.locator('[data-audio-range="audioSetting-strip_bass"]')
+    assert slider.input_value() == "3" and slider.get_attribute("aria-label") == "Bass (dB) slider"
+    slider.focus()
+    page.keyboard.press("ArrowRight")  # one step of 0.5 dB
+    assert page.locator("#audioSetting-strip_bass").input_value() == "3.5"
+    assert page.evaluate("window.audioSaved") == [["strip_bass", "3.5"]]
+    box = page.locator("#audioSetting-strip_top")
+    box.fill("2")
+    box.press("Tab")
+    page.wait_for_function("() => document.querySelector('[data-audio-range=audioSetting-strip_top]').value === '2'")
+    assert page.evaluate("window.audioSaved")[-1] == ["strip_top", "2"]
+    reset = page.locator("#audioToneReset")
+    assert reset.is_enabled()
+    reset.click()
+    page.wait_for_function("() => document.getElementById('audioToneReset').disabled")
+    assert page.evaluate("window.audioSaved")[2:] == [["strip_bass", "0"], ["strip_top", "0"]]  # mid and trim were already 0
+    assert page.locator("#audioSetting-strip_bass").input_value() == "0"
+    page.locator("#audioSetting-audio").select_option("night")
+    page.locator("#audioSetting-music_autogain").uncheck()
+    assert page.evaluate("window.audioSaved")[-2:] == [["audio", "night"], ["music_autogain", False]]
+    assert page.evaluate("document.getElementById('hostSetting-audio').value") == "night"
+
+
+def test_meters_follow_the_live_meter_and_show_nothing_they_were_not_given(tab):
+    page = tab()
+    assert page.locator("#audioLevels").text_content() in ("No level reading yet", "Metering unavailable")
+    assert page.evaluate("getComputedStyle(document.getElementById('audioMeterL')).width") == "0px"
+    page.evaluate("renderLevels({l:-30,r:-12,peak_l:-20,peak_r:-6,floor:-60,clip:false})")
+    page.wait_for_function("() => document.getElementById('audioMeter').classList.contains('live')")
+    page.wait_for_timeout(200)  # bar width transition
+    seen = page.evaluate("""() => { const w = id => document.getElementById(id).getBoundingClientRect().width;
+      const track = document.querySelector('#audioMeter .audio-meter-track').getBoundingClientRect().width;
+      return {left: w('audioMeterL') / track, right: w('audioMeterR') / track,
+              text: document.getElementById('audioLevels').textContent, clip: document.getElementById('audioClip').hidden}; }""")
+    assert abs(seen["left"] - 0.5) < 0.03 and abs(seen["right"] - 0.8) < 0.03, seen  # -30 and -12 dB on a -60 dB floor
+    assert seen["text"] == "Left -30 dB, right -12 dB" and seen["clip"], seen
+    page.evaluate("renderLevels({l:-1,r:0,peak_l:0,peak_r:0,floor:-60,clip:true})")
+    page.wait_for_function("() => !document.getElementById('audioClip').hidden")
+    assert page.evaluate("document.getElementById('audioMeter').classList.contains('clipping')")
+    page.evaluate("renderLevels(null)")
+    page.wait_for_function("() => !document.getElementById('audioMeter').classList.contains('live')")
+    assert page.locator("#audioLevels").text_content() == "Metering unavailable"
+    assert page.locator("#audioClip").is_hidden()
+
+
+def test_volume_and_mute_drive_the_live_controls_and_nothing_repaints_off_tab(tab):
+    page = tab()
+    assert page.locator("#audioVolumeText").text_content() == page.locator("#volumeText").text_content()
+    assert page.locator("#audioVolume").is_enabled() == page.evaluate("!document.getElementById('volume').disabled")
+    page.locator('nav a[href="#homePanel"]').click()
+    page.wait_for_function("() => document.getElementById('dashboard').getAttribute('data-room-blade') !== 'audioPanel'")
+    page.wait_for_timeout(100)  # let any frame queued while the tab was still shown run first
+    page.evaluate("renderLevels({l:-6,r:-6,peak_l:-6,peak_r:-6,floor:-60,clip:false})")
+    page.wait_for_timeout(150)
+    assert page.evaluate("document.getElementById('audioMeterL').style.getPropertyValue('--level')") != "90%"
+    page.locator('nav a[href="#audioPanel"]').click()
+    page.wait_for_function("() => document.getElementById('audioMeterL').style.getPropertyValue('--level') === '90%'")
