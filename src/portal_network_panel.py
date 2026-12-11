@@ -136,7 +136,8 @@ _PANEL = r"""
   const NS=map.namespaceURI,$=id=>document.getElementById(id);
   const put=(id,text)=>{const n=$(id);if(n&&n.textContent!==String(text))n.textContent=String(text)};
   let room=null,roomSession=null,profiles=null,profileSession=null,profileAt=null,selectedNodeId="",inspectorDrawn="",net=null,netAt=null,netSession=null,timer=null,request=null,drawn="";
-  const MAX_TIMELINE=24,timeline=[],timelineKeys=new Set(),meshPresence=new Map();
+  // Mesh profiles refresh every 10 s; after three missed replies, retain the sample as last known.
+  const MAX_TIMELINE=24,PROFILE_LAST_KNOWN_MS=30000,timeline=[],timelineKeys=new Set(),meshPresence=new Map();
   let timelineSession=null,transferStates=null,acquisitionStates=null,linkStates=null,eventCounter=0;
   const visible=()=>!dash.hidden&&dash.getAttribute("data-room-blade")==="meshPanel";
   const svg=(tag,attrs,text)=>{const n=document.createElementNS(NS,tag);for(const k in attrs)n.setAttribute(k,attrs[k]);if(text!==undefined)n.textContent=text;return n};
@@ -271,8 +272,10 @@ _PANEL = r"""
   }
   function elapsedAge(at){
     if(!Number.isFinite(at))return "Not observed";
-    const seconds=Math.max(0,Math.floor((Date.now()-at)/1000));
-    return "Received by this browser "+(seconds<60?seconds+" s ago":Math.floor(seconds/60)+" min ago");
+    const elapsed=Date.now()-at;
+    if(!Number.isFinite(elapsed)||elapsed<0)return "Unknown · local clock changed";
+    const seconds=Math.floor(elapsed/1000),received="Received by this browser "+(seconds<60?seconds+" s ago":Math.floor(seconds/60)+" min ago");
+    return elapsed>=PROFILE_LAST_KNOWN_MS?"Last known · "+received:received;
   }
   function roomTransferSummary(state){
     if(!state||!Array.isArray(state.room_transfers))return "Not reported";
@@ -424,7 +427,8 @@ _PANEL = r"""
     }
     const chosen=nodes.find(n=>n.node_id===selectedNodeId)||nodes.find(n=>n.role==="This device")||nodes[0]||null;
     const selection=chosen?chosen.node_id:"";
-    const renderKey=JSON.stringify([profileSession,profileAt,query,stateFilter,roleFilter,platformFilter,capabilityFilter,selection,chosen,
+    const profileAge=elapsedAge(profileAt);
+    const renderKey=JSON.stringify([profileSession,profileAt,profileAge,query,stateFilter,roleFilter,platformFilter,capabilityFilter,selection,chosen,
       roomTransferSummary(room),chosen&&acquisitionSummary(chosen.node_id,room)]);
     if(renderKey===inspectorDrawn)return;
     inspectorDrawn=renderKey;
@@ -449,14 +453,14 @@ _PANEL = r"""
     const privateDetail="Private to each computer";
     const items=[
       ["Mesh membership",membership],
-      ["Profile age",elapsedAge(profileAt)],
+      ["Profile age",profileAge],
       ["Platform",chosen.platform||"Not reported"],
       ["Version / build",chosen.version||"Not reported"],
       ["Reported uptime",chosen.uptime||"Not reported"],
       ["Capabilities",values("capabilities").join(", ")||"Not reported"],
       ["Network addresses",values("addresses").join(", ")||privateDetail],
       ["Mesh and room ports",chosen.ports||"Not reported"],
-      ["Discovery source / age","Not reported"],
+      ["Discovery source / discovery age","Not reported by the mesh profile"],
       ["Receivers",values("targets").join(", ")||"None reported"],
       ["Room clients",values("clients").join(", ")||"None reported"],
       ["Shared media sources",values("sources").join(", ")||privateDetail],
