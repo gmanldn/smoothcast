@@ -1,0 +1,59 @@
+"""Exercise real loopback listeners without application dependencies."""
+from http.client import HTTPConnection
+from http.server import BaseHTTPRequestHandler
+import threading
+import time
+
+import pytest
+
+import http_listener
+
+
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def log_message(self, *_args):
+        pass
+
+
+@pytest.mark.parametrize("server_class", [http_listener.HTTPServer, http_listener.ThreadingHTTPServer])
+def test_idle_shutdown_wakes_selector_without_extra_client(server_class):
+    server = server_class(("127.0.0.1", 0), Handler)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        conn = HTTPConnection(*server.server_address, timeout=2)
+        try:
+            conn.request("GET", "/")
+            assert conn.getresponse().status == 200
+        finally:
+            conn.close()
+        started = time.monotonic()
+        server.shutdown()
+        worker.join(0.15)
+        assert not worker.is_alive()
+        assert time.monotonic() - started < 0.15
+        assert server._wake is None
+        server.shutdown()
+    finally:
+        server.shutdown()
+        worker.join(2)
+        server.server_close()
+
+
+@pytest.mark.parametrize("server_class", [http_listener.HTTPServer, http_listener.ThreadingHTTPServer])
+def test_stop_before_start_is_nonblocking(server_class):
+    server = server_class(("127.0.0.1", 0), Handler)
+    try:
+        server.shutdown()
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        worker.join(0.15)
+        assert not worker.is_alive()
+        assert server._wake is None
+    finally:
+        server.shutdown()
+        server.server_close()
