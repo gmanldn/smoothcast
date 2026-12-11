@@ -2794,3 +2794,45 @@ def test_run_upload_matches_without_writing_unless_applied(tmp_path):
     assert cfg.read_text(encoding="utf-8") == "{}"
     with pytest.raises(importers.ImportError_):
         importers.run_upload("jellyfin", payload, config_file=cfg, folders=[])
+
+
+def test_explicit_local_login_reauthenticates_guest_without_promoting_old_cookie(rig):
+    guest, _, _ = rig.server.login("127.0.0.2", PIN, "Visitor")
+    cookie = "sc_portal_session=" + guest
+    origin = f"http://{rig.host}"
+    assert decode(rig.request("GET", "/api/session", cookie=cookie)[1])["room"]["can_rename"] is False
+    status, _, _ = rig.request("POST", "/api/login", {"pin": "wrong", "name": "Owner"},
+                               cookie=cookie, origin=origin)
+    assert status == 401
+    status, body, headers = rig.request("POST", "/api/login", {"pin": PIN, "name": "Owner"},
+                                       cookie=cookie, origin=origin)
+    assert status == 200 and decode(body)["room"]["can_rename"] is True
+    replacement = headers["Set-Cookie"].split(";", 1)[0]
+    assert replacement != cookie
+    assert not rig.server.session_is_host(guest)
+    assert rig.server.session_is_host(replacement.partition("=")[2])
+
+
+def test_remote_login_never_upgrades_existing_guest(rig, monkeypatch):
+    guest, _, _ = rig.server.login("127.0.0.2", PIN, "Visitor")
+    cookie = "sc_portal_session=" + guest
+    monkeypatch.setattr(rig.server, "is_host_client", lambda _client: False)
+    status, body, headers = rig.request("POST", "/api/login", {"pin": PIN, "name": "Owner"},
+                                       cookie=cookie, origin=f"http://{rig.host}")
+    assert status == 200 and decode(body)["room"]["can_rename"] is False
+    assert headers["Set-Cookie"].split(";", 1)[0] == cookie
+
+
+def test_room_rename_requires_persistence_confirmation(rig, monkeypatch):
+    status, data, cookie = login(rig, name="Owner")
+    assert status == 200
+    seen = []
+    monkeypatch.setattr(rig.server, "confirm_room_name", lambda name: seen.append(name) or False)
+    status, body, _ = rig.request("POST", "/api/room/rename", {"name": "Widget"},
+                                 cookie=cookie, csrf=data["csrf"], origin=f"http://{rig.host}")
+    assert status == 503 and seen == ["Widget"]
+    assert decode(body).get("ok") is not True
+    monkeypatch.setattr(rig.server, "confirm_room_name", lambda name: name == "Widget")
+    status, body, _ = rig.request("POST", "/api/room/rename", {"name": "Widget"},
+                                 cookie=cookie, csrf=data["csrf"], origin=f"http://{rig.host}")
+    assert status == 200 and decode(body)["room"]["name"] == "Widget"
