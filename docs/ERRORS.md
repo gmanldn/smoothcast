@@ -142,6 +142,15 @@ Codes are never translated. See [UX copy](UX_COPY.md) for the voice.
   1. Wait a few seconds.
   2. Retry the action.
 
+<a id="errors-cast-still-starting"></a>
+## `cast.still_starting`
+
+- Severity: info; retryable: yes
+- Message: The TV or speaker is still starting this. Try again in a moment.
+- Try:
+  1. Wait a few seconds for playback to begin.
+  2. Retry the action.
+
 <a id="errors-cast-playback-changed"></a>
 ## `cast.playback_changed`
 
