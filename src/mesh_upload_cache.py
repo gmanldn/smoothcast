@@ -113,19 +113,21 @@ def offer(server, path: object, *, limit: Callable[[], int] | None = None,
 
 
 NOTE_LIMIT = 256
+_NOTES = {"full": "not cached: mesh cache full",
+          "unavailable": "not cached: mesh cache unavailable"}
 
 
 def note_outcome(server, upload_id: object, outcome: str) -> None:
-    """Remember that an upload was left out because the cache is full (bounded)."""
+    """Remember that an upload was left out (cache full or unavailable) (bounded)."""
     if not isinstance(upload_id, str):
         return
     notes = server.__dict__.setdefault("mesh_cache_notes", {}) if hasattr(server, "__dict__") else None
     if notes is None:
         return
-    if outcome == "full":
+    if outcome in _NOTES:
         while len(notes) >= NOTE_LIMIT:
             notes.pop(next(iter(notes)), None)
-        notes[upload_id] = "full"
+        notes[upload_id] = outcome
     else:
         notes.pop(upload_id, None)
 
@@ -133,9 +135,7 @@ def note_outcome(server, upload_id: object, outcome: str) -> None:
 def row_note(server, upload_id: object) -> str:
     """Plain-words Media pane note for an upload that was not cached, or ''."""
     notes = getattr(server, "mesh_cache_notes", None)
-    if isinstance(notes, dict) and notes.get(upload_id) == "full":
-        return "not cached: mesh cache full"
-    return ""
+    return _NOTES.get(notes.get(upload_id), "") if isinstance(notes, dict) else ""
 
 
 def key_of(path: object) -> str | None:
