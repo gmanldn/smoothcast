@@ -7,7 +7,7 @@ There is intentionally **no root `IMPROVEMENTS.md`**.
 
 ## Fast agent path — live claims before work
 
-Release freeze #4787 overrides backlog ordering: only proven blockers, critical security/data-loss and minimal release/coordinator changes until strict qualification and promotion. Owner-authorised repair candidate is 2.7.2; historical 2.7.0 remains unqualified.
+The owner has lifted release freeze #4787. Use normal backlog prioritization, including approved 2.8 work. Preserve strict exact-SHA qualification and the owner/coordinator release controls described in the [coordinator guide](COORDINATION.md).
 
 See the [coordinator guide](COORDINATION.md). **Finish**, not just claim, tickets; prefer near-complete slices after P0 safety.
 
