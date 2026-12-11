@@ -22,8 +22,11 @@ def is_core_process(pid: int, *, cmdline: Callable[[int], list[str]] | None = No
             return True
         if not proc.is_dir():
             return False
+        getuid = getattr(os, "getuid", None)
+        if not callable(getuid):
+            return False  # cannot prove ownership of a proc-backed process
         try:
-            if proc.stat().st_uid != os.getuid():
+            if proc.stat().st_uid != getuid():
                 return False
             argv = [part.decode("utf-8", "replace")
                     for part in (proc / "cmdline").read_bytes().split(b"\0") if part]
