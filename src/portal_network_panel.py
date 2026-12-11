@@ -381,11 +381,8 @@ _PANEL = r"""
     rows.push(machineRow("",m.roomName,"This computer",m.casting?"Casting":"Online",
       [m.mine&&m.mine.headline,link&&link.interface?(link.kind==="wifi"?"Wi-Fi":link.kind==="wired"?"Wired":"Network")+" "+link.interface:"",link&&link.address].filter(Boolean).join(" · ")));
     for(const n of m.others){
-      if(n.joined){
-        const targets=Array.isArray(n.targets)?n.targets.length:0;
-        rows.push(machineRow("",n.name,n.role==="Primary"?"Mesh · coordinating":"In the mesh",n.link&&n.link.text?n.link.text:"Online",
-          [n.headline,n.platform,(n.capabilities||[]).slice(0,4).join(", "),targets?plural(targets,"reported target"):""].filter(Boolean).join(" · ")));
-      }
+      if(n.joined)rows.push(machineRow("",n.name,n.role==="Primary"?"Mesh · coordinating":"In the mesh",n.link&&n.link.text?n.link.text:"Online",
+        [n.headline,n.platform,(n.capabilities||[]).slice(0,4).join(", "),Array.isArray(n.targets)&&n.targets.length?plural(n.targets.length,"reported target"):""].filter(Boolean).join(" · ")));
       else rows.push(machineRow("out",n.name,"Found · not joined",n.compatible?"Can join":"Needs an update",
         [n.version?"v"+n.version:"",n.compatible?"Compatible with this room":"Its version cannot join this mesh yet",(n.capabilities||[]).slice(0,4).join(", ")].filter(Boolean).join(" · "),
         /^http:\/\/[0-9.]+:\d+\/$/.test(n.url||"")?{text:"Open its room",href:n.url}:null));
