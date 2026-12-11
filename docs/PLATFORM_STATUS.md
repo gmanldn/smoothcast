@@ -9,7 +9,7 @@ attempt 1. This is not qualification of 2.7.0 or any newer develop head.
 | --- | --- | --- |
 | Ubuntu 24.04 | Native regression: 19,811 cases, 411 skipped, zero failures/errors; exit 0. Setup and installed wheel passed. | Physical receiver and native package lifecycle not established by this run. |
 | Windows 2025 | Native regression: 19,808 cases, 1,011 skipped, zero failures/errors; exit 0. Setup and installed wheel passed. | Physical receiver and native package lifecycle not established by this run. |
-| macOS 15 | Setup and installed wheel passed; native regression is advisory under owner #4754 for 2.7.0 preparation and exact 2.7.0. | No native full-suite pass asserted here; physical receiver unverified. |
+| macOS 15 | Setup and installed wheel passed; native regression is advisory for every release (owner #4754, widened 11 Dec 2026). | No native full-suite pass asserted here; physical receiver unverified. |
 
 All eight browser shards and both Linux portable Python 3.10/3.13 suites
 passed in this qualification. The native macOS exception expires at 2.7.1;
