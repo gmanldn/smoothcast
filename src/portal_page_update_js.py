@@ -57,10 +57,14 @@ JS = r"""(function(){
     // #1976: a candidate whose scope is determined "none" needs no restart, so
     // the host applies it quietly in the background. The page then shows the
     // headline only - no control at all. "core" and unknown keep the button.
-    const retained=d.state==="available"&&d.discovery_failed===true;
-    const silentScope=d.state==="available"&&h&&h.restarts===false&&h.action===null;
-    if(!d.can_start&&!silentScope&&!retained&&line&&d.state==="available")line.textContent+=" — Open the browser on the SmoothCast computer to install.";
-    if(d.state==="available"&&d.can_start&&d.can_update!==false&&!silentScope&&!retained){btn.hidden=false;btn.disabled=busy;btn.dataset.updateReady="ready";name(h&&h.restarts?"Update and restart page":"Update","Update ready")}
+    const candidate=d.state==="available"||d.state==="deferred";
+    const rechecking=candidate&&d.rechecking===true;
+    const retained=candidate&&d.discovery_failed===true;
+    const silentScope=d.state==="available"&&!rechecking&&!retained&&h&&h.restarts===false&&h.action===null;
+    if(!d.can_start&&!silentScope&&!rechecking&&!retained&&line&&d.state==="available")line.textContent+=" — Open the browser on the SmoothCast computer to install.";
+    if(rechecking){btn.hidden=false;btn.disabled=true;btn.title=h?.detail||"Checking the retained candidate.";name("Checking updates…",btn.title)}
+    else if(retained){btn.hidden=false;btn.disabled=busy||!d.can_start||manualChecking;btn.title=h?.detail||"A successful check is needed before activation.";name(manualChecking?"Checking updates…":d.can_start?"Check for updates":"Update check needed",btn.title);if(d.can_start)btn.dataset.updateAction="check"}
+    else if(d.state==="available"&&d.can_start&&d.can_update!==false&&!silentScope&&!retained){btn.hidden=false;btn.disabled=busy;btn.dataset.updateReady="ready";name(h&&h.restarts?"Update and restart page":"Update","Update ready")}
     // The installed supervisor already retries at idle. A host may request
     // a fresh check, but cannot bypass the playback/transfer fence here.
     else if(d.state==="deferred"&&(d.auto_restart===true||(d.needs_restart===true&&d.restart_armed===true))){
@@ -115,7 +119,11 @@ JS = r"""(function(){
       if(d.can_start&&h?.action==="check"&&!pending)btn.dataset.updateHint="Press to check for updates";
       btn.dataset.statusTone=warning?"warn":"ok";
     }
-    else if(d.state==="available"||d.state==="deferred"){
+    else if(rechecking||retained){
+      btn.dataset.statusDetail=rechecking||manualChecking?"Checking…":"Check again";
+      btn.dataset.statusTone=rechecking?"":"warn";
+      detail=h?.detail||btn.title;
+    }else if(d.state==="available"||d.state==="deferred"){
       const blockers={restart_unproven:"Checking update",not_wired:"Restart unavailable",
         candidate_changed:"Checking newer update",no_candidate:"Checking update",uptime:"Installs in a moment",
         prepare_refused:"Getting ready",prepare_busy:"Waiting for room",admission_busy:"Waiting for room",

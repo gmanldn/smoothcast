@@ -64,8 +64,13 @@ def home_status(snapshot: object, *, can_start: bool) -> dict:
         headline = f"Update {label} is ready"
     if state == "failed" and snap.get("failed_step") == "check":
         headline = CHECK_FAILED  # nothing was being installed (#5677)
-    retained = state == "available" and snap.get("discovery_failed") is True
-    if retained:
+    held = state in ("available", "deferred")
+    rechecking = held and snap.get("rechecking") is True
+    retained = held and snap.get("discovery_failed") is True
+    if rechecking:
+        headline, tone, action = "Checking retained update", "busy", None
+        restarts = False
+    elif retained:
         headline, tone, action = "Update downloaded; check again", "warn", "check"
         restarts = False
     if action == "update":
@@ -75,10 +80,11 @@ def home_status(snapshot: object, *, can_start: bool) -> dict:
     # #1976: a candidate whose scope is determined "none" needs no restart, so the
     # host applies it quietly and the page offers no control at all. Only an
     # explicit "none" is silent; "core" and unknown keep today's action (#1973).
-    silent = state == "available" and not retained and snap.get("restart_scope") == "none"
+    silent = state == "available" and not retained and not rechecking and snap.get("restart_scope") == "none"
     if silent or not can_start:
         action, action_label = None, ""
-    detail = ("The downloaded update is kept. A successful check is needed before installation."
+    detail = ("Checking the retained candidate before activation." if rechecking else
+              "The downloaded update is kept. A successful check is needed before installation."
               if retained else _clean(snap.get("message")))
     if _same_words(detail, headline):
         detail = ""  # never say the same thing twice in one line
@@ -102,7 +108,12 @@ def reconcile_install_status(install: dict, snapshot: dict) -> dict:
     if state == "current" and install.get("restart_needed"):
         return {**install, "state": "current", "restart_needed": False, "tone": "ok",
                 "headline": "No pending update", "detail": "The live updater reports no pending update."}
-    if state == "available" and snapshot.get("discovery_failed") is True and install.get("restart_needed"):
+    if (state in ("available", "deferred") and snapshot.get("rechecking") is True
+            and install.get("restart_needed")):
+        return {**install, "state": "awaiting_idle", "restart_needed": False, "tone": "info",
+                "headline": "Checking retained update", "detail": "Awaiting a successful update check."}
+    if (state in ("available", "deferred") and snapshot.get("discovery_failed") is True
+            and install.get("restart_needed")):
         return {**install, "state": "fault", "restart_needed": False, "tone": "warn",
                 "headline": "Update downloaded; check again",
                 "detail": "The downloaded update is kept until a successful check."}
