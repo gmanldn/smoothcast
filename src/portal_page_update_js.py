@@ -6,6 +6,7 @@ JS = r"""(function(){
   // Observing an update is not proof the room is unavailable (#5086).
   // Keep the joined page intact; only actual build replacement owns reload.
   let rolling=false,rolloverAttempted=false;
+  const sessionCurrent=session=>session===csrf&&!stalePage;
   function rollOver(){
     if(rolling||rolloverAttempted)return;rolling=true;rolloverAttempted=true;
     const joined=!!csrf&&document.getElementById("dashboard")?.hidden===false;
@@ -133,14 +134,15 @@ JS = r"""(function(){
     try{
       if(!session){
         const r=await fetch("/api/config",{credentials:"same-origin",cache:"no-store",signal:controller.signal});
-        if(session!==csrf)return;
-        if(r.ok){const d=await r.json();if(session!==csrf)return;updateFailures=0;reloadForChangedBuild(d)}
+        if(!sessionCurrent(session))return;
+        if(r.ok){const d=await r.json();if(!sessionCurrent(session))return;updateFailures=0;reloadForChangedBuild(d)}
         else updateFailures=Math.min(updateFailures+1,3);
         return;
       }
       const r=await fetch("/api/update",{credentials:"same-origin",cache:"no-store",headers:clientHeaders,signal:controller.signal});
+      if(!sessionCurrent(session))return;
       const d=await r.json();
-      if(session!==csrf)return;
+      if(!sessionCurrent(session))return;
       updateFailures=r.ok?0:Math.min(updateFailures+1,3);
       if(r.ok)window.scUpdateSnapshot={at:Date.now(),d};
       if(reloadForChangedBuild(d))return;
@@ -149,9 +151,9 @@ JS = r"""(function(){
         // A restarted host may have invalidated the old session. Check the
         // public build endpoint rather than depending on room traffic.
         const config=await fetch("/api/config",{credentials:"same-origin",cache:"no-store",signal:controller.signal});
-        if(config.ok){const data=await config.json();if(session===csrf)reloadForChangedBuild(data)}
+        if(config.ok&&sessionCurrent(session)){const data=await config.json();if(sessionCurrent(session))reloadForChangedBuild(data)}
       }
-    }catch(_){if(session===csrf){updateFailures=Math.min(updateFailures+1,3);if(csrf&&!stalePage)show(null)}}
+    }catch(_){if(sessionCurrent(session)){updateFailures=Math.min(updateFailures+1,3);if(csrf)show(null)}}
     finally{
       if(updateFailures&&timer){clearInterval(timer);timer=0}clearTimeout(deadline);loading=false;window.scUpdateInflight=null;settle();
       // A refresh can restore a session while the public identity read is
@@ -163,14 +165,21 @@ JS = r"""(function(){
   }
   // A response may overlap an older status poll. Wait for that bounded
   // poll, then reconcile with a new GET instead of replaying the command.
-  async function refreshAfterCommand(){
+  async function refreshAfterCommand(session){
     const pending=window.scUpdateInflight;
     if(pending)await pending;
     busy=false;
+    if(!sessionCurrent(session)){
+      checkUntil=0;checkShown=0;
+      // Never let an old command publish errors or acknowledgement into a new
+      // session. A joined replacement room needs only a fresh read, not a POST.
+      if(!csrf||stalePage)return;
+    }
     return load();
   }
   btn.addEventListener("click",async()=>{
-    if(busy||btn.disabled||btn.hidden)return;
+    if(!csrf||stalePage||busy||btn.disabled||btn.hidden)return;
+    const session=csrf;
     busy=true;btn.disabled=true;
     try{
       if(btn.dataset.updateAction==="check"){
@@ -179,38 +188,46 @@ JS = r"""(function(){
         btn.textContent="Checking updates…";
         checkUntil=Date.now()+15000;checkShown=Date.now()+3000;
         await post("/api/update",{action:"check"});
-        return refreshAfterCommand();
+        return refreshAfterCommand(session);
       }
       if(btn.dataset.stash){
         const shown=stashFiles.slice(0,5).join(", ")+(stashFiles.length>5?" and "+(stashFiles.length-5)+" more":"");
-        if(!confirm("These local changes will be stashed (kept, not discarded) so SmoothCast can update: "+shown+". If the update fails they are restored. Continue?")){return refreshAfterCommand()}
+        if(!confirm("These local changes will be stashed (kept, not discarded) so SmoothCast can update: "+shown+". If the update fails they are restored. Continue?")){return refreshAfterCommand(session)}
+        if(!sessionCurrent(session))return refreshAfterCommand(session);
         const s=await post("/api/update",{action:"stash_update",confirmed:true});
-        if(s?.ok!==true||s.restarted!==true){checkUntil=Date.now()+15000;return refreshAfterCommand()}
+        if(!sessionCurrent(session))return refreshAfterCommand(session);
+        if(s?.ok!==true||s.restarted!==true){checkUntil=Date.now()+15000;return refreshAfterCommand(session)}
         btn.textContent="Restarting…";btn.title=s.message||"Restarting SmoothCast…";
         rollOver();return;
       }
       let d=await post("/api/update",{});
-      if(d.needs_confirmation){if(!confirm(d.message+" Update anyway?")){return refreshAfterCommand()}d=await post("/api/update",{confirmed:true})}
+      if(!sessionCurrent(session))return refreshAfterCommand(session);
+      if(d.needs_confirmation){
+        if(!confirm(d.message+" Update anyway?")||!sessionCurrent(session))return refreshAfterCommand(session);
+        d=await post("/api/update",{confirmed:true});
+        if(!sessionCurrent(session))return refreshAfterCommand(session);
+      }
       if(d.armed===true){btn.dataset.statusDetail="Scheduled";btn.title=d.message||"Applies automatically when the room is ready.";btn.setAttribute("aria-label",btn.title);if(line)line.hidden=true}
-      if(d?.ok!==true||d.restarted!==true){checkUntil=Date.now()+15000;return refreshAfterCommand()}
+      if(d?.ok!==true||d.restarted!==true){checkUntil=Date.now()+15000;return refreshAfterCommand(session)}
       btn.textContent="Restarting…";
       btn.title=d.message||"Restarting SmoothCast…";
       rollOver();
     }catch(e){
+      if(!sessionCurrent(session))return refreshAfterCommand(session);
       showError("errorDash",e.message);
       btn.dataset.statusTone="warn";btn.dataset.statusDetail="Retry";btn.title=e.message||"Update request failed.";btn.setAttribute("aria-label",btn.title);if(line)line.hidden=true;
       // A timeout or lost response does not prove the server rejected it.
       // Keep the action fenced until fresh status makes it available again.
       // The optimistic acknowledgement belongs only to a successful check.
       checkShown=0;btn.disabled=true;
-      await refreshAfterCommand();
+      await refreshAfterCommand(session);
     }
   });
   // Visible healthy status every 5 s; failed responses retain 20/40/60 s backoff.
   let last=-Infinity,lastSession=null;
   window.updateTick=function(){
     if(document.hidden||stalePage||loading)return;
-    if(lastSession!==csrf){lastSession=csrf;last=-Infinity;updateFailures=0}
+    if(lastSession!==csrf){lastSession=csrf;last=-Infinity;updateFailures=0;checkUntil=0;checkShown=0}
     const n=Date.now();if(n-last<(updateFailures?Math.min(60000,10000*2**updateFailures):5000))return;last=n;void load();
   };
   // Independent of SSE traffic: an idle room and an unjoined tab both
