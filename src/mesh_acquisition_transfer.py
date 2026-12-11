@@ -14,131 +14,36 @@ GTK-free; LAN addresses only (``mesh_model.is_lan_address``).
 from __future__ import annotations
 
 from collections.abc import Callable
-import hashlib
 import hmac
-import http.client
 from http.server import BaseHTTPRequestHandler
-import os
 from pathlib import Path
 import re
 import secrets
 import threading
 import time
-import unicodedata
 
 from http_listener import ThreadingHTTPServer
 import mesh_acquisition_assignment as core
+# Public names stay importable from here; each concern now has its own module (#5527).
+from mesh_acquisition_fetch import (  # noqa: F401 - re-exported
+    CHUNK, SEND_CHUNK, TransferCancelled, TransferError, fetch)
+from mesh_acquisition_names import (  # noqa: F401 - re-exported
+    MAX_NAME_BYTES, MAX_NAME_CHARS, MEDIA_EXTENSIONS, display_name)
+from mesh_acquisition_pacing import _BackgroundPacer, background_rate
 import mesh_acquisition_rpc as wire
 import mesh_model
 import network_conditions
-import store
 import task_runtime
 
 TICKET_SECONDS = 900.0
 MAX_CONCURRENT = 2
-CHUNK = 1 << 20
-SEND_CHUNK = 64 << 10
 _PATH = re.compile(r"/acq/([A-Za-z0-9_-]{8,64})/([A-Za-z0-9_-]{16,64})\Z")
 _TOKEN = re.compile(r"[A-Za-z0-9_-]{16,64}\Z")
 _RANGE = re.compile(r"bytes=(\d{1,19})-\Z")
-MEDIA_EXTENSIONS = frozenset({
-    ".mp4", ".m4v", ".mkv", ".webm", ".mov", ".avi", ".ts",
-    ".mp3", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".wav",
-})
-MAX_NAME_CHARS = 100
-MAX_NAME_BYTES = 200
-_NAME_BAD = re.compile(r'[<>:"/\\|?*]+')
-_RESERVED = frozenset({"con", "prn", "aux", "nul", *(f"com{n}" for n in range(1, 10)),
-                       *(f"lpt{n}" for n in range(1, 10))})
-
-
-def display_name(value: object) -> str | None:
-    """Sanitise an untrusted, optional title for DISPLAY and as a file stem.
-
-    Returns None when nothing usable remains (callers keep the legacy name).
-    Control/format/bidi/unassigned characters and path separators are removed,
-    the result is bounded, and it is never a dot name or a Windows device name.
-    Never use the raw peer value for a filesystem path.
-    """
-    if not isinstance(value, str):
-        return None
-    text = unicodedata.normalize("NFC", value[:4 * MAX_NAME_CHARS])
-    text = "".join(" " if ch.isspace() else ch for ch in text
-                   if ch.isspace() or not unicodedata.category(ch).startswith("C"))
-    text = _NAME_BAD.sub("_", text)
-    text = re.sub(r" {2,}", " ", text).strip(" .")[:MAX_NAME_CHARS]
-    while len(text.encode("utf-8")) > MAX_NAME_BYTES:
-        text = text[:-1]
-    text = text.strip(" .")
-    if not text or text.split(".")[0].strip().lower() in _RESERVED:
-        return None
-    return text
-
-
-class TransferError(RuntimeError):
-    """The file did not arrive intact; nothing was published."""
-
-
-class TransferCancelled(TransferError):
-    """The receiving owner cancelled; no partial file may be published."""
-
-
-def _check_cancelled(cancelled: Callable[[], bool]) -> None:
-    if cancelled():
-        raise TransferCancelled("transfer cancelled")
-
-
 class _Server(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
     request_queue_size = 8
-
-
-def background_rate(sample: dict) -> int:
-    """Conservative aggregate byte/s allowance, not a claim of available capacity."""
-    mib = 1 << 20
-    kind = sample.get("kind")
-    rate = {"wired": 16 * mib, "wifi": 4 * mib}.get(kind, 2 * mib)
-    speed = sample.get("speed_mbps")
-    if type(speed) is int and speed > 0:
-        # Reserve at least three quarters of the reported nominal link rate.
-        rate = min(rate, speed * 1_000_000 // 32)
-    wifi = sample.get("wifi") or {}
-    quality = wifi.get("quality_percent")
-    errors = sample.get("errors_per_s")
-    if ((isinstance(quality, (int, float)) and quality < 40)
-            or (isinstance(errors, (int, float)) and errors >= 1)):
-        rate = min(rate, mib)
-    return max(1, rate)
-
-
-class _BackgroundPacer:
-    """One no-credit pacing schedule shared by all background HTTP handlers."""
-
-    def __init__(self, rate: Callable[[], int], *,
-                 clock: Callable[[], float] = time.monotonic) -> None:
-        self._rate, self._clock = rate, clock
-        self._lock = threading.Lock()
-        self._next = 0.0
-        self._last_rate: int | None = None
-        self._wait_s = 0.0
-
-    def admit(self, size: int, wait: Callable[[float], bool]) -> bool:
-        rate = self._rate()
-        with self._lock:
-            now = self._clock()
-            self._next = max(now, self._next) + size / rate
-            delay = self._next - now
-            self._last_rate = rate
-        # The server shutdown event interrupts the wait; no registry lock held.
-        interrupted = wait(delay)
-        with self._lock:
-            self._wait_s += max(0.0, self._clock() - now)
-        return not interrupted
-
-    def diagnostics(self) -> dict:
-        with self._lock:
-            return {"rate_bytes_s": self._last_rate, "pacing_wait_s": self._wait_s}
 
 
 class TransferServer:
@@ -286,85 +191,6 @@ class TransferServer:
         self._server_scope.cancel()
         self._server.server_close()
         self._thread.join(2)
-
-
-def fetch(host: str, port: int, job: str, token: str, destination: Path, *,
-          expect_size: int, expect_sha: str, timeout: float = 10.0,
-          deadline: float = 3600.0, attempts: int = 3,
-          clock: Callable[[], float] = time.monotonic,
-          cancelled: Callable[[], bool] = lambda: False) -> Path:
-    """Download to *destination* (atomic) only if size and SHA-256 both match."""
-    if not mesh_model.is_lan_address(host) or type(port) is not int or not 1 <= port <= 65535:
-        raise TransferError("transfer endpoint is not a LAN address")
-    if not (type(expect_size) is int and 0 < expect_size <= core.MAX_BYTES
-            and re.fullmatch(r"[0-9a-f]{64}", expect_sha or "")):
-        raise TransferError("invalid transfer expectations")
-    destination = Path(destination)
-    destination.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    part = destination.with_name(destination.name + ".part")
-    end = clock() + deadline
-    last: Exception | None = None
-    try:
-        for _ in range(max(1, attempts)):
-            _check_cancelled(cancelled)
-            have = part.stat().st_size if part.exists() else 0
-            if have > expect_size:
-                part.unlink()
-                have = 0
-            conn = http.client.HTTPConnection(host, port, timeout=timeout)
-            try:
-                headers = {"Range": f"bytes={have}-"} if 0 < have < expect_size else {}
-                conn.request("GET", f"/acq/{job}/{token}", headers=headers)
-                response = conn.getresponse()
-                if response.status not in (200, 206) or (headers and response.status != 206):
-                    last = TransferError(f"worker refused the transfer ({response.status})")
-                    if response.status in (404, 403, 405):
-                        break
-                    continue
-                mode = "ab" if response.status == 206 else "wb"
-                if response.status == 200:
-                    have = 0
-                fd = os.open(part, os.O_WRONLY | os.O_CREAT | getattr(os, "O_BINARY", 0)
-                             | (os.O_APPEND if mode == "ab" else os.O_TRUNC), 0o600)
-                with os.fdopen(fd, mode) as out:
-                    while True:
-                        _check_cancelled(cancelled)
-                        chunk = response.read(SEND_CHUNK)
-                        _check_cancelled(cancelled)
-                        if not chunk:
-                            break
-                        have += len(chunk)
-                        if have > expect_size or clock() > end:
-                            raise TransferError("transfer exceeded its size or time bound")
-                        out.write(chunk)
-                    out.flush()
-                    os.fsync(out.fileno())
-                if have == expect_size:
-                    break
-                last = TransferError("transfer ended early")
-            except (OSError, http.client.HTTPException, ValueError) as exc:  # incl. non-ASCII URL
-                last = exc
-            finally:
-                conn.close()
-        _check_cancelled(cancelled)
-        if not part.exists() or part.stat().st_size != expect_size:
-            raise TransferError(str(last) if last else "incomplete transfer")
-        digest = hashlib.sha256()
-        with open(part, "rb") as stream:
-            while block := stream.read(CHUNK):
-                _check_cancelled(cancelled)
-                digest.update(block)
-        if digest.hexdigest() != expect_sha:
-            raise TransferError("transferred content does not match its hash")
-        _check_cancelled(cancelled)
-        store.promote_file(part, destination)
-        return destination
-    except TransferError:
-        part.unlink(missing_ok=True)
-        raise
-    except OSError as exc:
-        part.unlink(missing_ok=True)
-        raise TransferError(str(exc)) from exc
 
 
 class TransferHost:
