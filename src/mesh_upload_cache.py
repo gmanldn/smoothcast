@@ -95,6 +95,8 @@ def offer(server, path: object, *, limit: Callable[[], int] | None = None,
             with _serial:
                 outcome = store(Path(path), directory,
                                 (limit or cache_policy.configured_mesh_cache_bytes)())
+            if outcome in {"cached", "present"}:
+                unremember(server, key_of(path))
             if outcome in {"full", "unavailable"}:
                 _LOG.info("Upload not added to the mesh cache: %s", outcome)
             if on_outcome is not None:
@@ -169,25 +171,73 @@ def _in_use(server) -> set[str] | None:
     return held
 
 
+PENDING_LIMIT = 64
+_pending_lock = threading.Lock()
+
+
+def _pending(server) -> set[str] | None:
+    return server.__dict__.setdefault("mesh_cache_pending", set()) if hasattr(server, "__dict__") else None
+
+
+def _remember(server, key: str) -> None:
+    with _pending_lock:
+        pending = _pending(server)
+        if pending is not None and (key in pending or len(pending) < PENDING_LIMIT):
+            pending.add(key)  # over the limit the copy is left to normal cache eviction
+
+
+def unremember(server, key: str | None) -> None:
+    """A fresh copy of ``key`` was cached: it is wanted again, so cancel its pending delete."""
+    with _pending_lock:
+        pending = _pending(server)
+        if pending is not None and key:
+            pending.discard(key)
+
+
+def _remove(server, key: str | None) -> tuple[int, bool]:
+    """(copies removed, whether a copy is still in use or its use is unknown)."""
+    directory = cache_dir_for(server)
+    if directory is None or fingerprint.valid_key(key) is None:
+        return 0, False
+    held = _in_use(server)
+    removed, busy = 0, held is None
+    if held is not None:
+        try:
+            for path in directory.glob(key[3:] + ".*"):  # type: ignore[index]
+                if path.name.endswith(".part"):
+                    continue
+                if os.path.realpath(path) in held:
+                    busy = True
+                    continue
+                path.unlink(missing_ok=True)
+                removed += 1
+        except OSError:
+            pass
+    return removed, busy
+
+
 def forget(server, key: str | None) -> int:
     """Remove this computer's cached copies of ``key``; returns how many went.
 
-    A copy the queue or playback still uses is left for normal cache eviction,
-    as is every copy when that state cannot be read: never pull a playing file.
+    A copy the queue or playback still uses (or whose use cannot be read) is
+    never pulled; its key is remembered and ``sweep`` deletes it once the use
+    ends.
     """
-    directory = cache_dir_for(server)
-    if directory is None or fingerprint.valid_key(key) is None:
-        return 0
-    held = _in_use(server)
-    if held is None:
-        return 0
+    removed, busy = _remove(server, key)
+    if busy:
+        _remember(server, key)  # type: ignore[arg-type]
+    return removed
+
+
+def sweep(server) -> int:
+    """Delete remembered copies whose use has ended; call when the queue changes."""
+    with _pending_lock:
+        pending = _pending(server)
+        keys = list(pending) if pending else []
     removed = 0
-    try:
-        for path in directory.glob(key[3:] + ".*"):  # type: ignore[index]
-            if os.path.realpath(path) in held:
-                continue
-            path.unlink(missing_ok=True)
-            removed += 1
-    except OSError:
-        pass
+    for key in keys:
+        count, busy = _remove(server, key)
+        removed += count
+        if not busy:
+            unremember(server, key)
     return removed

@@ -193,3 +193,42 @@ def test_full_cache_outcome_reaches_the_media_pane_row(tmp_path):
     muc.note_outcome(server, upload_id, "cached")
     rows, _ = portal_pool._shared_rows(server, "p1")
     assert rows[0]["note"] == "Uploaded to this computer"
+
+
+def test_copy_in_use_is_deleted_once_its_use_ends(tmp_path):
+    source, cache = _upload(tmp_path), tmp_path / "house"
+    assert muc.store(source, cache, GB) == "cached"
+    key = muc.key_of(source)
+    copy = house_fetch.cache_path(cache, key, ".mkv")
+    playing = [str(copy)]
+    server = SimpleNamespace(library_browser=SimpleNamespace(cache_dir=cache),
+                             uploads=SimpleNamespace(_checkpoint=None,
+                                                     _active_playback_path=lambda: playing[0]))
+    assert muc.sweep(server) == 0
+    assert muc.forget(server, key) == 0 and copy.is_file()
+    assert muc.sweep(server) == 0 and copy.is_file()      # still playing
+    playing[0] = None
+    assert muc.sweep(server) == 1 and not copy.exists()
+    assert server.mesh_cache_pending == set()
+    assert muc.sweep(server) == 0
+
+
+def test_pending_delete_is_cancelled_when_the_content_is_cached_again(tmp_path):
+    source, cache = _upload(tmp_path), tmp_path / "house"
+    assert muc.store(source, cache, GB) == "cached"
+    key = muc.key_of(source)
+    copy = house_fetch.cache_path(cache, key, ".mkv")
+    server = SimpleNamespace(library_browser=SimpleNamespace(cache_dir=cache),
+                             uploads=SimpleNamespace(_checkpoint=None,
+                                                     _active_playback_path=lambda: str(copy)))
+    muc.forget(server, key)
+    muc.unremember(server, key)
+    server.uploads._active_playback_path = lambda: None
+    assert muc.sweep(server) == 0 and copy.is_file()
+
+
+def test_pending_deletes_are_bounded(tmp_path):
+    server = SimpleNamespace()
+    for n in range(muc.PENDING_LIMIT + 10):
+        muc._remember(server, f"k{n}")
+    assert len(server.mesh_cache_pending) == muc.PENDING_LIMIT

@@ -108,6 +108,13 @@ def _confirm_pins(host) -> None:
     confirm = getattr(uploads, "confirm_queue_checkpoint", None)
     if callable(confirm):
         confirm()
+    server = getattr(getattr(host, "_portal", None), "server", None)
+    if server is not None:
+        try:
+            import mesh_upload_cache
+            mesh_upload_cache.sweep(server)  # delete cached copies whose use has ended (#5547)
+        except Exception:  # noqa: BLE001 - cache tidying must never break queue saves
+            pass
 
 
 def save_checkpoint(host, default_file) -> bool:
