@@ -863,3 +863,114 @@ def test_external_preview_without_artwork_shows_the_logo_not_a_repeated_title(ex
     page.evaluate("document.getElementById('livePoster').dataset.pending = 'true'")
     note = page.locator("#livePoster .lp-card span").bounding_box()
     assert note["width"] > 20 and note["height"] > 8, note
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
+def test_external_acquisition_deadline_covers_headers_body_and_retry():
+    # Execute the shipped click path, not a second implementation of the state machine.
+    start = SCRIPT.index("let externalAcquire=null,")
+    end = SCRIPT.index("\nfunction updateLinkControls()", start)
+    source = SCRIPT[start:end]
+    fixture = r"""
+const assert=require("node:assert/strict");
+let timer,clearCount=0,mode="headers",signal,listener;
+global.setTimeout=(fn,ms)=>{assert.equal(ms,5000);timer=fn;return 1};
+global.clearTimeout=id=>{assert.equal(id,1);clearCount++;timer=null};
+const status={hidden:true,textContent:""};
+const button={disabled:true,addEventListener:(name,fn)=>{assert.equal(name,"click");listener=fn}};
+const input={value:"",dispatchEvent(){},focus(){}};
+const $=id=>({identifyExternal:button,externalAcquireStatus:status,findInput:input}[id]);
+let csrf="session-a",queueCommandSeq=0,queueRevision=1,posts=[];
+const location={hash:"#homePanel"};
+const refresh=()=>{};
+const post=async(path,body)=>{posts.push({path,body});return {message:"accepted"}};
+const film={id:"f1990",title:"Cyrano de Bergerac",year:1990,copies:[{online:true}]};
+const result={partial:false,next:null,pending_origins:[],groups:[{type:"films",items:[film]}]};
+function stalled(s){return new Promise((resolve,reject)=>{
+  s.addEventListener("abort",()=>reject(new DOMException("aborted","AbortError")),{once:true});
+})}
+const fetch=async(url,options)=>{
+  signal=options.signal;
+  assert.ok(signal);assert.equal(options.credentials,"same-origin");
+  if(mode==="headers")return stalled(signal);
+  if(mode==="http")return {ok:false};
+  return {ok:true,json:()=>mode==="body"?stalled(signal):
+    mode==="malformed"?Promise.reject(new SyntaxError("invalid JSON")):Promise.resolve(result)};
+};
+"""
+    checks = r"""
+(async()=>{
+  const state={state:"EXTERNAL",external:{acquisition:{query:"Cyrano de Bergerac (1990)"}}};
+  syncExternalAcquire(state);
+  for(const stalledMode of ["headers","body"]){
+    mode=stalledMode;
+    const pending=listener();
+    await Promise.resolve();await Promise.resolve();
+    assert.equal(button.disabled,true);
+    assert.equal(externalAcquireBusy,true);
+    assert.equal(typeof timer,"function");
+    timer();await pending;
+    assert.equal(signal.aborted,true);
+    assert.match(status.textContent,/timed out/i);
+    assert.equal(button.disabled,false);
+    assert.equal(externalAcquireBusy,false);
+    assert.equal(posts.length,0);
+    assert.equal(timer,null);
+  }
+  mode="malformed";await listener();
+  assert.equal(button.disabled,false);assert.equal(posts.length,0);assert.equal(timer,null);
+  mode="http";await listener();
+  assert.equal(location.hash,"#findPanel");assert.equal(posts.length,0);assert.equal(timer,null);
+  mode="healthy";await listener();
+  assert.equal(posts.length,1);assert.equal(posts[0].body.key,"f1990");
+  assert.equal(button.disabled,false);assert.equal(timer,null);assert.equal(clearCount,5);
+  // A new source during a pending lookup may never queue the old result.
+  mode="headers";const stale=listener();
+  syncExternalAcquire({state:"PLAYING"});timer();await stale;
+  assert.equal(posts.length,1);assert.equal(button.disabled,true);
+  assert.equal(status.hidden,true);assert.equal(timer,null);
+  console.log("completed");
+})().catch(e=>{console.error(e);process.exitCode=1});
+"""
+    result = subprocess.run(["node", "-"], input=fixture+source+checks, text=True,
+                            check=True, timeout=10, capture_output=True)
+    assert result.stdout.strip() == "completed", result.stderr
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
+def test_link_job_timeout_reports_ambiguous_outcome_and_keeps_request_identity():
+    start = SCRIPT.index("async function post(path,body){")
+    end = SCRIPT.index('\nconst keepScreenOn=', start)
+    fixture = r"""
+const assert=require("node:assert/strict");
+let timer=null,cleared=0,calls=[];
+const stalePage=false,csrf="session-a",clientHeaders={};
+global.setTimeout=(fn,ms)=>{assert.equal(ms,10000);timer=fn;return 1};
+global.clearTimeout=id=>{assert.equal(id,1);cleared++;timer=null};
+const fetch=async(path,options)=>{
+  assert.equal(path,"/api/link-jobs");
+  assert.equal(options.headers["X-CSRF-Token"],csrf);
+  calls.push(JSON.parse(options.body));
+  if(calls.length===1)return {ok:true,json:()=>new Promise((resolve,reject)=>{
+    options.signal.addEventListener("abort",()=>reject(new DOMException("aborted","AbortError")),{once:true});
+  })};
+  return {ok:true,json:async()=>({message:"accepted"})};
+};
+"""
+    checks = r"""
+(async()=>{
+  const body={url:"https://example.invalid/synthetic",request_id:"same-id",authorised:true};
+  const pending=post("/api/link-jobs",body);
+  await Promise.resolve();
+  timer();
+  await assert.rejects(pending,/check Queue.*may have succeeded/i);
+  assert.equal(timer,null);
+  assert.deepEqual(await post("/api/link-jobs",body),{message:"accepted"});
+  assert.deepEqual(calls,[body,body]);
+  assert.equal(timer,null);assert.equal(cleared,2);
+  console.log("completed");
+})().catch(e=>{console.error(e);process.exitCode=1});
+"""
+    result = subprocess.run(["node", "-"], input=fixture+SCRIPT[start:end]+checks,
+                            text=True, check=True, timeout=10, capture_output=True)
+    assert result.stdout.strip() == "completed", result.stderr
