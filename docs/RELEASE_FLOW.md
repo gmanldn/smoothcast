@@ -342,12 +342,13 @@ backing off to 60 s with jitter when idle. It only moves Git objects and calls
 For #5743, the coordinator emits `integration-stage` lines with PR number, full
 candidate SHA, stage (`prepare`, `publication`, `identity`, `merge`), monotonic
 elapsed milliseconds and observed outcome. Durations are per attempt, not whole
-PR lifetime: preparation includes admission and Git refresh; publication includes
-candidate visibility readback; identity includes remote polling and advisory
-review/waiting work; merge includes eligibility retries and confirmation. Pending
-attempts must not be added as independent completed PRs. The identity duration
-is not the hosted job execution duration; correlate with GitHub event/runner
-logs for that breakdown. Exceptions can leave the last stage unreported.
+PR lifetime: preparation includes admission, Git refresh and candidate build;
+publication includes candidate visibility readback; identity includes remote
+polling, advisory test-impact/Granite reviews and wait work; merge includes
+eligibility retries and confirmation. Pending attempts must not be added as
+independent completed PRs. The identity duration is not the hosted job execution
+duration; correlate with GitHub event/runner logs for that breakdown. Exceptions
+can leave the last stage unreported.
 No extra network queries or merge authority are introduced by these lines.
 
 The worker never checks out or executes candidate code. It merges source
