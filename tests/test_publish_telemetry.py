@@ -477,7 +477,9 @@ def test_timer_admission_survives_enrolled_persistence_and_publication(tmp_path,
     sample["timer_admission"] = admission
     assert mesh_cache.persist_control_timing(lambda: sample, "c" * 16, db_path=db)
     projected = telemetry._control_timing(db, observed_at=1000)
-    assert projected == sample
+    from sqlite_observe import valid
+    assert valid(projected["sqlite_timing"])
+    assert {k: v for k, v in projected.items() if k != "sqlite_timing"} == sample
     current = dict(entry(1000), control_timing=projected)
     legacy = dict(entry(999), control_timing=control_timing(999))
     assert telemetry.valid_snapshot(current)
