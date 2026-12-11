@@ -313,10 +313,32 @@ def test_restart_keeps_the_bounded_lru_window(tmp_path):
 
     cache = RenditionCache(tmp_path / "cache", budget=budget, job_bytes=LIMIT,
                            max_entries=2, prepare=prepare)
+    # Record the state at each publication lock release, not an arbitrary
+    # scheduling window between two separately locked worker transitions.
+    original_lock = cache._lock
+    publications = []
+    seen = set()
+
+    class PublicationLock:
+        def __enter__(self):
+            original_lock.acquire()
+            return self
+
+        def __exit__(self, *exc):
+            try:
+                for key in cache._entries:
+                    if key not in seen:
+                        seen.add(key)
+                        publications.append(cache._pending)
+            finally:
+                original_lock.release()
+
+    cache._lock = PublicationLock()
     try:
         for args in (first, second):
             assert cache.request(*args) == "pending"
             wait_for(cache, args, "ready")
+        assert publications == [None, None]
     finally:
         cache.close()
     oldest, newest = outputs[first[0]], outputs[second[0]]
