@@ -136,7 +136,7 @@ _PANEL = r"""
   const NS=map.namespaceURI,$=id=>document.getElementById(id);
   const put=(id,text)=>{const n=$(id);if(n&&n.textContent!==String(text))n.textContent=String(text)};
   let room=null,roomSession=null,profiles=null,profileSession=null,profileAt=null,selectedNodeId="",inspectorDrawn="",net=null,netAt=null,netSession=null,timer=null,request=null,drawn="";
-  // Mesh profiles refresh every 10 s; after three missed replies, retain the sample as last known.
+  // Three missed 10-second profile refreshes make the current sample last known.
   const MAX_TIMELINE=24,PROFILE_LAST_KNOWN_MS=30000,timeline=[],timelineKeys=new Set(),meshPresence=new Map();
   let timelineSession=null,transferStates=null,acquisitionStates=null,linkStates=null,eventCounter=0;
   const visible=()=>!dash.hidden&&dash.getAttribute("data-room-blade")==="meshPanel";
@@ -271,11 +271,8 @@ _PANEL = r"""
     return select.value;
   }
   function elapsedAge(at){
-    if(!Number.isFinite(at))return "Not observed";
-    const elapsed=Date.now()-at;
-    if(!Number.isFinite(elapsed)||elapsed<0)return "Unknown · local clock changed";
-    const seconds=Math.floor(elapsed/1000),received="Received by this browser "+(seconds<60?seconds+" s ago":Math.floor(seconds/60)+" min ago");
-    return elapsed>=PROFILE_LAST_KNOWN_MS?"Last known · "+received:received;
+    const elapsed=Date.now()-at;if(!Number.isFinite(at)||!Number.isFinite(elapsed)||elapsed<0)return "Unknown · local clock changed";
+    const seconds=Math.floor(elapsed/1000),received="Received by this browser "+(seconds<60?seconds+" s ago":Math.floor(seconds/60)+" min ago");return elapsed>=PROFILE_LAST_KNOWN_MS?"Last known · "+received:received;
   }
   function roomTransferSummary(state){
     if(!state||!Array.isArray(state.room_transfers))return "Not reported";
@@ -426,8 +423,7 @@ _PANEL = r"""
       select.dataset.signature=optionSignature;
     }
     const chosen=nodes.find(n=>n.node_id===selectedNodeId)||nodes.find(n=>n.role==="This device")||nodes[0]||null;
-    const selection=chosen?chosen.node_id:"";
-    const profileAge=elapsedAge(profileAt);
+    const selection=chosen?chosen.node_id:"",profileAge=elapsedAge(profileAt);
     const renderKey=JSON.stringify([profileSession,profileAt,profileAge,query,stateFilter,roleFilter,platformFilter,capabilityFilter,selection,chosen,
       roomTransferSummary(room),chosen&&acquisitionSummary(chosen.node_id,room)]);
     if(renderKey===inspectorDrawn)return;
