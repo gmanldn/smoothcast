@@ -178,3 +178,16 @@ def test_unavailable_queue_is_not_a_confirmed_empty_queue():
     assert not report["queue"]["complete"]
     assert "partial" in pl.summary_line(report)
     assert pl.build_report(data(queue=[]), NOW)["queue"]["complete"]
+
+
+def test_bounded_partial_queue_reuses_existing_cache(tmp_path, monkeypatch):
+    path = tmp_path / "queue.json"
+    monkeypatch.setattr(pl, "_cache_path", lambda _r: path)
+    monkeypatch.setattr(pl, "_run", lambda *a, **k: None)
+    facts = {"run": None, "promotions": [], "queue": [{"createdAt": iso(31)}] * 100,
+             "unavailable": ["queue pagination bound"]}
+    monkeypatch.setattr(pl, "gh_facts", lambda _run: facts)
+    assert pl.gather(tmp_path, now=NOW)["queue"] == facts["queue"]
+    assert path.exists()
+    monkeypatch.setattr(pl, "gh_facts", lambda _run: (_ for _ in ()).throw(AssertionError("refetched")))
+    assert pl.gather(tmp_path, now=NOW + 5)["unavailable"] == ["queue pagination bound"]
