@@ -44,6 +44,11 @@ MAX_LOAD_PER_CPU = 1.5
 # oscillates across the threshold. The temp-disk gate is never bypassed: publishing needs the
 # space, and a full disk is a durability problem rather than a transient busy host.
 PRESSURE_STARVATION_CAP = 600.0
+# CPU load alone opens much sooner. On the coordinator host the load sat above the gate
+# for hours, so the gate protected nothing and every re-arm (each service restart for a
+# helper change) stopped the queue for the full cap: #5538 waited 9.5 minutes with its
+# required check already green (#5551). Low memory keeps the long cap.
+CPU_STARVATION_CAP = 60.0
 PRESSURE_CLEAR_GRACE = 60.0
 _pressure_since: list = [None]  # monotonic time the CPU/memory gate first stood down, or None
 _clear_since: list = [None]     # monotonic time the host last looked calm, or None
@@ -58,6 +63,11 @@ IDENTITY_WAIT = 90.0   # longest in-place wait for the exact-head verdict; then 
 IDENTITY_POLL = 3.0
 MERGE_SETTLE_TRIES = 3  # GitHub computes mergeability shortly after the check passes
 MERGE_SETTLE_POLL = 2.0
+# The PR API often still shows the old head for a few seconds after the push. Handing
+# the head to the next sweep at that point skipped the in-place wait on 10 of 16
+# allocations (#5551); the service polls the readback briefly instead.
+PUBLISH_SETTLE_TRIES = 8
+PUBLISH_SETTLE_POLL = 2.0
 
 
 class Refused(RuntimeError):
@@ -604,6 +614,11 @@ def integrate(number, apply, holder=None, *, wait=0.0, while_waiting=None):
         except (Refused, OSError, subprocess.SubprocessError) as exc:
             raise MutationUncertain("candidate publication not confirmed; reobserve next sweep") from exc
     visible_head = inspect(number)["headRefOid"]
+    settle = PUBLISH_SETTLE_TRIES if wait > 0 and candidate != head else 0
+    while visible_head == head and settle > 0:
+        settle -= 1
+        time.sleep(PUBLISH_SETTLE_POLL)
+        visible_head = inspect(number)["headRefOid"]
     if candidate != head and visible_head == head:
         # The push succeeded, but the PR API still shows the old head. Keep
         # this allocation at the front, just as when required checks are pending.
@@ -679,6 +694,9 @@ def _merge_exact(number, base, candidate):
     return None
 
 
+CPU_PRESSURE = "CPU load is high"
+
+
 def _host_pressure(meminfo="/proc/meminfo", load=None) -> str:
     """A transient reason to stand down: low free memory or high load; else ''.
 
@@ -698,7 +716,7 @@ def _host_pressure(meminfo="/proc/meminfo", load=None) -> str:
     load = load if load is not None else getattr(os, "getloadavg", None)
     try:
         if load is not None and load()[0] / (os.cpu_count() or 1) > MAX_LOAD_PER_CPU:
-            return "CPU load is high"
+            return CPU_PRESSURE
     except (OSError, AttributeError):
         pass
     return ""
@@ -722,7 +740,8 @@ def pressure(meminfo="/proc/meminfo", load=None, disk=None, clock=time.monotonic
         _clear_since[0] = None
         if _pressure_since[0] is None:
             _pressure_since[0] = now
-        if now - _pressure_since[0] < PRESSURE_STARVATION_CAP:
+        cap = CPU_STARVATION_CAP if reason == CPU_PRESSURE else PRESSURE_STARVATION_CAP
+        if now - _pressure_since[0] < cap:
             return reason
         print(f"starvation cap reached: proceeding despite {reason}", flush=True)
     else:
