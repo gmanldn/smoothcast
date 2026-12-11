@@ -196,6 +196,8 @@ def _restart_transcode(state: streamer.SessionState, target: float) -> float:
             subtitle_delay_ms=state.subtitle_delay_ms,
             audio_delay_ms=state.audio_delay_ms,
             music_autogain=state.music_autogain,
+            **({"master_strip": streamer.state_master_strip(state)}
+               if streamer.master_strip_filters(streamer.state_master_strip(state)) else {}),
         )
         started = True
     except streamer.StreamError as exc:

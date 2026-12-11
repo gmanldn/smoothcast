@@ -70,6 +70,7 @@ import storage_folder
 import video_policy
 import aspect_override
 import media_tools
+import tone_knobs
 
 ROOT = paths.hls_cache_dir()
 SERVER_SCRIPT = pathlib.Path(__file__).resolve().parent / "server.py"
@@ -273,6 +274,30 @@ def audio_filters(profile: str, gain_db: float = 0.0,
         filters = [f"volume={float(gain_db):g}dB"] + filters
     filters += loudness.filter_args(loudness_mode)
     return filters
+
+
+def master_strip_filters(audio: settings.AudioSettings | None) -> list[str]:
+    """Manual master shaping; the legacy/default mode leaves playback unchanged."""
+    if audio is None or audio.strip_mode != "manual":
+        return []
+    gains = tone_knobs.normalize({"bass": audio.strip_bass, "mid": audio.strip_mid,
+                                  "treble": audio.strip_top})
+    trim = tone_knobs.clamp(audio.strip_trim)
+    parts = tone_knobs.band_filters(gains)
+    if trim:
+        parts.append(f"volume={trim:.1f}dB")
+    if trim > 0 or any(value > 0 for value in gains.values()):
+        parts.append(tone_knobs.LIMITER)
+    return parts
+
+
+def state_master_strip(state) -> settings.AudioSettings:
+    """Revalidate the saved scalar snapshot; never execute stored filter text."""
+    return settings.AudioSettings.from_config({
+        key: getattr(state, key, default) for key, default in (
+            ("strip_mode", "autogain"), ("strip_bass", 0.0), ("strip_mid", 0.0),
+            ("strip_top", 0.0), ("strip_trim", 0.0))
+    })
 
 
 def state_loudness(state) -> str:
@@ -1572,6 +1597,11 @@ class SessionState:
     subtitle_delay_ms: int = 0
     audio_delay_ms: int = 0
     aspect_mode: str = "original"
+    strip_mode: str = "autogain"
+    strip_bass: float = 0.0
+    strip_mid: float = 0.0
+    strip_top: float = 0.0
+    strip_trim: float = 0.0
 
 
 def load_session() -> SessionState | None:
@@ -1707,8 +1737,8 @@ class Session:
         hls_url = state.stream_url if state.mode == "transcode" else ""
         self._playlist_name, self._segment_pattern = _hls_names_from_url(hls_url)
         self._init_name = _hls_init_from_url(hls_url)
-        self.audio_chain = audio_filters(
-            state.audio, state.audio_gain_db, state.audio_loudness)
+        self.audio_chain = (audio_filters(state.audio, state.audio_gain_db, state.audio_loudness)
+                            + master_strip_filters(state_master_strip(state)))
         def recovered(pid: int, role: str, created_at: float):
             if (type(created_at) not in (int, float)
                     or not math.isfinite(created_at) or created_at <= 0
@@ -2331,9 +2361,12 @@ class Session:
         audio_delay_ms: int = 0,
         music_autogain: bool = False,
         picture_config: dict | None = None,
+        master_strip: settings.AudioSettings | None = None,
         cancel: threading.Event | None = None,
     ) -> None:
         self.cancelled_load_stopped = False
+        strip = master_strip or settings.AudioSettings()
+        master_filters = master_strip_filters(strip)
         if not device.strip():
             raise StreamError(castctl.NO_DEVICE_MESSAGE)
         if cancel is not None and cancel.is_set():
@@ -2343,7 +2376,7 @@ class Session:
         browser_input = None
         if media.browser_source is not None:
             if (subs_file is not None or burn_subs or embedded_subtitle_index is not None
-                    or music_autogain or AUDIO_FILTERS.get(audio_profile)
+                    or music_autogain or AUDIO_FILTERS.get(audio_profile) or master_filters
                     or any(video_policy.load_flags())):
                 raise StreamPreparationError(
                     "These playback settings require a completed upload", code="media.probe_failed")
@@ -2542,6 +2575,8 @@ class Session:
             filters = audio_filters(audio_profile, effective_gain, audio_loudness)
         if downmix:
             filters = [downmix] + filters  # matrix first, then gain/compressor
+        if audio_track is not None:
+            filters += master_filters  # master shaping after programme processing
         if speed != 1.0:
             # Change the playback/transcode rate: video timestamps are scaled
             # and audio is resampled with atempo so A/V stay in sync.
@@ -2637,6 +2672,7 @@ class Session:
                     subtitle_delay_ms=subtitle_delay_ms,
                     audio_delay_ms=audio_delay_ms,
                     music_autogain=music_autogain,
+                    master_strip=master_strip,
                     cancel=cancel,
                 )
                 return
@@ -2692,6 +2728,8 @@ class Session:
             audio_loudness=loudness.normalize(audio_loudness),
             music_autogain=music_autogain_active,
             music_autogain_measured=music_analysis is not None,
+            strip_mode=strip.strip_mode, strip_bass=strip.strip_bass,
+            strip_mid=strip.strip_mid, strip_top=strip.strip_top, strip_trim=strip.strip_trim,
             audio_track_index=audio_track_index,
             subs=str(subs_file or ""), burn_subs=burn_subs,
             embedded_subtitle_index=(embedded_subtitle_index if embedded_subtitle_index is not None else -1),

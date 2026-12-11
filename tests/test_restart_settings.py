@@ -242,3 +242,16 @@ def test_rejected_live_speed_change_is_not_saved():
     assert w.cfg["playback_speed"] == 2.0
     assert saves and saves[-1]["playback_speed"] == 2.0
     w._restart_at.assert_called_once()
+
+
+def test_restart_applies_current_master_strip_and_monitor_uses_emitted_chain():
+    w, jobs, _ = window("_restart_at")
+    w.jobs = jobs
+    w.cfg.update(strip_mode="manual", strip_bass=5, strip_trim=-3)
+    session = mock.Mock()
+    session.mode = "transcode"
+    session.state = state()
+    session.audio_chain = ["bass=g=5.0:f=100:w=0.7", "volume=-3.0dB"]
+    run_restart(w, session, paused=False)
+    assert session.start_transcode.call_args.kwargs["master_strip"].strip_bass == 5
+    assert w._start_monitor.call_args.args[2] == session.audio_chain
