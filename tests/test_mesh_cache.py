@@ -482,3 +482,12 @@ def test_control_timing_failure_does_not_kill_cache_worker():
         assert len(errors) == 1 and isinstance(errors[0], OSError)
     finally:
         assert writer.stop(timeout=2)
+
+
+def test_mesh_cache_uses_named_background_busy_budget(tmp_path):
+    """Topology cache waits at most the shared background budget (#5759)."""
+    cache = mc.MeshCache(tmp_path / "mesh.db").open()
+    try:
+        assert cache._conn().execute("PRAGMA busy_timeout").fetchone()[0] == 5000
+    finally:
+        cache.close()
