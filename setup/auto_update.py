@@ -884,7 +884,8 @@ def transfers_busy(roots, *, now: float | None = None, quiet_s: float = QUIET_S)
                 continue
             for pattern in _TRANSFER_GLOBS:
                 for path in root.glob(pattern):
-                    if now - path.stat().st_mtime < quiet_s:
+                    # a stamp far in the future is as untrustworthy as an old one (clock step)
+                    if abs(now - path.stat().st_mtime) < quiet_s:
                         return True
     except OSError:
         return None
