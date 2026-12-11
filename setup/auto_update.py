@@ -709,9 +709,16 @@ def _sync_cache(stage_root: Path, origin: str, run) -> Path:
             raise                          # missing Git does not invalidate the cache
         except (OSError, subprocess.SubprocessError):
             pass                               # damaged cache: rebuild it once below
-    shutil.rmtree(cache, ignore_errors=True)
-    _git("clone", "--quiet", "--bare", "--no-tags", "--single-branch", "--branch", "develop", origin,
-         str(cache.absolute()), timeout=600.0, run=run)
+    # Rebuild beside the old cache: a failed clone (the network that broke the fetch
+    # is usually still down) must not also destroy the cache we already have.
+    fresh = Path(tempfile.mkdtemp(prefix=".cache-rebuild-", dir=stage_root))
+    try:
+        _git("clone", "--quiet", "--bare", "--no-tags", "--single-branch", "--branch", "develop", origin,
+             str((fresh / "repo").absolute()), timeout=600.0, run=run)
+        shutil.rmtree(cache, ignore_errors=True)
+        os.replace(fresh / "repo", cache)
+    finally:
+        shutil.rmtree(fresh, ignore_errors=True)
     return cache
 
 
