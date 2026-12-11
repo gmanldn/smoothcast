@@ -277,7 +277,7 @@ class LocalObserver:
                     self.probes_started += 1
                     try:
                         attempt.future = self._prober(item, self._probe_callback(item, generation, attempt))
-                    except Exception:
+                    except Exception:  # noqa: BLE001 - recorded as unprobed, then re-raised unchanged
                         # A submission exception is not receiver reachability evidence.
                         self._probed(item, generation, attempt, None)
                         raise
