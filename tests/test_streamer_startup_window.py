@@ -236,7 +236,7 @@ def test_wait_for_segments_accepts_at_the_first_eligible_check(monkeypatch):
 
     assert session._wait_for_segments(30) is True
     assert ready.call_count == 3  # checked on entry and at each wake
-    assert sleeps == [0.25, 0.25]  # never sleeps after the eligible check
+    assert sleeps == [0.05, 0.05]  # independent 50 ms startup target (#5953)
 
 
 def test_wait_for_segments_never_accepts_below_the_minimum(monkeypatch):
@@ -245,5 +245,6 @@ def test_wait_for_segments_never_accepts_below_the_minimum(monkeypatch):
     session.ffmpeg = mock.Mock(poll=lambda: None)  # still encoding, no segments yet
 
     assert session._wait_for_segments(1.0) is False
-    assert ready.call_count == 4  # t=0, 0.25, 0.5, 0.75
-    assert sleeps == [0.25, 0.25, 0.25, 0.25]
+    assert ready.call_count == 20  # t=0 through 0.95, at 50 ms intervals
+    assert sleeps == [0.05] * 20
+    assert sum(sleeps) == pytest.approx(1.0)
