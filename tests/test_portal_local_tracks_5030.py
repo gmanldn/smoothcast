@@ -489,7 +489,8 @@ def test_prepare_with_a_soundtrack_passes_only_the_index_and_echoes_it(tmp_path)
     assert service.calls == [("request", "video", True, 2)]
     assert service.leases == [("video", 2)]
     assert handler.sent == [(200, {"ok": True, "generation": generation, "rendition": "b" * 64,
-                                   "mime": "video/mp4", "audio": 2})]
+                                   "mime": "video/mp4", "audio": 2,
+                                   "delivery": {"chip": "Unknown", "reason": ""}})]
 
 
 @pytest.mark.parametrize("state,status", [("pending", 202), ("verifying", 202), ("stale", 409)])
