@@ -1047,3 +1047,66 @@ def test_no_waiver_without_the_marker_predicate(tmp_path):
     out = bc.reconcile_hosted(ledger, [_major_run()], is_ancestor=_ancestry({("a" * 40, "t" * 40)}),
                               exists=lambda s, p: True)
     assert out == {} and json.loads(ledger.read_text())["a" * 40]["verdict"] == "deferred"
+
+
+def _hist(n):
+    return [f"{i:040x}" for i in range(n)]
+
+
+def test_pointer_no_entry_commit_after_cutoff_is_owed():
+    h = _hist(5)
+    ledger = {h[1]: {"verdict": "certified"}, h[3]: {"verdict": "certified"}}   # h[2] has no entry
+    old = bc.pointer_decision(ledger, h, h[0])
+    assert old.target == h[4]   # unchanged without a cutoff: no entry owes nothing
+    new = bc.pointer_decision(ledger, h, h[0], owed_from=h[2])
+    assert new.target == h[1] and new.blocked_by == h[2] and "no certification record" in new.reason
+
+
+def test_pointer_no_entry_commit_before_cutoff_owes_nothing():
+    h = _hist(5)
+    ledger = {h[3]: {"verdict": "certified"}, h[4]: {"verdict": "certified"}}
+    d = bc.pointer_decision(ledger, h, h[0], owed_from=h[3])
+    assert d.target == h[4] and d.blocked_by is None and d.unrecorded == 2   # h[1], h[2] predate the cutoff
+
+
+def test_pointer_cutoff_not_in_history_is_ignored_safely():
+    h = _hist(3)
+    assert bc.pointer_decision({}, h, h[0], owed_from="f" * 40).target == h[2]
+
+
+def test_owed_cutoff_is_derived_from_history_not_hand_listed(monkeypatch):
+    h = _hist(4)
+    monkeypatch.setattr(bc, "_git", lambda *a: f"{h[2]}\n{h[3]}\n")
+    assert bc.owed_cutoff("origin/develop", h) == h[2]
+    monkeypatch.setattr(bc, "_git", lambda *a: "")
+    assert bc.owed_cutoff("origin/develop", h) is None   # change not on develop yet: nothing is newly owed
+
+
+def test_owed_cutoff_real_git_merge_with_marker_on_a_side_branch(tmp_path, monkeypatch):
+    import subprocess as sp
+
+    def git(*a):
+        return sp.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *a], cwd=tmp_path,
+                      capture_output=True, text=True, check=True).stdout.strip()
+    git("init", "-q", "-b", "develop")
+    f = tmp_path / "scripts" / "ci" / "batch_certify.py"
+    f.parent.mkdir(parents=True)
+    f.write_text("x = 1\n")
+    git("add", ".")
+    git("commit", "-qm", "base")
+    git("checkout", "-qb", "side")
+    f.write_text(f'x = 1\nOWED_FROM_MARKER = "{bc.OWED_FROM_MARKER}"\n')
+    git("commit", "-qam", "side adds marker")
+    git("checkout", "-q", "develop")
+    (tmp_path / "other.txt").write_text("o\n")
+    git("add", ".")
+    git("commit", "-qm", "develop moves on")
+    git("merge", "-q", "--no-ff", "side", "-m", "merge side")
+    merge = git("rev-parse", "HEAD")
+    (tmp_path / "later.txt").write_text("l\n")
+    git("add", ".")
+    git("commit", "-qm", "later")
+    history = git("rev-list", "--first-parent", "--reverse", "develop").split()
+    monkeypatch.setattr(bc, "ROOT", tmp_path)
+    assert bc.owed_cutoff("develop", history) == merge   # the first-parent commit that brought it in
+    assert bc.owed_cutoff("develop", history[:1]) is None
