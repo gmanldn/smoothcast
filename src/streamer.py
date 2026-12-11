@@ -1029,6 +1029,31 @@ def _terminate(proc) -> None:
             pass
 
 
+def _terminate_all(*procs) -> None:
+    """Stop several children together: one shared grace period, not one each."""
+    live = [p for p in procs if p is not None and p.poll() is None]
+    stubborn = []
+    for proc in live:
+        try:
+            _signal_group_or_proc(proc, signal.SIGTERM)
+        except OSError:
+            stubborn.append(proc)
+    deadline = time.monotonic() + 4
+    for proc in live:
+        if proc in stubborn:
+            continue
+        try:
+            proc.wait(timeout=max(0.0, deadline - time.monotonic()))
+        except (OSError, subprocess.SubprocessError):
+            stubborn.append(proc)
+    for proc in stubborn:
+        try:
+            _signal_group_or_proc(proc, getattr(signal, "SIGKILL", signal.SIGTERM))
+            proc.wait(timeout=2)   # reap: never leave the killed child a zombie
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+
 # Plan (#822): record transcode start/stop/failure as typed local activity at
 # the boundaries that already exist -- the per-attempt outcome in
 # ``_end_attempt`` and the session teardown in ``stop``. Only a controlled
@@ -1958,8 +1983,7 @@ class Session:
                 remote_stopped = bool(remote_stopped)
             except Exception as exc:  # noqa: BLE001 - local teardown must finish; re-raised below
                 remote_error = exc
-        _terminate(self.ffmpeg)
-        _terminate(self.server)
+        _terminate_all(self.ffmpeg, self.server)
         if self._growing_input_path is not None:
             growing_http.release_for(self._growing_input_path)
             self._growing_input_path = None
