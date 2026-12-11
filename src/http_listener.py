@@ -61,8 +61,9 @@ class _PromptShutdown:
 
     def shutdown(self) -> None:
         stopper = _STOPPER.spawn_daemon(
-            "http-listener-stop", _STOPPER.scope(), lambda _scope: super(_PromptShutdown, self).shutdown(),
+            "http-listener-stop", _STOPPER.scope(), lambda _scope: super(_PromptShutdown, self).shutdown(),  # type: ignore[misc]
             thread_name="http-listener-stop", run_after_cancel=True)
+        assert stopper is not None  # the private runtime is never closed
         stopper.join(0.02)  # normally the flag is set by now: one wake is enough
         while stopper.is_alive():
             if self._accept_loop_running:
