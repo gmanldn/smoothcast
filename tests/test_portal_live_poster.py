@@ -1206,6 +1206,7 @@ def test_local_track_discovery_is_cancelled_and_source_scoped():
             page.evaluate("""() => {
                 const video=document.getElementById("localPreviewVideo");
                 video.play=async()=>{};video.pause=()=>{};video.load=()=>{};
+                Object.defineProperty(video,"error",{get:()=>null});
                 window.trackCalls=[];window.cancelled=0;
                 window.fetch=async(url,options)=>{
                     const generation=url.includes("/a?")?"a".repeat(64):"b".repeat(64);
