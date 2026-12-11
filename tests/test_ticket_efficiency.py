@@ -15,8 +15,8 @@ DIGEST = ROOT / "scripts" / "ticket_digest.py"
 
 spec = importlib.util.spec_from_file_location("smoothcast_ticket_digest", DIGEST)
 digest = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(digest)
 sys.path.insert(0, str(ROOT / "scripts"))
+spec.loader.exec_module(digest)
 import agent_pick  # noqa: E402 - the same module the digest's --next loads
 
 
