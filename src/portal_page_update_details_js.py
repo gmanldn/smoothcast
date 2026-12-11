@@ -6,7 +6,7 @@ contains text only. The button remains the single update action.
 """
 
 CSS = r"""
-.update-details{position:fixed;z-index:80;top:var(--bar-h);right:var(--sc-space-md);width:min(28rem,calc(100vw - 2 * var(--sc-space-md)));max-height:calc(100dvh - var(--bar-h) - var(--sc-space-md));overflow:auto;box-sizing:border-box;margin:0;padding:var(--sc-space-md);border:1px solid var(--accent);border-radius:var(--sc-radius-md);background:var(--card);color:var(--text);box-shadow:0 8px 30px #0005;font-size:.85rem;line-height:1.45;overflow-wrap:anywhere}
+.update-details{position:fixed;z-index:80;top:var(--bar-h);right:var(--sc-space-md);width:min(28rem,calc(100vw - 2 * var(--sc-space-md)));max-height:calc(100dvh - var(--bar-h) - var(--sc-space-md));overflow:auto;box-sizing:border-box;margin:0;padding:var(--sc-space-md);border:1px solid var(--accent);border-radius:var(--sc-radius-md);background:var(--card);color:var(--text);box-shadow:0 8px 30px var(--shadow);font-size:.85rem;line-height:1.45;overflow-wrap:anywhere}
 .update-details[hidden]{display:none}
 .update-details[data-tone=warn]{border-color:var(--warn)}
 .update-details[data-tone=bad]{border-color:var(--danger)}
