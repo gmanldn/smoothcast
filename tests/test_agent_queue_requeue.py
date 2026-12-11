@@ -62,6 +62,35 @@ def queued(monkeypatch, tmp_path):
     return task, state, edits, worker, old, new
 
 
+def queued_fast_forward(monkeypatch, tmp_path):
+    """A queue worker whose original receipt remains an ancestor of an owner merge."""
+    _remote, coordinator, worker = seed_git(tmp_path)
+    monkeypatch.setattr(agent, "ROOT", worker)
+    task = ticket(worker)
+    branch = task["branch"]
+    commit(worker, "feature.txt", "first\n")
+    old = run(worker, "rev-parse", "HEAD")
+    run(worker, "push", "-q", "origin", f"HEAD:{branch}")
+    task["pending_pr"] = {"queued": True, "sha": old, "remote_sha": "", "pr": 9,
+                          "files": ["feature.txt"], "verification": "compile, ruff"}
+    commit(coordinator, "incoming.txt", "develop\n")
+    run(coordinator, "push", "-q", "origin", "develop")
+    run(worker, "fetch", "-q", "origin", "develop")
+    run(worker, "merge", "--no-ff", "-m", "Merge origin/develop into ticket branch",
+        "origin/develop")
+    new = run(worker, "rev-parse", "HEAD")
+    run(worker, "push", "-q", "origin", f"HEAD:{branch}")
+    row = {"number": 9, "headRefName": branch, "headRefOid": new,
+           "baseRefName": "develop", "isCrossRepository": False, "isDraft": False,
+           "state": "OPEN", "labels": [{"name": agent.QUEUE_LABEL}],
+           "autoMergeRequest": None}
+    monkeypatch.setattr(agent, "queue_json", lambda *args: row)
+    monkeypatch.setattr(agent, "private_task", lambda: task)
+    monkeypatch.setattr(agent, "persist_private_task", lambda _task: True)
+    monkeypatch.setattr(agent, "ensure_live_task_claim", lambda *_a, **_k: True)
+    return task, worker, old, new
+
+
 def ship():
     return agent.cmd_ship(agent.build_parser().parse_args(["ship"]))
 
@@ -77,6 +106,35 @@ def test_rebased_own_head_repoints_receipt_and_rehands(monkeypatch, tmp_path, ca
     # Label lost on conflict: the re-handed exact head gets it back.
     state["labels"] = []
     assert ship() == 7 and len(edits) == 1
+
+
+def test_stale_receipt_fast_forwards_only_to_exact_open_pr_and_remote_head(
+        monkeypatch, tmp_path, capsys):
+    task, worker, old, new = queued_fast_forward(monkeypatch, tmp_path)
+    assert old != new
+    assert run(worker, "merge-base", "--is-ancestor", old, new) == ""
+
+    assert agent.resume_queued_shipment(task) == 7
+
+    out = capsys.readouterr().out
+    assert "re-pointed" in out and "handed to serial integration" in out
+    assert run(worker, "rev-parse", "HEAD") == new
+    assert task["pending_pr"]["sha"] == task["pending_pr"]["remote_sha"] == new
+    assert task["pending_pr"]["pr"] == 9
+
+
+def test_stale_receipt_refuses_non_fast_forward_remote_pr_head(monkeypatch, tmp_path, capsys):
+    task, state, _edits, worker, old, new = queued(monkeypatch, tmp_path)
+    run(worker, "reset", "--hard", old)
+    receipt = dict(task["pending_pr"])
+
+    assert agent.resume_queued_shipment(task) == 7
+
+    out = capsys.readouterr().out
+    assert "manual recovery required" in out
+    assert task["pending_pr"] == receipt
+    assert run(worker, "rev-parse", "HEAD") == old
+    assert state["headRefOid"] == new
 
 
 def refused(task, old, capsys):
