@@ -133,6 +133,33 @@ def test_app_without_a_media_channel_is_reported_without_waiting(monkeypatch):
     assert backdrop.media_updates == 0 and backdrop.passive_requests == 0 and not backdrop.disconnected
 
 
+def test_idle_app_with_a_media_channel_keeps_one_connection_across_polls(monkeypatch):
+    idle = FakeChromecast(media_after_update=False)
+    mirror, created = _mirror_with(monkeypatch, idle, FakeChromecast(media_after_update=False))
+
+    REAL_INFO(mirror, "10.0.0.5", 4.0)  # the first connection reports honestly
+    started = time.monotonic()
+    for _poll in range(3):
+        status = REAL_INFO(mirror, "10.0.0.5", 2.0)
+        assert status is not None and status["player_state"] == "UNKNOWN"
+
+    assert created == [idle] and not idle.disconnected  # no reconnect per poll
+    assert time.monotonic() - started < 1.0  # no session grace wait per poll
+
+
+def test_app_change_after_connecting_still_forces_a_fresh_connection(monkeypatch):
+    first = FakeChromecast(media_after_update=False, app_id="OLDAPP")
+    fresh = FakeChromecast(app_id="NEWAPP")
+    mirror, created = _mirror_with(monkeypatch, first, fresh)
+
+    REAL_INFO(mirror, "10.0.0.5", 4.0)
+    first.status.app_id = "NEWAPP"  # another app started; this socket never joined it
+    status = REAL_INFO(mirror, "10.0.0.5", 6.0)
+
+    assert first.disconnected and created == [first, fresh]
+    assert status["player_state"] == "PLAYING"
+
+
 def test_first_connection_with_no_media_session_reports_honestly(monkeypatch):
     fresh = FakeChromecast(media_after_update=False)
     mirror, created = _mirror_with(monkeypatch, fresh)
