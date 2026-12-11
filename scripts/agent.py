@@ -2299,7 +2299,8 @@ STATIC_GUARDS = tuple("tests/" + name for name in (
     "test_raw_threads.py", "test_no_raw_replace.py", "test_store.py",
     "test_settings_key_literals.py", "test_request_path_file_openers_ratchet.py",
     "test_no_source_text_tests.py", "test_broad_except_ratchet.py",
-    "test_no_silent_swallow.py", "test_complexity_budget.py", "test_mypy_gate_paths.py"))
+    "test_no_silent_swallow.py", "test_complexity_budget.py", "test_mypy_gate_paths.py",
+    "test_browser_suite_registry.py"))
 
 
 def ship_local_tests(environ=os.environ) -> bool:
