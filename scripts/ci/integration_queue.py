@@ -659,8 +659,9 @@ def pressure(meminfo="/proc/meminfo", load=None, disk=None, clock=time.monotonic
     memory or CPU pressure has delayed the queue for PRESSURE_STARVATION_CAP the gate opens
     and says why, so a host that stays loaded - or whose load oscillates across the
     threshold, where a single calm sample would otherwise re-arm the cap forever - cannot
-    starve the queue. Only calm lasting PRESSURE_CLEAR_GRACE re-arms it. A short temp disk
-    is never overridden.
+    starve the queue. Only calm lasting PRESSURE_CLEAR_GRACE re-arms it: an empty queue
+    does not (#5530), or a host that stays loaded would hold every new burst of tickets
+    for the whole cap again. A short temp disk is never overridden.
     """
     reason = _host_pressure(meminfo, load)
     if reason:
@@ -867,8 +868,6 @@ def preflight_waiting(numbers):
 
 def sweep(apply, limit, holder=None, rows=None):
     rows = queued_numbers() if rows is None else rows
-    if not rows:
-        _pressure_since[0] = None  # nothing queued: re-arm the starvation cap
     memo = conflicts_load()
     if any(key not in {str(n) for n in rows} for key in memo):
         conflicts_store({k: v for k, v in memo.items() if k in {str(n) for n in rows}})
