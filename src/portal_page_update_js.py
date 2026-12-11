@@ -104,11 +104,11 @@ JS = r"""(function(){
       btn.dataset.statusTone=restart||tone==="warn"?"warn":"ok";
     }
     else if(d.state==="available"||d.state==="deferred"){
-      const blockers={restart_unproven:"Awaiting restart proof",not_wired:"Restart unavailable",
-        candidate_changed:"Checking new build",no_candidate:"Awaiting candidate",uptime:"Waiting for restart interval",
-        prepare_refused:"Preparation incomplete",prepare_busy:"Waiting for room",admission_busy:"Waiting for room",
-        admission_changed:"Rechecking room",claim_refused:"Waiting for supervisor",preparation_stale:"Rechecking build",
-        settlement_pending:"Awaiting settlement",bounce_error:"Restart request failed"};
+      const blockers={restart_unproven:"Checking update",not_wired:"Restart unavailable",
+        candidate_changed:"Checking newer update",no_candidate:"Checking update",uptime:"Installs in a moment",
+        prepare_refused:"Getting ready",prepare_busy:"Waiting for room",admission_busy:"Waiting for room",
+        admission_changed:"Waiting for room",claim_refused:"Waiting to restart",preparation_stale:"Getting ready",
+        settlement_pending:"Finishing update",bounce_error:"Retrying restart"};
       btn.dataset.statusDetail=d.state==="deferred"?(manualChecking?"Checking…":
         (Object.hasOwn(blockers,d.bounce_blocked)?blockers[d.bounce_blocked]:d.casting===true?"Waiting for room":d.target_version||"Ready")):
         d.target_version||"Ready";

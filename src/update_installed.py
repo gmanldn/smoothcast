@@ -23,6 +23,8 @@ import threading
 import time
 from pathlib import Path
 
+import update_plain_words
+
 
 # The helper writes a single private receipt. Treat it as a diagnostic, never
 # an installation verdict, and expose only fixed copy and validated metadata.
@@ -239,6 +241,11 @@ class PreflightRefused(RuntimeError):
         super().__init__(self.MESSAGES[reason])
 
 
+# The exact refusal is kept as ``failure_reason`` for the details panel (#5677).
+NOT_VERIFIED = ("The new version did not pass its checks on this computer, so it was not installed. "
+                "Check again.")
+
+
 class InstalledRunner:
     def __init__(self, root, *, stage_root, installed_rev, latest, stage, spawn_apply, busy=lambda: False,
                  preserve=lambda: False, intent=None, quit_app=lambda: None, channel: str = "develop",
@@ -263,6 +270,19 @@ class InstalledRunner:
         self._last_attempt: str | None = None
         self._activation = activation
         self._applied_revision = applied_revision
+        # #5677: what the page keeps showing during an automatic recheck, and the
+        # verified candidate a failed discovery must not throw away.
+        self._held: dict | None = None
+        self._resume: tuple | None = None
+        self._held_tip: str | None = None
+        self._discovery_failed = False
+        self._failed_step: str | None = None
+        self._failure_reason: str | None = None
+
+    @property
+    def shown_tip(self) -> str | None:
+        """The candidate the snapshot is describing, including during a recheck."""
+        return self._held_tip if self.state == "checking" and self._held is not None else self.tip
 
     def _reconcile_applied(self) -> bool:
         # Do not hold the state lock during receipt reads; a concurrent
@@ -290,6 +310,8 @@ class InstalledRunner:
             return self._snap()
 
     def _snap(self) -> dict:
+        if self.state == "checking" and self._held is not None:
+            return dict(self._held)  # an automatic recheck has no answer yet
         message = self.message
         if self._last_attempt and self.state in ("available", "waiting", "current", "failed", "blocked"):
             message += " " + self._last_attempt
@@ -297,13 +319,21 @@ class InstalledRunner:
                 "channel": self.channel, "can_update": self.state == "available",
                 "target_version": self.target_version, "candidate_label": self.candidate_label,
                 "running_revision": self.running_revision, "latest_revision": self.latest_revision,
-                "restart_scope": self._scope if self.state == "available" else None}
+                "restart_scope": self._scope if self.state == "available" else None,
+                # ``behind`` is only a newer/not-newer flag here, never a count.
+                "behind_known": False, "rechecking": False,
+                "discovery_failed": self._discovery_failed,
+                "failed_step": self._failed_step if self.state == "failed" else None,
+                "failure_reason": self._failure_reason if self.state == "failed" else None}
 
     def _set(self, state: str, message: str, behind: int | None = None, tip: str | None = None,
              target_version: str | None = None, candidate_label: str | None = None,
-             restart_scope: str | None = None) -> None:
+             restart_scope: str | None = None, *, step: str | None = None,
+             reason: str | None = None) -> None:
         with self._lock:
             self.state, self.message = state, message
+            self._held = self._resume = self._held_tip = None
+            self._failed_step, self._failure_reason = step, reason
             self._scope = restart_scope if state == "available" else None
             # A deferred apply of the same candidate must retain its badge.
             if not (target_version is None and tip is not None and tip == self.tip
@@ -326,6 +356,7 @@ class InstalledRunner:
                 self.behind, self.tip, self.target_version = 0, None, None
                 self.running_revision = self.latest_revision = self.candidate_label = None
                 return self._snap()
+            self._hold()
             self.state, self.message, self.behind, self.tip = "checking", "Checking for updates…", 0, None
             self._last_attempt = None
             self.target_version = self.candidate_label = None
@@ -334,17 +365,43 @@ class InstalledRunner:
             with self._transaction():
                 return self._check_owned()
         except OSError:
-            self._set("failed", "Another update is in progress. Check again shortly.", 0)
-            return self.snapshot()
+            return self._discovery_failure("Another update is in progress. Check again shortly.")
         except Exception:  # noqa: BLE001 - release the checking reservation on transaction failure
-            self._set("failed", "Update check could not finish. Check again shortly.", 0)
-            return self.snapshot()
+            return self._discovery_failure("Update check could not finish. Check again shortly.")
+
+    def _hold(self) -> None:
+        """With the lock held: keep the settled answer on screen while it is rechecked."""
+        self._held = self._resume = self._held_tip = None
+        self._discovery_failed = False
+        if self.state not in ("available", "waiting", "current"):
+            return
+        self._held = {**self._snap(), "can_update": False, "rechecking": True}
+        if self.state != "current" and self.tip:
+            self._held_tip = self.tip
+            self._resume = (self.state, self.message, self.behind, self.tip, self.target_version,
+                            self.candidate_label, self._scope, self.running_revision,
+                            self.latest_revision, self._last_attempt)
+
+    def _discovery_failure(self, message: str) -> dict:
+        """The check itself failed. A verified waiting candidate stays as it was (#5677)."""
+        with self._lock:
+            resume, self._held, self._resume, self._held_tip = self._resume, None, None, None
+            if resume is not None and self.state == "checking":
+                (self.state, self.message, self.behind, self.tip, self.target_version,
+                 self.candidate_label, self._scope, self.running_revision,
+                 self.latest_revision, self._last_attempt) = resume
+                # The advisory no-restart verdict was not proven again, so it is
+                # withdrawn: unknown scope is treated as needing a restart.
+                self._scope, self._discovery_failed = None, True
+                return self._snap()
+        self._set("failed", message, 0, step="check")
+        return self.snapshot()
 
     def _check_owned(self) -> dict:
         try:
             running = self._rev(self.root)
             if not isinstance(running, str) or not re.fullmatch(r"[0-9a-f]{40}", running):
-                self._set("failed", "Could not verify the running build. Check again.", 0)
+                self._set("failed", "Could not verify the running build. Check again.", 0, step="check")
                 return self.snapshot()
             with self._lock:
                 self.running_revision = running
@@ -353,18 +410,17 @@ class InstalledRunner:
             with self._lock:
                 # A successful older manual restart is history, not a reason
                 # why the current candidate is refusing verification.
+                # Nor is an attempt whose requested build is the one running (#5677).
                 self._last_attempt = (report["message"] if report and report["phase"] != "confirmed"
-                                      else None)
+                                      and report["target"] != running else None)
             tip = self._latest()
         except Exception:  # noqa: BLE001 - allow retry after discovery failure
-            self._set("failed", "Could not check for updates. Try again.", 0)
-            return self.snapshot()
+            return self._discovery_failure("Could not check for updates. SmoothCast will try again.")
         if tip is None:
-            self._set("failed", "Could not reach GitHub. Check your network.", 0)
-            return self.snapshot()
+            return self._discovery_failure(update_plain_words.CHECK_UNREACHABLE)
         if not isinstance(tip, str) or not re.fullmatch(r"[0-9a-f]{40}", tip):
-            self._set("failed", "Official develop returned an invalid revision. Check again.", 0)
-            return self.snapshot()
+            return self._discovery_failure("The update server gave an answer SmoothCast could not use. "
+                                           "It will check again.")
         with self._lock:
             self.latest_revision = tip
         if tip == running:
@@ -373,8 +429,12 @@ class InstalledRunner:
         try:
             staged = self._stage(self.stage_root, tip)
         except Exception as exc:  # noqa: BLE001 - any staging failure leaves the install untouched
-            self._set("failed", f"Official develop g{tip[:12]} differs from running g{running[:12]}; "
-                      f"could not be prepared: {exc}", 1)
+            # Plain words for the page; the cause goes to the log and the details panel (#5677).
+            reason = update_plain_words.technical_reason(exc)
+            import error_log
+            error_log.log_throttled("update.stage_failed", f"Update staging failed ({reason})",
+                                    code="app.update_prepare_failed")  # never raises
+            self._set("failed", update_plain_words.stage_failure(exc), 1, step="prepare", reason=reason)
             return self.snapshot()
         target_version = None
         try:
@@ -405,14 +465,13 @@ class InstalledRunner:
         try:
             ready = bool(self._preflight(tip))
         except PreflightRefused as exc:
-            self._set("failed", f"Build g{tip[:12]} failed local verification: {exc} Check again.",
-                      1, tip, target_version, candidate_label)
+            self._set("failed", NOT_VERIFIED, 1, tip, target_version, candidate_label,
+                      step="verify", reason=str(exc))
             return self.snapshot()
         except Exception:  # noqa: BLE001 - an unverifiable candidate is not ready
             ready = False
         if not ready:
-            self._set("failed", "A newer build is downloaded but failed local verification. Check again.",
-                      1, tip, target_version, candidate_label)
+            self._set("failed", NOT_VERIFIED, 1, tip, target_version, candidate_label, step="verify")
             return self.snapshot()
         # Advisory UI scope is computed only after exact candidate preflight.
         # A stale baseline or missing proof must never promise no restart.
@@ -484,7 +543,7 @@ class InstalledRunner:
         try:
             ready = bool(self._preflight(tip))
         except PreflightRefused as exc:
-            self._set("failed", f"Build g{tip[:12]} failed local verification: {exc} Check again.", 0)
+            self._set("failed", NOT_VERIFIED, 0, step="verify", reason=str(exc))
             return {"ok": False, "message": self.message}
         except Exception:  # noqa: BLE001 - never quit for an unverifiable stage
             ready = False
