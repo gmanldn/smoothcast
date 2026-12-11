@@ -1692,13 +1692,22 @@ function noteRecovery(patch){
 window.scNoteRecovery=noteRecovery;
 function recoveryUrl(v){try{const u=new URL(String(v));return (u.protocol==="http:"||u.protocol==="https:")&&!u.username&&!u.password?u.origin+"/":null}catch(_){return null}}
 function downFor(ms){const s=Math.max(0,Math.round(ms/1000));return s<60?s+" s":s<3600?Math.round(s/60)+" min":Math.round(s/3600)+" h"}
+// #5499: an update rollover is already explained by the header control or the
+// update splash, so the strip stays out of its way. Bounded: an observed restart
+// ends within 90 s; otherwise only an update read from the last 90 s counts,
+// because the host announces "restarting" as it drops and a 5 s poll misses it.
+function updateRolloverExpected(){
+  if(typeof scReloadWhenBack==="function"&&scReloadWhenBack.pending)return true;
+  const snap=window.scUpdateSnapshot,d=snap?.d;
+  if(!d||!(Date.now()-snap.at<90000))return false;
+  return d.state==="updating"||d.state==="restarting"||
+    (d.state==="deferred"&&d.needs_restart!==false&&(d.auto_restart===true||d.restart_armed===true));
+}
 // One compact line on every pane while the room is unreachable; detail and the direct address sit in a disclosure.
 function renderRecoveryStrip(live,why){
   const strip=$("recoveryStrip");if(!strip)return;
   if(live){cancelRecoveryNotice();if(!strip.hidden)strip.hidden=true;return}
-  // #5499: a bounded update rollover is already explained by the header control
-  // or the update splash. The strip returns if that observation gives up.
-  if(typeof scReloadWhenBack==="function"&&scReloadWhenBack.pending){if(!strip.hidden)strip.hidden=true;return}
+  if(updateRolloverExpected()){if(!strip.hidden)strip.hidden=true;return}
   // The startup splash is hidden after joining. Reuse the same strip and
   // listeners outside the pane selector, immediately before the dashboard.
   // During initial connection/rejoin it belongs back inside the splash.
