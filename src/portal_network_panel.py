@@ -462,8 +462,8 @@ _PANEL = r"""
       ["Shared media sources",values("sources").join(", ")||privateDetail],
       ["Measured links / latency",links.map(link=>[link.peer_kind,link.text].filter(value=>typeof value==="string"&&value).join(": ")).filter(Boolean).join(", ")||privateDetail],
       ["Current mesh jobs",acquisitionSummary(chosen.node_id,room)],
-      ["Current room transfers",roomTransferSummary(room)],
-      ["Active data route","Not reported"],
+      ["Room transfers (not attributed to a mesh node)",roomTransferSummary(room)],
+      ["Active data route","Unknown · no complete hop evidence"],
     ];
     facts.replaceChildren(...items.map(([label,value])=>{
       const row=el("div"),term=el("dt","",label),description=el("dd","",String(value));

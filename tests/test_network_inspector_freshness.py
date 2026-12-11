@@ -181,6 +181,10 @@ const fetch=(path,options)=>{fetches.push(String(path));return new Promise(()=>{
   window.scRenderMeshEvents({type:"delta",changes:[{kind:"added",node_id:"guest-id",node:{node_id:"guest-id",name:"Private remote name"}}]},"delta-3");
   assert.match(elements.netNodeFacts.textContent,/active job · Queueing 1/);
   assert.match(elements.netNodeFacts.textContent,/1 room transfer · Verifying 1/);
+  assert.match(elements.netNodeFacts.textContent,/Room transfers \(not attributed to a mesh node\).*1 room transfer · Verifying 1/,
+    "room-wide transfer stages are not attributed to the selected computer");
+  assert.match(elements.netNodeFacts.textContent,/Active data route.*Unknown · no complete hop evidence/,
+    "a route stays unknown without hop-by-hop evidence");
   const eventText=elements.netNodeEvents.textContent;
   assert.match(eventText,/Room transfer · Status changed/);
   assert.match(eventText,/Mesh acquisition · Job status changed/);
