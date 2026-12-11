@@ -465,7 +465,7 @@ jobs:
         if: matrix.python-version != '3.13'
         env:
           SMOOTHCAST_RUN_CATT_CONTRACT: '1'
-        run: python -m pytest -q tests -n auto --timeout=180 --timeout-method=thread --max-worker-restart=8 --junitxml=verify-results.xml
+        run: python -m pytest -q tests -n logical --timeout=180 --timeout-method=thread --max-worker-restart=8 --junitxml=verify-results.xml
 
       - name: Run all portable regression tests with coverage
         timeout-minutes: 28
@@ -474,7 +474,7 @@ jobs:
           SMOOTHCAST_RUN_CATT_CONTRACT: '1'
         # Baseline measured 40% line coverage on 19 Nov 2026; the gate sits
         # just below it and may only be raised.
-        run: python -m pytest -q tests --cov=src --cov-report=term --cov-fail-under=38 -n auto --timeout=180 --timeout-method=thread --max-worker-restart=8 --junitxml=verify-results.xml
+        run: python -m pytest -q tests --cov=src --cov-report=term --cov-fail-under=38 -n logical --timeout=180 --timeout-method=thread --max-worker-restart=8 --junitxml=verify-results.xml
 
       - name: Per-module coverage ratchet for the Settings catalogue
         if: matrix.python-version == '3.13'
@@ -534,7 +534,7 @@ jobs:
         run: python -m pip install 'setuptools>=77' 'packaging>=24.2' wheel 'pytest>=8,<10' 'pytest-xdist>=3,<4' 'hypothesis>=6,<7' 'psutil>=5.9,<8' 'PyChromecast>=13.1.0,<15' 'segno>=1.6,<2' 'pillow>=11,<14'
 
       - name: Run all portable regression tests
-        run: python -m pytest -q tests -p no:cacheprovider --tb=short -n auto
+        run: python -m pytest -q tests -p no:cacheprovider --tb=short -n logical
 
   media-integration:
     name: FFmpeg MKV/SRT runtime integration

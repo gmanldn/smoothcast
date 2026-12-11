@@ -163,6 +163,8 @@ jobs:
         timeout-minutes: 2
         run: python scripts/ci/native_watchdog_probe.py
       - name: Run full portable regression suite
+        # -n logical, not auto: psutil is a core dependency, and with psutil
+        # xdist's "auto" counts physical cores, half of a hosted runner (#5701).
         # Keep time for evidence publication; an interrupted suite never has a
         # normal exit receipt and cannot certify its partial JUnit.
         timeout-minutes: 28
@@ -170,7 +172,7 @@ jobs:
         run: |
           rm -f regression-exit.txt regression-results.xml regression-identity.txt
           code=0
-          python -m pytest -q tests -p no:cacheprovider --tb=short --durations=25 -n auto --timeout=180 --timeout-method=thread --max-worker-restart=8 --junitxml=regression-results.xml || code=$?
+          python -m pytest -q tests -p no:cacheprovider --tb=short --durations=25 -n logical --timeout=180 --timeout-method=thread --max-worker-restart=8 --junitxml=regression-results.xml || code=$?
           printf '%s\n' "$code" > regression-exit.txt
           printf '%s %s %s\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > regression-identity.txt
           exit "$code"
