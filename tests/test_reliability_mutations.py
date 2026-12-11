@@ -70,6 +70,17 @@ def test_mesh_performance_mutations_are_independently_selectable(name, path, sel
     assert selected.test == selector
     assert selected.before != selected.after
 
+
+def test_receiver_cleanup_mutation_targets_the_no_remote_stop_contract():
+    selected, = rm.select_mutations(["cast-cleanup-sends-remote-stop"])
+    assert selected.path == "src/cast_receiver_port.py"
+    assert selected.test == (
+        "tests/test_cast_receiver_port_switch.py::test_failed_initial_start_retires_candidate_without_remote_stop")
+    source = (Path(__file__).resolve().parents[1] / selected.path).read_text(encoding="utf-8")
+    assert source.count(selected.before) == 1
+    assert rm.mutated(source, selected) != source
+
+
 @pytest.mark.parametrize("source,expected_code,expected_verdict", [
     ("def test_selected():\n    assert True\n", 0, "survived"),
     ("def test_selected():\n    assert False\n", 1, "killed"),
