@@ -601,7 +601,7 @@ class ExternalPlayback:
                 # miss. Display text is not a substitute for receiver metadata.
                 "catalogue_identity": (None if playback_state.external_video_identity(info)
                                        else observation.external_metadata_query(info, allowed=True)),
-                "artwork": external_art_url(info),
+                "artwork": ((rich.get("artwork") if rich else None) or external_art_url(info)),
                 "app": app.strip()[:80] if isinstance(app, str) and app.strip() else None,
                 "art": _art(info),
                 "position": round(position, 3) if position is not None else None,
