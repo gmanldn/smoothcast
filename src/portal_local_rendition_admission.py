@@ -174,7 +174,8 @@ class RenditionAdmission:
                 facts = self._probe(source, generation, cancelled=cancelled)
         except Exception:  # noqa: BLE001 - worker failure releases admission
             if not cancelled():
-                error_log.log_throttled("local-verify", "Local media verification failed",
+                error_log.log_throttled("local-verify",
+                                        error_log.site_tag("local_verify") + "Local media verification failed",
                                         code="runtime.background_job_failed")
         finally:
             with self._lock:

@@ -361,7 +361,8 @@ class HostedPortal:
         try:
             listener(pin)
         except Exception:  # noqa: BLE001 - the new PIN is already in force for the room
-            error_log.log("Could not republish the new House PIN", exc_info=True,
+            error_log.log(error_log.site_tag("house_pin_republish") + "Could not republish the new House PIN",
+                          exc_info=True,
                           code="runtime.background_job_failed")
 
     def _save_survey_scan(self, value: bool) -> None:
