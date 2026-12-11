@@ -1006,8 +1006,8 @@ def _signal_group_or_proc(proc, sig: int) -> None:
         try:
             killpg(pid, sig)
             return
-        except OSError:
-            pass
+        except OSError as exc:  # not a group leader / already gone: signal the leader itself
+            _ATTEMPT_LOG.debug("process-group signal failed (%s); signalling the leader", exc)
     if sig == getattr(signal, "SIGKILL", None) or not hasattr(proc, "terminate"):
         proc.kill()
     else:
