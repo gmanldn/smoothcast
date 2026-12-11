@@ -321,6 +321,15 @@ Codes are never translated. See [UX copy](UX_COPY.md) for the voice.
   1. No action is needed.
   2. Use Copy diagnostics and include it in a bug report if it keeps happening.
 
+<a id="errors-ui-activity-batch-failed"></a>
+## `ui.activity_batch_failed`
+
+- Severity: info; retryable: yes
+- Message: SmoothCast could not save recent activity records. Playback is not affected.
+- Try:
+  1. No action is needed.
+  2. Use Copy diagnostics and include it in a bug report if it keeps happening.
+
 <a id="errors-ui-timer-tick-failed"></a>
 ## `ui.timer_tick_failed`
 
