@@ -20,17 +20,20 @@ function showUpdateNotice(){
   document.getElementById("login").hidden=true;
   // A new build cannot recreate File objects or safely replay draft writes.
   // Keep the old page available for copying input and explicit recovery.
-  if(!uploading&&!casting&&!document.getElementById("videoFile")?.files?.length&&!window.scHasDrafts?.()){
-    window.scSaveDrafts?.();
-    window.scBootShow?.();
-    location.reload();return;
-  }
+  if(flipForward())return;
   document.getElementById("reloadNow").focus?.({preventScroll:true});
   if(window.scBootReady)window.scBootReady();
+  // #5512: flip forward unprompted as soon as nothing unsaved is in the way.
+  const watch=setInterval(()=>{if(flipForward())clearInterval(watch)},1000);
+}
+function reloadBlocked(){return !!(uploading||casting||document.getElementById("videoFile")?.files?.length||window.scHasDrafts?.())}
+function flipForward(){
+  if(reloadBlocked())return false;
+  window.scSaveDrafts?.();window.scBootShow?.();location.reload();return true;
 }
 window.scReloadAfterUpdate=showUpdateNotice;
 document.getElementById("reloadNow").addEventListener("click",()=>{
-  if((uploading||casting||document.getElementById("videoFile")?.files?.length||window.scHasDrafts?.())&&
+  if(reloadBlocked()&&
       !window.confirm("Reloading may discard selected files or unsaved changes. Reload anyway?"))return;
   window.scSaveDrafts?.();window.scBootShow?.();location.reload();
 });

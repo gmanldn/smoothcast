@@ -35,6 +35,9 @@ CSS = """
 .update-status:not([hidden])::before{content:"";display:inline-block;width:7px;height:7px;margin-right:7px;vertical-align:1px;border-radius:50%;background:var(--accent)}
 .update-status[data-tone=warn]::before,.update-status[data-tone=bad]::before{background:var(--warn)}
 .update-status[data-tone=warn],.update-status[data-tone=bad]{color:var(--text)}
+#updateNotice{position:fixed;top:calc(var(--bar-h) + var(--sc-space-sm));right:var(--sc-space-md);z-index:40;box-sizing:border-box;width:min(calc(100vw - 2*var(--sc-space-md)),22rem);margin:0;padding:var(--sc-space-md);background:var(--card);color:var(--text);border:1px solid var(--warn);border-radius:var(--sc-radius-md);box-shadow:0 8px 26px var(--shadow);font-size:.88rem}
+#updateNotice[hidden]{display:none}
+#updateNotice p{margin:var(--sc-space-xs) 0 var(--sc-space-sm)}
 """
 
 
