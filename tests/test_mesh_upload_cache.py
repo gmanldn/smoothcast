@@ -87,3 +87,24 @@ def test_mesh_cache_size_setting(tmp_path):
     assert config_control.sanitise_config({"mesh_cache_gb": 10 ** 7}, defaults)["mesh_cache_gb"] == 20
     control = settings_catalog.HOST_CONTROLS["mesh_cache_gb"]
     assert control["title"] == "Mesh cache size (GB)" and control["default"] == 20
+
+
+def test_unexpected_copy_failure_is_logged_with_a_code_and_releases_the_slot(tmp_path, monkeypatch):
+    import error_log
+    logged = []
+    monkeypatch.setattr(error_log, "_THROTTLE", {})
+    monkeypatch.setattr(error_log, "log", lambda msg, **kw: logged.append((msg, kw.get("code"))))
+    source, cache = _upload(tmp_path), tmp_path / "house"
+    server = SimpleNamespace(library_browser=SimpleNamespace(cache_dir=cache))
+
+    def boom():
+        raise RuntimeError("unexpected")
+
+    worker = muc.offer(server, source, limit=boom)
+    worker.join(10)
+    assert [code for _msg, code in logged] == ["network.mesh_cleanup_failed"]
+    assert not list(cache.glob("*")) and source.is_file()
+    assert muc._waiting._value == muc.MAX_WAITING  # the waiting slot is not leaked
+    again = muc.offer(server, source, limit=lambda: GB)
+    again.join(10)
+    assert house_fetch.cached(cache, muc.key_of(source), ".mkv") is not None
