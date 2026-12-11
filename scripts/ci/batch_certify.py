@@ -492,6 +492,151 @@ def supersede_orphans(ledger: Path | None, *, is_on_develop: Callable[[str], boo
     return _update(ledger, change)
 
 
+# ---------------------------------------------------------------- local run of uncovered files (F4b)
+
+def cpu_pressure_ok(limit: float, path: Path = Path("/proc/pressure/cpu")) -> bool:
+    """False while CPU pressure ``some avg10`` exceeds *limit*; True when PSI is unavailable."""
+    try:
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if line.startswith("some "):
+                fields = dict(p.split("=", 1) for p in line.split()[1:] if "=" in p)
+                return float(fields.get("avg10", "0")) <= limit
+    except (OSError, ValueError):
+        return True
+    return True
+
+
+def uncovered_owed(data: dict, runs: list[HostedRun], *, exists: Callable[[str], bool],
+                   is_major: Callable[[str], bool], is_on_develop: Callable[[str], bool]) -> list[str]:
+    """Owed test files no hosted run reports (absent or skipped only), most-blocking first.
+
+    Red-in-hosted files are not uncovered (they are real failures to fix), MAJOR-gate files
+    are waived elsewhere, deleted files owe nothing, and off-develop entries are ignored.
+    """
+    blocked: Counter = Counter()
+    for sha, entry in data.items():
+        if isinstance(entry, dict) and entry.get("verdict") == "deferred" and is_on_develop(sha):
+            for test in entry.get("tests") or []:
+                blocked[test] += 1
+    out = [t for t in blocked if exists(t) and not is_major(t)
+           and all(r.status(t) == "uncovered" for r in runs)]
+    return sorted(out, key=lambda t: (-blocked[t], t))
+
+
+def discharge_local(ledger: Path | None, files: list[str], *, tip: str,
+                    is_on_develop: Callable[[str], bool], now: int) -> dict[str, dict]:
+    """Record that *files* passed locally at *tip*: drain them from every on-develop deferral and
+    certify entries that owe nothing more. Entries that still owe files keep them."""
+    done = set(files)
+
+    def change(data: dict) -> dict:
+        out = {}
+        for sha, entry in data.items():
+            if not (isinstance(entry, dict) and entry.get("verdict") == "deferred" and is_on_develop(sha)):
+                continue
+            owed = list(entry.get("tests") or [])
+            hit = sorted(done & set(owed))
+            if not hit:
+                continue
+            remaining = [t for t in owed if t not in done]
+            keep = {k: entry[k] for k in ("issue", "files", "ts", "hosted") if k in entry}
+            if remaining:
+                out[sha] = {**keep, "verdict": "deferred", "tests": remaining,
+                            "local": sorted(set(entry.get("local") or []) | set(hit))}
+                owed_u = sorted(set(entry.get("unverified") or []) & set(remaining))
+                if owed_u:
+                    out[sha]["unverified"] = owed_u
+            else:
+                out[sha] = {**keep, "verdict": "certified", "tip": tip, "ts": now, "source": "local",
+                            "tests": len(owed), "local": sorted(set(entry.get("local") or []) | set(hit))}
+        return out
+    return _update(ledger, change)
+
+
+def run_local_uncovered(ledger: Path | None, owed: list[str], *, runner, tip: str,
+                        is_on_develop: Callable[[str], bool], max_files: int, batch: int,
+                        host_ok: Callable[[], bool], out: Callable[[str], None], now: int | None = None) -> dict:
+    """Run at most *max_files* owed files in batches of *batch*, discharging each batch the moment
+    it passes. An incomplete run never overwrites an entry; red files are reported, not recorded
+    as a verdict. Skips entirely while the host is busy (the runner also takes the pytest permit)."""
+    now = int(time.time()) if now is None else now
+    todo = list(owed[:max(0, max_files)])
+    result: dict = {"status": "ok", "passed": [], "red": [], "remaining": max(0, len(owed) - len(todo))}
+    if not todo:
+        out("local certification: nothing owed that hosted CI cannot cover")
+        return result
+    if not host_ok():
+        out(f"local certification: host busy, skipped ({len(todo)} file(s) waiting)")
+        return {**result, "status": "busy"}
+    for start in range(0, len(todo), max(1, batch)):
+        group = todo[start:start + max(1, batch)]
+        got: list[str] = []
+        if getattr(runner, "checkpoint", False):
+            runner.on_pass = got.extend
+        try:
+            failing = runner(group)
+        except Incomplete as exc:
+            passed = sorted(set(got))
+            if passed:
+                discharge_local(ledger, passed, tip=tip, is_on_develop=is_on_develop, now=now)
+                result["passed"] += passed
+            out(f"local certification: incomplete ({str(exc)[:120]}); {len(result['passed'])} file(s) passed so far, "
+                "entries unchanged beyond that")
+            return {**result, "status": "incomplete"}
+        bad = sorted({str(f).split("::")[0] for f in failing})
+        passed = sorted(set(got) if getattr(runner, "checkpoint", False) else set(group) - set(bad))
+        if passed:
+            discharge_local(ledger, passed, tip=tip, is_on_develop=is_on_develop, now=now)
+        result["passed"] += passed
+        result["red"] += bad
+        out(f"local certification: {start + len(group)}/{len(todo)} run; passed {len(passed)}"
+            + (f"; RED {', '.join(bad)}" if bad else ""))
+    return result
+
+
+def _local_cli(args) -> int:
+    ledger = ledger_path()
+    subprocess.run(["git", "fetch", "-q", "origin", "develop"], cwd=ROOT, timeout=300, check=False)
+    tip = _git("rev-parse", "origin/develop").strip()
+    cache = ledger.with_name("sc-hosted-evidence") if ledger else Path(tempfile.mkdtemp(prefix="sc-hosted-"))
+    runs = fetch_hosted_runs(args.repo, cache, args.runs)
+    if not runs:
+        print("UNVERIFIED: no hosted JUnit evidence could be read; refusing to guess what is uncovered",
+              file=sys.stderr)
+        return 1
+    sources: dict[str, bool] = {}
+
+    def major(path: str) -> bool:
+        if path not in sources:
+            sources[path] = is_major_only(_show(f"{tip}:{path}"))
+        return sources[path]
+    tree = frozenset(_git("ls-tree", "-r", "--name-only", tip, "--", "tests").splitlines())
+
+    def on_develop(sha: str) -> bool:
+        return subprocess.run(["git", "merge-base", "--is-ancestor", sha, tip], cwd=ROOT,
+                              capture_output=True, timeout=60).returncode == 0
+    owed = uncovered_owed(_load(ledger), runs, exists=tree.__contains__, is_major=major, is_on_develop=on_develop)
+    print(f"local certification: {len(owed)} uncovered file(s) owed; this pass runs at most {args.max_files}")
+    if args.dry_run:
+        for t in owed[:args.max_files]:
+            print(f"  would run {t}")
+        return 0
+    with tempfile.TemporaryDirectory(prefix="sc-local-") as tmp:
+        wt = Path(tmp) / "wt"
+        subprocess.run(["git", "worktree", "add", "--detach", str(wt), tip], cwd=ROOT,
+                       capture_output=True, check=True, timeout=120)
+        try:
+            res = run_local_uncovered(ledger, owed, runner=pytest_runner(wt, 1, args.timeout, args.wait,
+                                                                        files_per_run=args.batch),
+                                      tip=tip, is_on_develop=on_develop, max_files=args.max_files,
+                                      batch=args.batch, host_ok=lambda: cpu_pressure_ok(args.max_cpu_psi),
+                                      out=print)
+        finally:
+            subprocess.run(["git", "worktree", "remove", "--force", str(wt)], cwd=ROOT,
+                           capture_output=True, check=False, timeout=120)
+    return 0 if res["status"] in ("ok", "busy") and not res["red"] else 1
+
+
 def _gh_json(path: str):
     res = subprocess.run(["gh", "api", path], cwd=ROOT, capture_output=True, text=True, timeout=60)
     if res.returncode:
@@ -936,9 +1081,23 @@ def main(argv: list[str] | None = None) -> int:
     ptr.add_argument("--remote", default="origin")
     ptr.add_argument("--bootstrap", help="seed SHA when no pointer is published yet")
     ptr.add_argument("--push", action="store_true", help="publish refs/heads/certified (explicit; never timed)")
+    loc = sub.add_parser("local-uncovered",
+                         help="run only the owed files hosted CI never reports, in small bounded batches")
+    loc.add_argument("--repo", default="gmanldn/smoothcast")
+    loc.add_argument("--runs", type=int, default=HOSTED_RUNS)
+    loc.add_argument("--max-files", type=int, default=6, help="files per invocation")
+    loc.add_argument("--batch", type=int, default=2, help="files per pytest process")
+    loc.add_argument("--timeout", type=float, default=600.0, help="execution seconds per pytest process")
+    loc.add_argument("--wait", type=float, default=120.0, help="permit queue seconds (not test budget)")
+    loc.add_argument("--max-cpu-psi", type=float, default=70.0,
+                     help="skip the run while CPU pressure (/proc/pressure/cpu 'some avg10') exceeds this; "
+                          "70 is the owner-chosen proposal (40 would skip on a busy host at 65-75)")
+    loc.add_argument("--dry-run", action="store_true", help="list what would run; run nothing")
     st = sub.add_parser("status")
     st.add_argument("sha")
     args = parser.parse_args(argv)
+    if args.cmd == "local-uncovered":
+        return _local_cli(args)
     if args.cmd == "status":
         records = _load(ledger_path())
         matches = [args.sha] if args.sha in records else [k for k in records if k.startswith(args.sha)]

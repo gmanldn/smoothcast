@@ -1047,3 +1047,113 @@ def test_no_waiver_without_the_marker_predicate(tmp_path):
     out = bc.reconcile_hosted(ledger, [_major_run()], is_ancestor=_ancestry({("a" * 40, "t" * 40)}),
                               exists=lambda s, p: True)
     assert out == {} and json.loads(ledger.read_text())["a" * 40]["verdict"] == "deferred"
+
+
+# ---------------------------------------------------------------- local run of uncovered files (F4b)
+
+def _loc_ledger(tmp_path, entries):
+    ledger = tmp_path / "l.json"
+    ledger.write_text(json.dumps(entries), encoding="utf-8")
+    return ledger
+
+
+def _loc_entries():
+    d = lambda tests, ts=1: {"verdict": "deferred", "ts": ts, "tests": tests, "files": ["src/x.py"]}
+    return {"a" * 40: d(["tests/test_u1.py", "tests/test_u2.py"]),
+            "b" * 40: d(["tests/test_u1.py"]),
+            "c" * 40: d(["tests/test_u3.py", "tests/test_hosted_ok.py"]),
+            "f" * 40: d(["tests/test_u1.py"])}  # not on develop: never touched
+
+
+def _loc_run():
+    return _hosted(5, "t" * 40, [("tests.test_hosted_ok", "x", "passed"), ("tests.test_red", "y", "failure")])
+
+
+def test_uncovered_owed_lists_only_files_hosted_never_reports_most_blocking_first():
+    entries = _loc_entries()
+    entries["c" * 40]["tests"].append("tests/test_red.py")
+    entries["c" * 40]["tests"].append("tests/test_major_x.py")
+    got = bc.uncovered_owed(entries, [_loc_run()], exists=lambda p: True, is_major=lambda p: "major" in p,
+                            is_on_develop=lambda s: s != "f" * 40)
+    assert got == ["tests/test_u1.py", "tests/test_u2.py", "tests/test_u3.py"]  # u1 blocks 2 entries
+
+
+def test_uncovered_owed_skips_files_gone_at_tip():
+    got = bc.uncovered_owed(_loc_entries(), [_loc_run()], exists=lambda p: p != "tests/test_u2.py",
+                            is_major=lambda p: False, is_on_develop=lambda s: True)
+    assert "tests/test_u2.py" not in got
+
+
+def test_discharge_local_drains_partial_and_certifies_when_nothing_is_owed(tmp_path):
+    ledger = _loc_ledger(tmp_path, _loc_entries())
+    out = bc.discharge_local(ledger, ["tests/test_u1.py"], tip="t" * 40, is_on_develop=lambda s: s != "f" * 40, now=50)
+    data = json.loads(ledger.read_text())
+    assert set(out) == {"a" * 40, "b" * 40}
+    assert data["b" * 40]["verdict"] == "certified" and data["b" * 40]["source"] == "local"
+    assert data["b" * 40]["tip"] == "t" * 40 and data["b" * 40]["local"] == ["tests/test_u1.py"]
+    assert data["a" * 40]["verdict"] == "deferred" and data["a" * 40]["tests"] == ["tests/test_u2.py"]
+    assert data["f" * 40]["tests"] == ["tests/test_u1.py"]  # off-develop entry untouched
+
+
+def _fake_runner(failing=(), raise_after=None):
+    calls = []
+
+    def runner(files):
+        calls.append(list(files))
+        if raise_after is not None and len(calls) > raise_after:
+            raise bc.Incomplete("timeout")
+        return [f"{f}::t" for f in files if f in failing]
+    runner.calls = calls
+    return runner
+
+
+def test_local_runs_bounded_batches_and_keeps_progress_when_a_later_batch_times_out(tmp_path):
+    ledger = _loc_ledger(tmp_path, _loc_entries())
+    lines = []
+    runner = _fake_runner(raise_after=1)
+    res = bc.run_local_uncovered(ledger, ["tests/test_u1.py", "tests/test_u2.py", "tests/test_u3.py"],
+                                 runner=runner, tip="t" * 40, is_on_develop=lambda s: s != "f" * 40,
+                                 max_files=3, batch=1, host_ok=lambda: True, out=lines.append, now=50)
+    assert res["status"] == "incomplete" and res["passed"] == ["tests/test_u1.py"]
+    assert runner.calls == [["tests/test_u1.py"], ["tests/test_u2.py"]]
+    data = json.loads(ledger.read_text())
+    assert data["b" * 40]["verdict"] == "certified"           # first batch's progress kept
+    assert data["a" * 40]["tests"] == ["tests/test_u2.py"]    # nothing overwritten by the timeout
+    assert data["c" * 40]["verdict"] == "deferred" and any("incomplete" in l for l in lines)
+
+
+def test_local_red_file_keeps_its_entries_deferred_and_is_reported(tmp_path):
+    ledger = _loc_ledger(tmp_path, _loc_entries())
+    lines = []
+    res = bc.run_local_uncovered(ledger, ["tests/test_u1.py"], runner=_fake_runner(failing={"tests/test_u1.py"}),
+                                 tip="t" * 40, is_on_develop=lambda s: True, max_files=5, batch=2,
+                                 host_ok=lambda: True, out=lines.append, now=50)
+    assert res["red"] == ["tests/test_u1.py"] and res["passed"] == []
+    assert json.loads(ledger.read_text())["b" * 40]["verdict"] == "deferred"
+    assert any("RED" in l for l in lines)
+
+
+def test_local_run_respects_the_host_load_gate_and_the_file_cap(tmp_path):
+    ledger = _loc_ledger(tmp_path, _loc_entries())
+    runner = _fake_runner()
+    busy = bc.run_local_uncovered(ledger, ["tests/test_u1.py"], runner=runner, tip="t", is_on_develop=lambda s: True,
+                                  max_files=5, batch=2, host_ok=lambda: False, out=lambda l: None, now=1)
+    assert busy["status"] == "busy" and runner.calls == []
+    capped = bc.run_local_uncovered(ledger, ["tests/test_u1.py", "tests/test_u2.py", "tests/test_u3.py"], runner=runner,
+                                    tip="t" * 40, is_on_develop=lambda s: True, max_files=2, batch=2,
+                                    host_ok=lambda: True, out=lambda l: None, now=1)
+    assert runner.calls == [["tests/test_u1.py", "tests/test_u2.py"]] and capped["status"] == "ok"
+
+
+def test_cpu_pressure_gate_reads_avg10(tmp_path):
+    f = tmp_path / "cpu"
+    f.write_text("some avg10=41.50 avg60=1.00 avg300=1.00 total=1\nfull avg10=0.00 avg60=0 avg300=0 total=0\n")
+    assert bc.cpu_pressure_ok(40.0, f) is False and bc.cpu_pressure_ok(45.0, f) is True
+    assert bc.cpu_pressure_ok(40.0, tmp_path / "missing") is True  # no PSI on this kernel: do not block forever
+
+
+def test_local_uncovered_default_psi_threshold_is_70_and_documented(capsys):
+    with pytest.raises(SystemExit):
+        bc.main(["local-uncovered", "--help"])
+    out = capsys.readouterr().out
+    assert "--max-cpu-psi" in out and "avg10" in out and "70" in out
