@@ -148,7 +148,7 @@ def test_find_and_now_playing_have_exclusive_full_width_blades():
     assert ('#dashboard[data-room-blade]>#findPanel,#dashboard[data-room-blade]>#advancedPanel'
             '{grid-column:1/-1}') in html
     assert ('#dashboard[data-room-blade]>#homePanel,#dashboard[data-room-blade]>#peoplePanel,'
-            '#dashboard[data-room-blade]>#screensPanel,#dashboard[data-room-blade]>#meshPanel'
+            '#dashboard[data-room-blade]>#meshPanel'
             '{grid-column:1/-1}') in html
     assert '#dashboard[data-room-blade]>#queuePanel{grid-column:1/-1}' in html
     assert 'id="findHeading" tabindex="-1"' in html
@@ -168,12 +168,12 @@ const make=id=>({id,attrs:{},scrolls:0,focuses:0,parent:null,parentElement:null,
   focus(){this.focuses++;document.activeElement=this},setAttribute(k,v){this.attrs[k]=v},
   removeAttribute(k){delete this.attrs[k]},getAttribute(k){return this.attrs[k]??null}});
 const dash=make("dashboard");
-const panels=["homePanel","queuePanel","findPanel","mediaPanel","peoplePanel","screensPanel","meshPanel","advancedPanel"];
+const panels=["homePanel","queuePanel","findPanel","mediaPanel","peoplePanel","meshPanel","advancedPanel"];
 const elements={};
 for(const id of panels){const p=make(id);p.parentElement=dash;p.owner=p;elements[id]=p}
 // Inner elements as shipped: playback lives in Home, uploadCard in Queue, localLivePanel in Mesh.
 for(const [id,pane] of Object.entries({playback:"homePanel",uploadCard:"queuePanel",
-  localLivePanel:"meshPanel",findInput:"findPanel"})){
+  localLivePanel:"meshPanel",screensPanel:"meshPanel",findInput:"findPanel"})){
   const e=make(id);e.parent=elements[pane];e.owner=elements[pane];elements[id]=e}
 for(const [head,parent] of Object.entries({queueHeading:"queuePanel",uploadHeading:"uploadCard",
   playbackHeading:"playback",homeHeading:"homePanel",findHeading:"findPanel",peopleHeading:"peoplePanel",
@@ -209,6 +209,10 @@ check(dash.getAttribute("data-room-blade")==="findPanel"&&elements.findInput.scr
 location.hash="#localLivePanel";syncRoomBlade(true);
 check(dash.getAttribute("data-room-blade")==="meshPanel"&&elements.localLivePanel.scrolls===1
   &&elements.localLiveHeading.focuses===0,"the live panel lives inside the mesh blade and is scrolled to");
+location.hash="#screensPanel";syncRoomBlade(true);
+check(dash.getAttribute("data-room-blade")==="meshPanel"&&current()==="meshPanel"
+  &&elements.screensPanel.scrolls===1&&elements.screensPanelHeading.focuses===1,
+  "legacy screen link selects Mesh and focuses its nested heading");
 location.hash="#homePanel";dash.hidden=true;syncRoomBlade(true);
 check(elements.homeHeading.focuses===0,"a signed-out page does not steal focus");
 dash.hidden=false;syncRoomBlade(true);
