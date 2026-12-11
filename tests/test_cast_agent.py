@@ -287,6 +287,39 @@ def test_sigterm_ends_live_cast_as_agent_stopped(agent):
     assert beat["pid"] == agent.proc.pid
 
 
+def test_exit_when_idle_lets_the_cast_play_out_then_exits_zero_without_a_stop(agent):
+    client = _connect(agent)
+    sid = _play(client, duration=1.5)
+    assert client.result("exit_when_idle") == {"draining": True, "live": 1}
+    time.sleep(0.5)
+    assert agent.proc.poll() is None  # mid-cast: the update waits, playback is untouched
+    assert client.result("status", {"session": sid})["receiver_calls"] == ["load"]
+    client.close()
+    assert agent.proc.wait(10) == 0
+    events = [json.loads(line) for line in (agent.state / "cast-agent.journal").read_text().splitlines()]
+    assert [e["event"] for e in events] == ["loaded", "draining", "finished", "ended"]
+    assert events[-1]["data"]["reason"] == "finished"  # never "stopped" or "agent_stopped"
+
+
+def test_heartbeat_reports_live_and_draining_state_in_a_private_file(agent):
+    path = agent.state / "cast-agent.heartbeat"
+
+    def beat():
+        try:
+            return json.loads(path.read_text())
+        except (OSError, ValueError):
+            return None
+
+    assert _wait(lambda: (beat() or {}).get("live") == 0)
+    assert (path.stat().st_mode & 0o777) == 0o600
+    client = _connect(agent)
+    _play(client)
+    client.result("drain")
+    seen = _wait(lambda: (b := beat()) and b["live"] == 1 and b["draining"] and b)
+    assert seen and seen["pid"] == agent.proc.pid and abs(seen["beat"] - time.time()) < 5
+    client.close()
+
+
 def test_second_agent_on_the_same_socket_refuses(agent):
     second = agent.spawn()
     assert second.wait(10) == cast_agent.EXIT_ALREADY_RUNNING

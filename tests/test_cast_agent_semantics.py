@@ -369,14 +369,31 @@ def test_a_manual_load_clears_the_item_the_agent_advanced_to(rig):
     assert "item_id" not in rig.status(sid)
 
 
-def test_an_ended_session_is_terminal_so_a_reopened_receiver_is_never_doubled_up(rig):
+def test_a_session_can_be_loaded_again_after_it_finished(rig):
+    sid = rig.play(duration=2.0)
+    rig.run(3)
+    assert rig.status(sid)["state"] == "ended"
+    rig.ok("load", session=sid, media="/m/again.mkv", options={"duration": 9.0})
+    status = rig.status(sid)
+    assert status["state"] == "playing" and status["generation"] == 2 and "ended_reason" not in status
+
+
+def test_an_ended_session_never_revives_beside_a_newer_session_on_its_receiver(rig):
     old = rig.play(duration=2.0)
     rig.run(3)
-    assert rig.status(old)["state"] == "ended"
-    new = rig.play()  # the receiver is free again
-    assert rig.err("load", session=old, media="/m/again.mkv") == "bad_arguments"
+    new = rig.play()  # the receiver was free, so it was reopened
+    assert rig.err("load", session=old, media="/m/again.mkv") == "busy"
     assert rig.status(old)["state"] == "ended" and rig.calls(old) == ["load"]
     assert rig.status(new)["state"] == "playing" and rig.agent.live_count() == 1
+
+
+def test_an_ended_session_never_revives_past_the_session_limit(rig):
+    old = rig.play("a", duration=2.0)
+    rig.run(3)
+    rig.play("b")
+    rig.play("c")
+    assert rig.err("load", session=old, media="/m/again.mkv") == "busy"
+    assert rig.agent.live_count() == cast_agent.MAX_LIVE_SESSIONS
 
 
 # -- drain and update handoff ---------------------------------------------------------

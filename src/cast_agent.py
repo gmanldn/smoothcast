@@ -342,8 +342,10 @@ class Agent:
     def _cmd_load(self, args: dict) -> dict:
         self._refuse_if_draining()
         s = self._session(args)
-        if s.state == "ended":  # terminal: reviving it could double up a receiver that was reopened
-            raise proto.ProtocolError("bad_arguments", "Session has ended; open a new one.")
+        if s.state == "ended":  # reuse only while it cannot double up a receiver or the limit
+            others = [o for o in self.sessions.values() if o is not s and o.state != "ended"]
+            if any(o.receiver == s.receiver for o in others) or len(others) >= MAX_LIVE_SESSIONS:
+                raise proto.ProtocolError("busy", "That receiver has a newer session.")
         self._play(s, args["media"], args.get("start", 0.0), self._duration(args.get("options")))
         s.item_id = None
         return {"generation": s.generation, "stream_url": s.stream_url}
