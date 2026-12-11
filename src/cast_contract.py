@@ -9,6 +9,8 @@ from __future__ import annotations
 import ipaddress
 from dataclasses import dataclass
 
+from cast_stop_verdict import stop_media  # noqa: F401 - shared backend boundary re-export
+
 NO_DEVICE_MESSAGE = "No receiver selected. Scan the network and choose one."
 COMMAND_TIMEOUT_MESSAGE = "The receiver did not respond in time."
 
