@@ -7,6 +7,7 @@ read as unavailable, never as silence or 0 dB.
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 
@@ -32,12 +33,26 @@ def test_meter_markup_is_labelled_bounded_and_not_string_built():
     assert "innerHTML" not in html
 
 
+def _meter_rules() -> str:
+    """Only the meter's own rules; other components own the rest of the sheet."""
+    rules = re.findall(r"[^{}]*\.np-levels[^{}]*\{[^{}]*\}", portal_page_live_css.LIVE_CSS)
+    assert rules, "the meter has no styles"
+    return "\n".join(rules)
+
+
 def test_meter_styles_are_compact_and_respect_reduced_motion():
     css = portal_page_live_css.LIVE_CSS
     assert "#playback .np-levels" in css and "#playback .np-levels-fill" in css
     assert "prefers-reduced-motion:reduce" in css
-    # The bars animate only their width; no keyframes, no layout thrash.
-    assert "@keyframes" not in css
+    # The bars animate only their width; no keyframes, no layout thrash. Scoped to the
+    # meter's own rules: the shared stylesheet legitimately animates unrelated panes.
+    meter = _meter_rules()
+    assert "@keyframes" not in meter and "animation" not in meter
+    transitions = re.findall(r"transition:([^;}]+)", meter)
+    assert transitions, "the meter fill keeps its width transition"
+    assert all(step.strip() == "none" or step.strip().startswith("width") for step in transitions), transitions
+    reduced = css[css.index("@media(prefers-reduced-motion:reduce)"):]
+    assert "#playback .np-levels-fill{transition:none}" in reduced   # settled, not animated
 
 
 def test_status_applies_the_levels_field_without_a_new_poll():
