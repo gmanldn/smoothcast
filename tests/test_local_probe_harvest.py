@@ -29,13 +29,14 @@ def test_successful_direct_probe_is_reusable_and_coalesced(tmp_path):
 def test_replaced_file_does_not_inherit_probe(tmp_path):
     path = tmp_path / "film.mkv"
     path.write_bytes(b"a" * 12)
-    work = []
+    work, hashes = [], []
     index = MediaIndexStore(tmp_path / "index")
     harvester = LocalProbeHarvester(index=index, submit=lambda fn: work.append(fn) or True,
-                                   key_of=lambda p: "qh:example")
+                                   key_of=lambda p: hashes.append(p) or "qh:example")
     harvester.observe(path, file_identity(path), probe())
     path.write_bytes(b"changed")
     work.pop()()
+    assert not hashes  # stale evidence must not even hash the replacement file
     assert index.get("qh:example") is None and not index.get_facts("qh:example")
 
 
