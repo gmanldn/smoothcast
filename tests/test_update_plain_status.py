@@ -247,7 +247,10 @@ def test_standalone_retained_candidate_requires_new_discovery(failure):
         assert "restart" not in panel["summary"].lower()
         assert "check" in panel["summary"].lower()
     world.latest, world.transaction_error = TIP, None
+    seen = capture(world, runner)
     assert runner.check()["can_update"] is True
+    assert seen[0]["discovery_failed"] is True and seen[0]["can_update"] is False
+    assert seen[0]["rechecking"] is True
     assert runner.apply()["restarted"] is True
     assert world.events.count(("spawn", TIP)) == 1
     assert world.events.count("quit") == 1
