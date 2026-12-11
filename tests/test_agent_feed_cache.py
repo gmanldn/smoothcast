@@ -255,3 +255,37 @@ def test_a_failing_sweep_never_changes_the_scan_result(cache, monkeypatch):
     _tmp(cache, _dead_pid(), 3600)
     monkeypatch.setattr(agent.Path, "unlink", lambda *a, **k: (_ for _ in ()).throw(PermissionError("no")))
     assert ids(agent.recent_comments()) == [1]
+
+
+# --- Windows: no fcntl, no signalling probe (#6116) -----------------------------------------------------
+
+def test_the_sweep_asks_the_query_only_liveness_probe_never_a_signal(cache, monkeypatch):
+    import os
+    serve(monkeypatch, [make(1, 30)])
+    probed = []
+    monkeypatch.setattr(agent.agent_leases, "pid_alive", lambda pid, started=None: probed.append(pid) or False)
+    monkeypatch.setattr(os, "kill", lambda *a: (_ for _ in ()).throw(AssertionError("signalled a process")))
+    old = _tmp(cache, 424242, 3600)
+    assert ids(agent.recent_comments()) == [1]
+    assert probed == [424242] and not old.exists()
+
+
+def test_the_cache_lock_works_through_msvcrt_when_fcntl_is_missing(cache, monkeypatch):
+    import fcntl
+    import types
+    calls = []
+
+    def locking(fd, mode, nbytes):
+        calls.append(mode)
+        if mode == 2:           # LK_NBLCK
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        else:                   # LK_UNLCK
+            fcntl.flock(fd, fcntl.LOCK_UN)
+
+    monkeypatch.setitem(sys.modules, "msvcrt", types.SimpleNamespace(LK_NBLCK=2, LK_UNLCK=0, locking=locking))
+    monkeypatch.setitem(sys.modules, "fcntl", None)           # import fcntl -> ImportError, as on Windows
+    fake = serve(monkeypatch, [make(1, 60)])
+    assert ids(agent.recent_comments()) == [1]
+    fake.calls.clear()
+    assert ids(agent.recent_comments()) == [1] and len(fake.calls) == 1     # the incremental cache engaged
+    assert calls.count(2) == 2 and calls.count(0) == 2                      # every lock was released
