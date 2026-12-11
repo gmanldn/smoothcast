@@ -19,6 +19,7 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 import cast_first_paint
+import encode_pace
 import error_log
 import headless_portal_room
 import portal
@@ -236,12 +237,15 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
         playing_state = "BUFFERING" if starting else room["status"].upper()
         if not starting and active and observed in {"PLAYING", "PAUSED", "BUFFERING"}:
             playing_state = observed
+        pace = self.owner.encode_pace(item) if active else None
         doc = {"session_id": session_id, "revision": revision,
                 # Now Playing names it as Media and Up Next do, like the desktop's display_title (#3568).
                 "title": title,
                 "state": playing_state,
-                "state_label": (f"Starting on {receiver}…" if receiver else "Starting…")
-                if starting else playing_state.title(), "active": active,
+                # #5549: an encode slower than playback is said in words, never a bare spinner.
+                "state_label": encode_pace.starting(receiver, pace) if starting
+                else encode_pace.label(playing_state.title(), pace),
+                "active": active,
                 "receiver": receiver,
                 **self.owner.receiver_audio(),
                 "busy": False, "last_error": self.owner.last_error,
@@ -310,6 +314,9 @@ class HostedPortal:
         if self.loopback_notice:
             print(f"SmoothCast: {self.loopback_notice}", file=sys.stderr, flush=True)
             error_log.log(self.loopback_notice)
+        if host._save is save_config:
+            from config_persistence import confirm_room_name
+            self.server.confirm_room_name = confirm_room_name
         self.server.status_peek = host._portal_status.peek
         self.server.status_wait = host._portal_status.wait_newer
         self.server.survey_receivers = host.receivers.discovered  # passive catalogue (#710)
@@ -351,7 +358,10 @@ class HostedPortal:
         if write is not None:
             write(self.url, pin)
         else:
-            daemon_launch.write_endpoint(self.url, pin, build=portal.page_build())
+            local_bound = (str(self.server.server_address[0]) == "127.0.0.1"
+                           or any(str(m.server_address[0]) == "127.0.0.1" for m in self.loopback))
+            local = f"http://127.0.0.1:{self.port}/" if local_bound else None
+            daemon_launch.write_endpoint(self.url, pin, build=portal.page_build(), owner_url=local)
 
     def _pin_rotated(self, pin: str) -> None:
         self.pin = pin
@@ -359,9 +369,25 @@ class HostedPortal:
         if listener is None:
             return
         try:
-            listener(pin)
+            try:
+                listener(pin)
+            except Exception:  # noqa: BLE001 - one retry covers a transient write failure
+                listener(pin)
         except Exception:  # noqa: BLE001 - the new PIN is already in force for the room
-            error_log.log("Could not republish the new House PIN", exc_info=True,
+            self._withdraw_stale_endpoint()
+            error_log.log(error_log.site_tag("house_pin_republish") + "Could not republish the new House PIN",
+                          exc_info=True,
+                          code="runtime.background_job_failed")
+
+    @staticmethod
+    def _withdraw_stale_endpoint() -> None:
+        """Never leave the superseded PIN in the launcher endpoint as if it were current."""
+        import daemon_launch
+        try:
+            daemon_launch.clear_endpoint()
+        except Exception:  # noqa: BLE001 - best effort; the republish failure is logged by the caller
+            error_log.log(error_log.site_tag("house_pin_republish") + "Could not withdraw the stale launcher endpoint",
+                          exc_info=True,
                           code="runtime.background_job_failed")
 
     def _save_survey_scan(self, value: bool) -> None:

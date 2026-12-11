@@ -358,3 +358,33 @@ CSS += r"""
 }
 @media(prefers-reduced-motion:reduce){#appBar .brand .site-mark{transition:none}#appBar .brand .site-mark:hover{transform:none}}
 """
+
+# Shared, opt-in invitation controls (#5874). The scoped alternative overrides
+# legacy quick-cast selectors; new panes need only data-entry-action="true".
+CSS += r"""
+#dashboard :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action]){
+  display:inline-flex;align-items:center;justify-content:center;min-height:44px;
+  padding:var(--sc-space-sm) var(--sc-space-md);text-align:center;text-decoration:none;
+  background:linear-gradient(180deg,var(--entry-fill),var(--entry-fill-end));
+  color:var(--entry-text);border:2px solid var(--entry-outline);
+  border-radius:var(--sc-radius-md);font-weight:750;font-size:.9rem;
+  box-shadow:0 0 0 1px color-mix(in srgb,var(--entry-outline) 42%,transparent),
+             0 0 10px color-mix(in srgb,var(--entry-outline) 45%,transparent);
+  cursor:pointer;transition:none;
+}
+#dashboard :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action]):hover:not(:disabled):not([aria-disabled="true"]){
+  filter:brightness(1.04);border-color:var(--entry-outline);
+}
+#dashboard :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action]):active{transform:none}
+#dashboard :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action]):focus-visible{
+  outline:3px solid var(--focus);outline-offset:2px;
+}
+#dashboard :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action]):is(:disabled,[aria-disabled="true"]){
+  box-shadow:none;opacity:.55;cursor:default;filter:none;
+}
+@media(prefers-contrast:more),(forced-colors:active){
+  #dashboard :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action]){
+    background:var(--entry-fill);box-shadow:none;
+  }
+}
+"""

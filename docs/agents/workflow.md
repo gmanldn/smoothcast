@@ -1,20 +1,17 @@
 # SmoothCast agent workflow — ticket branches and automatic PR integration
 
-**Authority:** [GitHub Issues](../ISSUES.md). Work in a private worktree on an
-`sc/issue-N-*` branch with a PR to `develop`. Never check out, commit to or
-push to `develop`.
-
-`develop` is the only active development line; `main` is release-only.
+**Authority:** [GitHub Issues](../ISSUES.md). Work only in a private
+`sc/issue-N-*` worktree, PR to `develop`; never check out, commit or push
+directly to it. `main` is owner-controlled release-only.
 
 ## Granite 1 — mandatory for every change
 
-Follow [Granite 1](../GRANITE_1.md): before coding, state preserved behaviour and acceptance; add or identify tests. Before shipping, declare test impact, evidence, unverified checks and intentional test replacements.
-
-Put the [structured test-impact declaration](../TEST_IMPACT.md) in the PR body,
-bound to the final source-only head and actual merge-base (not a self-SHA
-commit). Run optional preflight in native checkouts; hosted agents declare
-unverified tests explicitly. Never invent evidence. Only the coordinator
-integrates; exact-SHA qualification governs acceptance.
+Follow [Granite 1](../GRANITE_1.md): state preserved behaviour, acceptance
+and tests before coding. In the PR body, declare [structured test impact](../TEST_IMPACT.md),
+evidence, unverified checks and intentional replacements, bound to the final
+source-only head and actual merge-base (not a self-SHA commit). Native preflight
+is optional; hosted agents mark unrun checks UNVERIFIED. Never invent evidence.
+Only the coordinator integrates; exact-SHA qualification governs acceptance.
 
 ## Start and work
 
@@ -34,13 +31,17 @@ integrates; exact-SHA qualification governs acceptance.
    Never set `SMOOTHCAST_PYTEST_PERMIT=0` except for nested runs; it bypasses the host-wide test permit (#3271).
 2. Stage a small change's **named files** and ship via
    `python3 scripts/agent.py ship --message "fix: concrete outcome (Refs #N)"`.
-   **Lazy, risk-weighted CI**: skip optional checks that delay a coherent slice
-   and report them UNVERIFIED; correctness, safety and mandatory integrity
-   checks stay required. A reproduced baseline failure is recorded (with its
-   test ID) but does not block unrelated integration; new or unclassified
-   failures still do, and nothing red counts as acceptance. A failing check
-   prints a bounded summary; full output stays private in
-   `<git dir>/sc-agent-logs/` and is never committed.
+   **Author tests at ship; broader tests centrally (owner, 2026-12-11, #5614)**:
+   `ship` runs compile, ruff, mypy where gated, the static guards and the test
+   files the author added or edited. Other selected tests are recorded for central
+   certification and reported UNVERIFIED. Author-test failures block shipment.
+   Do not run broad pytest locally to compensate; `SC_SHIP_LOCAL_TESTS=1` opts in
+   to the full selected suite for one invocation.
+   **Risk-weighted CI**: defer optional checks as UNVERIFIED; retain mandatory
+   correctness, safety and integrity checks. Record reproduced baseline failures
+   by test ID; they do not block unrelated integration. New/unclassified reds
+   block, and no red counts as acceptance. Failures print a bounded summary;
+   full logs stay private in `<git dir>/sc-agent-logs/`.
    **Never `git stash`**: worktrees share one `refs/stash`. Use a temporary
    commit or `git diff > file` (hook-enforced, #3562).
 3. `ship` pushes only the issue branch, creates or reuses its source-only PR,
@@ -48,13 +49,12 @@ integrates; exact-SHA qualification governs acceptance.
    develop, allocates the PATCH, and requests an exact-head merge. If stopped,
    work stays queued; no classic fallback or independent merge.
    Preserve genuine conflicts and uncertain receipts for explicit recovery.
-4. Resume a clean pending-delivery worktree before creating another. Recover
-   its exact receipt after winning the claim; `finish` reconciles queued receipts; legacy unmerged
-   receipts require explicit coordinator handoff. Never use `--fresh` to escape a conflict. Open same-repo
-   `sc/issue-N-*` PRs to develop exclude automatic coding (even
-   `--include-skipped`). Recover on the original host with `start N` or via
-   serial integration. Recheck PR feed under the lease; ambiguous ownership
-   stops work.
+4. Resume clean pending work before creating another worktree. Recover exact
+   receipts after winning the claim; `finish` reconciles queued receipts.
+   Legacy unmerged receipts require coordinator handoff. Never use `--fresh`
+   to escape conflict. Open same-repo `sc/issue-N-*` develop PRs exclude automatic
+   coding (even `--include-skipped`); recover on the original host with `start N`
+   or via serial integration. Recheck PRs under the lease; stop on ambiguity.
 5. Once the PR is merged, record the handover with `agent.py finish`. Close an
    issue only with demonstrated acceptance evidence; a merged PR alone is not
    acceptance. Keep real-device checks in #208.
@@ -82,7 +82,7 @@ unrelated reds. Merged PRs and PATCH checks are not acceptance. On idle cycles u
   the lease is released. Do not queue missing features, hardware acceptance,
   native installer checks or owner decisions as if they only need CI.
 
-At cycle boundaries, review the queue once instead of polling every job:
+Review once per cycle, not per job:
 
 ```sh
 # Close eligible --defer-close receipts with passing required tests.
@@ -101,17 +101,14 @@ Windows JUnit; missing, skipped or failed cases block closure. Sweep order, sele
 
 ## Versions and changelog
 
-Canonical SemVer lives in `src/version.py`; `scripts/ci/sync_pyproject.py`
-mirrors it into packaging. Every ticket PR advances exactly one PATCH relative
-to current develop; private work-in-progress commits allocate no public version
-and source work never edits release metadata. `ship` rebases, runs optional
-checks, then appends one version-only commit with subject
-`chore(version): advance shipment PATCH [sc-auto-patch]`
-(`scripts/ci/ship_patch.py:shipment_source`), bound to the preceding source SHA
-by BUILD_ALLOCATION; same-PATCH candidates conflict, never merge silently.
-Recover only a provably generated unmerged tail. Every slice gets a fresh PATCH. Never regenerate the tracked
-changelog in a ticket PR; generate the journal with
-`python3 scripts/ci/changelog.py --revision origin/develop`.
+Canonical SemVer: `src/version.py`; packaging mirror: `scripts/ci/sync_pyproject.py`.
+Only the serial coordinator allocates one PATCH per integrated ticket, relative
+to current develop; private work and source PRs never edit release metadata.
+The generated version-only commit (`chore(version): advance shipment PATCH [sc-auto-patch]`)
+is bound by BUILD_ALLOCATION to its preceding source SHA
+(`scripts/ci/ship_patch.py:shipment_source`). Same-PATCH candidates conflict;
+recover only provably generated unmerged tails. Never regenerate the tracked
+changelog in ticket PRs; journal: `python3 scripts/ci/changelog.py --revision origin/develop`.
 
 ### Serial integration and required identity
 

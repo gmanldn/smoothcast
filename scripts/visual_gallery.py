@@ -133,6 +133,10 @@ class _StaticUploads:
     def sweep_stale(self) -> None:
         return None
 
+    def sweep_stale_soon(self) -> None:
+        # Frozen fixture owns no files or background sweep work.
+        return None
+
     def revoke_owner_keys(self, keys) -> None:
         return None
 

@@ -338,7 +338,8 @@ def test_unreadable_or_odd_install_pointer_is_not_fatal(tmp_path, monkeypatch, p
     assert _real_sc()._installed_root("linux") is None
     locations.wait_install_idle.assert_called_once()
     assert locations.wait_install_idle.call_args.args == (tmp_path / "default",)
-    assert locations.wait_install_idle.call_args.kwargs["allow_update"] is False
+    # The background updater's lock never refuses a user launch (#5569).
+    assert locations.wait_install_idle.call_args.kwargs["allow_update"] is True
     assert callable(locations.wait_install_idle.call_args.kwargs["on_wait"])
 
 
@@ -439,3 +440,137 @@ def test_installed_handoff_drops_checkout_import_environment(tmp_path, monkeypat
     assert env["SMOOTHCAST_HANDOFF"] == env["SMOOTHCAST_UPDATE_APPLIED"] == "1"
     assert env["XDG_CONFIG_HOME"] == str(tmp_path / "config")
     assert Path.cwd() == checkout
+
+
+_HOLD = """
+import sys
+sys.path.insert(0, sys.argv[1])
+from pathlib import Path
+import install_location
+with install_location.{lock}(Path(sys.argv[2])):
+    print("held", flush=True)
+    sys.stdin.read()
+"""
+
+
+def _hold_in_other_process(tmp_path, lock):
+    import subprocess
+    dest = tmp_path / "installed"
+    proc = subprocess.Popen(
+        [sys.executable, "-c", _HOLD.format(lock=lock), str(ROOT / "setup"), str(dest)],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    assert proc.stdout.readline().strip() == "held"
+    return proc, dest
+
+
+def _finish(proc):
+    proc.stdin.close()
+    proc.wait(timeout=10)
+
+
+def test_launch_proceeds_while_background_update_lock_is_held(tmp_path, monkeypatch):
+    sys.path.insert(0, str(ROOT / "setup"))
+    import install_location
+    proc, dest = _hold_in_other_process(tmp_path, "update_lock")
+    try:
+        real = install_location.wait_install_idle
+        monkeypatch.setattr(install_location, "wait_install_idle",
+                            lambda d, **kw: real(d, timeout=0.3, **kw))
+        _real_sc()._wait_install_idle(install_location, dest)  # must not raise
+    finally:
+        _finish(proc)
+
+
+def test_launch_still_waits_for_a_source_copy_install(tmp_path, monkeypatch):
+    sys.path.insert(0, str(ROOT / "setup"))
+    import install_location
+    proc, dest = _hold_in_other_process(tmp_path, "_transaction_lock")
+    try:
+        real = install_location.wait_install_idle
+        monkeypatch.setattr(install_location, "wait_install_idle",
+                            lambda d, **kw: real(d, timeout=0.3, **kw))
+        with pytest.raises(install_location.InstallBusy):
+            _real_sc()._wait_install_idle(install_location, dest)
+    finally:
+        _finish(proc)
+
+
+def _launcher_probe(monkeypatch, install_location, destination):
+    """Run the real launcher wait with a short bound; True when it was refused."""
+    real = install_location.wait_install_idle
+    monkeypatch.setattr(install_location, "wait_install_idle",
+                        lambda d, **kw: real(d, timeout=0.2, **kw))
+    try:
+        _real_sc()._wait_install_idle(install_location, destination)
+    except install_location.InstallBusy:
+        return True
+    return False
+
+
+def _tiny_source(tmp_path):
+    source = tmp_path / "checkout"
+    (source / "src").mkdir(parents=True)
+    (source / "src" / "example.py").write_text("pass\n")
+    return source
+
+
+def test_launch_is_held_while_installed_tree_is_replaced_under_update_lock(tmp_path, monkeypatch):
+    """Stage activation: the update lock is held too, yet the source-copy lock refuses launch."""
+    sys.path.insert(0, str(ROOT / "setup"))
+    import install_location
+    dest = tmp_path / "installed"
+    with install_location.update_lock(dest):
+        with install_location.installed_sources(_tiny_source(tmp_path), dest):
+            assert _launcher_probe(monkeypatch, install_location, dest)
+
+
+def test_launch_is_held_during_snapshot_restore_and_rollback(tmp_path, monkeypatch):
+    sys.path.insert(0, str(ROOT / "setup"))
+    import auto_update
+    import checkout_refresh
+    import install_location
+    dest = tmp_path / "installed"
+    source = _tiny_source(tmp_path)
+    previous = "a" * 40
+    (source / "src" / ".smoothcast-build").write_text(previous + "\n", encoding="ascii")
+    monkeypatch.setattr(checkout_refresh, "installed_revision", lambda _p: previous)
+    snapshot = auto_update.snapshot_install(source, tmp_path / "cache", log=lambda *_: None)
+    assert snapshot is not None
+    receipt = snapshot / auto_update.SNAPSHOT_DIGEST
+    recorded = receipt.read_bytes()
+    seen = []
+    real = install_location.installed_sources
+
+    from contextlib import contextmanager
+
+    @contextmanager
+    def spy(source, destination):
+        with real(source, destination):
+            seen.append(_launcher_probe(monkeypatch, install_location, destination))
+            yield
+
+    monkeypatch.setattr(install_location, "installed_sources", spy)
+    with install_location.update_lock(dest):
+        # A missing receipt and a changed source must both fail before copying.
+        receipt.unlink()
+        assert not auto_update.restore_install(dest, snapshot, previous, log=lambda *_: None)
+        receipt.write_bytes(recorded)
+        example = snapshot / "src" / "example.py"
+        original = example.read_bytes()
+        example.write_bytes(b"changed\n")
+        assert not auto_update.restore_install(dest, snapshot, previous, log=lambda *_: None)
+        assert seen == []
+        example.write_bytes(original)
+        assert auto_update.restore_install(dest, snapshot, previous, log=lambda *_: None)
+    assert seen == [True]
+    assert (dest / "src" / "example.py").read_bytes() == original
+    assert (dest / "src" / ".smoothcast-build").read_text(encoding="ascii").strip() == previous
+
+
+def test_launch_is_held_during_updater_repair_copy(tmp_path, monkeypatch):
+    """updater_repair takes both locks; the source-copy one keeps launch out."""
+    sys.path.insert(0, str(ROOT / "setup"))
+    import install_location
+    dest = tmp_path / "installed"
+    with install_location.update_lock(dest), install_location._transaction_lock(dest):
+        assert _launcher_probe(monkeypatch, install_location, dest)

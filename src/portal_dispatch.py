@@ -11,6 +11,8 @@ import command_trace
 import owner_loop
 from portal_errors import PortalRequestError
 
+OWNER_WAIT_SECONDS = 4  # how long one request waits for the owner loop before answering busy
+
 # Tests may inject a fake GLib here. Otherwise the owner's installed loop
 # (GLib on the desktop, OwnerLoop headless) schedules writes: no GTK import.
 GLib = None
@@ -178,7 +180,7 @@ def dispatch(w, operation: str, payload: dict, *,
                 completed.set()
 
         source_id.add_done_callback(wake_cancelled)
-    if not completed.wait(4):
+    if not completed.wait(OWNER_WAIT_SECONDS):
         cancelled.set()
         try:
             owner.source_remove(source_id)

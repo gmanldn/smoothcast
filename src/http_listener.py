@@ -10,8 +10,11 @@ bind is only a bind; ``server_name`` is the literal bound address.
 """
 from __future__ import annotations
 
+import functools
 import http.server
+import socket
 import socketserver
+import threading
 
 
 class _NoLookupBind:
@@ -24,9 +27,50 @@ class _NoLookupBind:
         self.server_port = int(port)
 
 
-class HTTPServer(_NoLookupBind, http.server.HTTPServer):
+# An idle accept loop only needs to wake to notice a stop request. Polling a
+# stop flag every 50-100 ms costs 600-1200 wakeups a minute per listener on an
+# idle daemon (#5609), so the loop sleeps long and ``shutdown`` wakes it itself.
+IDLE_POLL_SECONDS = 2.0
+_WAKE_RETRY_SECONDS = 0.2
+
+
+class _PromptShutdown:
+    """Long idle poll in ``serve_forever``; ``shutdown`` wakes the accept loop."""
+
+    _accept_loop_running = False
+
+    def serve_forever(self, poll_interval: float = 0.5) -> None:
+        self._accept_loop_running = True
+        try:
+            super().serve_forever(max(float(poll_interval), IDLE_POLL_SECONDS))  # type: ignore[misc]
+        finally:
+            self._accept_loop_running = False
+
+    def _wake_accept_loop(self) -> None:
+        host, port = self.server_address[:2]  # type: ignore[attr-defined]
+        if host in ("", "0.0.0.0"):
+            host = "127.0.0.1"
+        elif host == "::":
+            host = "::1"
+        try:
+            socket.create_connection((host, port), timeout=0.5).close()
+        except OSError:
+            return  # the long poll still ends the loop; shutdown is merely slower
+
+    def shutdown(self) -> None:
+        stopper = threading.Thread(
+            target=functools.partial(super().shutdown), name="http-listener-stop", daemon=True)  # type: ignore[misc]
+        stopper.start()
+        stopper.join(0.02)  # normally the flag is set by now: one wake is enough
+        while stopper.is_alive():
+            if self._accept_loop_running:
+                self._wake_accept_loop()
+            stopper.join(_WAKE_RETRY_SECONDS)
+
+
+class HTTPServer(_PromptShutdown, _NoLookupBind, http.server.HTTPServer):
     pass
 
 
-class ThreadingHTTPServer(_NoLookupBind, http.server.ThreadingHTTPServer):
+class ThreadingHTTPServer(_PromptShutdown, _NoLookupBind, http.server.ThreadingHTTPServer):
     pass

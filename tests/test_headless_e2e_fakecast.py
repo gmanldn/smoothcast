@@ -230,6 +230,18 @@ def auto_advance_service():
         service.close()
 
 
+@pytest.fixture
+def refused_load_service():
+    """Use a short confirmation window for the deliberate fake receiver refusal."""
+    service = Service(extra_env={"SMOOTHCAST_TEST_RECEIVER_CONFIRM_TIMEOUT": "2"})
+    try:
+        service.spawn()
+        assert service.ready(), service.stderr()
+        yield service
+    finally:
+        service.close()
+
+
 # -- 1: refusal before an owner is attached ------------------------------------------------
 
 def test_scenario1_gi_is_blocked_and_commands_refuse_without_an_owner(fleet):
@@ -377,6 +389,106 @@ def test_web_volume_and_mute_reach_the_fake_and_are_published_acknowledged(auto_
     assert until(lambda: status().get("muted") is False, TRANSPORT_WAIT)
 
 
+def _stream_facts(service) -> dict:
+    """The daemon's stream as written to its sandbox: mode, offset and encoder progress."""
+    cache = next(iter(service.sandbox.root.rglob("session.json")), None)
+    if cache is None:
+        return {"session": None}
+    try:
+        state = json.loads(cache.read_text())
+    except (OSError, ValueError) as exc:
+        return {"session": repr(exc)}
+    progress = cache.with_name("progress.log")
+    tail = progress.read_text(errors="replace")[-400:].split() if progress.exists() else []
+    return {"mode": state.get("mode"), "offset": state.get("offset"),
+            "progress": [line for line in tail if line.startswith(("out_time=", "progress="))][-2:],
+            "playlists": sorted(path.name for path in cache.parent.glob("*.m3u8"))}
+
+
+def _upload_in_chunks(client, path: Path) -> None:
+    """The browser's flow for a file larger than one PUT: create, ranged PUTs, complete."""
+    data = path.read_bytes()
+    status, made, _ = client.request("POST", "/api/uploads",
+                                     {"name": path.name, "size": len(data), "queue": True})
+    assert status == 201, (status, made)
+    step = int(made["chunk_size"])
+    for start in range(0, len(data), step):
+        chunk = data[start:start + step]
+        status, reply, _ = client.request(
+            "PUT", f"/api/uploads/{made['id']}", chunk,
+            headers={"Content-Range": f"bytes {start}-{start + len(chunk) - 1}/{len(data)}",
+                     "Content-Type": "application/octet-stream"})
+        assert status == 200, (status, reply, start)
+    status, done, _ = client.request("POST", f"/api/uploads/{made['id']}/complete", {})
+    assert status == 202, (status, done)
+
+
+def test_guest_scrub_outside_the_retained_hls_window_restarts_there_and_plays(auto_advance_service):
+    """#5545: a guest who scrubs to a part of the film the live HLS window no longer (or
+    does not yet) hold gets the stream restarted at that point, playing — not a SEEK the
+    receiver cannot satisfy. A scrub inside the window stays an in-place SEEK."""
+    service = auto_advance_service
+    clip = e2e.tiny_wav(service.sandbox.media / "long.wav", 90.0)
+    guest = e2e.PortalClient(service.sandbox.portal_port)
+    guest.login("Guest")
+    _upload_in_chunks(guest, clip)
+    assert until(lambda: len(guest.queue_ids()) == 1), "the guest upload never reached the queue"
+    status, target, _ = guest.request("POST", "/api/uploads/target", {})
+    assert status == 200 and target.get("target_id"), target
+    guest.action("queue_play", id=guest.queue_ids()[0], cast_target=target["target_id"])
+    state = PacedPortalStatus(guest)
+    assert until(lambda: service.calls("LOAD"), LOAD_WAIT), service.failure()
+    seen = []
+
+    def seekable():
+        doc = state()
+        if doc:
+            seen.append({key: doc.get(key) for key in ("state", "starting", "position", "duration",
+                                                       "can_seek", "last_error")})
+        return doc.get("can_seek") and doc.get("duration", 0) > 80
+
+    assert until(seekable, LOAD_WAIT), (seen[-3:], service.status()["room"]["playback"])
+
+    def scrub(value, *, loads, seeks, settles=True):
+        before = len(service.calls("LOAD")), len(service.calls("SEEK"))
+        room_before, facts_before = service.status()["room"]["playback"], _stream_facts(service)
+        guest.action("seek", value=value)
+        assert until(lambda: (len(service.calls("LOAD")), len(service.calls("SEEK")))
+                     == (before[0] + loads, before[1] + seeks), LOAD_WAIT), (
+            value, before, len(service.calls("LOAD")), len(service.calls("SEEK")), room_before,
+            facts_before, _stream_facts(service), seen[-2:])
+        if not settles:
+            return
+
+        def settled():
+            doc = state()  # one paced read: an empty reply means "ask again"
+            if doc:
+                seen.append({key: doc.get(key) for key in ("state", "starting", "position",
+                                                           "duration", "can_seek", "last_error")})
+            return (doc.get("state") in ("PLAYING", "BUFFERING") and not doc.get("starting")
+                    and abs(doc.get("position", -99.0) - value) < 20
+                    and doc.get("can_seek") and doc.get("duration", 0) > 80)
+
+        assert until(settled, LOAD_WAIT), (value, seen[-3:])
+
+    def encoded() -> float:
+        for line in _stream_facts(service).get("progress", []):
+            if line.startswith("out_time="):
+                hours, minutes, seconds = line.split("=", 1)[1].split(":")
+                return int(hours) * 3600 + int(minutes) * 60 + float(seconds)
+        return 0.0
+
+    # The encoder runs at playback pace, so 60 s is far ahead of anything in the playlist.
+    scrub(60.0, loads=1, seeks=0)   # ahead of the encoder: restart at 60 s and play
+    guest.action("play_pause")
+    assert until(lambda: state().get("state") == "PAUSED", TRANSPORT_WAIT), service.status()["room"]["playback"]
+    scrub(20.0, loads=1, seeks=0)   # scrubbed while paused, before this stream: plays from 20 s
+    assert until(lambda: encoded() >= 12.0, LOAD_WAIT), _stream_facts(service)
+    # Already encoded and retained: an instant in-place seek, no restart. (The fake fetches
+    # its short stream once and then finishes, so only the wire command is asserted.)
+    scrub(22.0, loads=0, seeks=1, settles=False)
+
+
 def test_scenario5_finish_auto_advances_and_stop_releases_with_no_leaked_ffmpeg(auto_advance_service):
     service = auto_advance_service
     service.client.login()
@@ -422,10 +534,10 @@ def test_scenario5_finish_auto_advances_and_stop_releases_with_no_leaked_ffmpeg(
     assert until(lambda: not own_processes(service.sandbox.root, "ffmpeg"), 5), "ffmpeg leaked"
 
 
-def test_scenario6_refused_load_and_receiver_drop_are_reported_not_silent(auto_advance_service):
+def test_scenario6_refused_load_and_receiver_drop_are_reported_not_silent(refused_load_service):
     # A previous scenario can exhaust the same-media recovery budget. This
     # journey injects its own first refusal and destroys its own receiver.
-    main = auto_advance_service
+    main = refused_load_service
     portal = e2e.PortalClient(main.sandbox.portal_port)
     portal.login("Host")
 
@@ -436,15 +548,15 @@ def test_scenario6_refused_load_and_receiver_drop_are_reported_not_silent(auto_a
             return {}
 
     main.receiver.error_command("LOAD", "fake refusal")
-    # LOAD runs on the owner's worker (#3343): play is accepted, the refusal is reported after
-    # the engine's receiver-confirmation window (up to 40 s) and shows in the portal status.
+    # LOAD runs on the owner's worker (#3343): play is accepted, then the
+    # shortened test-only receiver-confirmation window reports the refusal.
     assert main.play(main.media[0])["accepted"] is True
 
     def refusal():
         state = portal_state()
         return state if state.get("last_error") and not state["active"] else None
 
-    reported = until(refusal, 75, 1.0)
+    reported = until(refusal, 10, 0.2)
     assert reported, "a refused LOAD was not reported in the portal status"
     assert main.status()["room"]["playback"]["owner"] is None, "ownership held for failed media"
     assert reported["cast_recovery"], "a refused LOAD offered no one-click recovery"

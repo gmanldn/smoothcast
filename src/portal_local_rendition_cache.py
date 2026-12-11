@@ -33,6 +33,7 @@ import task_runtime
 import cache_privacy
 import portal_local_rendition as worker
 import portal_media
+import store
 
 
 _MANIFEST_NAME = "renditions.json"
@@ -102,7 +103,8 @@ def _discard_unpublished(directory: Path) -> None:
                 continue
             break
     # The existing startup reclaim can retry an unreferenced directory later.
-    error_log.log_throttled("local-rendition-cleanup", "Unpublished local rendition cleanup failed",
+    error_log.log_throttled("local-rendition-cleanup",
+                            error_log.site_tag("rendition_cleanup") + "Unpublished local rendition cleanup failed",
                             code="runtime.background_job_failed")
 
 
@@ -354,7 +356,8 @@ class RenditionCache:
         except Exception as exc:  # noqa: BLE001 - worker failure releases admission
             failure = "storage" if worker.storage_exhaustion(exc) else "media"
             if not cancelled():
-                error_log.log_throttled("local-rendition", "Local rendition preparation failed",
+                error_log.log_throttled("local-rendition",
+                                        error_log.site_tag("rendition_prepare") + "Local rendition preparation failed",
                                         code="runtime.background_job_failed")
         finally:
             published = False
@@ -376,7 +379,7 @@ class RenditionCache:
                     self._finish_close()
 
     def verified_rendition(self, source, generation, digest, kind, *, route=None,
-                           cancelled=lambda: False):
+                           cancelled=lambda: False, compute=True):
         """Reuse identity of one currently verified rendition, or ``None`` (#5065).
 
         The exact full-content SHA-256 of the prepared output is computed once,
@@ -394,6 +397,8 @@ class RenditionCache:
                 return None
             self._entries.move_to_end(key)
             known = entry.sha256
+        if known is None and not compute:
+            return None  # a request thread never hashes: the caller computes it elsewhere
         if known is None:
             known = _verified_sha256(entry.path, size=entry.size,
                                      generation=entry.generation, cancelled=cancelled)
@@ -436,7 +441,7 @@ class RenditionCache:
         target = directory / "media.mp4"
         try:
             cache_privacy.ensure_private_directory(directory)
-            os.replace(path, target)      # same filesystem: atomic publication
+            store.move_file(path, target)  # same filesystem: atomic publication
         except OSError:
             try:
                 shutil.copyfile(path, target)   # staged elsewhere: bounded copy

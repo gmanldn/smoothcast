@@ -87,3 +87,89 @@ def test_mesh_cache_size_setting(tmp_path):
     assert config_control.sanitise_config({"mesh_cache_gb": 10 ** 7}, defaults)["mesh_cache_gb"] == 20
     control = settings_catalog.HOST_CONTROLS["mesh_cache_gb"]
     assert control["title"] == "Mesh cache size (GB)" and control["default"] == 20
+
+
+def test_forget_leaves_a_copy_that_is_playing_or_of_unknown_state(tmp_path):
+    source, cache = _upload(tmp_path), tmp_path / "house"
+    assert muc.store(source, cache, GB) == "cached"
+    key = muc.key_of(source)
+    copy = house_fetch.cache_path(cache, key, ".mkv")
+    library = SimpleNamespace(cache_dir=cache)
+
+    def server(provider):
+        return SimpleNamespace(library_browser=library, uploads=SimpleNamespace(
+            _checkpoint=None, _active_playback_path=provider))
+
+    def broken():
+        raise RuntimeError("player state unavailable")
+    assert muc.forget(server(lambda: str(copy)), key) == 0 and copy.is_file()
+    assert muc.forget(server(broken), key) == 0 and copy.is_file()
+    assert muc.forget(server(lambda: 7), key) == 0 and copy.is_file()
+    assert muc.forget(server(lambda: str(source)), key) == 1 and not copy.exists()
+
+
+def test_forget_leaves_a_queued_copy(tmp_path, monkeypatch):
+    source, cache = _upload(tmp_path), tmp_path / "house"
+    assert muc.store(source, cache, GB) == "cached"
+    key = muc.key_of(source)
+    copy = house_fetch.cache_path(cache, key, ".mkv")
+    state = SimpleNamespace(error=None, items=[str(copy)])
+    monkeypatch.setattr(muc.room_checkpoint, "load_checkpoint", lambda _p: state)
+    server = SimpleNamespace(library_browser=SimpleNamespace(cache_dir=cache),
+                             uploads=SimpleNamespace(_checkpoint=tmp_path / "cp.json",
+                                                     _active_playback_path=None))
+    assert muc.forget(server, key) == 0 and copy.is_file()
+    state.error = "unreadable"
+    state.items = []
+    assert muc.forget(server, key) == 0 and copy.is_file()
+    state.error = None
+    assert muc.forget(server, key) == 1 and not copy.exists()
+
+
+def test_publish_goes_through_the_durable_promote_helper(tmp_path, monkeypatch):
+    seen = []
+    real = muc.promote_file
+    monkeypatch.setattr(muc, "promote_file", lambda src, dst, **kw: seen.append((src, dst, kw)) or real(src, dst, **kw))
+    source, cache = _upload(tmp_path), tmp_path / "house"
+    assert muc.store(source, cache, GB) == "cached"
+    assert len(seen) == 1 and seen[0][0].name.endswith(".part")
+    assert "mode" not in seen[0][2]  # part may be a hard link to the upload; never chmod it
+
+
+def test_crash_at_rename_leaves_no_partial_and_the_upload_untouched(tmp_path, monkeypatch):
+    source, cache = _upload(tmp_path), tmp_path / "house"
+    before, mode = source.read_bytes(), source.stat().st_mode
+
+    def boom(_src, _dst):
+        raise OSError("disk fell over at rename")
+    monkeypatch.setattr("store._replace", boom)
+    assert muc.store(source, cache, GB) == "unavailable"
+    assert source.read_bytes() == before and source.stat().st_mode == mode
+    assert not list(cache.glob("*.part")) and not any(p.suffix == ".mkv" for p in cache.iterdir())
+
+
+
+def test_unexpected_copy_failure_is_catalogued_and_releases_admission(tmp_path, monkeypatch):
+    import error_log
+    logged = []
+    monkeypatch.setattr(error_log, "_THROTTLE", {})
+    monkeypatch.setattr(error_log, "log", lambda msg, **kw: logged.append((msg, kw.get("code"))))
+    source, cache = _upload(tmp_path), tmp_path / "house"
+    server = SimpleNamespace(library_browser=SimpleNamespace(cache_dir=cache))
+    before = source.read_bytes()
+
+    def boom():
+        raise RuntimeError("unexpected")
+    for _ in range(2):
+        worker = muc.offer(server, source, limit=boom)
+        assert worker is not None
+        worker.join(10)
+        assert not worker.is_alive()
+    assert [code for _, code in logged] == ["network.mesh_cleanup_failed"]
+    assert not list(cache.glob("*")) and source.read_bytes() == before
+    assert muc._waiting._value == muc.MAX_WAITING
+    again = muc.offer(server, source, limit=lambda: GB)
+    assert again is not None
+    again.join(10)
+    assert not again.is_alive()
+    assert house_fetch.cached(cache, muc.key_of(source), ".mkv") is not None

@@ -72,6 +72,45 @@ def test_preferred_language_order_decides_among_tagged_sidecars(tmp_path):
     ) == tmp_path / "Film.de.srt"
 
 
+def test_preferred_sidecars_in_later_folders_survive_early_candidate_flood(tmp_path):
+    import subtitle_search
+
+    film = _film(tmp_path, "Film.mkv")
+    early, later = tmp_path / "early", tmp_path / "later"
+    early.mkdir()
+    later.mkdir()
+    for index in range(subtitle_search.MAX_CANDIDATES * 2):
+        _sidecar(early, f"Film.de.{index:02d}.srt")
+    french = _sidecar(later, "Film.fr.srt")
+    english = _sidecar(later, "Film.en.srt")
+
+    for folders in ([early, later], [later, early]):
+        ranked = subtitle_search.candidates(film, folders, ["fra", "eng"])
+        assert ranked[:2] == [french, english]
+        assert len(ranked) == subtitle_search.MAX_CANDIDATES
+        assert len(set(ranked)) == len(ranked)
+        assert subtitle_search.find_subtitle(film, folders, ["eng", "fra"]) == english
+
+
+def test_sidecar_search_keeps_folder_and_entry_limits_when_ranking_all(tmp_path, monkeypatch):
+    import subtitle_search
+
+    film = _film(tmp_path, "Film.mkv")
+    folders = [tmp_path / str(index) for index in range(subtitle_search.MAX_FOLDERS + 1)]
+    for folder in folders:
+        folder.mkdir()
+    for index in range(subtitle_search.MAX_CANDIDATES * 2):
+        _sidecar(folders[0], f"Film.de.{index:02d}.srt")
+    french = _sidecar(folders[-2], "Film.fr.srt")
+    _sidecar(folders[-1], "Film.en.srt")
+    assert subtitle_search.find_subtitle(film, folders, ["eng", "fra"]) == french
+
+    # A folder containing only matching files must still stop at the entry budget.
+    monkeypatch.setattr(subtitle_search, "MAX_ENTRIES", 2)
+    ranked = subtitle_search.candidates(film, [folders[0]])
+    assert len(ranked) == 2
+
+
 def test_next_to_video_sidecar_follows_stored_language_preference(tmp_path):
     """``streamer.find_subtitles`` must not rank tagged sidecars by file name."""
     import language_prefs

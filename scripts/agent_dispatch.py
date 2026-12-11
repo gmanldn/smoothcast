@@ -68,8 +68,11 @@ def parse_log(text: str) -> tuple[dict[int, tuple[float, str]], dict[int, float]
 def develop_log(root: Path, days: int = 14) -> tuple[dict[int, tuple[float, str]], dict[int, float]]:
     out = subprocess.run(["git", "log", "origin/develop", f"--since={days} days ago",
                           "--format=%H%x1f%ct%x1f%B%x1e"],
-                         capture_output=True, text=True, check=False, cwd=root)
-    return parse_log(out.stdout) if out.returncode == 0 else ({}, {})
+                         capture_output=True, text=True, encoding="utf-8", errors="replace",
+                         check=False, cwd=root)
+    # Commit bodies are UTF-8 whatever the locale codec is: a decode failure in the reader
+    # thread leaves stdout None on Windows, which must read as "no history", not crash.
+    return parse_log(out.stdout) if out.returncode == 0 and out.stdout else ({}, {})
 
 
 def last_handover(comments: list[dict]) -> tuple[float, str]:

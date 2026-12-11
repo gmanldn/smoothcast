@@ -1,0 +1,438 @@
+"""Open & Play Locally (#5586) in a real headless browser, on a phone and a desktop.
+
+A guest opens a film from their own device on the Live pane and gets a complete
+player there: it plays, the bar scrubs to any point and playback continues from it,
+full screen is one press away, and one subtitles button adds, switches and hides
+subtitles. Nothing is uploaded and the room and its TV are never touched.
+Run through ``scripts/ci/major_browser_smoke.py``.
+"""
+from __future__ import annotations
+
+import shutil
+import subprocess
+import wave
+from pathlib import Path
+
+import pytest
+
+from browser_journeys import OPT_IN, SKIP_REASON, Guest, Room, chromium
+
+pytestmark = [pytest.mark.e2e, pytest.mark.major_browser,
+              pytest.mark.skipif(not OPT_IN, reason=SKIP_REASON)]
+
+QUEUED = "/media/Queued.Film.2020.mkv"
+LENGTH = 60
+# The page's own background presence beat; anything else from a local play is a leak.
+BACKGROUND = ("/api/room/access",)
+SRT = ("1\n00:00:00,000 --> 00:00:59,000\nHello from the English file\n")
+VTT = ("WEBVTT\n\n00:00.000 --> 00:59.000\nBonjour du fichier français\n")
+
+STATE = r"""() => {
+  const $ = id => document.getElementById(id);
+  const shown = el => !!el && !el.hidden && el.offsetParent !== null
+    && getComputedStyle(el).visibility !== 'hidden';
+  const video = $('openLocalVideo'), root = $('openLocal');
+  const tracks = [...video.textTracks].filter(t => t.kind === 'subtitles');
+  const showing = tracks.find(t => t.mode === 'showing');
+  return {
+    open: shown(root), title: $('openLocalTitle').textContent, status: $('openLocalStatus').textContent,
+    tone: $('openLocalStatus').dataset.tone || '', kind: $('openLocalStage').dataset.kind,
+    src: video.getAttribute('src') || '', paused: video.paused, time: video.currentTime,
+    duration: video.duration, width: video.videoWidth, muted: video.muted, rate: video.playbackRate,
+    volume: video.volume, error: video.error ? video.error.code : 0,
+    toggle: $('openLocalToggle').textContent, elapsed: $('openLocalElapsed').textContent,
+    length: $('openLocalDuration').textContent, seekDisabled: $('openLocalSeek').disabled,
+    seekValue: Number($('openLocalSeek').value), seekMax: Number($('openLocalSeek').max),
+    seekSpoken: $('openLocalSeek').getAttribute('aria-valuetext') || '',
+    subs: $('openLocalSubs').textContent, subsPressed: $('openLocalSubs').getAttribute('aria-pressed'),
+    subsLabel: $('openLocalSubs').getAttribute('aria-label') || '', subAdd: shown($('openLocalSubAdd')),
+    tracks: tracks.map(t => t.label), showing: showing ? showing.label : '',
+    cue: showing && showing.activeCues && showing.activeCues.length ? showing.activeCues[0].text : '',
+    fullShown: shown($('openLocalFullscreen')), fullText: $('openLocalFullscreen').textContent,
+    isFull: document.fullscreenElement === $('openLocalStage'),
+    controlsInFull: !!document.fullscreenElement && document.fullscreenElement.contains($('openLocalSeek')),
+    focus: document.activeElement ? document.activeElement.id : '',
+    sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    small: [...root.querySelectorAll('button,input[type=range],select')].filter(shown)
+      .map(el => [el.id, Math.round(el.getBoundingClientRect().width), Math.round(el.getBoundingClientRect().height)])
+      .filter(([, w, h]) => w < 44 || h < 44),
+  };
+}"""
+
+
+@pytest.fixture(scope="module")
+def media(tmp_path_factory) -> dict[str, Path]:
+    ffmpeg = shutil.which("ffmpeg")
+    assert ffmpeg, "ffmpeg is required to make the journey's film"
+    root = tmp_path_factory.mktemp("open-local")
+    film = root / "Holiday Film.webm"
+    subprocess.run(
+        [ffmpeg, "-v", "error", "-f", "lavfi", "-i", f"testsrc=size=160x90:rate=5:duration={LENGTH}",
+         "-f", "lavfi", "-i", f"sine=frequency=440:duration={LENGTH}", "-c:v", "libvpx", "-b:v", "60k",
+         "-deadline", "realtime", "-cpu-used", "8", "-g", "5", "-c:a", "libopus", "-b:a", "24k", "-y", str(film)],
+        check=True, timeout=300)   # one keyframe a second, so a scrub lands where it was dropped
+    song = root / "Song.wav"
+    with wave.open(str(song), "wb") as out:
+        out.setnchannels(1)
+        out.setsampwidth(2)
+        out.setframerate(8000)
+        out.writeframes(b"\0\0" * 8000 * 5)
+    english, french = root / "Holiday Film.en.srt", root / "Holiday Film.fr.vtt"
+    english.write_text(SRT, encoding="utf-8")
+    french.write_text(VTT, encoding="utf-8")
+    broken = root / "Broken.mkv"
+    broken.write_bytes(b"this is not a film" * 64)
+    notes = root / "notes.pdf"
+    notes.write_bytes(b"%PDF-1.4 not media")
+    return {"film": film, "song": song, "en": english, "fr": french, "broken": broken, "notes": notes}
+
+
+class Journey:
+    def __init__(self, browser, viewport):
+        self.room = Room([QUEUED])
+        self.sent: list[str] = []
+        self.guest = Guest(browser, self.room, "Ann", viewport)
+        self.page = self.guest.page
+        self.page.on("request", lambda request: self.sent.append(f"{request.method} {request.url}")
+                     if request.method != "GET" else None)
+        self.guest.open("homePanel")
+        self.before = (self.room.app.now_playing, self.room.app.state, len(self.room.app.queue))
+        self.sent.clear()
+
+    def state(self) -> dict:
+        return self.page.evaluate(STATE)
+
+    def wait(self, condition: str, what: str) -> dict:
+        try:
+            self.page.wait_for_function("() => { const s = (%s)(); return %s; }" % (STATE, condition), timeout=15000)
+        except Exception as exc:  # noqa: BLE001 - report the page's own state with the timeout
+            raise AssertionError(f"{what}: {self.state()}") from exc
+        return self.state()
+
+    def choose(self, *paths: Path) -> None:
+        with self.page.expect_file_chooser() as chooser:
+            self.page.locator("#openLocalNow").click()
+        chooser.value.set_files([str(path) for path in paths])
+
+    def playing(self) -> dict:
+        self.wait("s.open && s.duration > 0 && !s.seekDisabled", "the film never became ready")
+        if self.state()["paused"]:
+            self.page.locator("#openLocalToggle").click()
+        return self.wait("!s.paused && s.time > 0.2", "the film never started playing")
+
+    def scrub(self, seconds: float) -> None:
+        self.page.eval_on_selector("#openLocalSeek", """(el, value) => {
+          el.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true}));
+          el.value = String(value);
+          el.dispatchEvent(new Event('input', {bubbles: true}));
+          el.dispatchEvent(new Event('change', {bubbles: true}));
+          el.dispatchEvent(new PointerEvent('pointerup', {bubbles: true}));
+        }""", seconds)
+
+    def finish(self) -> None:
+        leaked = [entry for entry in self.sent if not entry.split("?", 1)[0].endswith(BACKGROUND)]
+        assert leaked == [], f"local playback sent room requests: {leaked}"
+        assert (self.room.app.now_playing, self.room.app.state, len(self.room.app.queue)) == self.before
+        self.guest.assert_clean()
+
+    def close(self) -> None:
+        self.room.close()
+
+
+VIEWPORTS = pytest.mark.parametrize("viewport", [(320, 800), (1280, 900)], ids=["phone-320", "desktop"])
+
+
+@VIEWPORTS
+def test_button_is_prominent_beside_the_cast_button(viewport):
+    with chromium() as browser:
+        journey = Journey(browser, viewport)
+        try:
+            layout = journey.page.evaluate("""() => {
+              const box = id => document.getElementById(id).getBoundingClientRect();
+              const cast = box('uploadCastNow'), local = box('openLocalNow');
+              const node = document.getElementById('openLocalNow');
+              return {sameRow: Math.abs(cast.top - local.top) < 2, stacked: local.top >= cast.bottom - 1,
+                      cast: [cast.width, cast.height], local: [local.width, local.height],
+                      sibling: node.previousElementSibling.id, text: node.textContent,
+                      border: getComputedStyle(node).borderTopWidth, weight: getComputedStyle(node).fontWeight,
+                      firstScreen: local.top >= 0 && local.bottom <= innerHeight,
+                      columns: getComputedStyle(node.parentElement).gridTemplateColumns.split(' ').length,
+                      sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+                      playerHidden: document.getElementById('openLocal').hidden};
+            }""")
+            assert layout["sibling"] == "uploadCastNow" and layout["text"] == "Open & Play Locally"
+            assert layout["sameRow"] or layout["stacked"], layout
+            assert layout["local"][1] >= 44 and layout["local"][0] >= 120, layout
+            # A true sibling: never smaller than the cast button beside it.
+            assert layout["local"][0] >= layout["cast"][0] - 1 and layout["local"][1] >= layout["cast"][1] - 1, layout
+            assert layout["border"] == "2px" and int(layout["weight"]) >= 600, layout
+            assert layout["sideways"] == 0 and layout["playerHidden"], layout
+            if viewport[0] >= 1000:   # one row of five on a desktop, on the first screen
+                assert layout["firstScreen"] and layout["sameRow"] and layout["columns"] == 5, layout
+            else:                     # phones pair it with the cast button, after the transport
+                assert layout["sameRow"] and layout["columns"] == 2, layout
+            journey.finish()
+        finally:
+            journey.close()
+
+
+@VIEWPORTS
+def test_open_play_scrub_and_keep_playing_from_there(viewport, media):
+    with chromium() as browser:
+        journey = Journey(browser, viewport)
+        try:
+            journey.choose(media["film"])
+            state = journey.playing()
+            assert state["title"] == "Holiday Film.webm" and state["kind"] == "video" and state["width"] == 160
+            assert state["src"].startswith("blob:") and state["error"] == 0
+            assert state["length"] == "1:00" and abs(state["seekMax"] - LENGTH) < 1
+            assert state["toggle"] == "Pause" and "nothing is uploaded" in state["status"].lower()
+            assert state["small"] == [], f"controls under 44 px: {state['small']}"
+            assert state["sideways"] == 0, "the player scrolls sideways"
+
+            journey.scrub(12)
+            state = journey.wait("s.time >= 12.3 && !s.paused", "playback did not continue from the scrubbed point")
+            assert state["time"] < 16 and state["elapsed"] == "0:12" and "12 seconds of 1 minute" in state["seekSpoken"]
+            assert abs(state["seekValue"] - state["time"]) < 1.5
+
+            journey.scrub(3)   # and back again
+            state = journey.wait("s.time >= 3.2 && s.time < 8 && !s.paused", "scrubbing back did not resume")
+
+            journey.page.locator("#openLocalToggle").click()
+            journey.wait("s.paused && s.toggle === 'Play'", "pause did not pause")
+            journey.scrub(15)  # scrubbed while paused: stays paused at the new point
+            state = journey.wait("Math.abs(s.time - 15) < 0.5 && s.paused && s.elapsed === '0:15'", "paused scrub was lost")
+            journey.page.locator("#openLocalToggle").click()
+            journey.wait("!s.paused && s.time > 15.2", "play did not resume from the paused scrub point")
+
+            journey.page.locator("#openLocalBack").click()
+            journey.wait("s.time < 8", "-10s did not go back")
+            journey.page.locator("#openLocalForward").click()
+            journey.wait("s.time > 14", "+10s did not go forward")
+            journey.finish()
+        finally:
+            journey.close()
+
+
+@VIEWPORTS
+def test_full_screen_keeps_the_controls_and_returns(viewport, media):
+    with chromium() as browser:
+        journey = Journey(browser, viewport)
+        try:
+            journey.choose(media["film"])
+            state = journey.playing()
+            assert state["fullShown"] and state["fullText"] == "Full screen"
+            journey.page.locator("#openLocalFullscreen").click()
+            state = journey.wait("s.isFull", "full screen was not entered")
+            assert state["controlsInFull"] and state["fullText"] == "Exit full screen" and not state["paused"]
+            journey.scrub(10)  # scrubbing still works in full screen
+            journey.wait("s.isFull && s.time >= 10.2 && !s.paused", "scrub failed in full screen")
+            journey.page.locator("#openLocalFullscreen").click()
+            state = journey.wait("!s.isFull", "full screen was not left")
+            assert state["fullText"] == "Full screen" and not state["paused"]
+            journey.page.locator("#openLocalVideo").dblclick()
+            journey.wait("s.isFull", "double-click did not enter full screen")
+            journey.page.locator("#openLocalVideo").dblclick()
+            journey.wait("!s.isFull", "double-click did not leave full screen")
+            journey.finish()
+        finally:
+            journey.close()
+
+
+@VIEWPORTS
+def test_one_subtitles_button_adds_switches_and_hides(viewport, media):
+    with chromium() as browser:
+        journey = Journey(browser, viewport)
+        try:
+            journey.choose(media["film"])
+            state = journey.playing()
+            assert state["subs"] == "Add subtitles…" and state["subsPressed"] == "false" and not state["subAdd"]
+            assert state["tracks"] == []
+
+            with journey.page.expect_file_chooser() as chooser:   # nothing yet: the button asks for a file
+                journey.page.locator("#openLocalSubs").click()
+            chooser.value.set_files(str(media["en"]))
+            state = journey.wait("s.tracks.length === 1 && s.showing === 'English' && s.cue", "the subtitle file was not shown")
+            assert state["cue"] == "Hello from the English file"
+            assert state["subs"] == "Subtitles: English" and state["subsPressed"] == "true" and state["subAdd"]
+            assert not state["paused"], "adding subtitles interrupted playback"
+
+            with journey.page.expect_file_chooser() as chooser:
+                journey.page.locator("#openLocalSubAdd").click()
+            chooser.value.set_files(str(media["fr"]))
+            state = journey.wait("s.tracks.length === 2 && s.showing && s.showing !== 'English' && s.cue",
+                                 "the second subtitle file was not shown")
+            french = state["showing"]
+            assert state["cue"] == "Bonjour du fichier français" and state["subs"] == f"Subtitles: {french}"
+
+            journey.page.locator("#openLocalSubs").click()        # last track -> off
+            state = journey.wait("s.subs === 'Subtitles: Off'", "subtitles did not turn off")
+            assert state["showing"] == "" and state["subsPressed"] == "false" and "English" in state["subsLabel"]
+            journey.page.locator("#openLocalSubs").click()        # off -> first
+            journey.wait("s.showing === 'English' && s.cue === 'Hello from the English file'", "English did not return")
+            journey.page.locator("#openLocalSubs").click()        # first -> second
+            journey.wait(f"s.showing === {french!r}", "the button did not move to the second subtitles")
+
+            journey.page.locator("#openLocalSubs").focus()
+            journey.page.keyboard.press("c")                      # the same step from the keyboard
+            journey.wait("s.subs === 'Subtitles: Off'", "C did not switch subtitles")
+
+            with journey.page.expect_file_chooser() as chooser:   # a file that is not subtitles is refused
+                journey.page.locator("#openLocalSubAdd").click()
+            chooser.value.set_files(str(media["notes"]))
+            state = journey.wait("s.tone === 'error'", "an unreadable subtitle file was not reported")
+            assert len(state["tracks"]) == 2 and not state["paused"]
+            journey.finish()
+        finally:
+            journey.close()
+
+
+def test_film_and_subtitles_chosen_together_start_with_subtitles_on(media):
+    with chromium() as browser:
+        journey = Journey(browser, (1280, 900))
+        try:
+            journey.choose(media["fr"], media["film"], media["en"])
+            journey.playing()
+            state = journey.wait("s.tracks.length === 2 && s.cue", "subtitles chosen with the film were not shown")
+            assert state["title"] == "Holiday Film.webm", state
+            assert "English" in state["tracks"] and len(state["tracks"]) == 2, state
+            assert journey.page.evaluate("""() => [...document.getElementById('openLocalVideo').textTracks]
+              .filter(t => t.mode !== 'disabled').length""") == 1, "two sets of subtitles overlap"
+            # The browser's own language decides which of the two starts on.
+            assert state["showing"] == "English" and state["cue"] == "Hello from the English file", state
+            journey.finish()
+        finally:
+            journey.close()
+
+
+def test_keyboard_plays_scrubs_mutes_and_changes_speed_and_volume(media):
+    with chromium() as browser:
+        journey = Journey(browser, (1280, 900))
+        try:
+            journey.choose(media["film"])
+            journey.playing()
+            journey.scrub(12)
+            journey.wait("s.time >= 12", "scrub")
+            # A click on the player (not on a control) is how the keyboard reaches it.
+            journey.page.locator("#openLocalControls").click(position={"x": 3, "y": 3})
+            assert journey.state()["focus"] == "openLocalStage"
+            journey.page.keyboard.press("k")
+            journey.wait("s.paused", "K did not pause")
+            # Keys that command the room elsewhere on the page do nothing here: not to this
+            # player, and (checked by ``finish``) never to the TV.
+            for room_key in ("s", "j", "l", ",", ".", "Home", "n", "p"):
+                journey.page.keyboard.press(room_key)
+            state = journey.state()
+            assert state["paused"] and state["open"] and abs(state["time"] - 12) < 3, state
+            journey.page.keyboard.press("Space")
+            journey.wait("!s.paused", "Space did not play")
+            journey.page.keyboard.press("ArrowLeft")
+            journey.wait("s.time < 6", "Left did not go back 10 s")
+            journey.page.keyboard.press("5")
+            journey.wait("s.time >= 30 && s.time < 36", "5 did not jump to the middle")
+            journey.page.keyboard.press("m")
+            journey.wait("s.muted", "M did not mute")
+            journey.page.keyboard.press("m")
+            journey.wait("!s.muted", "M did not unmute")
+            journey.page.keyboard.press("f")
+            journey.wait("s.isFull", "F did not enter full screen")
+            journey.page.keyboard.press("f")
+            journey.wait("!s.isFull", "F did not leave full screen")
+
+            journey.page.locator("#openLocalSeek").focus()        # the bar itself steps with the arrows
+            before = journey.state()["time"]
+            journey.page.keyboard.press("ArrowRight")
+            journey.wait(f"s.time > {before} && s.time < {before} + 5", "the bar's own arrow step was hijacked")
+
+            journey.page.locator("#openLocalRate").select_option("1.5")
+            journey.wait("s.rate === 1.5", "speed did not change")
+            journey.page.eval_on_selector("#openLocalVolume", """el => {
+              el.value = '40'; el.dispatchEvent(new Event('input', {bubbles: true})); }""")
+            journey.wait("Math.abs(s.volume - 0.4) < 0.01", "volume did not change")
+            journey.finish()
+        finally:
+            journey.close()
+
+
+def test_close_releases_the_file_and_returns_focus_then_another_file_opens(media):
+    with chromium() as browser:
+        journey = Journey(browser, (320, 800))
+        try:
+            journey.choose(media["film"])
+            journey.playing()
+            journey.page.locator("#openLocalClose").click()
+            state = journey.wait("!s.open", "close did not hide the player")
+            assert state["src"] == "" and state["focus"] == "openLocalNow" and state["tracks"] == []
+
+            journey.choose(media["song"])                          # audio: no picture, no full screen
+            state = journey.wait("s.open && s.kind === 'audio' && s.duration > 0", "the song did not open")
+            assert state["title"] == "Song.wav" and not state["fullShown"] and state["length"] == "0:05"
+            assert state["small"] == [] and state["sideways"] == 0
+
+            with journey.page.expect_file_chooser() as chooser:    # replace it without closing first
+                journey.page.locator("#openLocalAnother").click()
+            chooser.value.set_files(str(media["film"]))
+            state = journey.wait("s.kind === 'video' && s.duration > 30 && s.title === 'Holiday Film.webm'",
+                                 "the next file did not replace the song")
+            assert state["fullShown"] and state["tracks"] == []
+            journey.finish()
+        finally:
+            journey.close()
+
+
+def test_a_file_the_browser_cannot_play_says_so_and_points_to_casting(media):
+    with chromium() as browser:
+        journey = Journey(browser, (320, 800))
+        try:
+            journey.choose(media["broken"])
+            state = journey.wait("s.tone === 'error'", "an unplayable file was not reported")
+            assert "Broken.mkv" in state["status"] and "Choose a file to cast" in state["status"]
+            assert state["seekDisabled"] and state["open"]
+
+            journey.choose(media["notes"])                         # not media at all
+            state = journey.wait("s.tone === 'error' && !s.status.includes('Broken')", "a non-media file was not refused")
+            assert "not a video or audio file" in state["status"]
+
+            journey.choose(media["film"])                          # and the player recovers
+            state = journey.playing()
+            assert state["tone"] == "" and state["error"] == 0
+            journey.finish()
+        finally:
+            journey.close()
+
+@VIEWPORTS
+def test_entry_action_style_is_identical_and_accessible(viewport):
+    with chromium() as browser:
+        journey = Journey(browser, viewport)
+        try:
+            page = journey.page
+            for scheme in ("dark", "light"):
+                page.emulate_media(color_scheme=scheme, forced_colors="none", reduced_motion="reduce")
+                result = page.evaluate("""() => {
+                  const ids = ['uploadCastNow','openLocalNow','homeChooseScreen','homeAddToggle'];
+                  const styles = ids.map(id => {
+                    const node = document.getElementById(id), s = getComputedStyle(node);
+                    return [s.backgroundImage,s.color,s.borderTopColor,s.borderTopWidth,
+                            s.borderRadius,s.boxShadow,s.fontWeight,s.fontSize];
+                  });
+                  return {styles, heights: ids.map(id => document.getElementById(id).getBoundingClientRect().height),
+                    other: getComputedStyle(document.getElementById('identifyExternal')).backgroundImage};
+                }""")
+                first = result["styles"][0]
+                assert all(style == first for style in result["styles"]), result
+                assert "linear-gradient" in first[0] and first[3] == "2px" and first[5] != "none"
+                assert all(height >= 44 for height in result["heights"])
+                assert result["other"] != first[0]
+            page.emulate_media(forced_colors="active")
+            assert page.locator("#openLocalNow").evaluate("(el) => getComputedStyle(el).boxShadow") == "none"
+            page.emulate_media(forced_colors="none")
+            assert page.locator("#openLocalNow").evaluate(
+                "(el) => {el.disabled=true;return getComputedStyle(el).boxShadow}") == "none"
+            page.locator("#openLocalNow").evaluate("(el) => {el.disabled=false}")
+            page.locator("#uploadCastNow").focus()
+            page.keyboard.press("Tab")
+            assert page.locator("#openLocalNow").evaluate("(el) => document.activeElement === el")
+            assert page.locator("#openLocalNow").evaluate(
+                "(el) => getComputedStyle(el).outlineStyle") == "solid"
+        finally:
+            journey.close()

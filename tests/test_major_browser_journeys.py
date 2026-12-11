@@ -66,6 +66,24 @@ def _open_settings_section(page, anchor: str = "settings-playback") -> None:
         arg=anchor, timeout=20000)
 
 
+def test_declined_receiver_confirmation_does_not_start_playback():
+    room = Room(TRACKS[:2])
+    try:
+        with chromium() as browser:
+            ann = Guest(browser, room, "Ann", (1280, 900))
+            ann.device_confirm = False
+            ann.open("queuePanel")
+            ann.page.get_by_role("button", name=f"Play {shown(TRACKS[0])} now").click()
+            ann.page.locator("#errorDash").filter(has_text="Device playback not requested.").wait_for()
+            assert len(ann.confirmations) == 1
+            assert "upload_target" in room.app.actions
+            assert "queue_play" not in room.app.actions
+            assert room.app.now_playing is None
+            ann.assert_clean()
+    finally:
+        room.close()
+
+
 def test_play_from_up_next_then_pause_seek_and_stop_reach_the_host():
     room = Room(TRACKS[:3])
     try:
@@ -186,7 +204,7 @@ def test_clear_up_next_keeps_current_playback_and_every_guest_converges():
             ann = Guest(browser, room, "Ann", (1280, 900))
             ben = Guest(browser, room, "Ben", (390, 844))
             for guest in (ann, ben):
-                guest.page.on("dialog", lambda dialog: dialog.accept())
+                guest.clear_confirm = True
                 guest.open("queuePanel")
                 guest.page.locator("#queue .queue-item").nth(3).wait_for()
             ann.page.get_by_role("button", name=f"Play {shown(TRACKS[0])} now").click()

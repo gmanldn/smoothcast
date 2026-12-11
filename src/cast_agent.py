@@ -139,10 +139,24 @@ class Journal:
         try:
             size = self.path.stat().st_size if self.path.exists() else 0
             if size + len(line) > self.max_bytes:
-                os.replace(self.path, self.path.with_name(self.path.name + ".1"))
-            fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_CLOEXEC, 0o600)
+                store.move_file(self.path, self.path.with_name(self.path.name + ".1"))
+            fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_APPEND
+                         | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_BINARY", 0), 0o600)
             try:
-                os.write(fd, line)
+                start, view = os.fstat(fd).st_size, memoryview(line)
+                try:
+                    while view:  # a short write (full disk) must finish or be undone, never left torn
+                        written = os.write(fd, view)
+                        if written <= 0:
+                            raise OSError("journal write made no progress")
+                        view = view[written:]
+                except OSError:
+                    if len(view) != len(line):
+                        try:
+                            os.ftruncate(fd, start)  # drop the torn partial record
+                        except OSError:
+                            pass
+                    raise
             finally:
                 os.close(fd)
         except OSError:

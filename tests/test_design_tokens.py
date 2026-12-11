@@ -148,3 +148,14 @@ def test_all_navigation_tabs_have_tokenised_outline():
     css = portal_page_css.CSS
     assert re.search(r'#dashboard nav a\{[^}]*border:1px solid var\(--nav-outline\)', css)
     assert re.search(r'#dashboard nav a\[aria-current="page"\]\{[^}]*border-color:var\(--nav-active\)', css)
+
+@pytest.mark.parametrize("scheme", ["dark", "light"])
+def test_entry_action_palette_is_legible_and_outlined(scheme):
+    colours = dt.SCHEMES[scheme]
+    for fill in ("entry_fill", "entry_fill_end"):
+        assert dt.contrast_ratio(colours["entry_text"], colours[fill]) >= 7
+    for surface in ("bg", "card", "input"):
+        assert dt.contrast_ratio(colours["entry_outline"], colours[surface]) >= 3
+    assert dt.FORCED["entry_fill"] == dt.FORCED["entry_fill_end"] == "ButtonFace"
+    assert dt.FORCED["entry_text"] == "ButtonText"
+    assert dt.FORCED["entry_outline"] == "ButtonBorder"

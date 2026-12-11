@@ -155,9 +155,41 @@ def test_subsample_rtt_spike_survives_healthy_final_sample():
 
 def test_short_samples_contribute_delivered_bytes_to_one_decision():
     budget = PeerBudget(floor_bps=1000, ceiling_bps=100_000)
-    assert budget.observe(window(elapsed=0.025, delivered=500)) == 1000
+    assert budget.observe(window(elapsed=0.025, delivered=500, rtt=0.01)) == 1000
     assert budget.observe(window(elapsed=0.025, delivered=0)) > 1000
     assert budget.state == "healthy"
+
+
+def test_delivered_bytes_without_control_rtt_never_probe_upward():
+    budget = PeerBudget(floor_bps=1000, ceiling_bps=100_000)
+    for _ in range(100):
+        assert budget.observe(window(delivered=10_000)) == 1000
+        assert budget.state == "unknown"
+
+
+def test_brief_rtt_gap_holds_rate_and_stale_rtt_returns_to_floor():
+    from lan_budget import STALE_SAMPLE_S
+
+    budget = PeerBudget(floor_bps=1000, ceiling_bps=100_000)
+    for _ in range(20):
+        budget.observe(window(rtt=0.01))
+    before = budget.rate_bps
+    assert before > 1000
+    assert budget.observe(window(delivered=10_000)) == before
+    assert budget.state == "unknown"
+    assert budget.observe(window(elapsed=STALE_SAMPLE_S, delivered=500_000)) == 1000
+    assert budget.state == "unknown"
+    assert 1000 < budget.observe(window(rtt=0.01)) < before
+    assert budget.state == "healthy"
+
+
+def test_unhealthy_buffer_reduces_rate_even_when_rtt_is_missing():
+    budget = PeerBudget(floor_bps=1000, ceiling_bps=100_000)
+    for _ in range(20):
+        budget.observe(window(rtt=0.01))
+    before = budget.rate_bps
+    assert budget.observe(window(buffer_healthy=False)) < before
+    assert budget.state == "unhealthy"
 
 
 def test_quiet_windows_never_increase_and_stale_measurements_expire():

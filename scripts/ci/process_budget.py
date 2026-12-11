@@ -26,7 +26,6 @@ import signal
 import subprocess
 import threading
 import sys
-import tempfile
 import time
 from typing import NamedTuple
 
@@ -102,9 +101,24 @@ class BudgetWaitExceeded(TimeoutError):
     """No permit became free inside the bounded wait."""
 
 
+def _account_home() -> Path:
+    """The account's real home; tests and sandboxes swap ``HOME``, which must not fork the pool."""
+    try:
+        import pwd
+        return Path(pwd.getpwuid(os.getuid()).pw_dir)
+    except (ImportError, KeyError, OSError):
+        return Path(os.path.expanduser("~"))  # Windows ignores HOME here by design
+
+
 def default_root() -> Path:
+    """One pool per account on a host (#5680).
+
+    It used to live under ``tempfile.gettempdir()``, so every session with its own
+    ``TMPDIR`` got a private "host-wide" pool: five pools and about thirty pytest
+    processes on a 4-CPU host. Only ``SMOOTHCAST_PROCESS_BUDGET_DIR`` may move it.
+    """
     return Path(os.environ.get("SMOOTHCAST_PROCESS_BUDGET_DIR")
-                or Path(tempfile.gettempdir()) / "smoothcast-process-budget")
+                or _account_home() / ".cache" / "smoothcast" / "process-budget")
 
 
 def default_slots(available_mib: int | None = None, cpus: int | None = None) -> int:
@@ -119,7 +133,9 @@ def default_slots(available_mib: int | None = None, cpus: int | None = None) -> 
         except (OSError, ValueError, IndexError):
             available_mib = None
     cpus = cpus or os.cpu_count() or 1
-    cap = min(MAX_SLOTS, max(1, cpus // 2))
+    # One heavy run per four CPUs (#5680): a 4-CPU host runs one large suite at a time and
+    # keeps cores for the micro lane, the app under test and the integrator.
+    cap = min(MAX_SLOTS, max(1, cpus // 4))
     if available_mib is not None:
         cap = min(cap, max(1, available_mib // WORKER_MIB))
     return max(1, cap)
@@ -150,7 +166,8 @@ def micro_slots(available_mib: int | None = None, cpus: int | None = None) -> in
     if available_mib is None:
         return 0
     cpus = cpus or os.cpu_count() or 1
-    return max(0, min(MICRO_MAX, cpus, (available_mib - MICRO_RESERVE_MIB) // MICRO_MIB))
+    # Half the CPUs (#5680): heavy plus micro runs stay below the core count.
+    return max(0, min(MICRO_MAX, max(1, cpus // 2), (available_mib - MICRO_RESERVE_MIB) // MICRO_MIB))
 
 
 def tiny_slots(available_mib: int | None = None, cpus: int | None = None) -> int:

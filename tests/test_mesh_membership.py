@@ -260,6 +260,20 @@ def test_a_suspected_node_refutes_by_raising_its_incarnation():
     assert b.node.local.incarnation == before + 1
 
 
+def test_a_forged_ping_cannot_inflate_the_incarnation_and_silence_the_beacon():
+    w = settled(2, seed=15)
+    a, b = w.running()
+    before = b.node.local.incarnation
+    reply = b.node.membership._on_ping("x", {"suspect": mb.mesh_model._MAX_COUNTER - 1})
+    assert b.node.local.incarnation == before and reply["incarnation"] == before
+    b.node.local.incarnation = mb.mesh_model._MAX_COUNTER     # however it got there
+    b.node.membership.notify_wake()                           # must not overflow the wire
+    w.run(20)
+    assert b.node.local.incarnation == mb.mesh_model._MAX_COUNTER
+    assert not a.node.downs()
+    assert a.node.membership.member(b.node_id).status == mem.ALIVE
+
+
 def test_a_higher_incarnation_beat_clears_suspicion_and_reports_refutation():
     w = settled(2, seed=16)
     a, b = w.running()
@@ -496,3 +510,56 @@ def test_direct_ack_refreshes_witness_evidence(monkeypatch):
     held[0]({"node_id": b.node_id, "boot_id": b.boot_id,
              "incarnation": member.incarnation}, None)
     assert membership._on_pingreq("x", {"target": b.node_id}) == {"ok": True}
+
+
+@pytest.mark.parametrize("reply_kind,delay,pressured", [
+    ("ack", 0.02, False), ("ack", 0.12, True),
+    ("busy", 0.02, True), ("timeout", 0.2, True),
+    ("wrong_boot", 0.2, False),
+])
+def test_control_pressure_from_real_probe_callback_expires(monkeypatch, reply_kind, delay, pressured):
+    w = settled(3)
+    a, b = w.running()[:2]
+    membership = a.node.membership
+    member = membership.member(b.node_id)
+    now = [100.0]
+    held, results = [], []
+    monkeypatch.setattr(membership._clock, "monotonic", lambda: now[0])
+    monkeypatch.setattr(membership._rpc, "call",
+                        lambda _address, _kind, _body, callback, _timeout: held.append(callback))
+    membership._probe(member, results.append, timeout=1)
+    now[0] += delay
+    if reply_kind in {"ack", "wrong_boot"}:
+        held[0]({"node_id": member.node_id,
+                 "boot_id": member.boot_id if reply_kind == "ack" else "wrong",
+                 "incarnation": member.incarnation}, None)
+    else:
+        held[0](None, reply_kind)
+    assert membership.control_pressure() is pressured
+    assert len(results) == 1
+    now[0] += mem.CONTROL_PRESSURE_S
+    assert not membership.control_pressure()
+
+
+def test_control_pressure_rejects_retired_probe_and_clears_on_wake(monkeypatch):
+    w = settled(3)
+    a, b = w.running()[:2]
+    membership = a.node.membership
+    member = membership.member(b.node_id)
+    held = []
+    monkeypatch.setattr(membership._rpc, "call",
+                        lambda _address, _kind, _body, callback, _timeout: held.append(callback))
+    membership._probe(member, lambda _: None, timeout=1)
+    membership._next_token(member)
+    held.pop()(None, "busy")
+    assert not membership.control_pressure()
+    membership._probe(member, lambda _: None, timeout=1)
+    held.pop()(None, "busy")
+    assert membership.control_pressure()
+    membership.notify_wake()
+    assert not membership.control_pressure()
+    membership._probe(member, lambda _: None, timeout=1)
+    held.pop()(None, "busy")
+    assert membership.control_pressure()
+    membership.close()
+    assert not membership.control_pressure()

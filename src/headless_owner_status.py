@@ -57,6 +57,8 @@ class ReceiverStatusMixin:
 
     def _start_status(self, port) -> None:
         """Subscribe once the receiver is connected, before the LOAD goes out."""
+        if getattr(port, "pace", None) is not None:  # #5549: it reports, the owner decides
+            port.pace.on_slow = lambda media: self._on_slow_encode(port, media)
         connect = getattr(port, "connect", None)
         if self._status is None or connect is None:
             return
@@ -115,6 +117,36 @@ class ReceiverStatusMixin:
                 self._load_dispatched = False
         if self.on_change is not None:
             self.on_change()
+
+    # -- slower-than-playback encode (#5549) --------------------------------------
+    def _on_slow_encode(self, port, media: str) -> None:
+        generation = self._load_generation  # on the pace thread: act on the owner's worker
+        if (self._closing or port is not self._port or not self._load_idle.is_set()
+                or self.room.snapshot()["playback"]["status"] != "playing"):
+            return  # asked again on the next sample; no worker for a refusal known here
+        (self._spawn or (lambda work: work()))(lambda: self._step_down(port, media, generation))
+
+    def _step_down(self, port, media: str, generation: int) -> None:
+        """Restart our settled, playing ``media`` once, where it was, with the lighter picture:
+        never a paused item, a newer play, a stop, another app's cast or a well-fed receiver."""
+        with self._lock:
+            state = self.room.snapshot()["playback"]
+            if (self._closing or port is not self._port or generation != self._load_generation
+                    or not self._load_idle.is_set() or state["owner"] != OWNER_ID
+                    or state["item"] != media or state["status"] != "playing"
+                    or self.external.active() or not getattr(port, "starving", lambda: True)()
+                    or not port.pace.step_down(media)):
+                return
+            self._play(port, media, start=getattr(port, "position", lambda: None)() or 0.0)
+        if self.on_change is not None:
+            self.on_change()
+
+    def encode_pace(self, media: str) -> dict | None:
+        """The current LOAD's encode pace for the room status (cached; no I/O), or None."""
+        port, generation = self._port, self._load_generation
+        read = getattr(port, "pace_view", None)
+        view = read(media) if read is not None else None  # the port fences its own LOAD
+        return view if port is self._port and generation == self._load_generation else None
 
     # -- one-click recovery (#3579, #3062) --------------------------------------
     def _offer_recovery(self, port, media: str, position: float | None = None) -> None:

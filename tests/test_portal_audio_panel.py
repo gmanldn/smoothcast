@@ -114,7 +114,9 @@ HARNESS = r"""
 const assert=require("node:assert/strict");
 class El{
   constructor(id,tag="div"){this.id=id;this.tag=tag;this.dataset={};this.hidden=false;this.disabled=false;this.value="";
-    this.checked=false;this.textContent="";this.type="";this.options=[];this.parent=null;this.events=[];this.listeners={};this.clicks=0}
+    this.checked=false;this.textContent="";this.type="";this.options=[];this.parent=null;this.events=[];this.listeners={};this.clicks=0;
+    const vars={};this.style={getPropertyValue:n=>vars[n]||"",setProperty:(n,v)=>{vars[n]=v}};
+    const names=new Set();this.classList={contains:n=>names.has(n),toggle:(n,on)=>{on?names.add(n):names.delete(n)},add:n=>names.add(n)};this.kids=[]}
   addEventListener(type,fn){(this.listeners[type]||=[]).push(fn)}
   dispatchEvent(event){this.events.push(event.type);for(const fn of this.listeners[event.type]||[])fn(event);return true}
   emit(type){for(const fn of this.listeners[type]||[])fn({type})}
@@ -122,18 +124,24 @@ class El{
   closest(sel){for(let n=this;n;n=n.parent)if(sel==="[hidden]"&&n.hidden)return n;return null}
   replaceChildren(...nodes){this.options=nodes}
   getAttribute(name){return this.attrs?.[name]??null}
-  querySelectorAll(sel){return sel==="[data-audio-mirror]"?mirrors:sel==="[data-audio-press]"?presses:[]}
+  querySelector(sel){return sel===".live"?(this.kids.find(k=>k.classList.contains("live"))||null):null}
+  querySelectorAll(sel){return sel==="[data-audio-mirror]"?mirrors:sel==="[data-audio-press]"?presses:sel==="[data-audio-range]"?ranges:sel==="[data-audio-reset]"?resets:[]}
 }
 class Event{constructor(type){this.type=type}}
 const nodes={};const add=(id,extra={})=>Object.assign(nodes[id]=new El(id),extra);
-const mirrors=[],presses=[];
+const mirrors=[],presses=[],ranges=[],resets=[];
 const dash=add("dashboard",{attrs:{"data-room-blade":"audioPanel"}}),panel=add("audioPanel");
 for(const id of ["audioVolume","audioVolumeText","audioMute","audioTrack","audioTrackMirrorRow","audioSyncRow","audioLevels",
-  "audioLevelsRow","audioShaping","audioShapingGuest","audioShapingStatus"])add(id);
-nodes.audioShaping.hidden=true;nodes.audioTrackMirrorRow.hidden=true;nodes.audioSyncRow.hidden=true;nodes.audioLevelsRow.hidden=true;
+  "audioMeter","audioClip","audioTimingCard","audioMeterL","audioMeterR","audioMeterPeakL","audioMeterPeakR",
+  "audioShaping","audioShapingGuest","audioShapingStatus"])add(id);
+nodes.audioShaping.hidden=true;nodes.audioTrackMirrorRow.hidden=true;nodes.audioSyncRow.hidden=true;
+nodes.audioTimingCard.hidden=true;nodes.audioClip.hidden=true;
 const mirror=(key,extra={})=>{const m=add("audioSetting-"+key,{disabled:true,...extra});m.dataset.audioMirror="hostSetting-"+key;mirrors.push(m);return m};
 const press=id=>{const b=add("press-"+id,{disabled:true});b.dataset.audioPress=id;presses.push(b);return b};
 const profile=mirror("audio"),autogain=mirror("music_autogain",{type:"checkbox"});
+const bass=mirror("strip_bass",{type:"number"}),top=mirror("strip_top",{type:"number"});
+const slider=add("range-strip_bass",{disabled:true,value:"0"});slider.dataset.audioRange="audioSetting-strip_bass";ranges.push(slider);
+const reset=add("audioToneReset",{disabled:true});reset.dataset.audioReset="audioSetting-strip_bass audioSetting-strip_top";resets.push(reset);
 const earlier=press("audioDelayEarlier");
 const playback=add("playback"),host=add("hostSettingsControls",{hidden:true});
 const observed=[];
@@ -168,6 +176,9 @@ assert.equal(nodes.audioVolumeText.textContent,"Volume unavailable");
 nodes.audioVolume.value="40";nodes.audioVolume.emit("input");nodes.audioMute.emit("click");
 assert.deepEqual(vol.events,[],"a disabled real control is never driven");assert.equal(mute.clicks,0);
 assert.deepEqual(observed.sort(),["dashboard","hostSettingsControls","playback"]);
+assert.equal(nodes.audioTimingCard.hidden,true,"nothing playing: no This film card");
+assert.equal(nodes.audioLevels.textContent,"No level reading yet");
+assert.equal(slider.disabled,true);assert.equal(reset.disabled,true);
 """)
 
 
@@ -178,7 +189,11 @@ const mute=add("toggleMute",{textContent:"Unmute"});
 const row=add("audioTrackRow"),pick=add("audioTrackJump",{value:"2"});pick.parent=row;
 pick.options=[{value:"1",textContent:"English"},{value:"2",textContent:"French"}];
 const delay=add("audioDelayEarlier");
-add("masterLevels");add("levelsText",{textContent:"Left -12 dB, right -11 dB"});
+const live=add("masterLevels"),bars={};
+for(const id of ["levelsL","levelsR","levelsPeakL","levelsPeakR"]){bars[id]=add(id);live.kids.push(bars[id])}
+bars.levelsL.style.setProperty("--level","80%");bars.levelsR.style.setProperty("--level","82%");
+bars.levelsPeakL.style.setProperty("--peak","90%");bars.levelsL.classList.add("live");
+add("levelsClip",{hidden:true});add("levelsText",{textContent:"Left -12 dB, right -11 dB"});
 window.scAudioTabSync();flush();
 assert.equal(nodes.audioVolume.value,"35");assert.equal(nodes.audioVolume.disabled,false);
 assert.equal(nodes.audioVolumeText.textContent,"35%");assert.equal(nodes.audioMute.textContent,"Unmute");
@@ -186,7 +201,14 @@ assert.equal(nodes.audioTrackMirrorRow.hidden,false);
 assert.deepEqual(nodes.audioTrack.options.map(o=>[o.value,o.textContent]),[["1","English"],["2","French"]]);
 assert.equal(nodes.audioTrack.value,"2");
 assert.equal(nodes.audioSyncRow.hidden,false);assert.equal(earlier.disabled,false);
-assert.equal(nodes.audioLevelsRow.hidden,false);assert.equal(nodes.audioLevels.textContent,"Left -12 dB, right -11 dB");
+assert.equal(nodes.audioTimingCard.hidden,false);
+assert.equal(nodes.audioLevels.textContent,"Left -12 dB, right -11 dB");
+assert.equal(nodes.audioMeterL.style.getPropertyValue("--level"),"80%");
+assert.equal(nodes.audioMeterR.style.getPropertyValue("--level"),"82%");
+assert.equal(nodes.audioMeterPeakL.style.getPropertyValue("--peak"),"90%");
+assert.equal(nodes.audioMeter.classList.contains("live"),true);assert.equal(nodes.audioClip.hidden,true);
+nodes.levelsClip.hidden=false;live.classList.add("clipping");window.scAudioTabSync();flush();
+assert.equal(nodes.audioClip.hidden,false);assert.equal(nodes.audioMeter.classList.contains("clipping"),true);
 nodes.audioVolume.value="60";nodes.audioVolume.emit("input");nodes.audioVolume.emit("change");
 assert.equal(vol.value,"60");assert.deepEqual(vol.events,["input","change"]);
 nodes.audioMute.emit("click");assert.equal(mute.clicks,1);
@@ -195,7 +217,10 @@ assert.equal(pick.value,"1");assert.deepEqual(pick.events,["change"]);
 earlier.emit("click");assert.equal(delay.clicks,1);
 row.hidden=true;nodes.levelsText.textContent="";window.scAudioTabSync();flush();
 assert.equal(nodes.audioTrackMirrorRow.hidden,true,"no soundtrack choice, no row");
-assert.equal(nodes.audioLevelsRow.hidden,true,"no reading is never shown as a level");
+assert.equal(nodes.audioLevels.textContent,"No level reading yet","no reading is never shown as a level");
+assert.equal(nodes.audioMeter.classList.contains("live"),false);
+assert.equal(nodes.audioMeterL.style.getPropertyValue("--level"),"0%","a stale bar is cleared, not frozen");
+assert.equal(nodes.audioClip.hidden,true);
 """)
 
 
@@ -229,3 +254,75 @@ dash.attrs["data-room-blade"]="audioPanel";window.scAudioTabSync();window.scAudi
 assert.equal(frames.length,1,"bursts coalesce into one frame");flush();
 assert.equal(nodes.audioVolume.value,"80");
 """)
+
+
+def test_slider_and_typed_value_are_two_handles_on_one_mirror_and_reset_writes_only_what_changed():
+    _node(r"""
+const realBass=add("hostSetting-strip_bass",{type:"number",value:"3"}),realTop=add("hostSetting-strip_top",{type:"number",value:"0"});
+host.hidden=false;window.scAudioTabSync();flush();
+assert.equal(bass.value,"3");assert.equal(slider.value,"3");assert.equal(slider.disabled,false);assert.equal(reset.disabled,false);
+slider.value="4.5";slider.emit("input");
+assert.equal(bass.value,"4.5","dragging previews the number");assert.deepEqual(realBass.events,[],"but saves nothing yet");
+slider.emit("change");
+assert.equal(realBass.value,"4.5");assert.deepEqual(realBass.events,["change"],"one drag is one write");
+bass.value="-2";bass.emit("change");flush();
+assert.equal(realBass.value,"-2");assert.equal(slider.value,"-2","typing moves the slider");
+reset.emit("click");flush();
+assert.equal(realBass.value,"0");assert.deepEqual(realBass.events,["change","change","change"]);
+assert.deepEqual(realTop.events,[],"a fader already at 0 is not rewritten");
+assert.equal(reset.disabled,true,"nothing left to reset");
+realBass.disabled=true;realBass.value="5";window.scAudioTabSync();flush();
+assert.equal(slider.disabled,true);slider.value="9";slider.emit("input");slider.emit("change");
+assert.equal(realBass.value,"5","a busy setting is never driven");
+bass.value="";realBass.disabled=false;realBass.value="";slider.value="0";window.scAudioTabSync();flush();
+assert.equal(slider.value,"0","an unloaded setting rests at neutral instead of inventing a value");
+""")
+
+
+def test_number_settings_get_exactly_one_slider_with_the_same_bounds():
+    for key in audio.shaping_keys():
+        item = settings_catalog.HOST_CONTROLS[key]
+        found = re.findall(rf'<input type="range" data-audio-range="audioSetting-{key}"[^>]*>', PANEL)
+        if item["kind"] != "number":
+            assert not found, key
+            continue
+        assert len(found) == 1, key
+        number = re.search(rf'<input id="audioSetting-{key}"[^>]*>', PANEL).group(0)
+        for attr in ("min", "max", "step"):
+            pattern = rf'\b{attr}="([^"]*)"'
+            assert re.findall(pattern, found[0]) == re.findall(pattern, number), (key, attr)
+        assert " disabled" in found[0] and "aria-label=" in found[0] and " id=" not in found[0]
+
+
+def test_every_setting_sits_in_one_named_card_with_a_takes_effect_badge(monkeypatch):
+    keys = audio.shaping_keys()
+    carded = [key for _id, _title, _why, wanted in audio.CARDS for key in wanted]
+    assert len(carded) == len(set(carded)) and set(carded) <= set(keys)
+    for heading, title, _why, _wanted in audio.CARDS:
+        assert PANEL.count(f'id="{heading}"') == 1 and f"<span>{title}</span>" in PANEL
+    rows = re.findall(r'<div class="audio-row"><div class="audio-row-head">.*?</div>', PANEL, re.S)
+    assert sum("audio-when" in row for row in rows) >= len(keys)
+    for key in keys:
+        label, now = audio.when(settings_catalog.HOST_CONTROLS[key])
+        assert (label, now) in (("From the next cast", False), ("Straight away", True))
+    assert audio.when({"apply_timing": "Applies immediately."}) == ("Straight away", True)
+    assert audio.when({"apply_timing": "Applies to the next cast or encoder restart."}) == ("From the next cast", False)
+    reset = re.search(r'<button id="audioToneReset"[^>]*>', PANEL).group(0)
+    assert re.search(r'data-audio-reset="([^"]*)"', reset).group(1).split() == [
+        "audioSetting-" + key for key in audio.TONE_FADERS]
+    # A setting the catalogue adds later still appears, in a card of its own.
+    extra = {**settings_catalog.HOST_CONTROLS, "future_audio": {
+        "group": "Audio", "kind": "boolean", "title": "Future", "description": "d", "apply_timing": "Applies immediately."}}
+    monkeypatch.setattr(settings_catalog, "HOST_CONTROLS", extra)
+    later = audio.panel_html()
+    assert 'id="audioMoreHeading"' in later and 'id="audioSetting-future_audio"' in later
+
+
+def test_meter_markup_mirrors_the_live_meter_and_never_claims_a_reading():
+    for mine, theirs in (("audioMeterL", "levelsL"), ("audioMeterR", "levelsR"),
+                         ("audioMeterPeakL", "levelsPeakL"), ("audioMeterPeakR", "levelsPeakR")):
+        assert PANEL.count(f'id="{mine}"') == 1 and f'id="{theirs}"' in portal._HTML
+        assert f'"{mine}","{theirs}"' in audio.SCRIPT
+    assert '<p id="audioLevels" class="audio-levels" role="status" aria-live="off">No level reading yet</p>' in PANEL
+    assert '<span class="audio-clip" id="audioClip" hidden>Clip</span>' in PANEL
+    assert "prefers-reduced-motion:reduce" in audio.STYLE

@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 import portal_host_folders as hf
+import portal_repoint
 from portal_errors import PortalRequestError
 
 
@@ -282,11 +283,11 @@ def test_library_add_replies_before_slow_indexer_repoint_runs(home, monkeypatch)
     assert len(changed) == 1 and [f.label for f in changed[0]] == ["Movies", "Music"]  # latest wins
 
 
-def test_library_repoint_failure_is_logged_and_does_not_stop_later_repoints(home, monkeypatch):
+def test_library_repoint_transient_failure_retries_without_terminal_log(home, monkeypatch):
     import config_persistence
     monkeypatch.setattr(config_persistence, "save_config", lambda cfg: None)
     logged = []
-    monkeypatch.setattr(hf.error_log, "log", lambda *a, **k: logged.append(k.get("code")))
+    monkeypatch.setattr(portal_repoint.error_log, "log", lambda *a, **k: logged.append(k.get("code")))
     calls = []
 
     def flaky(folders):
@@ -298,7 +299,7 @@ def test_library_repoint_failure_is_logged_and_does_not_stop_later_repoints(home
     w.on_library_folders_changed = flaky
     _call(w, op="library_add", path=str(home / "Films"))
     _call(w, op="library_add", path=str(home / "Music"))
-    assert calls == [1, 2] and logged == ["runtime.background_job_failed"]
+    assert calls == [1, 1, 2] and logged == []
     assert hf.state({})["indexer"]["failed"] is False  # the later re-point recovered (#5579)
 
 
@@ -333,7 +334,7 @@ def test_repoint_runs_on_the_shared_task_runtime_and_a_closed_runtime_frees_the_
     import task_runtime
     monkeypatch.undo()  # drop the autouse inline spawn: exercise the real runtime path
     logged = []
-    monkeypatch.setattr(hf.error_log, "log", lambda *a, **k: logged.append(k.get("code")))
+    monkeypatch.setattr(portal_repoint.error_log, "log", lambda *a, **k: logged.append(k.get("code")))
     runtime = task_runtime.Runtime()
     monkeypatch.setattr(task_runtime, "shared", lambda: runtime)
     ran = []
@@ -343,3 +344,39 @@ def test_repoint_runs_on_the_shared_task_runtime_and_a_closed_runtime_frees_the_
     repoint.submit(lambda folders: ran.append(folders), ["b"])  # closed runtime: dropped and logged
     assert ran == [["a"]] and logged == ["runtime.background_job_failed"]
     assert repoint._running is False
+
+
+def test_repoint_failure_is_retried_a_bounded_number_of_times_then_stops(monkeypatch):
+    monkeypatch.setattr(portal_repoint.error_log, "log", lambda *a, **k: None)
+    calls = []
+
+    def always(folders):
+        calls.append(folders)
+        raise RuntimeError("boom")
+
+    repoint = hf._Repoint()
+    repoint.submit(always, ["a"], spawn=lambda target: target())
+    assert len(calls) == 1 + hf._Repoint.RETRIES
+    assert repoint._running is False and repoint._pending is None
+
+
+def test_repoint_retry_succeeds_and_a_newer_edit_supersedes_the_retry(monkeypatch):
+    monkeypatch.setattr(portal_repoint.error_log, "log", lambda *a, **k: None)
+    seen = []
+    repoint = hf._Repoint()
+
+    def fails_once_then_newer_edit(folders):
+        seen.append(folders)
+        if folders == ["old"]:
+            repoint._pending = (fails_once_then_newer_edit, ["new"])  # edit arrived meanwhile
+            raise RuntimeError("boom")
+
+    repoint.submit(fails_once_then_newer_edit, ["old"], spawn=lambda target: target())
+    assert seen == [["old"], ["new"]]  # the stale retry never replaces the newer folders
+
+
+def test_repoint_success_runs_once_without_retry():
+    seen = []
+    repoint = hf._Repoint()
+    repoint.submit(lambda f: seen.append(f), ["a"], spawn=lambda target: target())
+    assert seen == [["a"]]

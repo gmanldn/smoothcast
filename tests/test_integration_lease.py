@@ -118,11 +118,51 @@ def test_cpu_gate_opens_after_the_starvation_cap_and_logs_it(tmp_path, capsys):
     busy, now = (lambda: (40.0, 0, 0)), [1000.0]
     _reset_pressure()
     assert "CPU" in q.pressure(mem, busy, big, clock=lambda: now[0])
-    now[0] += q.PRESSURE_STARVATION_CAP - 1
+    now[0] += q.CPU_STARVATION_CAP - 1
     assert "CPU" in q.pressure(mem, busy, big, clock=lambda: now[0])
     now[0] += 1
     assert q.pressure(mem, busy, big, clock=lambda: now[0]) == ""
     assert "starvation cap reached: proceeding despite CPU load is high" in capsys.readouterr().out
+
+
+def test_stand_down_tuning_is_pinned_so_a_merge_cannot_quietly_undo_it():
+    """Regression: the conflict resolution merged for #5566 put the general cap back
+    to 600 s, silently undoing #5535, and nothing failed. These are deliberate
+    queue-latency limits; loosening one must be a deliberate, reviewed edit here."""
+    assert q.PRESSURE_STARVATION_CAP <= 120, "#5535: a memory stand-down holds the queue two minutes at most"
+    assert q.CPU_STARVATION_CAP <= 60, "#5551: CPU load alone holds the queue one minute at most"
+    assert q.CPU_STARVATION_CAP <= q.PRESSURE_STARVATION_CAP
+    assert q.MAX_LOAD_PER_CPU >= 3.0, "#5535: a few agents running tests is not a reason to stand down"
+    # Re-arming needs calm that lasts, but not longer than the shortest cap it guards.
+    assert 0 < q.PRESSURE_CLEAR_GRACE <= q.PRESSURE_STARVATION_CAP
+
+
+def test_low_memory_holds_the_queue_for_two_minutes_not_ten(tmp_path, capsys):
+    low = tmp_path / "low"
+    low.write_text("MemAvailable:     100000 kB\n")
+    _, big = _gates(tmp_path)
+    calm, now = (lambda: (0.1, 0, 0)), [1000.0]
+    _reset_pressure()
+    assert "memory" in q.pressure(str(low), calm, big, clock=lambda: now[0])
+    now[0] += 119
+    assert "memory" in q.pressure(str(low), calm, big, clock=lambda: now[0])
+    now[0] += 1
+    assert q.pressure(str(low), calm, big, clock=lambda: now[0]) == "", "open after 120 s, not 600"
+    assert "starvation cap reached: proceeding despite memory" in capsys.readouterr().out
+
+
+def test_cpu_load_alone_delays_the_queue_for_a_minute_not_ten(tmp_path):
+    """A permanently loaded host cost ten minutes at every service restart (#5551)."""
+    assert q.CPU_STARVATION_CAP <= 60 < q.PRESSURE_STARVATION_CAP
+    low = tmp_path / "low"
+    low.write_text("MemAvailable:     100000 kB\n")
+    _, big = _gates(tmp_path)
+    busy, now = (lambda: (40.0, 0, 0)), [1000.0]
+    _reset_pressure()
+    assert "memory" in q.pressure(str(low), busy, big, clock=lambda: now[0])
+    now[0] += q.CPU_STARVATION_CAP + 1
+    # Low memory is reported first and keeps the long cap, loaded CPU or not.
+    assert "memory" in q.pressure(str(low), busy, big, clock=lambda: now[0])
 
 
 def test_memory_gate_opens_after_the_same_starvation_cap(tmp_path, capsys):
@@ -144,11 +184,12 @@ def test_oscillating_load_cannot_re_arm_the_cap(tmp_path, capsys):
     now = [1000.0]
     _reset_pressure()
     assert "CPU" in q.pressure(mem, busy, big, clock=lambda: now[0])
-    now[0] += q.PRESSURE_CLEAR_GRACE - 1
+    now[0] += q.CPU_STARVATION_CAP / 2
     assert q.pressure(mem, calm, big, clock=lambda: now[0]) == ""      # a calm sample still works
     now[0] += 2
     assert "CPU" in q.pressure(mem, busy, big, clock=lambda: now[0])   # but does not re-arm the cap
-    now[0] += q.PRESSURE_STARVATION_CAP
+    now[0] += q.CPU_STARVATION_CAP / 2 - 2
+    # Measured from the first busy sample, not from the calm one in between.
     assert q.pressure(mem, busy, big, clock=lambda: now[0]) == ""
     assert "starvation cap reached" in capsys.readouterr().out
 
@@ -454,6 +495,14 @@ def test_reuse_requires_fresh_remote_read(monkeypatch):
     assert not q.lease_acquire("host", now=1001)
 
 
+def test_stage_timing_is_monotonic_and_reports_elapsed_milliseconds(monkeypatch, capsys):
+    monkeypatch.setattr(q.time, "monotonic", lambda: 12.5)
+    assert q._stage_elapsed(42, "a" * 40, "prepare", 10.0, "prepared") == 12.5
+    assert capsys.readouterr().out == (
+        f"integration-stage pr=42 candidate={'a' * 40} stage=prepare "
+        "elapsed_ms=2500 outcome=prepared\n")
+
+
 def test_holder_identity_is_unique_even_with_same_host_and_pid():
     assert q.holder_name() != q.holder_name()
 
@@ -505,7 +554,7 @@ def test_remote_base_only_reads_exact_ref(monkeypatch):
 
 
 @pytest.mark.parametrize("needs_push, expected_reads", [(False, 2), (True, 3)])
-def test_publication_checks_only_when_publishing(monkeypatch, needs_push, expected_reads):
+def test_publication_checks_only_when_publishing(monkeypatch, capsys, needs_push, expected_reads):
     base, head = "a" * 40, "b" * 40
     candidate = "c" * 40 if needs_push else head
     current = [head]
@@ -539,6 +588,16 @@ def test_publication_checks_only_when_publishing(monkeypatch, needs_push, expect
     assert len(pushes) == int(needs_push)
     assert len(leases) == expected_reads
     assert merges == [("pr", "merge", "42", "--merge", "--match-head-commit", candidate)]
+    stages = [line.split() for line in capsys.readouterr().out.splitlines()
+              if line.startswith("integration-stage ")]
+    assert [fields[3] for fields in stages] == [
+        "stage=prepare", "stage=publication", "stage=identity", "stage=merge"]
+    assert [fields[5] for fields in stages] == [
+        "outcome=prepared", "outcome=visible", "outcome=pass", "outcome=confirmed"]
+    for fields in stages:
+        assert fields[1:3] == ["pr=42", f"candidate={candidate}"]
+        assert int(fields[4].split("=")[1]) >= 0
+
 
 
 @pytest.mark.parametrize("visible_head, expected_prepared", [
@@ -688,7 +747,7 @@ def test_hosted_identity_requires_latest_exact_head():
 
 
 @pytest.mark.parametrize("verdict", ["pending", "fail"])
-def test_coordinator_does_not_merge_without_hosted_identity(monkeypatch, verdict):
+def test_coordinator_does_not_merge_without_hosted_identity(monkeypatch, capsys, verdict):
     base, head = "a" * 40, "b" * 40
     monkeypatch.setattr(q, "require_lease", lambda h: None)
     monkeypatch.setattr(q, "inspect", lambda n: {"headRefName": "sc/issue-1-x", "headRefOid": head})
@@ -702,6 +761,13 @@ def test_coordinator_does_not_merge_without_hosted_identity(monkeypatch, verdict
             q.integrate(1, True, "holder")
     else:
         assert not q.integrate(1, True, "holder")
+    lines = [line for line in capsys.readouterr().out.splitlines()
+             if line.startswith("integration-stage ")]
+    assert len(lines) == 3
+    assert f"candidate={head} stage=identity " in lines[-1]
+    assert lines[-1].endswith(f"outcome={verdict}")
+    assert not any("stage=merge " in line for line in lines)
+
 
 
 

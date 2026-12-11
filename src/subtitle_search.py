@@ -159,15 +159,13 @@ def _rank(path: Path, media_stem: str, wanted: Sequence[str]):
 
 def candidates(media: Path | str, folders: object,
                preferred: Iterable[str] = ()) -> list[Path]:
-    """Ranked matching sidecars from the configured search folders."""
+    """Rank across all configured folders within the existing per-folder scan budget."""
     media_path = Path(media)
     media_stem = media_path.stem.casefold()
     wanted = preferred_codes(preferred)
     found: list[Path] = []
     for folder in clean_folders(folders):
         found.extend(_scan(folder, media_stem))
-        if len(found) >= MAX_CANDIDATES * 2:
-            break
     unique: dict[str, Path] = {}
     for path in found:
         try:

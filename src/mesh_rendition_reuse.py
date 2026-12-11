@@ -41,7 +41,7 @@ class Offer:
 
 
 def offer(cache, source, generation, digest, kind, *, route=None,
-          cancelled: Callable[[], bool] = lambda: False) -> dict | None:
+          cancelled: Callable[[], bool] = lambda: False, compute: bool = True) -> dict | None:
     """Publish this node's verified rendition identity, or ``None``.
 
     Only a currently verified and servable output for the exact digest and
@@ -49,8 +49,9 @@ def offer(cache, source, generation, digest, kind, *, route=None,
     partial rendition.
     """
     try:
+        options = {} if compute else {"compute": False}
         identity = cache.verified_rendition(source, generation, digest, kind,
-                                            route=route, cancelled=cancelled)
+                                            route=route, cancelled=cancelled, **options)
     except (ValueError, OSError):
         return None
     if identity is None:

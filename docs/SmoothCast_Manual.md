@@ -558,7 +558,7 @@ Receiver identity, session object and generation are captured before dispatch; l
 
 #### Confirmation
 
-A successful Cast command or DLNA SOAP call records `receiver_ack`. For play, pause and stop, `receiver_confirmed` is recorded only when a later status from the same receiver shows the expected state within 20 seconds. Seeks and volume remain acknowledgement-only.
+A successful Cast command or DLNA SOAP call records `receiver_ack`. For play, pause and stop, `receiver_confirmed` is recorded only when a later status from the same receiver shows the expected state within 20 seconds; a first status read after that window is recorded as `unobserved`, not as a failure. Seeks and volume remain acknowledgement-only.
 
 #### Recovery planner
 
@@ -802,7 +802,7 @@ Off by default. `smoothcast --control-api serve` listens on loopback (port 8800)
 
 #### Local data
 
-Settings, queues, history and receiver memory live outside the program directory with owner-only permissions. Logs are bounded (10,000 lines, 2 MiB retained). The diagnostics bundle masks LAN addresses, reduces paths to base names, redacts credential-like keys and is capped at 256 KiB. It also lists the last 32 control commands handled by the running app (kept in memory only, at most 96 commands of 24 steps each): where each came from (portal, desktop, CLI or control API), the action, start time, timed steps and outcome (completed, confirmed, unconfirmed, rejected, failed or pending). Guest identities, receiver names, addresses, media titles, paths, tokens, payloads and error text are never recorded. The list is empty in a bundle written by a separate `smoothcast diagnose` process, which has handled no commands.
+Settings, queues, history and receiver memory live outside the program directory with owner-only permissions. Logs are bounded (10,000 lines, 2 MiB retained). The diagnostics bundle masks LAN addresses, reduces paths to base names, redacts credential-like keys and is capped at 256 KiB. It also lists the last 32 control commands handled by the running app (kept in memory only, at most 96 commands of 24 steps each): where each came from (portal, desktop, CLI or control API), the action, start time, timed steps and outcome (completed, confirmed, unconfirmed, unobserved, rejected, failed or pending). Guest identities, receiver names, addresses, media titles, paths, tokens, payloads and error text are never recorded. The list is empty in a bundle written by a separate `smoothcast diagnose` process, which has handled no commands.
 
 #### Accepted residual risks
 

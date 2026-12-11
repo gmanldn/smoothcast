@@ -323,6 +323,7 @@ def _take_lease(root: Path, txn: str, now: float, ttl: float, hook) -> None:
     lease = {"txn": txn, "uid": os.getuid() if os.name != "nt" else 0, "expires": now + ttl}
     scratch = root / f".{LEASE}.{secrets.token_hex(6)}.tmp"
     _atomic_write(scratch, lease, hook)
+    lock_fd = _lock_takeover(root)
     try:
         for _attempt in range(3):
             try:
@@ -341,6 +342,30 @@ def _take_lease(root: Path, txn: str, now: float, ttl: float, hook) -> None:
         raise ActivationError("Another activation holds this installation's lease")
     finally:
         scratch.unlink(missing_ok=True)
+        if lock_fd is not None:
+            os.close(lock_fd)       # closing drops the flock
+
+
+def _lock_takeover(root: Path) -> int | None:
+    """Serialise lease takeover (#5570). Judging a lease expired and renaming it away are two
+    steps; without this a second taker can install a live lease in between and have it
+    renamed away by the first. The lock is held only across that short sequence. Returns the
+    open fd (None where flock is unavailable: the hard-link create still excludes a plain
+    race there)."""
+    try:
+        import fcntl
+    except ImportError:
+        return None
+    try:
+        fd = os.open(root / f".{LEASE}.lock", os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    except OSError as exc:
+        raise ActivationError(f"Cannot take activation lease: {exc.strerror or exc}") from exc
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+    except OSError as exc:
+        os.close(fd)
+        raise ActivationError(f"Cannot take activation lease: {exc.strerror or exc}") from exc
+    return fd
 
 
 def _save(root: Path, journal: dict, state: str, hook) -> dict:

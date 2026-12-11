@@ -1,6 +1,7 @@
 """Headless cast / pause / resume / stop / seek / status (issue #268); no GTK, no receiver."""
 from __future__ import annotations
 
+import contextlib
 import io
 import json
 import os
@@ -197,11 +198,53 @@ class SeekTests(unittest.TestCase):
             self.assertEqual(kwargs[key], value, key)
         self.assertEqual((code, payload["method"], payload["position"]), (0, "restart", 120.0))
 
+    def test_restart_keeps_lip_sync_caption_delay_and_aspect(self):
+        saved = state(audio_delay_ms=-250, subtitle_delay_ms=1500, aspect_mode="16:9",
+                      music_autogain=True, burn_subs=True)
+        with mock.patch.object(streamer, "load_session", return_value=saved), \
+             mock.patch.object(streamer, "ffprobe", return_value=mock.Mock(duration=600.0)), \
+             mock.patch.object(streamer, "Session") as session_class:
+            as_json("seek", "2:00", "-d", DEVICE)
+        kwargs = session_class.return_value.start_transcode.call_args.kwargs
+        for key, value in (("audio_delay_ms", -250), ("subtitle_delay_ms", 1500),
+                           ("aspect_mode", "16:9"), ("music_autogain", True)):
+            self.assertEqual(kwargs[key], value, key)
+
+    def test_restart_of_a_default_session_keeps_default_delays(self):
+        with mock.patch.object(streamer, "load_session", return_value=state()), \
+             mock.patch.object(streamer, "ffprobe", return_value=mock.Mock(duration=600.0)), \
+             mock.patch.object(streamer, "Session") as session_class:
+            as_json("seek", "10", "-d", DEVICE)
+        kwargs = session_class.return_value.start_transcode.call_args.kwargs
+        self.assertEqual((kwargs["audio_delay_ms"], kwargs["subtitle_delay_ms"], kwargs["aspect_mode"]),
+                         (0, 0, "original"))
+
     def test_restart_position_is_clamped_inside_the_film(self):
         with mock.patch.object(streamer, "load_session", return_value=state()), \
              mock.patch.object(streamer, "ffprobe", return_value=mock.Mock(duration=600.0)), \
              mock.patch.object(streamer, "Session"):
             self.assertEqual(as_json("seek", "99999", "-d", DEVICE)[1]["position"], 599.0)
+
+    def test_failed_restart_retires_the_half_started_session(self):
+        for failure in (streamer.StreamError("encoder died"), OSError("boom")):
+            with self.subTest(failure=type(failure).__name__), \
+                 mock.patch.object(streamer, "load_session", return_value=state()), \
+                 mock.patch.object(streamer, "ffprobe", return_value=mock.Mock(duration=600.0)), \
+                 mock.patch.object(streamer, "Session") as session_class:
+                instance = session_class.return_value
+                instance.start_transcode.side_effect = failure
+                with contextlib.suppress(OSError, ValueError):
+                    as_json("seek", "10", "-d", DEVICE)
+                # once before the restart, once to retire the failed start
+                self.assertEqual(instance.stop.call_args_list,
+                                 [mock.call(DEVICE, send_stop=False)] * 2)
+
+    def test_successful_restart_is_not_stopped_again(self):
+        with mock.patch.object(streamer, "load_session", return_value=state()), \
+             mock.patch.object(streamer, "ffprobe", return_value=mock.Mock(duration=600.0)), \
+             mock.patch.object(streamer, "Session") as session_class:
+            as_json("seek", "10", "-d", DEVICE)
+        self.assertEqual(session_class.return_value.stop.call_count, 1)
 
     def test_restart_failures_have_the_right_codes(self):
         with mock.patch.object(streamer, "load_session", return_value=state()), \
@@ -447,8 +490,9 @@ class RoutingAndIsolationTests(unittest.TestCase):
     def test_command_paths_never_import_gtk(self):
         code = ("import sys; sys.path.insert(0, %r); import cli, cli_control; "
                 "assert 'gi' not in sys.modules, sorted(m for m in sys.modules if m.startswith('gi')); "
+                # cast_contract and its plain-value STOP verdict helper (#5553) are GTK-free.
                 "assert not [m for m in sys.modules if m.startswith('cast_') "
-                "and m != 'cast_contract'], 'GUI module imported'"
+                "and m not in ('cast_contract', 'cast_stop_verdict')], 'GUI module imported'"
                 % str(ROOT / "src"))
         keep = ("PATH", "SYSTEMROOT", "SystemRoot", "TEMP", "TMP", "HOME", "USERPROFILE")
         env = {k: v for k, v in os.environ.items() if k in keep}      # no display/session vars

@@ -39,6 +39,8 @@ from mesh_rpc import RpcRouter
 
 ALIVE, SUSPECT, DEAD = "alive", "suspect", "dead"
 MAX_TOMBSTONES = mesh_model.MAX_NODES
+CONTROL_DEADLINE_S = 0.1
+CONTROL_PRESSURE_S = 5.0
 
 
 @dataclass
@@ -185,6 +187,7 @@ class Membership:
         self._last_tick = 0.0
         self._drift_base = 0.0
         self._probe_serial = 0
+        self._control_pressure_at: float | None = None
         rpc.register("ping", self._on_ping)
         rpc.register("pingreq", self._on_pingreq)
 
@@ -204,6 +207,16 @@ class Membership:
             self._timer = None
 
     # -- inspection ---------------------------------------------------------
+    def control_pressure(self) -> bool:
+        """Recent adverse probe evidence; False does not imply a healthy link.
+
+        One immutable timestamp, owned by this loop generation. Safe for a
+        background sender to read without enumerating the mutable peer table.
+        """
+        at = self._control_pressure_at
+        return (not self._closed and at is not None
+                and 0 <= self._clock.monotonic() - at < CONTROL_PRESSURE_S)
+
     def members(self, *, include_dead: bool = False) -> list[Member]:
         return sorted((m for m in self._members.values()
                        if include_dead or m.status != DEAD), key=lambda m: m.node_id)
@@ -383,6 +396,7 @@ class Membership:
         self.stats.probes += 1
         node_id, boot_id = member.node_id, member.boot_id
         token = member.probe_token
+        endpoint, started = member.endpoint, self._clock.monotonic()
         body: dict[str, Any] = {"from": self._beacon.local.node_id}
         if suspect_incarnation is not None:
             body["suspect"] = suspect_incarnation
@@ -393,13 +407,20 @@ class Membership:
                     or current.probe_token != token):
                 return
             if value is None and error == "busy":
+                if current.endpoint == endpoint:
+                    self._control_pressure_at = self._clock.monotonic()
                 self.stats.probe_busy += 1
                 done(None)
                 return
             ok = (value is not None and value.get("node_id") == node_id
                   and value.get("boot_id") == boot_id)
+            now = self._clock.monotonic()
+            if current.endpoint == endpoint and (
+                    (ok and now - started >= CONTROL_DEADLINE_S)
+                    or (value is None and error == "timeout")):
+                self._control_pressure_at = now
             if ok and value is not None:
-                current.last_direct_heard = self._clock.monotonic()
+                current.last_direct_heard = now
                 inc = value.get("incarnation")
                 if type(inc) is int and current.incarnation < inc <= mesh_model._MAX_COUNTER:
                     current.incarnation = inc
@@ -409,13 +430,14 @@ class Membership:
                 self.stats.probe_failures += 1
             done(bool(ok))
 
-        self._rpc.call(member.endpoint, "ping", body, reply, timeout)
+        self._rpc.call(endpoint, "ping", body, reply, timeout)
 
     def _on_ping(self, _source: str, body: dict[str, Any]) -> dict[str, Any]:
         local = self._beacon.local
         suspect = body.get("suspect")
-        if (type(suspect) is int and local.incarnation <= suspect < mesh_model._MAX_COUNTER):
-            # Someone suspects us: refute by raising our incarnation.
+        if (type(suspect) is int and suspect == local.incarnation < mesh_model._MAX_COUNTER):
+            # Someone suspects us: refute by raising our incarnation. A genuine
+            # suspicion only carries a value we announced; never adopt a forged one.
             self._beacon.update_local(incarnation=suspect + 1)
         return {"node_id": local.node_id, "boot_id": local.boot_id,
                 "incarnation": local.incarnation}
@@ -466,6 +488,7 @@ class Membership:
     def _on_local_pause(self, now: float) -> None:
         """We slept (or the wall clock jumped): peers are not at fault."""
         self.stats.wakes += 1
+        self._control_pressure_at = None
         for member in self._members.values():
             member.last_heard = now + self.config.wake_grace_s - self.config.suspect_after_s
             member.last_direct_heard = None  # monotonic time may have paused during sleep

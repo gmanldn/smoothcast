@@ -453,6 +453,29 @@ def test_activity_older_than_retention_is_pruned_on_write(tmp_path):
     assert [row["event_type"] for row in install_store.recent_activity(path=target)] == ["fresh"]
 
 
+def test_append_activity_batch_prunes_once_and_keeps_newest_order(tmp_path, monkeypatch):
+    target = tmp_path / "install.sqlite3"
+    monkeypatch.setattr(install_store, "ACTIVITY_LIMIT", 3)
+    install_store.initialize(target, record_start=False)
+
+    written = install_store.append_activity_batch(tuple(
+        ("cast_start", {"duration_ms": value}) for value in range(5)), path=target)
+
+    rows = install_store.recent_activity(path=target, limit=3)
+    assert written == 5
+    assert [row["details"]["duration_ms"] for row in rows] == [4, 3, 2]
+
+
+def test_append_activity_batch_validates_before_writing_any_event(tmp_path):
+    target = tmp_path / "install.sqlite3"
+    install_store.initialize(target, record_start=False)
+
+    with pytest.raises(ValueError, match="event_type"):
+        install_store.append_activity_batch((("valid", {}), ("", {})), path=target)
+
+    assert install_store.recent_activity(path=target) == []
+
+
 def test_clear_activity_removes_history_but_keeps_install_identity(tmp_path):
     target = tmp_path / "install.sqlite3"
     install_store.initialize(target)
@@ -635,25 +658,39 @@ def _on_disk_bytes(target):
 
 def test_sustained_rollover_keeps_the_store_within_the_on_disk_budget(tmp_path, monkeypatch):
     """#822: the row cap and retention bound the database plus its journal sidecars."""
-    import activity_recorder
-
     target = tmp_path / "install.sqlite3"
     install_store.initialize(target)
-    recorder = activity_recorder.ActivityRecorder(
-        lambda event_type, details: install_store.append_activity(event_type, details, path=target))
-    monkeypatch.setattr(install_store, "_recorder", recorder)
+    monkeypatch.setattr(install_store, "database_path", lambda: target)
+    monkeypatch.setattr(install_store, "_recorder", None)
+    batch_sizes = []
+    append_batch = install_store.append_activity_batch
 
+    def record_batch(events):
+        batch_sizes.append(len(events))
+        return append_batch(events)
+
+    monkeypatch.setattr(install_store, "append_activity_batch", record_batch)
+
+    class Runtime:
+        def scope(self):
+            return object()
+
+        def spawn_daemon(self, *_args):
+            pass
+
+    install_store.start_activity_recorder(runtime=Runtime())
+    assert install_store._recorder is not None
     overfill = install_store.ACTIVITY_LIMIT + 200
     for i in range(overfill):
         assert install_store.record_event("cast_start", {"reason": "user", "duration_ms": i})
-        if i % 200 == 0:
-            recorder.drain()
-    recorder.drain()
+        if (i + 1) % 200 == 0:
+            assert install_store.flush_activity() == 200
 
     rows = install_store.recent_activity(path=target, limit=install_store.ACTIVITY_LIMIT)
     assert len(rows) == install_store.ACTIVITY_LIMIT            # ring stays capped
     assert rows[0]["details"]["duration_ms"] == overfill - 1    # newest first
     assert rows[-1]["details"]["duration_ms"] == overfill - install_store.ACTIVITY_LIMIT
+    assert batch_sizes == [200] * (overfill // 200)             # full cap + 200 via 11 writes
     assert _on_disk_bytes(target) <= 4 * 1024 * 1024            # db + journal sidecars
 
 

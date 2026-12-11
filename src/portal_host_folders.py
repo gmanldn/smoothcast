@@ -11,13 +11,12 @@ desktop uses before it is saved.
 from __future__ import annotations
 
 import os
-import threading
 from pathlib import Path
 
-import error_log
 import library_folders
 import paths
 import subtitle_search
+from portal_repoint import Repoint as _Repoint
 
 MAX_ENTRIES = 300
 MAX_PATH = 1024
@@ -187,58 +186,6 @@ def state(cfg: dict) -> dict:
         "storage": {"custom": configured is not None,
                     "path": str(configured if configured is not None else paths.cache_dir())},
     }
-
-
-class _Repoint:
-    """Latest-wins, serialized indexer re-point off the reply path (#3466, #3756).
-
-    First attach imports the sqlite/search stack and starts the indexer; on the
-    owner thread that outlasted the 4 s command wait and showed a false 503.
-    """
-
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self._pending: tuple | None = None
-        self._running = False
-
-    def submit(self, notify, folders, *, spawn=None) -> None:
-        with self._lock:
-            self._pending = (notify, folders)
-            if self._running:
-                return
-            self._running = True
-        (spawn or self._spawn)(self._drain)
-
-    @staticmethod
-    def _spawn(target) -> None:
-        import task_runtime
-        runtime, owner = task_runtime.shared(), target.__self__
-        # One drain at a time (_running), on the bounded shared "disk" pool with a deadline; a
-        # drain that never starts (closed runtime, expired deadline) frees the slot.
-        if runtime.submit("disk", runtime.scope(deadline=300.0), lambda _scope: target(),
-                          lambda _r, error: error and owner._abandon(error)) is None:
-            owner._abandon(RuntimeError("task runtime is closed"))
-
-    def _abandon(self, error: BaseException) -> None:
-        with self._lock:
-            self._pending, self._running = None, False
-        report_indexer(True)
-        error_log.log(f"Library indexer re-point did not run: {error}", code="runtime.background_job_failed")
-
-    def _drain(self) -> None:
-        while True:
-            with self._lock:
-                job, self._pending = self._pending, None
-                if job is None:
-                    self._running = False
-                    return
-            try:
-                job[0](job[1])
-                report_indexer(False)
-            except Exception:  # noqa: BLE001 - re-point failure is logged; the saved folders stay
-                report_indexer(True)
-                error_log.log("Library indexer re-point failed after a folder change",
-                              exc_info=True, code="runtime.background_job_failed")
 
 
 _repoint = _Repoint()
