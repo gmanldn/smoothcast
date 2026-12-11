@@ -145,6 +145,21 @@ def promote_file(src: Path | str, dst: Path | str, *, durable: bool = True,
     return target
 
 
+def move_file(src: Path | str, dst: Path | str) -> Path:
+    """Atomically move an already-complete file to *dst* in another directory.
+
+    ``promote_file`` publishes within one directory; this is the cross-directory
+    form for a verified file handed to a cache that owns its own job directory.
+    Same-filesystem only (raises ``OSError`` otherwise, so the caller can copy),
+    keeps the source on failure, retries a transient Windows sharing violation
+    and fsyncs the destination directory afterwards.
+    """
+    target = Path(dst)
+    _replace(src, target)
+    _fsync_dir(target.parent)
+    return target
+
+
 def replace_bytes(path: Path | str, payload: bytes, *, durable: bool = True,
                   before_replace: Callable[[], None] | None = None,
                   mode: int | None = None) -> None:
