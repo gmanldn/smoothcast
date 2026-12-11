@@ -317,3 +317,66 @@ def test_thread_inventory_reports_live_threads_and_drops_finished_threads():
         release.set()
         thread.join(timeout=3)
     assert not any("sc-inventory-test" in row for row in thread_inventory())
+
+
+def test_dead_domain_worker_is_replaced_on_next_submission():
+    pool, callbacks, _ = fixture({"media": (1, 2)})
+    def fatal():
+        raise SystemExit("worker exited")
+    results = []
+    try:
+        assert pool.submit(fatal, domain="media")
+        previous = pool._workers["media"][0]
+        previous.join(timeout=2)
+        assert not previous.is_alive()
+        assert pool.submit(lambda: 42, done=results.append, domain="media")
+        deliver(callbacks, timeout=2)
+        assert results == [42]
+        assert len(pool._workers["media"]) == 1
+        assert pool._workers["media"][0] is not previous
+        assert pool._workers["media"][0].is_alive()
+    finally:
+        pool.shutdown()
+
+
+def test_refill_failure_preserves_surviving_worker_and_rejects_new_work(monkeypatch):
+    pool, callbacks, _ = fixture({"media": (2, 2)})
+    started, release = threading.Event(), threading.Event()
+    dead = []
+    results, failures = [], []
+    fatal_entered = threading.Event()
+
+    def hold():
+        started.set()
+        assert release.wait(5)
+        return "held"
+
+    def fatal():
+        dead.append(threading.current_thread())
+        fatal_entered.set()
+        raise SystemExit("worker exited")
+
+    try:
+        assert pool.submit(hold, done=results.append, domain="media")
+        assert started.wait(2)
+        assert pool.submit(fatal, domain="media")
+        assert fatal_entered.wait(2)
+        dead[0].join(timeout=2)
+        assert not dead[0].is_alive()
+        with monkeypatch.context() as patch:
+            patch.setattr(pool._runtime, "spawn_daemon", lambda *a, **kw: None)
+            assert not pool.submit(lambda: "rejected", failed=failures.append, domain="media")
+            assert len(pool._workers["media"]) == 1
+            assert not pool._worker_scopes["media"][0].cancelled
+            deliver(callbacks)
+            assert failures == ["Background work runtime is closed"]
+        release.set()
+        deliver(callbacks)
+        assert results == ["held"]
+        assert pool.submit(lambda: "replacement", done=results.append, domain="media")
+        deliver(callbacks)
+        assert results == ["held", "replacement"]
+        assert len(pool._workers["media"]) == 2
+    finally:
+        release.set()
+        pool.shutdown()
