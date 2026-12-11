@@ -271,7 +271,7 @@ def post(handler, body: dict) -> None:
         except OSError:
             return handler._error(507, "Could not save the room removal. Retry shortly.")
         return handler._send(200, {"ok": True, "message": "Removed from the room's Media pane."})
-    if entry is None or entry["state"] != "complete":
+    if entry is None or entry["state"] != "complete" or _stored_path(server, entry) is None:
         return handler._error(404, "That file is not available to play.")
     try:
         _name, suffix, _audio = portal_uploads._safe_name(entry["name"])

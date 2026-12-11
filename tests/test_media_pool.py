@@ -240,6 +240,82 @@ def test_room_member_can_delete_another_members_managed_media(tmp_path):
         rig.close()
 
 
+def test_stale_room_media_play_cannot_queue_missing_bytes(tmp_path):
+    rig = Rig(tmp_path)
+    try:
+        alice, bob = rig.login("Alice"), rig.login("Bob")
+        upload_id = "c" * 32
+        stored = tmp_path / (upload_id + ".mkv")
+        stored.write_bytes(b"room media")
+        token = alice["Cookie"].split("=", 1)[1]
+        ledger = portal_pool.ledger_for(rig.server)
+        ledger.note_started(upload_id, "Film.mkv", 10, "Alice",
+                            rig.server.session_participant(token))
+        ledger.note_complete(upload_id)
+        item_id = sl.entry_id(upload_id)
+        action = {"action": "play", "id": item_id}
+        for session in (alice, bob):
+            response, doc = rig.call("GET", "/api/pool?kind=video", headers=session)
+            assert response.status == 200
+            assert next(row for row in doc["items"] if row["id"] == item_id)["state"] == "ready"
+        assert rig.call("POST", "/api/pool", action, bob)[0].status == 200
+
+        # The file can disappear before another browser's existing button is clicked.
+        stored.unlink()
+        before = list(rig.calls)
+        for session in (alice, bob):
+            assert rig.call("POST", "/api/pool", action, session)[0].status == 404
+            response, doc = rig.call("GET", "/api/pool?kind=video", headers=session)
+            assert response.status == 200
+            assert next(row for row in doc["items"] if row["id"] == item_id)["state"] == "gone"
+        assert rig.calls == before
+    finally:
+        rig.close()
+
+
+def test_failed_room_removal_does_not_allow_stale_play(tmp_path, monkeypatch):
+    import hashlib
+    import media_catalogue
+
+    rig = Rig(tmp_path)
+    try:
+        alice, bob = rig.login("Alice"), rig.login("Bob")
+        upload_id = "d" * 32
+        payload = b"room media"
+        stored = tmp_path / (upload_id + ".mkv")
+        stored.write_bytes(payload)
+        rig.server.uploads._media_catalogue().put(media_catalogue.MediaRecord(
+            upload_id, hashlib.sha256(payload).hexdigest(), len(payload),
+            "Film.mkv", "published", upload_id))
+        ledger = portal_pool.ledger_for(rig.server)
+        ledger.note_started(upload_id, "Film.mkv", len(payload), "Alice", "alice")
+        ledger.note_complete(upload_id)
+        item_id = sl.entry_id(upload_id)
+        remove = {"action": "remove", "id": item_id}
+        play = {"action": "play", "id": item_id}
+
+        def fail_save(*args, **kwargs):
+            raise OSError("injected ledger write failure")
+
+        with monkeypatch.context() as m:
+            m.setattr(sl.store, "replace_bytes", fail_save)
+            assert rig.call("POST", "/api/pool", remove, bob)[0].status == 507
+        assert not stored.exists()
+        assert len(ledger.entries()) == 1
+        before = list(rig.calls)
+        assert rig.call("POST", "/api/pool", play, alice)[0].status == 404
+        assert rig.calls == before
+        assert rig.call("POST", "/api/pool", remove, bob)[0].status == 200
+        for session in (alice, bob):
+            response, doc = rig.call("GET", "/api/pool?kind=video", headers=session)
+            assert response.status == 200
+            assert all(row["id"] != item_id for row in doc["items"])
+            assert doc["counts"]["video"] == 1
+        assert sl.ShareLedger(tmp_path).entries() == []
+    finally:
+        rig.close()
+
+
 def test_panels_are_served_once_without_external_assets():
     page = portal._page().decode("utf-8")
     assert page.count('id="mediaPanel"') == 1 and page.count('id="netMap"') == 1
