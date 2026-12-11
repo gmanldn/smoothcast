@@ -139,6 +139,17 @@ def test_driver_is_correct_against_in_process_room(tmp_path):
     from browser_journeys import Room
     media = [e2e.tiny_wav(tmp_path / f"c{i}.wav") for i in range(3)]
     room = Room([])
+    # The journey host models no receiver identity, so give it the one the real
+    # owner publishes (#5291): the same 64-hex id on the target route and in the gate.
+    confirmed = "ab" * 32
+    room.app._portal_upload_target = lambda: {"receiver": room.app.receiver, "target_id": confirmed,
+                                              "active": False}
+    served = room.server.dispatch
+
+    def dispatch(action, payload):
+        return room.app._portal_upload_target() if action == "upload_target" else served(action, payload)
+
+    room.server.dispatch = dispatch
     probe = mock.Mock(has_video=False, audio_streams=[mock.Mock()], is_audio_only=True,
                       duration=0.2)
     try:
@@ -149,6 +160,7 @@ def test_driver_is_correct_against_in_process_room(tmp_path):
                 client.upload(path)
         ids = client.queue_ids()
         assert len(ids) == 3
+        assert client.device_target() == confirmed
         status, refused, _ = client.request(
             "POST", "/api/action", {"action": "queue_play", "id": ids[0], "cast_target": "0" * 64})
         assert status == 409 and "Confirm Play to Device" in refused["error"], (

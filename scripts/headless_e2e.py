@@ -393,17 +393,26 @@ class PortalClient:
         assert status in (200, 202), f"{action} returned {status}: {data}"
         return data
 
-    def device_target(self) -> str:
-        """The confirmed playback device id, read exactly as the room page does (#5291)."""
-        status, data, _ = self.request("POST", "/api/uploads/target", {})
+    def device_target(self, *, wait: float = 0.0) -> str:
+        """The confirmed playback device id, read exactly as the room page does (#5291).
+
+        ``wait`` bounds how long a just-selected receiver may take to report reachable
+        (the first status poll); the route answers 409 until then.
+        """
+        deadline = time.monotonic() + wait
+        while True:
+            status, data, _ = self.request("POST", "/api/uploads/target", {})
+            if status != 409 or time.monotonic() >= deadline:
+                break
+            time.sleep(0.2)
         assert status == 200, f"uploads/target returned {status}: {data}"
         assert data["receiver"] and len(data["target_id"]) == 64, data
         return data["target_id"]
 
-    def play_queue_item(self, item_id: str, *, target: str | None = None) -> dict:
+    def play_queue_item(self, item_id: str, *, target: str | None = None, wait: float = 0.0) -> dict:
         """Play an Up Next row the way the page does: confirm the device, then play on it."""
         return self.action("queue_play", id=item_id,
-                           cast_target=self.device_target() if target is None else target)
+                           cast_target=self.device_target(wait=wait) if target is None else target)
 
     def queue_edit(self, action: str, **fields) -> dict:
         """Revision-checked queue edit (remove/move) with a fresh command id."""

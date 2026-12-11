@@ -101,7 +101,7 @@ def test_discover_select_play_and_reconnect_after_restart():
         status, data, _ = client.request("POST", "/api/receivers", {"op": "select", "id": rows[0]["id"]})
         assert status == 200 and data["selected"] == "Fake TV"
         assert receivers(client)[0]["selected"] is True
-        client.play_queue_item(item)
+        client.play_queue_item(item, wait=60)
         assert client.state()["active"] is True
         wait_for(lambda: any(p.get("type") == "LOAD" for _, p in receiver.calls), timeout=120)
 
