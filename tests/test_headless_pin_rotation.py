@@ -80,3 +80,63 @@ def test_a_failed_republish_is_logged_and_the_new_pin_stays_in_force(served, mon
 def test_without_a_listener_the_pin_is_still_kept_in_step(served):
     served.server.pin_rotated("975310")
     assert served.pin == "975310"
+
+
+def test_a_persistent_republish_failure_withdraws_the_stale_pin_endpoint(served, monkeypatch):
+    import daemon_launch
+    cleared, calls = [], []
+    monkeypatch.setattr(daemon_launch, "clear_endpoint", lambda *a, **k: cleared.append(True))
+    monkeypatch.setattr(error_log, "log", lambda *a, **k: None)
+
+    def broken(_pin):
+        calls.append(_pin)
+        raise OSError("disk full")
+
+    served.on_pin_rotated = broken
+    served.server.pin_rotated("135791")
+    assert served.pin == "135791"
+    assert calls == ["135791", "135791"]  # one retry
+    assert cleared == [True]
+
+
+def test_a_transient_republish_failure_is_retried_and_nothing_is_withdrawn(served, monkeypatch):
+    import daemon_launch
+    cleared, published = [], []
+    monkeypatch.setattr(daemon_launch, "clear_endpoint", lambda *a, **k: cleared.append(True))
+
+    def flaky(pin):
+        if not published:
+            published.append("failed")
+            raise OSError("try again")
+        published.append(pin)
+
+    served.on_pin_rotated = flaky
+    served.server.pin_rotated("864209")
+    assert published == ["failed", "864209"] and cleared == []
+
+
+def test_a_successful_republish_withdraws_nothing(served, monkeypatch):
+    import daemon_launch
+    cleared = []
+    monkeypatch.setattr(daemon_launch, "clear_endpoint", lambda *a, **k: cleared.append(True))
+    served.on_pin_rotated = lambda pin: None
+    served.server.pin_rotated("102938")
+    assert cleared == []
+
+
+def test_withdrawal_failure_never_masks_the_original_error_log(served, monkeypatch):
+    import daemon_launch
+    logged = []
+    monkeypatch.setattr(error_log, "log", lambda message, *, exc_info=False, code=None: logged.append(code))
+
+    def boom(*a, **k):
+        raise OSError("cannot unlink")
+
+    monkeypatch.setattr(daemon_launch, "clear_endpoint", boom)
+
+    def broken(_pin):
+        raise OSError("disk full")
+
+    served.on_pin_rotated = broken
+    served.server.pin_rotated("555555")
+    assert logged == ["runtime.background_job_failed"]
