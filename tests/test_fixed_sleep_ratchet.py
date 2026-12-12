@@ -13,6 +13,7 @@ TESTS = pathlib.Path(__file__).parent
 ALLOWED = {
     "test_browser_journeys_wait_pump.py": 1,
     "test_live_pane_contract.py": 6,
+    "test_major_browser_journeys_devices.py": 1,  # negative hold: a guest must NOT show the Receivers panel past its 2 s role gate (#5111)
     "test_major_browser_journeys_guest_daemon.py": 1,
     "test_major_browser_journeys_guest_smooth.py": 2,
     "test_major_browser_journeys_host_notice.py": 2,
@@ -20,6 +21,9 @@ ALLOWED = {
     "test_major_browser_journeys_panes.py": 1,
     "test_major_browser_journeys_requests.py": 5,
     "test_major_browser_journeys_settings.py": 1,
+    # 250 ms steps of a bounded poll for the refused update requests, plus a 1.5 s settle for the
+    # failed read to render (#3987).
+    "test_major_browser_journeys_update.py": 2,
     "test_portal_guest_upload_smoke.py": 4,
     "test_portal_live_external.py": 2,
     "test_portal_queue_browser.py": 1,
