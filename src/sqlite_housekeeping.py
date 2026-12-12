@@ -8,7 +8,7 @@ newest one is older than ``interval`` seconds, so a restart never re-backs-up.
 from __future__ import annotations
 
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -55,7 +55,7 @@ def housekeep(db: Path | str, backup_dir: Path | str, *,
     return result
 
 
-def housekeep_many(dbs: list[Path | str], *, busy: Callable[[], bool] = lambda: False,
+def housekeep_many(dbs: Sequence[Path | str], *, busy: Callable[[], bool] = lambda: False,
                    wall: Callable[[], float] = time.time,
                    interval: float = BACKUP_INTERVAL, keep: int = BACKUP_KEEP) -> dict[str, dict[str, Any]]:
     """Run ``housekeep`` per database (backups in ``<db dir>/backups``); one failure never blocks the rest."""
