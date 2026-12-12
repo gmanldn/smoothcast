@@ -6,6 +6,7 @@ PUT /api/transfers/<id>/data, POST /api/transfers/<id>/finalise, DELETE /api/tra
 """
 from __future__ import annotations
 
+import json
 import re
 import secrets
 
@@ -45,10 +46,30 @@ def guard(host: str | None, origin: str | None, on_lan: bool) -> tuple[int, dict
 
 
 class Transfers:
-    def __init__(self, clock, rng=None) -> None:
+    def __init__(self, clock, rng=None, journal=None) -> None:
         self.clock, self.rng = clock, rng or (lambda: secrets.token_hex(16))
         self.s: dict[str, dict] = {}
         self.ops: dict[tuple, str] = {}
+        self.journal = journal
+        if journal is not None:
+            self._restore(journal)
+
+    def _restore(self, journal) -> None:
+        """Rebuild unfinished transfers; resume continues from the committed offset (#5763)."""
+        for tid, row in journal.restore().items():
+            try:
+                x = json.loads(row["meta"])
+            except (TypeError, ValueError):
+                journal.forget(tid)
+                continue
+            if row["done"] or x.get("id") != tid:
+                continue
+            x["fp"] = tuple(x["fp"])
+            x["received_bytes"] = x["durable_bytes"] = row["committed"]
+            x["state"] = "negotiating" if not row["committed"] else "transferring"
+            x["expires_at"] = self.clock() + IDLE_TTL_S
+            self.s[tid] = x
+            self.ops[(x["owner"], x["op"])] = tid
 
     # ---- helpers
     def _pending_bytes(self) -> int:
@@ -66,6 +87,8 @@ class Transfers:
 
     def _end(self, x, state, error=None) -> None:
         x["state"], x["error"] = state, error
+        if self.journal is not None:
+            self.journal.forget(x["id"])
 
     def _touch(self, x) -> None:
         x["expires_at"] = self.clock() + IDLE_TTL_S
@@ -122,6 +145,9 @@ class Transfers:
              "early_stream": bool(body.get("early_stream")), "error": None, "expires_at": self.clock() + IDLE_TTL_S}
         self.s[tid] = x
         self.ops[(owner, op)] = tid
+        if self.journal is not None:
+            self.journal.begin(tid, owner=owner, size=size, digest=digest,
+                               meta=json.dumps({**x, "op": op}))
         return 201, self._view(x)
 
     def get(self, owner: str, tid: str) -> tuple[int, dict]:
@@ -153,6 +179,8 @@ class Transfers:
         x = self.s.get(tid)
         if x and x["state"] not in TERMINAL and isinstance(n, int) and not isinstance(n, bool):
             x["durable_bytes"] = max(x["durable_bytes"], min(n, x["received_bytes"]))
+            if self.journal is not None:
+                self.journal.commit(tid, x["durable_bytes"])
 
     def resume(self, owner: str, tid: str) -> tuple[int, dict]:
         """HEAD/status for resume: the client restarts at durable_bytes; unflushed bytes are discarded."""
@@ -181,6 +209,9 @@ class Transfers:
             return err(422, "digest_mismatch", "The file arrived damaged. Please send it again.")
         x["durable_bytes"] = x["size"]
         x["state"] = "ready"
+        if self.journal is not None:
+            self.journal.commit(tid, x["size"])
+            self.journal.complete(tid, computed_digest)
         self._touch(x)
         return 200, self._view(x)
 
