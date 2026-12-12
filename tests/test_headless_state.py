@@ -196,3 +196,23 @@ def test_a_long_but_valid_queued_path_survives_save_and_restore(tmp_path):
     offer = headless_state.QueueCheckpoint(owner, path).restore()
     assert [row["item"] for row in owner.room.snapshot()["queue"]["items"]] == [str(media)]
     assert offer["restored"] == 1 and "rejected" not in offer
+
+
+def test_restore_says_on_the_console_when_the_room_refused_saved_items(tmp_path, capsys):
+    first, second = _media(tmp_path, "one.wav", "two.wav")
+    path = tmp_path / "room-checkpoint.json"
+    room_checkpoint.write_checkpoint(path, [first, second])
+    owner = headless_owner.HeadlessOwner()
+    real = owner.room.command
+    owner.room.command = lambda c: ({"ok": False, "reason": "x"} if c.get("item") == second else real(c))
+    headless_state.QueueCheckpoint(owner, path).restore()
+    err = capsys.readouterr().err
+    assert "restored 1 queued item(s)" in err and "1 refused by the room" in err
+
+
+def test_a_clean_restore_prints_nothing(tmp_path, capsys):
+    (item,) = _media(tmp_path, "one.wav")
+    path = tmp_path / "room-checkpoint.json"
+    room_checkpoint.write_checkpoint(path, [item])
+    headless_state.QueueCheckpoint(headless_owner.HeadlessOwner(), path).restore()
+    assert capsys.readouterr().err == ""
