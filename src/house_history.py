@@ -57,6 +57,8 @@ class History:
 
     def _load(self) -> None:
         """Best-effort restore; any unreadable, oversized or hostile file starts an empty history."""
+        if self.path is None:
+            return
         try:
             with self.path.open("rb") as stream:
                 raw = stream.read(MAX_FILE_BYTES + 1)
