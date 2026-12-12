@@ -3,7 +3,7 @@ from dataclasses import replace
 
 import pytest
 
-from portal_local_progressive import Fragment, Publication
+from portal_local_progressive import Fragment, Publication, playlist
 
 GEN = "a"*64
 OTHER = "b"*64
@@ -112,3 +112,25 @@ def test_cancel_revokes_all_serving_and_late_publication():
 def test_invalid_limits(kwargs):
     with pytest.raises(ValueError):
         Publication(GEN, **kwargs)
+
+
+def test_playlist_lists_only_published_and_ends_only_when_complete():
+    p = ledger(startup_ms=1000)
+    assert playlist(p.snapshot(GEN), "tok") is None  # preparing
+    p.publish(GEN, fragment(0, 0, 1500))
+    text = playlist(p.snapshot(GEN), "tok")
+    assert "EVENT" in text and "#EXT-X-ENDLIST" not in text
+    assert "tok/0.m4s" in text and "tok/1.m4s" not in text
+    assert '#EXT-X-MAP:URI="tok/init.mp4"' in text and "#EXT-X-TARGETDURATION:2" in text
+    p.finish(GEN, 1500)
+    done = playlist(p.snapshot(GEN), "tok")
+    assert "VOD" in done and done.rstrip().endswith("#EXT-X-ENDLIST")
+
+
+def test_playlist_refuses_cancelled_or_unsafe_token():
+    p = ledger(startup_ms=1000)
+    p.publish(GEN, fragment(0, 0, 1500))
+    assert playlist(p.snapshot(GEN), "../x") is None
+    assert playlist(p.snapshot(GEN), "") is None
+    p.cancel()
+    assert playlist(p.snapshot(GEN), "tok") is None
