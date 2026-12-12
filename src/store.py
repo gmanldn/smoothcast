@@ -150,7 +150,7 @@ def promote_file(src: Path | str, dst: Path | str, *, durable: bool = True,
         if mode is not None:
             os.chmod(source, mode)
         _replace(source, target)
-    except BaseException:
+    except BaseException:  # noqa: BLE001, RUF100 - clean up the partial, then re-raise unchanged
         if not keep_source:
             try:
                 os.unlink(source)
@@ -212,7 +212,7 @@ def replace_bytes(path: Path | str, payload: bytes, *, durable: bool = True,
         if before_replace is not None:
             before_replace()
         _replace(name, target)
-    except BaseException:
+    except BaseException:  # noqa: BLE001, RUF100 - remove the temp file, then re-raise unchanged
         try:
             os.unlink(name)
         except OSError:
@@ -260,7 +260,7 @@ def create_exclusive(path: Path | str, payload: bytes, *, mode: int = 0o600,
                     handle.flush()
                     if durable:
                         os.fsync(handle.fileno())
-            except BaseException:
+            except BaseException:  # noqa: BLE001, RUF100 - never leave a torn target for the next creator
                 try:
                     os.unlink(target)
                 except OSError:
@@ -396,7 +396,7 @@ class Store:
                 import errors
                 errors.record("app.store_future_schema",
                               {"file": self.path.name, "found": str(found)[:16], "supported": self.schema})
-            except Exception:
+            except Exception:  # noqa: BLE001, RUF100 - diagnostics must never block start-up
                 logging.getLogger(__name__).debug("could not record app.store_future_schema", exc_info=True)
 
     def _quarantine(self) -> None:
@@ -410,7 +410,7 @@ class Store:
         try:
             import errors
             errors.record("app.store_corrupt_set_aside", {"file": self.path.name})
-        except Exception:
+        except Exception:  # noqa: BLE001, RUF100 - diagnostics must never block start-up
             logging.getLogger(__name__).debug("could not record app.store_corrupt_set_aside", exc_info=True)
 
     def write(self, data: dict[str, Any], *, raise_errors: bool = False) -> bool:
