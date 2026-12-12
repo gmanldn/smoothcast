@@ -188,6 +188,31 @@ class PromotionState:
         if all(q["key"] != key for q in data["queue"]):
             data["queue"].append({"key": key, "kind": kind, "at": self._clock()})
 
+    def _queue_promotion(self, data: dict, sha: str, version: str) -> None:
+        """One pending promotion is enough; the next full snapshot covers its ancestors.
+
+        A delayed tick must not replace a newer observed version. Optional work
+        stays in FIFO order, and neither the admitted pin nor the latch changes.
+        Legacy unversioned promotion entries are superseded by a versioned tick.
+        """
+        latest = data["latest_develop"]
+        if latest:
+            incoming = tuple(map(int, version.split(".")))
+            remembered = tuple(map(int, latest["version"].split(".")))
+            if incoming < remembered:
+                sha, version = latest["sha"], latest["version"]
+            elif incoming == remembered and sha != latest["sha"]:
+                raise StateError("ambiguous promotion snapshot at the same version")
+        data["latest_develop"] = {"sha": sha, "version": version}
+        queue = data["queue"]
+        pending = next((q for q in queue if q["kind"] == "promotion"
+                        and q["key"] == sha), None)
+        data["queue"] = [q for q in queue if q["kind"] != "promotion"]
+        if pending is None:
+            pending = {"key": sha, "kind": "promotion", "at": self._clock()}
+        pending["version"] = version
+        data["queue"].insert(0, pending)
+
     def enqueue(self, key: str, kind: str = "promotion") -> None:
         data = self._load()
         self._enqueue(data, key, kind)
@@ -220,7 +245,7 @@ class PromotionState:
         if data["state"] == LATCHED and data["recovery"] \
                 and data["recovery"]["sha"] == sha:
             return Admission(True, False, LATCHED)
-        self._enqueue(data, sha, "promotion")
+        self._queue_promotion(data, sha, version)
         self._save(data)
         return Admission(False, True, data["state"])
 
@@ -392,6 +417,10 @@ class PromotionState:
             resolved = data["blocker"]["ticket"]
         else:
             raise StateError("release does not match the admitted or recovery sha")
+        pin = data["recovery"] or data["snapshot"]
+        qualified = tuple(map(int, pin["version"].split(".")))
+        data["queue"] = [q for q in data["queue"] if q["kind"] != "promotion"
+                         or (q.get("version") and tuple(map(int, q["version"].split("."))) > qualified)]
         data.update(state=IDLE, snapshot=None, blocker=None, recovery=None)
         self._save(data)
         self._emit(data, strict=False)

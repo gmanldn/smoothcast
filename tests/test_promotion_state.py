@@ -295,3 +295,47 @@ def test_cli_roundtrip(path, capsys):
     assert ps.main(base + ["fail", "--sha", A, "--kind", "timeout", "--lane", "l"]) == 0
     capsys.readouterr()
     assert ps.main(base + ["admit", "--sha", B, "--version", "2.7.760"]) == 3  # held
+
+def test_held_promotion_burst_coalesces_and_preserves_optional_work(path):
+    m = machine(path)
+    m.request(A, "2.7.759")
+    m.record_failure(A, "test_failure", "browser")
+    m.enqueue("optional:browser", kind="optional")
+    for version in range(760, 1060):
+        assert not m.request(f"{version:040x}", f"2.7.{version}").admitted
+    newer = f"{1059:040x}"
+    fresh = machine(path)
+    fresh.request(B, "2.7.760")  # delayed tick after restart
+    status = fresh.status()
+    assert status["state"] == ps.LATCHED
+    assert status["blocker"]["sha"] == A and status["recovery"] is None
+    assert [(q["key"], q["kind"]) for q in status["queue"]] == [
+        (newer, "promotion"), ("optional:browser", "optional")]
+    assert status["latest_develop"] == {"sha": newer, "version": "2.7.1059"}
+
+
+def test_legacy_queue_compacted_and_recovery_prunes_only_superseded(path):
+    m = machine(path)
+    m.request(A, "2.7.759")
+    m.record_failure(A, "test_failure", "browser")
+    m.enqueue("optional:one", kind="optional")
+    for version in range(760, 765):
+        m.enqueue(f"{version:040x}")
+    m.request(B, "2.7.765")
+    m.begin_recovery(B, "2.7.765", "owner", "fix")
+    m.request(C, "2.7.766")
+    assert m.release(B).state == ps.IDLE
+    assert [q["key"] for q in m.status()["queue"]] == [C, "optional:one"]
+    m.request(C, "2.7.766")
+    m.release(C)
+    assert [q["key"] for q in m.status()["queue"]] == ["optional:one"]
+
+
+def test_same_version_different_sha_does_not_corrupt_pending_snapshot(path):
+    m = machine(path)
+    m.request(A, "2.7.759")
+    m.request(B, "2.7.760")
+    before = m.status()
+    with pytest.raises(ps.StateError):
+        m.request(C, "2.7.760")
+    assert m.status() == before
