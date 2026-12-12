@@ -294,7 +294,9 @@ def test_the_unpacked_tree_is_published_and_verified_once(tmp_path, monkeypatch)
     monkeypatch.setattr(mf, "verify_stage", lambda path, tip: seen.append((path, tip)))
     stage, _tip = _acquire(tmp_path)
     assert seen == [(stage, TIP)]
-    assert (stage / "src" / "version.py").read_text() == "MAJOR = 2"
+    _f = (stage / "src" / "version.py")
+    _got = _f.read_text()
+    assert _got == "MAJOR = 2"
 
 
 def test_the_archive_is_unpacked_with_the_commit_prefix_stripped(tmp_path, monkeypatch):
