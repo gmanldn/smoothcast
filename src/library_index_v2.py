@@ -544,7 +544,9 @@ class LibraryIndexer:
             try:
                 self.scan_all()
             except Exception:  # Never let indexing take the app down.  # noqa: BLE001 - indexing must never take the app down
-                pass
+                import error_log
+                error_log.log_throttled("library.scan", error_log.site_tag(error_log.SITE_OTHER)
+                                        + "Library scan failed", code="runtime.background_job_failed")
             self.housekeep()
             waited = 0.0
             while (waited < self.rescan_seconds and not self._wake.is_set()
