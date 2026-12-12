@@ -66,6 +66,7 @@ jobs:
       qualify: ${{ steps.reserve.outputs.qualify }}
       previous_test: ${{ steps.plan.outputs.previous_test }}
       browser_weights: ${{ steps.browser-history.outputs.weights }}
+      reason: ${{ steps.plan.outputs.reason }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -729,3 +730,20 @@ jobs:
             gh workflow run qualify-test.yml --repo "$GITHUB_REPOSITORY" --ref develop \
               -f continuation=true -f strict="$STRICT"
           fi
+
+  # A plan that declines to qualify (superseded snapshot, already promoted,
+  # unchanged, saturated history) skips every lane yet concludes success. Say so
+  # visibly; this changes no conclusion or branch-protection semantics.
+  plan-only:
+    name: Declare plan-only run
+    needs: plan
+    if: always() && needs.plan.outputs.qualify != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Mark this run as plan-only (no lane ran)
+        env:
+          REASON: ${{ needs.plan.outputs.reason }}
+        run: |
+          echo "::notice::plan-only: ${REASON:-no reason declared} (no test or build lane ran; not a qualification)"
+          echo "plan-only: ${REASON:-no reason declared}" >> "$GITHUB_STEP_SUMMARY"
