@@ -5,6 +5,17 @@ import pytest
 import streamer
 
 
+def test_reset_progress_file_truncates_in_place_while_sampler_has_reader(tmp_path):
+    path = tmp_path / "progress.log"
+    path.write_text("out_time=00:00:04.000000\n", encoding="utf-8")
+
+    with path.open("rb") as reader:
+        streamer._reset_progress_file(path)
+        assert reader.read() == b""
+
+    assert path.read_bytes() == b""
+
+
 @pytest.mark.parametrize(("embedded_subtitle_index", "expected_timeout"), [
     (None, 30),
     (2, 90),
