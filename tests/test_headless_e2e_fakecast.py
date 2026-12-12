@@ -253,6 +253,20 @@ def own_processes(root: Path, name: str) -> list[str]:
     return found
 
 
+# How long a daemon's ffmpeg children may outlive its stop. Slack covers slow process
+# teardown on shared Windows runners; the failure message names what was still alive.
+FFMPEG_EXIT_WAIT = 5.0
+
+
+def assert_no_ffmpeg(root: Path, wait: float = FFMPEG_EXIT_WAIT) -> None:
+    began = time.monotonic()
+    if until(lambda: not own_processes(root, "ffmpeg"), wait):
+        return
+    alive = own_processes(root, "ffmpeg")
+    raise AssertionError(f"ffmpeg leaked: waited {time.monotonic() - began:.1f}s of {wait}s; "
+                         f"{len(alive)} still alive: {[a[:300] for a in alive]}")
+
+
 @pytest.fixture(scope="module")
 def fleet():
     """Daemons are slow to import, so start them together and share the wait."""
@@ -628,7 +642,7 @@ def test_scenario5_finish_auto_advances_and_stop_releases_with_no_leaked_ffmpeg(
     assert service.api("stop", timeout=TRANSPORT_WAIT)["result"]["accepted"] is True
     playback = service.status()["room"]["playback"]
     assert playback["owner"] is None and playback["status"] == "idle"
-    assert until(lambda: not own_processes(service.sandbox.root, "ffmpeg"), 5), "ffmpeg leaked"
+    assert_no_ffmpeg(service.sandbox.root)
 
 
 def test_scenario6_refused_load_and_receiver_drop_are_reported_not_silent(refused_load_service):
@@ -778,7 +792,7 @@ def test_scenario8_sigint_exits_cleanly_removes_the_socket_and_leaves_no_childre
     service.request_exit(signal.SIGINT)
     assert service.proc.wait(10) == 0, service.stderr()
     assert not service.socket.exists()
-    assert until(lambda: not own_processes(service.sandbox.root, "ffmpeg"), 5), "ffmpeg leaked"
+    assert_no_ffmpeg(service.sandbox.root)
 
 
 def test_scenario8_queue_is_restored_after_a_sigterm_restart(fleet):
@@ -818,7 +832,7 @@ def test_scenario8_sigterm_mid_play_stops_saves_state_and_restart_offers_checkpo
     )
     checkpoints = list(term.sandbox.root.rglob("room-checkpoint.json"))
     assert checkpoints and json.loads(checkpoints[0].read_text("utf-8")), "no state saved"
-    assert until(lambda: not own_processes(term.sandbox.root, "ffmpeg"), 5), "ffmpeg leaked"
+    assert_no_ffmpeg(term.sandbox.root)
     term.spawn()
     assert term.ready(), term.stderr()
     assert term.status()["room"].get("checkpoint"), "restart did not offer the checkpoint"
