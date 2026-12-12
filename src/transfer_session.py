@@ -62,6 +62,7 @@ class Transfers:
         """
         for tid, row in journal.restore().items():
             if row["done"]:
+                journal.forget(tid)  # finished before a crash: never restored, so do not keep the row
                 continue
             x = self._rebuild(tid, row)
             if x is None:
@@ -236,6 +237,8 @@ class Transfers:
         order = {"ready": ("playing", "completed"), "playing": ("completed",)}
         if x and state in order.get(x["state"], ()):
             x["state"] = state
+            if state == "completed" and self.journal is not None:
+                self.journal.forget(tid)  # finished rows are never restored; keep the journal bounded
             return True
         return False
 
