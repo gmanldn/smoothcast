@@ -104,3 +104,22 @@ def test_predicted_gain_reduction_matches_decoded_ffmpeg_output():
         vals = struct.unpack(f"<{len(data) // 2}h", data)
         out = 20 * math.log10(max(abs(v) for v in vals[len(vals) // 2:]) / 32768.0)
         assert out - level == pytest.approx(dc.static_gain_db(settings, level), abs=1.0)
+
+
+def test_look_alike_preset_names_are_one_preset():
+    """An accent typed composed or decomposed, or a doubled space, names the same preset."""
+    book = dp.save_preset(dp.empty_book(), "Café Voice", {"ratio": 3})
+    book = dp.save_preset(book, "Café Voice", {"ratio": 5})
+    assert list(book["user"]) == ["Café Voice"]
+    assert book["user"]["Café Voice"]["ratio"] == dc.clamp({"ratio": 5})["ratio"]
+    book = dp.save_preset(book, "Café   Voice", {"ratio": 4})
+    assert list(book["user"]) == ["Café Voice"]
+    assert book["active"] == "Café Voice"
+
+
+def test_distinct_preset_names_stay_distinct_and_reserved_names_still_refuse():
+    book = dp.save_preset(dp.empty_book(), "Café", {})
+    book = dp.save_preset(book, "Cafe", {})
+    assert sorted(book["user"]) == ["Cafe", "Café"]
+    with pytest.raises(ValueError, match="reserved"):
+        dp.save_preset(book, "BROADCAST", {})

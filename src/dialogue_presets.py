@@ -12,6 +12,7 @@ from pathlib import Path
 
 import dialogue_compressor as dc
 import store
+from name_key import name_key
 
 VERSION = 1
 MAX_USER = 32
@@ -47,10 +48,10 @@ def save_preset(book, name, settings) -> dict:
     label = clean_name(name)
     if not label:
         raise ValueError("preset name is empty")
-    if label.casefold() in {k.casefold() for k in dc.PRESETS}:
+    if name_key(label) in {name_key(k) for k in dc.PRESETS}:
         raise ValueError("preset name is reserved")
     user = dict(book.get("user", {}))
-    existing = next((k for k in user if k.casefold() == label.casefold()), None)
+    existing = next((k for k in user if name_key(k) == name_key(label)), None)
     if existing is None and len(user) >= MAX_USER:
         raise ValueError("preset limit reached")
     user[existing or label] = dc.clamp(settings)
