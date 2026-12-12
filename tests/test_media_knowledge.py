@@ -410,3 +410,30 @@ def test_corrupt_knowledge_is_set_aside_but_busy_is_not(tmp_path):
     assert len(list(tmp_path.glob("*.corrupt-*"))) == 1
     fresh.put(key, 6480)
     assert fresh.get(key) == 6480
+
+
+def test_every_knowledge_connection_uses_the_shared_interactive_budget(tmp_path, monkeypatch):
+    import sqlite3
+
+    import sqlite_busy
+
+    budgets, raw = [], []
+    real_bounded, real_connect = sqlite_busy.connect_bounded, sqlite3.connect
+
+    def bounded(database, budget="background", **kwargs):
+        budgets.append(budget)
+        return real_bounded(database, budget, **kwargs)
+
+    def connect(*args, **kwargs):
+        raw.append(args)
+        return real_connect(*args, **kwargs)
+
+    monkeypatch.setattr(sqlite_busy, "connect_bounded", bounded)
+    monkeypatch.setattr(sqlite3, "connect", connect)
+    path = tmp_path / "knowledge.sqlite3"
+    key = identity_key(query=("film", "deadpool", 2024, 0))
+    MediaKnowledge(path).put(key, 6480)
+    assert MediaKnowledge(path).get(key) == 6480  # a fresh instance reads from disk
+    assert len(budgets) >= 2  # one writer connection and one read-only connection
+    assert set(budgets) == {"interactive"}
+    assert len(raw) == len(budgets)
