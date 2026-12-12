@@ -26,6 +26,7 @@ import error_log
 import headless_pace
 import headless_position
 import reliability_metrics
+import low_end_policy
 import streamer
 import settings
 from pychromecast_backend import PyChromecastBackend
@@ -213,7 +214,7 @@ class CastReceiverPort:
         session = None
         try:
             session = self._session_factory()
-            quality = self.pace.quality(media, cfg["quality"])  # lighter once stepped down
+            quality = self.pace.quality(media, low_end_policy.starting_quality(cfg, info))  # lighter once stepped down
             session.start_transcode(
                 info, start, device=device, quality=quality, audio_profile=cfg["audio"],
                 subs_file=None, burn_subs=False,
