@@ -303,6 +303,33 @@ def test_compressor_presets_use_real_settings_and_show_the_actual_parameters(tab
     page.locator("#audioPresetDetails").wait_for(state="hidden")
 
 
+def test_preset_navigation_and_ab_drive_the_real_setting(tab):
+    page = tab(1440, 1000, "dark")
+    selector = page.locator("#audioSetting-compressor_preset")
+    selector.select_option("broadcast")
+    page.locator("#audioPresetNav").wait_for(state="visible")
+    page.locator("#audioPresetNext").click()
+    assert selector.input_value() == "warm"
+    page.locator("#audioPresetPrev").click()
+    page.locator("#audioPresetPrev").click()
+    assert selector.input_value() == "legacy"
+    page.locator("#audioPresetPrev").click()
+    assert selector.input_value() == "music_gentle"  # wraps
+    assert page.locator("#audioAbALoad").is_disabled()
+    assert "empty" in page.locator("#audioAbALoad").inner_text()
+    page.locator("#audioAbAStore").click()
+    selector.select_option("late_night")
+    page.locator("#audioAbBStore").click()
+    page.locator("#audioAbALoad").click()
+    assert selector.input_value() == "music_gentle"
+    page.locator("#audioAbBLoad").click()
+    assert selector.input_value() == "late_night"
+    saved = [value for key, value in page.evaluate("window.audioSaved") if key == "compressor_preset"]
+    assert saved[-2:] == ["music_gentle", "late_night"]
+    page.locator("#audioSetting-audio").select_option("night")
+    page.locator("#audioPresetNav").wait_for(state="hidden")
+
+
 @pytest.mark.parametrize("width", [320, 768, 1280])
 def test_console_modules_follow_approved_order_without_overflow_and_meters_are_labelled(tab, width):
     page = tab(width, 900, "dark")
