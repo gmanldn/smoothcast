@@ -474,7 +474,7 @@ class CastReceiverPort:
             return False
         if command in ("seek", "volume"):
             if (isinstance(value, bool) or not isinstance(value, (int, float))
-                    or not math.isfinite(value) or value < 0):
+                    or not 0 <= value < 1e12):
                 return False
             args = (("seek", str(float(value))) if command == "seek"
                     else ("volume", str(max(0, min(100, round(value * 100))))))
