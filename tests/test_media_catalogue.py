@@ -238,3 +238,27 @@ def test_digest_file_opens_in_binary_mode_for_windows(tmp_path, monkeypatch):
         result = MediaCatalogue.digest_file(path)
     assert result == (hashlib.sha256(payload).hexdigest(), len(payload))
     assert len(seen) == 1 and Path(seen[0][0]) == path and seen[0][1] & binary
+
+
+def test_every_catalogue_connection_uses_the_shared_background_budget(tmp_path, monkeypatch):
+    import sqlite_busy
+
+    budgets, raw = [], []
+    real_bounded, real_connect = sqlite_busy.connect_bounded, sqlite3.connect
+
+    def bounded(database, budget="background", **kwargs):
+        budgets.append(budget)
+        return real_bounded(database, budget, **kwargs)
+
+    def connect(*args, **kwargs):
+        raw.append(args)
+        return real_connect(*args, **kwargs)
+
+    monkeypatch.setattr(sqlite_busy, "connect_bounded", bounded)
+    monkeypatch.setattr(sqlite3, "connect", connect)
+    catalogue = MediaCatalogue(tmp_path / "private" / "catalogue.sqlite3")
+    catalogue.create()
+    assert catalogue.get("media:1") is None
+    # create and get each open one connection, both through the helper.
+    assert budgets == ["background"] * 2
+    assert len(raw) == len(budgets)

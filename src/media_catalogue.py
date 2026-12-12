@@ -15,6 +15,7 @@ import sqlite3
 import stat
 
 import cache_privacy
+import sqlite_busy
 
 SCHEMA_VERSION = 1
 MAX_MEDIA_ID = 128
@@ -58,8 +59,7 @@ def _valid(record: MediaRecord) -> None:
 
 # Writers queue on BEGIN IMMEDIATE and each commit fsyncs (synchronous=FULL). Concurrent upload
 # completions waited longer than the old 0.25 s on a slow-fsync host and failed with a false
-# "could not save the media catalogue"; five seconds still bounds a genuinely stuck lock (#2142).
-BUSY_TIMEOUT_S = 5.0
+# "could not save the media catalogue"; the shared background budget (five seconds) still bounds a genuinely stuck lock (#2142).
 
 
 class MediaCatalogue:
@@ -71,8 +71,8 @@ class MediaCatalogue:
     def _connect(self) -> sqlite3.Connection:
         if self.path.is_symlink():
             raise ValueError("catalogue database must not be a symlink")
-        db = sqlite3.connect(self.path.as_uri() + "?mode=rw", uri=True,
-                             isolation_level=None, timeout=BUSY_TIMEOUT_S)
+        db = sqlite_busy.connect_bounded(self.path.as_uri() + "?mode=rw", "background",
+                                         uri=True, isolation_level=None)
         try:
             db.execute("PRAGMA synchronous=FULL")
             if db.execute("PRAGMA user_version").fetchone() != (SCHEMA_VERSION,):
@@ -87,7 +87,7 @@ class MediaCatalogue:
         descriptor = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         os.close(descriptor)
         try:
-            with closing(sqlite3.connect(self.path, isolation_level=None, timeout=BUSY_TIMEOUT_S)) as db:
+            with closing(sqlite_busy.connect_bounded(self.path, "background", isolation_level=None)) as db:
                 db.execute("PRAGMA synchronous=FULL")
                 db.execute("BEGIN IMMEDIATE")
                 db.execute("""CREATE TABLE media (
