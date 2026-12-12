@@ -13,6 +13,19 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 
 
+@pytest.fixture(autouse=True)
+def _launcher_tip_is_left_as_found():
+    """The refresh stub publishes the develop tip; it must not outlive the test that set it.
+
+    Checked at the start of every test, after the previous test's monkeypatch has been undone,
+    so a stray ``os.environ[...] =`` is named instead of silently reaching later tests.
+    """
+    key = "SMOOTHCAST_LATEST_DEVELOP_TIP"
+    leaked = os.environ.pop(key, None)
+    assert leaked is None, f"an earlier test leaked {key}={leaked!r} into the process environment"
+    yield
+
+
 @pytest.fixture
 def entry(monkeypatch, tmp_path_factory):
     # A private config root: the saved install-location pointer is per-user
@@ -65,7 +78,7 @@ def test_installed_wins_even_if_checkout_runtime_exists(entry, tmp_path, monkeyp
     def refresh(root, target, _running):
         assert root == installed and target == "linux"
         assert "SMOOTHCAST_LAUNCH_SOURCE" not in os.environ  # #3057: no checkout path to installed
-        os.environ["SMOOTHCAST_LATEST_DEVELOP_TIP"] = "b" * 40
+        monkeypatch.setenv("SMOOTHCAST_LATEST_DEVELOP_TIP", "b" * 40)
         return 0
 
     sys.modules["installed_update"].refresh.side_effect = refresh
@@ -301,16 +314,14 @@ def test_relaunched_build_does_not_repeat_remote_check(entry, monkeypatch):
     runtime.main.assert_called_once_with(["--web-daemon"], prechecked=True)
 
 
-def test_clean_start_names_latest_confirmed_develop_build(entry):
-    import os
-
+def test_clean_start_names_latest_confirmed_develop_build(entry, monkeypatch):
     module, runtime = entry
     module._installed_root.return_value = ROOT
     revision = "a" * 40
     sys.modules["checkout_refresh"].installed_revision.return_value = revision
 
     def refresh(*_args):
-        os.environ["SMOOTHCAST_LATEST_DEVELOP_TIP"] = revision
+        monkeypatch.setenv("SMOOTHCAST_LATEST_DEVELOP_TIP", revision)
         return 0
 
     sys.modules["installed_update"].refresh.side_effect = refresh
