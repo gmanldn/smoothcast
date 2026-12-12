@@ -36,3 +36,14 @@ def test_active_stream_never_moved_just_to_save_energy():
 def test_published_fields_are_sanitised():
     assert e.fields(True, 0.456, False) == {"on_battery": True, "cpu_load_1m": 0.5, "user_active": False}
     assert e.fields() == {} and e.fields("yes", "x", 1) == {} and e.fields(cpu_load_1m=True) == {} and e.fields(cpu_load_1m=-1) == {}
+
+
+def test_an_infinite_or_huge_load_is_capped_never_raised():
+    huge = float("inf")
+    assert e.score({"cpu_load_1m": huge}) == e.LOAD_CAP
+    assert e.score({"cpu_load_1m": 1e308}) == e.LOAD_CAP
+    assert e.score({"cpu_load_1m": float("nan")}) == 0
+    assert "cpu_load_1m" not in e.fields(cpu_load_1m=huge)
+    assert "cpu_load_1m" not in e.fields(cpu_load_1m=float("nan"))
+    picked = e.choose([{"id": "a", "cpu_load_1m": huge}, {"id": "b"}])
+    assert picked["id"] == "b"
