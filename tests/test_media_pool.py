@@ -240,6 +240,57 @@ def test_room_member_can_delete_another_members_managed_media(tmp_path):
         rig.close()
 
 
+def test_room_removal_refuses_queued_media_and_unknown_ids_over_http(tmp_path):
+    """Both browsers keep seeing queued media; removal succeeds once it is released (#5470)."""
+    import hashlib
+    import media_catalogue
+
+    rig = Rig(tmp_path)
+    try:
+        alice, bob = rig.login("Alice"), rig.login("Bob")
+        upload_id = "e" * 32
+        payload = b"room media"
+        stored = tmp_path / (upload_id + ".mkv")
+        stored.write_bytes(payload)
+        original = tmp_path / "library-original.mkv"
+        original.write_bytes(payload)
+        rig.server.uploads._media_catalogue().put(media_catalogue.MediaRecord(
+            upload_id, hashlib.sha256(payload).hexdigest(), len(payload),
+            "Film.mkv", "published", upload_id))
+        ledger = portal_pool.ledger_for(rig.server)
+        ledger.note_started(upload_id, "Film.mkv", len(payload), "Alice", "alice")
+        ledger.note_complete(upload_id)
+        item_id = sl.entry_id(upload_id)
+        remove = {"action": "remove", "id": item_id}
+
+        def rows(session):
+            doc = rig.call("GET", "/api/pool?kind=video", headers=session)[1]
+            return [row for row in doc["items"] if row["id"] == item_id]
+
+        for bogus in (str(original), "../" + upload_id, "f" * 32, sl.entry_id("f" * 32)):
+            assert rig.call("POST", "/api/pool", {"action": "remove", "id": bogus}, bob)[0].status == 404
+        assert stored.exists() and original.exists()
+
+        assert rig.server.uploads.pin_queue_paths([str(stored)])
+        assert rig.call("POST", "/api/pool", remove, bob)[0].status == 409
+        assert stored.exists()
+        for session in (alice, bob):
+            assert len(rows(session)) == 1
+
+        rig.server.uploads.confirm_queue_checkpoint()
+        rig.server.uploads.pin_queue_paths([])
+        assert rig.call("POST", "/api/pool", remove, bob)[0].status == 200
+        assert not stored.exists() and original.exists()
+        for session in (alice, bob):
+            assert rows(session) == []
+        assert rig.call("POST", "/api/pool", remove, alice)[0].status == 404
+        ledger.note_complete(upload_id)  # a late completion cannot resurrect the row
+        assert rows(alice) == []
+        assert sl.ShareLedger(tmp_path).entries() == []
+    finally:
+        rig.close()
+
+
 def test_stale_room_media_play_cannot_queue_missing_bytes(tmp_path):
     rig = Rig(tmp_path)
     try:
