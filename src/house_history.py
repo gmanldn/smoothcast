@@ -17,6 +17,7 @@ HIDDEN_TITLE = "Something"
 MAX_FILE_BYTES = 16 * 1024 * 1024        # a hostile or runaway file is refused, never slurped whole
 MAX_SEQ = 2 ** 53
 MAX_TS = 253402300799                    # 9999-12-31T23:59:59Z: later is not a renderable calendar day
+MIN_SANE_CLOCK, MAX_SANE_CLOCK = 1_577_836_800, 4_102_444_800   # 2020-01-01 .. 2100-01-01 UTC
 MAX_TZ_OFFSET_S = 14 * 3600             # the largest real UTC offset
 
 
@@ -74,7 +75,7 @@ class History:
 
     def start(self, room: dict, item: dict, resident: str | None = None) -> int:
         self.seq += 1
-        self.events.append({"seq": self.seq, "ts": self.clock(), "room_id": str(room.get("id", ""))[:64], "room": str(room.get("name", ""))[:60],
+        self.events.append({"seq": self.seq, "ts": self._now(), "room_id": str(room.get("id", ""))[:64], "room": str(room.get("name", ""))[:60],
                             "private_to": list(room.get("private_to") or [])[:20], "content_key": str(item.get("content_key", ""))[:128],
                             "title": str(item.get("title", ""))[:200], "resident": resident, "watched_seconds": None})
         self._prune()
@@ -113,8 +114,18 @@ class History:
         self._save()
         return True
 
+    def _now(self) -> float:
+        """The clock when plausible, else the newest recorded time (a bad clock must not poison the file)."""
+        now = self.clock()
+        if type(now) in (int, float) and MIN_SANE_CLOCK <= now <= MAX_SANE_CLOCK:
+            return now
+        return self.events[-1]["ts"] if self.events else float(MIN_SANE_CLOCK)
+
     def _prune(self) -> None:
-        cutoff = self.clock() - MAX_AGE_S
+        now = self.clock()
+        if type(now) not in (int, float) or not MIN_SANE_CLOCK <= now <= MAX_SANE_CLOCK:
+            return       # an unset, stepped or corrupt clock must never erase the house memory (NaN fails the range test)
+        cutoff = now - MAX_AGE_S
         self.events = [e for e in self.events if e["ts"] >= cutoff][-MAX_EVENTS:]
 
     def _save(self) -> None:
