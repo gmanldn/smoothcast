@@ -224,9 +224,48 @@ def resolve_blocker(api: Api, repo: str, number: int, sha: str) -> None:
 _LANE_KIND = {"failure": "test_failure", "cancelled": "cancelled", "skipped": "missing_evidence"}
 
 
+_LANE_PREFIX = (("regressions-", "regressions"), ("verify-", "verify"),
+                ("browser-journeys-", "browser"), ("browser-piece-", "browser"))
+_MAX_IDS = 200
+
+
+def failing_ids(junit_dir: str) -> dict:
+    """Failing test node IDs per lane from downloaded JUnit artifacts (#6861).
+
+    Directory names select the lane; unreadable or oversized reports contribute
+    nothing, so a lane without parseable evidence keeps an empty list (and the
+    recovery policy then demands owner approval rather than guessing).
+    """
+    import xml.etree.ElementTree as ET
+    found: dict = {}
+    root = Path(junit_dir)
+    if not root.is_dir():
+        return found
+    for directory in sorted(d for d in root.iterdir() if d.is_dir() and not d.is_symlink()):
+        lane = next((lane for prefix, lane in _LANE_PREFIX if directory.name.startswith(prefix)), None)
+        if lane is None:
+            continue
+        for report in sorted(directory.glob("*.xml")):
+            try:
+                if report.is_symlink() or report.stat().st_size > 32 * 1024 * 1024:
+                    continue
+                cases = ET.parse(report).getroot().iter("testcase")
+                for case in cases:
+                    if case.find("failure") is None and case.find("error") is None:
+                        continue
+                    ident = f"{case.get('classname', '')}::{case.get('name', '')}".strip(":")
+                    ids = found.setdefault(lane, [])
+                    if ident and ident not in ids and len(ids) < _MAX_IDS:
+                        ids.append(ident)
+            except (OSError, ET.ParseError):
+                continue
+    return found
+
+
 def conclude(machine: ps.PromotionState, sha: str, lanes: dict, promote: str,
              red_recorded: bool = False, run_url: Optional[str] = None,
-             resolve: Optional[Callable[[int], None]] = None) -> str:
+             resolve: Optional[Callable[[int], None]] = None,
+             test_ids: Optional[dict] = None) -> str:
     """Latch on the first lane or promoter outcome that is not a success; release
     the reservation only after a confirmed, unreported-red promotion."""
     problems = [(name, _LANE_KIND.get(result, "missing_evidence"))
@@ -236,7 +275,8 @@ def conclude(machine: ps.PromotionState, sha: str, lanes: dict, promote: str,
     elif red_recorded:
         problems.append(("promotion", "test_failure"))
     for lane, kind in problems:
-        machine.record_failure(sha, kind, lane=lane, run_url=run_url)
+        ids = (test_ids or {}).get(lane, ()) if kind == "test_failure" else ()
+        machine.record_failure(sha, kind, lane=lane, test_ids=ids, run_url=run_url)
     if problems:
         return "latched"
     released = machine.release(sha)
@@ -295,6 +335,7 @@ def main(argv: Optional[list] = None, api: Api = gh_api) -> int:
     done.add_argument("--promote", required=True)
     done.add_argument("--red-recorded", default="")
     done.add_argument("--run-url")
+    done.add_argument("--junit-dir", help="downloaded exact-SHA JUnit artifacts; failing IDs are recorded per lane")
     a = parser.parse_args(argv)
     gate = Gatekeeper(api, a.repo)
     machine = ps.PromotionState(gate.store, publish=gate.publish,
@@ -305,8 +346,9 @@ def main(argv: Optional[list] = None, api: Api = gh_api) -> int:
             print(f"admitted={'true' if admitted else 'false'}")
         elif a.cmd == "conclude":
             lanes = dict(item.split("=", 1) for item in a.lane)
+            ids = failing_ids(a.junit_dir) if a.junit_dir else None
             print(conclude(machine, a.sha, lanes, a.promote, a.red_recorded == "true", a.run_url,
-                           lambda n: resolve_blocker(api, a.repo, n, a.sha)))
+                           lambda n: resolve_blocker(api, a.repo, n, a.sha), ids))
         elif a.cmd in ("pull", "push"):
             _sync_files(gate, Path(a.dir), a.cmd)
         else:
