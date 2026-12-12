@@ -396,3 +396,262 @@ def test_bounce_successor_explicitly_disables_browser(tmp_path, monkeypatch):
     bounce._launch()
     assert len(calls) == 1
     assert calls[0]["env"]["SMOOTHCAST_NO_BROWSER"] == "1"
+
+
+def test_saved_playback_is_true_when_the_record_exists_or_cannot_be_read(tmp_path, monkeypatch):
+    record = tmp_path / "session.json"
+    monkeypatch.setattr(bounce, "_session_file", lambda: record)
+    assert bounce._saved_playback() is False           # no record: nothing to protect
+    record.write_text("{}")
+    assert bounce._saved_playback() is True            # a saved session blocks a plain update
+
+    class Unreadable:
+        def stat(self):
+            raise PermissionError("denied")
+
+    monkeypatch.setattr(bounce, "_session_file", lambda: Unreadable())
+    assert bounce._saved_playback() is True            # unknown ownership defers, never updates
+
+
+def test_unreadable_process_table_counts_as_running(monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(bounce.__file__).parent / "setup"))
+    import launch
+
+    monkeypatch.setattr(launch, "gui_instances", lambda **kw: [])
+    assert bounce._running() is False
+    monkeypatch.setattr(launch, "gui_instances", lambda **kw: [7])
+    assert bounce._running() is True
+
+    def broken(**kw):
+        raise OSError("process table unavailable")
+
+    monkeypatch.setattr(launch, "gui_instances", broken)
+    assert bounce._running() is True
+
+
+def test_two_primaries_get_no_quit_request_and_no_intent(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(bounce.__file__).parent / "setup"))
+    monkeypatch.syspath_prepend(str(Path(bounce.__file__).parent / "src"))
+    import launch
+    import paths
+    import restart_intent
+
+    asked = []
+    monkeypatch.setattr(launch, "gui_instances", lambda **kw: [1, 2])
+    monkeypatch.setattr(paths, "cache_dir", lambda home=None: tmp_path)
+    monkeypatch.setattr(bounce.subprocess, "run", lambda *a, **k: asked.append(a))
+    assert bounce._handoff_quit(timeout=0.1) is False
+    assert asked == []
+    assert not (tmp_path / restart_intent.NAME).exists()
+
+
+def test_a_refused_quit_request_is_not_a_handoff_even_if_the_primary_vanishes(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(bounce.__file__).parent / "setup"))
+    monkeypatch.syspath_prepend(str(Path(bounce.__file__).parent / "src"))
+    import launch
+    import paths
+    import restart_intent
+
+    seen = iter([[4242]])
+    monkeypatch.setattr(launch, "gui_instances", lambda **kw: next(seen, []))
+    monkeypatch.setattr(paths, "cache_dir", lambda home=None: tmp_path)
+    monkeypatch.setattr(bounce.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 1))
+    assert bounce._handoff_quit(timeout=0.5) is False
+    assert not (tmp_path / restart_intent.NAME).exists()
+
+
+def _stage_doubles(monkeypatch, tmp_path, *, stamp="2026-12-01", staged_name=None, probe=True):
+    monkeypatch.syspath_prepend(str(Path(bounce.__file__).parent / "setup"))
+    import managed_generations
+    import managed_probe
+    import managed_source
+
+    calls = []
+    monkeypatch.setattr(managed_source, "commit_display_date", lambda root, sha: stamp)
+    monkeypatch.setattr(managed_source, "export_manifest",
+                        lambda root, sha, scratch: calls.append("export") or [])
+    monkeypatch.setattr(managed_source, "require_free_space", lambda root, entries: None)
+    monkeypatch.setattr(managed_generations, "stage_local_snapshot",
+                        lambda *a, **k: calls.append("stage") or tmp_path / (staged_name or A))
+    monkeypatch.setattr(managed_probe, "default_probe", lambda gen, **kw: probe)
+    return calls
+
+
+def test_staging_refuses_unverifiable_timestamp_before_exporting_anything(monkeypatch, tmp_path, capsys):
+    calls = _stage_doubles(monkeypatch, tmp_path, stamp=None)
+    assert bounce._stage_handoff_target(tmp_path, A, tmp_path / "py") is False
+    assert calls == []
+    assert "playback is untouched" in capsys.readouterr().out
+
+
+def test_staging_refuses_a_generation_that_is_not_the_requested_sha(monkeypatch, tmp_path, capsys):
+    _stage_doubles(monkeypatch, tmp_path, staged_name=B)
+    assert bounce._stage_handoff_target(tmp_path, A, tmp_path / "py") is False
+    assert "does not match" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("probe", [False, None, 1])
+def test_staging_requires_the_health_probe_to_return_exactly_true(monkeypatch, tmp_path, probe):
+    _stage_doubles(monkeypatch, tmp_path, probe=probe)
+    assert bounce._stage_handoff_target(tmp_path, A, tmp_path / "py") is False
+
+
+def test_staging_accepts_a_verified_healthy_generation(monkeypatch, tmp_path):
+    calls = _stage_doubles(monkeypatch, tmp_path)
+    assert bounce._stage_handoff_target(tmp_path, A, tmp_path / "py") is True
+    assert calls == ["export", "stage"]
+
+
+def _managed_doubles(monkeypatch, tmp_path, *, runtime="py", installed="install"):
+    import contextlib
+    monkeypatch.syspath_prepend(str(Path(bounce.__file__).parent / "setup"))
+    import install_location
+    import managed_probe
+    import sc
+
+    events = []
+    root = tmp_path / installed if installed else None
+    monkeypatch.setattr(sc, "_target", lambda: "linux")
+    monkeypatch.setattr(sc, "_installed_root", lambda _platform: root)
+
+    @contextlib.contextmanager
+    def lock(path):
+        yield
+
+    monkeypatch.setattr(install_location, "update_lock", lock)
+    monkeypatch.setattr(managed_probe, "install_runtime",
+                        lambda _root: (tmp_path / runtime) if runtime else None)
+    monkeypatch.setattr(bounce, "_stage_handoff_target",
+                        lambda *a: events.append("stage") or True)
+    monkeypatch.setattr(bounce, "_activate_handoff_target",
+                        lambda *a: events.append("activate") or True)
+    monkeypatch.setattr(bounce, "_running", lambda: False)
+    monkeypatch.setattr(bounce, "_saved_playback", lambda: False)
+    return events
+
+
+def test_idle_managed_update_activates_only_after_staging(monkeypatch, tmp_path):
+    events = _managed_doubles(monkeypatch, tmp_path)
+    assert bounce._run_managed_update(A, handoff=False) == ("activated", (tmp_path / "install").resolve())
+    assert events == ["stage", "activate"]
+
+
+def test_managed_update_without_a_registered_install_changes_nothing(monkeypatch, tmp_path):
+    events = _managed_doubles(monkeypatch, tmp_path, installed=None)
+    assert bounce._run_managed_update(A, handoff=False) == ("preflight_failed", None)
+    assert events == []
+
+
+def test_managed_update_without_an_install_runtime_stages_nothing(monkeypatch, tmp_path):
+    events = _managed_doubles(monkeypatch, tmp_path, runtime=None)
+    state, _root = bounce._run_managed_update(A, handoff=False)
+    assert state == "preflight_failed"
+    assert events == []
+
+
+@pytest.mark.parametrize("running,saved", [(True, False), (False, True)])
+def test_plain_update_is_busy_when_the_app_or_a_saved_session_appears_first(monkeypatch, tmp_path, running, saved):
+    events = _managed_doubles(monkeypatch, tmp_path)
+    monkeypatch.setattr(bounce, "_running", lambda: running)
+    monkeypatch.setattr(bounce, "_saved_playback", lambda: saved)
+    state, _root = bounce._run_managed_update(A, handoff=False)
+    assert state == "busy"
+    assert events == []
+
+
+def test_a_session_that_appears_during_staging_defers_activation(monkeypatch, tmp_path):
+    events = _managed_doubles(monkeypatch, tmp_path)
+    answers = iter([False, True])                      # idle at the pre-check, saved after staging
+    monkeypatch.setattr(bounce, "_saved_playback", lambda: next(answers))
+    state, _root = bounce._run_managed_update(A, handoff=False)
+    assert state == "busy"
+    assert events == ["stage"]
+
+
+def test_a_busy_managed_update_is_not_reported_as_activated(monkeypatch, capsys):
+    monkeypatch.setattr(bounce, "_out", lambda *args: A if args[-1] == "HEAD" else B)
+    monkeypatch.setattr(bounce, "_git", lambda *a, **k: subprocess.CompletedProcess(a, 0, "", ""))
+    monkeypatch.setattr(bounce, "_saved_playback", lambda: False)
+    monkeypatch.setattr(bounce, "_running", lambda: False)
+    monkeypatch.setattr(bounce, "_trusted_provenance", lambda _t: True)
+    monkeypatch.setattr(bounce, "_run_managed_update", lambda t, *, handoff: ("busy", Path("install")))
+    monkeypatch.setattr(bounce, "_configured_channel", lambda: "develop")
+    launched = []
+    monkeypatch.setattr(bounce, "_launch", lambda: launched.append(True))
+    assert bounce.main([]) == 1
+    assert launched == []
+    assert "not activated" in capsys.readouterr().out
+
+
+def test_a_session_saved_after_planning_stops_the_current_build_launch(monkeypatch, capsys):
+    monkeypatch.setattr(bounce, "_out", lambda *args: A)
+    monkeypatch.setattr(bounce, "_git", lambda *a, **k: subprocess.CompletedProcess(a, 0, "", ""))
+    answers = iter([False, True])                      # none while planning, one before launching
+    monkeypatch.setattr(bounce, "_saved_playback", lambda: next(answers, True))
+    monkeypatch.setattr(bounce, "_running", lambda: False)
+    monkeypatch.setattr(bounce, "_prepare_install", lambda _t: True)
+    launched = []
+    monkeypatch.setattr(bounce, "_launch", lambda: launched.append(True))
+    assert bounce.main(["--local"]) == 1
+    assert launched == []
+    assert "untouched" in capsys.readouterr().out
+
+
+def _prepare_doubles(monkeypatch, tmp_path, *, revision=A, installed_version="1", checkout_version="1"):
+    monkeypatch.syspath_prepend(str(Path(bounce.__file__).parent / "setup"))
+    import checkout_refresh
+    import launch
+    import managed_startup
+    import sc
+
+    monkeypatch.setattr(sc, "_target", lambda: "linux")
+    monkeypatch.setattr(sc, "_installed_root", lambda _platform: tmp_path / "install")
+    monkeypatch.setattr(launch, "gui_instances", lambda **kw: [])
+    monkeypatch.setattr(managed_startup, "activated", lambda _root: False)
+    monkeypatch.setattr(checkout_refresh, "refresh", lambda *a: False)
+    monkeypatch.setattr(checkout_refresh, "installed_revision", lambda _root: revision)
+    monkeypatch.setattr(checkout_refresh, "read_version",
+                        lambda root: checkout_version if root == bounce.ROOT else installed_version)
+    monkeypatch.setattr(bounce, "_saved_playback", lambda: False)
+
+
+def test_prepare_install_accepts_only_a_matching_idle_install(monkeypatch, tmp_path, capsys):
+    _prepare_doubles(monkeypatch, tmp_path)
+    assert bounce._prepare_install(A) is True
+    _prepare_doubles(monkeypatch, tmp_path, revision=B)
+    assert bounce._prepare_install(A) is False         # stale revision is never launched
+    _prepare_doubles(monkeypatch, tmp_path, installed_version="1", checkout_version="2")
+    assert bounce._prepare_install(A) is False         # same revision, different version
+    capsys.readouterr()
+
+
+def test_prepare_install_defers_to_a_saved_session_unless_handing_off(monkeypatch, tmp_path, capsys):
+    _prepare_doubles(monkeypatch, tmp_path)
+    monkeypatch.setattr(bounce, "_saved_playback", lambda: True)
+    assert bounce._prepare_install(A) is False
+    assert bounce._prepare_install(A, handoff=True) is True
+    capsys.readouterr()
+
+
+def test_failed_activation_reports_false_and_success_reports_true(monkeypatch, tmp_path):
+    monkeypatch.syspath_prepend(str(Path(bounce.__file__).parent / "setup"))
+    import managed_activation
+
+    seen = []
+    monkeypatch.setattr(managed_activation, "activate", lambda *a, **k: seen.append(a))
+    assert bounce._activate_handoff_target(tmp_path, A, tmp_path / "py") is True
+    assert seen and seen[0][1] == A
+
+    def refuse(*a, **k):
+        raise RuntimeError("probe failed; rolled back")
+
+    monkeypatch.setattr(managed_activation, "activate", refuse)
+    assert bounce._activate_handoff_target(tmp_path, A, tmp_path / "py") is False
+
+
+def test_successor_is_detached_from_the_bouncing_session(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(bounce, "ROOT", tmp_path)
+    monkeypatch.setattr(bounce.subprocess, "Popen", lambda _args, **kw: calls.append(kw))
+    bounce._launch()
+    assert calls[0]["start_new_session"] is True
