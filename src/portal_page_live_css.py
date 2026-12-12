@@ -239,7 +239,7 @@ dialog#castConfirm .actions button{min-height:48px;min-width:0}
   #dashboard #homePanel #playback .np-overview{grid-template-columns:minmax(0,1fr) minmax(0,clamp(88px,29%,112px))}
   #dashboard #homePanel #playback .np-overview #livePoster,#dashboard #homePanel #playback .np-overview #nowArt{max-width:112px}
   #dashboard #homePanel #playback .home-actions .home-action{overflow-wrap:anywhere}
-  #playback .np-timeline{margin:6px 0;padding:var(--sc-space-xs) 9px}
+  #dashboard #homePanel #playback{padding:var(--sc-space-sm) 14px}#playback .room-heading{margin-bottom:var(--sc-space-xs)}#playback .np-timeline{margin:var(--sc-space-xs) 0;padding:var(--sc-space-xs) 9px}
 }
 @media(max-width:360px){#dashboard #homePanel #playback .home-actions{grid-template-columns:minmax(0,1fr)}}
 """
