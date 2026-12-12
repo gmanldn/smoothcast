@@ -168,3 +168,29 @@ def test_roundtrip_keeps_valid_history(tmp_path):
     hh.stop(hh.start(KIDS, FILM, "sam"), 300)
     again = mk(tmp_path / "h.json")[0]
     assert again.events == hh.events and again.seq == 1
+
+
+# --- hostile timestamps and offsets (#366) -----------------------------------------------------
+@pytest.mark.parametrize("ts", [1e18, 1e300, 253402300800, 2 ** 80])
+def test_event_with_out_of_calendar_ts_is_dropped_on_load(tmp_path, ts):
+    hh = _load(tmp_path, {"version": 1, "seq": 3, "events": [dict(GOOD, ts=ts), dict(GOOD, seq=4)]})
+    assert [e["seq"] for e in hh.events] == [4]
+
+
+@pytest.mark.parametrize("ts", [1e18, 1e300, -1e300, float("nan"), float("inf"), None, "x"])
+def test_group_by_day_room_survives_unrenderable_ts(ts):
+    good = dict(GOOD)
+    g = h.group_by_day_room([dict(good, ts=ts), good])
+    assert [d["day"] for d in g] == ["2023-11-14"] and len(g[0]["rooms"][0]["events"]) == 1
+
+
+@pytest.mark.parametrize("off", [float("nan"), float("inf"), 10 ** 12, -10 ** 12, "x", None])
+def test_group_by_day_room_ignores_hostile_tz_offset(off):
+    g = h.group_by_day_room([dict(GOOD)], off)
+    assert [d["day"] for d in g] == ["2023-11-14"]
+
+
+def test_group_by_day_room_applies_a_sane_tz_offset():
+    late = dict(GOOD, ts=1_700_000_000.0 + 3 * 3600)           # 2023-11-14 25:13 UTC -> next day at +3h
+    assert [d["day"] for d in h.group_by_day_room([late], 3 * 3600)] == ["2023-11-15"]
+    assert [d["day"] for d in h.group_by_day_room([late], -3 * 3600)] == ["2023-11-14"]

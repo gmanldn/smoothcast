@@ -16,6 +16,8 @@ MIN_WATCHED_S, MAX_EVENTS, MAX_AGE_S, PAGE = 60, 20_000, 2 * 365 * 86400, 50
 HIDDEN_TITLE = "Something"
 MAX_FILE_BYTES = 16 * 1024 * 1024        # a hostile or runaway file is refused, never slurped whole
 MAX_SEQ = 2 ** 53
+MAX_TS = 253402300799                    # 9999-12-31T23:59:59Z: later is not a renderable calendar day
+MAX_TZ_OFFSET_S = 14 * 3600             # the largest real UTC offset
 
 
 def _num(value, *, low: float = 0.0):
@@ -30,7 +32,7 @@ def _clean_event(e) -> dict | None:
     if not isinstance(e, dict):
         return None
     seq, ts, watched = e.get("seq"), _num(e.get("ts")), _num(e.get("watched_seconds"))
-    if type(seq) is not int or not 0 < seq <= MAX_SEQ or ts is None or watched is None:
+    if type(seq) is not int or not 0 < seq <= MAX_SEQ or ts is None or ts > MAX_TS or watched is None:
         return None
     owners = e.get("private_to", [])
     resident = e.get("resident")
@@ -124,7 +126,12 @@ class History:
 def group_by_day_room(events: list[dict], tz_offset_s: int = 0) -> list[dict]:
     """History tab: [{day:'YYYY-MM-DD', rooms:[{room, events:[...]}]}], newest day first."""
     days: dict[str, dict[str, list]] = {}
+    offset = _num(tz_offset_s, low=-MAX_TZ_OFFSET_S)
+    offset = offset if offset is not None and offset <= MAX_TZ_OFFSET_S else 0
     for e in events:
-        day = _time.strftime("%Y-%m-%d", _time.gmtime(e["ts"] + tz_offset_s))
+        ts = _num(e.get("ts"))
+        if ts is None or ts > MAX_TS - MAX_TZ_OFFSET_S:
+            continue                                     # an unrenderable timestamp must not break the whole page
+        day = _time.strftime("%Y-%m-%d", _time.gmtime(ts + offset))
         days.setdefault(day, {}).setdefault(e["room"], []).append(e)
     return [{"day": d, "rooms": [{"room": r, "events": v} for r, v in rooms.items()]} for d, rooms in sorted(days.items(), reverse=True)]
