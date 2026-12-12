@@ -36,6 +36,22 @@ class CastTargetsTests(unittest.TestCase):
         )
         self.assertEqual(set(used), {"C", "D"})
 
+    def test_non_finite_or_boolean_timestamps_count_as_never_used(self):
+        nan, inf = float("nan"), float("inf")
+        ordered = cast_targets.ordered_names(
+            ["A", "B", "C", "D", "E"], [], [], {"A": 1, "B": nan, "C": 3, "D": 2, "E": inf})
+        self.assertEqual(ordered, ["C", "D", "A", "B", "E"])
+        self.assertEqual(cast_targets.ordered_names(["A", "B"], [], [], {"A": True}), ["A", "B"])
+
+    def test_record_use_drops_corrupt_timestamps_instead_of_keeping_them_forever(self):
+        nan, inf = float("nan"), float("inf")
+        used = cast_targets.record_use({"A": 1.0, "B": 2.0, "C": nan, "D": inf, "E": True}, "F", 9.0, limit=3)
+        self.assertEqual(used, {"A": 1.0, "B": 2.0, "F": 9.0})
+        self.assertEqual(cast_targets.record_use({"A": 1.0}, "B", nan, limit=3), {"A": 1.0})
+
+    def test_non_string_favourites_are_ignored(self):
+        self.assertEqual(cast_targets.ordered_names(["A", "B"], [], [["x"], {"y": 1}, "B"], {}), ["B", "A"])
+
 
 if __name__ == "__main__":
     unittest.main()
