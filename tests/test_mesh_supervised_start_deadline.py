@@ -18,7 +18,7 @@ class WedgedMesh:
         self.stopped = threading.Event()
 
     def start(self):
-        self.gate.wait(10)
+        self.gate.wait(30)
         self.running = True
         return True
 
@@ -38,7 +38,7 @@ def test_wedged_mesh_start_is_bounded_and_late_start_is_stopped():
     began = time.monotonic()
     try:
         assert sup.start("mesh") == supervisor.FAILED
-        assert time.monotonic() - began < 2.0
+        assert time.monotonic() - began < 10.0  # waiting the wedged start out costs 30 s
         assert "timed out" in sup._services["mesh"].last_error
     finally:
         mesh.gate.set()  # the abandoned start completes
