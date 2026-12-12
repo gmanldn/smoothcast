@@ -437,3 +437,19 @@ CSS += r"""
  #dashboard #homePanel #homeHeading{text-shadow:none;text-decoration:underline;text-underline-offset:.2em}
 }
 """
+
+
+# Slim reference masthead (#6850): at desktop widths the room header is a single
+# ~55 px bar with a compact mark, so the active pane gets the remaining height.
+# Narrow widths keep the taller touch layout above. Shared header code only.
+CSS += r"""
+@media(min-width:761px){
+ :root:has(#appBar){--bar-h:55px}
+ #appBar{box-sizing:border-box;padding-block:0;border-bottom-width:1px}
+ #appBar .brand .site-mark{width:40px;height:40px}
+ #appBar .brand .site-mark svg{width:32px;height:32px}
+ #appBar .brand h1{font-size:1.3rem}
+ #appBar .brand .sc-version{font-size:.72rem}
+ #appBar .home-btn,#appBar #updateBtn,#appBar #barTransfers{min-height:40px}
+}
+"""
