@@ -98,7 +98,7 @@ def parse_jellyfin(path: Path) -> list[Record]:
     """Jellyfin/Emby ``/Items`` JSON (``{"Items": [...]}`` or a bare list)."""
     try:
         payload = json.loads(_read_bounded(path).decode("utf-8-sig"))
-    except (UnicodeError, ValueError) as exc:
+    except (UnicodeError, ValueError, RecursionError) as exc:
         raise ImportError_(f"{path} is not Jellyfin JSON: {exc}") from exc
     items = payload.get("Items") if isinstance(payload, dict) else payload
     if not isinstance(items, list) or not all(isinstance(i, dict) for i in items):
