@@ -309,3 +309,8 @@ def test_every_setting_sits_in_one_named_card_with_a_takes_effect_badge(monkeypa
     monkeypatch.setattr(settings_catalog, "HOST_CONTROLS", extra)
     later = audio.panel_html()
     assert 'id="audioMoreHeading"' in later and 'id="audioSetting-future_audio"' in later
+    assert later.count('id="audioSetting-future_audio"') == 1
+    card = later[later.index('id="audioMoreHeading"'):]
+    card = card[:card.index("</section>")]
+    assert card.count('id="audioSetting-future_audio"') == 1
+    assert '<span class="audio-when now">Straight away</span>' in card
