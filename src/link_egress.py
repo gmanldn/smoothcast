@@ -155,7 +155,7 @@ class EgressProxy:
             if len(parts) != 3 or parts[0] != "CONNECT":
                 return self._reply(client, "405 Method Not Allowed")
             host, _, port_text = parts[1].rpartition(":")
-            if not port_text.isdigit():
+            if not (port_text.isascii() and port_text.isdigit() and len(port_text) <= 5):
                 return self._reply(client, "400 Bad Request")
             try:
                 targets = resolve_public(host, int(port_text), self._resolver)
