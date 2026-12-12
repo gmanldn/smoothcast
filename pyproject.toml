@@ -751,6 +751,9 @@ skip_empty = true
 python_version = "3.10"
 mypy_path = "src"
 files = [
+    "src/a11y_audit.py",
+    "src/ab_repeat.py",
+    "src/ab_repeat_marks.py",
     "src/accent.py",
     "src/action_state.py",
     "src/actions.py",
@@ -805,6 +808,7 @@ files = [
     "src/library_index_v2.py",
     "src/library_replication.py",
     "src/link_provision.py",
+    "src/live_levels.py",
     "src/log_jsonl.py",
     "src/low_end_policy.py",
     "src/media_names.py",
