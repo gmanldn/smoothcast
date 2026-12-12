@@ -37,10 +37,13 @@ def migrate(old: Path | str, new: Path | str) -> list[str]:
                 os.close(fd)
                 try:
                     shutil.copy2(src, tmp)
+                    store.promote_file(tmp, dst)
                 except BaseException:  # noqa: BLE001 - remove the torn temp file on any exit (incl. Ctrl-C), then re-raise
-                    os.unlink(tmp)
+                    try:
+                        os.unlink(tmp)
+                    except OSError:
+                        pass  # promote may already have consumed it
                     raise
-                store.promote_file(tmp, dst)
             except OSError:
                 return copied  # no marker: the next launch retries the rest
             copied.append(rel.as_posix())
