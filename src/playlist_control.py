@@ -30,7 +30,7 @@ def load_playlist(path: Path) -> tuple[list[str], int]:
     try:
         if path.stat().st_size > 4 * 1024 * 1024:
             raise PlaylistError("Playlist is too large (maximum 4 MiB)")
-        lines = path.read_text(encoding="utf-8-sig").splitlines()
+        lines = re.split(r"\r\n|\r|\n", path.read_text(encoding="utf-8-sig"))
     except PlaylistError:
         raise
     except (OSError, UnicodeError) as exc:
@@ -41,7 +41,9 @@ def load_playlist(path: Path) -> tuple[list[str], int]:
     skipped = 0
     examined = 0
     for raw in lines:
-        entry = raw.strip()
+        # Only CR/LF end an entry; str.splitlines()/strip() would also cut a file
+        # name at U+2028, U+0085, VT, FF or 0x1c-0x1e, which save_playlist writes verbatim.
+        entry = raw.strip(" \t")
         if not entry or entry.startswith("#"):
             continue
         examined += 1
