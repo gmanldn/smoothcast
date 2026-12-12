@@ -41,8 +41,8 @@ def _bounds(prefix: str) -> tuple[str, str]:
 
 
 def page(conn: sqlite3.Connection, table: str, scope_sql: str, scope_args: list,
-         path: str, cursor: tuple[str, object] | None = None, limit: int = PAGE,
-         ) -> tuple[list[dict], list[str], tuple[str, object] | None]:
+         path: str, cursor: tuple[str, int | str] | None = None, limit: int = PAGE,
+         ) -> tuple[list[dict], list[str], tuple[str, int | str] | None]:
     """One page of one folder level: (directories, content keys of files, next cursor).
 
     Directories come first (``("d", offset)`` cursor), then files in path order
@@ -56,7 +56,7 @@ def page(conn: sqlite3.Connection, table: str, scope_sql: str, scope_args: list,
     room = limit
     after = ""
     if cursor is None or cursor[0] == "d":
-        offset = cursor[1] if cursor else 0
+        offset = int(cursor[1]) if cursor else 0
         rows = conn.execute(
             f"SELECT seg, COUNT(*) FROM (SELECT substr({rest}, 1, instr({rest}, '/') - 1) AS seg"
             f" FROM {table} WHERE {scope_sql} AND rel_path >= ? AND rel_path < ?"

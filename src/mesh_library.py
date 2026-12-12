@@ -164,7 +164,7 @@ class MeshLibrary:
                limit: int = library_browse.PAGE) -> dict | None:
         """One level of a shared folder, or None if the origin/folder is unknown."""
         limit = max(1, min(int(limit), library_browse.PAGE))
-        position = None
+        position: tuple[str, int | str] | None = None
         if cursor:
             try:
                 text = base64.urlsafe_b64decode(cursor.encode()).decode()
