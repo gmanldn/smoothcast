@@ -20,14 +20,14 @@ SETTING = "network_interface"
 
 def configured_interface(path=None) -> str | None:
     """Adapter name the user pinned in config.json, or None; never raises (#210)."""
-    import json
+    import config_read
     try:
         if path is None:
             import paths
             path = paths.config_dir() / "config.json"
-        raw = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError, RuntimeError):
         return None
+    raw = config_read.read_config(path)  # bounded, BOM-tolerant, never raises (#5759)
     value = raw.get(SETTING) if isinstance(raw, dict) else None
     return value.strip() if isinstance(value, str) and 0 < len(value.strip()) <= 64 else None
 
