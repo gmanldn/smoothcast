@@ -23,7 +23,7 @@ Rules for new or changed connections:
 |---|---|---|---|
 | `src/install_store.py` | per-install state | 0 ms probe, 1500 ms ops | WAL, synchronous=NORMAL |
 | `src/media_catalogue.py` | media catalogue | 5 s | synchronous=FULL |
-| `src/media_knowledge.py` | persistent media knowledge | 0.15 s rw, ro reads | observed |
+| `src/media_knowledge.py` | persistent media knowledge | 0.15 s (`connect_bounded` interactive) rw, ro reads | observed |
 | `src/external_metadata_cache.py` | external metadata cache | 0.15 s rw, ro reads | |
 | `src/mesh_cache.py` | mesh cache | 5 s (`connect_bounded` background) | WAL, synchronous=NORMAL, observed |
 | `src/mesh_roles.py` | mesh roles | default | synchronous=EXTRA; budget to classify |

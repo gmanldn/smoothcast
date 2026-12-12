@@ -410,3 +410,13 @@ def test_corrupt_knowledge_is_set_aside_but_busy_is_not(tmp_path):
     assert len(list(tmp_path.glob("*.corrupt-*"))) == 1
     fresh.put(key, 6480)
     assert fresh.get(key) == 6480
+
+
+def test_connections_use_bounded_interactive_budget(tmp_path):
+    knowledge = MediaKnowledge(tmp_path / "metadata.sqlite3")
+    for opener in (knowledge._connect, knowledge._read_connect):
+        db = opener()
+        try:
+            assert db.execute("PRAGMA busy_timeout").fetchone()[0] == 150
+        finally:
+            db.close()
