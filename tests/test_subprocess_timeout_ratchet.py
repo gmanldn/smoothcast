@@ -14,6 +14,18 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BLOCKING = {"run", "check_output", "check_call", "call"}
+# ``getoutput``/``getstatusoutput`` wait for the child and take no timeout at all, so any call is a violation.
+UNBOUNDED = {"getoutput", "getstatusoutput"}
+
+
+def _has_timeout(node: ast.Call) -> bool:
+    """``timeout=<value>`` or a ``**kwargs`` expansion; a literal ``timeout=None`` waits forever."""
+    for k in node.keywords:
+        if k.arg is None:
+            return True
+        if k.arg == "timeout":
+            return not (isinstance(k.value, ast.Constant) and k.value.value is None)
+    return False
 
 
 def untimed_calls(source: str) -> list[tuple[int, str]]:
@@ -24,20 +36,20 @@ def untimed_calls(source: str) -> list[tuple[int, str]]:
         if isinstance(node, ast.Import):
             modules |= {a.asname or a.name for a in node.names if a.name == "subprocess"}
         elif isinstance(node, ast.ImportFrom) and node.module == "subprocess":
-            bare |= {a.asname or a.name for a in node.names if a.name in BLOCKING}
+            bare |= {a.asname or a.name for a in node.names if a.name in BLOCKING | UNBOUNDED}
     found = []
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
             continue
         func = node.func
-        if isinstance(func, ast.Attribute) and func.attr in BLOCKING \
+        if isinstance(func, ast.Attribute) and func.attr in BLOCKING | UNBOUNDED \
                 and isinstance(func.value, ast.Name) and func.value.id in modules:
             name = func.attr
         elif isinstance(func, ast.Name) and func.id in bare:
             name = func.id
         else:
             continue
-        if not any(k.arg in (None, "timeout") for k in node.keywords):
+        if name in UNBOUNDED or not _has_timeout(node):
             found.append((node.lineno, name))
     return sorted(found)
 
@@ -54,6 +66,10 @@ def test_detector_flags_missing_timeout_and_accepts_the_safe_forms():
     bad = ("import subprocess\nimport subprocess as sp\nfrom subprocess import run as r\n"
            "subprocess.run(['a'])\nsp.check_output(['b'])\nr(['c'])\nsubprocess.call(['d'])\n")
     assert untimed_calls(bad) == [(4, "run"), (5, "check_output"), (6, "r"), (7, "call")]
+    # A literal timeout=None waits forever, and getoutput has no timeout parameter to pass.
+    evasive = ("import subprocess\nfrom subprocess import getstatusoutput\n"
+               "subprocess.run(['a'], timeout=None)\nsubprocess.getoutput('b')\ngetstatusoutput('c')\n")
+    assert untimed_calls(evasive) == [(3, "run"), (4, "getoutput"), (5, "getstatusoutput")]
     good = ("import subprocess\nsubprocess.run(['a'], timeout=5)\nsubprocess.run(['a'], **kw)\n"
             "subprocess.Popen(['a'])\nother.run(['a'])\n")
     assert untimed_calls(good) == []
