@@ -84,3 +84,19 @@ def test_kill_between_append_and_settle_surfaces_pending_on_reopen(tmp_path):
         assert j.settle(r["command_id"], cr.UNCERTAIN, "interrupted by restart")
     assert j.pending() == [] and j.get("mid")["status"] == cr.UNCERTAIN
     j.close()
+
+
+def test_row_fields_are_bounded_so_one_phone_command_cannot_bloat_the_journal(tmp_path):
+    j = cj.CommandJournal(str(tmp_path / "j.db"))
+    big = "x" * 1_000_000
+    row = j.append("c1", "seek", big)
+    assert len(row["arg"]) == cj.MAX_ARG
+    assert j.settle("c1", cr.FAILED, big)
+    assert len(j.get("c1")["message"]) == cj.MAX_MESSAGE
+    # An identity or action that cannot be stored faithfully is refused, never truncated
+    # (truncation could alias two distinct commands onto one receipt).
+    for cid, action in ((big, "play"), ("c2", big), ("", "play"), ("c3", "")):
+        with pytest.raises(ValueError):
+            j.append(cid, action)
+    assert [r["command_id"] for r in j.prefix()] == ["c1"]
+    j.close()

@@ -13,6 +13,7 @@ from command_receipt import ACCEPTED, EXECUTING, TERMINAL
 from sqlite_busy import connect_bounded
 
 MAX_ROWS = 1000
+MAX_ID, MAX_ACTION, MAX_ARG, MAX_MESSAGE = 128, 64, 1024, 512  # bytes of text per row
 _SCHEMA = ("CREATE TABLE IF NOT EXISTS command_journal ("
            "seq INTEGER PRIMARY KEY AUTOINCREMENT, command_id TEXT NOT NULL UNIQUE, "
            "action TEXT NOT NULL, arg TEXT, status TEXT NOT NULL, message TEXT NOT NULL DEFAULT '')")
@@ -36,11 +37,18 @@ class CommandJournal:
         return dict(zip(_KEYS, r)) if r else None
 
     def append(self, command_id: str, action: str, arg: object = None) -> dict:
-        """Commit a new accepted command, or return the existing one on replay."""
+        """Commit a new accepted command, or return the existing one on replay.
+
+        An identity or action that is empty, not text or over its cap is refused: truncating
+        it could alias two commands onto one receipt. ``arg`` is display-only and is clipped.
+        """
+        for name, value, cap in (("command_id", command_id, MAX_ID), ("action", action, MAX_ACTION)):
+            if isinstance(value, str) and not 0 < len(value) <= cap:  # non-text falls to the NOT NULL check
+                raise ValueError(f"{name} must be 1..{cap} characters")
         self._db.execute("BEGIN IMMEDIATE")
         try:
             self._db.execute("INSERT INTO command_journal (command_id, action, arg, status) VALUES (?,?,?,?) "
-                             "ON CONFLICT(command_id) DO NOTHING", (command_id, action, None if arg is None else str(arg), ACCEPTED))
+                             "ON CONFLICT(command_id) DO NOTHING", (command_id, action, None if arg is None else str(arg)[:MAX_ARG], ACCEPTED))
             # Trim oldest terminal rows only: a pending command is never forgotten.
             self._db.execute("DELETE FROM command_journal WHERE status IN (%s) AND seq <= "
                              "(SELECT MAX(seq) FROM command_journal) - ?" % ",".join("?" * len(TERMINAL)),
@@ -57,7 +65,7 @@ class CommandJournal:
             return False
         cur = self._db.execute("UPDATE command_journal SET status=?, message=? "
                                "WHERE command_id=? AND status IN (?,?)",
-                               (status, message, command_id, ACCEPTED, EXECUTING))
+                               (status, str(message)[:MAX_MESSAGE], command_id, ACCEPTED, EXECUTING))
         return cur.rowcount == 1
 
     def get(self, command_id: str) -> dict | None:
