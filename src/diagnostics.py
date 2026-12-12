@@ -55,7 +55,8 @@ _ABS_PATH = re.compile(r"(?<![\w~./])/(?:[^\s/\"']+/)+[^\s/\"']*")
 _URL_USERINFO = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://)[^\s/@\"']+@")
 _SECRET_PAIR = re.compile(
     r"(?i)\b((?:[\w-]*(?:token|password|passwd|secret|apikey|api_key|signature|auth|credential)[\w-]*"
-    r"|key|sig))(\s*[=:]\s*)(?:bearer\s+|basic\s+)?[^\s&\"',;]+")
+    r"|key|sig))([\"']?\s*[=:]\s*)(?:bearer\s+|basic\s+)?"
+    r"(?:\"[^\"]*\"|'[^']*'|[^\s&\"',;]+)")
 _BEARER = re.compile(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{6,}")
 _SENSITIVE_KEY = re.compile(r"(token|password|secret|credential|apikey|api_key)", re.I)
 
