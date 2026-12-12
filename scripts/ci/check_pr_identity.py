@@ -31,6 +31,10 @@ def _test_nodes(tree, prefix=""):
     return nodes
 
 
+class TestRemoval(VersionHistoryError):
+    """Deterministic rejection, unlike timeouts or incomplete object reads."""
+
+
 def preserve_tests(base: str, head: str) -> None:
     """Bounded immutable-object retention check; no checkout or test execution."""
     deadline = time.monotonic() + 5
@@ -56,7 +60,7 @@ def preserve_tests(base: str, head: str) -> None:
         if not name.endswith(".py") or not (name.startswith("test_") or name.endswith("_test.py")):
             continue
         if status != b"M":
-            raise VersionHistoryError(f"test module removed or changed type: {path}")
+            raise TestRemoval(f"test module removed or changed type: {path}")
         trees = []
         for sha in (base, head):
             obj = f"{sha}:{path}"
@@ -70,7 +74,7 @@ def preserve_tests(base: str, head: str) -> None:
                 raise VersionHistoryError(f"invalid test source: {path}") from exc
         lost = trees[0] - trees[1]
         if lost:
-            raise VersionHistoryError(f"test scopes removed: {path}: {', '.join(sorted(lost))}")
+            raise TestRemoval(f"test scopes removed: {path}: {', '.join(sorted(lost))}")
 
 
 def validate(base: str, head: str, branch: str) -> None:
