@@ -306,7 +306,22 @@ class MeshCache:
                 "SELECT node_id,target_id,route,ok_count,fail_count,last_ok,last_fail,rtt_ms,"
                 "source,last_seen FROM route_outcomes WHERE target_id=?"
                 " ORDER BY last_seen DESC, node_id, route", (target_id,)).fetchall()
-        return tuple(RouteOutcome(*row, fresh=now - row[9] <= ROUTE_FRESH_S) for row in rows)
+        return tuple(
+            RouteOutcome(
+                node_id=row[0],
+                target_id=row[1],
+                route=row[2],
+                ok_count=row[3],
+                fail_count=row[4],
+                last_ok=row[5],
+                last_fail=row[6],
+                rtt_ms=row[7],
+                source=row[8],
+                last_seen=row[9],
+                fresh=now - row[9] <= ROUTE_FRESH_S,
+            )
+            for row in rows
+        )
 
     def invalidate_routes(self, *, target_id: str | None = None,
                           node_id: str | None = None) -> int:
