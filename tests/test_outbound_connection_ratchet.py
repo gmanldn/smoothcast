@@ -1,0 +1,56 @@
+"""Ratchet (#702): every place src opens an outbound network connection by hand.
+
+Public-internet fetches must go through the one egress policy (``egress.check_url`` and
+``check_redirect``). The only hand-built connections allowed are LAN, loopback or
+receiver-directed ones listed below; adding another, or any HTTPS/urlopen/requests
+client, must be a deliberate, reviewed edit here.
+"""
+from __future__ import annotations
+
+import ast
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+CALLS = {"urlopen", "HTTPConnection", "HTTPSConnection", "create_connection"}
+PUBLIC_CLIENTS = {"urlopen", "HTTPSConnection"}
+BANNED_IMPORTS = {"requests", "httpx", "aiohttp", "urllib3"}
+# (file, call) -> count. All reviewed as LAN / loopback / receiver-directed, not public fetches.
+ALLOWED = {
+    ("dlna.py", "HTTPConnection"): 2,                 # UPnP renderer on the LAN
+    ("house_cli.py", "HTTPConnection"): 1,            # loopback control of the local node
+    ("lan_entry_check.py", "HTTPConnection"): 3,      # probes the node's own LAN entry URL
+    ("local_api_transport.py", "create_connection"): 1,  # loopback daemon API
+    ("mesh_acquisition_fetch.py", "HTTPConnection"): 1,  # trusted mesh peer
+    ("mesh_http.py", "HTTPConnection"): 1,            # trusted mesh peer
+    ("mesh_library.py", "HTTPConnection"): 1,         # trusted mesh peer
+    ("mesh_visibility.py", "create_connection"): 1,   # peer reachability probe
+    ("streamer.py", "HTTPConnection"): 1,             # the node's own stream URL
+}
+
+
+def _scan() -> tuple[dict[tuple[str, str], int], list[str]]:
+    found: dict[tuple[str, str], int] = {}
+    imports: list[str] = []
+    for path in sorted((ROOT / "src").glob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Call):
+                func = node.func
+                name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
+                if name in CALLS:
+                    found[(path.name, name)] = found.get((path.name, name), 0) + 1
+            elif isinstance(node, (ast.Import, ast.ImportFrom)):
+                names = [a.name for a in node.names] if isinstance(node, ast.Import) else [node.module or ""]
+                imports += [f"{path.name}:{n}" for n in names if n.split(".")[0] in BANNED_IMPORTS]
+    return found, imports
+
+
+def test_outbound_connections_match_the_reviewed_inventory():
+    found, _ = _scan()
+    assert found == ALLOWED
+
+
+def test_no_public_internet_client_is_built_outside_the_egress_policy():
+    found, imports = _scan()
+    assert not {key for key in found if key[1] in PUBLIC_CLIENTS}
+    assert imports == []
+    assert not any(name == "egress.py" for name, _ in found)
