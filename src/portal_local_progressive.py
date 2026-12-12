@@ -145,3 +145,39 @@ def playlist(snapshot, token):
     if snapshot["state"] == "complete":
         lines.append("#EXT-X-ENDLIST")
     return "\n".join(lines) + "\n"
+
+
+_SEGMENT_NAME = re.compile(r"(0|[1-9][0-9]{0,4})\.m4s")
+
+
+def resolve(snapshot, name):
+    """Map a requested name to published evidence, or None.
+
+    Accepts exactly ``init.mp4`` or ``<sequence>.m4s`` (canonical decimal, no
+    separators or encodings). Returns ``(kind, size, digest, start_ms, end_ms)``
+    only for entries in a freshly authorised snapshot; init has no time range.
+    """
+    if not snapshot or snapshot.get("state") not in {"preparing", "ready", "complete"}:
+        return None
+    if not isinstance(name, str):
+        return None
+    if name == "init.mp4":
+        init = snapshot["init"]
+        return None if init is None else ("init", init[0], init[1], None, None)
+    match = _SEGMENT_NAME.fullmatch(name)
+    if match is None:
+        return None
+    sequence = int(match.group(1))
+    segs = snapshot["segments"]
+    if sequence >= len(segs):
+        return None
+    s = segs[sequence]
+    return ("segment", s.size, s.digest, s.start_ms, s.end_ms)
+
+
+def status(snapshot):
+    """Public progress only: no paths, digests, sizes or generation."""
+    if not snapshot or snapshot.get("state") not in {"preparing", "ready", "complete"}:
+        return None
+    return {"state": snapshot["state"], "buffered_ms": snapshot["buffered_ms"],
+            "duration_ms": snapshot["duration_ms"]}
