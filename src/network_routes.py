@@ -254,7 +254,7 @@ def interface_name(
             match = re.search(r"^\s*interface:\s*([\w.-]+)\s*$", result.stdout, re.M)
             name = match.group(1) if match else ""
         return name if re.fullmatch(r"[\w.-]{1,64}", name) else None
-    except (OSError, subprocess.SubprocessError, ValueError, TypeError):
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError, RecursionError):
         return None
 
 
