@@ -7,6 +7,13 @@ Guests never write. Max 500 per resident, least-recently-updated evicted.
 """
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
+import store
+
+MAX_FILE_BYTES = 16 * 1024 * 1024        # a hostile or runaway file is refused, never slurped whole
+MAX_LOAD_ROWS = 100_000
 MAX_PER_RESIDENT = 500
 NEAR_END = 0.95
 MIN_POS = 10.0
@@ -22,22 +29,42 @@ def _key(r: dict) -> tuple:
 
 
 class ResumeStore:
-    def __init__(self, node_id: str, data: dict | None = None) -> None:
+    def __init__(self, node_id: str, data: dict | None = None, path: Path | None = None) -> None:
         self.node, self.records = node_id, (data or {})
+        self.path = Path(path) if path else None
+        if self.path:
+            self._load()
         self._counter = max((r.get("counter", 0) for d in self.records.values() for r in d.values()
                              if r.get("node_id") == node_id), default=0)
+
+    def _load(self) -> None:
+        """Best-effort restore through the same validation as a peer batch; bad files start empty."""
+        try:
+            with self.path.open("rb") as stream:
+                raw = stream.read(MAX_FILE_BYTES + 1)
+            rows = json.loads(raw.decode("utf-8"))["records"] if len(raw) <= MAX_FILE_BYTES else []
+            if isinstance(rows, list):
+                self.apply(rows, limit=MAX_LOAD_ROWS, save=False)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+            pass
+
+    def _save(self) -> None:
+        if self.path:
+            store.Store(self.path).write({"version": 1, "records": self.delta()})   # atomic, owner-only
 
     def record(self, resident: str | None, content_key: str, pos: float, dur: float, now: float) -> bool:
         if not resident or not content_key or dur <= 0:     # guests / unknown people never write
             return False
         rows = self.records.setdefault(resident, {})
         if pos < MIN_POS or pos >= dur * NEAR_END:
-            rows.pop(content_key, None)                     # finished or barely started: no resume point
+            if rows.pop(content_key, None) is not None:     # finished or barely started: no resume point
+                self._save()
             return True
         self._counter += 1
         rows[content_key] = {"pos": round(pos, 1), "dur": dur, "updated_at": now, "node_id": self.node,
                              "counter": self._counter}
         self._evict(rows)
+        self._save()
         return True
 
     def _evict(self, rows: dict) -> None:
@@ -55,10 +82,10 @@ class ResumeStore:
         return [{"resident": res, "content_key": k, **v} for res, rows in self.records.items()
                 for k, v in rows.items() if v.get("updated_at", 0) > since]
 
-    def apply(self, batch: list[dict]) -> int:
+    def apply(self, batch: list[dict], limit: int = 5000, save: bool = True) -> int:
         """Idempotent merge of a peer's resume.delta; returns records that changed."""
         changed = 0
-        for b in batch[:5000]:
+        for b in batch[:limit]:
             try:
                 res, ck = str(b["resident"]), str(b["content_key"])
                 rec = {"pos": float(b["pos"]), "dur": float(b["dur"]), "updated_at": float(b["updated_at"]),
@@ -73,10 +100,13 @@ class ResumeStore:
                 rows[ck] = rec
                 self._evict(rows)
                 changed += 1
+        if changed and save:
+            self._save()
         return changed
 
     def forget_resident(self, resident: str) -> None:
-        self.records.pop(resident, None)
+        if self.records.pop(resident, None) is not None:
+            self._save()
 
     def prompt(self, resident: str | None, content_key: str) -> str | None:
         r = self.get(resident, content_key)
