@@ -173,7 +173,7 @@ LIVE_CSS += r"""
 #scBoot .recovery-strip p,#scBoot .recovery-strip summary{color:var(--scene-panel-text)}
 #scBoot .recovery-strip button,#scBoot .recovery-strip a{color:var(--scene-link)}
 @media(prefers-reduced-motion:reduce){#scBoot .sc-boot-track i{animation:none;transform:translateX(82%)}}
-#appBar #updateBtn[data-update-ready]:not(:disabled){animation:none;box-shadow:none;border-color:var(--warn);color:var(--warn)}
+#appBar #updateBtn[data-update-ready]:not(:disabled){border-color:var(--warn);color:var(--warn)}
 #appBar #updateBtn[data-status-tone="ok"]{border-color:var(--line)}
 @media(prefers-contrast:more){
   #dashboard nav a[aria-current="page"],#appBar #updateBtn[data-update-ready]:not(:disabled){border-width:2px;color:var(--text)}
