@@ -201,5 +201,63 @@ class AudioMonitorReadBoundsTests(unittest.TestCase):
             self.assertEqual(len(reader.records), 4000)
 
 
+    def test_finished_decoder_drains_all_chunks_without_sleeping(self):
+        from tempfile import TemporaryDirectory
+
+        for input_count, output_count in ((6000, 6000), (6000, 4500), (0, 0)):
+            with self.subTest(input_count=input_count, output_count=output_count):
+                with TemporaryDirectory() as work:
+                    monitor = AudioMonitor()
+                    for side, count, rms in (("in", input_count, -24), ("out", output_count, -16)):
+                        path = Path(work) / (side + ".txt")
+                        # No final newline: EOF must also finalise the last partial record.
+                        payload = "\n".join(
+                            f"frame:{i} pts:{i * 4096} pts_time:{i / 10:.1f}\n"
+                            f"lavfi.astats.Overall.RMS_level={rms}"
+                            for i in range(count)
+                        )
+                        path.write_text(payload)
+                        if count:
+                            self.assertGreater(path.stat().st_size, 2 * audio_monitor._MAX_READ_BYTES)
+                        setattr(monitor, "_r" + side, audio_monitor._Reader(path))
+                    monitor._proc = mock.Mock()
+                    monitor._proc.poll.return_value = 0
+                    scope = mock.Mock()
+                    scope.cancelled = False
+                    try:
+                        monitor._pump(scope)
+                        expected = min(input_count, output_count)
+                        self.assertEqual(len(monitor._times), expected)
+                        scope.wait.assert_not_called()
+                        if expected:
+                            sample = monitor.sample_at((expected - 1) / 10 + .01)
+                            self.assertIsNotNone(sample)
+                            self.assertAlmostEqual(sample.gain_db, 8)
+                    finally:
+                        monitor.stop()
+
+    def test_finished_decoder_drain_checks_cancellation_between_chunks(self):
+        monitor = AudioMonitor()
+        monitor._proc = mock.Mock()
+        monitor._proc.poll.return_value = 0
+        scope = mock.Mock()
+        scope.cancelled = False
+        monitor._rin = mock.Mock(records=[])
+        monitor._rout = mock.Mock(records=[])
+
+        def cancel_after_read():
+            scope.cancelled = True
+            return True
+
+        monitor._rin.poll.side_effect = cancel_after_read
+        monitor._rout.poll.return_value = True
+        monitor._pump(scope)
+        monitor._rin.poll.assert_called_once()
+        monitor._rout.poll.assert_called_once()
+        scope.wait.assert_not_called()
+        monitor._rin.finish.assert_not_called()
+        monitor._rout.finish.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
