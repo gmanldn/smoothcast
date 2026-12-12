@@ -770,11 +770,14 @@ def test_active_queue_details_expand_and_accepted_rows_are_compact(width):
                 expect(details).to_be_hidden()
                 page.evaluate("""() => renderRoomTransfers({room_transfers:[{id:'transfer', title:'Incoming clip', stage:'receiving', received:5000000, committed:4000000, size:10000000, media_kind:'video', intent:'queue'}]})""")
                 active = page.locator('#queue [data-incoming-id="stransfer"]')
-                # Render and read in one synchronous step: a host poll re-render between separate
-                # expects (slow under load) legitimately replaces this injected row, so asserting
-                # across several round trips raced the page's own refresh, not the product.
-                row = page.evaluate("""() => {
+                # Render and read in one step: a host poll re-render between separate expects
+                # (slow under load) legitimately replaces this injected row, so asserting across
+                # several round trips raced the page's own refresh, not the product. The page
+                # paints transfer rows on the next animation frame (paintIncomingSoon), so wait
+                # two frames inside the same evaluate; reading synchronously saw no row yet.
+                row = page.evaluate("""async () => {
                     renderRoomTransfers({room_transfers:[{id:'transfer', title:'Incoming clip', stage:'receiving', received:5000000, committed:4000000, size:10000000, media_kind:'video', intent:'queue'}]});
+                    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
                     const e = document.querySelector('#queue [data-incoming-id="stransfer"]');
                     return e && {expanded: e.dataset.expanded, text: e.textContent,
                                  inspect: !!e.querySelector('.queue-row-inspect'),
