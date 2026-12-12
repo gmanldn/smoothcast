@@ -14,6 +14,7 @@ DEFAULTS: dict = {
     "quality_auto": True,  # benchmark-derived software tier; explicit quality wins (#515)
     "audio": "dialogue",
     "audio_gain": 6.0,
+    "compressor_preset": "legacy",
     "audio_loudness": "off",  # EBU R128 programme/album (#139)
     "music_autogain": False,
     # Live master strip (#5044): Top/Mid/Bass tone plus Trim, dB, 0 is neutral.
