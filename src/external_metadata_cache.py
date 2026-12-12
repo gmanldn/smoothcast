@@ -41,6 +41,10 @@ def _identity(query):
     return identity_key(query=query) or programme_key(query)
 
 
+# Any scheme://, www. host or query-string-bearing word may carry a private URL or token.
+_URL_LIKE = re.compile(r"(?i)\b[a-z][a-z0-9+.-]*://\S*|\bwww\.\S+|\S*\w\?\w+=\S*|(?<!\S)//\S+")
+
+
 def _text(value, maximum):
     if not isinstance(value, str) or len(value) > maximum:
         return None
@@ -71,7 +75,7 @@ def clean_record(value):
         runtime = None
     description = _text(value.get("description"), 500)
     if description is not None:
-        description = re.sub(r"(?i)https?://\S+", "", description).strip()[:500] or None
+        description = " ".join(_URL_LIKE.sub("", description).split())[:500] or None
     genres = value.get("genres")
     if not isinstance(genres, list):
         genres = []
