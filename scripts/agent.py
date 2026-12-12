@@ -41,6 +41,7 @@ from ci import ship_patch, changelog, closure_evidence, process_budget, ship_slo
 from ci import regression_attribution, selective_receipt  # noqa: E402
 from ci import tmp_clean  # noqa: E402
 from ci import pipeline_lag  # noqa: E402
+from ci import fast_gate  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO = "gmanldn/smoothcast"
@@ -2316,16 +2317,7 @@ def mypy_gated() -> set[str]:
 # source text for a class of drift that had gone red on develop within a day, and all of
 # them together take a few seconds. Every other selected test file is recorded for
 # central certification and reported UNVERIFIED. SC_SHIP_LOCAL_TESTS=1 restores local runs.
-STATIC_GUARDS = tuple("tests/" + name for name in (
-    "test_sync_pyproject.py", "test_installed_artifact_contract.py", "test_openapi_contract.py",
-    "test_raw_threads.py", "test_no_raw_replace.py", "test_store.py",
-    "test_settings_key_literals.py", "test_request_path_file_openers_ratchet.py",
-    "test_no_source_text_tests.py", "test_broad_except_ratchet.py",
-    "test_no_silent_swallow.py", "test_complexity_budget.py", "test_mypy_gate_paths.py",
-    "test_browser_suite_registry.py",
-    # Held-rule ratchets and the Windows portability lint: static, and each was reached
-    # only after merge when it was left out (B023 hit, Windows-only breakage).
-    "test_ruff_baselines.py", "test_windows_portability_lint.py"))
+STATIC_GUARDS = fast_gate.EARLY_WARNING_TESTS  # the maintained fast-gate list (scripts/ci/fast_gate.py)
 
 
 def ship_local_tests(environ=os.environ) -> bool:

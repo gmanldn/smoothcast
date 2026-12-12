@@ -165,7 +165,10 @@ jobs:
     runs-on: ubuntu-24.04
     # Separate hosted machines, isolated profiles; retain evidence from every sibling.
     # A stuck test must fail with diagnostics before the job's outer watchdog.
-    timeout-minutes: 55
+    # Deadlines come from observed successful shards (scripts/ci/lane_deadlines.json):
+    # startup 5 + execution 10 + upload 3 min, with slack. The execution step ends
+    # early enough that the always-run, bounded uploads below leave a diagnostic record.
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -206,7 +209,7 @@ jobs:
           command -v ffmpeg
           command -v ffprobe
       - name: Run one complete partition of browser journeys
-        timeout-minutes: 40
+        timeout-minutes: 10
         env:
           # Signal interrupts stuck individual cases on Linux and records failure;
           # the outer step deadline also catches a stuck teardown/native process.
@@ -224,6 +227,7 @@ jobs:
             echo "::warning::Browser journey cost profile unavailable"
       - name: Preserve browser-journey evidence
         if: always()
+        timeout-minutes: 5
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: browser-piece-${{ github.sha }}.${{ github.run_attempt }}.${{ matrix.shard }}
@@ -233,6 +237,7 @@ jobs:
 
       - name: Preserve all-pane visual review evidence and diffs
         if: always()
+        timeout-minutes: 5
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: visual-gallery-${{ github.sha }}.${{ github.run_attempt }}.${{ matrix.shard }}
