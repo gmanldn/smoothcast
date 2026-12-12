@@ -398,7 +398,7 @@ def _backup(path: Path, label: str) -> bool:
         except OSError:
             if target.exists():
                 return False
-            os.replace(temporary, target)   # no hard links on this filesystem
+            store.promote_file(temporary, target)   # no hard links on this filesystem
     except OSError:
         return False
     finally:
