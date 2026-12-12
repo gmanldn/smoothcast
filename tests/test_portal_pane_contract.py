@@ -15,6 +15,21 @@ PANES = ("homePanel", "queuePanel", "findPanel", "mediaPanel", "audioPanel", "vi
          "peoplePanel", "advancedPanel")
 TRACKED = {"div", "section", "details", "dialog", "nav", "main", "figure", "ul", "ol", "form", "dl", "select"}
 
+# Always-visible controls checked by the opt-in real-browser pane journey. Keep
+# this inventory in the no-browser contract suite so a newly added pane fails
+# quickly instead of causing a KeyError in the browser-only test.
+BROWSER_ESSENTIALS = {
+    "homePanel": ("homeHeading", "playback", "title", "receiver"),
+    "queuePanel": ("queueAddToolbar", "queue", "clearQueue"),
+    "findPanel": ("findHeading", "findInput", "findSubmit"),
+    "mediaPanel": ("mediaHeading", "mediaSearch", "mediaTabVideo"),
+    "audioPanel": ("audioHeading", "audioVolume", "audioMute"),
+    "videoPanel": ("videoHeading", "videoLocalHeading", "videoAdjustmentsHeading", "videoReset"),
+    "meshPanel": ("meshTitle", "localLiveHeading", "screensPanelHeading"),
+    "peoplePanel": ("peopleHeading",),
+    "advancedPanel": ("roomSettingsHeading", "displayName"),
+}
+
 
 class _Tree(HTMLParser):
     def __init__(self):
@@ -103,6 +118,18 @@ def test_each_pane_owns_every_required_feature_and_no_other_panes():
             assert pane not in tree.ancestors[other], f"{other} nested in {pane}"
     for ident, ancestors in tree.ancestors.items():
         assert sum(pane in ancestors for pane in PANES) <= 1, ident
+
+
+def test_browser_essentials_cover_every_pane_and_exist_in_their_owner():
+    missing = sorted(set(PANES) - set(BROWSER_ESSENTIALS))
+    stale = sorted(set(BROWSER_ESSENTIALS) - set(PANES))
+    assert not missing and not stale, f"browser essentials differ from panes: missing={missing}, stale={stale}"
+    tree = _tree()
+    for pane, identifiers in BROWSER_ESSENTIALS.items():
+        for identifier in identifiers:
+            assert identifier in tree.ancestors, f"{pane} lost browser essential {identifier}"
+            owners = [owner for owner in tree.ancestors[identifier] if owner in PANES]
+            assert owners == [pane], f"{identifier}: expected {pane}, got {owners}"
 
 
 class _RoomNav(HTMLParser):

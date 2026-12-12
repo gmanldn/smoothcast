@@ -286,8 +286,10 @@ def test_live_keeps_primary_actions_visible_and_discloses_fine_controls(external
             assert min(card["width"] - 40, 240) <= preview["width"], (preview, card)
             assert preview["y"] + preview["height"] <= title["y"] + 1, (preview, title)
             assert abs((preview["x"] + preview["width"] / 2) - (card["x"] + card["width"] / 2)) <= 2
-        assert transport and transport["y"] + transport["height"] <= 850, (
-            width, transport, _live_stack_geometry(page))
+        bottom = transport["y"] + transport["height"] if transport else None
+        assert bottom is not None and bottom <= 850, (
+            f"{width}px viewport: primary Play bottom={bottom!r}px exceeds 850px; "
+            f"transport={transport!r}{_live_stack_geometry(page)}")
         assert page.locator('#playback [data-action="play_pause"]').is_visible()
         assert page.locator("#volume").is_visible()
         assert page.locator("#uploadCastNow").is_visible()
