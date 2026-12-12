@@ -134,3 +134,14 @@ def test_speech_chain_finishes_in_bounded_time_with_finite_output_at_realistic_g
         assert len(out) >= 3 * 48000 - 2048, (boost, len(out))
         assert np.isfinite(out).all(), boost
         assert float(np.max(np.abs(out[24000:]))) <= CEILING * 1.02, boost
+
+
+def test_noise_latency_is_compensated_in_the_lip_sync_delay():
+    import noise_reduction
+    lat = int(noise_reduction.LATENCY_MS)
+    assert audio_chain.from_settings(delay_ms=0) == []
+    assert audio_chain.from_settings(delay_ms=200) == audio_chain.from_settings(delay_filters=audio_delay.filters(200))
+    on = audio_chain.from_settings(delay_ms=200, noise=0.5)
+    assert on[0] == audio_delay.filters(200 - lat)[0]
+    assert audio_chain.from_settings(delay_ms=0, noise=0.5)[:2] == audio_delay.filters(-lat)
+    assert not any("atrim" in p for p in audio_chain.from_settings(delay_ms=0, noise=0.01))
