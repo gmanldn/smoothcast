@@ -11,6 +11,8 @@ import pytest
 import portal
 from test_portal import PortalRig
 
+SETTLED = "() => document.fonts.ready.then(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))))"  # fonts loaded + two frames
+
 OPT_IN = os.environ.get("SMOOTHCAST_BROWSER_SMOKE") == "1"
 
 
@@ -378,7 +380,7 @@ def test_stale_move_is_rejected_explained_and_the_list_catches_up():
             stale_item_id = page.locator("#queue .queue-item").nth(1).get_attribute("data-queue-id")
             live["on"] = False
             page.evaluate("roomEvents.stop()")
-            page.wait_for_timeout(500)
+            page.evaluate(SETTLED)  # the stopped event stream has drained
             host = rig.host_obj  # another participant reorders: Ben's revision is now stale
             host.queue.insert(0, host.queue.pop(3))
             current_revision = host._portal_observe_queue()
@@ -421,7 +423,7 @@ def test_320px_with_200_percent_text_has_no_horizontal_scroll():
             page.locator('nav a[href="#queuePanel"]').click()
             page.locator("#queue .queue-item").nth(5).wait_for()
             page.add_style_tag(content="html{font-size:200% !important}")
-            page.wait_for_timeout(300)
+            page.evaluate(SETTLED)  # 200% text reflowed
             width, inner = page.evaluate("[document.documentElement.scrollWidth, innerWidth]")
             assert width <= inner, f"{width}px wide in {inner}px at 200% text"
         finally:
