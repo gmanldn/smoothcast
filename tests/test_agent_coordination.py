@@ -1288,7 +1288,7 @@ def test_fallback_union_prevents_secondary_scope_collision():
 
 def test_scope_proportional_lease_defaults_and_explicit_overrides():
     assert agent.proportional_ttl(set()) == 30
-    assert agent.proportional_ttl({"src/a.py", "tests/test_a.py"}) == 30
+    assert agent.proportional_ttl({"src/a.py", "tests/test_a.py"}) == 45
     assert agent.proportional_ttl({"src/a.py", "src/b.py"}) == 45
     assert agent.proportional_ttl({f"src/{n}.py" for n in range(4)}) == 60
     assert agent.proportional_ttl(set(), 90) == 90

@@ -13,6 +13,8 @@ row, so parity cannot silently regress.
 from __future__ import annotations
 
 import math
+
+import dialogue_compressor
 from html import escape
 from typing import Literal, TypedDict, cast
 
@@ -167,6 +169,14 @@ HOST_CONTROLS: dict[str, HostControl] = {
         "title": "Sound profile",
         "description": "Original preserves the mix; Dialogue boosts speech; Night tames loud passages.",
         "kind": "choice", "default": "dialogue",
+        "apply_timing": "Applies to the next cast or encoder restart.",
+    },
+    "compressor_preset": {
+        "group": "Audio", "title": "Compressor preset",
+        "description": "Choose a dynamics preset for films, speech, late-night listening or gentle music processing. Applies only to Dialogue on the Cast encoder.",
+        "kind": "choice", "default": "legacy", "web_only": True,
+        "choices": (("Original multiband", "legacy"), *(
+            (label, name) for name, (label, _values) in dialogue_compressor.PRESETS.items())),
         "apply_timing": "Applies to the next cast or encoder restart.",
     },
     "audio_gain": {

@@ -332,7 +332,7 @@
   "operation_state.py": 13,
   "owner_arbitration.py": 137,
   "owner_loop.py": 187,
-  "parametric_eq.py": 107,
+  "parametric_eq.py": 164,
   "participant_panel.py": 134,
   "paths.py": 100,
   "peer_discovery.py": 231,
@@ -545,7 +545,7 @@
   "slo_gate.py": 58,
   "speaker_presets.py": 65,
   "speech_enhance.py": 39,
-  "sqlite_backup.py": 102,
+  "sqlite_backup.py": 103,
   "sqlite_busy.py": 46,
   "sqlite_observe.py": 105,
   "stall_capture_analysis.py": 126,
@@ -625,6 +625,6 @@
   "win_console.py": 36,
   "zoom_pan.py": 78
  },
- "src_lines": 121614,
+ "src_lines": 121672,
  "src_modules": 622
 }

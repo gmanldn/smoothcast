@@ -22,6 +22,7 @@ from html import escape
 from typing import cast
 
 import settings_catalog
+import dialogue_compressor
 
 # Built on the SmoothCast computer; no browser control exists yet.
 NOT_YET = (
@@ -57,10 +58,11 @@ STYLE = r"""<style>
 #audioPanel .audio-card{break-inside:avoid;margin:0 0 var(--sc-space-md);padding:var(--sc-space-md);border:1px solid var(--line);border-radius:var(--sc-radius-md);background:var(--card);min-width:0}
 #audioPanel .audio-card h3{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--sc-space-sm);margin:0 0 var(--sc-space-xs);font-size:1rem}
 #audioPanel .audio-card>p{margin:0 0 var(--sc-space-md);color:var(--muted);font-size:.84rem;line-height:1.45}
-#audioPanel .audio-row{display:grid;gap:var(--sc-space-xs);margin:0 0 var(--sc-space-md);padding:0 0 var(--sc-space-md);border-bottom:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
+#audioPanel .audio-row{display:grid;gap:var(--sc-space-xs);margin:0 0 var(--sc-space-sm);padding:0 0 var(--sc-space-sm);border-bottom:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
 #audioPanel .audio-row:last-child,#audioPanel .audio-row:last-of-type{margin-bottom:0;padding-bottom:0;border-bottom:0}
 #audioPanel .audio-row-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--sc-space-xs) var(--sc-space-sm)}
 #audioPanel .audio-row strong{font-size:.9rem;font-weight:650}
+#audioPanel .audio-help summary{cursor:pointer;color:var(--muted);font-size:.77rem}
 #audioPanel .audio-row small{color:var(--muted);font-size:.78rem;line-height:1.4;overflow-wrap:anywhere}
 #audioPanel .audio-when{flex:none;padding:0 var(--sc-space-sm);border:1px solid var(--line);border-radius:var(--sc-radius-pill);color:var(--muted);font-size:.68rem;font-weight:600;line-height:1.7;white-space:nowrap}
 #audioPanel .audio-when.now{border-color:color-mix(in srgb,var(--accent) 60%,var(--line));color:var(--text)}
@@ -142,6 +144,11 @@ STYLE = r"""<style>
 #audioPanel .audio-dynamics-dial small{font-size:.68rem;color:var(--muted)}
 #audioPanel #audioDynStatus{grid-column:1/-1}
 @media(forced-colors:active){#audioPanel .audio-dynamics-track span{background:Highlight;mask-image:none}}
+#audioPanel #audioPresetDetails{grid-column:1/-1}
+#audioPanel .audio-preset-summary{padding:var(--sc-space-sm);border:1px solid var(--line);border-radius:var(--sc-radius-md);background:var(--input);font-size:.8rem}
+#audioPanel .audio-preset-summary dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(5rem,1fr));gap:var(--sc-space-sm);margin:var(--sc-space-sm) 0 0}
+#audioPanel .audio-preset-summary dt{color:var(--muted);font-size:.72rem}
+#audioPanel .audio-preset-summary dd{margin:0;font-weight:650;font-variant-numeric:tabular-nums}
 </style>"""
 
 # Cards, in reading order: (heading id, heading, one-line purpose, keys). A key the
@@ -149,8 +156,8 @@ STYLE = r"""<style>
 CARDS = (
     ("audioToneHeading", "Channel EQ", "Master tone — select Manual to apply these fixed gain bands to the next Cast encode. Not a measured frequency response.",
      ("strip_mode", "strip_bass", "strip_mid", "strip_top", "strip_trim")),
-    ("audioVoiceHeading", "Dialog Compressor", "Dialogue processing presets, dialogue boost and loudness. Detailed dynamics controls are not available yet.",
-     ("audio", "audio_gain", "audio_loudness", "music_autogain")),
+    ("audioVoiceHeading", "Dialog Compressor", "Select a Dialogue compressor preset, dialogue boost and loudness. Detailed custom dynamics controls are not available yet.",
+     ("audio", "compressor_preset", "audio_gain", "audio_loudness", "music_autogain")),
     ("audioLanguageHeading", "Audio Settings", "Which soundtrack and subtitles SmoothCast picks when a film has several.",
      ("preferred_audio_languages", "language_overrides")),
 )
@@ -176,16 +183,37 @@ def when(item: dict) -> tuple[str, bool]:
 def _mirror(key: str) -> str:
     item = settings_catalog.HOST_CONTROLS[key]
     ident, source, hint = f"audioSetting-{key}", f"hostSetting-{key}", f"audioSetting-{key}-help"
-    common = f'id="{ident}" data-audio-mirror="{source}" aria-describedby="{hint}" disabled'
     title = escape(PLAIN_TITLES.get(key) or cast(str, item["title"]))
-    help_text = escape(f'{item["description"]} {item["apply_timing"]}')
+    reason = settings_catalog.ADVANCED_SETTING_REASONS.get(key, "")
+    usage = {
+        "audio": "Choose Original for fidelity, Dialogue for unclear speech, or Night when loud peaks disturb others.",
+        "compressor_preset": "Choose gentle compression for music and stronger compression for dialogue in noisy rooms.",
+        "strip_mode": "Choose Manual to enable individual tone controls; leave Autogain for unattended playback.",
+        "strip_bass": "Reduce boom on small speakers or lift thin bass; large boosts reduce headroom.",
+        "strip_mid": "Lift speech presence or reduce harsh midrange; start with small changes.",
+        "strip_top": "Lift dull recordings or reduce hiss and sibilance; avoid large boosts.",
+        "strip_trim": "Reduce overall level to preserve headroom after EQ boosts.",
+        "preferred_audio_languages": "Set preferred spoken language order; blank respects the source default.",
+    }.get(key, "")
+    default = item["default"]
+    if item["kind"] == "choice":
+        default = next(label for label, value in settings_catalog._choices_for(key, item) if value == default)
+    elif item["kind"] == "boolean":
+        default = "On" if default else "Off"
+    elif item["kind"] in ("languages", "overrides"):
+        default = "file default"
+    help_text = escape(" ".join(str(value) for value in (
+        item["description"], f"Default: {default}.", item["apply_timing"], reason, usage
+    ) if value))
+    common = (f'id="{ident}" data-audio-mirror="{source}" aria-describedby="{hint}" '
+              f'title="{help_text}" disabled')
     label, now = when(item)
     badge = f'<span class="audio-when{" now" if now else ""}">{escape(label)}</span>'
     kind = item["kind"]
     if kind == "boolean":
         return (f'<div class="audio-row"><div class="audio-row-head"><label class="audio-check" for="{ident}">'
                 f'<input {common} type="checkbox"><strong>{title}</strong></label>{badge}</div>'
-                f'<small id="{hint}">{help_text}</small></div>')
+                f'<details class="audio-help"><summary>Help</summary><small id="{hint}">{help_text}</small></details></div>')
     if kind == "number":
         low = float(cast(float, item.get("min", 0.0)))
         high = float(cast(float, item.get("max", 24.0)))
@@ -198,7 +226,7 @@ def _mirror(key: str) -> str:
         centre = " centre" if low < 0 < high else ""
         control = (f'<div class="audio-fader{centre}">'
                    f'<input type="range" data-audio-range="{ident}" {bounds} value="{max(low, min(high, 0.0)):g}" '
-                   f'aria-label="{title} slider" aria-describedby="{hint}" disabled>'
+                   f'aria-label="{title} slider" aria-describedby="{hint}" title="{help_text}" disabled>'
                    f'<input {common} type="number" inputmode="decimal" {bounds}></div>')
     elif kind in ("languages", "overrides"):
         limit = 200 if kind == "languages" else 2000
@@ -209,7 +237,7 @@ def _mirror(key: str) -> str:
             for label, value in settings_catalog._choices_for(key, item))
         control = f"<select {common}>{options}</select>"
     return (f'<div class="audio-row"><div class="audio-row-head"><label for="{ident}"><strong>{title}</strong></label>'
-            f'{badge}</div>{control}<small id="{hint}">{help_text}</small></div>')
+            f'{badge}</div>{control}<details class="audio-help"><summary>Help</summary><small id="{hint}">{help_text}</small></details></div>')
 
 
 def _tone_graph() -> str:
@@ -262,6 +290,20 @@ def _dynamics_display() -> str:
         '<p id="audioDynStatus" class="audio-levels">No analysed input/output reading yet</p></div>')
 
 
+def _compressor_preset_readout() -> str:
+    rows = []
+    for name, (label, _values) in dialogue_compressor.PRESETS.items():
+        values = dialogue_compressor.settings_for(name)
+        stats = (("Threshold", f"{values['threshold_db']:g} dB"), ("Ratio", f"{values['ratio']:g}:1"),
+                 ("Attack", f"{values['attack_ms']:g} ms"), ("Release", f"{values['release_ms']:g} ms"),
+                 ("Knee", f"{values['knee_db']:g} dB"), ("Mix", f"{values['mix'] * 100:g}%"),
+                 ("Makeup", f"{values['makeup_db']:g} dB"))
+        cells = "".join(f'<div><dt>{escape(key)}</dt><dd>{escape(value)}</dd></div>' for key, value in stats)
+        rows.append(f'<div id="audioPreset-{escape(name)}" class="audio-preset-summary" hidden>'
+                    f'<strong>{escape(label)} · next encode</strong><dl>{cells}</dl></div>')
+    return '<div id="audioPresetDetails" hidden>' + "".join(rows) + '</div>'
+
+
 def _cards() -> str:
     keys = shaping_keys()
     placed = {key for _id, _title, _why, wanted in CARDS for key in wanted}
@@ -280,7 +322,7 @@ def _cards() -> str:
                      f'data-audio-reset="{" ".join("audioSetting-" + key for key in TONE_FADERS if key in keys)}" '
                      'title="Set bass, mid, top and trim back to 0 dB">Reset to 0</button>')
         graph = (_tone_graph() if heading == "audioToneHeading" else
-                 _dynamics_display() if heading == "audioVoiceHeading" else "")
+                 (_dynamics_display() + _compressor_preset_readout()) if heading == "audioVoiceHeading" else "")
         out.append(f'<section class="audio-card" aria-labelledby="{heading}"><h3 id="{heading}">'
                    f'<span>{escape(title)}</span>{extra}</h3><p>{escape(why)}</p>{graph}{rows}</section>')
     return "".join(out)
@@ -302,9 +344,9 @@ def panel_html() -> str:
         '<div class="audio-meter" id="audioMeter" role="group" aria-labelledby="audioMeterLabel">'
         '<div class="audio-meter-head"><span id="audioMeterLabel">Output level</span>'
         '<span class="audio-clip" id="audioClip" hidden>Clip</span></div>'
-        '<div class="audio-meter-ladder"><div class="audio-meter-row"><span aria-hidden="true">L</span><span class="audio-meter-track">'
+        '<div class="audio-meter-ladder"><div class="audio-meter-row"><span aria-hidden="true">L</span><span class="audio-meter-track" id="audioTrackL" role="meter" aria-label="Left channel output level" aria-valuemin="0" aria-valuemax="100">'
         '<span class="audio-meter-fill" id="audioMeterL"></span><span class="audio-meter-peak" id="audioMeterPeakL"></span></span></div>'
-        '<div class="audio-meter-row"><span aria-hidden="true">R</span><span class="audio-meter-track">'
+        '<div class="audio-meter-row"><span aria-hidden="true">R</span><span class="audio-meter-track" id="audioTrackR" role="meter" aria-label="Right channel output level" aria-valuemin="0" aria-valuemax="100">'
         '<span class="audio-meter-fill" id="audioMeterR"></span><span class="audio-meter-peak" id="audioMeterPeakR"></span></span></div>'
         '<div class="audio-meter-scale" aria-hidden="true"><span>0</span><span>−12</span><span>−24</span><span>−36</span><span>−48</span><span>−60</span></div></div>'
         '<p id="audioLevels" class="audio-levels" role="status" aria-live="off">No level reading yet</p></div>'
@@ -386,6 +428,12 @@ SCRIPT = r"""<script>
     const live=get("masterLevels"),reading=(get("levelsText")?.textContent||"").trim();
     const metered=!!live&&!live.hidden&&!!reading&&!!live.querySelector?.(".live");
     for(const [mine,theirs,name] of BARS)paint(get(mine),metered?get(theirs):null,name);
+    for(const side of ["L","R"]){
+      const bar=get("audioTrack"+side),pct=parseInt(get("audioMeter"+side)?.style.getPropertyValue("--level")||"",10);
+      if(!bar)continue;
+      if(metered&&Number.isFinite(pct)){bar.setAttribute("aria-valuenow",String(pct));bar.setAttribute("aria-valuetext",pct+" percent of the meter scale")}
+      else{bar.removeAttribute("aria-valuenow");bar.setAttribute("aria-valuetext","No level reading")}
+    }
     mark(meter,"live",metered);mark(meter,"clipping",metered&&!!live.classList?.contains("clipping"));
     flag(clip,"hidden",!(metered&&get("levelsClip")&&!get("levelsClip").hidden));
     text(levels,live&&!live.hidden&&reading?reading:"No level reading yet");
@@ -410,10 +458,20 @@ SCRIPT = r"""<script>
     }
     syncTone();
     syncDynamics();
+    syncPreset();
     for(const button of resets){
       const boxes=button.dataset.audioReset.split(" ").map(get).filter(Boolean);
       flag(button,"disabled",!open||!boxes.length||boxes.some(b=>b.disabled)||boxes.every(b=>Number(b.value)===0));
     }
+  }
+
+  function syncPreset(){
+    const details=get("audioPresetDetails"),preset=get("audioSetting-compressor_preset"),profile=get("audioSetting-audio");
+    if(!details)return;
+    const show=!!preset&&!preset.disabled&&profile?.value==="dialogue"&&!shaping.hidden;
+    const selected=show?get("audioPreset-"+preset.value):null;
+    flag(details,"hidden",!selected);
+    for(const row of details.querySelectorAll(".audio-preset-summary"))flag(row,"hidden",row!==selected);
   }
 
   // Fixed-band gain guide: no invented frequency response or spectrum.
@@ -552,7 +610,7 @@ SCRIPT = r"""<script>
     request();
   });
   for(const mine of mirrors)mine.addEventListener("change",()=>{
-    const theirs=get(mine.dataset.audioMirror);if(!theirs||theirs.disabled)return;
+    const theirs=get(mine.dataset.audioMirror),host=get("hostSettingsControls");if(!host||host.hidden||!theirs||theirs.disabled)return;
     if(mine.type==="checkbox")theirs.checked=mine.checked;else theirs.value=mine.value;
     fire(theirs,"change");request();
   });

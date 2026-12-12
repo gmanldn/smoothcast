@@ -1,0 +1,198 @@
+from __future__ import annotations
+
+import html.parser
+import shutil
+import subprocess
+
+import pytest
+
+import portal
+import portal_video_panel as video
+import settings_catalog
+import ui_tokens
+
+
+VIDEO_HTML = video.panel_html()
+
+
+class _Ids(html.parser.HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.ids: list[str] = []
+        self.controls: dict[str, str] = {}
+
+    def handle_starttag(self, tag, attrs):
+        values = dict(attrs)
+        if "id" in values:
+            self.ids.append(values["id"])
+        if values.get("data-video-mirror"):
+            self.controls[values["data-video-key"]] = values["data-video-mirror"]
+
+
+def test_video_is_next_to_audio_in_room_navigation_and_page():
+    sections = {item["key"]: item for item in ui_tokens.ROOM_SECTIONS}
+    assert sections["video"]["web"] == "videoPanel"
+    nav = ui_tokens.web_room_nav_html()
+    assert '<a href="#audioPanel">' in nav and '<a href="#videoPanel">' in nav
+    assert nav.index('href="#audioPanel"') < nav.index('href="#videoPanel"')
+    page = portal._page().decode()
+    assert page.index('id="audioPanel"') < page.index('id="videoPanel"') < page.index('id="shortcutsHelp"')
+
+
+def test_video_pane_covers_its_real_settings_once_by_key():
+    parser = _Ids()
+    parser.feed(VIDEO_HTML)
+    assert set(video.VIDEO_KEYS) == {key for key, item in settings_catalog.HOST_CONTROLS.items()
+                                    if item['group'] in ('Picture and delivery', 'Colour adjustments')}
+    assert set(video.VIDEO_KEYS) == set(parser.controls)
+    assert len(parser.ids) == len(set(parser.ids))
+
+
+def test_adjustments_are_bounded_accessible_and_share_the_host_save_path():
+    parser = _Ids()
+    parser.feed(VIDEO_HTML)
+    for key in video.ADJUSTMENT_KEYS:
+        item = settings_catalog.HOST_CONTROLS[key]
+        assert all(item.get(field) is not None for field in ("min", "max", "step"))
+        assert parser.controls[key] == "hostSetting-" + key
+        assert f'id="videoSetting-{key}-help"' in VIDEO_HTML
+        assert f'data-default="{item["default"]:g}"' in VIDEO_HTML
+    assert 'id="videoReset"' in VIDEO_HTML
+    assert 'dispatchEvent(new Event(type,{bubbles:true}))' in VIDEO_HTML
+
+
+def test_auto_processing_tooltips_explain_usage_and_effect_timing():
+    for key in video.AUTO_KEYS:
+        item = settings_catalog.HOST_CONTROLS[key]
+        assert video.VIDEO_DESCRIPTIONS[key] in VIDEO_HTML
+        assert item["apply_timing"] in VIDEO_HTML
+        assert f'aria-describedby="videoSetting-{key}-help"' in VIDEO_HTML
+    assert "Filters and automatic processing" in VIDEO_HTML
+
+HARNESS = r"""
+const assert=require("node:assert/strict");
+const nodes={},frames=[],mirrors=[],local=[],looks=[];
+function el(id,extra={}){
+ const e={id,disabled:false,hidden:false,type:"number",value:"",dataset:{},events:[],listeners:{},
+  textContent:"",addEventListener(name,fn){this.listeners[name]=fn},
+  dispatchEvent(event){this.events.push(event.type)},
+  checkValidity(){return this.valid!==false},
+  getAttribute(name){return this.attrs?.[name]||null}, ...extra};
+ nodes[id]=e;return e;
+}
+const dash=el("dashboard",{attrs:{"data-room-blade":"videoPanel"}}),
+ panel=el("videoPanel",{querySelectorAll:s=>s==="[data-video-mirror]"?mirrors:s==="[data-video-local]"?local:looks});
+const host=el("hostSettingsControls",{hidden:true});
+el("hostSettingsStatus",{textContent:"Saved"});
+const reset=el("videoReset");el("videoSettingsStatus");el("videoLocalStats");
+const video=el("localPreviewVideo",{hidden:true,videoWidth:1920,videoHeight:1080,playbackRate:1,
+ getVideoPlaybackQuality:()=>({totalVideoFrames:100,droppedVideoFrames:3})});
+const picture=el("localPicture",{hidden:true});
+const real=el("hostSetting-picture_brightness",{value:"0",dataset:{bound:"1"}});
+const range=el("videoRange-picture_brightness",{type:"range",value:"0",dataset:{videoMirror:real.id,videoKey:"picture_brightness",default:"0"}});
+const number=el("videoNumber-picture_brightness",{value:"0",dataset:{...range.dataset}});
+mirrors.push(range,number);el("videoValue-picture_brightness");
+for(const name of ["Brightness","Contrast","Saturation","Hue"]){
+ const src=el("localPicture"+name,{type:"range",value:name==="Contrast"||name==="Saturation"?"1":"0"});
+ local.push(el("videoLocal"+name,{type:"range",value:src.value,dataset:{videoLocal:src.id}}));
+ el("videoLocal"+name+"Value");
+}
+const mono=el("mono",{dataset:{videoLook:"mono"}});looks.push(mono);
+const document={getElementById:id=>nodes[id]||null,activeElement:null};
+class MutationObserver{constructor(fn){this.fn=fn}observe(){}}
+class Event{constructor(type){this.type=type}}
+const requestAnimationFrame=fn=>frames.push(fn);
+const flush=()=>{while(frames.length)frames.shift()()};
+const window={scSavePictureDefaults:async entries=>{window.resetEntries=entries;return true}};
+SCRIPT
+flush();
+"""
+
+
+def _node(scenario):
+    if not shutil.which("node"):
+        pytest.skip("Node.js is required for the isolated mirror test")
+    js = video.SCRIPT.removeprefix("<script>").removesuffix("</script>")
+    result = subprocess.run(["node", "-"], input=HARNESS.replace("SCRIPT", js) + scenario,
+                            capture_output=True, text=True, timeout=20)
+    assert result.returncode == 0, result.stderr
+
+
+def test_guest_cannot_write_host_settings_even_with_synthetic_events():
+    _node(r"""
+assert.equal(range.disabled,true);
+range.value="0.25";range.listeners.change();
+assert.deepEqual(real.events,[]);
+host.hidden=false;delete real.dataset.bound;window.scVideoTabSync();flush();
+assert.equal(range.disabled,true);range.listeners.change();assert.deepEqual(real.events,[]);
+""")
+
+
+def test_drag_only_previews_and_invalid_values_never_save():
+    _node(r"""
+host.hidden=false;window.scVideoTabSync();flush();assert.equal(range.disabled,false);
+range.value="0.25";range.listeners.input();assert.equal(number.value,"0.25");assert.equal(real.value,"0");
+range.listeners.change();flush();assert.equal(real.value,"0.25");assert.deepEqual(real.events,["change"]);
+number.valid=false;number.value="99";number.listeners.change();assert.equal(real.value,"0.25");
+""")
+
+
+def test_local_filter_presets_never_modify_cast_and_diagnostics_are_measured():
+    _node(r"""
+assert.equal(mono.disabled,true);mono.listeners.click();assert.deepEqual(real.events,[]);
+video.hidden=false;picture.hidden=false;window.scVideoTabSync();flush();
+assert.equal(mono.disabled,false);assert.match(nodes.videoLocalStats.textContent,/1920 × 1080.*3 dropped \/ 100/);
+mono.listeners.click();flush();assert.equal(nodes.localPictureSaturation.value,"0");
+assert.deepEqual(nodes.localPictureSaturation.events,["input"]);assert.deepEqual(real.events,[]);
+picture.hidden=true;window.scVideoTabSync();flush();assert.equal(mono.disabled,true);
+""")
+
+
+def test_host_reset_delegates_one_neutral_value_per_setting():
+    _node(r"""
+host.hidden=false;window.scVideoTabSync();flush();
+reset.listeners.click().then(()=>{flush();assert.deepEqual(window.resetEntries,[["picture_brightness","0"]])});
+""")
+
+
+def test_audio_tooltips_explain_default_usage_and_timing():
+    import portal_audio_panel as audio
+    import re
+
+    for key in audio.shaping_keys():
+        row = audio._mirror(key)
+        tag = re.search(rf'<(?:input|select) id="audioSetting-{key}"[^>]*>', row).group(0)
+        assert 'title="' in tag and 'Default:' in tag
+        assert settings_catalog.HOST_CONTROLS[key]["apply_timing"] in html.unescape(row)
+
+def test_picture_reset_stops_at_first_rejected_or_unavailable_setting():
+    import portal_page_js
+
+    script = portal_page_js.JS
+    start = script.index("window.scSavePictureDefaults=async")
+    end = script.index("\n};", start) + len("\n};")
+    harness = r"""
+const assert=require("node:assert/strict");
+let hostSettingsLoaded=true,stalePage=false,csrf="test";
+const host={hidden:false},calls=[];
+const inputs={hostSettingsControls:host};
+for(const key of ["picture_brightness","picture_contrast","picture_saturation"]){
+  inputs["hostSetting-"+key]={disabled:false,dataset:{bound:"1"},value:"0.5"};
+}
+const $=id=>inputs[id],window={};
+const saveHostSetting=async(key,input)=>{calls.push([key,input.value]);return key!=="picture_contrast"};
+"""
+    checks = r"""
+(async()=>{
+ const entries=[["picture_brightness","0"],["picture_contrast","1"],["picture_saturation","1"]];
+ assert.equal(await window.scSavePictureDefaults(entries),false);
+ assert.deepEqual(calls,[["picture_brightness","0"],["picture_contrast","1"]]);
+ host.hidden=true;assert.equal(await window.scSavePictureDefaults(entries),false);
+ assert.equal(calls.length,2);
+})().catch(error=>{console.error(error);process.exitCode=1});
+"""
+    if not shutil.which("node"):
+        pytest.skip("Node.js required for the asynchronous reset check")
+    result = subprocess.run(["node", "-"], input=harness + script[start:end] + checks,
+                            capture_output=True, text=True, timeout=20)
+    assert result.returncode == 0, result.stderr

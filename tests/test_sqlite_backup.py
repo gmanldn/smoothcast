@@ -57,12 +57,16 @@ def test_restore_replaces_a_damaged_database_with_the_newest_good_backup(tmp_pat
     src = tmp_path / "a.db"
     _make(src, rows=3)
     _backups(tmp_path, src, 1)
+    (tmp_path / "a.db-wal").write_bytes(b"uncheckpointed-wal")
+    (tmp_path / "a.db-shm").write_bytes(b"shared-memory-state")
     src.write_bytes(b"not a database" * 100)
-    restored = restore_database(src, tmp_path / "bak")
+    restored = restore_database(src, tmp_path / "bak", wall=lambda: 1.0)
     assert restored is not None
     assert sqlite3.connect(src).execute("SELECT count(*) FROM t").fetchone()[0] == 3
     aside = list(tmp_path.glob("a.db.damaged-*"))
     assert len(aside) == 1 and aside[0].read_bytes().startswith(b"not a database")
+    assert (tmp_path / "a.db-wal.damaged-1000").read_bytes() == b"uncheckpointed-wal"
+    assert (tmp_path / "a.db-shm.damaged-1000").read_bytes() == b"shared-memory-state"
 
 
 def test_restore_skips_a_corrupt_newest_backup(tmp_path):

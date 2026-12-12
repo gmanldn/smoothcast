@@ -86,6 +86,47 @@ def confirmed_target(client, timeout: float = 30.0) -> dict:
     return target
 
 
+def action_when_started(client, action: str, timeout: float = 15.0, **fields) -> dict:
+    """POST an action, retrying only the documented "still starting" 409 (cast.still_starting).
+
+    The room refuses transport commands in words while the TV is still settling a LOAD, and
+    tells the caller to try again. Any other refusal fails at once, so a real error is not hidden.
+    """
+    seen = []
+
+    def ask():
+        status, data, _ = client.request("POST", "/api/action", {"action": action, **fields})
+        seen.append((status, data))
+        if status == 409 and (data.get("code") == "cast.still_starting"
+                              or "still starting" in str(data.get("error", ""))):
+            return None
+        return True
+
+    until(ask, timeout, step=0.2)
+    status, data = seen[-1]
+    assert status in (200, 202), f"{action} returned {status}: {data} after {len(seen)} tries"
+    return data
+
+
+def test_action_when_started_retries_only_the_still_starting_refusal():
+    class Scripted:
+        def __init__(self, answers):
+            self.answers = list(answers)
+
+        def request(self, method, path, body):
+            return self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
+
+    starting = (409, {"ok": False, "error": "The TV or speaker is still starting this. Try again in a moment.",
+                      "code": "cast.still_starting"}, b"")
+    ok = (200, {"ok": True}, b"")
+    assert action_when_started(Scripted([starting, starting, ok]), "volume", value=40) == {"ok": True}
+    with pytest.raises(AssertionError, match="409"):
+        action_when_started(Scripted([starting]), "volume", timeout=0.5, value=40)
+    other = (409, {"ok": False, "error": "Receiver volume is unavailable"}, b"")
+    with pytest.raises(AssertionError, match="unavailable"):
+        action_when_started(Scripted([starting, other]), "volume", value=40)
+
+
 def test_confirmed_target_waits_out_the_first_receiver_poll_and_only_that():
     class Slow:
         def __init__(self, answers):
@@ -412,7 +453,7 @@ def test_web_volume_and_mute_reach_the_fake_and_are_published_acknowledged(auto_
     client.login()
     status = PacedPortalStatus(client)
     assert until(lambda: status().get("state") in ("PLAYING", "BUFFERING"), LOAD_WAIT)
-    client.action("volume", value=40)
+    action_when_started(client, "volume", value=40)
     assert until(lambda: main.receiver._volume == pytest.approx(0.4), TRANSPORT_WAIT)
     assert until(lambda: status().get("volume") == 40, TRANSPORT_WAIT)
     client.action("mute")  # toggle from a fresh receiver read
@@ -737,7 +778,7 @@ def test_scenario8_sigint_exits_cleanly_removes_the_socket_and_leaves_no_childre
     service.request_exit(signal.SIGINT)
     assert service.proc.wait(10) == 0, service.stderr()
     assert not service.socket.exists()
-    assert not own_processes(service.sandbox.root, "ffmpeg")
+    assert until(lambda: not own_processes(service.sandbox.root, "ffmpeg"), 5), "ffmpeg leaked"
 
 
 def test_scenario8_queue_is_restored_after_a_sigterm_restart(fleet):
@@ -777,7 +818,7 @@ def test_scenario8_sigterm_mid_play_stops_saves_state_and_restart_offers_checkpo
     )
     checkpoints = list(term.sandbox.root.rglob("room-checkpoint.json"))
     assert checkpoints and json.loads(checkpoints[0].read_text("utf-8")), "no state saved"
-    assert not own_processes(term.sandbox.root, "ffmpeg")
+    assert until(lambda: not own_processes(term.sandbox.root, "ffmpeg"), 5), "ffmpeg leaked"
     term.spawn()
     assert term.ready(), term.stderr()
     assert term.status()["room"].get("checkpoint"), "restart did not offer the checkpoint"

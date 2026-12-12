@@ -57,7 +57,10 @@ def _record(event_type: str) -> None:
     install_store.record_event(event_type)
 
 
-def _load(port: ReceiverPort, media: str, start: float) -> bool:
+def _load(port: ReceiverPort, media: str, start: float, settings=None) -> bool:
+    bind = getattr(port, "bind_audio_settings", None)
+    if settings is not None and callable(bind):
+        bind(settings)
     return port.load(media, start=start) if start > 0 else port.load(media)
 
 
@@ -484,7 +487,7 @@ class HeadlessOwner(ReceiverStatusMixin):
         self._arm(media)
         self._start_status(port)
         self._load_dispatched = True
-        if _load(port, media, start):
+        if _load(port, media, start, self.settings):
             self._send("play", item=media)
             return {"accepted": True, "command": "play"}
         self._send("release")  # never leave ownership held for media that did not start
@@ -519,7 +522,7 @@ class HeadlessOwner(ReceiverStatusMixin):
                 self._arm(media)
                 getattr(port, "begin_load", lambda: None)()
                 self._load_dispatched = True
-            ok = _load(port, media, start)
+            ok = _load(port, media, start, self.settings)
         except Exception:  # noqa: BLE001 - report a refused LOAD instead of losing the worker
             ok = False
         if not ok:
