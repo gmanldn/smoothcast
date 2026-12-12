@@ -27,6 +27,10 @@ import task_runtime
 
 PATH = "/mesh/v1/rpc"
 SERVE_TIMEOUT_S = 3.0
+# Absolute budget to receive a request body. The socket timeout only bounds each
+# idle gap, so a peer dripping one byte per interval could hold a connection
+# slot (and its thread) for the whole body length (#1230).
+REQUEST_READ_DEADLINE_S = 5.0
 MAX_CONCURRENT = 16
 MAX_INBOUND_PENDING = 8
 MAX_INBOUND_PROBE_PENDING = 4
@@ -185,6 +189,27 @@ class HttpRpc:
                     self.wfile.write(body)
                 self.close_connection = True
 
+            def _read_body(self, length: int) -> bytes:
+                """Read the body within one absolute deadline, not per idle gap."""
+                deadline = time.monotonic() + REQUEST_READ_DEADLINE_S
+                chunks: list[bytes] = []
+                left = length
+                try:
+                    while left > 0:
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            raise TimeoutError("request body deadline")
+                        self.connection.settimeout(min(remaining, float(self.timeout)))
+                        chunk = self.rfile.read1(left)
+                        if not chunk:
+                            break
+                        chunks.append(chunk)
+                        left -= len(chunk)
+                finally:
+                    # The reply to an accepted request must not inherit a nearly spent budget.
+                    self.connection.settimeout(float(self.timeout))
+                return b"".join(chunks)
+
             def do_POST(self) -> None:  # noqa: N802
                 source = self.client_address[0]
                 if self.path != PATH or not mesh_model.is_lan_address(source):
@@ -202,8 +227,8 @@ class HttpRpc:
                 if length > MAX_RPC_BYTES:
                     return self._reply(413)
                 try:
-                    payload = self.rfile.read(length)
-                except OSError:  # slow or reset sender: drop quietly, no traceback
+                    payload = self._read_body(length)
+                except OSError:  # slow, dripping or reset sender: drop quietly, no traceback
                     self.close_connection = True
                     return None
                 if len(payload) != length:
