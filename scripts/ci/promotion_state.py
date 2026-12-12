@@ -31,6 +31,7 @@ Public API (names are stable; other promotion modules consume them):
     .set_ticket(number)                  record a ticket made out of band
     .begin_recovery(sha, version, authorised_by, mode, run_url=None)
                                          mode "fix" or "infra_retry" (same sha)
+                                         ci-evidence requires verified receipt + ancestry
     .release(sha) -> Release(state, resolved_ticket)
                                          success: free the reservation (or the
                                          recovery) and report the ticket to
@@ -322,23 +323,58 @@ class PromotionState:
 
     # -- recovery ----------------------------------------------------------
     def begin_recovery(self, sha: str, version: str, authorised_by: str, mode: str,
-                       run_url: Optional[str] = None) -> Admission:
+                       run_url: Optional[str] = None, *, receipt=None,
+                       develop=None, ancestor=None) -> Admission:
+        """Trusted owner path, or independently verified CI evidence.
+
+        Callers must authenticate owner approval and verify receipts against
+        actual hosted results. The evidence identity is reserved for the
+        trusted adapter; an authoriser string alone cannot use that path.
+        """
         _check(sha, version)
         if not authorised_by or mode not in RECOVERY_MODES:
             raise StateError("recovery needs an authoriser and mode fix|infra_retry")
+        automatic = authorised_by == "ci-evidence"
+        if automatic and (receipt is None or develop is None or ancestor is None):
+            raise StateError("verified recovery receipt and ancestry required")
         data = self._load()
         if data["state"] != LATCHED:
             raise StateError("recovery applies only to a latched hold")
         rec = data["recovery"]
+        evidence_run = receipt.evidence_run if automatic else None
         if rec:
-            if rec["sha"] == sha:
+            if ((rec["sha"], rec["version"], rec["mode"], rec["authorised_by"],
+                 rec.get("evidence_run")) == (sha, version, mode, authorised_by, evidence_run)
+                    and (run_url is None or rec.get("run_url") == run_url)):
                 return Admission(True, False, LATCHED)
             raise StateError("one recovery attempt at a time")
-        if mode == "infra_retry" and sha != data["blocker"]["sha"]:
-            raise StateError("an infrastructure retry reuses the blocked sha")
+        blocker = data["blocker"]
+        if mode == "fix" and sha == blocker["sha"]:
+            raise StateError("a fix must use a later snapshot")
+        if mode == "infra_retry":
+            if sha != blocker["sha"] or version != blocker["version"]:
+                raise StateError("an infrastructure retry reuses the blocked sha and version")
+            if blocker.get("infra_retry_sha") == sha:
+                raise StateError("same-SHA infrastructure retry already consumed")
+            if blocker["failure"]["kind"] not in ("timeout", "cancelled", "missing_evidence"):
+                raise StateError("failure is not eligible for an infrastructure retry")
+        if automatic:
+            if __package__:
+                from .promotion_recovery_policy import refusal
+            else:
+                from promotion_recovery_policy import refusal
+            reason = refusal(blocker, sha, mode, develop, ancestor, receipt)
+            if reason:
+                raise StateError(reason)
+        if mode == "infra_retry":
+            # Persist the consumed budget with the reservation. It survives a
+            # failed retry and a restart; a different failed SHA gets its own.
+            blocker["infra_retry_sha"] = sha
         data["recovery"] = {"sha": sha, "version": version, "mode": mode,
                             "authorised_by": authorised_by, "run_url": run_url,
                             "admitted_at": self._clock()}
+        if automatic:
+            data["recovery"]["evidence_run"] = evidence_run
         self._emit(data, strict=True)
         self._save(data)
         return Admission(True, False, LATCHED)
