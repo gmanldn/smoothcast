@@ -10,7 +10,9 @@ def test_defaults_match_the_documented_defaults():
 def test_corrupt_values_fall_back_instead_of_crashing():
     s = st.Settings.from_config({"audio_gain": "loud", "audio_loudness": "extreme", "music_autogain": "yes",
                                  "playback_speed": float("nan"), "sleep_fade_seconds": None, "loop": 1})
-    assert s.audio == st.AudioSettings() and s.playback == st.PlaybackSettings()
+    import dialogue_compressor
+    neutral = tuple(dialogue_compressor.custom_from_config({}).items())  # #6225: Custom values fall back to neutral
+    assert s.audio == st.AudioSettings(compressor_custom=neutral) and s.playback == st.PlaybackSettings()
 
 
 def test_sleep_deadline_is_armed_only_for_a_finite_positive_value():
