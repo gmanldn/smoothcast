@@ -421,7 +421,7 @@ class HeadlessOwner(ReceiverStatusMixin):
             ok = control("mute", bool(muted))
         elif command == "seek":
             position = args.get("position")
-            if isinstance(position, bool) or not isinstance(position, (int, float)) or position < 0:
+            if isinstance(position, bool) or not isinstance(position, (int, float)) or not 0 <= position < 1e12:
                 return _refuse("bad_arguments", command)
             snapshot = self.external.snapshot() or {}
             if not snapshot.get("can_seek"):
