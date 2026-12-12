@@ -223,3 +223,60 @@ def test_compressor_console_uses_only_aligned_analysis_and_clears_missing_data(t
     assert page.evaluate("document.getElementById('audioDynInL').style.getPropertyValue('--level')") == "0%"
     page.evaluate("renderLevels(null)")
     assert page.locator("#audioDynNeedle").is_hidden()
+
+
+def _reduction_state(page):
+    return page.evaluate("""() => ({
+      text: document.getElementById('audioDynReduction').textContent,
+      hidden: document.getElementById('audioDynReductionNeedle').hasAttribute('hidden'),
+      transform: document.getElementById('audioDynReductionNeedle').getAttribute('transform')})""")
+
+
+def test_gain_reduction_needle_needs_the_capability_and_matching_fences(tab):
+    page = tab(1440, 1000, "dark")
+    base = "in_l:-30,in_r:-30,out_l:-34,out_r:-34,net_gain_db:-4"
+    fence = "source:'abc',position:1.5,generation:3"
+
+    def push(extra, caps="{net_gain_db:true,gain_reduction_db:true}"):
+        page.evaluate("renderLevels({l:-24,r:-18,peak_l:-6,peak_r:-6,clip:false,floor:-60,"
+                      "dynamics:{" + base + "," + fence + ",capabilities:" + caps + "," + extra + "}})")
+        page.evaluate("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
+
+    assert _reduction_state(page) == {"text": "Unavailable", "hidden": True, "transform": None}
+    push("gain_reduction_db:6")
+    state = _reduction_state(page)
+    assert state["text"] == "6.0 dB" and not state["hidden"]
+    low = float(state["transform"].split("(")[1].split()[0])
+    push("gain_reduction_db:18")
+    assert float(_reduction_state(page)["transform"].split("(")[1].split()[0]) > low
+    push("gain_reduction_db:99")      # clamped to the dial, still the true number
+    assert _reduction_state(page)["text"] == "99.0 dB"
+    # Capability false, field absent, negative or non-numeric: never drawn.
+    push("gain_reduction_db:6", caps="{net_gain_db:true,gain_reduction_db:false}")
+    assert _reduction_state(page)["hidden"] and _reduction_state(page)["text"] == "Unavailable"
+    push("", caps="{net_gain_db:true,gain_reduction_db:true}")
+    assert _reduction_state(page)["hidden"] and _reduction_state(page)["text"] == "Unavailable"
+    push("gain_reduction_db:-3")
+    assert _reduction_state(page)["hidden"]
+    push("gain_reduction_db:'6'")
+    assert _reduction_state(page)["hidden"]
+    # Net gain keeps working when the compressor reading is unavailable.
+    assert page.locator("#audioDynGain").text_content() == "-4.0 dB"
+    # Missing or malformed fences: no compressor reading.
+    page.evaluate("""renderLevels({l:-24,r:-18,peak_l:-6,peak_r:-6,clip:false,floor:-60,
+      dynamics:{in_l:-30,in_r:-30,out_l:-34,out_r:-34,net_gain_db:-4,gain_reduction_db:6,
+      capabilities:{gain_reduction_db:true}}})""")
+    page.evaluate("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
+    assert _reduction_state(page)["hidden"]
+    # A different source within the same generation contradicts the fence.
+    push("gain_reduction_db:6")
+    assert not _reduction_state(page)["hidden"]
+    fence = "source:'zzz',position:1.6,generation:3"
+    push("gain_reduction_db:6")
+    assert _reduction_state(page)["hidden"]
+    fence = "source:'zzz',position:0.1,generation:4"
+    push("gain_reduction_db:6")
+    assert not _reduction_state(page)["hidden"]
+    page.evaluate("renderLevels(null)")
+    page.evaluate("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
+    assert _reduction_state(page)["hidden"] and _reduction_state(page)["text"] == "Unavailable"
