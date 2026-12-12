@@ -756,8 +756,17 @@ def test_scenario8_queue_is_restored_after_a_sigterm_restart(fleet):
 def test_scenario8_sigterm_mid_play_stops_saves_state_and_restart_offers_checkpoint(fleet):
     term = fleet["term"]
     term.api("queue.add", {"media": str(term.media[1])})
-    assert term.play(term.media[0])["accepted"] is True
+    # The fixture's default clips are 0.2 s long. Let this one run long enough
+    # that a slow fake receiver can fetch its first segment and still be playing.
+    media = e2e.tiny_wav(term.sandbox.media / "sigterm-mid-play.wav", 30.0)
+    assert term.play(media)["accepted"] is True
     assert until(lambda: term.calls("LOAD"), LOAD_WAIT), term.failure()
+
+    def receiver_playing():
+        status = term.receiver._media_status()
+        return status if status.get("playerState") == "PLAYING" and status.get("currentTime", 0) > 0 else None
+
+    assert until(receiver_playing, LOAD_WAIT), term.failure()
     deadline = time.monotonic() + SHUTDOWN_WAIT
     term.request_exit(signal.SIGTERM)
     assert term.proc.wait(max(0.0, deadline - time.monotonic())) == 0, term.failure()
