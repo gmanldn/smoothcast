@@ -149,3 +149,13 @@ def test_every_cache_connection_uses_the_shared_interactive_budget(tmp_path, mon
     assert len(budgets) >= 2
     assert set(budgets) == {"interactive"}
     assert len(raw) == len(budgets)
+
+
+def test_description_drops_every_url_like_word_but_keeps_prose():
+    from external_metadata_cache import clean_record
+    text = ("Kept one. www.example.com/a?token=abc two ftp://h/x?k=1 file:///home/u/x "
+            "example.com/p?api_key=SECRET //cdn.x/y?sig=1 HTTPS://a.b/c end. Rated 8.5/10.")
+    record = clean_record(_film(603, "Plain", description=text) | {"match_basis": "exact_title_year_unique"})
+    assert record["description"] == "Kept one. two end. Rated 8.5/10."
+    for secret in ("token", "api_key", "sig=", "://", "www."):
+        assert secret not in record["description"]
