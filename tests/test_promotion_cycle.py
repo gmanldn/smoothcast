@@ -328,3 +328,104 @@ def test_github_refs_are_create_only_and_never_force():
     assert not any("/main" in call[1] for call in api.calls)
     with pytest.raises(pc.CandidateConflict):
         pc.ensure_candidate(refs, "Candidate_3.0.0", B)
+
+
+# ------------------------------------------------------------------- CLI
+
+def _cli(capsys, *argv, ancestor_fn=ancestor):
+    code = pc.main(list(argv), ancestor=ancestor_fn)
+    out = capsys.readouterr().out
+    import json
+    return code, (json.loads(out) if out.strip() else {})
+
+
+def _state_file(tmp_path, latched=True):
+    import promotion_state as ps
+    path = tmp_path / "state.json"
+    state = ps.PromotionState(ps.FileStore(path), ticket=lambda spec, existing: existing or 77)
+    state.request(B, "2.7.4")
+    if latched:
+        state.record_failure(B, "test_failure", "regressions")
+    return path
+
+
+def test_cli_recover_admits_one_fix_and_marks_the_state(tmp_path, capsys):
+    import promotion_state as ps
+    path = _state_file(tmp_path)
+    code, out = _cli(capsys, "recover", "--state", str(path), "--mode", "fix", "--sha", C,
+                     "--version", "2.7.5", "--authorised-by", "owner", "--develop", C)
+    assert code == 0 and out["admitted"] and out["sha"] == C and out["early_lane"] == "regressions"
+    assert ps.PromotionState(ps.FileStore(path)).status()["recovery"]["sha"] == C
+    code, out = _cli(capsys, "recover", "--state", str(path), "--mode", "fix", "--sha", C,
+                     "--version", "2.7.5", "--authorised-by", "owner", "--develop", C)
+    assert code == 3 and not out["admitted"] and "already" in out["reason"]
+
+
+def test_cli_recover_refuses_unauthorised_or_unconfirmed(tmp_path, capsys):
+    path = _state_file(tmp_path)
+    base = ["recover", "--state", str(path), "--version", "2.7.4", "--develop", C]
+    code, out = _cli(capsys, *base, "--mode", "infra_retry", "--sha", B, "--authorised-by", "owner")
+    assert code == 3 and "not confirmed" in out["reason"]
+    code, out = _cli(capsys, *base, "--mode", "fix", "--sha", B, "--authorised-by", "owner")
+    assert code == 3
+    code, out = _cli(capsys, *base, "--mode", "infra_retry", "--sha", B, "--authorised-by", "owner",
+                     "--confirmed-infrastructure")
+    assert code == 0 and out["sha"] == B
+
+
+def test_cli_recover_needs_a_latched_hold(tmp_path, capsys):
+    path = _state_file(tmp_path, latched=False)
+    code, out = _cli(capsys, "recover", "--state", str(path), "--mode", "fix", "--sha", C,
+                     "--version", "2.7.5", "--authorised-by", "owner", "--develop", C)
+    assert code == 2 and not out["admitted"]
+
+
+def _decision_file(tmp_path, version="2.7.5", old="2.7.4"):
+    path = tmp_path / "decisions.json"
+    pc.DecisionStore(path).put(pc.decide(A, version, B, old))
+    return path
+
+
+def _idle_state(tmp_path):
+    import promotion_state as ps
+    return tmp_path / "idle.json", ps
+
+
+def test_cli_reopen_admits_the_changed_develop_sha(tmp_path, capsys):
+    decisions = _decision_file(tmp_path)
+    code, out = _cli(capsys, "reopen", "--state", str(tmp_path / "none.json"),
+                     "--decision-store", str(decisions), "--sha", A, "--test-tip", A,
+                     "--develop", C, "--resolved-ticket", "77")
+    assert code == 0 and out == {"resolve_blocker": 77, "release_reservation": True, "admit": C}
+
+
+def test_cli_reopen_waits_when_develop_has_not_advanced(tmp_path, capsys):
+    code, out = _cli(capsys, "reopen", "--state", str(tmp_path / "none.json"),
+                     "--decision-store", str(_decision_file(tmp_path)), "--sha", A, "--test-tip", A,
+                     "--develop", A)
+    assert code == 10 and out["admit"] is None and out["release_reservation"]
+
+
+def test_cli_reopen_refuses_until_test_candidate_and_release_are_confirmed(tmp_path, capsys):
+    common = ["reopen", "--state", str(tmp_path / "none.json"), "--sha", A, "--develop", C]
+    decisions = _decision_file(tmp_path)
+    code, out = _cli(capsys, *common, "--decision-store", str(decisions), "--test-tip", B)
+    assert code == 3 and "test" in out["reason"]
+    code, out = _cli(capsys, *common, "--decision-store", str(tmp_path / "missing.json"), "--test-tip", A)
+    assert code == 3 and "decision" in out["reason"]
+    major = _decision_file(tmp_path / "m", "3.0.0", "2.9.9") if (tmp_path / "m").mkdir() is None else None
+    code, out = _cli(capsys, *common, "--decision-store", str(major), "--test-tip", A)
+    assert code == 3 and "Candidate" in out["reason"]
+    code, out = _cli(capsys, *common, "--decision-store", str(major), "--test-tip", A,
+                     "--candidate-tip", C)
+    assert code == 3 and "Candidate" in out["reason"]
+    code, out = _cli(capsys, *common, "--decision-store", str(major), "--test-tip", A,
+                     "--candidate-tip", A)
+    assert code == 0 and out["admit"] == C
+
+
+def test_cli_reopen_refuses_while_the_reservation_is_still_held(tmp_path, capsys):
+    path = _state_file(tmp_path, latched=False)
+    code, out = _cli(capsys, "reopen", "--state", str(path), "--decision-store",
+                     str(_decision_file(tmp_path)), "--sha", A, "--test-tip", A, "--develop", C)
+    assert code == 3 and "reservation" in out["reason"]
