@@ -15,8 +15,8 @@ import cast_first_paint
 import portal_commands
 from portal_errors import PortalRequestError
 
-ACCEPTED_MESSAGE = "Cast request submitted; receiver confirmation is pending."
-DUPLICATE_MESSAGE = "Cast request already submitted. Check Now Playing for receiver status."
+ACCEPTED_MESSAGE = "Cast request submitted; the TV or speaker has not confirmed yet."
+DUPLICATE_MESSAGE = "Cast request already submitted. Check Now Playing for the TV or speaker status."
 
 
 def command(host, payload: dict) -> object:
@@ -41,7 +41,7 @@ def cast_upload(host, payload: dict, *,
     target = payload.get("cast_target")
     if target is not None and host._portal_upload_target()["target_id"] != target:
         raise PortalRequestError(
-            409, "Casting target changed. The upload has not been sent to another receiver.")
+            409, "Casting target changed. The upload has not been sent to another TV or speaker.")
     path = host._portal_upload_path(payload)
     if host.busy:
         raise PortalRequestError(409, "SmoothCast is finishing another command")
