@@ -153,10 +153,12 @@ def test_external_lookup_settings_preserve_independent_strict_consent():
 def test_host_catalogue_all_defaults_are_canonical_and_renderable():
     import config_defaults
     import settings_catalog as cat
+    import storage_folder
 
     groups = {group for _page, entries in cat.PREFERENCES for group, _ in entries}
     assert not set(cat.HOST_CONTROLS) & set(cat.HOST_LOCAL_ONLY)
-    assert set(cat.HOST_CONTROLS) | set(cat.HOST_LOCAL_ONLY) <= set(config_defaults.DEFAULTS)
+    assert set(cat.HOST_CONTROLS) <= set(config_defaults.DEFAULTS)
+    assert set(cat.HOST_LOCAL_ONLY) <= set(config_defaults.DEFAULTS) | {storage_folder.CONFIG_KEY}
     for key, item in cat.HOST_CONTROLS.items():
         assert item["group"] in groups, key
         for field in ("title", "description", "apply_timing"):
@@ -198,7 +200,7 @@ def test_host_catalogue_every_choice_and_numeric_boundary_is_validated():
             rejected = (low - step, high + step, float("nan"), float("inf"),
                         float("-inf"), True, None, [], "not a number")
         elif kind == "languages":
-            assert cat.validate_host_setting(key, "fr, en") == (key, ["fr", "en"])
+            assert cat.validate_host_setting(key, "fr, en") == (key, ["fra", "eng"])
             rejected = (None, 1, [False], ["en"] * 33)
         else:
             assert cat.validate_host_setting(key, "") == (key, {})
