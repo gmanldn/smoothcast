@@ -159,3 +159,14 @@ def test_description_drops_every_url_like_word_but_keeps_prose():
     assert record["description"] == "Kept one. two end. Rated 8.5/10."
     for secret in ("token", "api_key", "sig=", "://", "www."):
         assert secret not in record["description"]
+
+
+def test_description_drops_bare_hosts_emails_opaque_schemes_and_tokens_but_keeps_prose():
+    from external_metadata_cache import clean_record
+    token = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.c2lnbmF0dXJl"
+    text = (f"Kept one. bit.ly/abc123 two mail me@example.com three mailto:a@b.co four "
+            f"data:text/plain;base64,QUFB five api_key=SECRET six {token} seven "
+            "javascript:alert(1) eight. Rated 8.5/10, and/or 24/7. Chapter 1: Pilot.")
+    record = clean_record(_film(603, "Plain", description=text) | {"match_basis": "exact_title_year_unique"})
+    assert record["description"] == ("Kept one. two mail three four five six seven eight. "
+                                     "Rated 8.5/10, and/or 24/7. Chapter 1: Pilot.")
