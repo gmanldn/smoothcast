@@ -269,6 +269,19 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+def _usable_install_id(value: object) -> bool:
+    """A stored id is kept only if it is a bounded, printable, encodable string."""
+    if not isinstance(value, str) or not 1 <= len(value) <= 128:
+        return False
+    if value != value.strip() or not value.isprintable():
+        return False
+    try:
+        value.encode("utf-8")
+    except UnicodeError:
+        return False
+    return True
+
+
 def initialize(path: Path | None = None, *, record_start: bool = True) -> dict[str, str]:
     """Create/migrate atomically and refresh safe install facts.
 
@@ -308,7 +321,8 @@ def initialize(path: Path | None = None, *, record_start: bool = True) -> dict[s
         old = dict(connection.execute("SELECT key, value FROM metadata"))
         facts = _system_facts()
         facts.update({
-            "install_id": old.get("install_id") or str(uuid.uuid4()),
+            "install_id": (old["install_id"] if _usable_install_id(old.get("install_id"))
+                           else str(uuid.uuid4())),
             "first_seen": old.get("first_seen") or now,
             "last_seen": now,
             "app_version": version.__version__,
