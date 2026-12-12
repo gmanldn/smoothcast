@@ -221,7 +221,7 @@ class MediaIndexStore:
             return None
         try:
             return MediaSummary.from_json(json.loads(target.read_text("utf-8")))
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             return None
 
     def put(self, key: str, summary: MediaSummary) -> bool:
@@ -257,7 +257,7 @@ class MediaIndexStore:
             raw = data.get("facts")
             return (media_probe_facts.extract({"format": raw, "streams": raw.get("streams")})
                     if isinstance(raw, dict) else {})
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             return {}
 
     def get_facts(self, key: str) -> dict:
