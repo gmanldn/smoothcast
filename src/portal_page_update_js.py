@@ -22,6 +22,16 @@ JS = r"""(function(){
   function name(text,detail){btn.textContent=text;btn.setAttribute?.("aria-label",detail?text+". "+detail:text)}
   function show(d){
     if(!d||!d.ok){
+      // The host drops while it installs: keep saying so (calm), not "unavailable" (#3987).
+      const last=window.scUpdateSnapshot?.d,going=last&&(last.state==="updating"||last.state==="restarting");
+      if(going&&typeof updateRolloverExpected==="function"&&updateRolloverExpected()){
+        btn.hidden=false;btn.disabled=true;btn.dataset.statusTone="";btn.dataset.statusDetail="In progress";
+        delete btn.dataset.updateAction;delete btn.dataset.updateReady;delete btn.dataset.updateHint;delete btn.dataset.stash;
+        name(last.state==="updating"?"Updating…":"Restarting…","Back in a moment; this page reconnects by itself.");
+        btn.title="Update in progress. Back in a moment.";
+        if(line)line.hidden=true;
+        return;
+      }
       btn.hidden=false;btn.disabled=true;btn.dataset.statusTone="warn";btn.dataset.statusDetail="Reconnecting";
       delete btn.dataset.updateAction;delete btn.dataset.updateReady;delete btn.dataset.updateHint;delete btn.dataset.stash;
       name("Update status unavailable","Open Settings or retry after reconnecting.");
