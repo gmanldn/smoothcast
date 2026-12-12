@@ -312,7 +312,8 @@ def test_every_setting_sits_in_one_named_card_with_a_takes_effect_badge(monkeypa
         "audioSetting-" + key for key in audio.TONE_FADERS]
     # A setting the catalogue adds later still appears, in a card of its own.
     extra = {**settings_catalog.HOST_CONTROLS, "future_audio": {
-        "group": "Audio", "kind": "boolean", "title": "Future", "description": "d", "apply_timing": "Applies immediately."}}
+        "group": "Audio", "kind": "boolean", "title": "Future", "description": "d", "default": False,
+        "apply_timing": "Applies immediately."}}
     monkeypatch.setattr(settings_catalog, "HOST_CONTROLS", extra)
     later = audio.panel_html()
     assert 'id="audioMoreHeading"' in later and 'id="audioSetting-future_audio"' in later
