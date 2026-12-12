@@ -5,9 +5,23 @@ Renders only what ``StreamHealth.snapshot`` measured; an unmeasured value reads
 """
 from __future__ import annotations
 
+import math
+
+
+def _num(value: object) -> bool:
+    """True for a real, finite, non-negative measurement (not bool, nan, inf or a string)."""
+    try:
+        return type(value) in (int, float) and math.isfinite(float(value)) and value >= 0
+    except OverflowError:
+        return False
+
+
+def _count(value: object) -> int:
+    return value if type(value) is int and value >= 0 else 0
+
 
 def _stat(stat: dict | None, unit: str, scale: float = 1.0, digits: int = 0) -> str:
-    if not stat:
+    if not isinstance(stat, dict) or not all(_num(stat.get(k)) for k in ("last", "median", "p95", "samples")):
         return "not measured"
 
     def f(value: float) -> str:
@@ -25,8 +39,9 @@ def rows(snapshot: dict | None, receiver: dict | None = None) -> list[tuple[str,
                 measured[key] = receiver[key]
     if not measured:
         return [("Stream health", "not measured")]
-    failed, ok = measured.get("segments_failed", 0), measured.get("segments_ok", 0)
+    failed, ok = _count(measured.get("segments_failed")), _count(measured.get("segments_ok"))
     rate = measured.get("failure_rate")
+    rate = rate if _num(rate) and rate <= 1 else None
     seg = (f"{ok} ok, {failed} failed" + (f" ({rate * 100:.1f}% failing)" if rate else "")
            if ok or failed else "not measured")
     return [
@@ -39,5 +54,7 @@ def rows(snapshot: dict | None, receiver: dict | None = None) -> list[tuple[str,
 
 
 def recent_events(snapshot: dict | None, limit: int = 10) -> list[str]:
-    events = (snapshot or {}).get("recent_events") or []
-    return [f"{e.get('kind', '?')}: {e.get('detail', '')}".rstrip(": ") for e in events[-limit:]]
+    events = (snapshot if isinstance(snapshot, dict) else {}).get("recent_events")
+    if not isinstance(events, list):
+        return []
+    return [f"{e.get('kind', '?')}: {e.get('detail', '')}".rstrip(": ") for e in events[-limit:] if isinstance(e, dict)]
