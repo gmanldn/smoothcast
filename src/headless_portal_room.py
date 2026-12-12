@@ -8,12 +8,19 @@ stops them in reverse.
 """
 from __future__ import annotations
 
+import functools
+from typing import Any
+
 import headless_library
 import headless_links
 import headless_mesh
 import portal
 import room_presence
 import task_runtime
+
+
+def _serve(srv: Any, _scope: object) -> None:
+    srv.serve_forever(poll_interval=0.1)
 
 
 def start(hosted, uploads_root) -> None:
@@ -25,7 +32,7 @@ def start(hosted, uploads_root) -> None:
     hosted.library.attach()
     runtime = task_runtime.shared()
     hosted.thread = runtime.spawn_daemon(
-        "core-portal", runtime.scope(), lambda _scope: server.serve_forever(poll_interval=0.1),
+        "core-portal", runtime.scope(), functools.partial(_serve, server),
         thread_name="sc-core-portal")
     if hosted.thread is None:  # runtime already shut down: never leave a bound, unserved socket
         hosted.links.close()
@@ -36,7 +43,7 @@ def start(hosted, uploads_root) -> None:
         raise RuntimeError("task runtime is shut down; portal not started")
     for mirror in list(hosted.loopback):  # the same room on 127.0.0.1 and ::1 (#4075)
         if runtime.spawn_daemon("core-portal-loopback", runtime.scope(),
-                                lambda _scope, m=mirror: m.serve_forever(poll_interval=0.1),
+                                functools.partial(_serve, mirror),
                                 thread_name="sc-core-portal-loopback") is None:
             hosted.loopback.remove(mirror)
             mirror.server_close()
