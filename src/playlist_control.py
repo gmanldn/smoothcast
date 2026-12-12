@@ -16,6 +16,9 @@ class PlaylistError(ValueError):
     """Unable to read or save a local playlist."""
 
 
+MAX_ENTRIES = 10_000  # lines examined: each costs a resolve() and stat on the owner thread
+
+
 def load_playlist(path: Path) -> tuple[list[str], int]:
     """Return (unique existing local paths, skipped entries) from an M3U.
 
@@ -36,9 +39,14 @@ def load_playlist(path: Path) -> tuple[list[str], int]:
     result: list[str] = []
     seen: set[str] = set()
     skipped = 0
+    examined = 0
     for raw in lines:
         entry = raw.strip()
         if not entry or entry.startswith("#"):
+            continue
+        examined += 1
+        if examined > MAX_ENTRIES:
+            skipped += 1        # surplus is reported as skipped, never resolved
             continue
         if "://" in entry or "\0" in entry:
             skipped += 1
