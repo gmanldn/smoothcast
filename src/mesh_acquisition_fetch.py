@@ -33,6 +33,14 @@ class TransferCancelled(TransferError):
     """The receiving owner cancelled; no partial file may be published."""
 
 
+def _discard(part: Path) -> None:
+    """Best-effort removal of a partial; failing to delete it must not replace the transfer's own error."""
+    try:
+        part.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
 def _check_cancelled(cancelled: Callable[[], bool]) -> None:
     if cancelled():
         raise TransferCancelled("transfer cancelled")
@@ -110,8 +118,8 @@ def fetch(host: str, port: int, job: str, token: str, destination: Path, *,
         store.promote_file(part, destination)
         return destination
     except TransferError:
-        part.unlink(missing_ok=True)
+        _discard(part)
         raise
     except OSError as exc:
-        part.unlink(missing_ok=True)
+        _discard(part)
         raise TransferError(str(exc)) from exc
