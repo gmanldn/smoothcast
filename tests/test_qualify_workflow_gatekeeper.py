@@ -8,6 +8,7 @@ import yaml
 WORKFLOW = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "qualify-test.yml"
 DOC = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
 JOBS = DOC["jobs"]
+DOC_ON = DOC.get("on") or DOC[True]
 LANES = ("browser-shards", "browser-journeys", "regressions", "verify", "strict-release")
 
 
@@ -56,3 +57,49 @@ def test_next_cycle_waits_for_the_gatekeeper_and_is_not_timer_driven():
     text = WORKFLOW.read_text(encoding="utf-8")
     assert "retry" not in JOBS["gatekeeper"]["name"].lower()
     assert "expire" not in text.lower().split("gatekeeper:")[1].split("continue-qualification:")[0]
+
+
+# ---------------------------------------------- durable state, flags, recovery
+
+def promote_step():
+    return next(s for s in steps("promote") if s.get("id") == "promote")
+
+
+def test_promote_pulls_state_first_and_pushes_always_after():
+    ids = [s.get("name", "") for s in steps("promote")]
+    pull = next(i for i, n in enumerate(ids) if "Pull durable promotion state" in n)
+    push = next(i for i, n in enumerate(ids) if "Push durable promotion state" in n)
+    promote = next(i for i, s in enumerate(steps("promote")) if s.get("id") == "promote")
+    reopen = next(i for i, s in enumerate(steps("promote")) if s.get("id") == "reopen")
+    assert pull < promote < reopen < push
+    assert steps("promote")[push]["if"].startswith("always()")  # never skipped by a red promote
+    assert JOBS["promote"]["permissions"]["issues"] == "write"
+    assert "contents: write" not in WORKFLOW.read_text(encoding="utf-8")
+
+
+def test_promote_passes_exact_sha_flags_and_builds():
+    run = promote_step()["run"]
+    for flag in ("--decision-store", "--promotion-state", "--build"):
+        assert flag in run
+    assert "promotion-state.json" in yaml.dump(JOBS["promote"]) and "decisions.json" in yaml.dump(JOBS["promote"])
+    assert "promoted" in JOBS["promote"]["outputs"] and "resolved_ticket" in JOBS["promote"]["outputs"]
+    assert "candidate_created" in JOBS["promote"]["outputs"]
+
+
+def test_reopen_runs_only_after_confirmed_promotion_and_tolerates_wait():
+    reopen = next(s for s in steps("promote") if s.get("id") == "reopen")
+    assert "steps.promote.outputs.promoted == 'true'" in reopen["if"]
+    run = reopen["run"]
+    assert "promotion_cycle.py reopen" in run and "--test-tip" in run and "--develop" in run
+    assert "10)" in run or "= 10" in run  # exit 10 is wait, not failure
+
+
+def test_recovery_is_owner_dispatched_through_the_same_state():
+    inputs = DOC_ON["workflow_dispatch"]["inputs"]
+    assert inputs["recovery_mode"]["options"] == ["none", "fix", "infra_retry"]
+    ids = [s.get("id") for s in steps("plan")]
+    assert ids.index("recover") < ids.index("reserve")
+    rec = next(s for s in steps("plan") if s.get("id") == "recover")
+    assert "promotion_cycle.py recover" in rec["run"] and "--authorised-by" in rec["run"]
+    assert "promotion_github.py" in rec["run"] and " pull " in rec["run"] and " push " in rec["run"]
+    assert "inputs.recovery_mode" in rec["if"]

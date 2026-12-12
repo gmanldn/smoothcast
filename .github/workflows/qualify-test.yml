@@ -33,6 +33,15 @@ on:
         description: Require strict release qualification (automatic for 2.7.x)
         type: boolean
         default: false
+      recovery_mode:
+        description: Owner only; lift a CI_BLOCKED hold for this develop tip (fix needs a descendant of the blocked commit)
+        type: choice
+        options: [none, fix, infra_retry]
+        default: none
+      confirmed_infrastructure:
+        description: Owner only; confirms the failure was infrastructure (infra_retry)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -82,6 +91,29 @@ jobs:
           set -euo pipefail
           # Workflow-level concurrency owns the singleton; do not infer locks from paged API history.
           python3 scripts/ci/promote_test.py plan --sha "$GITHUB_SHA" --cadence | tee -a "$GITHUB_OUTPUT" >> "$GITHUB_STEP_SUMMARY"
+
+      # An owner-dispatched recovery is admitted through the same durable state the
+      # reservation reads. A refusal fails this job, so the hold stays in place.
+      - name: Admit an authorised recovery attempt
+        id: recover
+        if: inputs.recovery_mode != 'none' && steps.plan.outputs.qualify == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODE: ${{ inputs.recovery_mode }}
+          CONFIRMED: ${{ inputs.confirmed_infrastructure == true && '--confirmed-infrastructure' || '' }}
+          ACTOR: ${{ github.actor }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/promotion"
+          develop="$(git ls-remote "https://github.com/$GITHUB_REPOSITORY" refs/heads/develop | cut -f1)"
+          test -n "$develop"
+          version="$(python3 -c 'from scripts.ci.release_qualification import canonical_version; print(canonical_version())')"
+          python3 scripts/ci/promotion_github.py --repo "$GITHUB_REPOSITORY" pull --dir "$dir"
+          python3 scripts/ci/promotion_cycle.py recover --state "$dir/promotion-state.json" \
+            --mode "$MODE" --sha "$GITHUB_SHA" --version "$version" --authorised-by "$ACTOR" \
+            --develop "$develop" --run-url "$RUN_URL" $CONFIRMED | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 scripts/ci/promotion_github.py --repo "$GITHUB_REPOSITORY" push --dir "$dir"
 
       # Reserve promotion capacity and publish the pinned SHA and version BEFORE any
       # lane starts. While another cycle is reserved, or promotion is latched by
@@ -478,8 +510,14 @@ jobs:
       queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      issues: write
     outputs:
       promoted: ${{ steps.promote.outputs.promoted }}
+      candidate_created: ${{ steps.promote.outputs.candidate_created }}
+      resolved_ticket: ${{ steps.promote.outputs.resolved_ticket }}
       known_red: ${{ steps.promote.outputs.known_red }}
       red_recorded: ${{ steps.promote.outputs.red_recorded }}
     steps:
@@ -499,6 +537,11 @@ jobs:
         with:
           pattern: verify-${{ github.sha }}-*
           path: ${{ runner.temp }}/junit
+      - name: Pull durable promotion state
+        id: pull
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/promotion_github.py --repo "$GITHUB_REPOSITORY" pull --dir "$RUNNER_TEMP/promotion"
       - name: Fast-forward test to the tested commit, or update the tracking issue
         id: promote
         env:
@@ -529,8 +572,13 @@ jobs:
             strict_lanes=(--lane "browser=$BROWSER" --lane "strict-release=$STRICT_RELEASE")
           fi
           # Normal pre-2.7 staging retains the existing baseline-relative verdict.
+          # Required builds, the decision replay store and the reservation to release
+          # once test is confirmed at the tested SHA (a MAJOR also needs its candidate).
+          state_dir="$RUNNER_TEMP/promotion"
           common=(--sha "$GITHUB_SHA" --run-url "$RUN_URL" --lane "regressions=$REGRESSIONS" --lane "verify=$VERIFY"
-                  --run-id "$GITHUB_RUN_ID" --evidence-dir "$EVIDENCE" $STRICT "${strict_lanes[@]}")
+                  --run-id "$GITHUB_RUN_ID" --evidence-dir "$EVIDENCE" $STRICT "${strict_lanes[@]}"
+                  --build "strict-release=$STRICT_RELEASE" --build "browser=$BROWSER"
+                  --decision-store "$state_dir/decisions.json" --promotion-state "$state_dir/promotion-state.json")
           if [ "$STRICT" = "--strict" ] && { [ "$STRICT_RELEASE" != success ] ||
                [ "$BROWSER" != success ] || [ "$REGRESSIONS" != success ] || [ "$VERIFY" != success ]; }; then
             python3 scripts/ci/promote_test.py red "${common[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -550,6 +598,40 @@ jobs:
           fi
           # 10 means test already contains this commit: success, nothing to do.
           if [ "$status" != 0 ] && [ "$status" != 10 ]; then exit "$status"; fi
+
+      # Reopen admission only for a promotion read back at the tested SHA. Exit 10
+      # means develop has not moved since: wait, which is success. Refusal fails.
+      - name: Reopen admission after a confirmed promotion
+        id: reopen
+        if: steps.promote.outputs.promoted == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESOLVED: ${{ steps.promote.outputs.resolved_ticket }}
+          CANDIDATE: ${{ steps.promote.outputs.candidate_created }}
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/promotion"
+          url="https://github.com/$GITHUB_REPOSITORY"
+          develop="$(git ls-remote "$url" refs/heads/develop | cut -f1)"
+          test_tip="$(git ls-remote "$url" refs/heads/test | cut -f1)"
+          args=(--state "$dir/promotion-state.json" --decision-store "$dir/decisions.json"
+                --sha "$GITHUB_SHA" --test-tip "$test_tip" --develop "$develop")
+          if [ "$CANDIDATE" = true ]; then
+            version="$(python3 -c 'from scripts.ci.release_qualification import canonical_version; print(canonical_version())')"
+            args+=(--candidate-tip "$(git ls-remote "$url" "refs/heads/Candidate_$version" | cut -f1)")
+          fi
+          test -z "$RESOLVED" || args+=(--resolved-ticket "$RESOLVED")
+          status=0
+          python3 scripts/ci/promotion_cycle.py reopen "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY" || status=${PIPESTATUS[0]}
+          case "$status" in 0|10) ;; *) exit "$status" ;; esac
+
+      # The runner is ephemeral: persist whatever the promoter and reopen decided,
+      # even when they failed, so the next cycle reads the true state.
+      - name: Push durable promotion state
+        if: always() && steps.pull.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/promotion_github.py --repo "$GITHUB_REPOSITORY" push --dir "$RUNNER_TEMP/promotion"
 
   # An admitted run without a promotion receipt is not a qualification.
   # Also report infrastructure failure before the promoter recorded red.
