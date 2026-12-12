@@ -791,3 +791,84 @@ def test_mark_parallel_reads_serial_writes_and_bounded_prefetch(monkeypatch, cap
     out = capsys.readouterr().out
     assert "could not mark #2" in out
     assert "2 ticket(s) over the 4-per-run limit" in out
+
+
+# ---- exact-SHA decision record, MAJOR candidate and state release (#6429) ----
+
+def _cycle_args(tmp_path, **over):
+    from types import SimpleNamespace
+    base = dict(repo="o/r", build=[], decision_store=str(tmp_path / "decisions.json"),
+                promotion_state=None)
+    base.update(over)
+    return SimpleNamespace(**base)
+
+
+class _Refs:
+    def __init__(self, **refs):
+        self.refs = dict(refs)
+
+    def get(self, name):
+        return self.refs.get(name)
+
+    def create(self, name, sha):
+        if name in self.refs:
+            return False
+        self.refs[name] = sha
+        return True
+
+    def fast_forward(self, name, sha):
+        self.refs[name] = sha
+
+
+def test_major_without_builds_refuses_and_records_nothing(tmp_path):
+    args = _cycle_args(tmp_path)
+    with pytest.raises(pt.PromoteError, match="build"):
+        pt.record_decision(args, "a" * 40, "v3.0.0", "b" * 40, "v2.9.9")
+    assert not (tmp_path / "decisions.json").exists()
+
+
+def test_patch_records_decision_and_creates_no_candidate(tmp_path):
+    args = _cycle_args(tmp_path)
+    decision = pt.record_decision(args, "a" * 40, "v2.7.5", "b" * 40, "v2.7.4")
+    refs = _Refs(test="a" * 40)
+    pt.finish_cycle(args, decision, refs)
+    assert decision.previous_tip == "b" * 40 and refs.refs == {"test": "a" * 40}
+
+
+def test_major_creates_candidate_and_replays_from_the_record(tmp_path):
+    args = _cycle_args(tmp_path, build=["linux=success"])
+    sha, prev = "a" * 40, "b" * 40
+    decision = pt.record_decision(args, sha, "v3.0.0", prev, "v2.9.9")
+    refs = _Refs(test=sha)
+    pt.finish_cycle(args, decision, refs)
+    pt.finish_cycle(args, decision, refs)  # replay is a success
+    assert refs.refs["Candidate_3.0.0"] == sha
+    replay = pt.record_decision(args, sha, "v3.0.0", sha, "v3.0.0")  # test already moved
+    assert replay.candidate == "Candidate_3.0.0" and replay.previous_tip == prev
+
+
+def test_conflicting_candidate_keeps_state_reserved(tmp_path):
+    import promotion_state as ps
+    state_path = tmp_path / "state.json"
+    sha = "a" * 40
+    ps.PromotionState(ps.FileStore(state_path)).request(sha, "3.0.0")
+    args = _cycle_args(tmp_path, build=["linux=success"], promotion_state=str(state_path))
+    decision = pt.record_decision(args, sha, "v3.0.0", "b" * 40, "v2.9.9")
+    with pytest.raises(pt.PromoteError, match="recovery"):
+        pt.finish_cycle(args, decision, _Refs(test=sha, **{"Candidate_3.0.0": "c" * 40}))
+    assert ps.PromotionState(ps.FileStore(state_path)).status()["state"] == "RESERVED"
+    pt.finish_cycle(args, decision, _Refs(test=sha))
+    assert ps.PromotionState(ps.FileStore(state_path)).status()["state"] == "IDLE"
+
+
+def test_recovery_success_reports_the_blocker_ticket_to_resolve(tmp_path):
+    import promotion_state as ps
+    state_path = tmp_path / "state.json"
+    sha, fix = "a" * 40, "b" * 40
+    state = ps.PromotionState(ps.FileStore(state_path), ticket=lambda spec, existing: existing or 9)
+    state.request(sha, "2.7.4")
+    state.record_failure(sha, "test_failure", "verify")
+    state.begin_recovery(fix, "2.7.5", "owner", "fix")
+    args = _cycle_args(tmp_path, promotion_state=str(state_path))
+    decision = pt.record_decision(args, fix, "v2.7.5", sha, "v2.7.4")
+    assert pt.finish_cycle(args, decision, _Refs(test=fix)).resolved_ticket == 9
