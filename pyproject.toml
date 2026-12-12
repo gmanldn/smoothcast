@@ -597,6 +597,7 @@ py-modules = [
     "speaker_presets",
     "speech_enhance",
     "sqlite_backup",
+    "sqlite_backup_restore",
     "sqlite_busy",
     "sqlite_observe",
     "stall_capture_analysis",
