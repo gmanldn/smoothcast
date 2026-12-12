@@ -240,3 +240,40 @@ def test_sqlite_corruption_classifier_legacy_messages_are_narrow():
         assert is_sqlite_corruption(sqlite3.DatabaseError(message)) == (
             message in ("database disk image is malformed", "file is not a database"))
     assert not is_sqlite_corruption(OSError("file is not a database"))
+
+
+def test_exclusive_create_without_hard_links_never_leaves_a_torn_target(tmp_path, monkeypatch):
+    """#5144: a full disk during the no-hard-link fallback must not publish a partial file."""
+    import errno
+    import os
+    import pytest
+    import store
+
+    target = tmp_path / "secret"
+    monkeypatch.setattr(store.os, "link", lambda *a, **k: (_ for _ in ()).throw(
+        OSError(errno.EPERM, "no hard links")))
+    real_fdopen = os.fdopen
+
+    class Full:
+        def __init__(self, handle):
+            self.handle = handle
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            self.handle.close()
+
+        def write(self, data):
+            self.handle.write(data[:2])
+            self.handle.flush()
+            raise OSError(errno.ENOSPC, "No space left")
+
+    monkeypatch.setattr(store.os, "fdopen", lambda *a, **k: Full(real_fdopen(*a, **k)))
+    with pytest.raises(OSError) as info:
+        store.create_exclusive(target, b"0123456789")
+    assert info.value.errno == errno.ENOSPC
+    assert not target.exists()  # a later creator must not lose to a torn file
+    monkeypatch.undo()
+    store.create_exclusive(target, b"0123456789")
+    assert target.read_bytes() == b"0123456789"

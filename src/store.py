@@ -254,8 +254,18 @@ def create_exclusive(path: Path | str, payload: bytes, *, mode: int = 0o600,
             if exc.errno not in (errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS):
                 raise
             out = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), mode)
-            with os.fdopen(out, "wb") as handle:
-                handle.write(payload)
+            try:
+                with os.fdopen(out, "wb") as handle:
+                    handle.write(payload)
+                    handle.flush()
+                    if durable:
+                        os.fsync(handle.fileno())
+            except BaseException:  # noqa: BLE001 - never leave a torn target for the next creator
+                try:
+                    os.unlink(target)
+                except OSError:
+                    pass
+                raise
     finally:
         try:
             os.unlink(name)
