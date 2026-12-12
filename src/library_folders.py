@@ -46,6 +46,13 @@ def _inside(child: str, parent: str) -> bool:
         return False
 
 
+def _shared(value) -> bool:
+    """Strict flag: off encodings (0, null, "false", "off", "no") never share; a missing key is decided by the caller."""
+    if isinstance(value, str):
+        return value.strip().lower() not in ("", "false", "off", "no", "0")
+    return bool(value)
+
+
 def load(cfg: dict) -> list[LibraryFolder]:
     """Valid folders from config; malformed rows are dropped, never raised."""
     rows = cfg.get("library_folders") if isinstance(cfg, dict) else None
@@ -67,7 +74,7 @@ def load(cfg: dict) -> list[LibraryFolder]:
             continue
         seen_ids.add(ident)
         seen_labels.add(label.casefold())
-        folders.append(LibraryFolder(ident, path, label, kind, bool(row.get("shared", True))))
+        folders.append(LibraryFolder(ident, path, label, kind, _shared(row.get("shared", True))))
     return folders
 
 
@@ -108,7 +115,7 @@ def add(existing: list[LibraryFolder], path: str, label: str = "",
     if error:
         return existing, error
     folder = LibraryFolder("f_" + secrets.token_hex(6), os.path.realpath(path), name,
-                           kind if kind in KINDS else "auto", shared)
+                           kind if kind in KINDS else "auto", _shared(shared))
     return [*existing, folder], None
 
 
@@ -125,7 +132,7 @@ def update(folders: list[LibraryFolder], folder_id: str, **changes) -> list[Libr
         kind = changes.get("kind", folder.kind)
         out.append(LibraryFolder(folder.id, folder.path, label,
                                  kind if kind in KINDS else folder.kind,
-                                 bool(changes.get("shared", folder.shared))))
+                                 _shared(changes.get("shared", folder.shared))))
     return out
 
 
