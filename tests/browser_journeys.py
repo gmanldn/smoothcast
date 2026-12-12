@@ -174,7 +174,8 @@ class RoomHost(PortalQueueMixin):
     def _transport(self, action: str, payload: dict) -> str | None:
         if action not in {"play_pause", "stop", "seek", "seek_back", "seek_forward", "volume"}:
             return None
-        if self.now_playing is None:
+        # Receiver volume is online-and-controllable, not playback-gated (action_state.can_volume).
+        if self.now_playing is None and action != "volume":
             raise PortalRequestError(409, "There is nothing playing")
         if action == "play_pause":
             self.state = "PAUSED" if self.state == "PLAYING" else "PLAYING"
