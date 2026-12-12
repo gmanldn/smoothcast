@@ -27,7 +27,8 @@ def ordered_names(
 ) -> list[str]:
     """Return unique target names: pinned first, then most recently used."""
     # Untrusted text: real strings only; names differing by edge whitespace are one receiver.
-    names, seen = [], set()
+    names: list[str] = []
+    seen: set[str] = set()
     for raw in [*discovered, *manual]:
         if isinstance(raw, str) and raw.strip() and not {raw.strip()} & seen:
             seen.add(raw.strip())
