@@ -113,9 +113,17 @@ def bundle(root: Path) -> dict[str, dict[str, str]]:
         return out
     for folder in folders:
         files = {}
-        for item in sorted(folder.iterdir()):
+        try:
+            items = sorted(folder.iterdir())
+        except OSError:      # an unreadable folder must not fail the whole bundle
+            continue
+        for item in items:
             try:
-                files[item.name] = redact(item.read_text(encoding="utf-8", errors="replace"))
+                if item.is_symlink() or not item.is_file():
+                    continue     # only our own regular files; never follow a link or block on a FIFO
+                with open(item, "rb") as stream:
+                    raw = stream.read(MAX_FILE)
+                files[item.name] = redact(raw.decode("utf-8", errors="replace"))
             except OSError:
                 continue
         out[folder.name] = files
