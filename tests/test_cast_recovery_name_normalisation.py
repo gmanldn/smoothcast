@@ -5,7 +5,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from cast_recovery import FailureContext, plan_recovery  # noqa: E402
 
-RAW = "Living Room TV ‮\x07"   # trailing space, bidi override and a bell: cleaned to "Living Room TV"
+RAW = "Living Room TV " + chr(0x202E) + chr(7)   # trailing space, bidi override, bell: cleaned to "Living Room TV"
 
 
 def kinds(plan):
