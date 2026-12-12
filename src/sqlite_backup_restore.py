@@ -14,7 +14,7 @@ SUFFIX = ".bak"
 
 def _verify(path: Path) -> bool:
     try:
-        db = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        db = sqlite3.connect(Path(path).absolute().as_uri() + "?mode=ro", uri=True)
         try:
             return db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         finally:
