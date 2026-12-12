@@ -18,14 +18,19 @@ well-formed test ids are ever written.
 """
 from __future__ import annotations
 
+import argparse
 import json
 import re
+import subprocess
+import sys
+from pathlib import Path
 from typing import Callable, Optional
 
 GATEKEEPER_LABEL = "promotion-gatekeeper"
 BLOCKER_LABEL = "ci-blocked"
 GATEKEEPER_TITLE = "Promotion gatekeeper status"
 BLOCKER_TITLE = "CI_BLOCKED"
+STATE_BLOCK, DECISIONS_BLOCK = "promotion-state", "promotion-decisions"
 _BEGIN, _END = "<!-- promotion-state:begin\n", "\npromotion-state:end -->"
 _TEST_ID = re.compile(r"^[\w.\-/:\[\]]{1,300}$")
 _OWNER = re.compile(r"^[A-Za-z0-9_.\-]{1,64}$")
@@ -35,8 +40,10 @@ _VERSION = re.compile(r"^\d+\.\d+\.\d+$")
 Api = Callable[..., object]
 
 if __package__:
+    from . import promotion_state as ps
     from .promotion_state import StateError, _empty
 else:
+    import promotion_state as ps
     from promotion_state import StateError, _empty
 
 
@@ -59,7 +66,8 @@ def _clean_links(values) -> list:
 class Gatekeeper:
     def __init__(self, api: Api, repo: str):
         self._api, self._repo, self._number = api, repo, None
-        self.store = _Store(self)
+        self.store = _Store(self, STATE_BLOCK)
+        self.decisions = _Store(self, DECISIONS_BLOCK)
         self.publish = self._publish
 
     def _issue(self) -> int:
@@ -96,36 +104,53 @@ class Gatekeeper:
 
     @staticmethod
     def _split(body: str) -> tuple:
+        """Read exactly one state block and at most one subsequent decisions block."""
         start = body.find(_BEGIN)
-        end = body.rfind(_END)
-        if (start < 0 or end < start + len(_BEGIN)
+        stop = body.find(_END, start + len(_BEGIN)) if start >= 0 else -1
+        if (start < 0 or stop < start + len(_BEGIN)
                 or body.count("promotion-state:begin") != 1
-                or body.count("promotion-state:end") != 1
-                or body[end + len(_END):].strip()):
+                or body.count("promotion-state:end") != 1):
             raise StateError("gatekeeper state markers missing, damaged or ambiguous")
-        block = body[start + len(_BEGIN):end]
-        if not block.strip():
+        state = body[start + len(_BEGIN):stop]
+        if not state.strip():
             raise StateError("gatekeeper state block empty")
-        return body[:start], block
+        header, tail = body[:start], body[stop + len(_END):].strip()
+        blocks = {STATE_BLOCK: state}
+        begin, end = "<!-- promotion-decisions:begin\n", "\npromotion-decisions:end -->"
+        if tail:
+            if (not tail.startswith(begin) or not tail.endswith(end)
+                    or body.count("promotion-decisions:begin") != 1
+                    or body.count("promotion-decisions:end") != 1):
+                raise StateError("gatekeeper decisions markers missing, damaged or ambiguous")
+            decisions = tail[len(begin):-len(end)]
+            if not decisions.strip():
+                raise StateError("gatekeeper decisions block empty")
+            blocks[DECISIONS_BLOCK] = decisions
+        elif "promotion-decisions:begin" in body or "promotion-decisions:end" in body:
+            raise StateError("gatekeeper decisions markers damaged or ambiguous")
+        return header, blocks
+
+    @staticmethod
+    def _compose(header: str, blocks: dict) -> str:
+        return header + "".join(f"<!-- {n}:begin\n{t}\n{n}:end -->\n" for n, t in blocks.items())
 
     def _publish(self, status: dict) -> None:
-        header = _render_status(status)
-        _, block = self._split(self._body())
-        self._patch(header + _BEGIN + block + _END)
+        _, blocks = self._split(self._body())
+        self._patch(self._compose(_render_status(status), blocks))
 
 
 class _Store:
-    def __init__(self, gate: Gatekeeper):
-        self._gate = gate
+    def __init__(self, gate: Gatekeeper, name: str):
+        self._gate, self._name = gate, name
 
     def read(self) -> Optional[str]:
-        _, block = self._gate._split(self._gate._body())
-        return block
+        _, blocks = self._gate._split(self._gate._body())
+        return blocks.get(self._name)
 
     def write(self, text: str) -> None:
-        header, _ = self._gate._split(self._gate._body())
-        safe = text.rstrip("\n").replace(">", "\\u003e")
-        self._gate._patch(header + _BEGIN + safe + _END)
+        header, blocks = self._gate._split(self._gate._body())
+        blocks[self._name] = text.rstrip("\n").replace(">", "\\u003e")
+        self._gate._patch(self._gate._compose(header, blocks))
 
 
 def _render_status(status: dict) -> str:
@@ -194,3 +219,103 @@ def resolve_blocker(api: Api, repo: str, number: int, sha: str) -> None:
     note = f"Resolved by recovery qualification and promotion of {sha}." if _SHA.match(sha) else "Resolved."
     api(f"repos/{repo}/issues/{number}", "PATCH",
         {"state": "closed", "body": (issue.get("body") or "") + "\n" + note + "\n"})
+
+
+_LANE_KIND = {"failure": "test_failure", "cancelled": "cancelled", "skipped": "missing_evidence"}
+
+
+def conclude(machine: ps.PromotionState, sha: str, lanes: dict, promote: str,
+             red_recorded: bool = False, run_url: Optional[str] = None,
+             resolve: Optional[Callable[[int], None]] = None) -> str:
+    """Latch on the first lane or promoter outcome that is not a success; release
+    the reservation only after a confirmed, unreported-red promotion."""
+    problems = [(name, _LANE_KIND.get(result, "missing_evidence"))
+                for name, result in sorted(lanes.items()) if result != "success"]
+    if promote != "success":
+        problems.append(("promotion", _LANE_KIND.get(promote, "missing_evidence")))
+    elif red_recorded:
+        problems.append(("promotion", "test_failure"))
+    for lane, kind in problems:
+        machine.record_failure(sha, kind, lane=lane, run_url=run_url)
+    if problems:
+        return "latched"
+    released = machine.release(sha)
+    if released.resolved_ticket is not None and resolve:
+        resolve(released.resolved_ticket)
+    return "released"
+
+
+def gh_api(path: str, method: str = "GET", payload: Optional[dict] = None, ok_missing: bool = False):
+    command = ["gh", "api", "-X", method, path]
+    if payload is not None:
+        command += ["--input", "-"]
+    result = subprocess.run(command, input=json.dumps(payload) if payload is not None else None,
+                            capture_output=True, text=True, timeout=120)
+    if result.returncode:
+        if ok_missing and "HTTP 404" in result.stderr:
+            return None
+        raise RuntimeError(f"gh api {method} {path} failed: {result.stderr.strip()[:300]}")
+    return json.loads(result.stdout) if result.stdout.strip() else {}
+
+
+STATE_FILE, DECISIONS_FILE = "promotion-state.json", "decisions.json"
+
+
+def _sync_files(gate: Gatekeeper, directory: Path, direction: str) -> None:
+    """Bridge the durable issue blocks and the plain files other tools use."""
+    pairs = ((gate.store, STATE_FILE), (gate.decisions, DECISIONS_FILE))
+    directory.mkdir(parents=True, exist_ok=True)
+    for store, name in pairs:
+        path = directory / name
+        if direction == "pull":
+            text = store.read()
+            if text is not None:
+                path.write_text(text + "\n", encoding="utf-8")
+        elif path.exists():
+            json.loads(path.read_text(encoding="utf-8"))  # never store garbage
+            store.write(path.read_text(encoding="utf-8"))
+
+
+def main(argv: Optional[list] = None, api: Api = gh_api) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--repo", required=True)
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("status")
+    admit = sub.add_parser("admit")
+    admit.add_argument("--sha", required=True)
+    admit.add_argument("--version", required=True)
+    admit.add_argument("--run-url")
+    pull = sub.add_parser("pull", help="write durable state/decisions files into DIR")
+    pull.add_argument("--dir", required=True)
+    push = sub.add_parser("push", help="store the state/decision files of DIR durably")
+    push.add_argument("--dir", required=True)
+    done = sub.add_parser("conclude")
+    done.add_argument("--sha", required=True)
+    done.add_argument("--lane", action="append", default=[], metavar="NAME=RESULT")
+    done.add_argument("--promote", required=True)
+    done.add_argument("--red-recorded", default="")
+    done.add_argument("--run-url")
+    a = parser.parse_args(argv)
+    gate = Gatekeeper(api, a.repo)
+    machine = ps.PromotionState(gate.store, publish=gate.publish,
+                                ticket=blocker_publisher(api, a.repo))
+    try:
+        if a.cmd == "admit":
+            admitted = machine.request(a.sha, a.version, a.run_url).admitted
+            print(f"admitted={'true' if admitted else 'false'}")
+        elif a.cmd == "conclude":
+            lanes = dict(item.split("=", 1) for item in a.lane)
+            print(conclude(machine, a.sha, lanes, a.promote, a.red_recorded == "true", a.run_url,
+                           lambda n: resolve_blocker(api, a.repo, n, a.sha)))
+        elif a.cmd in ("pull", "push"):
+            _sync_files(gate, Path(a.dir), a.cmd)
+        else:
+            print(json.dumps(machine.status(), indent=2, sort_keys=True))
+    except ps.StateError as exc:
+        print(f"promotion: {exc}", file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
