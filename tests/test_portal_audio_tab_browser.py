@@ -389,3 +389,23 @@ def test_reduced_motion_stops_meter_animation(tab):
       .map(n => getComputedStyle(n)).filter(s => parseFloat(s.transitionDuration) > 0 || (s.animationName !== 'none' && parseFloat(s.animationDuration) > 0))
       .length""")
     assert durations == 0
+
+
+def test_idle_meters_claim_no_reading_and_not_yet_features_offer_no_controls(tab):
+    """DOM replacement for the old markup-string checks (#6228): what the user can see and reach."""
+    page = tab()
+    seen = page.evaluate("""() => {
+      const q = id => document.getElementById(id);
+      const mirrored = [['audioMeterL', 'levelsL'], ['audioMeterR', 'levelsR'],
+                        ['audioMeterPeakL', 'levelsPeakL'], ['audioMeterPeakR', 'levelsPeakR']]
+        .map(([mine, theirs]) => [document.querySelectorAll('#' + mine).length, !!q(theirs)]);
+      const later = q('audioLaterHeading').closest('section');
+      return {mirrored, text: q('audioLevels').textContent, role: q('audioLevels').getAttribute('role'),
+        clipHidden: q('audioClip').hidden, clipVisible: q('audioClip').offsetHeight > 0,
+        barHeights: ['audioMeterL', 'audioMeterR'].map(id => q(id).getBoundingClientRect().height),
+        laterText: later.textContent, laterControls: later.querySelectorAll('input,select,button,textarea,[tabindex]').length};
+    }""")
+    assert all(count == 1 and real for count, real in seen["mirrored"]), seen
+    assert seen["text"] in ("No level reading yet", "Metering unavailable") and seen["role"] == "status", seen
+    assert seen["clipHidden"] and not seen["clipVisible"] and seen["barHeights"] == [0, 0], seen
+    assert "Not in the browser yet" in seen["laterText"] and seen["laterControls"] == 0, seen
