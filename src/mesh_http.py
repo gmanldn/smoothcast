@@ -14,6 +14,7 @@ from collections.abc import Callable
 from concurrent.futures import Future
 import http.client
 from http.server import BaseHTTPRequestHandler
+import socket
 import sys
 import threading
 import time
@@ -31,6 +32,8 @@ SERVE_TIMEOUT_S = 3.0
 # idle gap, so a peer dripping one byte per interval could hold a connection
 # slot (and its thread) for the whole body length (#1230).
 REQUEST_READ_DEADLINE_S = 5.0
+# Same absolute budget for the request line and headers, enforced by closing the socket.
+HEADER_READ_DEADLINE_S = 5.0
 MAX_CONCURRENT = 16
 MAX_INBOUND_PENDING = 8
 MAX_INBOUND_PROBE_PENDING = 4
@@ -189,6 +192,23 @@ class HttpRpc:
                     self.wfile.write(body)
                 self.close_connection = True
 
+            def handle_one_request(self) -> None:
+                # The per-recv socket timeout resets on every byte, so a header drip
+                # would hold this slot forever; cut the connection at an absolute deadline.
+                def expire() -> None:
+                    try:
+                        self.connection.shutdown(socket.SHUT_RDWR)
+                    except OSError:
+                        pass
+
+                self._header_timer = timer = threading.Timer(HEADER_READ_DEADLINE_S, expire)
+                timer.daemon = True
+                timer.start()
+                try:
+                    super().handle_one_request()
+                finally:
+                    timer.cancel()
+
             def _read_body(self, length: int) -> bytes:
                 """Read the body within one absolute deadline, not per idle gap."""
                 deadline = time.monotonic() + REQUEST_READ_DEADLINE_S
@@ -211,6 +231,9 @@ class HttpRpc:
                 return b"".join(chunks)
 
             def do_POST(self) -> None:  # noqa: N802
+                timer = getattr(self, "_header_timer", None)
+                if timer is not None:
+                    timer.cancel()  # headers are in; the body has its own deadline
                 source = self.client_address[0]
                 if self.path != PATH or not mesh_model.is_lan_address(source):
                     return self._reply(403)

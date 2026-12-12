@@ -792,3 +792,29 @@ def test_dripped_request_body_has_an_absolute_read_deadline(rpc, monkeypatch):
         sock.close()
     assert closed_after is not None
     assert not calls
+
+
+def test_dripped_request_headers_have_an_absolute_read_deadline(rpc, monkeypatch):
+    """A peer dripping header bytes must not hold a connection slot indefinitely (#1230)."""
+    transport, _loop = rpc
+    monkeypatch.setattr(mesh_http, "HEADER_READ_DEADLINE_S", 0.6, raising=False)
+    sock = socket.create_connection(("127.0.0.1", transport.port), timeout=5)
+    closed = False
+    try:
+        sock.sendall(b"POST " + mesh_http.PATH.encode() + b" HTTP/1.1\r\n")
+        for _ in range(30):  # 6s of one-byte header drip, each gap far below the socket timeout
+            time.sleep(0.2)
+            try:
+                sock.sendall(b"X")
+                sock.settimeout(0.01)
+                if sock.recv(1) == b"":
+                    closed = True
+                    break
+            except socket.timeout:
+                continue
+            except OSError:
+                closed = True
+                break
+    finally:
+        sock.close()
+    assert closed
