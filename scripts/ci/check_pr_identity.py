@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import argparse
+import ast
+from collections import Counter
+from pathlib import PurePosixPath
 import re
 import subprocess
 import sys
+import time
 
 from check_version_history import (
     VERSION_FILE, VersionHistoryError, check_range, git, parse_version, valid_transition,
@@ -16,12 +20,66 @@ from ship_patch import MARKER, PatchAllocationError, shipment_source
 SHA = re.compile(r"[0-9a-f]{40}")
 
 
+def _test_nodes(tree, prefix=""):
+    """Count named test scopes without importing or collecting candidate code."""
+    nodes = Counter()
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef):
+            nodes.update(_test_nodes(node, prefix + node.name + "::"))
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test_"):
+            nodes[prefix + node.name] += 1
+    return nodes
+
+
+def preserve_tests(base: str, head: str) -> None:
+    """Bounded immutable-object retention check; no checkout or test execution."""
+    deadline = time.monotonic() + 5
+
+    def read(*args):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise VersionHistoryError("test retention audit exceeded time budget")
+        try:
+            return subprocess.run(["git", *args], capture_output=True, check=True,
+                                  timeout=remaining).stdout
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise VersionHistoryError("test retention audit incomplete") from exc
+
+    fields = read("diff", "--name-status", "-z", "--no-renames", "--diff-filter=DMT",
+                  base, head, "--", "tests/").split(b"\0")
+    if fields.pop() != b"" or len(fields) % 2:
+        raise VersionHistoryError("invalid test retention diff")
+    total = 0
+    for status, raw in zip(fields[::2], fields[1::2]):
+        path = raw.decode("utf-8")
+        name = PurePosixPath(path).name
+        if not name.endswith(".py") or not (name.startswith("test_") or name.endswith("_test.py")):
+            continue
+        if status != b"M":
+            raise VersionHistoryError(f"test module removed or changed type: {path}")
+        trees = []
+        for sha in (base, head):
+            obj = f"{sha}:{path}"
+            size = int(read("cat-file", "-s", obj))
+            total += size
+            if size > 2 * 1024 * 1024 or total > 8 * 1024 * 1024:
+                raise VersionHistoryError("test retention audit exceeded size budget")
+            try:
+                trees.append(_test_nodes(ast.parse(read("show", obj), filename=path)))
+            except (SyntaxError, ValueError) as exc:
+                raise VersionHistoryError(f"invalid test source: {path}") from exc
+        lost = trees[0] - trees[1]
+        if lost:
+            raise VersionHistoryError(f"test scopes removed: {path}: {', '.join(sorted(lost))}")
+
+
 def validate(base: str, head: str, branch: str) -> None:
     if not SHA.fullmatch(base) or not SHA.fullmatch(head) or base == head:
         raise VersionHistoryError("distinct full base/head SHAs required")
     if subprocess.run(["git", "merge-base", "--is-ancestor", base, head],
                       capture_output=True).returncode:
         raise VersionHistoryError("PR must rebase on the current develop tip")
+    preserve_tests(base, head)
     old = git("show", f"{base}:{VERSION_FILE}")
     new = git("show", f"{head}:{VERSION_FILE}")
     assert old is not None and new is not None

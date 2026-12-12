@@ -1,0 +1,81 @@
+"""Exercise the cheap trusted retention guard with real immutable Git objects."""
+from pathlib import Path
+import subprocess
+import sys
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
+import check_pr_identity as guard  # noqa: E402
+
+
+@pytest.fixture
+def repo(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+
+    def git(*args):
+        return subprocess.check_output(["git", *args], text=True).strip()
+
+    git("init", "-q")
+    git("config", "user.name", "Test")
+    git("config", "user.email", "test@example.invalid")
+    path = Path("tests/test_feature.py")
+    path.parent.mkdir()
+    path.write_text("def test_a():\n    assert True\n\nclass TestGroup:\n    async def test_b(self):\n        assert True\n", encoding="utf-8")
+
+    def commit():
+        git("add", "-A")
+        git("commit", "-qm", "fixture")
+        return git("rev-parse", "HEAD")
+
+    return path, commit(), commit
+
+
+@pytest.mark.parametrize("change", ["delete", "rename", "function", "method", "class", "invalid", "type"])
+def test_refuses_test_loss_or_unreadable_source(repo, change):
+    path, base, commit = repo
+    if change == "delete":
+        path.unlink()
+    elif change == "rename":
+        path.rename(path.with_name("test_moved.py"))
+    elif change == "type":
+        blob = subprocess.check_output(["git", "hash-object", "-w", str(path)], text=True).strip()
+        subprocess.check_call(["git", "update-index", "--cacheinfo", f"120000,{blob},{path.as_posix()}"])
+        subprocess.check_call(["git", "commit", "-qm", "type change"])
+        head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+        with pytest.raises(guard.VersionHistoryError):
+            guard.preserve_tests(base, head)
+        return
+    else:
+        text = path.read_text(encoding="utf-8")
+        text = {"function": text.replace("test_a", "helper_a"),
+                "method": text.replace("test_b", "helper_b"),
+                "class": text.replace("TestGroup", "OtherGroup"),
+                "invalid": "def broken("}[change]
+        path.write_text(text, encoding="utf-8")
+    with pytest.raises(guard.VersionHistoryError):
+        guard.preserve_tests(base, commit())
+
+
+def test_allows_new_tests_and_edits_retaining_existing_names(repo):
+    path, base, commit = repo
+    text = path.read_text(encoding="utf-8").replace("assert True", "assert 1 == 1")
+    path.write_text(text + "\ndef test_new():\n    assert True\n", encoding="utf-8")
+    Path("tests/test_extra.py").write_text("def test_extra():\n    pass\n", encoding="utf-8")
+    guard.preserve_tests(base, commit())
+
+
+def test_non_test_source_does_not_enter_retention_scan(repo):
+    _, base, commit = repo
+    Path("feature.py").write_text("not valid Python!", encoding="utf-8")
+    guard.preserve_tests(base, commit())
+
+
+def test_duplicate_scope_count_cannot_shrink(repo):
+    path, _, commit = repo
+    text = path.read_text(encoding="utf-8")
+    path.write_text(text + "\ndef test_a():\n    pass\n", encoding="utf-8")
+    base = commit()
+    path.write_text(text, encoding="utf-8")
+    with pytest.raises(guard.VersionHistoryError, match="test scopes removed"):
+        guard.preserve_tests(base, commit())
