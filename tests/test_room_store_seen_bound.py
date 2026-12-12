@@ -39,3 +39,16 @@ def test_restore_keys_keeps_the_newest_keys_and_leaves_events_alone(monkeypatch)
     assert list(store._seen) == [f"k{n}" for n in range(21, 31)]
     assert store.revision == 30 and len(store.queue) == 30
     assert store.submit(Command(ADD, "k30", "i30")).duplicate
+
+
+def test_batch_commits_also_stay_inside_the_command_memory_bound(monkeypatch):
+    """submit_batch records its key too, so it must trim like every other writer (#6043)."""
+    monkeypatch.setattr(room_store, "MAX_SEEN_KEYS", 20, raising=False)
+    store = RoomStore()
+    for n in range(5):
+        assert store.submit(Command(ADD, f"a{n}", f"item{n}")).ok
+    for n in range(100):
+        direction = "earlier" if n % 2 == 0 else "later"
+        assert store.submit_batch(f"b{n}", "move_many", ["item2"], direction)
+    assert len(store._seen) <= 20
+    assert "b99" in store._seen and "b0" not in store._seen
