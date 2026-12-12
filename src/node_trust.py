@@ -39,8 +39,10 @@ class Trust:
                 for fp, p in peers.items():
                     if not isinstance(p, dict):
                         continue
+                    scopes = p.get("scopes")
+                    scopes = scopes if isinstance(scopes, list) else []
                     self.peers[fp] = {"name": str(p.get("name", ""))[:40], "endpoint": str(p.get("endpoint", "")),
-                                      "scopes": [s for s in p.get("scopes", []) if s in SCOPES]}
+                                      "scopes": [s for s in scopes if s in SCOPES]}
 
     # ---- pairing -------------------------------------------------------
     def begin(self, peer_fp: str, name: str, endpoint: str) -> dict | None:
