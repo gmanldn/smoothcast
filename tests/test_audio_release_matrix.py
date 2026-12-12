@@ -193,7 +193,8 @@ def test_compressor_presets_match_the_model_with_knee_makeup_and_mix(preset, inp
 
 def _envelope(chain, ms=10):
     """RMS envelope (dB) of a tone that steps from -50 dBFS to -10 dBFS at 1.0 s and back at 2.0 s."""
-    amp = lambda db: 10 ** (db / 20) * 8
+    def amp(db):
+        return 10 ** (db / 20) * 8
     src = (f"sine=frequency=1000:sample_rate={RATE},volume='if(between(t,1,2),{amp(-10):.5f},{amp(-50):.6f})':eval=frame")
     audio = _render(src, chain, 3.0)
     hop = RATE * ms // 1000
