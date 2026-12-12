@@ -209,6 +209,20 @@ def prune_ancestor(branch: str, expected: str, *, check=github_ancestor,
     return f"DELETED {branch}: {expected}"
 
 
+def retention_elapsed(branch, pr, now):
+    """Only verified merged ticket refs may be deleted after 24 full hours."""
+    from datetime import datetime
+    if not isinstance(branch, str) or not re.fullmatch(r"sc/issue-[1-9][0-9]*-[a-zA-Z0-9._-]+", branch):
+        return False
+    if pr.get("merged") is not True or (pr.get("base") or {}).get("ref") != "develop":
+        return False
+    try:
+        stamp = datetime.fromisoformat(pr["merged_at"].replace("Z", "+00:00"))
+        return stamp.tzinfo is not None and (now - stamp).total_seconds() >= 86400
+    except (KeyError, AttributeError, ValueError, TypeError):
+        return False
+
+
 def main(argv: list[str] | None = None) -> int:
     args = argparse.ArgumentParser(description=__doc__)
     args.add_argument("--apply", action="store_true", help="Delete confirmed merged refs (dry run otherwise)")
@@ -228,6 +242,11 @@ def main(argv: list[str] | None = None) -> int:
     failures = 0
     for number, branch, sha in event_candidates(opts.event, payload):
         try:
+            if opts.apply:
+                from datetime import datetime, timezone
+                if not retention_elapsed(branch, github_pr(number, token), datetime.now(timezone.utc)):
+                    print(f"KEEP {branch}: ticket scope or retention window", flush=True)
+                    continue
             outcome = prune(number, branch, sha, fetch=lambda n: github_pr(n, token),
                             apply=opts.apply, open_refs=open_refs)
             print(outcome, flush=True)
@@ -239,7 +258,7 @@ def main(argv: list[str] | None = None) -> int:
             try:
                 outcome = prune_ancestor(
                     branch, sha, check=lambda head: github_ancestor(head, token),
-                    apply=opts.apply, open_refs=github_open_pr_refs(token),
+                    apply=False, open_refs=github_open_pr_refs(token),
                 )
                 print(outcome, flush=True)
             except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
