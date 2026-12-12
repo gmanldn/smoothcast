@@ -91,7 +91,7 @@ def public_resource(url: str, token: str = "") -> bool:
             or _GENERATION.fullmatch(path) is not None)
 
 
-_RANGE = re.compile(r"bytes=(\d*)-(\d*)\Z")
+_RANGE = re.compile(r"bytes=([0-9]*)-([0-9]*)\Z")
 
 
 def parse_range(value: str | None, size: int) -> tuple[int, int] | None:

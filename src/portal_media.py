@@ -33,7 +33,7 @@ MAX_TRANSCODES = 2
 MAX_START_SECONDS = 24 * 60 * 60
 # Shared browser H.264 geometry: even dimensions, capped width, preserved display ratio.
 BROWSER_VIDEO_SCALE = "scale='max(2,trunc(min(1280,iw)/2)*2)':'max(2,round(ih*ow/iw/2)*2)'"
-_RANGE = re.compile(r"^bytes=(\d{0,18})-(\d{0,18})$")
+_RANGE = re.compile(r"^bytes=([0-9]{0,18})-([0-9]{0,18})$")
 _streams = threading.BoundedSemaphore(MAX_STREAMS)
 _transcodes = threading.BoundedSemaphore(MAX_TRANSCODES)
 
