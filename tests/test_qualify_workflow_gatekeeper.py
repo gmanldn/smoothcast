@@ -103,3 +103,20 @@ def test_recovery_is_owner_dispatched_through_the_same_state():
     assert "promotion_cycle.py recover" in rec["run"] and "--authorised-by" in rec["run"]
     assert "promotion_github.py" in rec["run"] and " pull " in rec["run"] and " push " in rec["run"]
     assert "inputs.recovery_mode" in rec["if"]
+
+
+def _recover_runs(mode, qualify="true"):
+    """Evaluate the recover step's `if` for a given recovery_mode input value."""
+    cond = next(s for s in steps("plan") if s.get("id") == "recover")["if"]
+    expr = cond.replace("inputs.recovery_mode", repr(mode)).replace(
+        "steps.plan.outputs.qualify", repr(qualify)).replace("&&", " and ").replace("||", " or ")
+    return bool(eval(expr, {"__builtins__": {}}))  # noqa: S307 - literals from our own workflow
+
+
+def test_recovery_step_never_runs_without_an_owner_selected_mode():
+    """push and schedule runs have no inputs: an empty mode made the step run and fail the plan job."""
+    assert _recover_runs("") is False
+    assert _recover_runs("none") is False
+    assert _recover_runs("fix") is True
+    assert _recover_runs("infra_retry") is True
+    assert _recover_runs("fix", qualify="false") is False
