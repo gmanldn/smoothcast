@@ -598,3 +598,19 @@ def test_a_no_restart_update_says_so_and_is_never_armed():
     snap = runner.check()
     assert snap["needs_restart"] is False and snap["message"] == words.NO_RESTART
     assert runner.apply()["armed"] is False and "quit" not in world.events
+
+
+@pytest.mark.parametrize("stderr,expected", [
+    ("error: unable to write file x: No space left on device\nfatal: unpack failed", words.STAGE_DISK),
+    ("error: Disk quota exceeded", words.STAGE_DISK),
+    ("error: could not create work tree: Read-only file system", words.STAGE_READONLY),
+    ("fatal: repository not found", words.STAGE_OTHER),
+])
+def test_a_git_subprocess_that_reports_a_full_disk_is_told_as_a_full_disk(stderr, expected):
+    """#5144: git exits non-zero with no errno, so the cause text is the only evidence of capacity."""
+    import subprocess
+
+    failure = subprocess.CalledProcessError(128, ["git", "reset"], stderr=stderr)
+    wrapped = StageError("staging failed: CalledProcessError")
+    wrapped.__cause__ = failure
+    assert words.stage_failure(wrapped) == expected
