@@ -399,7 +399,7 @@ class MediaKnowledge:
                 if len(found) == 8:
                     break
             return found
-        except (sqlite3.Error, OSError, ValueError, TypeError):
+        except (sqlite3.Error, OSError, ValueError, TypeError, RecursionError):
             return []
 
     def search_media(self, text, *, limit=20):

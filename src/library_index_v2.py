@@ -306,7 +306,7 @@ class LibraryIndexer:
             raw = json.loads(row[0]) if row and row[0] else None
             return (media_probe_facts.extract({"format": raw, "streams": raw.get("streams")})
                     if isinstance(raw, dict) else {})
-        except (sqlite3.Error, ValueError, TypeError, UnicodeError):
+        except (sqlite3.Error, ValueError, TypeError, UnicodeError, RecursionError):
             return {}
 
     def changes_since(self, epoch: str, seq: int, limit: int = 5000) -> list[dict]:
