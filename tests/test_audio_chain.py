@@ -107,3 +107,30 @@ def test_loudness_target_after_the_limiter_cannot_raise_the_peak_over_the_ceilin
     chain = streamer.audio_filters("dialogue", 6.0, "programme", compressor=_hot_settings()["compressor"])
     assert chain[-2] == audio_chain.LIMITER and chain[-1].startswith("loudnorm=")
     assert _peak(chain, 24) <= CEILING * 1.02
+
+
+# ---- bounded run: the speech stage must not stall ffmpeg at realistic gain (#6228) ----------
+def test_speech_chain_finishes_in_bounded_time_with_finite_output_at_realistic_gain():
+    """Hot sine through de-esser + speechnorm + compressor + limiter.
+
+    Investigation (#6228): feeding ``deesser`` a signal ~+24 dB over full scale makes it emit
+    NaN/inf, and ``speechnorm`` after it then never finishes (ffmpeg 7.1).  Up to +18 dB of
+    pre-gain (far beyond what the downmix/night/EQ stages add; EQ headroom is applied first)
+    the chain is finite and fast, which is what this guards with a hard timeout.
+    """
+    import shutil
+    import subprocess
+    import pytest
+    np = pytest.importorskip("numpy")
+    if not shutil.which("ffmpeg"):
+        pytest.skip("ffmpeg not installed")
+    chain = audio_chain.from_settings(deess=0.5, normalise_peak=0.9, max_gain_db=24,
+                                      compressor={"threshold_db": -30, "ratio": 2, "makeup_db": 12})
+    assert any(f.startswith("speechnorm") for f in chain) and any(f.startswith("deesser") for f in chain)
+    for boost in (0, 12, 18):
+        cmd = ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=300:sample_rate=48000:duration=3",
+               "-af", ",".join([f"volume={boost}dB"] + chain), "-f", "f32le", "-ac", "1", "-"]
+        out = np.frombuffer(subprocess.run(cmd, capture_output=True, check=True, timeout=30).stdout, dtype="<f4")
+        assert len(out) >= 3 * 48000 - 2048, (boost, len(out))
+        assert np.isfinite(out).all(), boost
+        assert float(np.max(np.abs(out[24000:]))) <= CEILING * 1.02, boost
