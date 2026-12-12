@@ -70,10 +70,10 @@ def build_strip(source: Path, duration: float, root: Path, *, timeout: int = 90)
     if not frames:
         _discard(tmp)
         return []
-    (tmp / "done").write_text("ok")
     try:
+        (tmp / "done").write_text("ok")
         tmp.rename(out)
-    except OSError:  # a concurrent worker finished first
+    except OSError:  # a concurrent worker finished first, or the disk is full or read-only
         _discard(tmp)
     return sorted(out.glob("t*.jpg")) if done.is_file() else []
 
