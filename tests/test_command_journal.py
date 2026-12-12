@@ -55,3 +55,32 @@ def test_failed_append_rolls_back_and_journal_stays_usable(tmp_path):
         j.append("x", None)  # action NOT NULL violated: must raise, not look committed
     assert j.get("x") is None and [r["command_id"] for r in j.prefix()] == ["old"]
     assert j.append("y", "play")["seq"] == 2
+
+
+_CRASH = (
+    "import os, sys\n"
+    "sys.path.insert(0, sys.argv[2])\n"
+    "import command_journal as cj\n"
+    "j = cj.CommandJournal(sys.argv[1])\n"
+    "j.append('done', 'play'); j.settle('done', 'confirmed', 'ok')\n"
+    "j.append('mid', 'seek', 30)\n"
+    "j.append('run', 'pause'); j.settle('run', 'executing')\n"
+    "os._exit(9)  # killed with no close/commit hook: between append and settle\n"
+)
+
+
+def test_kill_between_append_and_settle_surfaces_pending_on_reopen(tmp_path):
+    import subprocess
+    p = str(tmp_path / "j.db")
+    src = str(Path(__file__).resolve().parents[1] / "src")
+    assert subprocess.run([sys.executable, "-c", _CRASH, p, src], timeout=60).returncode == 9
+    j = cj.CommandJournal(p)
+    pend = j.pending()
+    assert [(r["command_id"], r["status"]) for r in pend] == [("mid", cr.ACCEPTED), ("run", cr.EXECUTING)]
+    assert j.get("done")["status"] == cr.CONFIRMED and j.get("done")["message"] == "ok"
+    # restart resolves each pending row forward; none is silently lost or re-run as new
+    assert j.append("mid", "seek", 30)["seq"] == pend[0]["seq"]
+    for r in pend:
+        assert j.settle(r["command_id"], cr.UNCERTAIN, "interrupted by restart")
+    assert j.pending() == [] and j.get("mid")["status"] == cr.UNCERTAIN
+    j.close()
