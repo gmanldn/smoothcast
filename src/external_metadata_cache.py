@@ -42,7 +42,11 @@ def _identity(query):
 
 
 # Any scheme://, www. host or query-string-bearing word may carry a private URL or token.
-_URL_LIKE = re.compile(r"(?i)\b[a-z][a-z0-9+.-]*://\S*|\bwww\.\S+|\S*\w\?\w+=\S*|(?<!\S)//\S+")
+# Also bare host/path words, e-mail addresses, opaque schemes, key=value pairs and long opaque tokens.
+_URL_LIKE = re.compile(
+    r"(?i)\b[a-z][a-z0-9+.-]*://\S*|\bwww\.\S+|\S*\w\?\w+=\S*|(?<!\S)//\S+"
+    r"|(?<!\S)(?:mailto|data|javascript|vbscript|blob|magnet|tel|sms):\S*"
+    r"|\S+@\S+|(?<!\S)[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}/\S*|(?<!\S)\w+=\S+|\S{32,}")
 
 
 def _text(value, maximum):
