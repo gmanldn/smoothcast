@@ -33,6 +33,7 @@ from media_probe_runner import (
     _run_ffprobe_json as _run_ffprobe_json,
 )
 
+import audio_chain
 import audio_copy
 import audio_downmix
 import cache_policy
@@ -259,7 +260,7 @@ AUDIO_DETAILS = {
 
 
 def audio_filters(profile: str, gain_db: float = 0.0,
-                  loudness_mode: str = loudness.DEFAULT) -> list:
+                  loudness_mode: str = loudness.DEFAULT, compressor: dict | None = None) -> list:
     """Return the ffmpeg -af chain for a profile, gain and loudness choice.
 
     ``gain_db`` is *prepended* so it feeds the compressor: positive values lift
@@ -270,6 +271,9 @@ def audio_filters(profile: str, gain_db: float = 0.0,
     loudness choice is appended last (after the limiter) for all profiles.
     """
     filters = list(AUDIO_FILTERS.get(profile) or [])
+    if profile == "dialogue" and compressor is not None:
+        custom = audio_chain.from_settings(compressor=compressor)  # limiter last (#6225)
+        filters = custom or filters  # a neutral setting keeps the multiband chain
     if filters and gain_db is not None and float(gain_db) != 0:
         filters = [f"volume={float(gain_db):g}dB"] + filters
     filters += loudness.filter_args(loudness_mode)
@@ -345,13 +349,13 @@ def schedule_music_analysis(path, media, audio_track, owner, cfg) -> bool:
 
 def monitor_summary(profile: str, gain_db: float,
                     loudness_mode: str = loudness.DEFAULT, *,
-                    music_state=None) -> tuple[list, str]:
+                    music_state=None, compressor: dict | None = None) -> tuple[list, str]:
     """Metering chain and a concise hint for the current audio settings."""
     music_mode = loudness_mode in {"music_autogain", "music_autogain_measured"}
     measured = loudness_mode == "music_autogain_measured"
     if music_mode:
         loudness_mode = loudness.DEFAULT
-    chain = audio_filters(profile, gain_db, loudness_mode)
+    chain = audio_filters(profile, gain_db, loudness_mode, compressor)
     hint = AUDIO_LABELS.get(profile, profile)
     if gain_db > 0:
         hint += f" · +{gain_db:g} dB"
