@@ -621,7 +621,7 @@ def validate_host_setting(key: object, value: object) -> tuple[str, object]:
             raise HostSettingError(message)
         try:
             number = float(cast("int | float | str", value))
-        except (TypeError, ValueError) as exc:
+        except (TypeError, ValueError, OverflowError) as exc:
             raise HostSettingError(message) from exc
         if not math.isfinite(number) or not low <= number <= high:
             raise HostSettingError(message)

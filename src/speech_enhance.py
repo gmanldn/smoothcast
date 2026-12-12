@@ -14,7 +14,7 @@ import math
 def _num(value, low, high, default) -> float:
     try:
         number = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return default
     return max(low, min(high, number)) if math.isfinite(number) else default
 
