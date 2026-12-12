@@ -21,6 +21,24 @@ NEW, REPLAY, CONFLICT, IN_FLIGHT = "new", "replay", "conflict", "in_flight"
 RESTART_MESSAGE = "interrupted by restart; outcome unknown"
 
 
+_SEP, _TAG = "\x1f", "v1"
+
+
+def receipt_parts(row: dict) -> tuple[str | None, int | None, str]:
+    """(session_id, revision, message) of a settled row; revision is None for plain messages."""
+    parts = str(row.get("message") or "").split(_SEP, 3)
+    if len(parts) == 4 and parts[0] == _TAG and parts[2].isdigit():
+        return parts[1] or None, int(parts[2]), parts[3]
+    return None, None, str(row.get("message") or "")
+
+
+def open_acker(path: str) -> "PortalCommandAck":
+    """Open the journal at ``path`` and resolve pre-restart pending commands as uncertain once."""
+    ack = PortalCommandAck(CommandJournal(path))
+    ack.recover_uncertain()
+    return ack
+
+
 def stable_id(participant_key: str | None, client_id: str, command_id: str) -> str:
     raw = "\x1f".join((participant_key or "", client_id, command_id))
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:48]
@@ -48,8 +66,14 @@ class PortalCommandAck:
         return (REPLAY if row["status"] in TERMINAL else IN_FLIGHT), row
 
     def commit(self, participant_key: str | None, client_id: str, command_id: str,
-               message: str = "") -> bool:
-        """Ack after the effect committed. False if it was already resolved (e.g. uncertain)."""
+               message: str = "", *, session_id: str | None = None, revision: int | None = None) -> bool:
+        """Ack after the effect committed. False if it was already resolved (e.g. uncertain).
+
+        With ``revision`` the original session and revision ride with the message, so a replay
+        after restart answers with what the first run returned, not the current fence.
+        """
+        if revision is not None:
+            message = _SEP.join((_TAG, session_id or "", str(int(revision)), message))
         return self._j.settle(stable_id(participant_key, client_id, command_id), CONFIRMED, message)
 
     def fail(self, participant_key: str | None, client_id: str, command_id: str,
