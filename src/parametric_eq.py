@@ -84,6 +84,63 @@ def _active(b) -> bool:
     return True
 
 
+def _biquad(b, rate):
+    """RBJ cookbook coefficients ``(b0, b1, b2, a0, a1, a2)``, as FFmpeg's biquads use."""
+    w0 = 2 * math.pi * min(b["freq"], rate * 0.499) / rate
+    cos, alpha = math.cos(w0), math.sin(w0) / (2 * b["q"])
+    kind = b["type"]
+    if kind == "peak":
+        a = 10 ** (b["gain"] / 40)
+        return (1 + alpha * a, -2 * cos, 1 - alpha * a, 1 + alpha / a, -2 * cos, 1 - alpha / a)
+    if kind in ("lowshelf", "highshelf"):
+        a = 10 ** (b["gain"] / 40)
+        beta = 2 * math.sqrt(a) * alpha
+        if kind == "lowshelf":
+            return (a * ((a + 1) - (a - 1) * cos + beta), 2 * a * ((a - 1) - (a + 1) * cos),
+                    a * ((a + 1) - (a - 1) * cos - beta), (a + 1) + (a - 1) * cos + beta,
+                    -2 * ((a - 1) + (a + 1) * cos), (a + 1) + (a - 1) * cos - beta)
+        return (a * ((a + 1) + (a - 1) * cos + beta), -2 * a * ((a - 1) + (a + 1) * cos),
+                a * ((a + 1) + (a - 1) * cos - beta), (a + 1) - (a - 1) * cos + beta,
+                2 * ((a - 1) - (a + 1) * cos), (a + 1) - (a - 1) * cos - beta)
+    if kind == "highpass":
+        return ((1 + cos) / 2, -(1 + cos), (1 + cos) / 2, 1 + alpha, -2 * cos, 1 - alpha)
+    return ((1 - cos) / 2, 1 - cos, (1 - cos) / 2, 1 + alpha, -2 * cos, 1 - alpha)
+
+
+def headroom_db(name=DEFAULT, custom=None, bypass=False) -> float:
+    """The preamp the chain applies (<= 0 dB) so the largest boost cannot clip."""
+    if bypass:
+        return 0.0
+    boost = max([0.0] + [b["gain"] for b in bands_for(name, custom)
+                         if _active(b) and b["type"] in _GAINED])
+    return -boost if boost >= 0.05 else 0.0
+
+
+def response_db(freqs, name=DEFAULT, custom=None, bypass=False, rate=48000) -> list[float]:
+    """Magnitude (dB) of the exact chain ``filter_args`` emits, at each frequency in Hz.
+
+    Computed from the same biquad design FFmpeg uses, headroom included, so a plot of it
+    is the real response and not a sketch. Bypassed or neutral curves are exactly 0 dB.
+    """
+    if not filter_args(name, custom, bypass):
+        return [0.0 for _ in freqs]
+    emitted = [b for b in bands_for(name, custom) if _active(b)
+               and not (b["type"] == "highpass" and b["freq"] <= FREQ_MIN)
+               and not (b["type"] == "lowpass" and b["freq"] >= FREQ_MAX)]
+    sections = [_biquad(b, rate) for b in emitted]
+    out = []
+    for freq in freqs:
+        w = 2 * math.pi * _num(freq, 1.0, rate / 2 - 1.0, 1000.0) / rate
+        z1 = complex(math.cos(w), -math.sin(w))
+        z2 = z1 * z1
+        total = headroom_db(name, custom)
+        for b0, b1, b2, a0, a1, a2 in sections:
+            mag = abs((b0 + b1 * z1 + b2 * z2) / (a0 + a1 * z1 + a2 * z2))
+            total += 20 * math.log10(max(mag, 1e-9))
+        out.append(total)
+    return out
+
+
 def filter_args(name=DEFAULT, custom=None, bypass=False) -> list[str]:
     """FFmpeg ``-af`` fragments; empty when bypassed or when nothing alters the signal."""
     if bypass:

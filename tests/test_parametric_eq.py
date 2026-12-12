@@ -89,3 +89,38 @@ def test_speech_preset_lifts_presence_over_low_mud_and_headroom_keeps_peak_gain_
     args = eq.filter_args("speech")
     assert _gain_db(args, 2500) > _gain_db(args, 250) + 3
     assert max(_gain_db(args, f) for f in (200, 1000, 2500, 4500, 8000)) <= 1.0  # overlapping bells may add ~0.7 dB
+
+
+SWEEP = (31.5, 63, 125, 250, 500, 1000, 2000, 4000, 8000, 16000)
+
+
+def test_response_is_exactly_flat_when_neutral_or_bypassed():
+    assert eq.response_db(SWEEP) == [0.0] * len(SWEEP)
+    assert eq.response_db(SWEEP, "speech", bypass=True) == [0.0] * len(SWEEP)
+    assert eq.headroom_db("speech", bypass=True) == 0.0 and eq.headroom_db() == 0.0
+
+
+def test_response_includes_headroom_and_is_bounded_by_it():
+    bands = [eq.band("peak", 1000, 9, 2)] + [eq.band("peak", 1000, 0)] * 5
+    assert eq.headroom_db("custom", bands) == -9.0
+    curve = eq.response_db([1000, 50], "custom", bands)
+    assert abs(curve[0] - 0.0) < 0.1 and abs(curve[1] + 9.0) < 0.2
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("name", ["speech", "warm_vocal"])
+def test_modelled_response_matches_ffmpeg_measured_sweep(name):
+    args = eq.filter_args(name)
+    modelled = eq.response_db(SWEEP, name)
+    for freq, expect in zip(SWEEP, modelled):
+        assert abs(_gain_db(args, freq) - expect) < 0.5, (name, freq)
+
+
+@needs_ffmpeg
+def test_modelled_response_matches_ffmpeg_for_every_band_type():
+    bands = [eq.band("highpass", 120, 0, 0.9), eq.band("lowpass", 9000, 0, 0.8),
+             eq.band("lowshelf", 200, 6, 0.707), eq.band("highshelf", 5000, -5, 0.707),
+             eq.band("peak", 1500, 7, 2.5), eq.band("peak", 700, -6, 0.6)]
+    args = eq.filter_args("custom", bands)
+    for freq, expect in zip(SWEEP, eq.response_db(SWEEP, "custom", bands)):
+        assert abs(_gain_db(args, freq) - expect) < 0.5, freq
