@@ -8,6 +8,7 @@ never stops a running film. Pause/stop/volume-down are always allowed.
 """
 from __future__ import annotations
 
+import math
 from datetime import datetime
 
 ORDER = ("G", "PG", "12", "15", "18")
@@ -37,7 +38,10 @@ def rating_allowed(item_ratings: list[str | None], limits: dict) -> tuple[bool, 
 
 def _minutes(hhmm: str) -> int:
     h, m = hhmm.split(":")
-    return int(h) * 60 + int(m)
+    hours, minutes = int(h), int(m)
+    if not (0 <= minutes < 60 and (0 <= hours < 24 or (hours == 24 and minutes == 0))):
+        raise ValueError(f"time out of range: {hhmm!r}")
+    return hours * 60 + minutes
 
 
 def in_bedtime(limits: dict, local: datetime) -> bool:
@@ -56,16 +60,39 @@ def in_bedtime(limits: dict, local: datetime) -> bool:
     return False
 
 
+UNREADABLE = "This profile's limits could not be read, so playback can't start."
+
+
+def _real(value: object) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _readable(limits: object, local: datetime, used_minutes: float) -> bool:
+    """False when a limit that is present cannot be evaluated; the gate then refuses starts."""
+    if not isinstance(limits, dict):
+        return False
+    budget = limits.get("budget_minutes")
+    if budget is not None and not (_real(budget) and budget >= 0 and _real(used_minutes)):
+        return False
+    try:
+        in_bedtime(limits, local)
+    except (ValueError, TypeError, AttributeError):
+        return False
+    return True
+
+
 def decide(action: str, name: str, limits: dict, local: datetime, *, item_ratings: list | None = None,
            used_minutes: float = 0.0, override: bool = False) -> tuple[bool, str]:
     if action in ALWAYS_OK or action not in START_ACTIONS:
         return True, ""
     if override:                                          # one-shot adult override, caller logs and clears it
         return True, ""
+    if not _readable(limits, local, used_minutes):
+        return False, UNREADABLE                          # fail closed: never allow on a limit we cannot read
     if in_bedtime(limits, local):
         return False, f"It's past bedtime on {name}'s profile."
     budget = limits.get("budget_minutes")
-    if isinstance(budget, (int, float)) and used_minutes >= budget:
+    if budget is not None and used_minutes >= budget:
         return False, f"{name}'s screen time for today is used up."
     if item_ratings is not None:
         ok, why = rating_allowed(item_ratings, limits)
