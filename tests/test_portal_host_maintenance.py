@@ -375,3 +375,60 @@ def test_preview_route_rejects_guest_and_serves_host_through_update_route(monkey
     assert http.route(denied, "POST", "/api/update") and denied.errors[0][0] == 403 and not denied.sent
     ok = H({"action": "diagnostics_preview"})
     assert http.route(ok, "POST", "/api/update") and ok.sent[0][0] == 200 and ok.sent[0][1]["text"] == "{}"
+
+
+_PREVIEW_HARNESS = r"""
+const assert=require("node:assert/strict");
+const els={};
+const mk=id=>{const e={id,hidden:id.endsWith("Text"),disabled:false,listeners:{},_t:"",innerHTML:undefined};
+  Object.defineProperty(e,"textContent",{get(){return this._t},set(v){this._t=String(v)}});
+  e.addEventListener=(n,f)=>{e.listeners[n]=f};return e};
+for(const id of ["hostDiagnosticsPreview","hostDiagnosticsPreviewText","hostDiagnosticsPreviewNote"])els[id]=mk(id);
+global.document={getElementById:id=>els[id]||null};
+const calls=[];let reply,release;
+global.post=(url,body)=>{calls.push([url,body]);return new Promise((ok,no)=>{release=()=>reply instanceof Error?no(reply):ok(reply)})};
+__SCRIPT__
+const b=els.hostDiagnosticsPreview,out=els.hostDiagnosticsPreviewText,note=els.hostDiagnosticsPreviewNote;
+(async()=>{
+  reply={text:"{\"a\": \"<b>x</b>\"}",truncated:true,note:"Media paths and tokens are removed."};
+  const run=b.listeners.click();
+  assert.equal(b.disabled,true,"disabled while the request is in flight");
+  b.listeners.click();assert.equal(calls.length,1,"no second request while busy");
+  release();await run;
+  assert.deepEqual(calls[0],["/api/update",{action:"diagnostics_preview"}]);
+  assert.equal(out.textContent,reply.text);assert.equal(out.hidden,false);assert.equal(out.innerHTML,undefined,"text only, never markup");
+  assert.match(note.textContent,/Shortened/);assert.match(note.textContent,/tokens are removed/);assert.equal(b.disabled,false);
+  reply={text:"short",truncated:false,note:"n"};
+  const r2=b.listeners.click();release();await r2;
+  assert.doesNotMatch(note.textContent,/Shortened/);
+  reply=new Error("/home/me/secret/path failed");
+  const r3=b.listeners.click();release();await r3;
+  assert.equal(out.hidden,true);assert.equal(out.textContent,"");
+  assert.equal(note.textContent,"Could not prepare the diagnostics preview.");assert.equal(b.disabled,false);
+})().then(()=>console.log("OK"),e=>{console.error(e);process.exit(1)});
+"""
+
+
+def test_panel_has_a_preview_button_and_no_copy_or_download():
+    import re
+    html = hm.panel_html()
+    for ident in ("hostDiagnosticsPreview", "hostDiagnosticsPreviewText", "hostDiagnosticsPreviewNote"):
+        assert f'id="{ident}"' in html
+    assert hm.PREVIEW_SCRIPT in html
+    assert "__PREVIEW_SCRIPT__" not in html
+    assert 'role="status"' in html.split('id="hostDiagnosticsPreviewNote"')[1][:60]
+    block = html.split('<strong>Save diagnostics bundle</strong>')[1].split("</div>")[0] + hm.PREVIEW_SCRIPT
+    assert not re.search(r"clipboard|download|Blob|createObjectURL|innerHTML", block, re.I)
+
+
+def test_preview_button_posts_shows_text_only_and_reports_failure_plainly(tmp_path):
+    import shutil
+    import subprocess
+    import pytest
+    if not shutil.which("node"):
+        pytest.skip("requires Node.js")
+    script = tmp_path / "t.js"
+    script.write_text(_PREVIEW_HARNESS.replace("__SCRIPT__", hm.PREVIEW_SCRIPT))
+    done = subprocess.run(["node", str(script)], capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stderr
+    assert "OK" in done.stdout

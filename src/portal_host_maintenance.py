@@ -356,7 +356,10 @@ _PANEL = r"""<section id="hostMaintenance" class="preference-map" hidden aria-la
 <span id="hostLinkSetupStatus" class="field-hint" role="status">Installs the bundled launcher and attack-tests it. Nothing is enabled for guests.</span>
 <button id="hostLinkSetup" type="button" class="secondary">Set up</button></div>
 <div class="host-setting"><strong>Save diagnostics bundle</strong>
-<button id="hostDiagnosticsSave" type="button" class="secondary">Save</button>
+<span><button id="hostDiagnosticsPreview" type="button" class="secondary">Preview</button>
+<button id="hostDiagnosticsSave" type="button" class="secondary">Save</button></span>
+<span id="hostDiagnosticsPreviewNote" class="field-hint" role="status"></span>
+<pre id="hostDiagnosticsPreviewText" hidden tabindex="0" aria-label="Diagnostics preview" style="max-height:16em;overflow:auto;white-space:pre-wrap"></pre>
 <span class="field-hint">Writes recent cast attempts and timings to the home folder on the SmoothCast computer with media paths and tokens removed. Nothing is sent anywhere.</span></div>
 <details id="hostConsole" class="host-setting"><summary><strong>Casting console</strong> <span class="field-hint">Recent casting events, newest last</span></summary>
 <p id="hostConsoleEmpty" class="field-hint" role="status">No casting activity yet.</p>
@@ -684,8 +687,27 @@ save.addEventListener("click",async()=>{
   }catch(error){status.textContent=error.message||"Could not save the diagnostics bundle."}
   finally{save.disabled=false}
 });
+__PREVIEW_SCRIPT__
 })();
 __THREADS_SCRIPT__</script></section>"""
+
+
+# Read-only on-screen preview (#5145): text only, no copy or download control, never innerHTML.
+PREVIEW_SCRIPT = r"""(()=>{
+const button=document.getElementById("hostDiagnosticsPreview"),shown=document.getElementById("hostDiagnosticsPreviewText"),
+  hint=document.getElementById("hostDiagnosticsPreviewNote");
+if(!button||!shown||!hint)return;
+button.addEventListener("click",async()=>{
+  if(button.disabled)return;
+  button.disabled=true;hint.textContent="Preparing preview\u2026";
+  try{
+    const d=await post("/api/update",{action:"diagnostics_preview"});
+    shown.textContent=String(d.text||"");shown.hidden=false;
+    hint.textContent=(d.truncated?"Shortened here; the saved bundle holds more. ":"")+(d.note||"");
+  }catch(error){shown.textContent="";shown.hidden=true;hint.textContent="Could not prepare the diagnostics preview."}
+  finally{button.disabled=false}
+});
+})();"""
 
 
 def _with_threads(html: str) -> str:
@@ -694,7 +716,7 @@ def _with_threads(html: str) -> str:
                 .replace("__THREADS_SCRIPT__", portal_host_threads.SCRIPT))
 
 
-_PANEL = _with_threads(_PANEL)
+_PANEL = _with_threads(_PANEL).replace("__PREVIEW_SCRIPT__", PREVIEW_SCRIPT)
 
 
 def _with_store_notice(html: str) -> str:
