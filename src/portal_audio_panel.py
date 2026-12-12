@@ -53,8 +53,6 @@ STYLE = r"""<style>
 #audioPanel .audio-meter-scale{display:flex;justify-content:space-between;margin:0 0 0 calc(1.1rem + var(--sc-space-sm));font-size:.68rem;color:var(--muted);font-variant-numeric:tabular-nums}
 #audioPanel .audio-clip{font-size:.72rem;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--danger)}
 #audioPanel .audio-levels{margin:0;font-size:.78rem;color:var(--muted);font-variant-numeric:tabular-nums}
-#audioPanel .audio-grid{columns:20rem;column-gap:var(--sc-space-md);margin:var(--sc-space-md) 0 0}
-#audioPanel #audioShaping{display:contents}
 #audioPanel .audio-card{break-inside:avoid;margin:0 0 var(--sc-space-md);padding:var(--sc-space-md);border:1px solid var(--line);border-radius:var(--sc-radius-md);background:var(--card);min-width:0}
 #audioPanel .audio-card h3{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--sc-space-sm);margin:0 0 var(--sc-space-xs);font-size:1rem}
 #audioPanel .audio-card>p{margin:0 0 var(--sc-space-md);color:var(--muted);font-size:.84rem;line-height:1.45}
@@ -90,15 +88,13 @@ STYLE = r"""<style>
 @media(forced-colors:active){#audioPanel .audio-card,#audioPanel .audio-console{border:2px solid CanvasText}#audioPanel .audio-meter-fill{background:Highlight}#audioPanel .audio-meter-track{border:1px solid CanvasText}}
 
 /* One console, using room tokens and existing live telemetry. */
-#audioPanel .audio-workspace{display:grid;grid-template-columns:minmax(0,1fr) minmax(12rem,23%);grid-template-areas:"tone master" "voice master" "timing timing" "language language" "more more";gap:var(--sc-space-md);align-items:stretch;margin:var(--sc-space-md) 0 0}
-#audioPanel .audio-grid,#audioPanel #audioShaping:not([hidden]){display:contents}
+#audioPanel .audio-workspace{display:grid;grid-template-columns:minmax(0,1203fr) minmax(12rem,289fr);grid-template-areas:"tone master" "voice master" "settings settings";gap:var(--sc-space-md);align-items:stretch;margin:var(--sc-space-md) 0 0}
+#audioPanel #audioShaping:not([hidden]),#audioPanel #audioShapingRest:not([hidden]){display:contents}
+#audioPanel .audio-settings{grid-area:settings;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,20rem),1fr));gap:var(--sc-space-md);align-items:stretch;min-width:0}
 #audioPanel .audio-console,#audioPanel .audio-card{margin:0;min-width:0;border-color:var(--entry-outline);box-shadow:0 0 .6rem color-mix(in srgb,var(--entry-outline) 18%,transparent);background:linear-gradient(145deg,color-mix(in srgb,var(--entry-outline) 7%,var(--card)),var(--card) 60%)}
 #audioPanel .audio-console{grid-area:master;display:flex;flex-direction:column;align-items:stretch;justify-content:space-between}
 #audioPanel .audio-card[aria-labelledby=audioToneHeading]{grid-area:tone}
 #audioPanel .audio-card[aria-labelledby=audioVoiceHeading]{grid-area:voice}
-#audioPanel .audio-card[aria-labelledby=audioTimingHeading]{grid-area:timing}
-#audioPanel .audio-card[aria-labelledby=audioLanguageHeading]{grid-area:language}
-#audioPanel .audio-card[aria-labelledby=audioMoreHeading]{grid-area:more}
 #audioPanel .audio-card{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr));gap:var(--sc-space-sm) var(--sc-space-md);align-content:start}
 #audioPanel .audio-card>h3,#audioPanel .audio-card>p,#audioPanel .audio-tone-display{grid-column:1/-1}
 #audioPanel .audio-card>p{margin:0}
@@ -125,8 +121,8 @@ STYLE = r"""<style>
 #audioPanel .audio-meter:not(.live) .audio-meter-fill{height:0;background:transparent}
 #audioPanel .audio-meter-peak{inset:auto 0 calc(var(--peak,0%) - 2px);height:2px;width:100%;background:var(--text)}
 #audioPanel .audio-meter.clipping .audio-meter-fill{background:linear-gradient(to top,var(--ok) 0 72%,var(--warn) 72% 92%,var(--danger) 92% 100%) bottom/100% var(--meter-height)}
-#audioPanel .audio-workspace:has(#audioShaping[hidden]){grid-template-columns:minmax(0,1fr);grid-template-areas:"master" "timing"}
-@media(max-width:760px){#audioPanel .audio-workspace{grid-template-columns:minmax(0,1fr);grid-template-areas:"tone" "voice" "master" "timing" "language" "more"}#audioPanel .audio-meter{--meter-height:12rem}}
+#audioPanel .audio-workspace:has(>#audioShaping[hidden]){grid-template-columns:minmax(0,1fr);grid-template-areas:"master" "settings"}
+@media(max-width:760px){#audioPanel .audio-workspace{grid-template-columns:minmax(0,1fr);grid-template-areas:"tone" "voice" "master" "settings"}#audioPanel .audio-meter{--meter-height:12rem}}
 @media(prefers-reduced-motion:reduce){#audioPanel .audio-meter-fill{transition:none}}
 @media(forced-colors:active){#audioPanel .audio-meter-fill{background:Highlight;mask-image:none}#audioPanel .audio-tone-grid{stroke:CanvasText}#audioPanel #audioToneGraph{color:Highlight}}
 
@@ -314,7 +310,7 @@ def _compressor_preset_readout() -> str:
     return nav + '<div id="audioPresetDetails" hidden>' + "".join(rows) + '</div>'
 
 
-def _cards() -> str:
+def _cards(settings: bool = False) -> str:
     keys = shaping_keys()
     placed = {key for _id, _title, _why, wanted in CARDS for key in wanted}
     groups = [*CARDS]
@@ -323,6 +319,8 @@ def _cards() -> str:
         groups.append(("audioMoreHeading", "More sound settings", "Other sound settings on the SmoothCast computer.", rest))
     out = []
     for heading, title, why, wanted in groups:
+        if (heading not in ("audioToneHeading", "audioVoiceHeading")) != settings:
+            continue
         rows = "".join(_mirror(key) for key in wanted if key in keys)
         if not rows:
             continue
@@ -346,23 +344,7 @@ def panel_html() -> str:
         '<div class="room-heading"><h2 id="audioHeading" tabindex="-1">Audio</h2></div>'
         '<p class="section-desc">Everything that changes how the room sounds, in one place.</p>'
         '<div class="audio-workspace">'
-        '<div class="audio-grid">'
-        '<section class="audio-card" id="audioTimingCard" aria-labelledby="audioTimingHeading" hidden>'
-        '<h3 id="audioTimingHeading"><span>This film</span><span class="audio-when now">Straight away</span></h3>'
-        '<p>Soundtrack and lip-sync for what is playing right now.</p>'
-        '<div class="audio-row" id="audioTrackMirrorRow" hidden><div class="audio-row-head">'
-        '<label for="audioTrack"><strong>Soundtrack</strong></label></div>'
-        '<select id="audioTrack" disabled aria-describedby="audioTrackHelp"></select>'
-        '<small id="audioTrackHelp">Switch language or commentary on the current film.</small></div>'
-        '<div class="audio-row" id="audioSyncRow" hidden role="group" aria-labelledby="audioSyncLabel">'
-        '<div class="audio-row-head"><strong id="audioSyncLabel">Lip-sync</strong></div><div class="audio-buttons">'
-        '<button type="button" class="secondary" data-audio-press="audioDelayEarlier">Sound earlier</button>'
-        '<button type="button" class="secondary" data-audio-press="audioDelayLater">Sound later</button>'
-        '<button type="button" class="secondary" data-audio-press="audioDelayReset">Reset</button></div>'
-        '<small>Moves the sound 50 ms at a time until voices match lips.</small></div>'
-        '</section>'
         f'<div id="audioShaping" hidden>{_cards()}</div>'
-        '</div>'
         '<section class="audio-console" aria-labelledby="audioNowHeading"><h3 id="audioNowHeading"><span>Master</span>'
         '<span class="audio-when now" id="audioNowHint">Straight away</span></h3>'
         '<div class="audio-volume"><label for="audioVolume"><span>TV or speaker volume</span>'
@@ -379,6 +361,23 @@ def panel_html() -> str:
         '<div class="audio-meter-scale" aria-hidden="true"><span>0</span><span>−12</span><span>−24</span><span>−36</span><span>−48</span><span>−60</span></div></div>'
         '<p id="audioLevels" class="audio-levels" role="status" aria-live="off">No level reading yet</p></div>'
         '</section>'
+        '<div class="audio-settings">'
+        '<section class="audio-card" id="audioTimingCard" aria-labelledby="audioTimingHeading" hidden>'
+        '<h3 id="audioTimingHeading"><span>This film</span><span class="audio-when now">Straight away</span></h3>'
+        '<p>Soundtrack and lip-sync for what is playing right now.</p>'
+        '<div class="audio-row" id="audioTrackMirrorRow" hidden><div class="audio-row-head">'
+        '<label for="audioTrack"><strong>Soundtrack</strong></label></div>'
+        '<select id="audioTrack" disabled aria-describedby="audioTrackHelp"></select>'
+        '<small id="audioTrackHelp">Switch language or commentary on the current film.</small></div>'
+        '<div class="audio-row" id="audioSyncRow" hidden role="group" aria-labelledby="audioSyncLabel">'
+        '<div class="audio-row-head"><strong id="audioSyncLabel">Lip-sync</strong></div><div class="audio-buttons">'
+        '<button type="button" class="secondary" data-audio-press="audioDelayEarlier">Sound earlier</button>'
+        '<button type="button" class="secondary" data-audio-press="audioDelayLater">Sound later</button>'
+        '<button type="button" class="secondary" data-audio-press="audioDelayReset">Reset</button></div>'
+        '<small>Moves the sound 50 ms at a time until voices match lips.</small></div>'
+        '</section>'
+        f'<div id="audioShapingRest" hidden>{_cards(True)}</div>'
+        '</div>'
         '</div>'
         '<p id="audioShapingGuest" class="audio-guest">Tone, voice and language settings are set on the SmoothCast computer. '
         'Open this page there to change them.</p>'
@@ -450,7 +449,7 @@ SCRIPT = r"""<script>
     flag(clip,"hidden",!(metered&&get("levelsClip")&&!get("levelsClip").hidden));
     text(levels,live&&!live.hidden&&reading?reading:"No level reading yet");
     const host=get("hostSettingsControls"),open=!!host&&!host.hidden;
-    flag(shaping,"hidden",!open);flag(guest,"hidden",open);
+    flag(shaping,"hidden",!open);flag(get("audioShapingRest"),"hidden",!open);flag(guest,"hidden",open);
     if(open){
       for(const mine of mirrors){
         const theirs=get(mine.dataset.audioMirror);if(!theirs){flag(mine,"disabled",true);continue}
