@@ -148,3 +148,54 @@ def test_missing_explicit_soundtrack_is_not_published_as_silent_video(tmp_path):
     assert exc.value.status == 422
     assert not list(jobs.iterdir()), "failed output must not be retained"
     assert hashlib.sha256(source.read_bytes()).hexdigest() == original
+
+
+def packet_times(path, stream):
+    result = subprocess.run(["ffprobe", "-v", "error", "-select_streams", stream,
+                             "-show_entries", "packet=pts_time", "-of", "json",
+                             str(path)], check=True, capture_output=True, timeout=15)
+    return [round(float(p["pts_time"]), 3) for p in json.loads(result.stdout)["packets"]]
+
+
+def _tools_missing():
+    return not shutil.which("ffmpeg") or not shutil.which("ffprobe")
+
+
+@pytest.mark.skipif(_tools_missing(), reason="requires FFmpeg tools")
+def test_audio_only_source_remuxes_losslessly_with_exact_duration(tmp_path):
+    """A source with no picture at all still remuxes: same packets, same length (#5062)."""
+    source = tmp_path/"song.mka"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                    "sine=frequency=440:sample_rate=48000", "-t", "3", "-c:a", "aac",
+                    str(source)], check=True, timeout=30)
+    assert [s["codec_type"] for s in probe(source)["streams"]] == ["audio"]
+    jobs = tmp_path/"jobs"
+    jobs.mkdir()
+    out = worker.prepare(source, jobs, "audio", worker._generation(source),
+                         max_bytes=8*1024**2, timeout=30, route=Route("remux", None, 0))
+    assert out.read_bytes()[4:8] == b"ftyp"
+    assert [s["codec_type"] for s in probe(out)["streams"]] == ["audio"]
+    assert packet_hashes(source, "a:0") == packet_hashes(out, "a:0")
+    assert abs(float(probe(source)["format"]["duration"]) -
+               float(probe(out)["format"]["duration"])) < .1
+
+
+@pytest.mark.skipif(_tools_missing(), reason="requires FFmpeg tools")
+def test_remux_keeps_each_selected_packet_on_its_source_timeline(tmp_path):
+    """Not just total length: every selected packet keeps its source time (#5062)."""
+    source = tmp_path/"offset.mkv"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                    "testsrc2=size=160x90:rate=10", "-itsoffset", "1.5", "-f", "lavfi", "-i",
+                    "sine=frequency=440:sample_rate=48000", "-t", "3",
+                    "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                    "-c:a", "aac", str(source)], check=True, timeout=30)
+    jobs = tmp_path/"jobs"
+    jobs.mkdir()
+    out = worker.prepare(source, jobs, "video", worker._generation(source),
+                         max_bytes=8*1024**2, timeout=30, route=Route("remux", 0, 1))
+    for original, selected in (("v:0", "v:0"), ("a:0", "a:0")):
+        times = packet_times(source, original)
+        kept = packet_times(out, selected)
+        assert times and len(kept) == len(times)
+        # MP4 timescales round to a millisecond; anything beyond that is a shifted timeline
+        assert max(abs(a - b) for a, b in zip(sorted(times), sorted(kept), strict=True)) <= .003
