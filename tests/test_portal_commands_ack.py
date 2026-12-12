@@ -35,7 +35,8 @@ def test_committed_command_replays_after_restart_without_rerun(tmp_path):
     calls = []
     d, j = _dispatcher(path, calls)
     d.execute(_env(), participant_key="p")
-    d.close(); j.close()
+    d.close()
+    j.close()
     d2, j2 = _dispatcher(path, calls)  # fresh process: empty in-memory cache
     try:
         assert d2.execute(_env(), participant_key="p").message == "done"
@@ -44,7 +45,8 @@ def test_committed_command_replays_after_restart_without_rerun(tmp_path):
             d2.execute(_env(payload={"value": 2}), participant_key="p")
         assert e.value.status == 409 and calls == ["c1"]
     finally:
-        d2.close(); j2.close()
+        d2.close()
+        j2.close()
 
 
 def test_crash_mid_command_is_uncertain_after_restart_and_never_rerun(tmp_path):
@@ -63,7 +65,8 @@ def test_crash_mid_command_is_uncertain_after_restart_and_never_rerun(tmp_path):
         assert e.value.status == 409 and e.value.code == "command.not_confirmed"
         assert calls == []
     finally:
-        d.close(); j2.close()
+        d.close()
+        j2.close()
 
 
 def test_failed_apply_is_journaled_failed_not_confirmed(tmp_path):
@@ -76,4 +79,5 @@ def test_failed_apply_is_journaled_failed_not_confirmed(tmp_path):
         row = j.prefix()[0]
         assert row["status"] == "failed" and "nope" in row["message"]
     finally:
-        d.close(); j.close()
+        d.close()
+        j.close()
