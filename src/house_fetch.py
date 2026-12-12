@@ -8,6 +8,7 @@ a budget-limited cache. GTK-free.
 from __future__ import annotations
 
 from http.client import HTTPConnection, HTTPException
+import errno
 import os
 from pathlib import Path
 import re
@@ -150,6 +151,9 @@ def fetch(url: str, key: str, dest_dir: Path, *, suffix: str = ".bin",
                 raise OSError("connection dropped")
             break
         except (OSError, ValueError, HTTPException) as exc:
+            if getattr(exc, "errno", None) in (errno.ENOSPC, getattr(errno, "EDQUOT", -1)):
+                part.unlink(missing_ok=True)  # retrying cannot help, and the partial holds the space
+                raise FetchError("There isn't enough free disk space to copy that file.") from exc
             if attempt == 3:
                 raise FetchError("The copy was interrupted; try again when the other "
                                  "computer is reachable.") from exc
