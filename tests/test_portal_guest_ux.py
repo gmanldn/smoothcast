@@ -1697,3 +1697,56 @@ async function fetch(){const step=script[calls++];if(step==="down")throw new Err
 })().catch(error=>{console.error(error);process.exitCode=1});
 """
     subprocess.run(["node", "-"], input=harness + fn + scenario, check=True, text=True, timeout=30)
+
+
+def test_rejoin_probe_defers_to_a_changed_build_and_never_enters_a_mismatched_login():
+    """A page from an older build must reload, not enter a room or log in on its own (#5088)."""
+    import shutil
+    import subprocess
+    import pytest
+
+    if not shutil.which("node"):
+        pytest.skip("Node.js required to run the page script")
+    script = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
+    start = script.index("async function rejoinAfterRestart(")
+    depth, i = 0, script.index("{", start)
+    while True:
+        depth += script[i] == "{"
+        depth -= script[i] == "}"
+        i += 1
+        if depth == 0:
+            break
+    harness = r"""
+const assert=require("node:assert/strict");
+let csrf="old",rejoining=false,roomSnapshotEpoch="aaaa",PIN_REQUIRED=false;
+let changedBuild=false,loginBuildMatches=true,logins=0;const entered=[];
+function enterRoom(d){entered.push(d.participant.name)}
+function matchingBuild(){return loginBuildMatches}
+async function post(){logins++;return {csrf:"new",participant:{name:"Gill"}}}
+function reloadForChangedBuild(){return changedBuild}
+async function fetchSession(){
+  return {response:{ok:true,status:200},data:{ok:true,csrf:"retained",participant:{name:"Gill"},stream_epoch:"bbbb"}};
+}
+"""
+    scenario = r"""
+(async()=>{
+  // The session probe reports a different build: the page reloads, it does not enter the room.
+  changedBuild=true;
+  assert.equal(await rejoinAfterRestart("Gill"),true);
+  assert.deepEqual(entered,[]);assert.equal(logins,0);
+})().catch(error=>{console.error(error);process.exitCode=1});
+"""
+    login_scenario = r"""
+(async()=>{
+  loginBuildMatches=false;
+  assert.equal(await rejoinAfterRestart("Gill"),true);
+  assert.equal(logins,1);assert.deepEqual(entered,[]);
+})().catch(error=>{console.error(error);process.exitCode=1});
+"""
+    fn = script[start:i]
+    subprocess.run(["node", "-"], input=harness + fn + scenario, check=True, text=True, timeout=30)
+    # Restart detected on a 401, then the login reply comes from a mismatched build.
+    harness401 = harness.replace(
+        "return {response:{ok:true,status:200},data:{ok:true,csrf:\"retained\",participant:{name:\"Gill\"},stream_epoch:\"bbbb\"}};",
+        "return {response:{ok:false,status:401},data:{stream_epoch:\"bbbb\"}};")
+    subprocess.run(["node", "-"], input=harness401 + fn + login_scenario, check=True, text=True, timeout=30)
