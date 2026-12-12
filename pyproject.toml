@@ -506,6 +506,7 @@ py-modules = [
     "portal_upload_reuse",
     "portal_upload_sidecar",
     "portal_uploads",
+    "portal_video_panel",
     "position_tracker",
     "power_port",
     "preference_choices",
