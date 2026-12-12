@@ -451,5 +451,63 @@ class AudioOnlyMediaTests(unittest.TestCase):
         self.assertFalse(window.busy)
 
 
+    def test_queue_does_not_advance_from_a_pending_idle_callback_once_closing(self):
+        """No session to clean up: the advance runs from an owner-loop idle callback."""
+        source = main_window_methods()["_on_finished"]
+        pending = []
+        namespace = {
+            "pathlib": pathlib,
+            "playback_state": __import__("playback_state"),
+            "queue_successor": __import__("queue_successor"),
+            "session_plan": __import__("session_plan"),
+            "settings": __import__("settings"),
+            "reliability_metrics": reliability_metrics,
+            "Async": type("Async", (), {
+                "run": staticmethod(lambda work, done=None, failed=None, **_kw:
+                                     done(work()) if done else work()),
+            }),
+            "owner_loop": type("OwnerLoop", (), {
+                "idle_add": staticmethod(pending.append),
+            }),
+        }
+        body = "class Extracted:\n" + "\n".join(
+            "    " + line if line else "" for line in source.splitlines()
+        )
+        exec(compile(body, "<closing-idle-advance>", "exec"), namespace)
+        window = namespace["Extracted"]()
+        window.queue = ["a.mp4", "b.mp4"]
+        window.cfg = {"loop": False, "autonext": True, "loop_all": False}
+        window.busy = True
+        window.now_playing = "a.mp4"
+        window._finished_handled = False
+        window._device = lambda: "Cast fake"
+        window.session = None
+        for name in ("_record_watch", "_stop_monitor", "_sync_encoder_supervision",
+                     "_set_levels_hint", "_refresh_controls", "_rebuild_queue",
+                     "_notify", "toast"):
+            setattr(window, name, lambda *_a, **_k: None)
+        window._cast_path = unittest.mock.Mock()
+        window._closing = False
+
+        window._on_finished()
+        self.assertEqual(len(pending), 1, "the advance must be deferred to the owner loop")
+        window._cast_path.assert_not_called()
+        window._closing = True  # the window starts closing while the idle callback waits
+        pending[0]()
+        window._cast_path.assert_not_called()
+        self.assertFalse(window.busy)
+
+        # The normal advance still casts the next item.
+        pending.clear()
+        window._closing = False
+        window.busy = True
+        window.now_playing = "a.mp4"
+        window._finished_handled = False
+        window._on_finished()
+        pending[0]()
+        window._cast_path.assert_called_once()
+        self.assertFalse(window.busy)
+
+
 if __name__ == "__main__":
     unittest.main()
