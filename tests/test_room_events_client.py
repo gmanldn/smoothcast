@@ -241,3 +241,28 @@ def test_failed_status_poll_preserves_sse_but_auth_failure_still_stops_it():
     assert "roomEvents.start()" in failure
     assert "roomEvents.stop()" not in failure
     assert "roomEvents.stop();" in js.split("if(r.status===401){",1)[1].split("if(r.status===429)",1)[0]
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="requires Node.js")
+def test_late_callbacks_from_a_replaced_connection_cannot_touch_its_replacement():
+    run(r"""
+const ev=makeRoomEvents(env);
+ev.start();sources[0].emit({state:{n:1}});
+const old=sources[0];
+old.onerror();
+const [[id,timer]]=[...timers.entries()];
+timers.delete(id);timer.f();
+const live=sources.at(-1);
+live.emit({state:{n:2}});
+assert.equal(ev.healthy(),true);
+const seen=applied.length,falls=fallbacks;
+// The closed connection reports an error and delivers a stale frame after replacement.
+old.onerror();
+old.emit({state:{n:99}});
+assert.equal(live.closed,false);
+assert.equal(ev.healthy(),true);
+assert.equal(timers.size,0);
+assert.equal(fallbacks,falls);
+assert.equal(applied.length,seen);
+assert.equal(sources.length,2);
+""")
