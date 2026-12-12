@@ -539,8 +539,8 @@ class PortalQueueController:
             if reason is not None:
                 raise PortalRequestError(409, reason)
             if source:
-                return f"Playback requested {source}; waiting for the room receiver."
-            return "Playback requested; waiting for the room receiver."
+                return f"Playback requested {source}; waiting for the TV or speaker."
+            return "Playback requested; waiting for the TV or speaker."
         if operation == "queue_play":
             index = w._portal_queue_index(payload.get("id"))
             # Idempotent: a double tap or an old page never restarts the current item (#324).
@@ -552,7 +552,7 @@ class PortalQueueController:
             reason = w._cast_path(pathlib.Path(w.queue[index]), 0.0)
             if reason is not None:
                 raise PortalRequestError(409, reason)
-            return "Playback requested; waiting for the room receiver."
+            return "Playback requested; waiting for the TV or speaker."
         if operation in {"next", "previous"}:
             if w.busy:
                 raise PortalRequestError(409, "SmoothCast is finishing another command")
