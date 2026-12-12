@@ -133,6 +133,15 @@ Codes are never translated. See [UX copy](UX_COPY.md) for the voice.
   1. Check the settings that look reset and set them again.
   2. The original file was kept next to it with a .corrupt suffix.
 
+<a id="errors-command-not-confirmed"></a>
+## `command.not_confirmed`
+
+- Severity: warning; retryable: no
+- Message: SmoothCast could not confirm the last command. Check playback before trying again.
+- Try:
+  1. Refresh the room and check whether the requested change took effect.
+  2. If the change is still needed, send a new command.
+
 <a id="errors-cast-command-in-progress"></a>
 ## `cast.command_in_progress`
 
