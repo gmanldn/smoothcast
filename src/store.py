@@ -366,7 +366,7 @@ class Store:
                 raw = json.load(handle)
         except OSError:
             return fallback
-        except ValueError:
+        except (ValueError, RecursionError):  # nested-too-deep JSON is corrupt too
             self._quarantine()  # unparseable: keep it for the owner, start clean
             return fallback
         if not isinstance(raw, dict):
