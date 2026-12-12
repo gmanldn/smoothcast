@@ -7,22 +7,14 @@ name: Qualify develop and promote test
 # baseline-relative (#3697): lanes may be red only on test ids already listed in
 # docs/test-baseline.json at the test tip; any new failing id, crash, timeout or
 # missing JUnit blocks. Each open ticket the run covered is then marked tested.
-# Every develop push asks for a tick (#3766): GitHub fired the half-hourly cron
-# only every 6-8 hours, so the cron is now the fallback, not the clock. A tick
-# is a cheap plan job. One admitted candidate runs to completion; new heads
-# do not pay a cooldown. A final tick dispatches the newest changed head.
-# Pending ticks coalesce; deterministic red snapshots wait for changes.
-# Incomplete snapshots receive one bounded automatic retry. Unchanged heads
-# cost no full run. main is owner-controlled and never read or written here.
+# Owner #6461: full qualification is explicitly dispatched, never a routine
+# develop push, cron tick or latest-head continuation. Admitted work is never
+# preempted. Promotion remains bound to the exact tested SHA.
 on:
-  push:
-    branches: [develop]
-  schedule:
-    - cron: '7,37 * * * *'
   workflow_dispatch:
     inputs:
       continuation:
-        description: Internal latest-head continuation (automatic admission rules)
+        description: Retired continuation flag; true is rejected (compatibility only)
         type: boolean
         default: false
       seed_baseline:
@@ -47,10 +39,7 @@ permissions:
   contents: read
   actions: read
 
-# One non-preemptive slot. Keep a bounded queue so push bursts cannot cancel
-# every pending qualification. Old queued push snapshots exit at the plan job;
-# an admitted exact-SHA candidate runs to completion and dispatches the latest
-# head afterward. Promotion remains bound to the tested SHA.
+# One non-preemptive slot. Explicit requests queue without cancelling admitted work.
 concurrency:
   group: smoothcast-qualify-test
   cancel-in-progress: false
@@ -59,12 +48,11 @@ concurrency:
 jobs:
   plan:
     name: Plan qualification
-    # develop pushes, ticks and continuations run at develop. An owner dispatch may instead pin
-    # a branch or tag; plan refuses it unless its tip descends from test and is on develop, and
-    # promotion then fast-forwards test to exactly that SHA ("dispatch at a ref").
+    # Explicit owner/manual or release request may pin a branch or tag.
+    # Legacy continuation dispatches must never admit another snapshot.
     if: >-
       github.repository == 'gmanldn/smoothcast' &&
-      (github.ref == 'refs/heads/develop' || github.event_name == 'workflow_dispatch')
+      github.event_name == 'workflow_dispatch' && inputs.continuation != true
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -787,31 +775,6 @@ jobs:
             --lane "regressions=$REGRESSIONS" --lane "verify=$VERIFY" \
             --lane "browser=$BROWSER" --lane "strict-release=$STRICT_RELEASE" \
             --promote "$PROMOTION" --red-recorded "${RED_RECORDED:-}" | tee -a "$GITHUB_STEP_SUMMARY"
-
-  # A push may have arrived while tests were running. Queue a fresh immutable
-  # event at the latest develop only after all work/evidence has finished.
-  # The same concurrency group prevents this continuation from starting early.
-  continue-qualification:
-    name: Queue newest develop after qualification
-    needs: [plan, regressions, verify, browser-journeys, strict-release, close-tested, promote, report-incomplete, mark, record-outcome, gatekeeper]
-    if: always() && !cancelled() && needs.plan.outputs.qualify == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 4
-    permissions:
-      contents: read
-      actions: write
-    steps:
-      - name: Request latest changed head
-        env:
-          GH_TOKEN: ${{ github.token }}
-          STRICT: ${{ inputs.strict == true }}
-        run: |
-          set -euo pipefail
-          newest="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/develop" --jq .object.sha)"
-          if [ "$newest" != "$GITHUB_SHA" ]; then
-            gh workflow run qualify-test.yml --repo "$GITHUB_REPOSITORY" --ref develop \
-              -f continuation=true -f strict="$STRICT"
-          fi
 
   # A plan that declines to qualify (superseded snapshot, already promoted,
   # unchanged, saturated history) skips every lane yet concludes success. Say so

@@ -86,25 +86,19 @@ only by CI, `main` is moved only by the owner.
 [Qualify develop and promote test](../.github/workflows/qualify-test.yml) never
 gates, delays or reverts a `develop` push:
 
-- **Continuous serial qualification (owner 8 December 2026 emergency ruling).**
-  Exactly one qualification workflow may run at a time; no early recovery
-  slot and no cancellation of admitted work. Pushes queue coalesced ticks;
-  cron remains a fallback. Once all test lanes, ticket closure and promotion
-  bookkeeping finish, dispatch the latest changed official develop head.
-  New snapshots incur no artificial cooldown. A deterministic red exact SHA
-  waits for a source change or explicit owner retry; a cancelled/timed-out
-  admitted snapshot may automatically retry once after five minutes (next
-  available tick). Pending/no-op requests spend no retry allowance.
-  A valid pinned ancestor remains promotable if develop advanced. Ticket
-  acceptance requires positive named-test evidence independently of promotion;
-  bulk delivery notices require actual test advancement. Browser-specific
-  receipts are evaluated after browser evidence finishes. Strict 2.7 release
-  qualification and atomic non-forced test fast-forward remain unchanged.
-  Each completed, admitted, non-cancelled attempt records its exact SHA, attempt,
-  lane results and promotion outputs in a separate outcome artifact. It never
-  authorises promotion or replaces the incomplete-attempt retry marker.
-  GitHub event admission can lag the latest head; the continuation refreshes it
-  between cycles, never substitutes a new SHA into an existing run.
+- **Explicit serial qualification (owner 12 December 2026, #6461).**
+  One qualification workflow may run at a time; admitted work is never cancelled
+  by newer requests. Ordinary develop pushes, cron, and automatic PATCH stamps
+  do not request full qualification. Dispatch Qualify explicitly for a manual
+  test or explicit version-bump request; recovery uses the authorised recovery
+  inputs and durable reservation. A later head is not automatically dispatched
+  on completion, and old continuation requests are rejected. A valid pinned
+  ancestor remains promotable if develop advanced. Ticket acceptance requires
+  positive named-test evidence independently of promotion; bulk delivery notices
+  require actual test advancement. Browser receipts use browser evidence.
+  Every completed admitted non-cancelled attempt records its exact SHA, attempt,
+  lane results and promotion outputs; an outcome artifact is never promotion
+  authority. All existing lanes and test cases remain in full qualification.
 - **Every required lane runs.** During 2.6.x preparation and 2.7.x release qualification, strict exact-SHA qualification is forced by the workflow; the baseline-relative policy below is historical/general staging context and cannot override strict mode (#4787). The cycle forces the
   regression gate above for every release class (three-OS suite, version
   history, native Linux/macOS/Windows packages and Windows MSI/Wine lifecycle) and the full
