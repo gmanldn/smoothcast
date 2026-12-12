@@ -1506,7 +1506,7 @@ class _Handler(BaseHTTPRequestHandler):
             raise PortalRequestError(413, "Request is too large")
         try:
             value = json.loads(self.rfile.read(length).decode("utf-8") if length else "{}")
-        except (ValueError, UnicodeDecodeError) as exc:
+        except (ValueError, UnicodeDecodeError, RecursionError) as exc:
             raise PortalRequestError(400, "Request must be JSON") from exc
         if not isinstance(value, dict):
             raise PortalRequestError(400, "Request must be a JSON object")
