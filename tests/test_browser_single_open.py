@@ -80,13 +80,13 @@ def test_failed_open_does_not_burn_the_ttl(tmp_path):
     assert len(calls) == 2 and all(url.startswith(URL + "#sc-launch=") for url in calls)
 
 
-def test_unwritable_marker_still_opens(tmp_path):
+def test_unwritable_marker_fails_closed_without_opening(tmp_path):
     blocker = tmp_path / "file"
     blocker.write_text("x")
     opened = []
     guard = browser_open.single_open(lambda url: opened.append(url) or True,
                                      marker=blocker / "m.json", clock=Clock(), env={})
-    assert guard(URL) is True and opened == [URL]
+    assert guard(URL) is False and opened == []
 
 
 def test_both_launcher_paths_announce_through_one_guard(tmp_path, monkeypatch):
