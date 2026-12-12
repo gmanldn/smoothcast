@@ -20,8 +20,9 @@ def test_assert_clean_fails_on_console_error_but_not_on_info_or_failed_resource_
             guest = Guest(browser, room, "Console", (1280, 900))
             page = guest.page
             page.evaluate("() => { console.log('info'); console.warn('warn'); }")
-            page.evaluate("() => fetch('/missing-resource').catch(() => {})")  # 404: logged by Chromium itself
-            page.wait_for_timeout(200)
+            # 404: logged by Chromium itself; awaiting the response and a frame replaces a fixed sleep
+            assert page.evaluate("() => fetch('/missing-resource').then(r => r.status)") == 404
+            page.evaluate("() => new Promise(done => requestAnimationFrame(() => done()))")
             assert guest.console_errors == []
             page.evaluate("() => console.error('render exploded')")
             page.wait_for_function("() => true")
