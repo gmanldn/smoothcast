@@ -24,6 +24,8 @@ import pytest
 
 from browser_journeys import OPT_IN, SKIP_REASON, Guest, Room, chromium, shown, wait_until
 
+SETTLED = "() => document.fonts.ready.then(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))))"  # fonts loaded + two frames: layout and transitions-start have run
+
 pytestmark = [pytest.mark.e2e, pytest.mark.major_browser,
               pytest.mark.skipif(not OPT_IN, reason=SKIP_REASON)]
 
@@ -313,7 +315,7 @@ def test_every_room_control_is_reachable_named_and_shows_focus(scheme):
             for panel in PANELS:
                 ann.open(panel)
                 _open_details(page, panel)
-                page.wait_for_timeout(200)
+                page.evaluate(SETTLED)
                 names = page.evaluate(f"window.__a11y.names(document.querySelector('#{panel}'))")
                 assert names["checked"] > 0, f"{panel}: no controls found to check"
                 problems += [f"{panel} name: {bad}" for bad in names["bad"]]
@@ -410,7 +412,7 @@ def test_room_text_meets_aa_contrast_in_every_section_and_state(scheme, viewport
             for panel in PANELS:
                 ann.open(panel)
                 _open_details(page, panel)
-                page.wait_for_timeout(200)
+                page.evaluate(SETTLED)
                 checked = _contrast(page, "body", f"{scheme} {viewport} {panel}", problems, used)
                 assert checked > 5, f"{panel}: only {checked} text runs measured"
                 if panel == "mediaPanel":
