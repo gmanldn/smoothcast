@@ -159,9 +159,9 @@ def test_version_label_reads_constants_without_executing_source():
 def test_qualification_never_blocks_develop_and_never_cancels_a_running_cycle():
     text = workflow("qualify-test.yml")
     events = text.split("\non:\n", 1)[1].split("\npermissions:\n", 1)[0]
-    # #3766: every develop push ticks (the cron proved 6-8 h apart); the cron stays as fallback.
-    assert "    - cron: '7,37 * * * *'" in events
-    assert "  push:\n    branches: [develop]\n" in events
+    # #6461: ordinary pushes and timers must never admit full qualification.
+    assert "  workflow_dispatch:" in events
+    assert "  push:" not in events and "  schedule:" not in events
     assert "pull_request" not in events and "paths" not in events and "tags" not in events
     assert '--cadence' in text
     # The workflow singleton is authoritative; the retired two-slot API guard
@@ -172,11 +172,9 @@ def test_qualification_never_blocks_develop_and_never_cancels_a_running_cycle():
     assert ("  group: smoothcast-qualify-test\n  cancel-in-progress: false\n"
             "  queue: max\n") in text
     assert "recovery-dispatch:" not in text
-    continuation = text.split("  continue-qualification:")[1].split("    if:")[0]
-    for job in ("plan", "regressions", "verify", "browser-journeys", "strict-release", "close-tested",
-                "promote", "report-incomplete", "mark", "record-outcome", "gatekeeper"):
-        assert job in continuation.split("needs:")[1]
-    assert "-f continuation=true" in text
+    assert "continue-qualification:" not in text
+    assert "-f continuation=true" not in text
+    assert "github.event_name == 'workflow_dispatch' && inputs.continuation != true" in plan_job
     promotion_writers = queued_group_options(text, "smoothcast-test-promotion-writer")
     assert len(promotion_writers) >= 2
     assert all("cancel-in-progress: false" in options and "queue: max" in options
@@ -240,12 +238,10 @@ def test_job_token_is_read_only_and_main_is_never_touched():
     text = workflow("qualify-test.yml")
     promote = text.split("\n  promote:\n", 1)[1]
     assert "permissions:\n  contents: read\n  actions: read\n" in text
-    # Dispatch alone can request a workflow; no branch-write permissions.
-    dispatch = text.split("  continue-qualification:\n", 1)[1]
-    # Gatekeeper status/ticket bookkeeping (plan, promote, gatekeeper) may write issues only.
-    assert "actions: write" in dispatch and text.count("actions: write") == 1
-    assert text.count("issues: write") == 3 and text.count(": write") == 4
-    assert "contents: write" not in text and "SC_PATCH_TOKEN" not in dispatch
+    # No job can dispatch another cycle; only issue bookkeeping may write.
+    assert "actions: write" not in text
+    assert text.count("issues: write") == 3 and text.count(": write") == 3
+    assert "contents: write" not in text
     # Only the owner token passes the test ruleset; no silent job-token fallback.
     assert "GH_TOKEN: ${{ secrets.SC_PATCH_TOKEN }}\n" in promote
     assert 'test -n "$GH_TOKEN"' in promote
