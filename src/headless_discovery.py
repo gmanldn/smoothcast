@@ -61,7 +61,7 @@ def fixture_scan_source(path: str) -> ScanSource:
         try:
             with open(path, encoding="utf-8") as handle:
                 data = json.load(handle)
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             return [], []
         cast = [cast_contract.Device(**item) for item in data.get("cast", [])]
         renderers = [dlna.Renderer(location="", transport_url="", transport_service="", **item)

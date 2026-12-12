@@ -349,7 +349,7 @@ def rate_limit_reason(state_path: Path, *, now: float, interval: int) -> str | N
     try:
         data = json.loads(Path(state_path).read_text(encoding="utf-8"))
         last = data.get("published_at")
-    except (OSError, ValueError, AttributeError):
+    except (OSError, ValueError, AttributeError, RecursionError):
         return None
     if not isinstance(last, (int, float)) or isinstance(last, bool):
         return None
