@@ -98,14 +98,15 @@ def _cache_read(path: Path, key: str) -> Analysis | None:
         if path.is_symlink() or path.stat().st_size > 256 * 1024:
             return None
         raw = json.loads(path.read_text(encoding="utf-8"))
-        data = raw.get("entries", {}).get(key) if isinstance(raw, dict) else None
+        entries = raw.get("entries") if isinstance(raw, dict) else None
+        data = entries.get(key) if isinstance(entries, dict) else None
         if not isinstance(data, dict):
             return None
         result = Analysis(**data)
         if not all(math.isfinite(v) for v in asdict(result).values()):
             return None
         return result
-    except (OSError, ValueError, TypeError, RecursionError):
+    except (OSError, ValueError, TypeError, RecursionError, OverflowError):
         return None
 
 

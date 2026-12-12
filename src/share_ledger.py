@@ -66,7 +66,8 @@ class ShareLedger:
             return
         if not isinstance(raw, dict) or raw.get("version") != VERSION:
             return
-        for row in raw.get("entries") or []:
+        rows = raw.get("entries")
+        for row in rows if isinstance(rows, list) else ():
             clean = self._clean_entry(row)
             if clean is not None:
                 # A transfer still "receiving" belongs to a previous process.
