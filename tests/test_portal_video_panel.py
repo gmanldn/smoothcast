@@ -85,7 +85,7 @@ const dash=el("dashboard",{attrs:{"data-room-blade":"videoPanel"}}),
 const host=el("hostSettingsControls",{hidden:true});
 el("hostSettingsStatus",{textContent:"Saved"});
 const reset=el("videoReset");el("videoSettingsStatus");el("videoLocalStats");
-for(const id of ["videoLocalState","videoLocalPosition","videoLocalDuration","videoLocalBuffer"])el(id);
+for(const id of ["videoLocalState","videoLocalPosition","videoLocalDuration","videoLocalBuffer","videoLocalSeekWindow","videoLocalFrameLoss"])el(id);
 const video=el("localPreviewVideo",{hidden:true,videoWidth:1920,videoHeight:1080,playbackRate:1,
  getVideoPlaybackQuality:()=>({totalVideoFrames:100,droppedVideoFrames:3})});
 const picture=el("localPicture",{hidden:true});
@@ -255,5 +255,71 @@ def test_local_signal_never_reads_buffer_when_video_pane_is_hidden():
 video.hidden=false;picture.hidden=false;dash.attrs["data-room-blade"]="audioPanel";
 Object.defineProperty(video,"buffered",{get(){throw Error("hidden pane read")}});
 video.listeners.progress();video.listeners.timeupdate();flush();
+assert.equal(frames.length,0);
+""")
+
+
+def test_local_diagnostics_distinguish_loading_error_and_unload():
+    _node(r"""
+video.hidden=false;picture.hidden=true;video.readyState=0;
+video.listeners.loadstart();flush();
+assert.equal(nodes.videoLocalState.textContent,"Loading metadata");
+assert.equal(nodes.videoLocalDuration.textContent,"Unavailable");
+video.error={code:4};video.listeners.error();flush();
+assert.equal(nodes.videoLocalState.textContent,"Playback error");
+assert.equal(nodes.videoLocalStats.textContent,"Local playback error.");
+assert.equal(nodes.videoLocalFrameLoss.textContent,"Unavailable");
+video.hidden=true;video.listeners.emptied();flush();
+assert.equal(nodes.videoLocalState.textContent,"Unavailable");
+assert.deepEqual(real.events,[]);
+""")
+
+
+def test_local_diagnostics_measure_seek_window_and_frame_loss_without_guessing():
+    _node(r"""
+video.hidden=false;picture.hidden=false;video.readyState=4;video.currentTime=35;
+video.seekable={length:2,start:i=>[0,30][i],end:i=>[20,80][i]};
+window.scVideoTabSync();flush();
+assert.equal(nodes.videoLocalSeekWindow.textContent,"30.0 s – 80.0 s");
+assert.equal(nodes.videoLocalFrameLoss.textContent,"3.0%");
+video.currentTime=25;video.listeners.timeupdate();flush();
+assert.equal(nodes.videoLocalSeekWindow.textContent,"Unavailable");
+for(const counts of [[0,0],[3,2],[-1,20],[1.5,20],[1,Infinity]]){
+ video.getVideoPlaybackQuality=()=>({droppedVideoFrames:counts[0],totalVideoFrames:counts[1]});
+ video.listeners.timeupdate();flush();
+ assert.equal(nodes.videoLocalFrameLoss.textContent,"Unavailable");
+}
+video.getVideoPlaybackQuality=undefined;video.listeners.timeupdate();flush();
+assert.equal(nodes.videoLocalFrameLoss.textContent,"Unavailable");
+assert.deepEqual(real.events,[]);
+""")
+
+
+def test_local_diagnostics_optional_api_errors_do_not_block_controls_or_other_measurements():
+    _node(r"""
+video.hidden=false;picture.hidden=false;video.readyState=4;video.currentTime=10;video.duration=90;
+video.getVideoPlaybackQuality=()=>{throw Error("unsupported")};
+video.buffered={length:1,start(){throw Error("range changed")},end(){return 20}};
+video.seekable={length:1,start:()=>0,end:()=>90};
+window.scVideoTabSync();flush();
+assert.equal(nodes.videoLocalFrameLoss.textContent,"Unavailable");
+assert.equal(nodes.videoLocalBuffer.textContent,"Unavailable");
+assert.equal(nodes.videoLocalPosition.textContent,"10.0 s");
+assert.equal(nodes.videoLocalSeekWindow.textContent,"0.0 s – 90.0 s");
+assert.equal(mono.disabled,false);
+mono.listeners.click();flush();
+assert.equal(nodes.localPictureSaturation.value,"0");
+assert.deepEqual(real.events,[]);
+""")
+
+
+def test_hidden_video_pane_never_reads_optional_diagnostic_apis():
+    _node(r"""
+video.hidden=false;picture.hidden=false;video.readyState=4;
+dash.attrs["data-room-blade"]="audioPanel";
+for(const key of ["buffered","seekable","getVideoPlaybackQuality"]){
+ Object.defineProperty(video,key,{get(){throw Error("hidden pane read")}});
+}
+video.listeners.progress();video.listeners.timeupdate();video.listeners.stalled();flush();
 assert.equal(frames.length,0);
 """)
