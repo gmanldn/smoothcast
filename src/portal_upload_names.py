@@ -17,6 +17,11 @@ AUDIO_SUFFIXES = frozenset({
 })
 
 
+# Bidirectional overrides, isolates and marks: they reorder the displayed name so
+# "holiday<RLO>4pm.mp3" reads as "holidaymp3.mp4". Joiners (ZWJ/ZWNJ) stay: real names need them.
+_BIDI = frozenset("\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")
+
+
 class UploadError(ValueError):
     """A safe rejection from the authenticated portal upload protocol."""
 
@@ -36,7 +41,7 @@ def _safe_name(value: object) -> tuple[str, str, bool]:
     except UnicodeEncodeError:  # lone surrogate (JSON \ud800 escape)
         too_long = True
     if (not name or too_long
-            or any(ord(char) < 32 or ord(char) == 127 for char in name)):
+            or any(ord(char) < 32 or ord(char) == 127 or char in _BIDI for char in name)):
         raise UploadError(400, "Rename this file and try uploading it again.")
     suffix = Path(name).suffix.lower()
     if suffix not in VIDEO_SUFFIXES | AUDIO_SUFFIXES:
