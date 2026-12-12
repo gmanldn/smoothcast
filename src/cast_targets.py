@@ -7,6 +7,19 @@ order. No GTK and no I/O here.
 """
 from __future__ import annotations
 
+import math
+
+
+def _stamp(value) -> float | None:
+    """A usable last-used time, or None for bool, non-numeric and non-finite junk from settings."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        stamp = float(value)
+    except (OverflowError, ValueError):
+        return None
+    return stamp if math.isfinite(stamp) else None
+
 
 def ordered_names(
     discovered: list[str], manual: list[str], favourites: list[str],
@@ -16,14 +29,11 @@ def ordered_names(
     names = list(dict.fromkeys(
         list(discovered) + [m for m in manual if isinstance(m, str)]
     ))
-    pinned = set(favourites)
+    pinned = {f for f in favourites if isinstance(f, str)}
     recent = last_used or {}
 
     def key(name: str):
-        try:
-            used = float(recent.get(name, 0.0))
-        except (TypeError, ValueError):
-            used = 0.0
+        used = _stamp(recent.get(name)) or 0.0
         return (0 if name in pinned else 1, -used)
 
     return sorted(names, key=key)
@@ -32,12 +42,13 @@ def ordered_names(
 def record_use(last_used: dict | None, name: str, now: float, *, limit: int = 32) -> dict:
     """Return a bounded copy of *last_used* with *name* marked used at *now*."""
     updated = {
-        key: float(value) for key, value in (last_used or {}).items()
-        if isinstance(key, str) and isinstance(value, (int, float))
+        key: stamp for key, value in (last_used or {}).items()
+        if isinstance(key, str) and (stamp := _stamp(value)) is not None
     }
-    updated[str(name)] = float(now)
+    if (stamp := _stamp(now)) is not None:
+        updated[str(name)] = stamp
     if len(updated) > limit:
-        oldest = sorted(updated, key=updated.get)[:len(updated) - limit]
+        oldest = sorted(updated, key=updated.__getitem__)[:len(updated) - limit]
         for key in oldest:
             updated.pop(key, None)
     return updated
