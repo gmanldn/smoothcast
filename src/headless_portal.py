@@ -23,6 +23,7 @@ import encode_pace
 import error_log
 import headless_portal_room
 import portal
+import portal_command_ack
 import portal_commands
 import portal_cover
 import portal_cover_cache
@@ -291,6 +292,17 @@ def bind_address(env: Mapping[str, str]) -> tuple[str, int] | None:
     return str(address), port
 
 
+def _open_command_ack():
+    """Durable command journal (#5765); pending commands from a prior run resolve uncertain."""
+    try:
+        path = paths.state_dir() / "command-journal.sqlite3"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        return portal_command_ack.open_acker(str(path))
+    except Exception:  # noqa: BLE001 - without a journal commands stay in-memory idempotent
+        error_log.log("SmoothCast command journal unavailable; commands are not durable.")
+        return None
+
+
 class HostedPortal:
     """A running portal HTTP server plus its owner scheduler; ``close`` stops both."""
 
@@ -304,9 +316,11 @@ class HostedPortal:
         self.publish()
         uploads = portal_uploads.UploadManager(
             active_playback_path=lambda: host.now_playing)
+        self.ack = _open_command_ack()
         self.server, self.port_fallback = portal.bind_room_server(
             address, pin, host.dispatch(self.scheduler),
             uploads=uploads, status_snapshot=host._portal_status.read, fence=host.fence,
+            ack=self.ack,
             pin_required=pin_required, room_name=settings.RoomSettings.from_config(host.cfg).name)
         # http://localhost:PORT reaches this same room, unless another program holds it (#4075).
         self.loopback, self.loopback_notice = portal_loopback.open_mirrors(self.server)
@@ -421,6 +435,8 @@ class HostedPortal:
         self.server.shutdown()
         self.server.server_close()
         self.scheduler.shutdown()
+        if self.ack is not None:
+            self.ack.close()
         flush_config()
 
 

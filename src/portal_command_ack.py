@@ -48,6 +48,9 @@ class PortalCommandAck:
     def __init__(self, journal: CommandJournal) -> None:
         self._j = journal
 
+    def close(self) -> None:
+        self._j.close()
+
     def begin(self, participant_key: str | None, client_id: str, command_id: str,
               action: str, fingerprint: str) -> tuple[str, dict]:
         """Journal the command before it runs. Returns (state, row).
