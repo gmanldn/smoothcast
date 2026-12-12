@@ -122,7 +122,7 @@ def _catt_scan(timeout: float = 30) -> list[Device]:
         raise CastError((result.stderr or "device scan failed").strip())
     try:
         data = json.loads(result.stdout or "{}")
-    except ValueError:
+    except (ValueError, RecursionError):
         raise CastError("device scan returned invalid output") from None
     if not isinstance(data, dict):
         raise CastError("device scan returned an unexpected payload")
@@ -234,7 +234,7 @@ def _catt_info(device: str, timeout: float = 8) -> ReceiverInfo | None:
         return None
     try:
         payload = json.loads(result.stdout or "{}")
-    except ValueError:
+    except (ValueError, RecursionError):
         _info_failed(device, "status helper returned unreadable output")
         return None
     if not isinstance(payload, dict) or not payload:
