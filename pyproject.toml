@@ -162,6 +162,7 @@ py-modules = [
     "diagnostics",
     "diagnostics_preview",
     "dialogue_compressor",
+    "dialogue_presets",
     "direct_probe",
     "dlna",
     "dlna_receiver_port",

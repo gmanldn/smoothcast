@@ -57,6 +57,21 @@ def is_neutral(settings) -> bool:
     return values["ratio"] <= 1.0 or values["threshold_db"] >= 0.0 or values["mix"] <= 0.0
 
 
+def static_gain_db(settings, input_db: float) -> float:
+    """Steady-state gain change (dB, makeup and mix included, output gain excluded) for a tone at
+    ``input_db`` dBFS: the textbook soft-knee curve that acompressor's static response follows."""
+    values = clamp(settings)
+    if is_neutral(values):
+        return 0.0
+    over, knee, slope = input_db - values["threshold_db"], values["knee_db"], 1 - 1 / values["ratio"]
+    if knee > 0 and abs(over) <= knee / 2:
+        reduction = slope * (over + knee / 2) ** 2 / (2 * knee)
+    else:
+        reduction = slope * over if over > 0 else 0.0
+    wet = 10 ** ((values["makeup_db"] - reduction) / 20.0)
+    return 20 * math.log10(values["mix"] * wet + (1 - values["mix"]))
+
+
 def filter_args(settings=None, limiter: bool = True) -> list[str]:
     """FFmpeg ``-af`` fragments; empty when the processor would do nothing."""
     values = clamp(settings)
