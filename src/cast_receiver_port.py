@@ -25,6 +25,7 @@ import config_defaults
 import error_log
 import headless_pace
 import headless_position
+import low_end_policy
 import streamer
 import settings
 from pychromecast_backend import PyChromecastBackend
@@ -207,7 +208,7 @@ class CastReceiverPort:
         session = None
         try:
             session = self._session_factory()
-            quality = self.pace.quality(media, cfg["quality"])  # lighter once stepped down
+            quality = self.pace.quality(media, self._starting_quality(cfg, info))  # lighter once stepped down
             session.start_transcode(
                 info, start, device=device, quality=quality, audio_profile=cfg["audio"],
                 subs_file=None, burn_subs=False,
@@ -236,6 +237,17 @@ class CastReceiverPort:
                              speed if isinstance(speed, (int, float)) else 1.0)
         self.pace.start(session, media, info, quality)
         return True
+
+    @staticmethod
+    def _starting_quality(cfg: dict, info: Any) -> str:
+        """The tier this machine's measurement supports (#5603); a manual choice always wins.
+
+        Without a measurement the configured tier stays: the policy's lightest-tier answer
+        for "unknown" would otherwise pin every daemon install to the data saver.
+        """
+        if cfg.get("quality_auto", True) is True and low_end_policy.cached_speed() is None:
+            return cfg["quality"]
+        return low_end_policy.effective_quality(cfg, info)
 
     def _command(self, *args: str) -> bool:
         # A timeout is not permission to send to an unsettled receiver.
