@@ -22,7 +22,7 @@ def test_non_strings_give_none(value):
 
 def test_ordinary_name_is_kept_and_nfc_normalised():
     assert display_name("My Movie") == "My Movie"
-    assert display_name("é") == "é"
+    assert display_name("e\u0301") == "\u00e9"
 
 
 @pytest.mark.parametrize("raw,out", [
@@ -41,13 +41,13 @@ def test_traversal_attempts_never_contain_a_separator():
 
 def test_control_format_and_bidi_characters_are_removed():
     assert display_name("a\x00b\x07c") == "abc"
-    assert display_name("a‮b​c") == "abc"
+    assert display_name("a\u202eb\u200bc") == "abc"
     assert display_name("a\x7fb") == "ab"
 
 
 def test_whitespace_is_normalised_to_single_spaces_and_trimmed():
     assert display_name("  a \t\n b   c  ") == "a b c"
-    assert display_name("a b") == "a b"
+    assert display_name("a\u00a0b") == "a b"
 
 
 def test_leading_and_trailing_dots_and_spaces_are_stripped():
@@ -56,7 +56,7 @@ def test_leading_and_trailing_dots_and_spaces_are_stripped():
     assert display_name("a.b") == "a.b"
 
 
-@pytest.mark.parametrize("raw", ["", "   ", ".", "..", "...", "\x00\x01", "///", "‮"])
+@pytest.mark.parametrize("raw", ["", "   ", ".", "..", "...", "\x00\x01", "///", "\u202e"])
 def test_nothing_usable_gives_none_except_all_separators_become_underscore(raw):
     out = display_name(raw)
     assert out is None or out == "_"
@@ -88,15 +88,15 @@ def test_trailing_space_exposed_by_truncation_is_stripped():
 
 
 def test_byte_limit_applies_to_multibyte_names():
-    out = display_name("é" * 100)
-    assert out == "é" * 100 and len(out.encode()) == 200
-    out = display_name("€" * 100)
+    out = display_name("\u00e9" * 100)
+    assert out == "\u00e9" * 100 and len(out.encode()) == 200
+    out = display_name("\u20ac" * 100)
     assert len(out) == 66 and len(out.encode()) == 198
-    assert out == "€" * 66
+    assert out == "\u20ac" * 66
 
 
 def test_byte_trim_never_leaves_a_dangling_dot_or_space():
-    out = display_name("€" * 65 + "a. " + "€" * 5)
+    out = display_name("\u20ac" * 65 + "a. " + "\u20ac" * 5)
     assert out is not None
     assert len(out.encode()) <= 200
     assert not out.endswith((" ", "."))
@@ -117,8 +117,8 @@ def test_numbered_lpt_and_com_devices_stop_at_nine():
 
 
 def test_byte_trim_removes_one_character_at_a_time():
-    out = display_name("a" + "€" * 99)
-    assert out == "a" + "€" * 66
+    out = display_name("a" + "\u20ac" * 99)
+    assert out == "a" + "\u20ac" * 66
     assert len(out.encode()) == 199
 
 
