@@ -105,7 +105,7 @@ def _cache_read(path: Path, key: str) -> Analysis | None:
         if not all(math.isfinite(v) for v in asdict(result).values()):
             return None
         return result
-    except (OSError, ValueError, TypeError):
+    except (OSError, ValueError, TypeError, RecursionError):
         return None
 
 
@@ -128,7 +128,7 @@ def _cache_write(path: Path, key: str, analysis: Analysis) -> None:
             if isinstance(raw, dict) and isinstance(raw.get("entries"), dict):
                 entries.update((k, v) for k, v in raw["entries"].items()
                                if isinstance(k, str) and isinstance(v, dict))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         pass
     entries.pop(key, None)
     entries[key] = asdict(analysis)
