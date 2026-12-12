@@ -33,7 +33,10 @@ def test_save_load_delete_and_reserved_names():
 
 def test_previous_next_wraps_over_builtin_then_user_and_recovers_unknown_active():
     book = dp.save_preset(dp.save_preset(dp.empty_book(), "zed", {}), "Alpha", {})
-    assert dp.keys(book) == ["broadcast", "warm", "Alpha", "zed"]
+    assert dp.keys(book) == [
+        "broadcast", "warm", "cinema", "late_night", "spoken_word", "music_gentle",
+        "Alpha", "zed",
+    ]
     book = {**book, "active": "broadcast"}
     assert dp.step(book, -1)["active"] == "zed"
     assert dp.step({**book, "active": "zed"}, 1)["active"] == "broadcast"
