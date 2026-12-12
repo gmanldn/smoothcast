@@ -280,3 +280,29 @@ def test_gain_reduction_needle_needs_the_capability_and_matching_fences(tab):
     page.evaluate("renderLevels(null)")
     page.evaluate("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
     assert _reduction_state(page)["hidden"] and _reduction_state(page)["text"] == "Unavailable"
+
+
+@pytest.mark.parametrize("width", [320, 768, 1280])
+def test_console_modules_follow_approved_order_without_overflow_and_meters_are_labelled(tab, width):
+    page = tab(width, 900, "dark")
+    page.evaluate("renderLevels({l:-30,r:-12,peak_l:-20,peak_r:-6,floor:-60,clip:false})")
+    page.wait_for_function("() => document.getElementById('audioMeter').classList.contains('live')")
+    seen = page.evaluate("""() => {
+      const box = id => document.getElementById(id).closest('section').getBoundingClientRect().toJSON();
+      const m = {eq: box('audioToneHeading'), comp: box('audioVoiceHeading'), master: box('audioNowHeading'), settings: box('audioLanguageHeading')};
+      const meter = side => { const n = document.getElementById('audioTrack' + side);
+        return {role: n.getAttribute('role'), label: n.getAttribute('aria-label'), now: n.getAttribute('aria-valuenow')}; };
+      return {m, l: meter('L'), r: meter('R'), sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth};
+    }""")
+    m = seen["m"]
+    assert seen["sideways"] <= 0, seen
+    assert seen["l"] == {"role": "meter", "label": "Left channel output level", "now": "50"}, seen
+    assert seen["r"] == {"role": "meter", "label": "Right channel output level", "now": "80"}, seen
+    assert m["settings"]["top"] >= m["master"]["bottom"] - 1, seen
+    if width < 760:  # one column: tone, compressor, master, settings
+        assert m["eq"]["bottom"] <= m["comp"]["top"] + 1 and m["comp"]["bottom"] <= m["master"]["top"] + 1, seen
+    else:  # master module sits to the right of the EQ and compressor
+        assert m["eq"]["right"] <= m["master"]["left"] + 1 and m["comp"]["right"] <= m["master"]["left"] + 1, seen
+    page.evaluate("renderLevels(null)")
+    page.wait_for_function("() => !document.getElementById('audioMeter').classList.contains('live')")
+    assert page.evaluate("document.getElementById('audioTrackL').hasAttribute('aria-valuenow')") is False
