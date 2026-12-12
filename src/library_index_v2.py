@@ -23,6 +23,7 @@ import library_folders
 import media_names
 import media_probe_facts
 import search_engine
+import sqlite_busy
 import media_tools
 import paths
 import task_runtime
@@ -53,13 +54,12 @@ def _open(db: Path) -> sqlite3.Connection:
     db.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     if db.is_symlink():
         raise RuntimeError("Refusing a symbolic link as the library database")
-    connection = sqlite3.connect(db, timeout=5, check_same_thread=False)
+    connection = sqlite_busy.connect_bounded(db, "background", check_same_thread=False)
     if os.name == "posix":
         try:
             os.chmod(db, 0o600)
         except OSError:
             pass
-    connection.execute("PRAGMA busy_timeout=5000")
     connection.executescript("""
         CREATE TABLE IF NOT EXISTS entries (
             content_key TEXT PRIMARY KEY, folder_id TEXT NOT NULL, rel_path TEXT NOT NULL,
