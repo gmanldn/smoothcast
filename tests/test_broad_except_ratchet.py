@@ -23,7 +23,7 @@ def _is_broad(node: ast.ExceptHandler) -> bool:
 
 def counts() -> dict[str, list[int]]:
     found: dict[str, list[int]] = {}
-    for path in sorted((ROOT / "src").glob("*.py")):
+    for path in sorted((ROOT / "src").rglob("*.py")):
         text = path.read_text(encoding="utf-8")
         lines = text.splitlines()
         try:
@@ -55,3 +55,11 @@ def test_ratchet_flags_untagged_reraising_handlers_and_accepts_tagged_ones(tmp_p
         "try:\n    pass\nexcept Exception:  # noqa: BLE001 - re-raised\n    raise\n", encoding="utf-8")
     monkeypatch.setitem(globals(), "ROOT", tmp_path)
     assert counts() == {"bad.py": [3]}
+
+
+def test_ratchet_descends_into_source_subpackages(tmp_path, monkeypatch):
+    pkg = tmp_path / "src" / "pkg"
+    pkg.mkdir(parents=True)
+    (pkg / "deep.py").write_text("try:\n    pass\nexcept Exception:\n    raise\n", encoding="utf-8")
+    monkeypatch.setitem(globals(), "ROOT", tmp_path)
+    assert counts() == {"deep.py": [3]}
