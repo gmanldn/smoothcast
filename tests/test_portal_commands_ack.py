@@ -77,7 +77,7 @@ def test_failed_apply_is_journaled_failed_not_confirmed(tmp_path):
         with pytest.raises(commands.CommandError):
             d.execute(_env(), participant_key="p")
         row = j.prefix()[0]
-        assert row["status"] == "failed" and "nope" in row["message"]
+        assert row["status"] == "failed" and row["message"] == "command failed"
     finally:
         d.close()
         j.close()

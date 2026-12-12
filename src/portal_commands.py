@@ -491,15 +491,16 @@ class CommandDispatcher:
                                       revision, row["message"])
             raise CommandError(409, row["message"] or "Command did not complete; send it again with a new ID",
                                revision=revision, code="command.not_confirmed")
+        committed = False
         try:
             receipt = self._apply(envelope)
             if not isinstance(receipt, CommandReceipt):
                 raise CommandError(500, "Command did not return a receipt")
-        except BaseException as exc:
-            ack.fail(*ids, str(exc))
-            raise
-        ack.commit(*ids, receipt.message)
-        return receipt
+            committed = ack.commit(*ids, receipt.message)
+            return receipt
+        finally:
+            if not committed:  # any raise path: the effect is not confirmed
+                ack.fail(*ids, "command failed")
 
     def close(self) -> None:
         """Stop accepting work and release any waiting duplicate."""
