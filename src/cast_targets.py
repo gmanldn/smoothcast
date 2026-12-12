@@ -26,9 +26,12 @@ def ordered_names(
     last_used: dict | None,
 ) -> list[str]:
     """Return unique target names: pinned first, then most recently used."""
-    names = list(dict.fromkeys(
-        list(discovered) + [m for m in manual if isinstance(m, str)]
-    ))
+    # Untrusted text: real strings only; names differing by edge whitespace are one receiver.
+    names, seen = [], set()
+    for raw in [*discovered, *manual]:
+        if isinstance(raw, str) and raw.strip() and not {raw.strip()} & seen:
+            seen.add(raw.strip())
+            names.append(raw)
     pinned = {f for f in favourites if isinstance(f, str)}
     recent = last_used or {}
 
@@ -56,7 +59,7 @@ def record_use(last_used: dict | None, name: str, now: float, *, limit: int = 32
 
 def is_manual(name: str, manual: list[str]) -> bool:
     """True when *name* is a user-entered manual target, not a discovery."""
-    return name in set(m for m in manual if isinstance(m, str))
+    return isinstance(name, str) and name in set(m for m in manual if isinstance(m, str))
 
 
 CHOOSE_RECEIVER = "Choose a receiver…"
