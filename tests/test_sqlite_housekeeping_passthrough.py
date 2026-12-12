@@ -73,3 +73,24 @@ def test_an_unparseable_backup_name_is_skipped_not_treated_as_no_backup(tmp_path
     assert list_backups(db, bak)[-1] == stray
     assert hk._newest_stamp(db, bak) == 1000.0
     assert "backup" not in hk.housekeep(db, bak, wall=lambda: 1050.0, interval=100.0, keep=5)
+
+
+def test_a_missing_database_is_deferred_and_creates_nothing(tmp_path):
+    bak = tmp_path / "bak"
+    assert hk.housekeep(tmp_path / "absent.db", bak, wall=lambda: 1000.0) == {"deferred": True}
+    assert not bak.exists() and not (tmp_path / "absent.db").exists()
+
+
+def test_one_failing_database_reports_its_error_name_and_never_blocks_the_rest(tmp_path, monkeypatch):
+    first, second = _db(tmp_path / "a.db"), _db(tmp_path / "b.db")
+    real = hk.housekeep
+
+    def flaky(db, *args, **kwargs):
+        if db.name == "a.db":
+            raise RuntimeError("boom")
+        return real(db, *args, **kwargs)
+
+    monkeypatch.setattr(hk, "housekeep", flaky)
+    out = hk.housekeep_many([first, second], wall=lambda: 1000.0)
+    assert out[str(first)] == {"error": "RuntimeError"}
+    assert out[str(second)]["backup"] is not None
