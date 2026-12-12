@@ -527,6 +527,7 @@ class LibraryIndexer:
                 self.scan_all()
             except Exception:  # Never let indexing take the app down.  # noqa: BLE001 - indexing must never take the app down
                 pass
+            self.housekeep()
             waited = 0.0
             while (waited < self.rescan_seconds and not self._wake.is_set()
                    and not scope.cancelled and not self._stop.is_set()):
@@ -534,6 +535,15 @@ class LibraryIndexer:
                 waited += 1.0
             self._wake.clear()
         self._stop.set()
+
+    def housekeep(self) -> None:
+        """Bounded backup/maintenance on the worker thread; deferred under playback (#5766)."""
+        try:
+            import sqlite_housekeeping
+            sqlite_housekeeping.housekeep(
+                self.db_path, self.db_path.parent / "backups", busy=self.busy, wall=self.clock)
+        except Exception:  # noqa: BLE001 - upkeep is best effort and must not stop indexing
+            pass
 
     def stop(self, timeout: float = 5.0) -> None:
         self._stop.set()
