@@ -310,3 +310,20 @@ def test_host_declares_the_stage_for_the_monitor_it_starts():
     assert round(host._live_levels._sampler.stage["makeup_db"], 1) == 6.0
     owner._start_monitor(host, "/m/b.mkv", 0.0, ["mcompand='x'"])
     assert host._live_levels._sampler.stage is None
+
+
+def test_peak_ticks_are_measured_per_channel_with_independent_holds():
+    from audio_monitor import LevelSample
+    meter = live_levels.Meter()
+    win = LevelSample(in_rms=-20, out_rms=-20, in_peak=-3, out_peak=-3, in_l=-20, in_r=-20,
+                      out_l=-24, out_r=-26, out_peak_l=-3.0, out_peak_r=-18.0)
+    meter.update(win, now=0.0)
+    payload = meter.payload(now=0.1)
+    assert (payload["peak_l"], payload["peak_r"]) == (-3.0, -18.0)   # not one shared max
+    quiet = LevelSample(in_rms=-20, out_rms=-20, in_peak=-9, out_peak=-9, in_l=-20, in_r=-20,
+                        out_l=-24, out_r=-26, out_peak_l=-30.0, out_peak_r=-9.0)
+    meter.update(quiet, now=0.5)
+    assert (meter.payload(now=0.6)["peak_l"], meter.payload(now=0.6)["peak_r"]) == (-3.0, -9.0)
+    assert meter.payload(now=2.0)["peak_l"] == -24.0       # L hold (t=0) expired
+    assert meter.payload(now=2.0)["peak_r"] == -9.0        # R hold restarted at t=0.5
+    assert meter.payload(now=0.6)["clip"] is False

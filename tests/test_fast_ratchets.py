@@ -36,6 +36,8 @@ def test_fast_ratchets_collect_all_failures_and_keep_exact_oracles(tmp_path, cap
             "test_allow_list_shrinks_with_the_code",
             "test_broad_silent_handlers_across_src_only_shrink"),
         "test_openapi_drift.py": ("test_committed_openapi_matches_the_generated_document",),
+        "test_subprocess_timeout_ratchet.py": (
+            "test_every_blocking_subprocess_call_in_src_has_a_timeout",),
     }
 
 

@@ -201,5 +201,105 @@ class AudioMonitorReadBoundsTests(unittest.TestCase):
             self.assertEqual(len(reader.records), 4000)
 
 
+    def test_finished_decoder_drains_all_chunks_without_sleeping(self):
+        from tempfile import TemporaryDirectory
+
+        for input_count, output_count in ((6000, 6000), (6000, 4500), (0, 0)):
+            with self.subTest(input_count=input_count, output_count=output_count):
+                with TemporaryDirectory() as work:
+                    monitor = AudioMonitor()
+                    for side, count, rms in (("in", input_count, -24), ("out", output_count, -16)):
+                        path = Path(work) / (side + ".txt")
+                        # No final newline: EOF must also finalise the last partial record.
+                        payload = "\n".join(
+                            f"frame:{i} pts:{i * 4096} pts_time:{i / 10:.1f}\n"
+                            f"lavfi.astats.Overall.RMS_level={rms}"
+                            for i in range(count)
+                        )
+                        path.write_text(payload)
+                        if count:
+                            self.assertGreater(path.stat().st_size, 2 * audio_monitor._MAX_READ_BYTES)
+                        setattr(monitor, "_r" + side, audio_monitor._Reader(path))
+                    monitor._proc = mock.Mock()
+                    monitor._proc.poll.return_value = 0
+                    scope = mock.Mock()
+                    scope.cancelled = False
+                    try:
+                        monitor._pump(scope)
+                        expected = min(input_count, output_count)
+                        self.assertEqual(len(monitor._times), expected)
+                        scope.wait.assert_not_called()
+                        if expected:
+                            sample = monitor.sample_at((expected - 1) / 10 + .01)
+                            self.assertIsNotNone(sample)
+                            self.assertAlmostEqual(sample.gain_db, 8)
+                    finally:
+                        monitor.stop()
+
+    def test_finished_decoder_drain_checks_cancellation_between_chunks(self):
+        monitor = AudioMonitor()
+        monitor._proc = mock.Mock()
+        monitor._proc.poll.return_value = 0
+        scope = mock.Mock()
+        scope.cancelled = False
+        monitor._rin = mock.Mock(records=[])
+        monitor._rout = mock.Mock(records=[])
+
+        def cancel_after_read():
+            scope.cancelled = True
+            return True
+
+        monitor._rin.poll.side_effect = cancel_after_read
+        monitor._rout.poll.return_value = True
+        monitor._pump(scope)
+        monitor._rin.poll.assert_called_once()
+        monitor._rout.poll.assert_called_once()
+        scope.wait.assert_not_called()
+        monitor._rin.finish.assert_not_called()
+        monitor._rout.finish.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_reader_parses_per_channel_peak_levels(tmp_path):
+    import audio_monitor
+    path = tmp_path / "m.txt"
+    path.write_text("frame:0 pts:0 pts_time:0.0\nlavfi.astats.1.Peak_level=-3.5\n"
+                    "lavfi.astats.2.Peak_level=-inf\n")
+    reader = audio_monitor._Reader(path)
+    reader.poll()
+    reader.finish()
+    assert reader.records[0]["pl"] == -3.5 and reader.records[0]["pr"] == audio_monitor.FLOOR_DB
+
+
+def test_real_ffmpeg_reports_independent_channel_peaks_through_the_meter(tmp_path):
+    """Measured end to end: a generated stereo file with L 20 dB louder than R."""
+    import shutil
+    import subprocess
+    import time
+    import pytest
+    import live_levels
+    if not shutil.which("ffmpeg"):
+        pytest.skip("ffmpeg not installed")
+    wav = tmp_path / "asym.wav"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=f=440:d=2:sample_rate=44100",
+                    "-f", "lavfi", "-i", "sine=f=660:d=2:sample_rate=44100,volume=0.1",
+                    "-filter_complex", "[0][1]amerge=inputs=2", str(wav)], check=True, timeout=60)
+    monitor = AudioMonitor()
+    try:
+        monitor.start(wav, ["volume=-6dB"])
+        deadline = time.monotonic() + 30
+        while monitor.analyzed_until < 1.0 and time.monotonic() < deadline:
+            time.sleep(0.05)
+        sample = monitor.sample_at(0.5)
+    finally:
+        monitor.stop()
+    assert sample is not None and sample.out_peak_l is not None and sample.out_peak_r is not None
+    assert sample.out_peak_l - sample.out_peak_r == pytest.approx(20.0, abs=0.5)
+    assert sample.out_peak_l == pytest.approx(sample.in_peak - 6.0, abs=0.5)  # the chain's -6 dB, measured
+    meter = live_levels.Meter()
+    meter.update(sample, now=0.0)
+    payload = meter.payload(now=0.1)
+    assert payload["peak_l"] - payload["peak_r"] == pytest.approx(20.0, abs=0.6)

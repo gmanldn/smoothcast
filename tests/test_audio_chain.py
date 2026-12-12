@@ -66,3 +66,44 @@ def test_full_chain_runs_in_real_ffmpeg_keeps_length_and_bounds_peak():
     samples = struct.unpack(f"<{len(data) // 2}h", data)
     assert abs(len(samples) - 96000) <= 1024              # no dropped or added audio
     assert max(abs(v) for v in samples) / 32768.0 <= 0.99  # limiter holds the ceiling
+
+
+# ---- measured limiter ceiling with gain stages ahead of and behind it (#6228) -------------
+CEILING = 0.89   # alimiter limit in audio_chain.LIMITER
+
+
+def _peak(chain, boost_db):
+    import shutil
+    import subprocess
+    import pytest
+    np = pytest.importorskip("numpy")
+    if not shutil.which("ffmpeg"):
+        pytest.skip("ffmpeg not installed")
+    cmd = ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=300:sample_rate=48000:duration=3",
+           "-af", ",".join([f"volume={boost_db}dB"] + chain), "-f", "f32le", "-ac", "1", "-ar", "48000", "-"]
+    out = np.frombuffer(subprocess.run(cmd, capture_output=True, check=True, timeout=60).stdout, dtype="<f4")
+    return float(np.max(np.abs(out[24000:])))          # past any look-ahead / loudnorm warm-up
+
+
+def _hot_settings():
+    boost = [parametric_eq.band("peak", 300, 9, 1.0)] + [parametric_eq.band("peak", 3000, 0)] * 5
+    return dict(eq_name="custom", eq_custom=boost, deess=0.5, normalise_peak=0.0,
+                compressor={"threshold_db": -30, "ratio": 2, "makeup_db": 12})
+
+
+def test_limiter_ceiling_holds_with_every_gain_stage_ahead_of_it():
+    chain = audio_chain.from_settings(**_hot_settings())
+    assert chain[-1] == audio_chain.LIMITER
+    for boost in (24, 30):
+        peak = _peak(chain, boost)
+        assert peak <= CEILING * 1.02, (boost, peak)
+    assert _peak(chain, 24) >= CEILING * 0.98, "the limiter should be doing real work, not idle"
+    # control: the same gain placed after the limiter must break the ceiling, so this test can fail
+    assert _peak(chain + ["volume=6dB"], 24) > CEILING * 1.5
+
+
+def test_loudness_target_after_the_limiter_cannot_raise_the_peak_over_the_ceiling():
+    import streamer
+    chain = streamer.audio_filters("dialogue", 6.0, "programme", compressor=_hot_settings()["compressor"])
+    assert chain[-2] == audio_chain.LIMITER and chain[-1].startswith("loudnorm=")
+    assert _peak(chain, 24) <= CEILING * 1.02

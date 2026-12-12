@@ -354,3 +354,58 @@ def test_console_modules_follow_approved_order_without_overflow_and_meters_are_l
     page.evaluate("renderLevels(null)")
     page.wait_for_function("() => !document.getElementById('audioMeter').classList.contains('live')")
     assert page.evaluate("document.getElementById('audioTrackL').hasAttribute('aria-valuenow')") is False
+
+
+@pytest.mark.parametrize("width", [320, 768, 1280])
+def test_console_controls_are_named_and_focus_follows_module_order(tab, width):
+    page = tab(width, 900, "dark")
+    seen = page.evaluate("""() => {
+      const panel = document.getElementById('audioPanel');
+      const visible = n => { const r = n.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(n).visibility !== 'hidden'; };
+      const name = n => (n.getAttribute('aria-label') || (n.labels && [...n.labels].map(l => l.textContent).join(' ')) || n.title
+        || (n.getAttribute('aria-labelledby') || '').split(' ').map(i => (document.getElementById(i) || {}).textContent || '').join(' ')
+        || n.textContent || '').trim();
+      const controls = [...panel.querySelectorAll('button,select,input,[tabindex]')].filter(visible);
+      const unnamed = controls.filter(n => !name(n)).map(n => n.id || n.outerHTML.slice(0, 60));
+      const positive = controls.filter(n => n.tabIndex > 0).map(n => n.id);
+      const order = ['audioToneHeading', 'audioVoiceHeading', 'audioNowHeading', 'audioLanguageHeading']
+        .map(id => document.getElementById(id).closest('section'));
+      const tabbable = controls.filter(n => n.tabIndex >= 0 && !n.disabled);
+      const modules = tabbable.map(n => order.findIndex(s => s.contains(n))).filter(i => i >= 0);
+      return {unnamed, positive, modules, count: tabbable.length};
+    }""")
+    assert not seen["unnamed"] and not seen["positive"], seen
+    # EQ then compressor then master. The Audio Settings card still precedes master in the DOM (known gap).
+    order = [m for m in seen["modules"] if m != 3]
+    assert seen["count"] > 0 and order == sorted(order), seen
+
+
+def test_reduced_motion_stops_meter_animation(tab):
+    page = tab(1280, 900, "dark")
+    page.emulate_media(reduced_motion="reduce")
+    page.evaluate("renderLevels({l:-30,r:-12,peak_l:-20,peak_r:-6,floor:-60,clip:false})")
+    page.wait_for_function("() => document.getElementById('audioMeter').classList.contains('live')")
+    durations = page.evaluate("""() => [...document.querySelectorAll('#audioPanel *')]
+      .map(n => getComputedStyle(n)).filter(s => parseFloat(s.transitionDuration) > 0 || (s.animationName !== 'none' && parseFloat(s.animationDuration) > 0))
+      .length""")
+    assert durations == 0
+
+
+def test_idle_meters_claim_no_reading_and_not_yet_features_offer_no_controls(tab):
+    """DOM replacement for the old markup-string checks (#6228): what the user can see and reach."""
+    page = tab()
+    seen = page.evaluate("""() => {
+      const q = id => document.getElementById(id);
+      const mirrored = [['audioMeterL', 'levelsL'], ['audioMeterR', 'levelsR'],
+                        ['audioMeterPeakL', 'levelsPeakL'], ['audioMeterPeakR', 'levelsPeakR']]
+        .map(([mine, theirs]) => [document.querySelectorAll('#' + mine).length, !!q(theirs)]);
+      const later = q('audioLaterHeading').closest('section');
+      return {mirrored, text: q('audioLevels').textContent, role: q('audioLevels').getAttribute('role'),
+        clipHidden: q('audioClip').hidden, clipVisible: q('audioClip').offsetHeight > 0,
+        barHeights: ['audioMeterL', 'audioMeterR'].map(id => q(id).getBoundingClientRect().height),
+        laterText: later.textContent, laterControls: later.querySelectorAll('input,select,button,textarea,[tabindex]').length};
+    }""")
+    assert all(count == 1 and real for count, real in seen["mirrored"]), seen
+    assert seen["text"] in ("No level reading yet", "Metering unavailable") and seen["role"] == "status", seen
+    assert seen["clipHidden"] and not seen["clipVisible"] and seen["barHeights"] == [0, 0], seen
+    assert "Not in the browser yet" in seen["laterText"] and seen["laterControls"] == 0, seen

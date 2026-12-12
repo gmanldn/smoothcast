@@ -401,6 +401,7 @@ def _finite_offset(offset: float, duration: float) -> float:
 
 def _reset_progress_file(path: pathlib.Path) -> None:
     """Clear old encoder progress without requiring delete-sharing on Windows."""
+    path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("wb"):
         pass
 

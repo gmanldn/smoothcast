@@ -58,6 +58,8 @@ STYLE = r"""<style>
 #videoPanel .video-local-grid input,#videoPanel .video-local-grid select{min-width:0;width:100%;min-height:44px}
 #videoPanel .video-local-grid output{font-variant-numeric:tabular-nums}
 #videoPanel .video-status{color:var(--muted);font-size:.8rem}
+#videoPanel .video-signal{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,8rem),1fr));gap:var(--sc-space-xs);margin-bottom:var(--sc-space-sm);font-size:.78rem;color:var(--muted)}
+#videoPanel .video-signal strong{display:block;color:var(--text);font-variant-numeric:tabular-nums}
 #videoPanel .video-groups{columns:22rem;column-gap:var(--sc-space-md);margin-top:var(--sc-space-sm)}
 #videoPanel .video-card{break-inside:avoid;min-width:0;margin:0 0 var(--sc-space-md);padding:var(--sc-space-md);border:1px solid var(--line);border-radius:var(--sc-radius-md);background:var(--card)}
 #videoPanel .video-card h3{margin-bottom:var(--sc-space-xs)}
@@ -79,6 +81,9 @@ def _descriptor(key: str) -> settings_catalog.HostControl:
 def _help(key: str, item: settings_catalog.HostControl) -> str:
     description = VIDEO_DESCRIPTIONS.get(key, cast(str, item["description"]))
     reason = settings_catalog.ADVANCED_SETTING_REASONS.get(key)
+    if key == "direct":
+        description = "Send a compatible file unchanged; sound filters and rotation may require conversion."
+        reason = "Disable to force conversion when a TV or speaker cannot play an otherwise compatible file."
     text = f'{description} Default: {item["default"]}. {item["apply_timing"]}'
     return f"{text} {reason}" if reason else text
 
@@ -159,6 +164,11 @@ def _local_console() -> str:
         '<section class="video-card video-local" aria-labelledby="videoLocalHeading">'
         '<h3 id="videoLocalHeading">Adjustments · local picture &amp; diagnostics</h3>'
         '<p id="videoLocalStats" class="video-status">Start Play Locally in Live to enable picture controls.</p>'
+        '<div class="video-signal" aria-label="Local playback measurements">'
+        '<span title="Current playback condition on this device">State <strong id="videoLocalState">Unavailable</strong></span>'
+        '<span title="Current position in the local media timeline">Position <strong id="videoLocalPosition">Unavailable</strong></span>'
+        '<span title="Duration reported by the local player; indefinite streams have no finite end">Duration <strong id="videoLocalDuration">Unavailable</strong></span>'
+        '<span title="Continuous downloaded media ahead of the playhead; gaps are excluded">Buffered ahead <strong id="videoLocalBuffer">Unavailable</strong></span></div>'
         '<div class="video-tools" aria-label="Local picture presets">'
         '<button type="button" data-video-look="neutral" disabled title="Restore original colour values">Original</button>'
         '<button type="button" data-video-look="cinema" disabled title="Slightly lower saturation and lift contrast for films">Cinema</button>'
@@ -182,7 +192,7 @@ def panel_html() -> str:
     return STYLE + (
         '<section id="videoPanel" aria-labelledby="videoHeading">'
         '<div class="room-heading"><h2 id="videoHeading" tabindex="-1">Video</h2></div>'
-        '<p class="section-desc">Local picture tools and host video delivery settings.</p>'
+        '<p class="section-desc">Local picture tools and video delivery settings.</p>'
         + _local_console() +
         '<section class="video-adjustments" aria-labelledby="videoAdjustmentsHeading">'
         '<div class="video-adjustments-head"><h3 id="videoAdjustmentsHeading">Cast adjustments</h3>'
@@ -195,7 +205,7 @@ def panel_html() -> str:
         '<div class="video-groups">'
         + "".join(_card(title, keys) for title, keys in VIDEO_GROUPS)
         + '</div><small id="videoSettingsStatus" class="video-state" role="status" aria-live="polite">'
-        'Open this page on the SmoothCast host to change video settings.</small></section>'
+        'Open this page on the SmoothCast computer to change video settings.</small></section>'
     ) + SCRIPT
 
 
@@ -238,7 +248,7 @@ SCRIPT = r"""<script>
     }
     flag(reset,"disabled",resetting||!editable||!ranges.every(m=>authorized(source(m)))||typeof window.scSavePictureDefaults!=="function");
     const hostStatus=get("hostSettingsStatus")?.textContent;
-    text(status,resetError||(!host||host.hidden?"Open this page on the SmoothCast host to change Cast settings.":hostStatus||"Host settings loading…"));
+    text(status,resetError||(!host||host.hidden?"Open this page on the SmoothCast computer to change Cast settings.":hostStatus||"Host settings loading…"));
     const ready=localReady();
     for(const mine of local){
       const real=get(mine.dataset.videoLocal);
@@ -256,6 +266,25 @@ SCRIPT = r"""<script>
       }
     }
     text(get("videoLocalStats"),stats);
+    const seconds=value=>Number.isFinite(value)&&value>=0?value.toFixed(1)+" s":"Unavailable";
+    const state=!ready?"Unavailable":video.error?"Playback error":video.ended?"Ended":video.seeking?"Seeking":
+      video.paused?"Paused":video.readyState<3?"Waiting for data":video.readyState>=3?"Playing":"Unavailable";
+    let ahead=null;
+    if(ready&&Number.isFinite(video.currentTime)&&video.buffered){
+      // Only count the contiguous range containing the current playhead.
+      // A future buffered island must not imply that playback can reach it.
+      for(let i=0;i<video.buffered.length;i++){
+        const start=video.buffered.start(i),end=video.buffered.end(i);
+        if(Number.isFinite(start)&&Number.isFinite(end)&&start<=video.currentTime&&video.currentTime<=end){
+          ahead=Math.max(0,end-video.currentTime);break;
+        }
+      }
+      if(ahead===null)ahead=0;
+    }
+    text(get("videoLocalState"),state);
+    text(get("videoLocalPosition"),ready?seconds(video.currentTime):"Unavailable");
+    text(get("videoLocalDuration"),ready?(video.duration===Infinity?"Indefinite":seconds(video.duration)):"Unavailable");
+    text(get("videoLocalBuffer"),ready&&ahead!==null?seconds(ahead):"Unavailable");
   }
   function write(mine){
     const real=source(mine);
@@ -296,7 +325,7 @@ SCRIPT = r"""<script>
   for(const node of [host,picture,video])if(node)watch.observe(node,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:["hidden","disabled"]});
   if(host){host.addEventListener("input",request,true);host.addEventListener("change",request,true)}
   if(picture){picture.addEventListener("input",request,true);picture.addEventListener("change",request,true)}
-  if(video)for(const event of ["loadedmetadata","emptied","timeupdate","ratechange","resize"])video.addEventListener(event,request);
+  if(video)for(const event of ["loadedmetadata","emptied","timeupdate","ratechange","resize","progress","waiting","playing","pause","seeking","seeked","ended","durationchange","error"])video.addEventListener(event,request);
   new MutationObserver(request).observe(dash,{attributes:true,attributeFilter:["data-room-blade","hidden"]});
   request();
 })();

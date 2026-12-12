@@ -30,7 +30,7 @@ def test_local_suites_are_strictly_opt_in(value, expected):
 
 
 def test_static_guards_exist_and_cover_the_drift_that_reddened_develop():
-    assert len(set(agent.STATIC_GUARDS)) == len(agent.STATIC_GUARDS) <= 20, "keep the list short and cheap"
+    assert len(set(agent.STATIC_GUARDS)) == len(agent.STATIC_GUARDS) <= 19, "keep the list short and cheap"
     for guard in agent.STATIC_GUARDS:
         assert (REPO / guard).is_file(), guard
     for needed in ("test_sync_pyproject.py", "test_installed_artifact_contract.py", "test_openapi_contract.py",

@@ -557,7 +557,7 @@ input[type="file"]::file-selector-button{font:inherit;font-weight:650;min-height
 @media(min-width:820px){#dashboard #homePanel #glance{grid-template-columns:repeat(4,minmax(0,1fr))}}
 #homePanel .home-player-column{gap:14px}
 @media(min-width:900px){#homePanel .home-player-column{grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);grid-template-rows:auto 1fr;align-items:start}#homePanel #playback{grid-row:1/3}}
-#dashboard #homePanel #playback{padding:clamp(18px,3vw,30px);border:var(--hair);border-radius:var(--r-lg)}
+#dashboard #homePanel #playback{padding:clamp(14px,3vw,30px);border:var(--hair);border-radius:var(--r-lg)}
 #playback .np-timeline{margin:18px 0 var(--sc-space-md);padding:0;border:0}
 #playback #scrubPreview{margin:var(--sc-space-sm) 0;font-size:.85rem}
 #playback #scrubPreview[hidden],#playback #scrubFrame[hidden]{display:none}

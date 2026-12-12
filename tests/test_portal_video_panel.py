@@ -85,6 +85,7 @@ const dash=el("dashboard",{attrs:{"data-room-blade":"videoPanel"}}),
 const host=el("hostSettingsControls",{hidden:true});
 el("hostSettingsStatus",{textContent:"Saved"});
 const reset=el("videoReset");el("videoSettingsStatus");el("videoLocalStats");
+for(const id of ["videoLocalState","videoLocalPosition","videoLocalDuration","videoLocalBuffer"])el(id);
 const video=el("localPreviewVideo",{hidden:true,videoWidth:1920,videoHeight:1080,playbackRate:1,
  getVideoPlaybackQuality:()=>({totalVideoFrames:100,droppedVideoFrames:3})});
 const picture=el("localPicture",{hidden:true});
@@ -196,3 +197,63 @@ const saveHostSetting=async(key,input)=>{calls.push([key,input.value]);return ke
     result = subprocess.run(["node", "-"], input=harness + script[start:end] + checks,
                             capture_output=True, text=True, timeout=20)
     assert result.returncode == 0, result.stderr
+
+def test_video_guest_copy_uses_plain_words():
+    """Protect the guest vocabulary before the full served-page suite runs."""
+    import re
+
+    class Visible(html.parser.HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.in_code = False
+            self.text = []
+
+        def handle_starttag(self, tag, attrs):
+            if tag in ("style", "script"):
+                self.in_code = True
+            if not self.in_code:
+                self.text.extend(value for key, value in attrs
+                                 if key in ("title", "aria-label", "placeholder", "alt") and value)
+
+        def handle_endtag(self, tag):
+            if tag in ("style", "script"):
+                self.in_code = False
+
+        def handle_data(self, data):
+            if not self.in_code:
+                self.text.append(data)
+
+    parser = Visible()
+    parser.feed(VIDEO_HTML)
+    jargon = re.compile(r"\b(receivers?|hosts?|acquisitions?|acquire|worker|chunk|offset|advertised)\b", re.I)
+    assert [text for text in parser.text if jargon.search(text)] == []
+
+def test_local_signal_reports_contiguous_buffer_and_resets_on_unload():
+    _node(r"""
+video.hidden=false;picture.hidden=false;video.currentTime=12;video.duration=90;
+video.readyState=4;video.paused=false;
+video.buffered={length:2,start:i=>[0,30][i],end:i=>[20,80][i]};
+window.scVideoTabSync();flush();
+assert.equal(nodes.videoLocalState.textContent,"Playing");
+assert.equal(nodes.videoLocalPosition.textContent,"12.0 s");
+assert.equal(nodes.videoLocalDuration.textContent,"90.0 s");
+assert.equal(nodes.videoLocalBuffer.textContent,"8.0 s");
+video.currentTime=25;video.readyState=2;video.listeners.waiting();flush();
+assert.equal(nodes.videoLocalBuffer.textContent,"0.0 s");
+assert.equal(nodes.videoLocalState.textContent,"Waiting for data");
+video.duration=Infinity;video.paused=true;video.listeners.pause();flush();
+assert.equal(nodes.videoLocalDuration.textContent,"Indefinite");
+assert.equal(nodes.videoLocalState.textContent,"Paused");
+video.hidden=true;picture.hidden=true;video.listeners.emptied();flush();
+for(const key of ["State","Position","Duration","Buffer"])assert.equal(nodes["videoLocal"+key].textContent,"Unavailable");
+assert.deepEqual(real.events,[]);
+""")
+
+
+def test_local_signal_never_reads_buffer_when_video_pane_is_hidden():
+    _node(r"""
+video.hidden=false;picture.hidden=false;dash.attrs["data-room-blade"]="audioPanel";
+Object.defineProperty(video,"buffered",{get(){throw Error("hidden pane read")}});
+video.listeners.progress();video.listeners.timeupdate();flush();
+assert.equal(frames.length,0);
+""")

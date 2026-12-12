@@ -86,8 +86,8 @@ HTML = """
 </div>
 <button id="localPreviewBack" type="button" class="secondary" title="Seek back 10 seconds locally (Left arrow)" aria-label="Local seek back 10 seconds">−10s</button>
 <button id="localPreviewForward" type="button" class="secondary" title="Seek forward 10 seconds locally (Right arrow)" aria-label="Local seek forward 10 seconds">+10s</button>
-<button id="localPreviewFramePrev" type="button" class="secondary" title="Step back one frame on this device (comma)" aria-label="Local frame back" disabled>◂ Frame</button>
-<button id="localPreviewFrameNext" type="button" class="secondary" title="Step forward one frame on this device (period)" aria-label="Local frame forward" disabled>Frame ▸</button>
+<button id="localPreviewFramePrev" type="button" class="secondary" title="Seek back 33 milliseconds on this device (comma). Exact frame timing is unavailable." aria-label="Local fine seek backward" disabled>−33 ms</button>
+<button id="localPreviewFrameNext" type="button" class="secondary" title="Seek forward 33 milliseconds on this device (period). Exact frame timing is unavailable." aria-label="Local fine seek forward" disabled>+33 ms</button>
 <button id="localDialogueReplay" type="button" class="secondary" title="Rewind missed dialogue here (R); temporarily show an available subtitle track, without changing playback or the TV" disabled>Replay dialogue</button>
 <button id="localPreviewMute" type="button" class="secondary" aria-pressed="false" title="Mute only this device (M)">Mute</button>
 <label for="localPreviewVolume">Volume <input id="localPreviewVolume" type="range" min="0" max="100" step="1" value="100" title="Local volume only"><output id="localPreviewVolumeText" for="localPreviewVolume">100%</output></label>
@@ -167,7 +167,7 @@ function syncControls(){
   const set=(element,property,value)=>{if(element[property]!==value)element[property]=value};
   const active=localReady(),seekable=active&&metadataReady&&Number.isFinite(video.duration)&&video.duration>0;
   set(controls,"hidden",!active);set(back,"disabled",!seekable);set(forward,"disabled",!seekable);
-  const stepable=seekable&&source?.kind==="video"&&video.videoWidth>0&&!video.error;
+  const stepable=seekable&&source?.kind==="video"&&video.videoWidth>0&&!video.error&&Number.isFinite(video.currentTime);
   set(framePrev,"disabled",!stepable);set(frameNext,"disabled",!stepable);
   set(replay,"disabled",!seekable||video.ended||!!video.error);
   set(picture,"hidden",!active||source?.kind!=="video"||!metadataReady||!(video.videoWidth>0));
@@ -193,11 +193,15 @@ function seekLocal(seconds){
   endDialogue();
   try{video.currentTime=Math.max(0,Math.min(video.duration,seconds))}catch(_){}
 }
-const FRAME=1/30;
+// The browser does not expose a verified per-frame timestamp index. A
+// fixed time seek is useful for inspection, but is not exact frame stepping.
+const FINE_SEEK_SECONDS=0.033;
 function stepFrame(direction){
-  if(!localReady()||!metadataReady||source?.kind!=="video"||!(video.videoWidth>0)||!Number.isFinite(video.duration)||video.duration<=0)return;
+  if(direction!==-1&&direction!==1)return;
+  if(!localReady()||!metadataReady||source?.kind!=="video"||!(video.videoWidth>0)||video.error||
+      !Number.isFinite(video.currentTime)||!Number.isFinite(video.duration)||video.duration<=0)return;
   wantsPlayback=false;if(!video.paused)video.pause();
-  seekLocal(video.currentTime+direction*FRAME);
+  seekLocal(video.currentTime+direction*FINE_SEEK_SECONDS);
 }
 framePrev.addEventListener("click",()=>{stepFrame(-1);syncControls()});
 frameNext.addEventListener("click",()=>{stepFrame(1);syncControls()});

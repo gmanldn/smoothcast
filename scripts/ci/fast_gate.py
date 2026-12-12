@@ -1,0 +1,52 @@
+"""The fast develop merge gate: lint, static code-quality checks, a small early-warning test set.
+
+Everything else (full regression, impact-selected tests, native builds, package
+qualification) belongs to promotion CI. The gate is bounded and shares nothing
+with a promotion run: its hosted check has its own short deadline and concurrency
+group, and nothing here reads reservation or CI_BLOCKED state.
+"""
+from __future__ import annotations
+
+from typing import Mapping
+
+# Maintained list: add a guard only when a static drift class reddened develop after
+# merge, and drop one when it stops being cheap. Each file is static (source text,
+# ASTs, lint baselines) and the whole set runs in seconds. agent.py ship runs exactly these.
+EARLY_WARNING_TESTS = tuple("tests/" + name for name in (
+    "test_sync_pyproject.py", "test_installed_artifact_contract.py", "test_openapi_contract.py",
+    "test_raw_threads.py", "test_no_raw_replace.py", "test_store.py",
+    "test_settings_key_literals.py", "test_request_path_file_openers_ratchet.py",
+    "test_no_source_text_tests.py", "test_broad_except_ratchet.py",
+    "test_no_silent_swallow.py", "test_complexity_budget.py", "test_mypy_gate_paths.py",
+    "test_browser_suite_registry.py",
+    # Held-rule ratchets and the Windows portability lint: static, and each was reached
+    # only after merge when it was left out (B023 hit, Windows-only breakage).
+    "test_ruff_baselines.py", "test_windows_portability_lint.py",
+    # #6365/#6368: a SQLite import cycle escaped to develop qualification.
+    "test_module_import_graph.py", "test_import_cycles.py", "test_sqlite_inventory.py"))
+MAX_EARLY_WARNING_TESTS = 19
+REQUIRED_HOSTED_CHECKS = ("Fresh develop and release identity",)
+REQUIRED_CHECK_MAX_MINUTES = 5
+_PROMOTION_WORDS = ("qualify", "promot", "reserv", "ci_blocked")
+
+
+def gate_problems(workflow: Mapping, job_id: str = "fresh-base") -> list[str]:
+    """Why a required-check workflow could be slowed or blocked by promotion. Pure."""
+    problems = []
+    triggers = workflow.get("on", workflow.get(True)) or {}
+    if "workflow_run" in triggers:
+        problems.append("required check is triggered by another workflow's run")
+    group = str((workflow.get("concurrency") or {}).get("group", "")).lower()
+    if any(word in group for word in _PROMOTION_WORDS):
+        problems.append(f"shares promotion concurrency group {group!r}")
+    job = (workflow.get("jobs") or {}).get(job_id)
+    if not isinstance(job, dict):
+        return problems + [f"required job {job_id!r} missing"]
+    if "needs" in job:
+        problems.append("required job waits for other jobs")
+    minutes = job.get("timeout-minutes")
+    if not isinstance(minutes, int) or minutes > REQUIRED_CHECK_MAX_MINUTES:
+        problems.append(f"required job is not bounded to {REQUIRED_CHECK_MAX_MINUTES} minutes")
+    if any(word in str(job).lower() for word in ("promote_test", "qualify-test", "ci_blocked")):
+        problems.append("required job consults promotion state")
+    return problems

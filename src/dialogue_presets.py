@@ -111,12 +111,14 @@ def sanitize_book(raw) -> dict:
     book = empty_book()
     if not isinstance(raw, dict):
         return book
-    for name, values in (raw.get("user") or {}).items() if isinstance(raw.get("user"), dict) else ():
+    user = raw.get("user")
+    for name, values in (user.items() if isinstance(user, dict) else ()):
         try:
             book = save_preset(book, name, values) if isinstance(values, dict) else book
         except ValueError:
             continue
-    ab = raw.get("ab") if isinstance(raw.get("ab"), dict) else {}
+    raw_ab = raw.get("ab")
+    ab = raw_ab if isinstance(raw_ab, dict) else {}
     for slot in ("a", "b"):
         if isinstance(ab.get(slot), dict):
             book = store_ab(book, slot, ab[slot])

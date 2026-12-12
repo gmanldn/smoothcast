@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import array
 import bisect
+import math
 import pathlib
 import re
 import shutil
@@ -48,6 +49,8 @@ _KEYS = {
     "lavfi.astats.Overall.Peak_level": "peak",
     "lavfi.astats.1.RMS_level": "l",
     "lavfi.astats.2.RMS_level": "r",
+    "lavfi.astats.1.Peak_level": "pl",
+    "lavfi.astats.2.Peak_level": "pr",
 }
 
 
@@ -76,6 +79,9 @@ class LevelSample:
     in_r: float
     out_l: float
     out_r: float
+    # Per-channel output sample peaks (dBFS); None when astats did not report them.
+    out_peak_l: float | None = None
+    out_peak_r: float | None = None
 
     @property
     def gain_db(self) -> float:
@@ -98,15 +104,16 @@ class _Reader:
         self.records: list[dict] = []
         self._current: dict | None = None
 
-    def poll(self) -> None:
+    def poll(self) -> bool:
+        """Read one bounded chunk; report whether any data was consumed."""
         if self._fh is None:
             try:
                 self._fh = open(self.path, "r")
             except OSError:
-                return
+                return False
         chunk = self._fh.read(_MAX_READ_BYTES)
         if not chunk:
-            return
+            return False
         self._pending += chunk
         lines = self._pending.split("\n")
         self._pending = lines.pop()  # trailing fragment may be incomplete
@@ -117,6 +124,7 @@ class _Reader:
             self._pending = self._pending[-_MAX_PENDING_BYTES:]
         for line in lines:
             self._consume(line)
+        return True
 
     def finish(self) -> None:
         if self._pending:
@@ -178,6 +186,8 @@ class AudioMonitor:
         self._out_rms: array.array = array.array("f")
         self._in_peak: array.array = array.array("f")
         self._out_peak: array.array = array.array("f")
+        self._out_pl: array.array = array.array("f")
+        self._out_pr: array.array = array.array("f")
 
     # ---- lifecycle ----
 
@@ -185,7 +195,7 @@ class AudioMonitor:
         self.stop()
         self._offset = max(0.0, offset)
         for seq in (self._times, self._in_l, self._in_r, self._out_l, self._out_r,
-                    self._in_rms, self._out_rms, self._in_peak, self._out_peak):
+                    self._in_rms, self._out_rms, self._in_peak, self._out_peak, self._out_pl, self._out_pr):
             del seq[:]
         directory = pathlib.Path(tempfile.mkdtemp(prefix="cast-mon-"))
         self._dir = directory
@@ -235,18 +245,18 @@ class AudioMonitor:
             while not scope.cancelled:
                 proc = self._proc
                 done = proc is not None and proc.poll() is not None
-                if self._rin is not None:
-                    self._rin.poll()
-                if self._rout is not None:
-                    self._rout.poll()
+                read_in = self._rin.poll() if self._rin is not None else False
+                read_out = self._rout.poll() if self._rout is not None else False
                 self._pair()
                 if done:
-                    # Drain anything buffered at the very end, then finish.
+                    # A fast decoder can exit with many chunks still unread.
+                    # Pair each bounded batch and check cancellation on every
+                    # iteration; only finalise records after both reach EOF.
+                    if read_in or read_out:
+                        continue
                     if self._rin is not None:
-                        self._rin.poll()
                         self._rin.finish()
                     if self._rout is not None:
-                        self._rout.poll()
                         self._rout.finish()
                     self._pair()
                     return
@@ -273,6 +283,9 @@ class AudioMonitor:
                 self._out_r.append(dst.get("r", FLOOR_DB))
                 self._out_rms.append(dst.get("rms", FLOOR_DB))
                 self._out_peak.append(dst.get("peak", FLOOR_DB))
+                # NaN marks "not reported" so the compact array stays typed.
+                self._out_pl.append(dst.get("pl", math.nan))
+                self._out_pr.append(dst.get("pr", math.nan))
             # Each record is now represented by compact arrays. Keeping both
             # branches' original dictionaries for an entire film wastes RAM.
             # Leave only unmatched frames for the next incremental pass.
@@ -311,7 +324,14 @@ class AudioMonitor:
                 in_peak=self._in_peak[idx], out_peak=self._out_peak[idx],
                 in_l=self._in_l[idx], in_r=self._in_r[idx],
                 out_l=self._out_l[idx], out_r=self._out_r[idx],
+                out_peak_l=self._channel_peak(self._out_pl, idx),
+                out_peak_r=self._channel_peak(self._out_pr, idx),
             )
+
+    @staticmethod
+    def _channel_peak(values: array.array, idx: int) -> float | None:
+        """The per-channel peak at ``idx``, or None when astats did not report it."""
+        return values[idx] if idx < len(values) and not math.isnan(values[idx]) else None
 
     @property
     def analyzed_until(self) -> float:
