@@ -25,6 +25,7 @@ import config_defaults
 import error_log
 import headless_pace
 import headless_position
+import reliability_metrics
 import streamer
 import settings
 from pychromecast_backend import PyChromecastBackend
@@ -90,6 +91,8 @@ class CastReceiverPort:
         self._cancelled_load_stopped = False
         self._audio: dict = {"volume": None, "muted": None}  # last acknowledged or observed
         self.pace = headless_pace.PaceWatch()  # #5549: an encode slower than playback
+        self._metrics_clock: Callable[[], float] = time.monotonic
+        self._metrics: reliability_metrics.SessionMetrics | None = None  # the loaded stream's record
 
     # -- connection -------------------------------------------------------
     def _attach(self) -> str:
@@ -196,10 +199,13 @@ class CastReceiverPort:
         # Retire the previous stream *before* starting the next, as cast_session does:
         # Session.stop clears shared HLS state (server, segments, playlist, session
         # record), so stopping it after the new start reset the new stream (#3369).
+        attempt = reliability_metrics.SessionMetrics("cast", started=self._metrics_clock())
         with self._lock:
             previous, self._session = self._session, None
+            replaced, self._metrics = self._metrics, None
             self._loaded_media = None
             self.clock.clear()
+        self._finish_metrics(replaced, "replaced")
         if previous is not None:
             self._stop_session(previous, send_stop=False)
         if cancel is not None and cancel.is_set():
@@ -224,18 +230,32 @@ class CastReceiverPort:
                     self._cancelled_load_stopped = (
                         getattr(session, "cancelled_load_stopped", False) is True)
                 self._stop_session(session, send_stop=False)
+            self._finish_metrics(attempt, "failed")
             return False
         state = getattr(session, "state", None)
         offset, speed = getattr(state, "offset", None), getattr(state, "speed", None)
         duration = getattr(info, "duration", None)
+        attempt.mode = "transcode"
+        attempt.encoder = "software" if getattr(session, "used_software_fallback", False) is True else "hardware"
         with self._lock:
             self._session = session
+            self._metrics = attempt
             self._loaded_media = info
             self.clock.start(offset if isinstance(offset, (int, float)) else start,
                              duration if isinstance(duration, (int, float)) else 0.0,
                              speed if isinstance(speed, (int, float)) else 1.0)
         self.pace.start(session, media, info, quality)
         return True
+
+    def _finish_metrics(self, metrics, outcome: str) -> None:
+        """Write one privacy-safe session record (#5601); a failed write never matters."""
+        if metrics is None:
+            return
+        try:
+            reliability_metrics.append(metrics.finish(outcome, now=self._metrics_clock()))
+        except Exception:  # noqa: BLE001 - telemetry must never break playback
+            error_log.log_throttled("Headless session record failed", "Headless session record could not be written",
+                                    code="cast.backend_failure")
 
     def _command(self, *args: str) -> bool:
         # A timeout is not permission to send to an unsettled receiver.
@@ -291,6 +311,9 @@ class CastReceiverPort:
         """A status sample of the current stream (from ``receiver_watch``)."""
         self.clock.observe(info, active)
         self._note_audio(info)
+        metrics = self._metrics
+        if active and metrics is not None:
+            metrics.observe_state(castctl.player_state(info), now=self._metrics_clock())
 
     def position(self) -> float | None:
         """Last confirmed source second of the current stream, or None."""
@@ -370,8 +393,10 @@ class CastReceiverPort:
         may already be playing, so the desktop never stops then either."""
         with self._lock:
             session, self._session = self._session, None
+            metrics, self._metrics = self._metrics, None
             self._loaded_media = None
             self.clock.clear()
+        self._finish_metrics(metrics, "completed")
         if session is not None:
             self._stop_session(session, send_stop=False)
 
@@ -380,8 +405,10 @@ class CastReceiverPort:
             return False  # never clear a session while its LOAD is still preparing
         with self._lock:
             session, self._session = self._session, None
+            metrics, self._metrics = self._metrics, None
             self._loaded_media = None
             self.clock.clear()
+        self._finish_metrics(metrics, "stopped")
         if session is not None:
             # Session.stop already sends STOP and returns its actual verdict.
             # Never issue a second STOP after the receiver may have changed apps.
