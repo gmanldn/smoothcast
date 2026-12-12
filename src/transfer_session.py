@@ -55,21 +55,34 @@ class Transfers:
             self._restore(journal)
 
     def _restore(self, journal) -> None:
-        """Rebuild unfinished transfers; resume continues from the committed offset (#5763)."""
+        """Rebuild unfinished transfers; resume continues from the committed offset (#5763).
+
+        A journal row that cannot be rebuilt (unparseable or malformed meta) is forgotten,
+        so a damaged row never stops start-up.
+        """
         for tid, row in journal.restore().items():
-            try:
-                x = json.loads(row["meta"])
-            except (TypeError, ValueError):
+            if row["done"]:
+                continue
+            x = self._rebuild(tid, row)
+            if x is None:
                 journal.forget(tid)
                 continue
-            if row["done"] or x.get("id") != tid:
-                continue
+            self.s[tid] = x
+            self.ops[(x["owner"], x["op"])] = tid
+
+    def _rebuild(self, tid: str, row: dict) -> dict | None:
+        try:
+            x = json.loads(row["meta"])
+            if not isinstance(x, dict) or x.get("id") != tid:
+                return None
             x["fp"] = tuple(x["fp"])
             x["received_bytes"] = x["durable_bytes"] = row["committed"]
             x["state"] = "negotiating" if not row["committed"] else "transferring"
             x["expires_at"] = self.clock() + IDLE_TTL_S
-            self.s[tid] = x
-            self.ops[(x["owner"], x["op"])] = tid
+            x["owner"], x["op"], x["size"]  # the fields every later call relies on
+        except (TypeError, ValueError, KeyError):
+            return None
+        return x
 
     # ---- helpers
     def _pending_bytes(self) -> int:
