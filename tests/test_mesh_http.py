@@ -307,7 +307,7 @@ def test_one_peer_cannot_take_every_inbound_slot_and_slots_return(rpc, monkeypat
     transport, loop = rpc
     transport.set_handler(lambda *_a: b"ok")
     monkeypatch.setattr(mesh_http, "SERVE_TIMEOUT_S", 0)
-    for lane, cap in ((b"sync\n{}", mesh_http.MAX_INBOUND_PER_PEER),
+    for lane, cap in ((b"acquisition_job\n{}", mesh_http.MAX_INBOUND_PER_PEER),
                       (b"ping\n{}", mesh_http.MAX_INBOUND_PROBE_PER_PEER)):
         for _ in range(cap):
             assert transport._call("10.0.0.7", lane) is None
@@ -366,7 +366,7 @@ def test_inbound_probe_admission_survives_full_regular_backlog(rpc, monkeypatch)
     with monkeypatch.context() as patch:
         patch.setattr(mesh_http, "SERVE_TIMEOUT_S", 0)
         for _ in range(mesh_http.MAX_INBOUND_PENDING):
-            assert transport._call("127.0.0.1", b"sync\n{}") is None
+            assert transport._call("127.0.0.1", b"acquisition_job\n{}") is None
         with pytest.raises(mesh_http._InboundBusy):
             transport._call("127.0.0.1", b"pingother\n{}")
     # Allow the next submitted callback to execute, without freeing any of
@@ -390,7 +390,7 @@ def test_inbound_probe_timeout_backlog_is_independently_bounded(rpc, monkeypatch
         with pytest.raises(mesh_http._InboundBusy):
             transport._call("127.0.0.1", b"pingreq\n{}")
     for _ in range(mesh_http.MAX_INBOUND_PENDING):
-        assert transport._call("127.0.0.1", b"sync\n{}") is None
+        assert transport._call("127.0.0.1", b"acquisition_job\n{}") is None
     assert len(loop.callbacks) == (mesh_http.MAX_INBOUND_PENDING
                                    + mesh_http.MAX_INBOUND_PROBE_PENDING)
     loop.drain()
@@ -848,3 +848,28 @@ def test_bulk_replication_cannot_queue_control_commands_out_of_the_client_lane(r
     loop.drain()
     transport.request("127.0.0.1:8888", b"sync\n{}", cb)
     assert len(transport._runtime.tasks["network"]) == mesh_http.MAX_CLIENT_PENDING + 1
+
+
+def test_bulk_inbound_replication_cannot_take_control_callback_slots(rpc, monkeypatch):
+    """Many peers replicating at once leave reserved inbound slots for control kinds (#1230)."""
+    transport, loop = rpc
+    transport.set_handler(lambda *_a: b"ok")
+    monkeypatch.setattr(mesh_http, "SERVE_TIMEOUT_S", 0)
+    admitted = 0
+    for peer in range(mesh_http.MAX_INBOUND_PENDING):  # one request from each of many peers
+        try:
+            transport._call(f"10.0.0.{peer + 1}", b"sync\n{}")
+            admitted += 1
+        except mesh_http._InboundBusy:
+            pass
+    assert admitted == mesh_http.MAX_INBOUND_BULK_PENDING
+    reserved = mesh_http.MAX_INBOUND_PENDING - mesh_http.MAX_INBOUND_BULK_PENDING
+    assert reserved > 0
+    for peer in range(reserved):  # control commands from further peers are still admitted
+        assert transport._call(f"10.0.1.{peer + 1}", b"acquisition_job\n{}") is None
+    loop.drain()
+    assert transport._peer_pending == {}
+    # Retired bulk admission is returned.
+    for peer in range(mesh_http.MAX_INBOUND_BULK_PENDING):
+        assert transport._call(f"10.0.2.{peer + 1}", b"push\n{}") is None
+    loop.drain()
