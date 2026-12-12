@@ -79,6 +79,13 @@ def build_strip(source: Path, duration: float, root: Path, *, timeout: int = 90)
 
 
 def _discard(path: Path) -> None:
-    for item in path.glob("*"):
-        item.unlink(missing_ok=True)
-    path.rmdir()
+    """Best-effort removal of a scratch folder; an error path must never raise a new error."""
+    try:
+        for item in path.glob("*"):
+            try:
+                item.unlink(missing_ok=True)
+            except OSError:
+                pass
+        path.rmdir()
+    except OSError:
+        pass
