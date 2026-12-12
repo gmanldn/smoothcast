@@ -2968,9 +2968,18 @@ function selectQueueFiles(files,say){
   try{
     quickCastIntent=false;
     $("uploadQueue").checked=true;
+    // The same file dropped twice (same name, size and modified time) is one upload.
+    const seen=new Set(),unique=[];
+    for(const f of Array.from(files)){
+      const key=f.name+"\0"+f.size+"\0"+f.lastModified;
+      if(!seen.has(key)){seen.add(key);unique.push(f)}
+    }
+    const dupes=files.length-unique.length;
+    if(dupes>0){const dt=new DataTransfer();unique.forEach(f=>dt.items.add(f));files=dt.files}
     $("videoFile").files=files;
     $("videoFile").dispatchEvent(new Event("change"));
-    say("Files selected. Review and choose Upload and add.");
+    say(dupes>0?`Files selected (${dupes} duplicate ${dupes===1?"was":"were"} skipped). Review and choose Upload and add.`
+      :"Files selected. Review and choose Upload and add.");
     uploadPanel.scrollIntoView({block:"nearest"});
     $("uploadButton").focus({preventScroll:true});
   }catch(_){say("Use Choose files to select media in this browser.")}

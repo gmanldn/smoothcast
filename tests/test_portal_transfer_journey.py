@@ -605,3 +605,37 @@ assert.equal(fileUnits(5*1024**4),"5.0 TiB");
 assert.equal(fileUnits(1024**5),"1024 TiB");
 """
     subprocess.run(["node", "-"], input=helper + checks, check=True, timeout=30, text=True)
+
+
+def test_dropping_the_same_file_twice_selects_it_once_and_says_so():
+    """A duplicate in one drop must not become two uploads or two 'incoming' rows (#570)."""
+    if not shutil.which("node"):
+        pytest.skip("Node.js needed for the headless JS contract")
+    script = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
+    helper = script[script.index("function selectQueueFiles("):
+                    script.index("uploadPanel.addEventListener(\"dragover\"")]
+    harness = """
+const assert=require("node:assert/strict");
+class DataTransfer{constructor(){this._f=[];this.items={add:f=>this._f.push(f)}}get files(){return this._f}}
+globalThis.DataTransfer=DataTransfer;
+let quickCastIntent=true;
+const el={uploadQueue:{checked:false},uploadButton:{focus(){}},
+  videoFile:{files:null,dispatchEvent(){this.changed=(this.changed||0)+1}}};
+const $=id=>el[id];
+const uploadPanel={scrollIntoView(){}};
+class Event{constructor(t){this.type=t}}
+"""
+    checks = """
+const f=(name,size,lastModified)=>({name,size,lastModified});
+const A=f("a.mp4",10,1),A2=f("a.mp4",10,1),B=f("a.mp4",11,1),C=f("c.mp4",10,1);
+let said="";
+selectQueueFiles([A,A2,B,C],t=>{said=t});
+assert.deepEqual(Array.from(el.videoFile.files).map(x=>x.size+x.name),["10a.mp4","11a.mp4","10c.mp4"]);
+assert(/1 duplicate/.test(said),said);
+said="";
+selectQueueFiles([A,C],t=>{said=t});
+assert.equal(Array.from(el.videoFile.files).length,2);
+assert(!/duplicate/.test(said),said);
+"""
+    subprocess.run(["node", "-"], input=harness+helper+checks,
+                   check=True, timeout=30, text=True)
