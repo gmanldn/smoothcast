@@ -266,3 +266,21 @@ class HostileEntryRegressionTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_a_playlist_of_endless_bogus_entries_is_bounded_not_a_minutes_long_hang(tmp_path, monkeypatch):
+    # A 4 MiB playlist of ~500k bogus lines took ~97 s of resolve()+stat on the owner thread.
+    total = 10_000 + 500
+    (tmp_path / "bogus.m3u").write_text("\n".join(f"missing-{i}.mp3" for i in range(total)))
+    good = tmp_path / "ok.mp3"
+    good.write_bytes(b"x")
+    (tmp_path / "late.m3u").write_text("\n".join([*(f"missing-{i}" for i in range(10_000)), "ok.mp3"]))
+    resolved = []
+    original = Path.resolve
+    monkeypatch.setattr(Path, "resolve", lambda self, *a, **k: resolved.append(1) or original(self, *a, **k))
+    items, skipped = playlist_control.load_playlist(tmp_path / "bogus.m3u")
+    assert items == [] and skipped == total          # the surplus is reported, not silently dropped
+    assert len(resolved) <= 10_000 + 1
+    # Entries beyond the cap are skipped even if real: the bound is on lines examined.
+    items, skipped = playlist_control.load_playlist(tmp_path / "late.m3u")
+    assert items == [] and skipped == 10_000 + 1
