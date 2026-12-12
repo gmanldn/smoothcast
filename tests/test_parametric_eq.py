@@ -126,6 +126,32 @@ def test_modelled_response_matches_ffmpeg_for_every_band_type():
         assert abs(_gain_db(args, freq) - expect) < 0.5, freq
 
 
+@needs_ffmpeg
+def test_each_band_type_measurably_shapes_the_signal_where_it_claims_to():
+    """Independent of the response model: real FFmpeg gain at a probe frequency per band type."""
+    def measured(bands, freq):
+        args = eq.filter_args("custom", bands)
+        return _gain_db(args, freq) - eq.headroom_db("custom", bands)   # isolate the band from headroom
+    flat = [eq.band("peak", 3000, 0)] * 5
+    cases = [
+        (eq.band("highpass", 200), 40, lambda g: g < -12),
+        (eq.band("highpass", 200), 4000, lambda g: abs(g) < 0.5),
+        (eq.band("lowpass", 6000), 16000, lambda g: g < -12),
+        (eq.band("lowpass", 6000), 300, lambda g: abs(g) < 0.5),
+        (eq.band("lowshelf", 150, 6), 40, lambda g: 5 < g < 7),
+        (eq.band("lowshelf", 150, 6), 4000, lambda g: abs(g) < 0.5),
+        (eq.band("highshelf", 6000, -6), 16000, lambda g: -7 < g < -5),
+        (eq.band("peak", 1000, 6, 2), 1000, lambda g: 5.5 < g < 6.5),
+        (eq.band("peak", 1000, 6, 2), 8000, lambda g: abs(g) < 0.5),
+    ]
+    for band, freq, ok in cases:
+        gain = measured([band] + flat, freq)
+        assert ok(gain), (band["type"], freq, gain)
+    # control: a disabled band measures flat, so the assertions above can fail
+    off = dict(eq.band("highpass", 200), on=False)
+    assert abs(measured([off] + flat, 40)) < 0.5
+
+
 def test_every_preset_is_valid_and_neutral_ones_emit_nothing():
     for name, (_label, bands) in eq.PRESETS.items():
         assert eq.clamp(bands) == [eq.clamp_band(b) for b in bands]
