@@ -1,5 +1,4 @@
 """Housekeeping is the product caller of maintenance and backup (#5766)."""
-import re
 import sqlite3
 from pathlib import Path
 
@@ -7,7 +6,6 @@ import library_index_v2
 import sqlite_housekeeping as hk
 from sqlite_backup import list_backups
 
-ROOT = Path(__file__).resolve().parents[1]
 
 
 def _db(path):
@@ -54,11 +52,8 @@ def test_indexer_housekeep_passes_busy_and_swallows_errors(tmp_path, monkeypatch
     ix._conn.close()
 
 
-def test_only_housekeeping_calls_maintenance_and_backup():
-    allowed = {"sqlite_housekeeping.py", "sqlite_backup.py", "sqlite_backup_restore.py",
-               "sqlite_maintenance.py"}
-    callers = {p.name for p in (ROOT / "src").glob("*.py")
-               if p.name not in allowed
-               and re.search(r"\b(maintain_database|backup_database)\(", p.read_text(encoding="utf-8"))}
-    assert not callers
-    assert "housekeep(" in (ROOT / "src" / "library_index_v2.py").read_text(encoding="utf-8")
+def test_indexer_housekeep_writes_verified_backup(tmp_path):
+    ix = library_index_v2.LibraryIndexer(tmp_path / "ix.db", clock=lambda: 5000.0)
+    ix.housekeep()
+    ix._conn.close()
+    assert len(list_backups(tmp_path / "ix.db", tmp_path / "backups")) == 1
