@@ -4,9 +4,13 @@ A Windows profile such as ``C:\\Users\\O\u2019Brien`` must stay inside the liter
 that ``ps_literal`` builds; an unescaped U+2018/U+2019/U+201A/U+201B would end
 it early and let the rest of the path run as PowerShell code.
 """
+import sys
+from pathlib import Path
+
 import pytest
 
-import shortcuts
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "setup"))
+import shortcuts  # noqa: E402
 
 QUOTES = "'\u2018\u2019\u201a\u201b"
 
