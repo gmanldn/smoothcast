@@ -408,6 +408,7 @@ py-modules = [
     "portal_browser_ranges",
     "portal_cast_upload",
     "portal_catalogue_art",
+    "portal_command_ack",
     "portal_commands",
     "portal_cover",
     "portal_cover_cache",
