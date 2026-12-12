@@ -275,3 +275,16 @@ def test_partial_inventory_failure_preserves_ready_summary_and_latency(monkeypat
     assert out[0] == "integration queue: 1 ready PR, oldest 1 min"
     assert "PR recovery inventory: unavailable (RuntimeError)" in out
     assert "integration latency: no recent integrated PRs" in out
+
+
+def test_draft_with_matching_conflict_memo_stays_draft_and_never_routes_to_recovery(tmp_path):
+    """Authority fence (#5403): a draft is a review blocker even when its head matches a memo."""
+    memo = tmp_path / "memo.json"
+    memo.write_text(json.dumps({"9": {"head": "d" * 40}}))
+    pr = {**row(45, 9, labels=(q.LABEL,)), "draft": True,
+          "head": {"sha": "d" * 40, "ref": "sc/issue-9-work", "repo": {"full_name": "gmanldn/smoothcast"}},
+          "base": {"ref": "develop"}}
+    inventory, conflicts, _blocked = q._recovery_snapshot(lambda _: [pr], NOW, memo)
+    assert "draft; review blocker" in inventory[1]
+    assert "exact-head conflict" not in inventory[1]
+    assert not any("#9" in line for line in conflicts)
