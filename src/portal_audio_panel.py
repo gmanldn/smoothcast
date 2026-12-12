@@ -144,6 +144,8 @@ STYLE = r"""<style>
 #audioPanel #audioDynStatus{grid-column:1/-1}
 @media(forced-colors:active){#audioPanel .audio-dynamics-track span{background:Highlight;mask-image:none}}
 #audioPanel #audioPresetDetails{grid-column:1/-1}
+#audioPanel .audio-preset-nav{display:flex;flex-wrap:wrap;gap:var(--sc-space-sm);align-items:center;margin-bottom:var(--sc-space-sm)}
+#audioPanel .audio-preset-nav button{min-height:44px}
 #audioPanel .audio-preset-summary{padding:var(--sc-space-sm);border:1px solid var(--line);border-radius:var(--sc-radius-md);background:var(--input);font-size:.8rem}
 #audioPanel .audio-preset-summary dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(5rem,1fr));gap:var(--sc-space-sm);margin:var(--sc-space-sm) 0 0}
 #audioPanel .audio-preset-summary dt{color:var(--muted);font-size:.72rem}
@@ -279,7 +281,15 @@ def _compressor_preset_readout() -> str:
         cells = "".join(f'<div><dt>{escape(key)}</dt><dd>{escape(value)}</dd></div>' for key, value in stats)
         rows.append(f'<div id="audioPreset-{escape(name)}" class="audio-preset-summary" hidden>'
                     f'<strong>{escape(label)} · next encode</strong><dl>{cells}</dl></div>')
-    return '<div id="audioPresetDetails" hidden>' + "".join(rows) + '</div>'
+    nav = ('<div id="audioPresetNav" class="audio-preset-nav" role="group" aria-label="Compressor preset navigation" hidden>'
+           '<button id="audioPresetPrev" type="button" class="secondary">Previous</button>'
+           '<button id="audioPresetNext" type="button" class="secondary">Next</button>'
+           + "".join(f'<button id="audioAb{s}Store" type="button" class="secondary">Store as {s}</button>'
+                     f'<button id="audioAb{s}Load" type="button" class="secondary" disabled>{s}: empty</button>'
+                     for s in ("A", "B")) +
+           '<small>Moves through the saved presets; A and B hold two presets for comparison. '
+           'Each change applies from the next cast.</small></div>')
+    return nav + '<div id="audioPresetDetails" hidden>' + "".join(rows) + '</div>'
 
 
 def _cards() -> str:
@@ -450,6 +460,32 @@ SCRIPT = r"""<script>
     const selected=show?get("audioPreset-"+preset.value):null;
     flag(details,"hidden",!selected);
     for(const row of details.querySelectorAll(".audio-preset-summary"))flag(row,"hidden",row!==selected);
+    flag(get("audioPresetNav"),"hidden",!show);
+    for(const slot of ["A","B"]){
+      const held=slots[slot],option=held&&[...preset.options].find(o=>o.value===held);
+      text(get("audioAb"+slot+"Load"),slot+": "+(option?option.textContent:"empty"));
+      flag(get("audioAb"+slot+"Load"),"disabled",!option);
+    }
+  }
+  // Preset navigation drives the real compressor_preset setting; A/B slots hold
+  // preset names for this page only and nothing is saved until one is loaded.
+  const slots={A:null,B:null};
+  function choosePreset(value){
+    const mine=get("audioSetting-compressor_preset"),real=mine&&get(mine.dataset.audioMirror);
+    if(!mine||mine.disabled||!real||real.disabled||mine.value===value)return;
+    if(![...mine.options].some(o=>o.value===value))return;
+    mine.value=value;fire(mine,"change");
+  }
+  function stepPreset(direction){
+    const mine=get("audioSetting-compressor_preset");if(!mine)return;
+    const values=[...mine.options].map(o=>o.value),at=values.indexOf(mine.value);
+    choosePreset(values[(at+direction+values.length)%values.length]);
+  }
+  get("audioPresetPrev")?.addEventListener("click",()=>stepPreset(-1));
+  get("audioPresetNext")?.addEventListener("click",()=>stepPreset(1));
+  for(const slot of ["A","B"]){
+    get("audioAb"+slot+"Store")?.addEventListener("click",()=>{slots[slot]=get("audioSetting-compressor_preset")?.value||null;request()});
+    get("audioAb"+slot+"Load")?.addEventListener("click",()=>{if(slots[slot])choosePreset(slots[slot])});
   }
 
   // Fixed-band gain guide: no invented frequency response or spectrum.
