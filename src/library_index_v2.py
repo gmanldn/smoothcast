@@ -165,6 +165,7 @@ class LibraryIndexer:
                  probe: Callable[[Path], dict] = probe_tags) -> None:
         self.db_path = Path(db)
         self.clock, self.busy, self.probe = clock, busy, probe
+        self.extra_databases: list[Path] = []   # other databases the worker upkeeps (#5766)
         self._lock = threading.RLock()
         self._conn = _open(self.db_path)
         self._folders: list[library_folders.LibraryFolder] = []
@@ -542,6 +543,9 @@ class LibraryIndexer:
             import sqlite_housekeeping
             sqlite_housekeeping.housekeep(
                 self.db_path, self.db_path.parent / "backups", busy=self.busy, wall=self.clock)
+            if self.extra_databases:
+                sqlite_housekeeping.housekeep_many(
+                    self.extra_databases, busy=self.busy, wall=self.clock)
         except Exception:  # noqa: BLE001 - upkeep is best effort and must not stop indexing
             pass
 
