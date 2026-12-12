@@ -175,7 +175,7 @@ def test_toast_api_builds_one_button_and_callback_without_gtk():
 
 def test_cast_path_records_the_request_only_after_guards_pass():
     body = main_window_methods()["_cast_path"]
-    assert body.index("self._last_cast_path = path") > body.index("Choose a room receiver before casting")
+    assert body.index("self._last_cast_path = path") > body.index("Choose a TV or speaker before casting")
 
 
 def run_failure(w, message="Cast failed unexpectedly", mode="direct"):

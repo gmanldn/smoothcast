@@ -119,7 +119,7 @@ def music_autogain(cfg: dict, payload: dict, *, save: Callable[[dict], object]) 
     return set_music_autogain(cfg, value, save=save)
 
 
-NO_RECEIVER = "No reachable room receiver. Ask the host to select a TV or speaker."
+NO_RECEIVER = "No reachable TV or speaker. Ask the host to select one."
 
 
 def upload_target(cfg: dict, *, receiver: str, host: object, state: object,

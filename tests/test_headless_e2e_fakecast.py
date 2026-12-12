@@ -136,7 +136,7 @@ def test_confirmed_target_waits_out_the_first_receiver_poll_and_only_that():
             return self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
 
     ready = (200, {"target_id": "abc"}, b"")
-    refused = (409, {"error": "No reachable room receiver."}, b"")
+    refused = (409, {"error": "No reachable TV or speaker."}, b"")
     assert confirmed_target(Slow([refused, refused, ready]), timeout=5)["target_id"] == "abc"
     with pytest.raises(AssertionError, match="409"):
         confirmed_target(Slow([refused]), timeout=0.3)

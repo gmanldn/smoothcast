@@ -684,7 +684,7 @@ function updateUploadControls(){
   if(summary){
     summary.textContent=invalid?("Cannot add "+invalid.name+": "+(invalid.size<=0?"the file is empty.":"choose a supported video or audio file.")+" Select files again; nothing has been sent."):files.length?files.length+" file"+(files.length===1?"":"s")+" selected · "+
       (typeof fileUnits==="function"?fileUnits(files.reduce((sum,item)=>sum+item.size,0)):"")+
-      (audio||$("uploadQueue").checked?" · Add to Up Next":" · Play video on "+(target||"the selected room receiver (not yet confirmed)")+"; audio joins Up Next")+(files.length===1?" · "+file.name:""):
+      (audio||$("uploadQueue").checked?" · Add to Up Next":" · Play video on "+(target||"the selected TV or speaker (not yet confirmed)")+"; audio joins Up Next")+(files.length===1?" · "+file.name:""):
       pendingUpload?"Choose the original file to resume.":"No files selected. Choose a video or audio file to begin.";
   }
   $("uploadButton").disabled=uploading||!file||!!invalid;
@@ -1098,7 +1098,7 @@ $("uploadButton").addEventListener("click",async()=>{
       transferView("choose");
       showError("uploadStatus",error.message+" Your files are still selected. Select Upload and cast to confirm again, or Add to Up Next.");
     }else if(error.status===409&&error.code!=="client_reload_required"&&!pendingUpload&&!batchFiles){
-      showError("uploadStatus",error.message+" Retry when a receiver is available, or select Add to Up Next.");
+      showError("uploadStatus",error.message+" Retry when a TV or speaker is available, or select Add to Up Next.");
     }else {
       if(pendingUpload){
         const received=pendingUpload.received,total=pendingUpload.size,complete=received===total;

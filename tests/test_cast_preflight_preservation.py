@@ -91,13 +91,13 @@ def test_undiscovered_dlna_does_not_stop_prior_active_cast_or_monitor():
     w, previous = window(device="DLNA · Living Room · 192.168.1.41")
     tracker = w.tracker
     reason = w._cast_path(pathlib.Path("/unavailable.mkv"), 49.0)
-    assert reason == "DLNA receiver is not currently discovered; scan your network again"
+    assert reason == "That TV or speaker is not currently discovered; scan your network again"
     assert w.session is previous
     assert w.tracker is tracker
     w._cast_failed.assert_not_called()
     w._stop_monitor.assert_not_called()
     assert w.busy is False and w._dlna_cancel is None
-    assert "DLNA receiver is not currently discovered" in w.toast.call_args.args[0]
+    assert "That TV or speaker is not currently discovered" in w.toast.call_args.args[0]
     assert w.toast.call_args.kwargs == {"error": True}
     assert "Cast preparation failed" in w._console.call_args.args[0]
     w._refresh_controls.assert_called()
@@ -312,7 +312,7 @@ def test_stop_during_old_session_stop_aborts_new_receiver_handoff(monkeypatch):
         "DLNA · Living Room · 192.168.1.41", send_stop=True,
     )
     assert w.session is previous
-    w._cast_failed.assert_called_once_with("Cast cancelled before receiver handoff")
+    w._cast_failed.assert_called_once_with("Cast cancelled before handoff to the TV or speaker")
 
 
 def test_stop_during_new_session_start_stops_owned_receiver(monkeypatch):
@@ -374,13 +374,13 @@ def test_stop_during_new_session_start_stops_owned_receiver(monkeypatch):
     w._cast_path(pathlib.Path("/new-film.mp4"), 0.0)
 
     assert stop_calls == [True, False]
-    assert w._cast_failed.call_args.args == ("Cast cancelled during receiver handoff",)
+    assert w._cast_failed.call_args.args == ("Cast cancelled during handoff to the TV or speaker",)
 
 
 def test_missing_receiver_rejects_without_touching_current_playback():
     w, previous = window(device="")
     reason = w._cast_path(pathlib.Path("/another.mkv"), 0.0)
-    assert reason == "Choose a room receiver before casting"
+    assert reason == "Choose a TV or speaker before casting"
     assert w.session is previous
     assert not w.busy
     w._unload_local_video.assert_not_called()
