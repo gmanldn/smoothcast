@@ -169,6 +169,9 @@ def test_desktop_console_matches_approved_module_order_and_meter_geometry(tab):
     assert eq["right"] <= master["left"] and eq["bottom"] <= comp["top"]
     assert abs(master["bottom"] - comp["bottom"]) < 2
     assert settings["top"] >= master["bottom"] and settings["width"] >= eq["width"]
+    # Approved proportions: EQ+master about 1203:289 wide, settings spans both (reference 1672 x 941).
+    assert 3.4 < eq["width"] / master["width"] < 5, boxes
+    assert settings["left"] <= eq["left"] + 2 and settings["right"] >= master["right"] - 2, boxes
     assert page.locator("#audioToneGraph").is_visible()
 
 
@@ -379,9 +382,11 @@ def test_console_controls_are_named_and_focus_follows_module_order(tab, width):
       return {unnamed, positive, modules, count: tabbable.length};
     }""")
     assert not seen["unnamed"] and not seen["positive"], seen
-    # EQ then compressor then master. The Audio Settings card still precedes master in the DOM (known gap).
-    order = [m for m in seen["modules"] if m != 3]
-    assert seen["count"] > 0 and order == sorted(order), seen
+    # EQ, compressor, master, then settings: DOM and keyboard order agree (#6223).
+    assert seen["count"] > 0 and seen["modules"] == sorted(seen["modules"]), seen
+    assert page.evaluate("""() => { const f = id => document.getElementById(id).closest('section');
+      const ids = ['audioToneHeading', 'audioVoiceHeading', 'audioNowHeading', 'audioLanguageHeading'].map(f);
+      return ids.every((n, i) => i === 0 || (ids[i - 1].compareDocumentPosition(n) & Node.DOCUMENT_POSITION_FOLLOWING)); }""")
 
 
 def test_reduced_motion_stops_meter_animation(tab):
