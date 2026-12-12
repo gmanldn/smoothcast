@@ -20,11 +20,28 @@ ALLOWED = {
 }
 
 
+def _is_silent(node: ast.ExceptHandler) -> bool:
+    """Whole body is ``pass`` or a bare ``...`` (the same swallow, spelled differently)."""
+    return all(isinstance(stmt, ast.Pass)
+               or (isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant)
+                   and stmt.value.value is Ellipsis)
+               for stmt in node.body)
+
+
+def _is_broad(node: ast.ExceptHandler) -> bool:
+    """Bare, or Exception/BaseException named alone, in a tuple, or as ``builtins.Exception``."""
+    if node.type is None:
+        return True
+    names = node.type.elts if isinstance(node.type, ast.Tuple) else [node.type]
+    return any((isinstance(n, ast.Name) and n.id in ("Exception", "BaseException"))
+               or (isinstance(n, ast.Attribute) and n.attr in ("Exception", "BaseException"))
+               for n in names)
+
+
 def silent_handlers(path: Path) -> int:
     tree = ast.parse(path.read_text(encoding="utf-8"))
     return sum(1 for node in ast.walk(tree)
-               if isinstance(node, ast.ExceptHandler)
-               and all(isinstance(stmt, ast.Pass) for stmt in node.body))
+               if isinstance(node, ast.ExceptHandler) and _is_silent(node))
 
 
 def test_no_new_silent_exception_swallowing_on_playback_paths():
@@ -50,10 +67,7 @@ def broad_silent_handlers() -> int:
     for path in sorted((ROOT / "src").glob("*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
-            if (isinstance(node, ast.ExceptHandler)
-                    and all(isinstance(stmt, ast.Pass) for stmt in node.body)
-                    and (node.type is None
-                         or ast.unparse(node.type) in ("Exception", "BaseException"))):
+            if isinstance(node, ast.ExceptHandler) and _is_silent(node) and _is_broad(node):
                 total += 1
     return total
 
@@ -64,3 +78,15 @@ def test_broad_silent_handlers_across_src_only_shrink():
         f"new silent broad except: {found} > {BROAD_SILENT_LIMIT}; log it with a code")
     assert found >= BROAD_SILENT_LIMIT, (
         f"lower BROAD_SILENT_LIMIT to {found} so the ratchet keeps tightening")
+
+
+def test_detectors_see_the_equivalent_spellings_of_a_silent_broad_handler():
+    def first(src: str) -> ast.ExceptHandler:
+        return next(n for n in ast.walk(ast.parse(src)) if isinstance(n, ast.ExceptHandler))
+    for typ in ("Exception", "(OSError, Exception)", "builtins.Exception", "BaseException", ""):
+        for body in ("pass", "..."):
+            handler = first(f"try:\n    x\nexcept {typ}:\n    {body}\n")
+            assert _is_silent(handler) and _is_broad(handler), (typ, body)
+    narrow = first("try:\n    x\nexcept (OSError, ValueError):\n    pass\n")
+    assert _is_silent(narrow) and not _is_broad(narrow)
+    assert not _is_silent(first("try:\n    x\nexcept Exception:\n    log()\n"))
