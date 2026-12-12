@@ -105,7 +105,7 @@ class Backoff:
         self.base, self.cap, self.n = base, cap, 0
 
     def next(self) -> float:
-        d = min(self.cap, self.base * 2 ** self.n)
+        d = min(self.cap, self.base * 2 ** min(self.n, 32))  # unbounded n overflows float after ~1000 retries
         self.n += 1
         return d
 

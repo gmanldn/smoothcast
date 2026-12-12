@@ -33,7 +33,7 @@ class RestartBackoff:
     def failed(self) -> float:
         """Record one failed start and return its bounded retry delay."""
         self._failures += 1
-        delay = min(self._maximum, self._initial * (2 ** (self._failures - 1)))
+        delay = min(self._maximum, self._initial * (2 ** min(self._failures - 1, 32)))  # a huge exponent overflows float
         self._retry_at = self._clock() + delay
         return delay
 
