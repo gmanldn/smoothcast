@@ -95,7 +95,7 @@ class ReplicaManager:
             self._syncing.add(origin_id)
         try:
             return self._sync(origin_id)
-        except (OSError, ValueError, KeyError, TypeError):
+        except (OSError, ValueError, KeyError, TypeError, OverflowError):  # sqlite rejects ints above 2**63
             self.store.record_failure(origin_id, self.clock())
             return False
         finally:
