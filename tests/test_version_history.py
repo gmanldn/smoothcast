@@ -463,3 +463,47 @@ class VersionHistoryWorkflowTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_high_water_metadata_lookup_batches_large_history_without_losing_rows(monkeypatch):
+    import types
+
+    revisions = [f"{n:040x}" for n in range(1, 1026)]
+    blob = "a" * 40
+    peak_blob = "b" * 40
+    calls = []
+
+    def git(*args, **kwargs):
+        if args == ("rev-parse", "--is-shallow-repository"):
+            return "false"
+        if args[0] == "log":
+            return "\n".join(revisions)
+        raise AssertionError(args)
+
+    def lookup(args, **kwargs):
+        assert args == ["git", "cat-file", "--batch-check=%(objectname) %(objecttype)"]
+        queries = kwargs["input"].decode("ascii").splitlines()
+        calls.extend(queries)
+        assert len(queries) <= 512
+        output = "".join(f"{peak_blob if q.startswith(revisions[-1] + ':') else blob} blob\n"
+                         for q in queries)
+        return types.SimpleNamespace(returncode=0, stdout=output.encode("ascii"))
+
+    monkeypatch.setattr(guard, "git", git)
+    monkeypatch.setattr(guard, "revision_version", lambda _: (2, 8, 1))
+    monkeypatch.setattr(guard, "_blob_versions", {blob: (2, 8, 1), peak_blob: (2, 8, 999)})
+    monkeypatch.setattr(guard.subprocess, "run", lookup)
+    with mock.patch.object(guard.subprocess, "run", wraps=lookup) as processes:
+        assert guard.first_parent_peak(revisions[-1]) == (2, 8, 999)
+        assert processes.call_count == 3
+    assert calls == [f"{rev}:{guard.VERSION_FILE}" for rev in revisions]
+
+    def truncated(args, **kwargs):
+        result = lookup(args, **kwargs)
+        if kwargs["input"].startswith((revisions[-1] + ":").encode("ascii")):
+            result.stdout = b""
+        return result
+
+    monkeypatch.setattr(guard.subprocess, "run", truncated)
+    with unittest.TestCase().assertRaisesRegex(guard.VersionHistoryError, "incomplete published version history"):
+        guard.first_parent_peak(revisions[-1])
