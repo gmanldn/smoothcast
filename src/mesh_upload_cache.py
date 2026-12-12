@@ -50,10 +50,13 @@ def store(path: Path, directory: Path, limit_bytes: int, *,
         size = path.stat().st_size
         key = fingerprint.quick_hash(path)
         dest = house_fetch.cache_path(directory, key, path.suffix)
-        if dest.is_file() and dest.stat().st_size == size:
-            return "present"
+        stale = 0
+        if dest.is_file():
+            if dest.stat().st_size == size and fingerprint.quick_hash(dest) == key:
+                return "present"
+            stale = dest.stat().st_size  # a damaged copy is replaced, not trusted
         cache_privacy.ensure_private_directory(directory)
-        if size <= 0 or _held_bytes(directory) + size > limit_bytes:
+        if size <= 0 or _held_bytes(directory) - stale + size > limit_bytes:
             return "full"
         part = dest.with_name(dest.name + ".part")
         part.unlink(missing_ok=True)

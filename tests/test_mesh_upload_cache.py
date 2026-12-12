@@ -30,6 +30,17 @@ def test_upload_is_cached_under_its_content_key(tmp_path):
     assert source.is_file()
 
 
+def test_damaged_same_size_copy_is_replaced_not_trusted(tmp_path):
+    source, cache = _upload(tmp_path), tmp_path / "house"
+    assert muc.store(source, cache, GB) == "cached"
+    copy = house_fetch.cached(cache, fingerprint.quick_hash(source), ".mkv")
+    copy.unlink()  # a hard link would share bytes with the upload; damage a separate file
+    copy.write_bytes(b"X" * source.stat().st_size)
+    assert muc.store(source, cache, source.stat().st_size) == "cached"  # fits: the bad copy is replaced
+    assert copy.read_bytes() == source.read_bytes()
+    assert muc.store(source, cache, GB) == "present"
+
+
 def test_full_cache_skips_and_evicts_nothing(tmp_path):
     source, cache = _upload(tmp_path), tmp_path / "house"
     cache.mkdir()
