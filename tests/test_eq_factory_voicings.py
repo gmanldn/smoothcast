@@ -2,6 +2,9 @@
 import math
 from pathlib import Path
 import sys
+import shutil
+import struct
+import subprocess
 from unittest.mock import patch
 
 import pytest
@@ -39,9 +42,11 @@ def test_each_factory_preset_roundtrips_and_bypasses(name):
         assert max(response) - min(response) > 0.5
     else:
         assert response == [0.0] * len(PROBES)
+    snapshot = [dict(band) for band in raw]
     edited = eq.bands_for(name)
     edited[0]["freq"] = 9999
-    assert eq.bands_for(name) == raw
+    assert eq.bands_for(name) == snapshot
+    assert raw == snapshot
     assert eq.step_preset(eq.step_preset(name, 1), -1) == name
 
 
@@ -69,3 +74,26 @@ def test_bypass_does_not_prepare_curve():
     with patch.object(eq, "bands_for", side_effect=AssertionError("unexpected preparation")):
         assert eq.response_db(PROBES, "speech", bypass=True) == [0.0] * len(PROBES)
         assert eq.filter_args("speech", bypass=True) == []
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg not installed")
+@pytest.mark.parametrize("name", LEGACY + ADDED)
+def test_factory_curve_matches_real_ffmpeg_at_representative_frequencies(name):
+    # One low-amplitude multitone render per preset, rather than a subprocess per bin.
+    # Integer-Hz tones are orthogonal over the final one-second measurement window.
+    rate, amplitude = 48000, 0.025
+    probes = (125, 1000, 4000, 12000)
+    expression = "+".join(f"{amplitude}*sin(2*PI*{f}*t)" for f in probes)
+    command = ["ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i",
+               f"aevalsrc={expression}:s={rate}:d=2", "-af",
+               ",".join(eq.filter_args(name) or ["anull"]),
+               "-f", "f32le", "-ac", "1", "-"]
+    result = subprocess.run(command, capture_output=True, check=True, timeout=20)
+    samples = struct.unpack(f"<{len(result.stdout) // 4}f", result.stdout)[-rate:]
+    assert len(samples) == rate
+    for freq, expected in zip(probes, eq.response_db(probes, name)):
+        phase = 2 * math.pi * freq / rate
+        real = sum(value * math.cos(phase * n) for n, value in enumerate(samples))
+        imag = sum(value * math.sin(phase * n) for n, value in enumerate(samples))
+        measured = 20 * math.log10(2 * math.hypot(real, imag) / (rate * amplitude))
+        assert measured == pytest.approx(expected, abs=0.5), (name, freq)
