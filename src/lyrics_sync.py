@@ -117,7 +117,7 @@ class Offsets:
         if self.path:
             try:
                 self.d = {k: float(v) for k, v in store.Store(self.path).read().items()}
-            except (OSError, ValueError, AttributeError, TypeError):
+            except (OSError, ValueError, AttributeError, TypeError, OverflowError):
                 pass
 
     def get(self, key: str) -> float:

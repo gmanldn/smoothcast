@@ -30,7 +30,7 @@ class Rooms:
                     self.rooms = {r["id"]: r for r in rooms if isinstance(r, dict) and "id" in r}
                     try:
                         self.tombstones = {k: float(v) for k, v in tombstones.items()}
-                    except (ValueError, TypeError):
+                    except (ValueError, TypeError, OverflowError):
                         self.tombstones = {}
 
     # -- editing -------------------------------------------------------
@@ -109,7 +109,7 @@ class Rooms:
                 if cur is None or ts > cur["updated_at"]:
                     self.rooms[rid] = {**r, "receivers": list(r.get("receivers") or [])}
                     changed += 1
-        except (KeyError, TypeError, ValueError, AttributeError):
+        except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
             return changed
         if changed:
             self._dedupe_receivers()
