@@ -291,12 +291,21 @@ def test_real_ffmpeg_reports_independent_channel_peaks_through_the_meter(tmp_pat
     try:
         monitor.start(wav, ["volume=-6dB"])
         deadline = time.monotonic() + 30
+        history = []  # (seconds since start, analyzed_until), kept only when it moves
+        began = time.monotonic()
         while monitor.analyzed_until < 1.0 and time.monotonic() < deadline:
+            if not history or history[-1][1] != monitor.analyzed_until:
+                history.append((round(time.monotonic() - began, 2), monitor.analyzed_until))
             time.sleep(0.05)
         sample = monitor.sample_at(0.5)
+        running = monitor.started
     finally:
         monitor.stop()
-    assert sample is not None and sample.out_peak_l is not None and sample.out_peak_r is not None
+    detail = (f"analyzed_until history (s, pos)={history[-12:]}, final={monitor.analyzed_until}, "
+              f"still running={running}, waited={time.monotonic() - began:.1f}s of 30s, "
+              f"ffmpeg={shutil.which('ffmpeg')}")
+    assert sample is not None, "no sample at 0.5 s: " + detail
+    assert sample.out_peak_l is not None and sample.out_peak_r is not None, "missing channel peak: " + detail
     assert sample.out_peak_l - sample.out_peak_r == pytest.approx(20.0, abs=0.5)
     assert sample.out_peak_l == pytest.approx(sample.in_peak - 6.0, abs=0.5)  # the chain's -6 dB, measured
     meter = live_levels.Meter()
