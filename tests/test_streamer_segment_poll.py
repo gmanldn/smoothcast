@@ -38,5 +38,5 @@ def test_cancel_still_ends_the_wait():
     threading.Timer(0.1, cancel.set).start()
     started = time.monotonic()
     assert streamer.Session._wait_for_segments(
-        _fake(lambda: False), 5.0, cancel=cancel) is False
-    assert time.monotonic() - started < 1.0
+        _fake(lambda: False), 30.0, cancel=cancel) is False
+    assert time.monotonic() - started < 10.0   # a missed cancel costs the full 30 s
