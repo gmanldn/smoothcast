@@ -31,17 +31,27 @@ def _candidate_label(data) -> str | None:
     return label if set(label) <= _IDENTITY_ALLOWED else None
 
 
+_MARKER_MAX = 65536
+
+
+def _read_marker(stage_root):
+    """The staged display marker as parsed JSON, or None when missing, oversized or corrupt."""
+    import json
+    try:
+        with open(Path(stage_root) / "staged.json", "rb") as stream:
+            raw = stream.read(_MARKER_MAX + 1)
+        return json.loads(raw) if len(raw) <= _MARKER_MAX else None
+    except (OSError, ValueError, RecursionError):
+        return None
+
+
 def candidate_label_for(stage_root, commit: str) -> str | None:
     """Staged candidate's identity label: the recorded marker, else composed from the checkout.
 
     Offline and never executes the staged tree; returns None when it cannot be
     determined rather than guessing.
     """
-    import json
-    try:
-        data = json.loads((Path(stage_root) / "staged.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        data = None
+    data = _read_marker(stage_root)
     if isinstance(data, dict) and data.get("commit") == commit:
         label = _candidate_label(data)
         if label is not None:
@@ -55,12 +65,8 @@ def candidate_label_for(stage_root, commit: str) -> str | None:
 
 def _staged_candidate(stage_root) -> tuple[str | None, bool | None, str | None, str | None]:
     """The last staged flat build: commit, verdict, restart scope and identity label."""
-    import json
     import re
-    try:
-        data = json.loads((Path(stage_root) / "staged.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None, None, None, None
+    data = _read_marker(stage_root)
     commit = data.get("commit") if isinstance(data, dict) else None
     if not isinstance(commit, str) or not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", commit):
         return None, None, None, None
