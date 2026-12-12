@@ -7,6 +7,7 @@ notes the successor at removal time; the finish plan consults it.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from typing import Any
 
 LIMIT = 16
 
@@ -32,16 +33,18 @@ class SuccessorMemory:
         """The remembered successor of a removed *item* that is still queued (else None)."""
         if not item or item in queue:
             return None
-        current, hops = item, 0
+        current = item
+        hops = 0
         while hops <= self._limit:
-            current = self._successor.get(current)
-            if current is None or current in queue:
-                return current
+            following = self._successor.get(current)
+            if following is None or following in queue:
+                return following
+            current = following
             hops += 1
         return None
 
 
-def removed_successor(host: object, item: str | None) -> str | None:
+def removed_successor(host: Any, item: str | None) -> str | None:
     """The successor of *item* if it was removed from *host*'s queue while playing."""
     memory = getattr(getattr(host, "_room_service", None), "successors", None)
     return memory.after(item, list(host.queue)) if memory is not None and item else None

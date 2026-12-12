@@ -7,6 +7,7 @@ history logic outlives the bookmark dialogs.
 from __future__ import annotations
 
 import time
+from typing import Any
 
 import fingerprint
 import watch_history
@@ -15,6 +16,16 @@ from settings import HistorySettings, TrackSettings
 
 
 class WatchRecorder:
+    # Supplied by the host classes that mix this in.
+    session: Any
+    _preview_path: Any
+    _preview_position: Any
+    now_playing: Any
+    tracker: Any
+    media: Any
+    queue_durations: Any
+    cfg: Any
+
     def _record_watch(self, event: str) -> None:
         """Append a bounded watch-state entry for the current film."""
         previewing = self.session is None and self._preview_path is not None
