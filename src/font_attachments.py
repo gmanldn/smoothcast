@@ -106,6 +106,14 @@ def _has_font_magic(path: pathlib.Path) -> bool:
     return header in _FONT_MAGIC
 
 
+def _discard(path: pathlib.Path) -> None:
+    """Best-effort removal; a leftover partial must not turn a skipped font into a failed cast."""
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
 def _extract_one(source: pathlib.Path, attachment: FontAttachment, destination: pathlib.Path) -> bool:
     """Extract one attachment, returning True only for a valid bounded font."""
     try:
@@ -118,14 +126,14 @@ def _extract_one(source: pathlib.Path, attachment: FontAttachment, destination: 
             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60, check=False,
         )
     except Exception:  # noqa: BLE001 - a failed dump must never break a cast
-        destination.unlink(missing_ok=True)
+        _discard(destination)
         return False
     try:
         size = destination.stat().st_size
     except OSError:
         return False
     if result.returncode != 0 or size <= 0 or size > MAX_FONT_BYTES or not _has_font_magic(destination):
-        destination.unlink(missing_ok=True)
+        _discard(destination)
         return False
     return True
 
