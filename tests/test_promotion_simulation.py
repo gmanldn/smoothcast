@@ -10,9 +10,9 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 
-import lane_deadlines as ld  # noqa: E402
-import promotion_cycle as pc  # noqa: E402
-import promotion_state as ps  # noqa: E402
+import lane_deadlines as ld
+import promotion_cycle as pc
+import promotion_state as ps
 
 S1, S2, S3, S4, S5 = ("1" * 40, "2" * 40, "3" * 40, "4" * 40, "5" * 40)  # linear, S1 oldest
 HISTORY = [S1, S2, S3, S4, S5]

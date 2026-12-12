@@ -110,6 +110,7 @@ const el={transferSteps:{children:[]},uploadQueue:{checked:true},
   transferDestination:{},transferPercent:{},transferBytes:{},transferRate:{},
   transferEta:{},transferStage:{},uploadProgress:{max:1,value:0}};
 const $=id=>el[id];
+const clock=s=>String(s);
 let batchCastTargetName=null;
 function localUploadProgress(){}
 let pendingUpload=null;

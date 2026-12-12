@@ -10,9 +10,9 @@ import yaml
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "scripts" / "ci"))
-import lane_deadlines as ld  # noqa: E402
-import promote_test  # noqa: E402
-import qualify_baseline as qb  # noqa: E402
+import lane_deadlines as ld
+import promote_test
+import qualify_baseline as qb
 
 
 def _job(name, label, startup, execute, upload, conclusion="success"):
