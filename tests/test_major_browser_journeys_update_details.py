@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import pytest
 
-from browser_journeys import OPT_IN, SKIP_REASON, Guest, Room, chromium
+from browser_journeys import OPT_IN, SKIP_REASON, Guest, chromium
 from test_major_browser_journeys_update import READY, _room
 
 pytestmark = [pytest.mark.e2e, pytest.mark.major_browser,
