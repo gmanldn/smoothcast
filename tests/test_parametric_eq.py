@@ -242,6 +242,22 @@ def test_headroom_calculation_is_bounded_and_shared_by_display_and_encoder():
     assert eq.response_db([1000], "custom", bands)[0] <= 0.1
 
 
+def test_audio_panel_plots_real_preset_response_and_host_controls():
+    import parametric_eq
+    import portal_audio_panel
+    import settings_catalog
+    html = portal_audio_panel.panel_html()
+    assert 'id="audioEqPlot"' in html and 'id="audioSetting-eq_preset"' in html
+    assert 'id="audioSetting-eq_bypass"' in html
+    for name in parametric_eq.PRESETS:
+        assert f'data-eq-preset="{name}"' in html
+    paths = portal_audio_panel._eq_paths()
+    assert paths["flat"].count(" 60.0") == 96  # flat is exactly 0 dB everywhere
+    assert paths["warm_vocal"] != paths["flat"]  # the plot changes with the real response
+    values = settings_catalog.host_setting_values({"eq_preset": "speech", "eq_bypass": True})
+    assert values["eq_preset"] == "speech" and values["eq_bypass"] is True
+    assert settings_catalog.host_setting_values({"eq_preset": "evil"})["eq_preset"] == "flat"
+
 # --- #6427 acceptance: regression, edge inputs, measured FFmpeg behaviour ------------------
 
 def _largest_boost_only(bands):
