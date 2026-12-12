@@ -9,6 +9,7 @@ import http.client
 import json
 import os
 from pathlib import Path
+import socket
 import subprocess
 import sys
 import threading
@@ -197,6 +198,18 @@ def test_oversized_body_is_refused_without_reading_it(rig):
     status, body, _ = r.request("POST", "/v1/pause", b"{" + b" " * (api.MAX_BODY + 10) + b"}")
     assert status == 413 and body["error"] == "too_large"
     assert r.calls == []
+
+
+def test_an_overlong_request_line_gets_414_not_a_dropped_connection(rig, capfd):
+    r = rig()
+    with socket.create_connection(("127.0.0.1", r.port), timeout=5) as s:
+        s.sendall(b"GET /v1/status?" + b"a=1&" * 20000 + b" HTTP/1.1\r\nHost: x\r\n"
+                  b"Authorization: Bearer " + TOKEN.encode() + b"\r\nConnection: close\r\n\r\n")
+        reply = b""
+        while chunk := s.recv(65536):
+            reply += chunk
+    assert reply.startswith(b"HTTP/1.1 414"), reply[:80]
+    assert "Traceback" not in capfd.readouterr().err
 
 
 def test_bad_content_length_is_rejected(rig):
