@@ -824,7 +824,9 @@ def test_bulk_replication_cannot_queue_control_commands_out_of_the_client_lane(r
     """Control kinds keep reserved client admission while bulk sync/push is saturated (#1230)."""
     transport, loop = rpc
     results = []
-    cb = lambda *args: results.append(args)
+    def cb(*args):
+        results.append(args)
+
     for kind in (b"sync", b"push"):
         for _ in range(mesh_http.MAX_CLIENT_PENDING):
             transport.request("127.0.0.1:8888", kind + b"\n{}", cb)
