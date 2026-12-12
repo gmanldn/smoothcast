@@ -13,6 +13,7 @@ import time
 from typing import Any
 
 import paths
+import search_engine
 import sqlite_busy
 from sqlite_observe import metrics as db_metrics
 from store import is_sqlite_corruption
@@ -35,6 +36,20 @@ _PUT_SQL = (
     + " AND ".join(f"{field} IS ?" for field in FIELDS[1:]) + ")"
 )
 
+_COLS = ", ".join(search_engine._TEXT)
+_VIEW = ", ".join(f"{search_engine._fold(c)} AS {c}" for c in search_engine._TEXT)
+
+
+def _values(row: str) -> str:
+    return ",".join(search_engine._fold(f"{row}.{c}") for c in search_engine._TEXT)
+
+
+# Pre-folding replicas indexed raw text; drop that index so SCHEMA recreates it folded.
+_UNFOLD = ("DROP TRIGGER IF EXISTS rentries_ai; DROP TRIGGER IF EXISTS rentries_ad;"
+           "DROP TABLE IF EXISTS rentries_fts; DROP TABLE IF EXISTS rentries_tri;")
+_REBUILD = ("INSERT INTO rentries_fts(rentries_fts) VALUES('rebuild');"
+            "INSERT INTO rentries_tri(rentries_tri) VALUES('rebuild');")
+
 SCHEMA = f"""
 CREATE TABLE IF NOT EXISTS origins (
     origin_id TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '', epoch TEXT, seq INTEGER NOT NULL DEFAULT 0,
@@ -48,20 +63,21 @@ CREATE TABLE IF NOT EXISTS rentries (
 CREATE INDEX IF NOT EXISTS rentries_kind_year ON rentries(kind, year, sort_title);
 CREATE INDEX IF NOT EXISTS rentries_browse ON rentries(origin_id, folder_label, rel_path);
 PRAGMA recursive_triggers=ON;
+CREATE VIEW IF NOT EXISTS rentries_fold AS
+  SELECT rowid AS id, {_VIEW}, {search_engine._fold('sort_title')} AS sort_title FROM rentries;
 CREATE VIRTUAL TABLE IF NOT EXISTS rentries_fts USING fts5(
-    title, show, artist, album, album_artist, genre,
-    content='rentries', tokenize='unicode61 remove_diacritics 2');
+    {_COLS}, content='rentries_fold', content_rowid='id',
+    tokenize='unicode61 remove_diacritics 2');
 CREATE VIRTUAL TABLE IF NOT EXISTS rentries_tri USING fts5(
-    sort_title, content='rentries', tokenize='trigram');
+    sort_title, content='rentries_fold', content_rowid='id', tokenize='trigram');
 CREATE TRIGGER IF NOT EXISTS rentries_ai AFTER INSERT ON rentries BEGIN
-  INSERT INTO rentries_fts(rowid,title,show,artist,album,album_artist,genre)
-    VALUES(new.rowid,new.title,new.show,new.artist,new.album,new.album_artist,new.genre);
-  INSERT INTO rentries_tri(rowid,sort_title) VALUES(new.rowid,new.sort_title);
+  INSERT INTO rentries_fts(rowid,{_COLS}) VALUES(new.rowid,{_values('new')});
+  INSERT INTO rentries_tri(rowid,sort_title) VALUES(new.rowid,{search_engine._fold('new.sort_title')});
 END;
 CREATE TRIGGER IF NOT EXISTS rentries_ad AFTER DELETE ON rentries BEGIN
-  INSERT INTO rentries_fts(rentries_fts,rowid,title,show,artist,album,album_artist,genre)
-    VALUES('delete',old.rowid,old.title,old.show,old.artist,old.album,old.album_artist,old.genre);
-  INSERT INTO rentries_tri(rentries_tri,rowid,sort_title) VALUES('delete',old.rowid,old.sort_title);
+  INSERT INTO rentries_fts(rentries_fts,rowid,{_COLS}) VALUES('delete',old.rowid,{_values('old')});
+  INSERT INTO rentries_tri(rentries_tri,rowid,sort_title)
+    VALUES('delete',old.rowid,{search_engine._fold('old.sort_title')});
 END;
 """
 
@@ -126,7 +142,11 @@ class ReplicaStore:
         try:
             # executescript does not wrap DDL in a transaction by itself.
             # Close on failure rolls back the entire schema change, not just its tail.
-            conn.executescript("BEGIN;\n" + SCHEMA + "\nCOMMIT;")
+            row = conn.execute(
+                "SELECT sql FROM sqlite_master WHERE name='rentries_fts'").fetchone()
+            stale = row is not None and "rentries_fold" not in row[0]
+            conn.executescript("BEGIN;\n" + (_UNFOLD if stale else "") + SCHEMA
+                               + (_REBUILD if stale or row is None else "") + "\nCOMMIT;")
         except BaseException:  # noqa: BLE001 - close the local handle before quarantine, then re-raise
             conn.close()
             raise
