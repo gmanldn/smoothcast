@@ -5,7 +5,7 @@ import sys
 import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
-from settings import UpdateSettings  # noqa: E402
+from settings import UpdateSettings
 
 
 def test_default_channel_is_develop_and_known_channels_are_kept():

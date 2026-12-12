@@ -8,8 +8,8 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
-import promotion_github as pg  # noqa: E402
-import promotion_state as ps  # noqa: E402
+import promotion_github as pg
+import promotion_state as ps
 
 A, B = "a" * 40, "b" * 40
 REPO = "o/r"

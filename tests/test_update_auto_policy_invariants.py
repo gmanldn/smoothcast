@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-import update_button_state as ubs  # noqa: E402
+import update_button_state as ubs
 
 STEPS = (1, 5, 30, 3600, 86400, 90000)
 

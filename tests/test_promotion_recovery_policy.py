@@ -6,7 +6,7 @@ import sys
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
-from promotion_recovery_policy import Receipt, refusal  # noqa: E402
+from promotion_recovery_policy import Receipt, refusal
 
 A, B, C = "a" * 40, "b" * 40, "c" * 40
 

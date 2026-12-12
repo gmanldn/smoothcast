@@ -296,7 +296,7 @@ class PromotionState:
                 b["ticket"] = int(self._ticket(self._spec(data), b["ticket"]))
                 b["ticket_dirty"] = False
                 self._save(data)
-            except Exception:
+            except Exception:  # noqa: BLE001 - any publisher failure must leave the latch intact
                 pass  # latch stays; tick() retries publication only
         self._emit(data, strict=False)
 

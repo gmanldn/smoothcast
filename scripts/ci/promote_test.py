@@ -41,10 +41,10 @@ import time
 from typing import Callable, Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import promotion_cycle as cycle  # noqa: E402
-import promotion_state as pstate  # noqa: E402
-import qualify_baseline as qb  # noqa: E402
-import ticket_scope as scope  # noqa: E402
+import promotion_cycle as cycle
+import promotion_state as pstate
+import qualify_baseline as qb
+import ticket_scope as scope
 
 REPOSITORY = "gmanldn/smoothcast"
 TEST = "test"

@@ -12,14 +12,14 @@ import yaml
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "scripts"))
 sys.path.insert(0, str(REPO / "scripts" / "ci"))
-import agent  # noqa: E402
-import fast_gate  # noqa: E402
-import integration_queue as q  # noqa: E402
-import lane_deadlines as ld  # noqa: E402
-import promote_test  # noqa: E402
-import promotion_state  # noqa: E402
-import qualify_baseline as qb  # noqa: E402
-import ship_patch  # noqa: E402
+import agent
+import fast_gate
+import integration_queue as q
+import lane_deadlines as ld
+import promote_test
+import promotion_state
+import qualify_baseline as qb
+import ship_patch
 
 
 def _workflow(name):
