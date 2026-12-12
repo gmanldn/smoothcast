@@ -262,13 +262,12 @@ def test_browser_shards_cache_chromium_by_playwright_version_but_install_system_
 
 
 def test_qualification_may_be_dispatched_at_a_pinned_ref_but_never_pushed_from_one():
-    """Dispatch at a ref (#6144): plan admits it, plan.py refuses refs outside test..develop."""
+    """Dispatch at a ref (#6144): plan admits only explicit dispatch (#6461); nothing pushes into it."""
     text = workflow("qualify-test.yml")
     plan = text.split("  plan:\n", 1)[1].split("    runs-on:", 1)[0]
-    assert "github.ref == 'refs/heads/develop'" in plan
     assert "github.event_name == 'workflow_dispatch'" in plan
-    # Only develop pushes trigger a run; a pinned ref exists solely by explicit dispatch.
-    assert re.search(r"(?m)^  push:\n    branches: \[develop\]\n", text)
+    # No push trigger: a run exists solely by explicit owner/manual or release dispatch.
+    assert not re.search(r"(?m)^  push:", text)
     # The strict identity check follows the dispatched ref instead of hard-coding develop.
     assert 'run.get("head_branch") != os.environ["GITHUB_REF_NAME"]' in text
     # Promotion still moves test only to the exact qualified SHA.
