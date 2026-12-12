@@ -33,7 +33,7 @@ Rules for new or changed connections:
 | `src/importers.py` | foreign DB import | default | read-only |
 | `src/diagnostics.py` | diagnostics probe | default | read-only / :memory: |
 | `src/sqlite_busy.py` | shared bounded connect helper | named budget | adopted per owner |
-| `src/sqlite_backup.py` | backup/verify | 5 s | read-only source |
+| `src/sqlite_backup.py` | backup/verify/restore | 5 s | read-only source; restore moves the damaged db aside, never deletes |
 
 Follow-up slices: classify `mesh_roles`, `importers`, `diagnostics` budgets;
 shared connect helper adopted by one owner at a time with contention tests.
