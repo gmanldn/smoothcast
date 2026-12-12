@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+import glob
 import os
 from pathlib import Path
 import sqlite3
@@ -206,7 +207,7 @@ class MeshCache:
                         source.unlink()
                 except OSError:
                     pass
-        old = sorted(self.path.parent.glob(self.path.name + ".corrupt-*"))
+        old = sorted(self.path.parent.glob(glob.escape(self.path.name) + ".corrupt-*"))
         for stale in old[:-MAX_QUARANTINED]:
             try:
                 stale.unlink()
@@ -362,7 +363,7 @@ class MeshCache:
                     Path(str(self.path) + suffix).unlink()
                 except FileNotFoundError:
                     pass
-            for stale in self.path.parent.glob(self.path.name + ".corrupt-*"):
+            for stale in self.path.parent.glob(glob.escape(self.path.name) + ".corrupt-*"):
                 try:
                     stale.unlink()
                 except OSError:

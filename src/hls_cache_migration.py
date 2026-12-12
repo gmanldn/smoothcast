@@ -10,6 +10,7 @@ rather than followed, and the target is verified byte-for-byte before use.
 """
 from __future__ import annotations
 
+import glob
 import hashlib
 import json
 import os
@@ -99,7 +100,7 @@ def migrate(source: Path | str, target: Path | str, *, clock=time.time) -> dict:
             return {"status": "refused", "reason": "target-not-empty"}
 
         target.parent.mkdir(parents=True, exist_ok=True)
-        for stale in target.parent.glob(f".{target.name}.migrate-*"):
+        for stale in target.parent.glob(f".{glob.escape(target.name)}.migrate-*"):
             shutil.rmtree(stale, ignore_errors=True)
 
         digest = _tree_digest(source)
