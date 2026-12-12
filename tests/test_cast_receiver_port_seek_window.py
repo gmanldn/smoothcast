@@ -146,3 +146,12 @@ def test_owner_routes_a_guest_scrub_by_the_window(target, expected):
         assert played == [("/m/film.mkv", target)] and port.calls == []
     else:
         assert played == [] and port.calls == [("seek", target)]
+
+
+def test_a_seek_before_the_streams_offset_sends_nothing(monkeypatch):
+    """The stream's clock began at its offset: an earlier target is not seekable, so the
+    receiver is never sent a seek (the desktop restarts the transcode there instead)."""
+    port, sent = _port(monkeypatch, encoded=600.0, offset=100.0)
+    assert port.seek(50.0) is False
+    assert sent == []
+    assert port.reload_at_seek(50.0) is True
