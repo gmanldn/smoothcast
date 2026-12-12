@@ -82,6 +82,13 @@ def _filter_sql(filters: dict[str, str]) -> tuple[str, list]:
     return ("".join(f" AND ({c})" for c in clauses), args)
 
 
+def _short_cjk(text: str) -> bool:
+    compact = text.replace(" ", "")
+    return 2 <= len(compact) < 3 and any(
+        "\u3040" <= ch <= "\u30ff" or "\u3400" <= ch <= "\u9fff" or "\uac00" <= ch <= "\ud7af"
+        for ch in compact)
+
+
 def run(conn: sqlite3.Connection, text: object, limit: int = 50, offset: int = 0,
         *, deadline: float = DEADLINE, clock=time.monotonic,
         source: Source = LOCAL) -> tuple[list[dict], bool]:
@@ -125,6 +132,18 @@ def run(conn: sqlite3.Connection, text: object, limit: int = 50, offset: int = 0
                         overlap = len(set(grams) & search_query.trigrams(row["sort_title"]))
                         if overlap / len(grams) >= 0.5:
                             rows.append((10.0 + r[-1], row))
+            elif (query.terms and not column_terms and len(rows) < 5
+                    and _short_cjk(query.text)):
+                # Trigram needs 3 characters; CJK words are often two, mid-title.
+                have = {row["content_key"] for _s, row in rows}
+                like = "%" + query.text.replace(" ", "").replace("\\", "\\\\").replace(
+                    "%", "\\%").replace("_", "\\_") + "%"
+                for r in conn.execute(
+                        f"SELECT {select} FROM {table} e WHERE e.sort_title LIKE ? "
+                        f"ESCAPE '\\'{extra} LIMIT 200", [like, *args]):
+                    row = _row(r)
+                    if row["content_key"] not in have:
+                        rows.append((10.0, row))
         elif query.filters:
             for r in conn.execute(
                     f"SELECT {select} FROM {table} e WHERE 1=1{extra} "
