@@ -89,7 +89,7 @@ def test_tab_fits_every_width_with_real_touch_targets_and_a_home_route(tab, widt
         guest: document.getElementById('audioShapingGuest').hidden, later: document.getElementById('audioLaterHeading').offsetHeight > 0};
     }""")
     assert seen["sideways"] <= 0 and not seen["small"] and not seen["outside"], seen
-    assert seen["cards"] == ["This film", "Channel EQ", "Dialog Compressor", "Audio Settings"], seen
+    assert seen["cards"] == ["Channel EQ", "Dialog Compressor", "This film", "Audio Settings", "More sound settings"], seen
     assert seen["home"] and seen["guest"] and seen["later"], seen
     assert page.locator("#audioShapingStatus").text_content() == "Saved on this computer."
 
@@ -161,8 +161,9 @@ def test_desktop_console_matches_approved_module_order_and_meter_geometry(tab):
     page = tab(1440, 1000, "dark")
     boxes = page.evaluate("""() => {
       const box = id => document.getElementById(id).closest('section').getBoundingClientRect().toJSON();
+      const settings = document.getElementById('audioLanguageHeading').closest('.audio-settings').getBoundingClientRect().toJSON();
       return {eq:box('audioToneHeading'), comp:box('audioVoiceHeading'),
-              master:box('audioNowHeading'), settings:box('audioLanguageHeading')};
+              master:box('audioNowHeading'), settings};
     }""")
     eq, comp, master, settings = (boxes[k] for k in ("eq", "comp", "master", "settings"))
     assert abs(eq["x"] - comp["x"]) < 2 and abs(eq["y"] - master["y"]) < 2
@@ -321,18 +322,18 @@ def test_preset_navigation_and_ab_drive_the_real_setting(tab):
     page.locator("#audioPresetPrev").click()
     assert selector.input_value() == "legacy"
     page.locator("#audioPresetPrev").click()
-    assert selector.input_value() == "music_gentle"  # wraps
+    assert selector.input_value() == "custom"  # wraps to the last option, the saved Custom preset (#6225)
     assert page.locator("#audioAbALoad").is_disabled()
     assert "empty" in page.locator("#audioAbALoad").inner_text()
     page.locator("#audioAbAStore").click()
     selector.select_option("late_night")
     page.locator("#audioAbBStore").click()
     page.locator("#audioAbALoad").click()
-    assert selector.input_value() == "music_gentle"
+    assert selector.input_value() == "custom"
     page.locator("#audioAbBLoad").click()
     assert selector.input_value() == "late_night"
     saved = [value for key, value in page.evaluate("window.audioSaved") if key == "compressor_preset"]
-    assert saved[-2:] == ["music_gentle", "late_night"]
+    assert saved[-2:] == ["custom", "late_night"]
     page.locator("#audioSetting-audio").select_option("night")
     page.locator("#audioPresetNav").wait_for(state="hidden")
 
