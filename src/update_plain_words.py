@@ -62,12 +62,30 @@ def _chain(exc: BaseException):
         exc, seen = exc.__cause__ or exc.__context__, seen + 1
 
 
+def _tool_says(links, *phrases: str) -> bool:
+    """Whether a failed helper process (git, with LC_ALL=C) named a storage condition.
+
+    A subprocess carries no errno, so its captured stderr is the only evidence.
+    The text is matched, never shown (#5144).
+    """
+    for link in links:
+        if type(link).__name__ == "CalledProcessError":
+            text = getattr(link, "stderr", None)
+            if isinstance(text, bytes):
+                text = text.decode("utf-8", "replace")
+            if isinstance(text, str) and any(p in text.lower() for p in phrases):
+                return True
+    return False
+
+
 def stage_failure(exc: BaseException) -> str:
     """Why a newer build could not be made ready, without the exception's own text."""
     links = list(_chain(exc))
-    if any(isinstance(link, OSError) and link.errno in (errno.ENOSPC, errno.EDQUOT) for link in links):
+    if (any(isinstance(link, OSError) and link.errno in (errno.ENOSPC, errno.EDQUOT) for link in links)
+            or _tool_says(links, "no space left on device", "disk quota exceeded")):
         return STAGE_DISK
-    if any(isinstance(link, OSError) and link.errno == errno.EROFS for link in links):
+    if (any(isinstance(link, OSError) and link.errno == errno.EROFS for link in links)
+            or _tool_says(links, "read-only file system")):
         return STAGE_READONLY
     if any("signature" in str(link).lower() for link in links
            if type(link).__name__ in _SAFE_REASON_TYPES):
