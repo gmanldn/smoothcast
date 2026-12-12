@@ -32,6 +32,7 @@ import lan_guard
 import latency_stats
 import cast_first_paint
 import portal_upload_reuse
+import portal_command_ack
 import portal_commands
 import room_policy
 from portal_errors import PortalError as PortalError, PortalRequestError as PortalRequestError
@@ -349,6 +350,7 @@ class _PortalHTTPServer(ThreadingHTTPServer):
                  hostname: str | None = None,
                  commands: portal_commands.CommandDispatcher | None = None,
                  fence: portal_commands.CommandFence | None = None,
+                 ack: portal_command_ack.PortalCommandAck | None = None,
                  peer_directory: peer_discovery.PeerDirectory | None = None,
                  room: portal_room.PortalRoom | None = None, room_name: object = None,
                  listener=None) -> None:
@@ -380,7 +382,7 @@ class _PortalHTTPServer(ThreadingHTTPServer):
         self.clock = clock
         self.fence = fence or portal_commands.CommandFence(clock=clock)
         self.commands = commands or portal_commands.CommandDispatcher(
-            self._apply_default_command, fence=self.fence, clock=clock)
+            self._apply_default_command, fence=self.fence, clock=clock, ack=ack)
         self.request_limiter = portal_commands.ParticipantRateLimiter(clock=clock)
         self.pin_required = bool(pin_required)
         self.status_snapshot = status_snapshot
