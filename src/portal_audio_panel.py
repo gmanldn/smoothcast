@@ -302,9 +302,9 @@ def panel_html() -> str:
         '<div class="audio-meter" id="audioMeter" role="group" aria-labelledby="audioMeterLabel">'
         '<div class="audio-meter-head"><span id="audioMeterLabel">Output level</span>'
         '<span class="audio-clip" id="audioClip" hidden>Clip</span></div>'
-        '<div class="audio-meter-ladder"><div class="audio-meter-row"><span aria-hidden="true">L</span><span class="audio-meter-track">'
+        '<div class="audio-meter-ladder"><div class="audio-meter-row"><span aria-hidden="true">L</span><span class="audio-meter-track" id="audioTrackL" role="meter" aria-label="Left channel output level" aria-valuemin="0" aria-valuemax="100">'
         '<span class="audio-meter-fill" id="audioMeterL"></span><span class="audio-meter-peak" id="audioMeterPeakL"></span></span></div>'
-        '<div class="audio-meter-row"><span aria-hidden="true">R</span><span class="audio-meter-track">'
+        '<div class="audio-meter-row"><span aria-hidden="true">R</span><span class="audio-meter-track" id="audioTrackR" role="meter" aria-label="Right channel output level" aria-valuemin="0" aria-valuemax="100">'
         '<span class="audio-meter-fill" id="audioMeterR"></span><span class="audio-meter-peak" id="audioMeterPeakR"></span></span></div>'
         '<div class="audio-meter-scale" aria-hidden="true"><span>0</span><span>−12</span><span>−24</span><span>−36</span><span>−48</span><span>−60</span></div></div>'
         '<p id="audioLevels" class="audio-levels" role="status" aria-live="off">No level reading yet</p></div>'
@@ -386,6 +386,12 @@ SCRIPT = r"""<script>
     const live=get("masterLevels"),reading=(get("levelsText")?.textContent||"").trim();
     const metered=!!live&&!live.hidden&&!!reading&&!!live.querySelector?.(".live");
     for(const [mine,theirs,name] of BARS)paint(get(mine),metered?get(theirs):null,name);
+    for(const side of ["L","R"]){
+      const bar=get("audioTrack"+side),pct=parseInt(get("audioMeter"+side)?.style.getPropertyValue("--level")||"",10);
+      if(!bar)continue;
+      if(metered&&Number.isFinite(pct)){bar.setAttribute("aria-valuenow",String(pct));bar.setAttribute("aria-valuetext",pct+" percent of the meter scale")}
+      else{bar.removeAttribute("aria-valuenow");bar.setAttribute("aria-valuetext","No level reading")}
+    }
     mark(meter,"live",metered);mark(meter,"clipping",metered&&!!live.classList?.contains("clipping"));
     flag(clip,"hidden",!(metered&&get("levelsClip")&&!get("levelsClip").hidden));
     text(levels,live&&!live.hidden&&reading?reading:"No level reading yet");
