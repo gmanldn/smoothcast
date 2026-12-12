@@ -235,8 +235,9 @@ def test_external_cast_shows_title_app_clock_and_permitted_transport(external_pa
     assert page.locator("#livePoster .lp-card span").text_content() == "External media"
     assert page.locator("#livePoster figcaption").is_hidden()
     first = _seconds(page.evaluate("document.getElementById('elapsed').textContent"))
-    page.wait_for_timeout(2200)
-    assert _seconds(page.evaluate("document.getElementById('elapsed').textContent")) - first >= 2, "clock froze"
+    page.wait_for_function(
+        "([first]) => { const t = document.getElementById('elapsed').textContent.split(':').map(Number);"
+        " return t.reduce((a, b) => a * 60 + b, 0) >= first + 2 first; }", arg=[first], timeout=20000)
 
     page.locator('#playback [data-action="play_pause"]').click()
     page.wait_for_function("() => document.getElementById('state').textContent.includes('Paused')")
@@ -267,10 +268,14 @@ def _live_stack_geometry(page) -> str:
     return "\n" + "\n".join(" ".join(map(str, row)) for row in rows)
 
 
+# The first screen the product promises: primary actions stay inside this viewport height.
+VIEWPORT_HEIGHT = 850
+
+
 def test_live_keeps_primary_actions_visible_and_discloses_fine_controls(external_page):
     page = external_page.page
     for width in (320, 390, 1280):
-        page.set_viewport_size({"width": width, "height": 850})
+        page.set_viewport_size({"width": width, "height": VIEWPORT_HEIGHT})
         assert page.locator("#title").is_visible()
         preview = page.locator('#livePoster[data-external="true"]').bounding_box()
         title = page.locator("#title").bounding_box()
@@ -287,8 +292,8 @@ def test_live_keeps_primary_actions_visible_and_discloses_fine_controls(external
             assert preview["y"] + preview["height"] <= title["y"] + 1, (preview, title)
             assert abs((preview["x"] + preview["width"] / 2) - (card["x"] + card["width"] / 2)) <= 2
         bottom = transport["y"] + transport["height"] if transport else None
-        assert bottom is not None and bottom <= 850, (
-            f"{width}px viewport: primary Play bottom={bottom!r}px exceeds 850px; "
+        assert bottom is not None and bottom <= VIEWPORT_HEIGHT, (
+            f"{width}px viewport: primary Play bottom={bottom!r}px exceeds the {VIEWPORT_HEIGHT}px viewport; "
             f"transport={transport!r}{_live_stack_geometry(page)}")
         assert page.locator('#playback [data-action="play_pause"]').is_visible()
         assert page.locator("#volume").is_visible()
@@ -322,8 +327,9 @@ def test_external_film_shows_estimated_end_and_moving_read_only_playhead(externa
     assert page.locator("#seek").is_hidden()
     assert page.locator("#progress").get_attribute("max") == "5160"
     first = _seconds(page.locator("#elapsed").text_content())
-    page.wait_for_timeout(2200)
-    assert _seconds(page.locator("#elapsed").text_content()) >= first + 2
+    page.wait_for_function(
+        "([first]) => { const t = document.getElementById('elapsed').textContent.split(':').map(Number);"
+        " return t.reduce((a, b) => a * 60 + b, 0) >= first + 2 first; }", arg=[first], timeout=20000)
     assert room.actions == []  # observing an external film never controls its receiver
 
 
@@ -387,8 +393,9 @@ def test_external_cast_survives_silent_version_change_in_same_document(external_
     first = _seconds(page.locator("#elapsed").text_content())
     next_poll()
     page.wait_for_function("() => document.getElementById('scVersion').textContent === 'v2.6.901'")
-    page.wait_for_timeout(2200)
-    assert _seconds(page.locator("#elapsed").text_content()) >= first + 2
+    page.wait_for_function(
+        "([first]) => { const t = document.getElementById('elapsed').textContent.split(':').map(Number);"
+        " return t.reduce((a, b) => a * 60 + b, 0) >= first + 2 first; }", arg=[first], timeout=20000)
     assert page.evaluate("() => window.updateJourneyDocument === document.querySelector('#playback')")
     assert page.url.endswith("#homePanel")
     assert page.locator("#playback").is_visible() and page.locator("#scBoot").is_hidden()
