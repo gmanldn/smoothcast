@@ -272,3 +272,34 @@ def test_reader_parses_per_channel_peak_levels(tmp_path):
     reader.poll()
     reader.finish()
     assert reader.records[0]["pl"] == -3.5 and reader.records[0]["pr"] == audio_monitor.FLOOR_DB
+
+
+def test_real_ffmpeg_reports_independent_channel_peaks_through_the_meter(tmp_path):
+    """Measured end to end: a generated stereo file with L 20 dB louder than R."""
+    import shutil
+    import subprocess
+    import time
+    import pytest
+    import live_levels
+    if not shutil.which("ffmpeg"):
+        pytest.skip("ffmpeg not installed")
+    wav = tmp_path / "asym.wav"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=f=440:d=2:sample_rate=44100",
+                    "-f", "lavfi", "-i", "sine=f=660:d=2:sample_rate=44100,volume=0.1",
+                    "-filter_complex", "[0][1]amerge=inputs=2", str(wav)], check=True, timeout=60)
+    monitor = AudioMonitor()
+    try:
+        monitor.start(wav, ["volume=-6dB"])
+        deadline = time.monotonic() + 30
+        while monitor.analyzed_until < 1.0 and time.monotonic() < deadline:
+            time.sleep(0.05)
+        sample = monitor.sample_at(0.5)
+    finally:
+        monitor.stop()
+    assert sample is not None and sample.out_peak_l is not None and sample.out_peak_r is not None
+    assert sample.out_peak_l - sample.out_peak_r == pytest.approx(20.0, abs=0.5)
+    assert sample.out_peak_l == pytest.approx(sample.in_peak - 6.0, abs=0.5)  # the chain's -6 dB, measured
+    meter = live_levels.Meter()
+    meter.update(sample, now=0.0)
+    payload = meter.payload(now=0.1)
+    assert payload["peak_l"] - payload["peak_r"] == pytest.approx(20.0, abs=0.6)
