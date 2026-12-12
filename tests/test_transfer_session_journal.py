@@ -1,4 +1,7 @@
 import itertools
+import json
+
+import pytest
 
 from src import transfer_session as T
 from src.transfer_journal import TransferJournal
@@ -71,3 +74,40 @@ def test_a_digest_mismatch_after_restart_still_fails_the_transfer(tmp_path):
     again.s[v["id"]]["state"] = "buffering"
     again.s[v["id"]]["received_bytes"] = 10
     assert again.finalise("o", v["id"], "b" * 64)[0] == 422
+
+
+@pytest.mark.parametrize("meta", ["null", "[]", "1", '"x"', "true", '[[1,[2,{"a":null}]]]', "{}", '{"id":"t1"}', '{"id":"t1","fp":5,"owner":"o","op":"x","durable_bytes":0}', '{"id":"t1","fp":["a"]}'])
+def test_unusable_meta_is_dropped_not_fatal(tmp_path, meta):
+    j = TransferJournal(tmp_path / "j.db")
+    j.begin("t1", owner="o", size=10, digest=None, meta=meta)
+    s = T.Transfers(lambda: 1000.0, journal=j)
+    assert s.s == {} and "t1" not in j.restore()
+
+
+
+def _good_meta(tmp_path):
+    n = itertools.count(1)
+    j = TransferJournal(tmp_path / "src.db")
+    s = T.Transfers(lambda: 1000.0, rng=lambda: f"{next(n):032x}", journal=j)
+    _, v = s.create("o", {"intent": "queue", "client_op_id": "op1", "name": "a.mkv", "size": 100,
+                          "media_type": "video/x-matroska"}, [{"id": "a", "online": True, "load": 0.5}])
+    return v["id"], j.restore()[v["id"]]["meta"]
+
+
+@pytest.mark.parametrize("field", ["fp", "owner", "op", "size"])
+def test_meta_missing_one_required_field_is_dropped(tmp_path, field):
+    tid, meta = _good_meta(tmp_path)
+    x = json.loads(meta)
+    del x[field]
+    j = TransferJournal(tmp_path / "j.db")
+    j.begin(tid, owner="o", size=100, digest=None, meta=json.dumps(x))
+    assert T.Transfers(lambda: 1000.0, journal=j).s == {} and j.restore() == {}
+
+
+def test_meta_naming_another_transfer_is_dropped_and_a_good_row_survives(tmp_path):
+    tid, meta = _good_meta(tmp_path)
+    j = TransferJournal(tmp_path / "j.db")
+    j.begin("other", owner="o", size=100, digest=None, meta=meta)   # meta says tid, row says other
+    j.begin(tid, owner="o", size=100, digest=None, meta=meta)
+    s = T.Transfers(lambda: 1000.0, journal=j)
+    assert list(s.s) == [tid] and list(j.restore()) == [tid]
