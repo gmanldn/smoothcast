@@ -35,6 +35,10 @@ PRESETS: dict[str, tuple[str, dict[str, float]]] = {
     "music_gentle": ("Music gentle", dict(threshold_db=-12, ratio=1.5, attack_ms=40, release_ms=400,
                                           knee_db=4, mix=0.6, makeup_db=1)),
 }
+CUSTOM = "custom"
+# Config key and display unit for each adjustable value (the saved Custom preset, #6225).
+UNITS = {"threshold_db": "dB", "ratio": ":1", "attack_ms": "ms", "release_ms": "ms",
+         "knee_db": "dB", "mix": "", "makeup_db": "dB", "output_gain_db": "dB"}
 PROFILES = ("original", "dialogue", "night")
 PROFILE_PRESET = {"dialogue": "broadcast", "night": "custom"}
 NIGHT = dict(threshold_db=-32, ratio=5, attack_ms=10, release_ms=200, makeup_db=6)
@@ -51,6 +55,18 @@ def clamp(settings) -> dict[str, float]:
             value = default
         out[key] = max(low, min(high, value)) if math.isfinite(value) else default
     return out
+
+
+def config_key(name: str) -> str:
+    return "compressor_" + name
+
+
+def custom_from_config(cfg) -> dict[str, float]:
+    """The saved Custom values from flat ``compressor_*`` config keys, clamped."""
+    source = cfg if isinstance(cfg, dict) else {}
+    return clamp({name: source.get(config_key(name)) for name in RANGES
+                  if isinstance(source.get(config_key(name)), (int, float))
+                  and not isinstance(source.get(config_key(name)), bool)})
 
 
 def settings_for(preset, custom=None) -> dict[str, float]:
