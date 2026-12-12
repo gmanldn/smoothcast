@@ -12,6 +12,7 @@ Only title, length, position, paused and speed leave the tab; never its address.
 from __future__ import annotations
 
 import json
+import uuid
 from pathlib import Path
 
 VERSION = "1.0.0"
@@ -549,9 +550,15 @@ def write(folder: Path) -> Path:
                 continue
         except OSError:
             pass
-        scratch = folder / (name + ".new")
-        scratch.write_bytes(data)
-        scratch.replace(target)
+        # A unique scratch name keeps concurrent writers from mixing bytes, and a
+        # failed write leaves neither debris nor a damaged copy of the target.
+        scratch = folder / f"{name}.{uuid.uuid4().hex[:8]}.new"
+        try:
+            scratch.write_bytes(data)
+            scratch.replace(target)
+        except BaseException:
+            scratch.unlink(missing_ok=True)
+            raise
     return folder
 
 
