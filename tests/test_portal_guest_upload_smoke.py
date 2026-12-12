@@ -875,3 +875,72 @@ def test_throttled_upload_progress_cadence_is_steady_and_coalesced(guest_room, m
     assert p95 < 1000, f"p95 progress gap {p95:.0f} ms at {width}px"
     print(f"#570 width={width}: first-response p95={first_response_p95:.0f} ms; "
           f"progress-gap p95={p95:.0f} ms; heartbeat-max={max_heartbeat_delay:.0f} ms")
+
+
+@pytest.mark.skipif(os.environ.get("SMOOTHCAST_BROWSER_SMOKE") != "1",
+                    reason="explicit opt-in: installed Playwright Chromium")
+def test_room_media_delete_converges_across_browsers_and_reload(guest_room, tmp_path):
+    """#5470: Delete + confirm in one browser clears the other; reload keeps it gone."""
+    import hashlib
+    import media_catalogue
+    import portal_pool
+    import share_ledger as sl
+    from playwright.sync_api import expect, sync_playwright
+
+    rig, uploads, _deliveries = guest_room
+    upload_id = "d" * 32
+    payload = b"room media"
+    stored = tmp_path / "uploads" / (upload_id + ".mkv")
+    stored.write_bytes(payload)
+    uploads._media_catalogue().put(media_catalogue.MediaRecord(
+        upload_id, hashlib.sha256(payload).hexdigest(), len(payload),
+        "Film.mkv", "published", upload_id))
+    ledger = portal_pool.ledger_for(rig.server)
+    ledger.note_started(upload_id, "Film.mkv", len(payload), "Alice", "alice")
+    ledger.note_complete(upload_id)
+    assert sl.entry_id(upload_id)
+    origin = f"http://{rig.host}"
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True)
+        pages = []
+        try:
+            for name in ("Alice", "Bob"):
+                context = browser.new_context(viewport={"width": 390, "height": 844},
+                                              service_workers="block")
+                page = context.new_page()
+                page.set_default_timeout(15000)
+                page.route("**/*", lambda route: route.continue_()
+                           if route.request.url.startswith(origin + "/") else route.abort())
+                page.goto(origin + "/", wait_until="domcontentloaded")
+                page.locator("#name").fill(name)
+                page.locator("#loginForm button").click()
+                page.locator('nav a[href="#mediaPanel"]').first.click()
+                expect(page.locator("#mediaList")).to_contain_text("Film.mkv")
+                pages.append(page)
+            alice, bob = pages
+            delete = bob.locator('#mediaList button[aria-label="Delete Film.mkv from the room"]')
+            expect(delete).to_be_visible()
+            dialogs = []
+
+            def decline_then_accept(dialog):
+                dialogs.append(dialog.message)
+                dialog.dismiss() if len(dialogs) == 1 else dialog.accept()
+
+            bob.on("dialog", decline_then_accept)
+            delete.click()  # cancelling the confirm keeps the media
+            expect(bob.locator("#mediaList")).to_contain_text("Film.mkv")
+            assert stored.exists() and len(dialogs) == 1
+            assert "for everyone" in dialogs[0]
+            delete.click()
+            expect(bob.locator("#mediaList")).not_to_contain_text("Film.mkv")
+            assert len(dialogs) == 2 and not stored.exists()
+            # The other participant converges through the normal refresh, no reload.
+            alice.locator('nav a[href="#homePanel"]').first.click()
+            alice.locator('nav a[href="#mediaPanel"]').first.click()
+            expect(alice.locator("#mediaList")).not_to_contain_text("Film.mkv", timeout=20000)
+            for page in pages:
+                page.reload(wait_until="domcontentloaded")
+                page.locator('nav a[href="#mediaPanel"]').first.click()
+                expect(page.locator("#mediaList")).not_to_contain_text("Film.mkv")
+        finally:
+            browser.close()
