@@ -5,105 +5,105 @@
   "Browser shard": {
    "linux": {
     "execution_max_s": 245,
-    "execution_min": 10,
+    "execution_min": 6,
     "execution_p95_s": 140,
-    "job_min": 18,
+    "job_min": 11,
     "samples": 131,
     "startup_max_s": 105,
-    "startup_min": 5,
+    "startup_min": 4,
     "startup_p95_s": 101,
     "upload_max_s": 5,
-    "upload_min": 3,
+    "upload_min": 1,
     "upload_p95_s": 3
    }
   },
   "Close verified tickets": {
    "linux": {
     "execution_max_s": 191,
-    "execution_min": 10,
+    "execution_min": 6,
     "execution_p95_s": 163,
-    "job_min": 18,
+    "job_min": 9,
     "samples": 36,
     "startup_max_s": 12,
-    "startup_min": 5,
+    "startup_min": 2,
     "startup_p95_s": 11,
     "upload_max_s": 3,
-    "upload_min": 3,
+    "upload_min": 1,
     "upload_p95_s": 3
    }
   },
   "Plan qualification": {
    "linux": {
     "execution_max_s": 7,
-    "execution_min": 10,
+    "execution_min": 1,
     "execution_p95_s": 6,
-    "job_min": 18,
+    "job_min": 4,
     "samples": 83,
     "startup_max_s": 11,
-    "startup_min": 5,
+    "startup_min": 2,
     "startup_p95_s": 10,
     "upload_max_s": 1,
-    "upload_min": 3,
+    "upload_min": 1,
     "upload_p95_s": 1
    }
   },
   "Queue newest develop after qualification": {
    "linux": {
     "execution_max_s": 12,
-    "execution_min": 10,
+    "execution_min": 1,
     "execution_p95_s": 7,
-    "job_min": 18,
+    "job_min": 4,
     "samples": 36,
     "startup_max_s": 1,
-    "startup_min": 5,
+    "startup_min": 2,
     "startup_p95_s": 1,
     "upload_max_s": 1,
-    "upload_min": 3,
+    "upload_min": 1,
     "upload_p95_s": 1
    }
   },
   "Record qualification outcome": {
    "linux": {
     "execution_max_s": 1,
-    "execution_min": 10,
+    "execution_min": 1,
     "execution_p95_s": 1,
-    "job_min": 18,
+    "job_min": 4,
     "samples": 36,
     "startup_max_s": 3,
-    "startup_min": 5,
+    "startup_min": 2,
     "startup_p95_s": 2,
     "upload_max_s": 5,
-    "upload_min": 3,
+    "upload_min": 1,
     "upload_p95_s": 5
    }
   },
   "Regressions / Classify release bump": {
    "linux": {
     "execution_max_s": 21,
-    "execution_min": 10,
+    "execution_min": 1,
     "execution_p95_s": 12,
-    "job_min": 18,
+    "job_min": 4,
     "samples": 36,
     "startup_max_s": 10,
-    "startup_min": 5,
+    "startup_min": 2,
     "startup_p95_s": 10,
     "upload_max_s": 1,
-    "upload_min": 3,
+    "upload_min": 1,
     "upload_p95_s": 1
    }
   },
   "Regressions / Native artifact qualification (Linux, macOS, Windows and Wine) / PyInstaller / Linux": {
    "linux": {
     "execution_max_s": 59,
-    "execution_min": 10,
+    "execution_min": 2,
     "execution_p95_s": 58,
-    "job_min": 18,
+    "job_min": 6,
     "samples": 35,
     "startup_max_s": 67,
-    "startup_min": 5,
+    "startup_min": 3,
     "startup_p95_s": 61,
     "upload_max_s": 4,
-    "upload_min": 3,
+    "upload_min": 1,
     "upload_p95_s": 4
    }
   },
@@ -112,320 +112,320 @@
     "execution_max_s": 318,
     "execution_min": 11,
     "execution_p95_s": 304,
-    "job_min": 19,
+    "job_min": 14,
     "samples": 34,
     "startup_max_s": 11,
-    "startup_min": 5,
+    "startup_min": 2,
     "startup_p95_s": 11,
     "upload_max_s": 17,
-    "upload_min": 3,
+    "upload_min": 1,
     "upload_p95_s": 14
    }
   },
   "Regressions / Native artifact qualification (Linux, macOS, Windows and Wine) / PyInstaller / macOS": {
    "macos": {
     "execution_max_s": 103,
-    "execution_min": 10,
+    "execution_min": 4,
     "execution_p95_s": 100,
-    "job_min": 18,
+    "job_min": 7,
     "samples": 30,
     "startup_max_s": 58,
-    "startup_min": 5,
+    "startup_min": 2,
     "startup_p95_s": 48,
     "upload_max_s": 10,
-    "upload_min": 3,
+    "upload_min": 1,
     "upload_p95_s": 10
    }
   },
   "Regressions / Native artifact qualification (Linux, macOS, Windows and Wine) / Windows MSI / A-B upgrade and downgrade rejection": {
    "windows": {
     "execution_max_s": 54,
-    "execution_min": 10,
+    "execution_min": 2,
     "execution_p95_s": 50,
-    "job_min": 18,
+    "job_min": 5,
     "samples": 34,
     "startup_max_s": 16,
-    "startup_min": 5,
+    "startup_min": 2,
     "startup_p95_s": 12,
     "upload_max_s": 11,
-    "upload_min": 3,
+    "upload_min": 1,
     "upload_p95_s": 11
    }
   },
   "Regressions / Native artifact qualification (Linux, macOS, Windows and Wine) / Windows MSI / Wine lifecycle": {
    "linux": {
     "execution_max_s": 233,
-    "execution_min": 10,
+    "execution_min": 8,
     "execution_p95_s": 218,
-    "job_min": 18,
+    "job_min": 11,
     "samples": 34,
     "startup_max_s": 9,
-    "startup_min": 5,
+    "startup_min": 2,
     "startup_p95_s": 8,
     "upload_max_s": 16,
-    "upload_min": 3,
+    "upload_min": 1,
     "upload_p95_s": 12
    }
   },
   "Regressions / Native artifact qualification (Linux, macOS, Windows and Wine) / Windows MSI / adverse conditions": {
    "windows": {
     "execution_max_s": 39,
-    "execution_min": 10,
+    "execution_min": 2,
     "execution_p95_s": 35,
-    "job_min": 18,
+    "job_min": 8,
     "samples": 34,
     "startup_max_s": 160,
     "startup_min": 5,
     "startup_p95_s": 148,
     "upload_max_s": 12,
-    "upload_min": 3,
+    "upload_min": 1,
     "upload_p95_s": 11
    }
   },
   "Regressions / Native artifact qualification (Linux, macOS, Windows and Wine) / Windows MSI / install repair uninstall": {
    "windows": {
     "execution_max_s": 0,
-    "execution_min": 10,
+    "execution_min": 1,
     "execution_p95_s": 0,
-    "job_min": 18,
+    "job_min": 4,
     "samples": 34,
     "startup_max_s": 54,
-    "startup_min": 5,
+    "startup_min": 2,
     "startup_p95_s": 53,
     "upload_max_s": 25,
-    "upload_min": 3,
+    "upload_min": 1,
     "upload_p95_s": 9
    }
   },
   "Verify / Dependency audit": {
    "linux": {
     "execution_max_s": 19,
-    "execution_min": 10,
+    "execution_min": 1,
     "execution_p95_s": 18,
-    "job_min": 18,
+    "job_min": 4,
     "samples": 36,
     "startup_max_s": 16,
-    "startup_min": 5,
+    "startup_min": 2,
     "startup_p95_s": 15,
     "upload_max_s": 1,
-    "upload_min": 3,
+    "upload_min": 1,
     "upload_p95_s": 1
    }
   },
   "Verify / FFmpeg MKV/SRT runtime integration": {
    "linux": {
     "execution_max_s": 12,
-    "execution_min": 10,
+    "execution_min": 1,
     "execution_p95_s": 11,
-    "job_min": 18,
+    "job_min": 5,
     "samples": 36,
     "startup_max_s": 64,
-    "startup_min": 5,
+    "startup_min": 3,
     "startup_p95_s": 63,
     "upload_max_s": 1,
-    "upload_min": 3,
+    "upload_min": 1,
     "upload_p95_s": 1
    }
   },
   "Verify / Fake Cast reliability benchmark": {
    "linux": {
     "execution_max_s": 3,
-    "execution_min": 10,
+    "execution_min": 1,
     "execution_p95_s": 3,
-    "job_min": 18,
+    "job_min": 4,
     "samples": 36,
     "startup_max_s": 23,
-    "startup_min": 5,
+    "startup_min": 2,
     "startup_p95_s": 20,
     "upload_max_s": 2,
-    "upload_min": 3,
+    "upload_min": 1,
     "upload_p95_s": 2
    }
   },
   "Verify / Fast syntax": {
    "linux": {
     "execution_max_s": 21,
-    "execution_min": 10,
+    "execution_min": 1,
     "execution_p95_s": 19,
-    "job_min": 18,
+    "job_min": 4,
     "samples": 35,
     "startup_max_s": 16,
-    "startup_min": 5,
+    "startup_min": 2,
     "startup_p95_s": 15,
     "upload_max_s": 2,
-    "upload_min": 3,
+    "upload_min": 1,
     "upload_p95_s": 1
    }
   },
   "Verify / Installed wheel contract": {
    "linux": {
     "execution_max_s": 0,
-    "execution_min": 10,
+    "execution_min": 1,
     "execution_p95_s": 0,
-    "job_min": 18,
+    "job_min": 4,
     "samples": 35,
     "startup_max_s": 26,
-    "startup_min": 5,
+    "startup_min": 2,
     "startup_p95_s": 23,
     "upload_max_s": 4,
-    "upload_min": 3,
+    "upload_min": 1,
     "upload_p95_s": 4
    },
    "macos": {
     "execution_max_s": 0,
-    "execution_min": 10,
+    "execution_min": 1,
     "execution_p95_s": 0,
-    "job_min": 18,
+    "job_min": 4,
     "samples": 32,
     "startup_max_s": 27,
-    "startup_min": 5,
+    "startup_min": 2,
     "startup_p95_s": 26,
     "upload_max_s": 10,
-    "upload_min": 3,
+    "upload_min": 1,
     "upload_p95_s": 9
    },
    "windows": {
     "execution_max_s": 0,
-    "execution_min": 10,
+    "execution_min": 1,
     "execution_p95_s": 0,
-    "job_min": 18,
+    "job_min": 4,
     "samples": 35,
     "startup_max_s": 64,
-    "startup_min": 5,
+    "startup_min": 2,
     "startup_p95_s": 48,
     "upload_max_s": 14,
-    "upload_min": 3,
+    "upload_min": 1,
     "upload_p95_s": 14
    }
   },
   "Verify / Mesh protocol safety": {
    "linux": {
     "execution_max_s": 13,
-    "execution_min": 10,
+    "execution_min": 1,
     "execution_p95_s": 13,
-    "job_min": 18,
+    "job_min": 4,
     "samples": 36,
     "startup_max_s": 22,
-    "startup_min": 5,
+    "startup_min": 2,
     "startup_p95_s": 19,
     "upload_max_s": 1,
-    "upload_min": 3,
+    "upload_min": 1,
     "upload_p95_s": 1
    }
   },
   "Verify / Ruff lint": {
    "linux": {
     "execution_max_s": 1,
-    "execution_min": 10,
+    "execution_min": 1,
     "execution_p95_s": 1,
-    "job_min": 18,
+    "job_min": 4,
     "samples": 36,
     "startup_max_s": 18,
-    "startup_min": 5,
+    "startup_min": 2,
     "startup_p95_s": 18,
     "upload_max_s": 4,
-    "upload_min": 3,
+    "upload_min": 1,
     "upload_p95_s": 4
    }
   },
   "Verify / Search performance gates": {
    "linux": {
     "execution_max_s": 34,
-    "execution_min": 10,
+    "execution_min": 2,
     "execution_p95_s": 34,
-    "job_min": 18,
+    "job_min": 5,
     "samples": 36,
     "startup_max_s": 21,
-    "startup_min": 5,
+    "startup_min": 2,
     "startup_p95_s": 20,
     "upload_max_s": 3,
-    "upload_min": 3,
+    "upload_min": 1,
     "upload_p95_s": 3
    }
   },
   "Verify / Setup contract": {
    "linux": {
     "execution_max_s": 12,
-    "execution_min": 10,
+    "execution_min": 1,
     "execution_p95_s": 11,
-    "job_min": 18,
+    "job_min": 4,
     "samples": 36,
     "startup_max_s": 17,
-    "startup_min": 5,
+    "startup_min": 2,
     "startup_p95_s": 16,
     "upload_max_s": 5,
-    "upload_min": 3,
+    "upload_min": 1,
     "upload_p95_s": 5
    },
    "macos": {
     "execution_max_s": 12,
-    "execution_min": 10,
+    "execution_min": 1,
     "execution_p95_s": 11,
-    "job_min": 18,
+    "job_min": 4,
     "samples": 31,
     "startup_max_s": 12,
-    "startup_min": 5,
+    "startup_min": 2,
     "startup_p95_s": 11,
     "upload_max_s": 15,
-    "upload_min": 3,
+    "upload_min": 1,
     "upload_p95_s": 11
    },
    "windows": {
     "execution_max_s": 27,
-    "execution_min": 10,
+    "execution_min": 1,
     "execution_p95_s": 27,
-    "job_min": 18,
+    "job_min": 4,
     "samples": 36,
     "startup_max_s": 21,
-    "startup_min": 5,
+    "startup_min": 2,
     "startup_p95_s": 20,
     "upload_max_s": 25,
-    "upload_min": 3,
+    "upload_min": 1,
     "upload_p95_s": 15
    }
   },
   "Verify / Startup import budget": {
    "linux": {
     "execution_max_s": 2,
-    "execution_min": 10,
+    "execution_min": 1,
     "execution_p95_s": 1,
-    "job_min": 18,
+    "job_min": 4,
     "samples": 36,
     "startup_max_s": 24,
-    "startup_min": 5,
+    "startup_min": 2,
     "startup_p95_s": 23,
     "upload_max_s": 1,
-    "upload_min": 3,
+    "upload_min": 1,
     "upload_p95_s": 1
    }
   },
   "Verify / Test lane": {
    "linux": {
     "execution_max_s": 1,
-    "execution_min": 10,
+    "execution_min": 1,
     "execution_p95_s": 1,
-    "job_min": 18,
+    "job_min": 4,
     "samples": 36,
     "startup_max_s": 11,
-    "startup_min": 5,
+    "startup_min": 2,
     "startup_p95_s": 11,
     "upload_max_s": 1,
-    "upload_min": 3,
+    "upload_min": 1,
     "upload_p95_s": 1
    }
   },
   "Verify / Type check": {
    "linux": {
     "execution_max_s": 5,
-    "execution_min": 10,
+    "execution_min": 1,
     "execution_p95_s": 5,
-    "job_min": 18,
+    "job_min": 4,
     "samples": 31,
     "startup_max_s": 25,
-    "startup_min": 5,
+    "startup_min": 2,
     "startup_p95_s": 21,
     "upload_max_s": 3,
-    "upload_min": 3,
+    "upload_min": 1,
     "upload_p95_s": 1
    }
   }
