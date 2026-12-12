@@ -18,6 +18,7 @@ well-formed test ids are ever written.
 """
 from __future__ import annotations
 
+import json
 import re
 from typing import Callable, Optional
 
@@ -32,6 +33,11 @@ _SHA = re.compile(r"^[0-9a-f]{40}$")
 _VERSION = re.compile(r"^\d+\.\d+\.\d+$")
 
 Api = Callable[..., object]
+
+if __package__:
+    from .promotion_state import StateError, _empty
+else:
+    from promotion_state import StateError, _empty
 
 
 def _url(value) -> Optional[str]:
@@ -58,18 +64,32 @@ class Gatekeeper:
 
     def _issue(self) -> int:
         if self._number is None:
-            found = self._api(f"repos/{self._repo}/issues?state=open&labels={GATEKEEPER_LABEL}&per_page=10")
-            numbers = sorted(i["number"] for i in found if "pull_request" not in i)
-            if numbers:
-                self._number = numbers[0]
+            # Closed or duplicate records are not evidence of a fresh system.
+            found = self._api(f"repos/{self._repo}/issues?state=all&labels={GATEKEEPER_LABEL}&per_page=10")
+            if not isinstance(found, list) or len(found) >= 10:
+                raise StateError("gatekeeper issue discovery incomplete")
+            issues = [i for i in found if "pull_request" not in i]
+            if len(issues) > 1:
+                raise StateError("multiple promotion gatekeeper issues; refusing to choose")
+            if issues:
+                issue = issues[0]
+                if issue.get("state") != "open" or issue.get("title") != GATEKEEPER_TITLE:
+                    raise StateError("gatekeeper issue closed or identity invalid")
+                self._number = issue["number"]
             else:
+                # An empty body must never mean IDLE, even on the first read.
+                body = _render_status({"state": "IDLE"}) + _BEGIN + json.dumps(_empty()) + _END
                 self._number = self._api(
                     f"repos/{self._repo}/issues", "POST",
-                    {"title": GATEKEEPER_TITLE, "body": "", "labels": [GATEKEEPER_LABEL]})["number"]
+                    {"title": GATEKEEPER_TITLE, "body": body, "labels": [GATEKEEPER_LABEL]})["number"]
         return self._number
 
     def _body(self) -> str:
-        return self._api(f"repos/{self._repo}/issues/{self._issue()}")["body"] or ""
+        issue = self._api(f"repos/{self._repo}/issues/{self._issue()}")
+        if (issue.get("state") != "open" or issue.get("title") != GATEKEEPER_TITLE
+                or not isinstance(issue.get("body"), str)):
+            raise StateError("gatekeeper issue closed or identity invalid")
+        return issue["body"]
 
     def _patch(self, body: str) -> None:
         self._api(f"repos/{self._repo}/issues/{self._issue()}", "PATCH", {"body": body})
@@ -78,14 +98,20 @@ class Gatekeeper:
     def _split(body: str) -> tuple:
         start = body.find(_BEGIN)
         end = body.rfind(_END)
-        if start < 0 or end < start:
-            return body, None
-        return body[:start], body[start + len(_BEGIN):end]
+        if (start < 0 or end < start + len(_BEGIN)
+                or body.count("promotion-state:begin") != 1
+                or body.count("promotion-state:end") != 1
+                or body[end + len(_END):].strip()):
+            raise StateError("gatekeeper state markers missing, damaged or ambiguous")
+        block = body[start + len(_BEGIN):end]
+        if not block.strip():
+            raise StateError("gatekeeper state block empty")
+        return body[:start], block
 
     def _publish(self, status: dict) -> None:
         header = _render_status(status)
         _, block = self._split(self._body())
-        self._patch(header + ("" if block is None else _BEGIN + block + _END))
+        self._patch(header + _BEGIN + block + _END)
 
 
 class _Store:
