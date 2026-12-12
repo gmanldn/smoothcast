@@ -12,6 +12,7 @@ import threading
 import time
 
 import cache_privacy
+import sqlite_busy
 from media_identity import identity_key, programme_key
 from external_identify import MIN_IDENTITY_CONFIDENCE, canonical_identity
 
@@ -227,8 +228,8 @@ class MetadataCache:
         if not self.path.is_file() or self.path.is_symlink():
             return None
         try:
-            with closing(sqlite3.connect(self.path.absolute().as_uri() + "?mode=ro",
-                                         uri=True, timeout=0.15)) as db:
+            with closing(sqlite_busy.connect_bounded(
+                    self.path.absolute().as_uri() + "?mode=ro", "interactive", uri=True)) as db:
                 return db.execute(sql, args).fetchone()
         except (sqlite3.Error, OSError, ValueError, TypeError):
             return None
@@ -332,8 +333,8 @@ class MetadataCache:
         tokens = query.split()[:8]
         match = " AND ".join(f'"{token}"*' for token in tokens)
         try:
-            with closing(sqlite3.connect(self.path.absolute().as_uri() + "?mode=ro",
-                                         uri=True, timeout=0.15)) as db:
+            with closing(sqlite_busy.connect_bounded(
+                    self.path.absolute().as_uri() + "?mode=ro", "interactive", uri=True)) as db:
                 rows = []
                 if _has_fts(db):
                     rows = db.execute("""SELECT m.metadata, m.observed_at, m.expires_at, m.metadata_revision
@@ -367,7 +368,7 @@ class MetadataCache:
             return False
         try:
             cache_privacy.ensure_private_directory(self.path.parent)
-            with closing(sqlite3.connect(self.path, timeout=0.15)) as db, db:
+            with closing(sqlite_busy.connect_bounded(self.path, "interactive")) as db, db:
                 _schema(db)
                 # An expired record no longer owns the identity. Remove it
                 # before a legacy promotion can be considered.
