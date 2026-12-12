@@ -19,6 +19,7 @@ import json
 import math
 import re
 import secrets
+import select
 import socket
 import sys
 import threading
@@ -1350,6 +1351,18 @@ class _Handler(BaseHTTPRequestHandler):
         finally:
             self.server.release_event_stream(participant_id)
 
+    def _client_gone(self) -> bool:
+        """Has the event-stream client closed its end? A stream sends nothing after its request.
+
+        Without this a vanished phone holds its slot until the next ping write fails
+        (EVENT_PING_SECONDS), and its immediate reconnect is refused with 429.
+        """
+        try:
+            readable, _, _ = select.select([self.connection], [], [], 0)
+            return bool(readable) and self.connection.recv(1, socket.MSG_PEEK) == b""
+        except (OSError, ValueError):
+            return True
+
     def _serve_events(self, session_token: str | None, participant_id: str) -> None:
         # Capture the wake cursor BEFORE building the first payload. A newer
         # publication during enrichment must wake the stream after first paint,
@@ -1400,7 +1413,7 @@ class _Handler(BaseHTTPRequestHandler):
                         return
                 elif server.stopping.wait(EVENT_POLL_SECONDS):
                     return
-                if server.session_participant(self._cookie_token()) is None:
+                if server.session_participant(self._cookie_token()) is None or self._client_gone():
                     return
                 now = clock()
                 seen, version = version, self._status_version()
