@@ -152,3 +152,21 @@ def test_manual_master_changes_actual_decoded_audio(key, gain, frequency, expect
     assert 20 * math.log10(rms(filters, frequency) / rms([], frequency)) == pytest.approx(expected, abs=tolerance)
     if key in ("strip_bass", "strip_top"):
         assert 20 * math.log10(rms(filters, 1000) / rms([], 1000)) == pytest.approx(0, abs=0.5)
+
+
+def test_eq_settings_defaults_are_neutral_and_validated():
+    import config_defaults
+    import parametric_eq as eq
+    import settings
+    d = settings.AudioSettings.from_config({})
+    assert (d.eq_preset, d.eq_bypass) == ("flat", False)
+    assert eq.filter_args(d.eq_preset, d.eq_curve(), d.eq_bypass) == []
+    assert config_defaults.DEFAULTS["eq_preset"] == "flat" and config_defaults.DEFAULTS["eq_bypass"] is False
+    bad = settings.AudioSettings.from_config({"eq_preset": "nope", "eq_bypass": "yes", "eq_bands": "x"})
+    assert (bad.eq_preset, bad.eq_bypass, bad.eq_curve()) == ("flat", False, eq.PRESETS["flat"][1])
+    wild = [{"type": "peak", "freq": 1e9, "gain": 99, "q": -1}] + [eq.band()] * 5
+    got = settings.AudioSettings.from_config({"eq_preset": "custom", "eq_bands": wild, "eq_bypass": True})
+    assert got.eq_preset == "custom" and got.eq_bypass is True
+    assert got.eq_curve()[0]["freq"] == eq.FREQ_MAX and got.eq_curve()[0]["gain"] == eq.GAIN_MAX_DB
+    assert eq.filter_args(got.eq_preset, got.eq_curve(), got.eq_bypass) == []
+    assert settings.AudioSettings.from_config({"eq_preset": "speech"}).eq_preset == "speech"

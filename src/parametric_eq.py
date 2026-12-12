@@ -41,6 +41,19 @@ PRESETS: dict[str, tuple[str, list[dict]]] = {
                                   band("peak", 6000, -1, 1.0), band("highshelf", 10000, 1.5, 0.707)]),
 }
 DEFAULT = "flat"
+CUSTOM = "custom"
+PRESETS.update({
+    "bass_boost": ("Bass boost", [band("highpass", 30, 0, 0.707), band("lowshelf", 110, 4, 0.707),
+                                  band("peak", 250, 1, 1.0), band("peak", 1500, 0, 1.0),
+                                  band("peak", 4000, 0, 1.0), band("highshelf", 10000, 0, 0.707)]),
+    "bright": ("Bright", [band("highpass", 30, 0, 0.707), band("lowshelf", 120, 0, 0.707),
+                          band("peak", 400, -1, 1.0), band("peak", 3000, 2, 1.0),
+                          band("peak", 6000, 2, 1.0), band("highshelf", 9000, 3, 0.707)]),
+    "night": ("Night", [band("highpass", 100, 0, 0.707), band("lowshelf", 120, -4, 0.707),
+                        band("peak", 400, 0, 1.0), band("peak", 2000, 1, 1.0),
+                        band("peak", 4000, 0, 1.0), band("highshelf", 8000, -3, 0.707)]),
+})
+ORDER = tuple(PRESETS)  # stable cycle order for the previous/next controls
 
 
 def _num(value, low, high, default) -> float:
@@ -70,6 +83,13 @@ def clamp(bands) -> list[dict]:
 
 def normalize(name) -> str:
     return name if isinstance(name, str) and name in PRESETS else DEFAULT
+
+
+def step_preset(name, step=1) -> str:
+    """Neighbouring preset, wrapping; a custom or unknown curve steps from flat."""
+    names = list(ORDER)
+    at = names.index(name) if name in names else 0
+    return names[(at + (1 if step >= 0 else -1)) % len(names)]
 
 
 def bands_for(name, custom=None) -> list[dict]:

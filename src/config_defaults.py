@@ -24,6 +24,10 @@ DEFAULTS: dict = {
     "strip_mid": 0.0,
     "strip_top": 0.0,
     "strip_trim": 0.0,
+    # Channel EQ (#6224): preset name or "custom"; flat emits no filter.
+    "eq_preset": "flat",
+    "eq_bypass": False,
+    "eq_bands": [],
     "subs": "auto",
     "subs_path": "",
     "subtitle_track_by_file": {},
