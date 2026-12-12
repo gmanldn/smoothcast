@@ -18,6 +18,7 @@ ALLOWED = {
     "test_major_browser_journeys_guest_smooth.py": 2,
     "test_major_browser_journeys_host_notice.py": 2,
     "test_major_browser_journeys_now_playing.py": 1,
+    "test_major_browser_journeys_mesh_room.py": 1,  # hold: a poll must not repaint a wrong mesh state (#5914)
     "test_major_browser_journeys_panes.py": 1,
     "test_major_browser_journeys_requests.py": 5,
     "test_major_browser_journeys_settings.py": 1,
@@ -32,12 +33,21 @@ ALLOWED = {
 }
 
 
+def fixed_waits(text: str) -> int:
+    """Calls to ``wait_for_timeout``, however the call is spaced (``wait_for_timeout (100)``)."""
+    return len(re.findall(r"wait_for_timeout\s*\(", text))
+
+
+def test_counter_sees_a_spaced_or_wrapped_call():
+    assert fixed_waits("page.wait_for_timeout(1)\npage.wait_for_timeout (2)\npage.wait_for_timeout\n(3)") == 3
+
+
 def test_fixed_browser_waits_only_fall():
     over = []
-    for path in sorted(TESTS.glob("test_*.py")):
+    for path in sorted(TESTS.rglob("test_*.py")):
         if path.name == pathlib.Path(__file__).name:
             continue
-        count = len(re.findall(r"wait_for_timeout\(", path.read_text(encoding="utf-8")))
+        count = fixed_waits(path.read_text(encoding="utf-8"))
         if count > ALLOWED.get(path.name, 0):
             over.append(f"{path.name}: {count} fixed waits, allowed {ALLOWED.get(path.name, 0)}")
     assert not over, ("poll for the condition (wait_for_function/expect) instead of a fixed "
