@@ -144,6 +144,7 @@ function chooseQueueUpload(){}
 async function post(){}
 function reloadForChangedBuild(){}
 function updateRolloverState(){}
+function updateRolloverExpected(){return false}
 """
     checks = r"""
 goHome({preventDefault(){calls.push(["prevent"])}});
