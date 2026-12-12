@@ -314,3 +314,17 @@ def test_every_setting_sits_in_one_named_card_with_a_takes_effect_badge(monkeypa
     card = card[:card.index("</section>")]
     assert card.count('id="audioSetting-future_audio"') == 1
     assert '<span class="audio-when now">Straight away</span>' in card
+
+
+def test_master_a_is_labelled_and_bus_b_is_honestly_unavailable_not_a_copy():
+    """#6226: one real output bus is Master A; B never shares A's ids, bars or values."""
+    html = PANEL
+    assert 'id="audioMeterLabel">Master A<' in html and 'id="audioMeterBLabel">Master B<' in html
+    assert ">PEAK</span>" in html
+    b = html.split('id="audioMeterB"', 1)[1].split('id="audioLevelsB"', 1)[0]
+    assert "audioMeterL" not in b and "audioMeterPeak" not in b and "levelsL" not in b
+    assert "aria-valuenow" not in b
+    assert "no separate bus B" in html
+    # The script never paints bus B, so a duplicated stream can not appear there.
+    script = audio.SCRIPT
+    assert "audioMeterB" not in script and "audioLevelsB" not in script
