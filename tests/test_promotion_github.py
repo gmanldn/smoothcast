@@ -365,3 +365,36 @@ def test_conclude_records_failing_ids_only_for_test_failures(gh):
     failure = machine(gh).status()["blocker"]["failure"]
     assert failure["lane"] == "browser" and failure["test_ids"] == ["t.mod::x"]
     assert diags.get("verify", []) == []
+
+
+def _job(name, *steps, conclusion="failure"):
+    return {"name": name, "conclusion": conclusion,
+            "steps": [{"name": n, "conclusion": c} for n, c in steps]}
+
+
+INSTALL = "Install headless Chromium and its system packages"
+
+
+def test_install_only_browser_failures_are_infrastructure_but_mixed_ones_are_not():
+    outage = _job("Browser shard (7)", (INSTALL, "failure"))
+    real = _job("Browser shard (8)", ("Run one complete partition of browser journeys", "failure"))
+    ok = _job("Browser shard (1)", conclusion="success")
+    assert pg.infra_lanes([outage, ok]) == {"browser"}
+    assert pg.infra_lanes([outage, real]) == set()          # a real test failure keeps the lane red
+    assert pg.infra_lanes([_job("Browser shard (7)")]) == set()   # no step detail: no claim
+    assert pg.infra_lanes([_job("Verify / x", (INSTALL, "failure"))]) == set()
+
+
+def test_conclude_marks_install_outage_as_missing_evidence_not_test_failure(gh):
+    machine(gh).request(A, "2.7.759")
+    pg.conclude(machine(gh), A, {"browser": "failure"}, "skipped", infra={"browser"},
+                test_ids={"browser": ["t::x"]})
+    failure = machine(gh).status()["blocker"]["failure"]
+    assert failure["kind"] == "missing_evidence" and failure["test_ids"] == []
+
+
+def test_read_jobs_tolerates_paginated_and_broken_files(tmp_path):
+    good = tmp_path / "j.json"
+    good.write_text(json.dumps([{"jobs": [{"name": "a"}]}, {"jobs": [{"name": "b"}]}]))
+    assert [j["name"] for j in pg._read_jobs(str(good))] == ["a", "b"]
+    assert pg._read_jobs(str(tmp_path / "none")) == []
