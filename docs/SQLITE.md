@@ -34,7 +34,7 @@ Rules for new or changed connections:
 | `src/diagnostics.py` | diagnostics probe | default | read-only / :memory: |
 | `src/sqlite_busy.py` | shared bounded connect helper | named budget | adopted per owner |
 | `src/sqlite_backup.py` | backup/verify/restore | 5 s | read-only source; restore moves the damaged db aside, never deletes |
-| `src/transfer_journal.py` | resumable transfer committed offsets | 5 s (`connect_bounded` background) | WAL, synchronous=FULL; only confirmed-durable offsets |
+| `src/transfer_journal.py` | resumable transfer committed offsets (wired into `transfer_session.Transfers`) | 5 s (`connect_bounded` background) | WAL, synchronous=FULL; only confirmed-durable offsets |
 
 Follow-up slices: classify `importers`, `diagnostics` budgets;
 shared connect helper adopted by one owner at a time with contention tests.
