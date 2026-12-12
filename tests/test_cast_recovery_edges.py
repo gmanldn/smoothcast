@@ -94,7 +94,7 @@ def test_device_names_are_trimmed_then_cut_to_the_limit():
     name = "  " + "a" * 70
     plan = cr.plan_recovery(cr.FailureContext(name, error_code="cast.command_in_progress"))
     assert plan.options[0].device == "a" * cr.MAX_NAME
-    assert cr._clean("\x00 b‮") == "b"
+    assert cr._clean("\x00 b\u202e") == "b"
     assert cr._clean(5) == ""
 
 

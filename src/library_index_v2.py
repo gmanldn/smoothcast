@@ -169,7 +169,7 @@ def build_entry(folder: library_folders.LibraryFolder, rel: str, info: os.stat_r
 
 def _log_scan_failure() -> None:
     import error_log
-    error_log.log_throttled("library.scan_file", error_log.site_tag(error_log.SITE_OTHER)
+    error_log.log_throttled("library.scan_file", error_log.site_tag("other")
                             + "Library scan skipped a file after an unexpected error",
                             code="runtime.background_job_failed")
 
@@ -556,7 +556,7 @@ class LibraryIndexer:
                 self.scan_all()
             except Exception:  # Never let indexing take the app down.  # noqa: BLE001 - indexing must never take the app down
                 import error_log
-                error_log.log_throttled("library.scan", error_log.site_tag(error_log.SITE_OTHER)
+                error_log.log_throttled("library.scan", error_log.site_tag("other")
                                         + "Library scan failed", code="runtime.background_job_failed")
             self.housekeep()
             waited = 0.0
@@ -578,7 +578,7 @@ class LibraryIndexer:
                     self.extra_databases, busy=self.busy, wall=self.clock)
         except Exception:  # noqa: BLE001 - upkeep is best effort and must not stop indexing
             import error_log
-            error_log.log_throttled("library.housekeep", error_log.site_tag(error_log.SITE_OTHER)
+            error_log.log_throttled("library.housekeep", error_log.site_tag("other")
                                     + "Library backup/maintenance failed",
                                     code="runtime.background_job_failed")
 
