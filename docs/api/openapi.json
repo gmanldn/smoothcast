@@ -144,6 +144,7 @@
               "compressor_threshold_db",
               "density",
               "direct",
+              "ducking_db",
               "external_duration_lookup",
               "external_title_duration_lookup",
               "hls_port",

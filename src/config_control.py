@@ -176,6 +176,7 @@ def sanitise_config(raw: object, defaults: dict) -> dict:
         elif type(baseline) is float:
             bounds = {
                 "audio_gain": (0, 24),
+                "ducking_db": (-24, 0),
                 "playback_speed": (0.5, 2),
                 "sleep_timer_deadline": (0, 1e12),
             }
