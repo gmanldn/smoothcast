@@ -270,6 +270,7 @@ class Guest:
         self.room = room
         self.errors: list[str] = []
         self.blocked: list[str] = []
+        self.console_errors: list[str] = []
         self.http_errors: list[str] = []
         self.device_confirm = True
         self.clear_confirm = False
@@ -280,6 +281,7 @@ class Guest:
         self.page = page = self.context.new_page()
         _LIVE_PAGES.append(page)
         page.on("pageerror", lambda error: self.errors.append(f"pageerror: {error}"))
+        page.on("console", self._record_console)
         page.on("response", self._record_failure)
         page.on("dialog", self._handle_dialog)
         page.route(lambda url: not url.startswith(room.origin + "/"), self._only_room)
@@ -312,6 +314,13 @@ class Guest:
         self.blocked.append(route.request.url)
         route.abort()
 
+    def _record_console(self, message) -> None:
+        # console.error()/warn-as-error output is a page defect the user never sees. A failed
+        # fetch is also logged by Chromium as "Failed to load resource"; those are already
+        # judged by status in http_errors/blocked, so they are not counted twice here.
+        if message.type == "error" and not message.text.startswith("Failed to load resource"):
+            self.console_errors.append(message.text)
+
     def _record_failure(self, response) -> None:
         # The page hides many failed fetches; a journey must not pass over them.
         if response.status >= 400 and response.url.startswith(self.room.origin + "/"):
@@ -326,6 +335,7 @@ class Guest:
 
     def assert_clean(self) -> None:
         assert not self.errors, self.errors
+        assert not self.console_errors, f"page logged console errors: {self.console_errors}"
         assert not self.blocked, f"page tried to leave the room origin: {self.blocked}"
         assert not self.http_errors, f"room requests failed: {self.http_errors}"
 
