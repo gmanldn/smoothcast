@@ -175,6 +175,7 @@ def _timed_cast_start(monkeypatch, root, route, preparation_ms, receiver_ms, *, 
     with monkeypatch.context() as patch:
         patch.setattr(streamer, "ROOT", root)
         patch.setattr(streamer, "FFMPEG_LOG", root / "ffmpeg.log")
+        patch.setattr(streamer, "PROGRESS_FILE", root / "progress.log")
         patch.setattr(streamer, "_save_session", lambda state: None)
         patch.setattr(streamer, "require_compatible_ffmpeg", lambda: (7, 0))
         patch.setattr(streamer, "host_ip", lambda device: "192.168.1.18")
@@ -209,6 +210,15 @@ def _timed_cast_start(monkeypatch, root, route, preparation_ms, receiver_ms, *, 
         assert session.state.mode == ("direct" if route == "Direct" else "transcode")
         assert loaded_at is not None
         return loaded_at - intent_at, now[0] - loaded_at, now[0] - intent_at
+
+
+def test_timed_cast_start_keeps_its_progress_log_under_the_fixture_root(monkeypatch, tmp_path):
+    """The synthetic start must not reset the real cache progress log (#6413)."""
+    real = tmp_path / "real-cache" / "progress.log"  # stands in for the import-time path
+    monkeypatch.setattr(streamer, "PROGRESS_FILE", real)
+    assert _timed_cast_start(monkeypatch, tmp_path, "HLS", 400, 500) is not None
+    assert not real.exists() and not real.parent.exists(), "touched the import-time progress log"
+    assert (tmp_path / "progress.log").exists()
 
 
 def test_cast_start_timing_matrix(monkeypatch, tmp_path):
