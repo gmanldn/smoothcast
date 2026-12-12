@@ -136,9 +136,9 @@ LIVE_CSS += r"""
 
 LIVE_CSS += r"""
 /* Restrained cinematic refinement (issue 4305): geometry and light, not another theme. */
-#appBar .home-btn,#appBar #updateBtn,#appBar #barTransfers{border-radius:6px}
+#appBar .home-btn,#appBar #updateBtn,#appBar #barTransfers{border-radius:var(--sc-radius-sm)}
 #dashboard nav{border-radius:var(--sc-radius-sm);gap:3px;padding:3px;background:var(--card);backdrop-filter:none;-webkit-backdrop-filter:none}
-#dashboard nav a{border-radius:5px;border:1px solid transparent}
+#dashboard nav a{border-radius:var(--sc-radius-sm);border:1px solid transparent}
 #dashboard nav a[aria-current="page"]{background:color-mix(in srgb,var(--accent) 13%,var(--card));color:var(--accent);border-color:color-mix(in srgb,var(--accent) 40%,var(--line))}
 #dashboard #homePanel #playback,#dashboard #homePanel #quickCastCard{
   border-radius:var(--sc-radius-sm);background:var(--card);border-color:var(--line);box-shadow:none
@@ -147,12 +147,12 @@ LIVE_CSS += r"""
 #dashboard #homePanel #quickCastCard .actions button,
 #dashboard #homePanel #quickCastCard .actions a,
 #dashboard #homePanel .home-actions .home-action,
-#playback .np-timeline,#playback .np-fine{border-radius:6px;box-shadow:none}
+#playback .np-timeline,#playback .np-fine{border-radius:var(--sc-radius-sm);box-shadow:none}
 #dashboard #homePanel #quickCastCard .primary-action{box-shadow:none}
 #playback .np-timeline{background:var(--input)}
 #playback #livePoster,#playback #livePoster[data-idle="true"],
 #playback .np-overview #livePoster[data-external="true"],#playback .np-overview #nowArt{
-  border-radius:6px;box-shadow:none
+  border-radius:var(--sc-radius-sm);box-shadow:none
 }
 #playback #livePoster[data-idle="true"]{border-color:color-mix(in srgb,var(--accent) 28%,var(--line))}
 #scBoot>.sc-cityscape,#livePoster[data-idle="true"] .sc-cityscape{filter:saturate(.76) brightness(.9)}
@@ -167,7 +167,7 @@ LIVE_CSS += r"""
 @keyframes sc-boot-flow{from{transform:translateX(-100%)}to{transform:translateX(365%)}}
 #scBootState{margin:0;color:var(--scene-status);font-size:clamp(.95rem,2.5vw,1.12rem);font-weight:600;letter-spacing:.01em}
 #scBoot #scBootHint{margin:0;color:var(--scene-hint);font-size:.82rem;font-variant-numeric:tabular-nums;line-height:1.5}
-#scBoot #scBootRetry{background:var(--scene-button);color:var(--scene-button-text);border:1px solid color-mix(in srgb,var(--scene-border) 53%,transparent);border-radius:6px;padding:0 18px;min-height:44px;font-size:.85rem}
+#scBoot #scBootRetry{background:var(--scene-button);color:var(--scene-button-text);border:1px solid color-mix(in srgb,var(--scene-border) 53%,transparent);border-radius:var(--sc-radius-sm);padding:0 18px;min-height:44px;font-size:.85rem}
 #scBoot:not(.sc-boot-late) .recovery-strip{display:none}
 #scBoot .recovery-strip{width:min(88vw,26rem);border:1px solid color-mix(in srgb,var(--scene-panel-border) 27%,transparent);border-radius:var(--sc-radius-sm);background:color-mix(in srgb,var(--scene-panel) 91%,transparent);color:var(--scene-panel-text);margin:var(--sc-space-md) auto 0;padding:10px 14px}
 #scBoot .recovery-strip p,#scBoot .recovery-strip summary{color:var(--scene-panel-text)}

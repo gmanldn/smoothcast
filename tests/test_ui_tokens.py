@@ -152,3 +152,18 @@ def test_web_token_fallbacks_match_the_shared_scale():
             if ui_tokens.RADIUS[name] != int(px):
                 drift.append(f"{path.name}: --r-{name} fallback {px}px != {ui_tokens.RADIUS[name]}")
     assert not drift, drift
+
+
+def test_page_stylesheets_have_no_off_scale_control_radii():
+    """5-9px radii are drift: use --sc-radius-*. 0-4px hairlines (tracks, marks) stay literal (#708)."""
+    import pathlib
+
+    src = pathlib.Path(portal.__file__).parent
+    allowed = set(ui_tokens.RADIUS.values())
+    bad = []
+    for name in ("portal_page_css.py", "portal_page_live_css.py"):
+        for no, line in enumerate((src / name).read_text(encoding="utf-8").splitlines(), 1):
+            for px in re.findall(r"border-radius:\s*(\d+)px", line):
+                if int(px) > 4 and int(px) not in allowed:
+                    bad.append(f"{name}:{no} {px}px")
+    assert not bad, bad
