@@ -4,6 +4,8 @@ from __future__ import annotations
 from pathlib import Path
 import sys
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import library_folders as lf
 
@@ -49,3 +51,31 @@ def test_config_sanitiser_keeps_valid_folders_and_drops_junk(tmp_path):
     out = config_control.sanitise_config({"library_folders": [row, "junk", {"path": "x"}]},
                                          {"library_folders": []})
     assert out["library_folders"] == [row]
+
+
+_NOT_SHARED = [False, 0, None, "false", "False", "off", "no", "0"]
+
+
+def _row(tmp_path, shared):
+    return {"id": "f_a", "path": str(tmp_path), "label": "Mix", "kind": "auto", "shared": shared}
+
+
+@pytest.mark.parametrize("flag", _NOT_SHARED)
+def test_a_folder_stored_as_not_shared_is_never_shared_on_load(tmp_path, flag):
+    # bool("false") is True: a hand-edited or imported config must not publish the folder.
+    assert lf.load({"library_folders": [_row(tmp_path, flag)]})[0].shared is False
+
+
+@pytest.mark.parametrize("flag", _NOT_SHARED)
+def test_update_and_add_treat_every_off_encoding_as_not_shared(tmp_path, flag):
+    folders = lf.load({"library_folders": [_row(tmp_path, True)]})
+    assert lf.update(folders, "f_a", shared=flag)[0].shared is False
+    assert lf.add([], str(tmp_path), "Mix", shared=flag)[0][0].shared is False
+
+
+@pytest.mark.parametrize("flag", [True, 1, "true", "on"])
+def test_on_encodings_and_a_missing_flag_stay_shared(tmp_path, flag):
+    row = _row(tmp_path, flag)
+    assert lf.load({"library_folders": [row]})[0].shared is True
+    del row["shared"]
+    assert lf.load({"library_folders": [row]})[0].shared is True
