@@ -107,6 +107,15 @@ class ConfigRecoveryTests(unittest.TestCase):
             self.assertEqual(config_persistence.load_config(path, real_defaults()),
                              real_defaults())
 
+    def test_settings_saved_with_a_utf8_bom_are_read_not_treated_as_corrupt(self):
+        # Windows editors prepend a BOM; the user's settings must survive, not reset to defaults.
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "bom.json"
+            path.write_bytes(b"\xef\xbb\xbf" + json.dumps({"loop": True}).encode("utf-8"))
+            cfg = config_persistence.load_config(path, real_defaults())
+            self.assertIs(cfg["loop"], True)
+            self.assertFalse(path.with_name("bom.json.corrupt.bak").exists())
+
     def test_oversized_settings_file_is_corrupt_not_buffered(self):
         # A tiny injected cap stands in for a multi-GB file: nothing large is allocated.
         with tempfile.TemporaryDirectory() as folder:
