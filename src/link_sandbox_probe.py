@@ -339,7 +339,7 @@ def is_verified(launcher: str, engines: dict[str, str] | None = None) -> bool:
         return False
     try:
         data = json.loads(cache_path().read_text())
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return False
     if not (isinstance(data, dict) and data.get("schema") == CACHE_SCHEMA
             and data.get("verified") is True

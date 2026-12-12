@@ -43,7 +43,7 @@ def _persisted(key: tuple) -> tuple[int, int] | None:
                 major, minor = version
                 if type(major) is int and type(minor) is int:
                     return major, minor
-    except (OSError, ValueError, TypeError, KeyError):
+    except (OSError, ValueError, TypeError, KeyError, RecursionError):
         return None  # absent or unreadable cache: probe as before
     return None
 
@@ -54,7 +54,7 @@ def _persist(key: tuple, version: tuple[int, int]) -> None:
         try:
             entries = [e for e in json.loads(path.read_text(encoding="utf-8"))["entries"]
                        if tuple(e[0]) != key]
-        except (OSError, ValueError, TypeError, KeyError, IndexError):
+        except (OSError, ValueError, TypeError, KeyError, IndexError, RecursionError):
             entries = []
         entries = [[list(key), list(version)], *entries][:STORE_ENTRIES]
         path.parent.mkdir(parents=True, exist_ok=True)
