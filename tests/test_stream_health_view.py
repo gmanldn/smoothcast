@@ -1,3 +1,5 @@
+import pytest
+
 import stream_health
 import stream_health_view as v
 
@@ -50,3 +52,33 @@ def test_rows_leave_server_metrics_unmeasured_when_only_receiver_state_exists():
     assert rows["Throughput"] == "not measured"
     assert rows["HLS latency"] == "not measured"
     assert rows["Segments"] == "not measured"
+
+
+# Hostile or partial snapshots (a stale file, a newer/older writer, a clock glitch) must degrade to
+# "not measured" or be skipped; they must never raise or print nan/inf/negative figures.
+_NAN, _INF = float("nan"), float("inf")
+
+
+@pytest.mark.parametrize("last", [_NAN, _INF, -1.0, None, "x", 10**400], ids=["nan", "inf", "negative", "none", "str", "huge"])
+def test_rows_never_print_unusable_stat_values(last):
+    out = dict(v.rows({"throughput_kbps": {"last": last, "median": 1, "p95": 1, "samples": 1}}))
+    assert out["Throughput"] == "not measured", out
+
+
+def test_rows_tolerate_a_partial_stat():
+    assert dict(v.rows({"latency_ms": {"last": 5}}))["HLS latency"] == "not measured"
+
+
+@pytest.mark.parametrize("rate", [_NAN, _INF, "x", 10**400, 7.5], ids=["nan", "inf", "str", "huge", "over-one"])
+def test_rows_ignore_an_unusable_failure_rate(rate):
+    seg = dict(v.rows({"segments_ok": 1, "segments_failed": 1, "failure_rate": rate}))["Segments"]
+    assert seg == "1 ok, 1 failed", seg
+
+
+@pytest.mark.parametrize("events", [5, "abc", {"kind": "a"}, [None], [5, {"kind": "ok"}]],
+                         ids=["int", "str", "dict", "none-item", "mixed"])
+def test_recent_events_skips_malformed_entries(events):
+    got = v.recent_events({"recent_events": events})
+    assert all(isinstance(line, str) for line in got)
+    if events == [5, {"kind": "ok"}]:
+        assert got == ["ok"]
