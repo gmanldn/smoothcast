@@ -181,7 +181,8 @@ class SeekTests(unittest.TestCase):
 
     def test_live_transcode_is_restarted_at_the_new_position_with_its_settings(self):
         saved = state(quality="high", audio="night", audio_gain_db=3.0, speed=1.5, rotation=90,
-                      audio_track_index=1, embedded_subtitle_index=2, burn_subs=True, title="Movie")
+                      audio_track_index=1, embedded_subtitle_index=2, burn_subs=True, title="Movie",
+                      strip_mode="manual", strip_bass=5.0, strip_trim=-3.0)
         media = mock.Mock(duration=600.0)
         with mock.patch.object(streamer, "load_session", return_value=saved), \
              mock.patch.object(streamer, "ffprobe", return_value=media), \
@@ -196,6 +197,8 @@ class SeekTests(unittest.TestCase):
                            ("speed", 1.5), ("rotation", 90), ("audio_track_index", 1),
                            ("embedded_subtitle_index", 2), ("burn_subs", True), ("title", "Movie")):
             self.assertEqual(kwargs[key], value, key)
+        self.assertEqual(kwargs["master_strip"].strip_bass, 5.0)
+        self.assertEqual(kwargs["master_strip"].strip_trim, -3.0)
         self.assertEqual((code, payload["method"], payload["position"]), (0, "restart", 120.0))
 
     def test_restart_keeps_lip_sync_caption_delay_and_aspect(self):
