@@ -206,7 +206,7 @@ class MetadataCache:
             self._hot.move_to_end(key)
         try:
             return json.loads(raw)
-        except (ValueError, TypeError):
+        except (ValueError, TypeError, RecursionError):
             return None
 
     def _hot_put(self, key, record):
@@ -268,7 +268,7 @@ class MetadataCache:
         """Promote a v1 positive only when its original exact query still agrees."""
         try:
             record = json.loads(raw)
-        except (ValueError, TypeError):
+        except (ValueError, TypeError, RecursionError):
             return None
         if not isinstance(record, dict) or not isinstance(query, tuple) or len(query) != 4:
             return None
