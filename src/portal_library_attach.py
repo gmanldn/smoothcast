@@ -39,7 +39,7 @@ def ensure_indexer(cfg: dict, server: object | None, handles: LibraryHandles,
             indexer.extra_databases = sqlite_housekeeping.default_targets()
         except Exception:  # noqa: BLE001 - extra upkeep is optional
             import error_log
-            error_log.log_throttled("library.housekeep_targets", error_log.site_tag(error_log.SITE_OTHER)
+            error_log.log_throttled("library.housekeep_targets", error_log.site_tag("other")
                                     + "Library extra database backup targets unavailable",
                                     code="runtime.background_job_failed")
         handles.indexer = indexer
