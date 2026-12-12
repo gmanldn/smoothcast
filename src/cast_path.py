@@ -282,7 +282,7 @@ class CastPathMixin:
                     media_type = dlna.negotiate_media_type(renderer)
                 except dlna.DlnaError as exc:
                     raise UserFacingError(
-                        "This TV or speaker supports no format SmoothCast can send. Choose another TV or speaker.",
+                        "This TV or speaker has no supported MP4 or MPEG-TS format. Choose another TV or speaker.",
                         code="cast.no_supported_format",
                     ) from exc
                 if cancel.is_set():
