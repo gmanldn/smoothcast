@@ -7,6 +7,7 @@ Every request re-checks ``validate`` so expiry/revocation takes effect immediate
 from __future__ import annotations
 
 import hashlib
+import math
 import secrets
 from pathlib import Path
 
@@ -42,6 +43,17 @@ def _h(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
+def _valid_pass(v: object) -> bool:
+    """A persisted pass in exactly the shape create() writes; anything else is dropped, never trusted."""
+    if not isinstance(v, dict):
+        return False
+    expires, uses, max_uses = v.get("expires_at"), v.get("uses"), v.get("max_uses")
+    return (type(expires) in (int, float) and math.isfinite(expires)
+            and type(v.get("id")) is str and type(v.get("label")) is str and v.get("scope") in SCOPES
+            and type(max_uses) is int and 1 <= max_uses <= 100
+            and isinstance(uses, list) and len(uses) <= max_uses and all(type(u) is str for u in uses))
+
+
 class Passes:
     def __init__(self, path: Path | None = None) -> None:
         self.path = Path(path) if path else None
@@ -50,7 +62,7 @@ class Passes:
         if self._store is not None:
             d = self._store.read()
             if d.get("version") == VERSION and isinstance(d.get("passes"), dict):
-                self.items = {k: v for k, v in d["passes"].items() if isinstance(v, dict)}
+                self.items = {k: v for k, v in d["passes"].items() if _valid_pass(v)}
 
     def create(self, label: str, scope: str, ttl_s: float, max_uses: int, now: float, created_by: str = "host") -> tuple[str | None, str]:
         """Returns (token, "") — the only time the token exists in clear — or (None, reason)."""
