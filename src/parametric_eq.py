@@ -53,6 +53,35 @@ PRESETS.update({
                         band("peak", 400, 0, 1.0), band("peak", 2000, 1, 1.0),
                         band("peak", 4000, 0, 1.0), band("highshelf", 8000, -3, 0.707)]),
 })
+PRESETS.update({
+    "cinema": ("Cinema", [band("highpass", 65, 0, 0.707), band("lowshelf", 120, -2, 0.707),
+                       band("peak", 350, -2), band("peak", 1000, 1),
+                       band("peak", 3000, 3), band("highshelf", 9000, 1, 0.707)]),
+    "acoustic": ("Acoustic", [band("highpass", 35, 0, 0.707), band("lowshelf", 120, -1, 0.707),
+                       band("peak", 350, 1), band("peak", 1000, 1.5),
+                       band("peak", 3000, 2), band("highshelf", 9000, 1, 0.707)]),
+    "rock": ("Rock", [band("highpass", 30, 0, 0.707), band("lowshelf", 120, 3, 0.707),
+                       band("peak", 350, 1), band("peak", 1000, -1),
+                       band("peak", 3000, 2), band("highshelf", 9000, 2, 0.707)]),
+    "electronic": ("Electronic", [band("highpass", 30, 0, 0.707), band("lowshelf", 120, 4, 0.707),
+                       band("peak", 350, 0), band("peak", 1000, -2),
+                       band("peak", 3000, 0), band("highshelf", 9000, 3, 0.707)]),
+    "classical": ("Classical", [band("highpass", 25, 0, 0.707), band("lowshelf", 120, 0, 0.707),
+                       band("peak", 350, -1), band("peak", 1000, 0),
+                       band("peak", 3000, 1), band("highshelf", 9000, 1, 0.707)]),
+    "jazz": ("Jazz", [band("highpass", 30, 0, 0.707), band("lowshelf", 120, 2, 0.707),
+                       band("peak", 350, 1), band("peak", 1000, -1),
+                       band("peak", 3000, 1), band("highshelf", 9000, 1, 0.707)]),
+    "small_speakers": ("Small speakers", [band("highpass", 100, 0, 0.707), band("lowshelf", 120, -4, 0.707),
+                       band("peak", 350, -1), band("peak", 1000, 0),
+                       band("peak", 3000, 2), band("highshelf", 9000, 0, 0.707)]),
+    "soft_treble": ("Soft treble", [band("highpass", 30, 0, 0.707), band("lowshelf", 120, 0, 0.707),
+                       band("peak", 350, 0), band("peak", 1000, 0),
+                       band("peak", 3000, -1), band("highshelf", 9000, -4, 0.707)]),
+    "bass_light": ("Bass light", [band("highpass", 75, 0, 0.707), band("lowshelf", 120, -4, 0.707),
+                       band("peak", 350, -2), band("peak", 1000, 0),
+                       band("peak", 3000, 1), band("highshelf", 9000, 0, 0.707)]),
+})
 ORDER = tuple(PRESETS)  # stable cycle order for the previous/next controls
 
 
@@ -127,13 +156,21 @@ def _biquad(b, rate):
     return ((1 - cos) / 2, 1 - cos, (1 - cos) / 2, 1 + alpha, -2 * cos, 1 - alpha)
 
 
-def headroom_db(name=DEFAULT, custom=None, bypass=False) -> float:
-    """The preamp the chain applies (<= 0 dB) so the largest boost cannot clip."""
-    if bypass:
-        return 0.0
-    boost = max([0.0] + [b["gain"] for b in bands_for(name, custom)
-                         if _active(b) and b["type"] in _GAINED])
+def _emitted_bands(name, custom) -> list[dict]:
+    """Resolve once and omit disabled, neutral and untouched edge filters."""
+    return [b for b in bands_for(name, custom) if _active(b)
+            and not (b["type"] == "highpass" and b["freq"] <= FREQ_MIN)
+            and not (b["type"] == "lowpass" and b["freq"] >= FREQ_MAX)]
+
+
+def _preamp_db(bands) -> float:
+    boost = max([0.0] + [b["gain"] for b in bands if b["type"] in _GAINED])
     return -boost if boost >= 0.05 else 0.0
+
+
+def headroom_db(name=DEFAULT, custom=None, bypass=False) -> float:
+    """Current preamp offsets the largest individual boost, not their sum."""
+    return 0.0 if bypass else _preamp_db(_emitted_bands(name, custom))
 
 
 def response_db(freqs, name=DEFAULT, custom=None, bypass=False, rate=48000) -> list[float]:
@@ -142,18 +179,17 @@ def response_db(freqs, name=DEFAULT, custom=None, bypass=False, rate=48000) -> l
     Computed from the same biquad design FFmpeg uses, headroom included, so a plot of it
     is the real response and not a sketch. Bypassed or neutral curves are exactly 0 dB.
     """
-    if not filter_args(name, custom, bypass):
+    emitted = [] if bypass else _emitted_bands(name, custom)
+    if not emitted:
         return [0.0 for _ in freqs]
-    emitted = [b for b in bands_for(name, custom) if _active(b)
-               and not (b["type"] == "highpass" and b["freq"] <= FREQ_MIN)
-               and not (b["type"] == "lowpass" and b["freq"] >= FREQ_MAX)]
     sections = [_biquad(b, rate) for b in emitted]
+    preamp = _preamp_db(emitted)
     out = []
     for freq in freqs:
         w = 2 * math.pi * _num(freq, 1.0, rate / 2 - 1.0, 1000.0) / rate
         z1 = complex(math.cos(w), -math.sin(w))
         z2 = z1 * z1
-        total = headroom_db(name, custom)
+        total = preamp
         for b0, b1, b2, a0, a1, a2 in sections:
             mag = abs((b0 + b1 * z1 + b2 * z2) / (a0 + a1 * z1 + a2 * z2))
             total += 20 * math.log10(max(mag, 1e-9))
@@ -165,14 +201,9 @@ def filter_args(name=DEFAULT, custom=None, bypass=False) -> list[str]:
     """FFmpeg ``-af`` fragments; empty when bypassed or when nothing alters the signal."""
     if bypass:
         return []
-    bands = [b for b in bands_for(name, custom) if _active(b)]
-    # An untouched edge filter (HP at 20 Hz, LP at 20 kHz) is inaudible; do not emit it.
-    bands = [b for b in bands if not (b["type"] == "highpass" and b["freq"] <= FREQ_MIN)
-             and not (b["type"] == "lowpass" and b["freq"] >= FREQ_MAX)]
-    if not bands:
-        return []
-    boost = max([0.0] + [b["gain"] for b in bands if b["type"] in _GAINED])
-    chain = [f"volume={-boost:.1f}dB"] if boost >= 0.05 else []
+    bands = _emitted_bands(name, custom)
+    preamp = _preamp_db(bands)
+    chain = [f"volume={preamp:.1f}dB"] if preamp else []
     for b in bands:
         f, q = f"{b['freq']:.1f}", f"{b['q']:.3f}"
         if b["type"] == "peak":
