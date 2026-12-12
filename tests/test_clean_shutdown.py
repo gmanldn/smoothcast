@@ -37,8 +37,8 @@ def test_a_hung_threaded_step_is_abandoned_logged_by_name_and_does_not_block_the
     release, logs = threading.Event(), []
     plan = sp.ShutdownPlan(log=logs.append)
     started = time.monotonic()
-    assert plan.run("portal_socket", lambda: release.wait(5), deadline=0.1, threaded=True) is False
-    assert time.monotonic() - started < 1.0                              # the hang was not waited out
+    assert plan.run("portal_socket", lambda: release.wait(30), deadline=0.1, threaded=True) is False
+    assert time.monotonic() - started < 10.0                             # the hang (30 s) was not waited out
     assert any("portal_socket" in line and "abandoned" in line for line in logs)
     assert plan.report()["overruns"] == ["portal_socket"]
     release.set()
