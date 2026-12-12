@@ -100,7 +100,7 @@ class PeerFetcher:
                 raw = _decompress_gzip_bounded(raw)
             data = json.loads(raw.decode("utf-8")) if raw else {}
             return reply.status, data if isinstance(data, dict) else {}
-        except (ValueError, EOFError) as exc:
+        except (ValueError, EOFError, RecursionError) as exc:  # deep nesting overflows the parser
             raise OSError(str(exc)) from exc
         finally:
             conn.close()
