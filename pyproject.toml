@@ -368,6 +368,7 @@ py-modules = [
     "music_catalog",
     "music_folder_order",
     "music_import",
+    "name_key",
     "network_activity",
     "network_conditions",
     "network_recovery",
