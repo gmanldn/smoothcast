@@ -24,6 +24,9 @@ PLAYBACK_KINDS = frozenset({
     "attach_poller", "detach_poller", "report",
 })
 MAX_FIELD = 512
+# A queued item is a local file path; it must accept every path the room checkpoint
+# may save (room_checkpoint.MAX_PATH_CHARS), or a restore would refuse a saved item.
+MAX_ITEM = 4096
 
 
 class StatusBackend(Protocol):
@@ -31,9 +34,9 @@ class StatusBackend(Protocol):
                   listener: Callable[[dict], None]) -> Callable[[], None] | None: ...
 
 
-def _text(payload: dict, name: str) -> str | None:
+def _text(payload: dict, name: str, limit: int = MAX_FIELD) -> str | None:
     value = payload.get(name, "")
-    return value if isinstance(value, str) and len(value) <= MAX_FIELD else None
+    return value if isinstance(value, str) and len(value) <= limit else None
 
 
 def _int(payload: dict, name: str, default):
@@ -217,7 +220,8 @@ class RoomService:
         kind, key = payload.get("kind"), _text(payload, "key")
         if not isinstance(kind, str) or not key:
             return self._reject("bad_payload")
-        fields = {n: _text(payload, n) for n in ("item", "title", "owner", "receiver")}
+        fields = {n: _text(payload, n, MAX_ITEM if n == "item" else MAX_FIELD)
+              for n in ("item", "title", "owner", "receiver")}
         index, base = _int(payload, "index", -1), _int(payload, "base_revision", None)
         if None in fields.values() or index is None or (payload.get("base_revision") is not None and base is None):
             return self._reject("bad_payload")
