@@ -57,3 +57,37 @@ def test_indexer_housekeep_writes_verified_backup(tmp_path):
     ix.housekeep()
     ix._conn.close()
     assert len(list_backups(tmp_path / "ix.db", tmp_path / "backups")) == 1
+
+
+def test_many_backs_up_each_db_once_per_interval_and_isolates_failures(tmp_path):
+    a, b = _db(tmp_path / "d1" / "a.db") if (tmp_path / "d1").mkdir() is None else None, None
+    b = _db(tmp_path / "b.db")
+    out = hk.housekeep_many([a, b, tmp_path / "missing.db"], wall=lambda: 1000.0)
+    assert out[str(a)]["backup"] is not None and out[str(b)]["backup"] is not None
+    assert out[str(tmp_path / "missing.db")] == {"deferred": True}
+    assert len(list_backups(a, a.parent / hk.BACKUP_DIR_NAME)) == 1
+    soon = hk.housekeep_many([a, b], wall=lambda: 1000.0 + 60)
+    assert all("backup" not in r for r in soon.values())
+    due = hk.housekeep_many([a, b], wall=lambda: 1000.0 + hk.BACKUP_INTERVAL + 1)
+    assert all(r["backup"] is not None for r in due.values())
+
+
+def test_many_defers_under_busy_and_survives_errors(tmp_path, monkeypatch):
+    a = _db(tmp_path / "a.db")
+    assert hk.housekeep_many([a], busy=lambda: True) == {str(a): {"deferred": True}}
+    monkeypatch.setattr(hk, "housekeep", lambda *x, **k: 1 / 0)
+    assert hk.housekeep_many([a]) == {str(a): {"error": "ZeroDivisionError"}}
+
+
+def test_indexer_upkeeps_extra_databases_with_fake_clock(tmp_path):
+    other = _db(tmp_path / "o" / "x.db") if (tmp_path / "o").mkdir() is None else None
+    ix = library_index_v2.LibraryIndexer(tmp_path / "ix.db", clock=lambda: 5000.0)
+    ix.extra_databases = [other]
+    ix.housekeep()
+    ix._conn.close()
+    assert len(list_backups(other, other.parent / "backups")) == 1
+
+
+def test_default_targets_are_install_and_replica_stores():
+    import install_store, replica_store
+    assert hk.default_targets() == [install_store.database_path(), Path(replica_store.DEFAULT_DB)]
