@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 import yaml
 
 WORKFLOW = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "qualify-test.yml"
@@ -126,3 +127,33 @@ def test_recovery_step_never_runs_without_an_owner_selected_mode():
     assert _recover_runs("fix") is True
     assert _recover_runs("infra_retry") is True
     assert _recover_runs("fix", qualify="false") is False
+
+
+@pytest.mark.parametrize("event,continuation,expected", [
+    ("workflow_dispatch", False, True),
+    ("workflow_dispatch", True, False),
+    ("push", False, False),
+    ("schedule", False, False),
+    ("workflow_run", False, False),
+    ("pull_request", False, False),
+    ("repository_dispatch", False, False),
+])
+def test_admission_condition_rejects_automatic_events_and_retired_continuations(
+        event, continuation, expected):
+    condition = JOBS["plan"]["if"]
+    expression = (condition.replace("github.repository", repr("gmanldn/smoothcast"))
+                  .replace("github.event_name", repr(event))
+                  .replace("inputs.continuation", repr(continuation))
+                  .replace("!= true", "!= True").replace("&&", " and ").replace("||", " or "))
+    assert bool(eval(expression, {"__builtins__": {}})) is expected
+
+
+def test_explicit_dispatch_preserves_all_qualification_lanes():
+    assert set(LANES) <= set(JOBS)
+    assert JOBS["regressions"]["with"]["full"] is True
+    assert JOBS["verify"]["with"]["lane"] == "full"
+    assert JOBS["browser-shards"]["strategy"]["matrix"]["shard"] == list(range(1, 9))
+    assert DOC["concurrency"]["cancel-in-progress"] is False
+    assert DOC["concurrency"]["queue"] == "max"
+    assert {"regressions", "verify", "browser-journeys", "strict-release", "promote"} <= set(
+        JOBS["gatekeeper"]["needs"])
