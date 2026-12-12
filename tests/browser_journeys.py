@@ -239,6 +239,21 @@ class Room(PortalRig):
         shutil.rmtree(self.scratch, ignore_errors=True)
 
 
+def edit_is_quick(elapsed_ms: float, baseline_ms: float, cap_ms: float = 3000.0,
+                  scale: float = 3.0, ceiling_ms: float = 10000.0) -> bool:
+    """Whether an edit on a big list was quick, judged against the same host's own speed.
+
+    One slow sample is either the product or the host scheduler. Within the cap it is
+    quick. Past the cap it is still quick when a small-list edit measured seconds earlier
+    on the same page was itself slow, because then the host, not list size, is the cause;
+    a size-dependent regression is many times slower than the small-list baseline.
+    Nothing past the hard ceiling is accepted.
+    """
+    if elapsed_ms >= ceiling_ms:
+        return False
+    return elapsed_ms < cap_ms or elapsed_ms <= scale * baseline_ms
+
+
 _LIVE_PAGES: list = []  # every Guest page of the running browser, so waits can service them
 
 
