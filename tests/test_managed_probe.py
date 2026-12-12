@@ -203,3 +203,154 @@ def test_daemon_only_generation_ignores_legacy_gtk_requirement(
          mock.patch.object(bootstrap, "check_tools",
                            return_value=[] if media_ok else ["ffmpeg"]):
         assert mp.default_probe(gen) is expected
+
+
+# --- mutation-audit guards (#580): entry detection, runtime lookup and the
+# daemon import check. Guard only; no product behaviour changes. ---
+
+def _daemon_generation(tmp_path: Path, body: str = "VALUE = 1\n") -> Path:
+    gen = tmp_path / "daemon-gen"
+    (gen / "src").mkdir(parents=True)
+    (gen / mp.DAEMON_ENTRY).write_text(body)
+    return gen
+
+
+def test_a_directory_named_like_an_entry_is_not_a_launchable_entry(tmp_path):
+    gen = tmp_path / "gen"
+    (gen / mp.APP_ENTRY).mkdir(parents=True)
+    (gen / mp.DAEMON_ENTRY).mkdir(parents=True)
+    assert mp.entry_present(gen) is False
+
+
+def test_either_entry_alone_is_launchable(tmp_path):
+    only_daemon = _daemon_generation(tmp_path)
+    assert mp.entry_present(only_daemon) is True
+    assert mp.entry_present(generation(tmp_path / "x")) is True
+
+
+def test_install_runtime_prefers_python_over_python3_and_skips_directories(tmp_path):
+    bin_dir = tmp_path / ".venv" / "bin"
+    bin_dir.mkdir(parents=True)
+    (bin_dir / "python").mkdir()          # a directory is not an interpreter
+    (bin_dir / "python3").write_bytes(b"")
+    assert mp.install_runtime(tmp_path) == bin_dir / "python3"
+    (bin_dir / "python").rmdir()
+    (bin_dir / "python").write_bytes(b"")
+    assert mp.install_runtime(tmp_path) == bin_dir / "python"
+
+
+def test_install_runtime_finds_a_windows_layout_interpreter(tmp_path):
+    exe = tmp_path / ".venv" / "Scripts" / "python.exe"
+    exe.parent.mkdir(parents=True)
+    exe.write_bytes(b"")
+    assert mp.install_runtime(tmp_path) == exe
+
+
+def test_probe_uses_the_staged_windows_layout_interpreter(tmp_path):
+    gen = generation(tmp_path)
+    exe = gen / ".venv" / "Scripts" / "python.exe"
+    exe.parent.mkdir(parents=True)
+    exe.write_bytes(b"")
+    seen = []
+    with mock.patch.object(bootstrap, "check_tools", return_value=[]), \
+         mock.patch.object(bootstrap, "python_ok", return_value=True), \
+         mock.patch.object(bootstrap, "works",
+                           side_effect=lambda p, _c, **_: seen.append(Path(p)) or True):
+        assert mp.default_probe(gen, fallback_python=tmp_path / "other")
+    assert seen and set(seen) == {exe}
+
+
+def test_probe_prefers_staged_python_over_python3(tmp_path):
+    gen = generation(tmp_path, with_venv=True)
+    (gen / ".venv" / "bin" / "python3").write_text("#!/bin/sh\nexit 0\n")
+    seen = []
+    with mock.patch.object(bootstrap, "check_tools", return_value=[]), \
+         mock.patch.object(bootstrap, "python_ok", return_value=True), \
+         mock.patch.object(bootstrap, "works",
+                           side_effect=lambda p, _c, **_: seen.append(Path(p)) or True):
+        assert mp.default_probe(gen)
+    assert set(seen) == {gen / ".venv" / "bin" / "python"}
+
+
+def test_app_only_generation_never_runs_the_daemon_import_check(tmp_path, monkeypatch):
+    monkeypatch.delenv("SMOOTHCAST_REQUIRE_GTK", raising=False)
+    gen = generation(tmp_path)
+    with mock.patch.object(bootstrap, "python_ok", return_value=True), \
+         mock.patch.object(bootstrap, "works", return_value=True), \
+         mock.patch.object(bootstrap, "check_tools", return_value=[]), \
+         mock.patch.object(mp, "daemon_importable",
+                           side_effect=AssertionError("no daemon entry to import")):
+        assert mp.default_probe(gen) is True
+
+
+def test_daemon_import_check_accepts_a_gtk_free_daemon(tmp_path):
+    gen = _daemon_generation(tmp_path)
+    assert mp.daemon_importable(gen, sys.executable) is True
+
+
+def test_daemon_import_check_rejects_a_daemon_that_loads_gi(tmp_path):
+    gen = _daemon_generation(tmp_path, "import gi\n")
+    (gen / "src" / "gi.py").write_text("# stand-in for the GTK bindings\n")
+    assert mp.daemon_importable(gen, sys.executable) is False
+
+
+def test_daemon_import_check_rejects_a_daemon_that_fails_to_import(tmp_path):
+    gen = _daemon_generation(tmp_path, "raise RuntimeError('broken release')\n")
+    assert mp.daemon_importable(gen, sys.executable) is False
+
+
+def test_daemon_import_check_imports_from_the_generation_src_not_ambient_paths(
+        tmp_path, monkeypatch):
+    decoy = tmp_path / "decoy"
+    decoy.mkdir()
+    (decoy / "sc_core_daemon.py").write_text("import gi\n")
+    (decoy / "gi.py").write_text("")
+    monkeypatch.setenv("PYTHONPATH", str(decoy))
+    gen = _daemon_generation(tmp_path)
+    assert mp.daemon_importable(gen, sys.executable) is True
+
+
+def test_daemon_import_check_drops_an_inherited_pythonhome(tmp_path, monkeypatch):
+    monkeypatch.setenv("PYTHONHOME", str(tmp_path / "no-such-home"))
+    gen = _daemon_generation(tmp_path)
+    assert mp.daemon_importable(gen, sys.executable) is True
+
+
+def test_daemon_import_check_never_writes_bytecode_into_the_generation(
+        tmp_path, monkeypatch):
+    monkeypatch.delenv("PYTHONDONTWRITEBYTECODE", raising=False)
+    gen = _daemon_generation(tmp_path)
+    assert mp.daemon_importable(gen, sys.executable) is True
+    assert not list(gen.rglob("__pycache__")) and not list(gen.rglob("*.pyc"))
+
+
+def test_daemon_import_check_is_bounded_and_isolated(tmp_path):
+    import subprocess
+    gen = _daemon_generation(tmp_path)
+    with mock.patch.object(mp.subprocess, "run",
+                           return_value=mock.Mock(returncode=0)) as run:
+        assert mp.daemon_importable(gen, "py") is True
+    kwargs = run.call_args.kwargs
+    assert kwargs["cwd"] == str(gen)
+    assert kwargs["stdin"] == subprocess.DEVNULL
+    assert kwargs["stdout"] == subprocess.DEVNULL
+    assert kwargs["stderr"] == subprocess.DEVNULL
+    assert isinstance(kwargs["timeout"], (int, float)) and 0 < kwargs["timeout"] <= 120
+    assert kwargs["env"]["PYTHONPATH"] == str(gen / "src")
+
+
+@pytest.mark.parametrize("failure", [
+    OSError("no interpreter"),
+    __import__("subprocess").TimeoutExpired("py", 60),
+    __import__("subprocess").SubprocessError("boom"),
+])
+def test_daemon_import_check_treats_a_launch_failure_as_not_importable(tmp_path, failure):
+    gen = _daemon_generation(tmp_path)
+    with mock.patch.object(mp.subprocess, "run", side_effect=failure):
+        assert mp.daemon_importable(gen, "py") is False
+
+
+def test_daemon_import_check_rejects_a_nonzero_exit(tmp_path):
+    gen = _daemon_generation(tmp_path)
+    with mock.patch.object(mp.subprocess, "run", return_value=mock.Mock(returncode=3)):
+        assert mp.daemon_importable(gen, "py") is False
