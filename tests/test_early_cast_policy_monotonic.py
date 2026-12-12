@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from early_cast_policy import CAP_BYTES, FLOOR_BYTES, MIB, decide  # noqa: E402
+from early_cast_policy import CAP_BYTES, FLOOR_BYTES, MIB, decide
 
 SIZES = (1, 10, 10 * MIB, 500 * MIB, 10 ** 10)
 

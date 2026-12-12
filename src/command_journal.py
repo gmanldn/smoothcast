@@ -46,7 +46,7 @@ class CommandJournal:
                              "(SELECT MAX(seq) FROM command_journal) - ?" % ",".join("?" * len(TERMINAL)),
                              (*sorted(TERMINAL), self._max))
             self._db.execute("COMMIT")
-        except BaseException:  # noqa: BLE001 - roll back, then re-raise
+        except BaseException:
             self._db.execute("ROLLBACK")
             raise
         return self._row(command_id)

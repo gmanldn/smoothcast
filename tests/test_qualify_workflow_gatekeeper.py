@@ -110,7 +110,7 @@ def _recover_runs(mode, qualify="true"):
     cond = next(s for s in steps("plan") if s.get("id") == "recover")["if"]
     expr = cond.replace("inputs.recovery_mode", repr(mode)).replace(
         "steps.plan.outputs.qualify", repr(qualify)).replace("&&", " and ").replace("||", " or ")
-    return bool(eval(expr, {"__builtins__": {}}))  # noqa: S307 - literals from our own workflow
+    return bool(eval(expr, {"__builtins__": {}}))
 
 
 def test_recovery_step_never_runs_without_an_owner_selected_mode():

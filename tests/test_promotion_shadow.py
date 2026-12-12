@@ -10,7 +10,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 
-import promotion_shadow as sh  # noqa: E402
+import promotion_shadow as sh
 
 S = [c * 40 for c in "12345"]
 

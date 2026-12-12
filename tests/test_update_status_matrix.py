@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-import update_status as us  # noqa: E402
+import update_status as us
 
 A, B, C = "a" * 40, "b" * 40, "c" * 40
 JOURNAL = (None, "planned", "probed", "switched", "awaiting_launch", "acked", "settled", "rolled_back", "aborted")

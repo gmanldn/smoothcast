@@ -24,9 +24,9 @@ from pathlib import Path
 from typing import Callable, Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import lane_deadlines as ld  # noqa: E402
-import promotion_cycle as pc  # noqa: E402
-import promotion_state as ps  # noqa: E402
+import lane_deadlines as ld
+import promotion_cycle as pc
+import promotion_state as ps
 
 REPOSITORY = "gmanldn/smoothcast"
 WORKFLOW = "qualify-test.yml"

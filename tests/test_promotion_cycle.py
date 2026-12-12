@@ -339,13 +339,13 @@ def _cli(capsys, *argv, ancestor_fn=ancestor):
     return code, (json.loads(out) if out.strip() else {})
 
 
-def _state_file(tmp_path, latched=True):
+def _state_file(tmp_path, latched=True, kind="test_failure"):
     import promotion_state as ps
     path = tmp_path / "state.json"
     state = ps.PromotionState(ps.FileStore(path), ticket=lambda spec, existing: existing or 77)
     state.request(B, "2.7.4")
     if latched:
-        state.record_failure(B, "test_failure", "regressions")
+        state.record_failure(B, kind, "regressions")
     return path
 
 
@@ -362,7 +362,8 @@ def test_cli_recover_admits_one_fix_and_marks_the_state(tmp_path, capsys):
 
 
 def test_cli_recover_refuses_unauthorised_or_unconfirmed(tmp_path, capsys):
-    path = _state_file(tmp_path)
+    # An infrastructure retry is only eligible for a timeout, cancel or missing evidence.
+    path = _state_file(tmp_path, kind="timeout")
     base = ["recover", "--state", str(path), "--version", "2.7.4", "--develop", C]
     code, out = _cli(capsys, *base, "--mode", "infra_retry", "--sha", B, "--authorised-by", "owner")
     assert code == 3 and "not confirmed" in out["reason"]
@@ -371,6 +372,15 @@ def test_cli_recover_refuses_unauthorised_or_unconfirmed(tmp_path, capsys):
     code, out = _cli(capsys, *base, "--mode", "infra_retry", "--sha", B, "--authorised-by", "owner",
                      "--confirmed-infrastructure")
     assert code == 0 and out["sha"] == B
+
+
+def test_cli_recover_refuses_infrastructure_retry_of_a_real_test_failure(tmp_path, capsys):
+    """A red test is not infrastructure: confirmation does not make the retry eligible."""
+    path = _state_file(tmp_path)  # test_failure
+    code, out = _cli(capsys, "recover", "--state", str(path), "--version", "2.7.4", "--develop", C,
+                     "--mode", "infra_retry", "--sha", B, "--authorised-by", "owner",
+                     "--confirmed-infrastructure")
+    assert code == 3 and not out["admitted"]
 
 
 def test_cli_recover_needs_a_latched_hold(tmp_path, capsys):
