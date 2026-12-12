@@ -24,7 +24,7 @@ ALLOWED = {
     "test_portal_audio_tab_browser.py": 3,
     "test_portal_guest_upload_smoke.py": 4,
     "test_portal_live_external.py": 2,
-    "test_portal_queue_browser.py": 3,
+    "test_portal_queue_browser.py": 1,
     "test_pwa_browser.py": 2,
     "test_sender_companion.py": 1,
     "test_web_controls_browser.py": 1,
