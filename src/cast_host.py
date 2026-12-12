@@ -606,7 +606,8 @@ class HeadlessHost(SessionMixin):
         if levels is None:
             levels = self._live_levels = live_levels.Levels()
         levels.start(media_path, chain, offset=offset,
-                     audio_track_index=self._meter_track_index())
+                     audio_track_index=self._meter_track_index(),
+                     stage=live_levels.compressor_stage(chain))
 
     def _meter_track_index(self) -> int:
         """The loaded audio track, so the meter measures the sound being sent."""
