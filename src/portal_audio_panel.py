@@ -247,7 +247,17 @@ def _dynamics_display() -> str:
         '<line id="audioDynNeedle" x1="120" y1="88" x2="120" y2="28" hidden/>'
         '<circle cx="120" cy="88" r="4" fill="currentColor"/></svg>'
         '<output id="audioDynGain" aria-live="off">Unavailable</output>'
-        '<small>Analysed window · includes all processing, not compressor-only attenuation.</small></div>'
+        '<small>Analysed window · includes all processing, not compressor-only attenuation.</small>'
+        '<strong>Compressor gain reduction</strong>'
+        '<svg viewBox="0 0 240 100" role="img" aria-label="Compressor gain reduction, 0 to 24 dB">'
+        '<path class="audio-dial-arc" d="M61 60 A65 65 0 0 1 179 60"/>'
+        '<path class="audio-dial-tick" d="M61 60L70 65 M120 23V33 M179 60L170 65"/>'
+        '<g class="audio-dial-scale"><text x="49" y="57">0</text><text x="120" y="13">12</text>'
+        '<text x="191" y="57">24</text></g>'
+        '<line id="audioDynReductionNeedle" x1="120" y1="88" x2="120" y2="28" hidden/>'
+        '<circle cx="120" cy="88" r="4" fill="currentColor"/></svg>'
+        '<output id="audioDynReduction" aria-live="off">Unavailable</output>'
+        '<small>Compressor stage only. Shown when the host reports it for this source.</small></div>'
         + bars("Out", "OUT") +
         '<p id="audioDynStatus" class="audio-levels">No analysed input/output reading yet</p></div>')
 
@@ -465,12 +475,26 @@ SCRIPT = r"""<script>
 
   // Retain only the latest validated sample; repaint through the existing
   // coalesced visible-tab sync. No new timer or meter request.
-  let dynamics=null;
+  let dynamics=null,fenced=null;
+  // Compressor reduction is drawn only when the host declares the capability,
+  // the number is finite and >= 0, and the source/position/generation fence is
+  // well formed and does not contradict the last accepted one (the same
+  // generation always names the same source). Anything else is "Unavailable".
+  function reductionOf(sample){
+    const value=sample.gain_reduction_db,caps=sample.capabilities;
+    const fence=typeof sample.source==="string"&&sample.source!==""&&
+      typeof sample.position==="number"&&Number.isFinite(sample.position)&&sample.position>=0&&
+      Number.isInteger(sample.generation)&&sample.generation>=0;
+    if(!caps||caps.gain_reduction_db!==true||typeof value!=="number"||!Number.isFinite(value)||value<0||!fence)return null;
+    if(fenced&&fenced.generation===sample.generation&&fenced.source!==sample.source)return null;
+    fenced={source:sample.source,generation:sample.generation};
+    return value;
+  }
   window.scAudioDynamics=(sample,floor)=>{
     const keys=["in_l","in_r","out_l","out_r","net_gain_db"];
     const valid=sample&&keys.every(key=>typeof sample[key]==="number"&&Number.isFinite(sample[key]));
     dynamics=valid&&typeof floor==="number"&&Number.isFinite(floor)&&floor<0?
-      {floor,...Object.fromEntries(keys.map(key=>[key,sample[key]]))}:null;
+      {floor,...Object.fromEntries(keys.map(key=>[key,sample[key]])),reduction:reductionOf(sample)}:null;
     request();
   };
   function syncDynamics(){
@@ -481,6 +505,15 @@ SCRIPT = r"""<script>
       if(node.style.getPropertyValue("--level")!==percent)node.style.setProperty("--level",percent);
     }
     dial.toggleAttribute("hidden",!dynamics);
+    const reduction=dynamics?dynamics.reduction:null,needle=get("audioDynReductionNeedle");
+    if(needle){
+      needle.toggleAttribute("hidden",reduction===null);
+      if(reduction!==null){
+        const turn="rotate("+(-64.8+Math.min(24,reduction)/24*129.6)+" 120 88)";
+        if(needle.getAttribute("transform")!==turn)needle.setAttribute("transform",turn);
+      }
+      text(get("audioDynReduction"),reduction===null?"Unavailable":reduction.toFixed(1)+" dB");
+    }
     if(dynamics){
       const gain=dynamics.net_gain_db,angle=Math.max(-24,Math.min(24,gain))*2.7;
       const transform="rotate("+angle+" 120 88)";
