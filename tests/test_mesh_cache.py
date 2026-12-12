@@ -549,3 +549,39 @@ def test_route_outcomes_invalidate_and_forget(cache):
     reopened = mc.MeshCache(path).open()
     assert reopened.route_count() == 0
     reopened.close()
+
+
+def test_route_identifier_length_boundary_and_type_are_enforced(cache):
+    assert cache.record_route_outcome("a" * 32, "t" * 64, "r" * 64, True)
+    assert not cache.record_route_outcome("a" * 32, "t" * 65, "direct", True)
+    assert not cache.record_route_outcome("a" * 32, "tv-1", "r" * 65, True)
+    assert not cache.record_route_outcome(b"node", "tv-1", "direct", True)
+    assert not cache.record_route_outcome("a" * 32, 7, "direct", True)
+    assert cache.route_count() == 1
+
+
+@pytest.mark.parametrize("rtt,kept", [(0, 0), (2**31 - 1, 2**31 - 1), (2**31, None),
+                                      (True, None), (1.5, None), (-1, None)])
+def test_route_rtt_is_stored_only_as_a_bounded_integer(cache, rtt, kept):
+    assert cache.record_route_outcome("a" * 32, "tv-1", "direct", True, rtt_ms=rtt)
+    assert cache.route_outcomes("tv-1")[0].rtt_ms == kept
+
+
+def test_a_later_sample_never_erases_the_last_success_failure_or_rtt(cache):
+    node = "a" * 32
+    cache.record_route_outcome(node, "tv-1", "direct", True, rtt_ms=20)
+    cache.wall.t += 5
+    cache.record_route_outcome(node, "tv-1", "direct", False)
+    cache.wall.t += 5
+    cache.record_route_outcome(node, "tv-1", "direct", True)
+    cache.wall.t += 5
+    cache.record_route_outcome(node, "tv-1", "direct", False)
+    cache.wall.t += 5
+    cache.record_route_outcome(node, "tv-1", "direct", True)
+    (out,) = cache.route_outcomes("tv-1")
+    assert (out.ok_count, out.fail_count, out.rtt_ms) == (3, 2, 20)
+    assert (out.last_ok, out.last_fail) == (int(NOW) + 20, int(NOW) + 15)
+    cache.wall.t += 5
+    cache.record_route_outcome(node, "tv-1", "direct", False)
+    (out,) = cache.route_outcomes("tv-1")
+    assert (out.last_ok, out.last_fail) == (int(NOW) + 20, int(NOW) + 25)
