@@ -15,7 +15,7 @@ BUTTON = (
 MEDIA_ACCEPT = "video/*,audio/*,.mkv,.mp4,.m4v,.mov,.webm,.avi,.mp3,.m4a,.flac,.ogg,.opus,.wav,.srt,.vtt"
 
 CSS = """
-#openLocal{display:grid;gap:8px;min-width:0;margin:0 0 var(--sc-space-sm,8px);padding:10px;border:1px solid var(--sc-border,#364454);border-radius:var(--r-md,10px);background:var(--card,transparent)}
+#openLocal{display:grid;gap:8px;min-width:0;margin:0 0 var(--sc-space-sm,8px);padding:10px;border:1px solid var(--sc-border,#364454);border-radius:var(--r-md,14px);background:var(--card,transparent)}
 #openLocal[hidden],#openLocal [hidden]{display:none}
 #openLocal .open-local-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}
 #openLocal .open-local-head button{flex:0 0 auto;min-height:44px;min-width:44px;padding:0 12px}
@@ -23,13 +23,13 @@ CSS = """
 #openLocalTitle{flex:1 1 8rem;min-width:0;margin:0;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #openLocal .open-local-badge{flex:0 0 auto;padding:2px 8px;border-radius:999px;border:1px solid var(--accent);font-size:.75rem;font-weight:650;white-space:nowrap}
 #openLocalStage{display:flex;flex-direction:column;gap:8px;min-width:0;background:transparent}
-#openLocalVideo{display:block;width:100%;max-height:min(56vh,560px);aspect-ratio:16/9;background:#000;border-radius:var(--sc-radius-sm,6px);cursor:pointer}
+#openLocalVideo{display:block;width:100%;max-height:min(56vh,560px);aspect-ratio:16/9;background:#000;border-radius:var(--sc-radius-sm,10px);cursor:pointer}
 #openLocalStage[data-kind=audio] #openLocalVideo{aspect-ratio:auto;height:0;max-height:0}
 #openLocalVideo::cue{font-size:clamp(1rem,2.6vw,1.6rem);background:rgba(0,0,0,.72);color:#fff}
 #openLocalStage:fullscreen{background:#000;padding:0;gap:0;justify-content:center}
 #openLocalStage:fullscreen #openLocalVideo{flex:1 1 auto;min-height:0;max-height:none;aspect-ratio:auto;border-radius:0}
 #openLocalStage:fullscreen #openLocalControls{flex:0 0 auto;background:rgba(12,16,22,.92);color:#fff;border:0;border-radius:0}
-#openLocalControls{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0;padding:8px;border:1px solid var(--sc-border,#364454);border-radius:var(--sc-radius-sm,6px)}
+#openLocalControls{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0;padding:8px;border:1px solid var(--sc-border,#364454);border-radius:var(--sc-radius-sm,10px)}
 #openLocalControls button,#openLocalControls select{min-height:44px;min-width:44px;flex:0 0 auto;padding:0 12px}
 #openLocalToggle{min-width:5.5rem}
 #openLocalControls label{display:flex;align-items:center;gap:6px;margin:0;min-width:0}

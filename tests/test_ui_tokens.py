@@ -135,3 +135,20 @@ def test_nodes_page_uses_shared_geometry_tokens():
     assert not re.search(r"(?<![\w-])(?:gap|padding|margin)(?:-[a-z]+)?:(?:[^;}]* )?(?:4|8|12|16|22)px(?=[ ;}])", html)
     assert not re.search(r"border-radius:(?:8|9|1\d|2\d|99\d?)px", html)
 
+
+
+def test_web_token_fallbacks_match_the_shared_scale():
+    """A literal fallback in var(--sc-radius-x,Npx) must equal the token (#708)."""
+    import pathlib
+
+    scales = {"radius": ui_tokens.RADIUS, "space": ui_tokens.SPACING}
+    drift = []
+    for path in sorted(pathlib.Path(portal.__file__).parent.glob("portal*.py")):
+        text = path.read_text(encoding="utf-8")
+        for kind, name, px in re.findall(r"var\(--sc-(radius|space)-([a-z]+),\s*(\d+)px\)", text):
+            if scales[kind].get(name) != int(px):
+                drift.append(f"{path.name}: --sc-{kind}-{name} fallback {px}px != {scales[kind].get(name)}")
+        for name, px in re.findall(r"var\(--r-(sm|md|lg),\s*(\d+)px\)", text):
+            if ui_tokens.RADIUS[name] != int(px):
+                drift.append(f"{path.name}: --r-{name} fallback {px}px != {ui_tokens.RADIUS[name]}")
+    assert not drift, drift
