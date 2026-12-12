@@ -33,7 +33,7 @@ def _load(root: Path, now: float) -> dict | None:
         if os.name == "posix" and path.stat().st_mode & 0o077:
             return None
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None
     if not isinstance(data, dict) or not isinstance(data.get("nonce"), str):
         return None
