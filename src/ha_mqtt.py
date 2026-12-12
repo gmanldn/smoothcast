@@ -83,7 +83,7 @@ def handle_command(topic: str, payload: str, node: str, rooms: list[dict], contr
     try:
         d = json.loads(payload)
         action, arg = (d.get("command"), d.get("value")) if isinstance(d, dict) else (None, None)
-    except ValueError:
+    except (ValueError, RecursionError):
         action, arg = (payload or "").strip().lower(), None
     if action not in COMMANDS:
         return {"ok": False, "reason": "unknown_command"}
