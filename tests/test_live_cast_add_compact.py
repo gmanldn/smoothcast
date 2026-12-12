@@ -191,6 +191,7 @@ def test_wide_live_pane_shows_cast_and_add_in_one_row_above_the_title(browser, m
     gaps = [b["left"] - a["right"] for a, b in zip(actions, actions[1:])]
     assert min(gaps) > 0 and max(gaps) - min(gaps) <= 1
     assert all(a["overflowX"] <= 1 and a["overflowY"] <= 1 for a in actions), actions
+    # layout-limit: compact Cast & add row stays one short card (~2 text lines); 110px leaves ~10px for font metrics
     assert card["h"] <= 110, card
     assert m["scrollWidth"] <= m["clientWidth"]
 
@@ -216,7 +217,8 @@ def test_wide_companion_offer_is_a_strip_with_answers_on_the_right(browser, monk
     m = _measure(browser, 1280, scheme)
     offer, answers = m["offer"], m["answers"]
     assert offer["top"] >= m["player"]["bottom"]  # still directly after the player
-    assert offer["h"] <= 120, offer  # was a 197px hero card
+    # layout-limit: the Companion offer is a slim strip, not the old 197px hero card; 120px leaves ~15px for fonts
+    assert offer["h"] <= 120, offer
     assert m["offerHeadingPx"] <= 17
     assert len(answers) == 2 and round(answers[0]["top"]) == round(answers[1]["top"])
     assert answers[0]["left"] >= m["offerCopy"]["right"] - 1  # beside the copy, not under it
