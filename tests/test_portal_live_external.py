@@ -250,10 +250,10 @@ def test_external_cast_shows_title_app_clock_and_permitted_transport(external_pa
 def _live_stack_geometry(page) -> str:
     """Every visible block above the transport with its height and wrapped line count, so a
     layout overrun names the element that grew under that machine's fonts (#6361)."""
-    rows = page.evaluate("""() => {
+    details = page.evaluate("""() => {
         const stop = document.querySelector('#playback [data-action="play_pause"]');
         const limit = stop ? stop.getBoundingClientRect().top : Infinity;
-        return [...document.querySelectorAll('#homePanel *, #playback *')].filter(el => {
+        const rows = [...document.querySelectorAll('#homePanel *, #playback *')].filter(el => {
             const r = el.getBoundingClientRect();
             const cs = getComputedStyle(el);
             return r.height > 0 && r.bottom <= limit + 1 && cs.display !== 'inline';
@@ -264,8 +264,23 @@ def _live_stack_geometry(page) -> str:
                     Math.round(r.top), Math.round(r.height), lh ? Math.round(r.height / lh) : 0,
                     getComputedStyle(el).fontFamily.slice(0, 40)];
         }).slice(0, 40);
+        const labels = [...document.querySelectorAll('#playback .np-time-labels small')].map(el => {
+            const range = document.createRange();
+            range.selectNodeContents(el);
+            return {text: el.textContent.trim(), lines: range.getClientRects().length};
+        });
+        const padding = getComputedStyle(document.querySelector('#playback'));
+        return {
+            rows,
+            labels,
+            padding: [padding.paddingTop, padding.paddingRight, padding.paddingBottom, padding.paddingLeft],
+        };
     }""")
-    return "\n" + "\n".join(" ".join(map(str, row)) for row in rows)
+    return (
+        f"\nTimeline labels (text, rendered lines): {details['labels']!r}"
+        f"\nEffective playback padding (top, right, bottom, left): {details['padding']!r}"
+        "\n" + "\n".join(" ".join(map(str, row)) for row in details["rows"])
+    )
 
 
 # The first screen the product promises: primary actions stay inside this viewport height.
@@ -291,6 +306,15 @@ def test_live_keeps_primary_actions_visible_and_discloses_fine_controls(external
             assert min(card["width"] - 40, 240) <= preview["width"], (preview, card)
             assert preview["y"] + preview["height"] <= title["y"] + 1, (preview, title)
             assert abs((preview["x"] + preview["width"] / 2) - (card["x"] + card["width"] / 2)) <= 2
+        if width <= 390:
+            labels = page.locator("#playback .np-time-labels small").evaluate_all("""elements => elements.map(el => {
+                const range = document.createRange();
+                range.selectNodeContents(el);
+                return {text: el.textContent.trim(), lines: range.getClientRects().length};
+            })""")
+            assert all(label["lines"] == 1 for label in labels), (
+                f"{width}px viewport: timeline labels must fit on one line; labels={labels!r}"
+                f"{_live_stack_geometry(page)}")
         bottom = transport["y"] + transport["height"] if transport else None
         assert bottom is not None and bottom <= VIEWPORT_HEIGHT, (
             f"{width}px viewport: primary Play bottom={bottom!r}px exceeds the {VIEWPORT_HEIGHT}px viewport; "
