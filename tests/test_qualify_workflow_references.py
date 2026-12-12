@@ -16,8 +16,7 @@ STEP_REF = re.compile(r"\bsteps\.([A-Za-z0-9_-]+)\.(?:outcome|conclusion|outputs
 NEEDS_OUT = re.compile(r"\bneeds\.([A-Za-z0-9_-]+)\.outputs\.([A-Za-z0-9_-]+)")
 NEEDS_RES = re.compile(r"\bneeds\.([A-Za-z0-9_-]+)\.result\b")
 # Jobs allowed to write, and exactly what (contents: write is never allowed).
-WRITE_ALLOWED = {"plan": {"issues"}, "promote": {"issues"}, "gatekeeper": {"issues"},
-                 "continue-qualification": {"actions"}}
+WRITE_ALLOWED = {"plan": {"issues"}, "promote": {"issues"}, "gatekeeper": {"issues"}}
 
 
 def needs(job):
