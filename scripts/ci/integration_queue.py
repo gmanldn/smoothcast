@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 from contextlib import contextmanager
+from contextvars import ContextVar
 import json
 import os
 from pathlib import Path
@@ -182,10 +183,17 @@ def rebase_comment(number, branch, head, paths):
             "asks for a rebase.)")
 
 
+_advisory_deadline: ContextVar[float | None] = ContextVar("advisory_deadline", default=None)
+
+
 def run(*args, env=None, data=None, codes=None):
     """stdout of a successful command; with *codes*, ``(returncode, stdout)`` for any of them."""
+    deadline = _advisory_deadline.get()
+    timeout = 45.0 if deadline is None else min(45.0, deadline - time.monotonic())
+    if timeout <= 0:
+        raise Refused("advisory lookahead budget exhausted")
     result = subprocess.run(args, input=data, text=True, capture_output=True,
-                            env=env, timeout=45, check=False)
+                            env=env, timeout=timeout, check=False)
     if codes is not None and result.returncode in codes:
         return result.returncode, result.stdout.strip()
     if result.returncode:
@@ -946,13 +954,22 @@ LOOKAHEAD_LIMIT = 3
 LOOKAHEAD_CACHE = 128
 LOOKAHEAD_SCAN_LIMIT = 12
 LOOKAHEAD_COOLDOWN = 30.0
+LOOKAHEAD_BUDGET = 6.0
 _lookahead_seen = {}
 _lookahead_observed = {}
 _lookahead_base_retry_at = float("-inf")
 
 
 def preflight_waiting(numbers):
-    """Expose conflicts earlier, without consuming a PATCH or qualifying a tree."""
+    """Expose conflicts early, without delaying the mandatory head checks."""
+    token = _advisory_deadline.set(time.monotonic() + LOOKAHEAD_BUDGET)
+    try:
+        _preflight_waiting(numbers)
+    finally:
+        _advisory_deadline.reset(token)
+
+
+def _preflight_waiting(numbers):
     global _lookahead_base_retry_at
     if not numbers or pressure():
         return
@@ -970,7 +987,8 @@ def preflight_waiting(numbers):
     jobs = []
     # Bound observations too: a huge queue must not postpone the pending head.
     for number in due:
-        if len(jobs) >= LOOKAHEAD_LIMIT or pressure():
+        if (len(jobs) >= LOOKAHEAD_LIMIT or time.monotonic() >= _advisory_deadline.get()
+                or pressure()):
             break
         _lookahead_observed[number] = time.monotonic()
         while len(_lookahead_observed) > LOOKAHEAD_CACHE:
@@ -989,8 +1007,12 @@ def preflight_waiting(numbers):
     if not jobs:
         return
 
+    deadline = _advisory_deadline.get()
+
     def check(job):
         number, head = job
+        # ContextVars do not automatically propagate to executor threads.
+        token = _advisory_deadline.set(deadline)
         try:
             merge_tree(base, head)
             return number, head, "source tree merges at observed base"
@@ -998,6 +1020,8 @@ def preflight_waiting(numbers):
             return number, head, str(exc)
         except (Refused, OSError, subprocess.SubprocessError):
             return number, head, None
+        finally:
+            _advisory_deadline.reset(token)
 
     from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(max_workers=LOOKAHEAD_LIMIT) as pool:

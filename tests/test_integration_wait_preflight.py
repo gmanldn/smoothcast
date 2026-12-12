@@ -233,3 +233,65 @@ def test_preflight_issues_only_read_commands_and_private_ref_fetches(monkeypatch
             t.endswith(("refs/remotes/origin/develop", "refs/sc-integration/candidate"))
             for t in targets)
         assert "--atomic" in call and "push" not in call
+
+
+def test_advisory_deadline_caps_command_time_and_restores_authoritative_timeout(monkeypatch):
+    import subprocess
+
+    now = [100.0]
+    calls = []
+
+    def command(args, **kwargs):
+        calls.append(kwargs["timeout"])
+        return subprocess.CompletedProcess(args, 0, "ok", "")
+
+    monkeypatch.setattr(q.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(q.subprocess, "run", command)
+
+    def advisory(_numbers):
+        assert q.run("git", "show") == "ok"
+        now[0] += 4
+        assert q.run("git", "show") == "ok"
+        now[0] += 2
+        try:
+            q.run("git", "show")
+        except q.Refused:
+            pass
+        else:
+            raise AssertionError("expired advisory command was launched")
+
+    monkeypatch.setattr(q, "_preflight_waiting", advisory)
+    q.preflight_waiting([2])
+    assert q.run("git", "show") == "ok"
+    assert calls == [6.0, 2.0, 45.0]
+    assert q._advisory_deadline.get() is None
+
+
+def test_lookahead_worker_inherits_deadline_and_never_launches_late_git(monkeypatch):
+    q._lookahead_seen.clear()
+    q._lookahead_observed.clear()
+    monkeypatch.setattr(q, "_lookahead_base_retry_at", float("-inf"))
+    now = [100.0]
+    deadlines = []
+    monkeypatch.setattr(q.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(q, "pressure", lambda: "")
+    monkeypatch.setattr(q, "remote_base", lambda: "a" * 40)
+    monkeypatch.setattr(q, "inspect", lambda n: {
+        "headRefName": "sc/issue-2-work", "headRefOid": "b" * 40})
+
+    def refresh(*args):
+        now[0] += 6
+        return "a" * 40
+
+    def merge(*args):
+        deadlines.append(q._advisory_deadline.get())
+        q.run("git", "merge-tree")
+
+    monkeypatch.setattr(q, "refresh_ticket", refresh)
+    monkeypatch.setattr(q, "merge_tree", merge)
+    monkeypatch.setattr(q.subprocess, "run",
+                        lambda *a, **k: (_ for _ in ()).throw(AssertionError("late subprocess")))
+    q.preflight_waiting([2])
+    assert deadlines == [106.0]
+    assert not q._lookahead_seen
+    assert q._advisory_deadline.get() is None
