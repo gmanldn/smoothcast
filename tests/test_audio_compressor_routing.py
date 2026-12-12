@@ -22,6 +22,9 @@ def test_supplied_setting_replaces_the_compressor_with_the_limiter_last():
     chain = streamer.audio_filters("dialogue", compressor=SETTINGS)
     assert chain[0].startswith("acompressor=") and chain[-1] == audio_chain.LIMITER
     assert not any(part.startswith("mcompand") for part in chain)
+    # measured: loud tone is pulled down by the supplied 3:1 above -24 dB, quiet tone gets the makeup
+    assert _tone_gain_db(chain, -40.0) == pytest.approx(4.0, abs=0.7)
+    assert _tone_gain_db(chain, -12.0) < _tone_gain_db(chain, -40.0) - 5.0
 
 
 def test_other_profiles_ignore_the_setting_and_gain_still_feeds_the_compressor():
@@ -31,10 +34,30 @@ def test_other_profiles_ignore_the_setting_and_gain_still_feeds_the_compressor()
     assert chain[0] == "volume=3dB" and chain[1].startswith("acompressor=")
 
 
+def _tone_gain_db(chain, level_db):
+    """Measured steady-state gain (dB) a real FFmpeg run applies to a 1 kHz tone at ``level_db``."""
+    import math
+    import shutil
+    import subprocess
+    np = pytest.importorskip("numpy")
+    if not shutil.which("ffmpeg"):
+        pytest.skip("ffmpeg not installed")
+    pre = f"volume={10 ** (level_db / 20) * 8:.6f}"              # lavfi sine peaks at 0.125
+    def rms(filters):
+        cmd = ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=1000:sample_rate=48000:duration=3",
+               "-af", ",".join([pre, *filters]), "-f", "f32le", "-ac", "1", "-"]
+        out = np.frombuffer(subprocess.run(cmd, capture_output=True, check=True, timeout=60).stdout, dtype="<f4")[48000:]
+        return float(np.sqrt(np.mean(out ** 2)))
+    return 20 * math.log10(rms(chain) / rms([]))
+
+
 def test_monitor_chain_carries_the_supplied_compressor():
+    """Measured: below the -24 dB threshold the supplied 4 dB makeup is what the monitor chain does
+    to audio, while the default multiband chain does something audibly different."""
     chain, _hint = streamer.monitor_summary("dialogue", 0.0, compressor=SETTINGS)
-    assert chain[0].startswith("acompressor=") and "makeup=1.585" in chain[0]
-    assert streamer.monitor_summary("dialogue", 0.0)[0][0].startswith("mcompand")
+    default, _hint = streamer.monitor_summary("dialogue", 0.0)
+    assert _tone_gain_db(chain, -40.0) == pytest.approx(4.0, abs=0.7)
+    assert abs(_tone_gain_db(default, -40.0) - 4.0) > 1.5
 
 
 def test_catalogued_compressor_presets_select_real_dsp_and_keep_legacy_default():
