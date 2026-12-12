@@ -8,11 +8,10 @@ never inject an out-of-range value. ``load_book`` and ``save_book`` are the only
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
-import tempfile
 
 import dialogue_compressor as dc
+import store
 
 VERSION = 1
 MAX_USER = 32
@@ -135,17 +134,8 @@ def load_book(path) -> dict:
 
 
 def save_book(path, book) -> None:
-    """Atomic write (temp file in the same directory, then replace)."""
+    """Atomic, durable write through the shared store writer."""
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=target.name, suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump(sanitize_book(book), handle, indent=1, sort_keys=True)
-        os.replace(tmp, target)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
+    payload = json.dumps(sanitize_book(book), indent=1, sort_keys=True).encode("utf-8")
+    store.replace_bytes(target, payload)

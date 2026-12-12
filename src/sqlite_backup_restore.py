@@ -9,6 +9,25 @@ from pathlib import Path
 
 from store import promote_file
 
+SUFFIX = ".bak"
+
+
+def _verify(path: Path) -> bool:
+    try:
+        db = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        try:
+            return db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        finally:
+            db.close()
+    except sqlite3.Error:
+        return False
+
+
+def list_backups(source: Path, backup_dir: Path) -> list[Path]:
+    """Published backups of ``source``, oldest first."""
+    return sorted(Path(backup_dir).glob(f"{Path(source).name}.*{SUFFIX}"))
+
+
 
 def restore_database(target: Path | str, backup_dir: Path | str, *,
                      wall: Callable[[], float] = time.time) -> Path | None:
@@ -18,8 +37,6 @@ def restore_database(target: Path | str, backup_dir: Path | str, *,
     current database and its ``-wal``/``-shm`` sidecars are moved aside, never
     deleted. Returns None without changing anything if no backup verifies.
     """
-    from sqlite_backup import _verify, list_backups
-
     target, backup_dir = Path(target), Path(backup_dir)
     for candidate in reversed(list_backups(target, backup_dir)):
         if not _verify(candidate):
