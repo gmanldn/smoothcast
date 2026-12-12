@@ -3,7 +3,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-import cast_targets  # noqa: E402
+import cast_targets
 
 JUNK = [None, 5, 1.5, True, ["x"], {"a": 1}, b"tv", "", "   ", "\t\n"]
 
