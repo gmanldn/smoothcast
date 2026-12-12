@@ -598,6 +598,7 @@ py-modules = [
     "speech_enhance",
     "sqlite_backup",
     "sqlite_busy",
+    "sqlite_maintenance",
     "sqlite_observe",
     "stall_capture_analysis",
     "stall_diagnostics",

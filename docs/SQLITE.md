@@ -34,6 +34,7 @@ Rules for new or changed connections:
 | `src/diagnostics.py` | diagnostics probe | default | read-only / :memory: |
 | `src/sqlite_busy.py` | shared bounded connect helper | named budget | adopted per owner |
 | `src/sqlite_backup.py` | backup/verify | 5 s | read-only source |
+| `src/sqlite_maintenance.py` | passive WAL checkpoint, optimize | 0.15 s (`connect_bounded` interactive) | deferred under playback pressure, lock reported not raised |
 
 Follow-up slices: classify `mesh_roles`, `importers`, `diagnostics` budgets;
 shared connect helper adopted by one owner at a time with contention tests.
