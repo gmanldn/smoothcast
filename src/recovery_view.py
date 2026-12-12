@@ -6,10 +6,12 @@ Nothing is invented: unmeasured means no banner.
 """
 from __future__ import annotations
 
+from typing import Any
+
 _SIDE = {"encoder": "SmoothCast is preparing the picture", "receiver": "The TV is slow to respond"}
 
 
-def _num(value: object, whole: bool = False) -> int | float | None:
+def _num(value: Any, whole: bool = False) -> int | float | None:
     """A sane non-negative measurement (an int when ``whole``), else None: no nan, inf, bool or str."""
     return value if type(value) in ((int,) if whole else (int, float)) and 0 <= value < 1e9 else None
 
@@ -19,11 +21,11 @@ def view(status: dict | None, phase: str = "") -> dict:
     hidden = {"show": False, "level": "ok", "title": "", "detail": "", "stage": "ok"}
     stage = (status or {}).get("stage", "idle")
     side = (status or {}).get("side", "")
-    secs = (status or {}).get("stalled_for")
+    secs = _num((status or {}).get("stalled_for"))
     used, cap = (_num((status or {}).get(k), True) or 0 for k in ("restarts", "max_restarts"))
     who = _SIDE.get(side, "Playback has paused briefly")
     if stage == "suspect":
-        n = f" for {int(secs)}s" if _num(secs) is not None else ""
+        n = f" for {int(secs)}s" if secs is not None else ""
         left = "will restart automatically if it doesn't pick up" if used < cap else "automatic restart already used"
         return {"show": True, "level": "warn", "stage": stage, "title": "Playback is slow",
                 "detail": f"{who}{n}; {left}."}

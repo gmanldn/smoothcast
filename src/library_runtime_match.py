@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 import re
+from typing import Any
 
 
 def _norm(value: object) -> str:
@@ -40,7 +41,7 @@ def library_duration_from_rows(query: tuple, rows: list) -> float | None:
                 years.add(year)
         else:
             continue
-        value = row.get("duration")
+        value: Any = row.get("duration")
         if (ok and type(value) in (int, float) and 0 < value <= 24 * 3600
                 and math.isfinite(value)):
             found.add(float(value))
