@@ -40,7 +40,9 @@ def test_presets_have_at_least_six_bands_and_each_type_builds_its_filter():
     custom = [eq.band("highpass", 100), eq.band("lowpass", 8000), eq.band("lowshelf", 150, 4),
               eq.band("highshelf", 6000, -3), eq.band("peak", 1000, 6, 2), eq.band("peak", 3000, 0, 1, on=False)]
     args = eq.filter_args("custom", custom)
-    assert args[0] == "volume=-6.0dB"
+    # Low shelf (+4) and the +6 bell overlap, so the bound is a hair past the old
+    # largest-boost -6.0 dB assumption (#6427).
+    assert args[0] == "volume=-6.1dB" and eq.headroom_db("custom", custom) == -6.1
     kinds = [a.split("=")[0] for a in args[1:]]
     assert kinds == ["highpass", "lowpass", "lowshelf", "highshelf", "equalizer"]
     assert eq.filter_args("custom", [dict(b, on=False) for b in custom]) == []
@@ -186,3 +188,55 @@ def test_a_band_stored_as_off_in_any_common_encoding_stays_off(off):
 def test_a_band_flagged_on_or_without_a_flag_stays_on(on):
     assert eq.clamp_band({"type": "peak", "gain": 9, "on": on})["on"] is True
     assert eq.clamp_band({"type": "peak", "gain": 9})["on"] is True
+
+
+def _dense_peak_db(bands, rate=48000):
+    """Highest modelled response of the whole emitted chain, preamp included, on a dense grid."""
+    freqs = [20.0 * (1000.0 ** (i / 1999)) for i in range(2000)] + [b["freq"] for b in bands]
+    return max(eq.response_db(freqs, "custom", bands, rate=rate))
+
+
+STACKED_CURVES = {
+    "identical bells": [eq.band("peak", 1000, 6, 1.0)] * 2 + [eq.band("peak", 1000, 0)] * 4,
+    "triple stack": [eq.band("peak", 1000, 6, 1.0)] * 3 + [eq.band("peak", 1000, 0)] * 3,
+    "overlapping shelf and bell": [eq.band("lowshelf", 200, 8, 0.707), eq.band("peak", 200, 8, 1.0)]
+                                  + [eq.band("peak", 1000, 0)] * 4,
+    "overlapping high shelves": [eq.band("highshelf", 4000, 6, 0.707), eq.band("highshelf", 6000, 6, 0.707)]
+                                + [eq.band("peak", 1000, 0)] * 4,
+    "high-Q shelf overshoot": [eq.band("lowshelf", 300, 12, 10.0)] + [eq.band("peak", 1000, 0)] * 5,
+    "boost under a cut": [eq.band("peak", 1000, 10, 2.0), eq.band("peak", 1000, -4, 2.0)]
+                         + [eq.band("peak", 1000, 0)] * 4,
+}
+
+
+@pytest.mark.parametrize("name", sorted(STACKED_CURVES))
+def test_overlapping_boosts_never_exceed_unity_after_the_preamp(name):
+    bands = STACKED_CURVES[name]
+    assert _dense_peak_db(bands) <= 0.1, (name, _dense_peak_db(bands))
+    assert eq.headroom_db("custom", bands) <= -max(b["gain"] for b in bands) + 1e-9
+    if not any(b["gain"] < 0 for b in bands):  # a cut may legitimately leave the single-boost offset
+        assert _dense_peak_db(bands) >= -0.3, "the bound must not attenuate far past what is needed"
+
+
+@pytest.mark.parametrize("rate", [8000, 44100, 96000])
+def test_headroom_bound_holds_when_the_chain_is_evaluated_at_other_sample_rates(rate):
+    bands = STACKED_CURVES["overlapping shelf and bell"]
+    assert _dense_peak_db(bands, rate) <= 0.5
+
+
+def test_disjoint_boosts_keep_the_single_largest_boost_preamp():
+    bands = [eq.band("peak", 100, 6, 8.0), eq.band("peak", 8000, 6, 8.0)] + [eq.band("peak", 1000, 0)] * 4
+    assert eq.headroom_db("custom", bands) == -6.0
+    assert eq.filter_args("custom", bands)[0] == "volume=-6.0dB"
+
+
+def test_headroom_calculation_is_bounded_and_shared_by_display_and_encoder():
+    import time
+    bands = [eq.band("peak", 1000 + i, 15, 10.0) for i in range(10)]
+    start = time.perf_counter()
+    for _ in range(20):
+        eq.filter_args("custom", bands)
+    assert time.perf_counter() - start < 2.0
+    shown = eq.headroom_db("custom", bands)
+    assert eq.filter_args("custom", bands)[0] == f"volume={shown:.1f}dB"
+    assert eq.response_db([1000], "custom", bands)[0] <= 0.1
