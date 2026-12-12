@@ -583,3 +583,25 @@ const fetch=async()=>({status:401,ok:false,json:async()=>({error:"expired"})});
 """
     subprocess.run(["node", "-"], input=harness+helper+checks,
                    check=True, timeout=30, text=True)
+
+
+def test_byte_formatter_never_shows_1024_of_a_unit():
+    """#6481: a value that rounds to 1024 must move up a unit."""
+    if not shutil.which("node"):
+        pytest.skip("Node.js needed for the headless JS contract")
+    script = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
+    start = script.index("function fileUnits(")
+    helper = script[start:script.index("function transferView(", start)]
+    checks = """
+const assert=require("node:assert/strict");
+assert.equal(fileUnits(1048500),"1.0 MiB");
+assert.equal(fileUnits(1024*1024-1),"1.0 MiB");
+assert.equal(fileUnits(1024*1024*1024-1),"1.0 GiB");
+assert.equal(fileUnits(1023.4*1024),"1023 KiB");
+assert.equal(fileUnits(1536),"1.5 KiB");
+assert.equal(fileUnits(1023),"1023 B");
+assert.equal(fileUnits(1024),"1.0 KiB");
+assert.equal(fileUnits(5*1024**4),"5.0 TiB");
+assert.equal(fileUnits(1024**5),"1024 TiB");
+"""
+    subprocess.run(["node", "-"], input=helper + checks, check=True, timeout=30, text=True)

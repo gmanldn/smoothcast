@@ -475,7 +475,7 @@ function fileUnits(bytes){
   if(bytes<1024)return Math.floor(bytes)+" B";
   const units=["KiB","MiB","GiB","TiB"];
   let size=bytes,index=-1;
-  do{size/=1024;index++}while(size>=1024&&index<units.length-1);
+  do{size/=1024;index++}while(size>=1023.5&&index<units.length-1);
   return size.toFixed(size<10?1:0)+" "+units[index];
 }
 function transferView(phase,received=0,total=0,note="",queueOnly=$("uploadQueue").checked){
