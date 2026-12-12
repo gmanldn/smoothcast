@@ -105,6 +105,7 @@ def load_checkpoint(path: Path) -> LoadResult:
 
     restored: list[str] = []
     restored_names: dict[str, str] = {}
+    seen: set[str] = set()
     names = payload.get("display_names", {})
     if not isinstance(names, dict):
         names = {}
@@ -145,8 +146,12 @@ def load_checkpoint(path: Path) -> LoadResult:
         except (OSError, RuntimeError, ValueError):
             unavailable += 1
             continue
-        restored.append(str(media))
+        key = str(media)
+        if key in seen:
+            continue  # a queue holds each file once; an alias of a finished upload is that file
+        seen.add(key)
+        restored.append(key)
         if value in names:
-            restored_names[str(media)] = names[value]
+            restored_names[key] = names[value]
     return LoadResult(tuple(restored), unavailable,
                       display_names=queue_display_names(restored, restored_names))

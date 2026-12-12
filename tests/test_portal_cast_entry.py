@@ -97,5 +97,5 @@ def test_web_cast_confirmation_needs_a_valid_route(host, state, manual, info, al
         assert len(result["target_id"]) == 64
         assert result["active"] is False
     else:
-        with pytest.raises(portal.PortalRequestError, match="No reachable room receiver"):
+        with pytest.raises(portal.PortalRequestError, match="No reachable TV or speaker"):
             portal_room_core.upload_target(window)

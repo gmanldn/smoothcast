@@ -11,6 +11,15 @@ from dataclasses import dataclass, field
 
 ADD, REMOVE, MOVE, CLEAR = "add", "remove", "move", "clear"
 
+# Retry horizon (#6043): the store answers a repeated command key from memory for the
+# most recent MAX_SEEN_KEYS keys, accepted or rejected, so memory stays bounded however
+# long the process runs. A client retries within seconds, so it would have to send this
+# many distinct commands between an attempt and its retry to fall outside. Beyond the
+# horizon a repeat is treated as a new command by a memory-only store. Durable
+# committed keys instead live as long as their retained journal records: reusing
+# one would create an unrecoverable duplicate key. Rejected keys stay bounded.
+MAX_SEEN_KEYS = 10_000
+
 
 @dataclass(frozen=True)
 class Command:
@@ -117,6 +126,9 @@ class RoomStore:
     journal: object | None = None       # optional durable committed-event log (#1231)
     recovery_notice: str | None = None  # user-visible note when a bad journal tail was quarantined (#2817)
     _folded: tuple | None = field(default=None, init=False, repr=False, compare=False)
+    # Only journal-backed committed receipts; bounded by the journal's record
+    # limit. Values reference existing events, not copies of their payloads.
+    _durable_seen: dict[str, Event] = field(default_factory=dict, init=False, repr=False, compare=False)
 
     @property
     def revision(self) -> int:
@@ -159,10 +171,19 @@ class RoomStore:
 
     def restore_keys(self, records: list[tuple[Event, str]]) -> None:
         """Rebuild idempotency answers from a recovered durable prefix (#1231)."""
+        seen = self._durable_seen if self.journal is not None else self._seen
         for event, key in records:
-            self._seen.setdefault(key, event)
+            seen.setdefault(key, event)
+        self._trim_seen()
+
+    def _trim_seen(self) -> None:
+        """Forget the oldest keys beyond the retry horizon (dicts keep insertion order)."""
+        while len(self._seen) > MAX_SEEN_KEYS:
+            del self._seen[next(iter(self._seen))]
 
     def submit(self, cmd: Command) -> Result:
+        if cmd.key in self._durable_seen:
+            return Result(True, "duplicate", self._durable_seen[cmd.key], duplicate=True)
         if cmd.key in self._seen:                      # retry: same answer, no second effect
             first = self._seen[cmd.key]
             if isinstance(first, Result):              # a rejection stays rejected; use a new key to try again
@@ -171,6 +192,7 @@ class RoomStore:
         result = self._decide(cmd)
         if not result.ok:
             self._seen[cmd.key] = result
+            self._trim_seen()
         return result
 
     def submit_batch(self, key: str, kind: str, paths: list[str], direction: str = "",
@@ -181,7 +203,8 @@ class RoomStore:
         events, so replicas/checkpoints need no new wire format. A journal-backed
         store must not split a batch into separately durable writes.
         """
-        if key in self._seen or (expected_revision is not None and expected_revision != self.revision):
+        if (key in self._seen or key in self._durable_seen
+                or (expected_revision is not None and expected_revision != self.revision)):
             return ()
         if (kind not in {"remove_many", "move_many"} or not isinstance(paths, (list, tuple))
                 or not 1 <= len(paths) <= 1000
@@ -216,6 +239,7 @@ class RoomStore:
             raise RuntimeError("Atomic journal batch commit is unavailable")
         self.events.extend(planned)
         self._seen[key] = planned[-1]
+        self._trim_seen()
         return tuple(planned)
 
     def _decide(self, cmd: Command) -> Result:
@@ -240,7 +264,11 @@ class RoomStore:
                 return Result(False, "journal_uncertain")
             return Result(False, "journal_unavailable")
         self.events.append(event)
-        self._seen[cmd.key] = event
+        if self.journal is not None:
+            self._durable_seen[cmd.key] = event
+        else:
+            self._seen[cmd.key] = event
+            self._trim_seen()
         return Result(True, event=event)
 
 

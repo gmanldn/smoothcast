@@ -3,6 +3,7 @@ from copy import deepcopy
 import json
 import shutil
 import subprocess
+import sys
 
 import pytest
 
@@ -204,6 +205,10 @@ def test_legacy_media_decodes_through_bounded_preparation(
         tmp_path, suffix, kind, demux, codec, encoder, muxer):
     import hashlib
 
+    encoders = subprocess.run(["ffmpeg", "-hide_banner", "-encoders"], capture_output=True,
+                              text=True, timeout=20, check=False).stdout.split()
+    if encoder not in encoders and sys.platform != "linux":
+        pytest.skip(f"this FFmpeg build has no {encoder} encoder to make the fixture")
     source, output = tmp_path / ("source." + suffix), tmp_path / "prepared.mp4"
     signal = ("testsrc2=size=160x90:rate=25" if kind == "video"
               else "sine=frequency=440:sample_rate=48000")

@@ -22,12 +22,13 @@ from html import escape
 from typing import cast
 
 import settings_catalog
+import dialogue_compressor
 
 # Built on the SmoothCast computer; no browser control exists yet.
 NOT_YET = (
     ("10-band equaliser", "Built for the encoder; no browser control yet."),
-    ("Dialogue and input/output level monitor",
-     "Shows how hard the dialogue compressor is working; desktop only so far."),
+    ("Isolated compressor gain reduction",
+     "The console shows analysed input/output and net chain gain; a compressor-only tap is not available yet."),
     ("Dialogue-first surround mix-down",
      "Automatic with the Dialogue and Night sound profiles; there is nothing to set."),
 )
@@ -57,10 +58,11 @@ STYLE = r"""<style>
 #audioPanel .audio-card{break-inside:avoid;margin:0 0 var(--sc-space-md);padding:var(--sc-space-md);border:1px solid var(--line);border-radius:var(--sc-radius-md);background:var(--card);min-width:0}
 #audioPanel .audio-card h3{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--sc-space-sm);margin:0 0 var(--sc-space-xs);font-size:1rem}
 #audioPanel .audio-card>p{margin:0 0 var(--sc-space-md);color:var(--muted);font-size:.84rem;line-height:1.45}
-#audioPanel .audio-row{display:grid;gap:var(--sc-space-xs);margin:0 0 var(--sc-space-md);padding:0 0 var(--sc-space-md);border-bottom:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
+#audioPanel .audio-row{display:grid;gap:var(--sc-space-xs);margin:0 0 var(--sc-space-sm);padding:0 0 var(--sc-space-sm);border-bottom:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
 #audioPanel .audio-row:last-child,#audioPanel .audio-row:last-of-type{margin-bottom:0;padding-bottom:0;border-bottom:0}
 #audioPanel .audio-row-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--sc-space-xs) var(--sc-space-sm)}
 #audioPanel .audio-row strong{font-size:.9rem;font-weight:650}
+#audioPanel .audio-help summary{cursor:pointer;color:var(--muted);font-size:.77rem}
 #audioPanel .audio-row small{color:var(--muted);font-size:.78rem;line-height:1.4;overflow-wrap:anywhere}
 #audioPanel .audio-when{flex:none;padding:0 var(--sc-space-sm);border:1px solid var(--line);border-radius:var(--sc-radius-pill);color:var(--muted);font-size:.68rem;font-weight:600;line-height:1.7;white-space:nowrap}
 #audioPanel .audio-when.now{border-color:color-mix(in srgb,var(--accent) 60%,var(--line));color:var(--text)}
@@ -86,16 +88,79 @@ STYLE = r"""<style>
 #audioPanel :focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 @media(prefers-reduced-motion:reduce){#audioPanel .audio-meter-fill{transition:none}}
 @media(forced-colors:active){#audioPanel .audio-card,#audioPanel .audio-console{border:2px solid CanvasText}#audioPanel .audio-meter-fill{background:Highlight}#audioPanel .audio-meter-track{border:1px solid CanvasText}}
+
+/* One console, using room tokens and existing live telemetry. */
+#audioPanel .audio-workspace{display:grid;grid-template-columns:minmax(0,1fr) minmax(12rem,23%);grid-template-areas:"tone master" "voice master" "timing timing" "language language" "more more";gap:var(--sc-space-md);align-items:stretch;margin:var(--sc-space-md) 0 0}
+#audioPanel .audio-grid,#audioPanel #audioShaping:not([hidden]){display:contents}
+#audioPanel .audio-console,#audioPanel .audio-card{margin:0;min-width:0;border-color:var(--entry-outline);box-shadow:0 0 .6rem color-mix(in srgb,var(--entry-outline) 18%,transparent);background:linear-gradient(145deg,color-mix(in srgb,var(--entry-outline) 7%,var(--card)),var(--card) 60%)}
+#audioPanel .audio-console{grid-area:master;display:flex;flex-direction:column;align-items:stretch;justify-content:space-between}
+#audioPanel .audio-card[aria-labelledby=audioToneHeading]{grid-area:tone}
+#audioPanel .audio-card[aria-labelledby=audioVoiceHeading]{grid-area:voice}
+#audioPanel .audio-card[aria-labelledby=audioTimingHeading]{grid-area:timing}
+#audioPanel .audio-card[aria-labelledby=audioLanguageHeading]{grid-area:language}
+#audioPanel .audio-card[aria-labelledby=audioMoreHeading]{grid-area:more}
+#audioPanel .audio-card{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr));gap:var(--sc-space-sm) var(--sc-space-md);align-content:start}
+#audioPanel .audio-card>h3,#audioPanel .audio-card>p,#audioPanel .audio-tone-display{grid-column:1/-1}
+#audioPanel .audio-card>p{margin:0}
+#audioPanel .audio-row,#audioPanel .audio-row:last-child,#audioPanel .audio-row:last-of-type{margin:0;padding:0;border:0;min-width:0}
+#audioPanel .audio-row-head{align-items:baseline}
+#audioPanel .audio-fader{grid-template-columns:minmax(0,1fr) minmax(3.5rem,5rem)}
+#audioPanel .audio-tone-display{display:grid;grid-template-columns:2rem minmax(0,1fr);gap:var(--sc-space-xs);font-size:.72rem;color:var(--muted)}
+#audioPanel .audio-tone-axis{display:flex;flex-direction:column;justify-content:space-between;padding:var(--sc-space-xs) 0;text-align:right}
+#audioPanel #audioToneGraph{width:100%;height:clamp(7rem,12vw,10rem);background:color-mix(in srgb,var(--entry-outline) 8%,var(--input));border:1px solid var(--line);border-radius:var(--sc-radius-md);touch-action:none;cursor:ns-resize;color:var(--entry-outline)}
+#audioPanel .audio-tone-grid{stroke:var(--border);stroke-opacity:.35;stroke-width:1;fill:none}
+#audioPanel #audioToneCurve{stroke:currentColor;stroke-width:2;stroke-linejoin:round}
+#audioPanel #audioToneGraph circle{fill:var(--text);stroke:currentColor;stroke-width:2;vector-effect:non-scaling-stroke}
+#audioPanel .audio-tone-labels{grid-column:2;display:grid;grid-template-columns:repeat(3,1fr);text-align:center}
+#audioPanel .audio-meter{order:1;gap:var(--sc-space-sm);--meter-height:clamp(12rem,27vw,22rem)}
+#audioPanel .audio-volume{order:2;grid-template-columns:1fr}
+#audioPanel .audio-volume output{font-size:1.1rem}
+#audioPanel .audio-volume label{flex-wrap:wrap}
+#audioPanel .audio-meter-ladder{display:grid;grid-template-columns:minmax(0,1fr) 2.2rem minmax(0,1fr);gap:var(--sc-space-sm);align-items:start;justify-items:center}
+#audioPanel .audio-meter-row{display:flex;flex-direction:column-reverse;align-items:center;gap:var(--sc-space-xs);width:100%}
+#audioPanel .audio-meter-row:nth-child(2){grid-column:3;grid-row:1}
+#audioPanel .audio-meter-scale{grid-column:2;grid-row:1;margin:0;height:var(--meter-height);display:flex;flex-direction:column;justify-content:space-between;align-items:center;font-size:.72rem}
+#audioPanel .audio-meter-track{height:var(--meter-height);width:min(100%,1.7rem);border-radius:var(--sc-radius-sm);background:repeating-linear-gradient(to top,var(--line) 0 7px,transparent 7px 10px);border:1px solid var(--line);box-sizing:border-box}
+#audioPanel .audio-meter-fill{position:absolute;bottom:0;left:0;width:100%;height:var(--level,0%);border-radius:0;background:linear-gradient(to top,var(--ok) 0 72%,var(--warn) 72% 92%,var(--danger) 92% 100%) bottom/100% var(--meter-height);mask-image:repeating-linear-gradient(to top,black 0 7px,transparent 7px 10px);transition:height 120ms linear}
+#audioPanel .audio-meter:not(.live) .audio-meter-fill{height:0;background:transparent}
+#audioPanel .audio-meter-peak{inset:auto 0 calc(var(--peak,0%) - 2px);height:2px;width:100%;background:var(--text)}
+#audioPanel .audio-meter.clipping .audio-meter-fill{background:linear-gradient(to top,var(--ok) 0 72%,var(--warn) 72% 92%,var(--danger) 92% 100%) bottom/100% var(--meter-height)}
+#audioPanel .audio-workspace:has(#audioShaping[hidden]){grid-template-columns:minmax(0,1fr);grid-template-areas:"master" "timing"}
+@media(max-width:760px){#audioPanel .audio-workspace{grid-template-columns:minmax(0,1fr);grid-template-areas:"tone" "voice" "master" "timing" "language" "more"}#audioPanel .audio-meter{--meter-height:12rem}}
+@media(prefers-reduced-motion:reduce){#audioPanel .audio-meter-fill{transition:none}}
+@media(forced-colors:active){#audioPanel .audio-meter-fill{background:Highlight;mask-image:none}#audioPanel .audio-tone-grid{stroke:CanvasText}#audioPanel #audioToneGraph{color:Highlight}}
+
+#audioPanel .audio-dynamics{grid-column:1/-1;display:grid;grid-template-columns:minmax(3rem,1fr) minmax(0,3fr) minmax(3rem,1fr);gap:var(--sc-space-sm);padding:var(--sc-space-sm);border:1px solid var(--line);border-radius:var(--sc-radius-md);background:var(--input);align-items:center;text-align:center}
+#audioPanel .audio-dynamics-bank{min-width:0;display:grid;gap:var(--sc-space-xs);font-size:.75rem}
+#audioPanel .audio-dynamics-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--sc-space-xs);justify-items:center}
+#audioPanel .audio-dynamics-track{position:relative;height:6.5rem;width:clamp(.45rem,1.2vw,.8rem);background:repeating-linear-gradient(to top,var(--line) 0 5px,transparent 5px 7px)}
+#audioPanel .audio-dynamics-track span{position:absolute;inset:auto 0 0;height:var(--level,0%);background:linear-gradient(to top,var(--ok) 0 75%,var(--warn) 75% 94%,var(--danger) 94%) bottom/100% 6.5rem;mask-image:repeating-linear-gradient(to top,black 0 5px,transparent 5px 7px)}
+#audioPanel .audio-dynamics-dial{min-width:0;display:grid;gap:var(--sc-space-xs);color:var(--entry-outline)}
+#audioPanel .audio-dynamics-dial strong,#audioPanel .audio-dynamics-dial output{color:var(--text)}
+#audioPanel .audio-dynamics-dial svg{width:100%;max-height:7rem}
+#audioPanel .audio-dial-arc,#audioPanel .audio-dial-tick{stroke:currentColor;stroke-width:2;fill:none}
+#audioPanel .audio-dial-scale{font-size:10px;fill:var(--muted);text-anchor:middle}
+#audioPanel #audioDynNeedle{stroke:var(--text);stroke-width:2;stroke-linecap:round}
+#audioPanel .audio-dynamics-dial small{font-size:.68rem;color:var(--muted)}
+#audioPanel #audioDynStatus{grid-column:1/-1}
+@media(forced-colors:active){#audioPanel .audio-dynamics-track span{background:Highlight;mask-image:none}}
+#audioPanel #audioPresetDetails{grid-column:1/-1}
+#audioPanel .audio-preset-nav{display:flex;flex-wrap:wrap;gap:var(--sc-space-sm);align-items:center;margin-bottom:var(--sc-space-sm)}
+#audioPanel .audio-preset-nav button{min-height:44px}
+#audioPanel .audio-preset-summary{padding:var(--sc-space-sm);border:1px solid var(--line);border-radius:var(--sc-radius-md);background:var(--input);font-size:.8rem}
+#audioPanel .audio-preset-summary dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(5rem,1fr));gap:var(--sc-space-sm);margin:var(--sc-space-sm) 0 0}
+#audioPanel .audio-preset-summary dt{color:var(--muted);font-size:.72rem}
+#audioPanel .audio-preset-summary dd{margin:0;font-weight:650;font-variant-numeric:tabular-nums}
 </style>"""
 
 # Cards, in reading order: (heading id, heading, one-line purpose, keys). A key the
 # catalogue adds later and no card names still appears, under "More sound settings".
 CARDS = (
-    ("audioToneHeading", "Tone", "Shape bass, mid and treble for the whole room. 0 leaves the sound as it is.",
+    ("audioToneHeading", "Channel EQ", "Master tone — select Manual to apply these fixed gain bands to the next Cast encode. Not a measured frequency response.",
      ("strip_mode", "strip_bass", "strip_mid", "strip_top", "strip_trim")),
-    ("audioVoiceHeading", "Voices and loudness", "Make speech clearer and keep the volume even between quiet and loud.",
-     ("audio", "audio_gain", "audio_loudness", "music_autogain")),
-    ("audioLanguageHeading", "Languages", "Which soundtrack and subtitles SmoothCast picks when a film has several.",
+    ("audioVoiceHeading", "Dialog Compressor", "Select a Dialogue compressor preset, dialogue boost and loudness. Detailed custom dynamics controls are not available yet.",
+     ("audio", "compressor_preset", "audio_gain", "audio_loudness", "music_autogain")),
+    ("audioLanguageHeading", "Audio Settings", "Which soundtrack and subtitles SmoothCast picks when a film has several.",
      ("preferred_audio_languages", "language_overrides")),
 )
 TONE_FADERS = ("strip_bass", "strip_mid", "strip_top", "strip_trim")
@@ -120,16 +185,37 @@ def when(item: dict) -> tuple[str, bool]:
 def _mirror(key: str) -> str:
     item = settings_catalog.HOST_CONTROLS[key]
     ident, source, hint = f"audioSetting-{key}", f"hostSetting-{key}", f"audioSetting-{key}-help"
-    common = f'id="{ident}" data-audio-mirror="{source}" aria-describedby="{hint}" disabled'
     title = escape(PLAIN_TITLES.get(key) or cast(str, item["title"]))
-    help_text = escape(f'{item["description"]} {item["apply_timing"]}')
+    reason = settings_catalog.ADVANCED_SETTING_REASONS.get(key, "")
+    usage = {
+        "audio": "Choose Original for fidelity, Dialogue for unclear speech, or Night when loud peaks disturb others.",
+        "compressor_preset": "Choose gentle compression for music and stronger compression for dialogue in noisy rooms.",
+        "strip_mode": "Choose Manual to enable individual tone controls; leave Autogain for unattended playback.",
+        "strip_bass": "Reduce boom on small speakers or lift thin bass; large boosts reduce headroom.",
+        "strip_mid": "Lift speech presence or reduce harsh midrange; start with small changes.",
+        "strip_top": "Lift dull recordings or reduce hiss and sibilance; avoid large boosts.",
+        "strip_trim": "Reduce overall level to preserve headroom after EQ boosts.",
+        "preferred_audio_languages": "Set preferred spoken language order; blank respects the source default.",
+    }.get(key, "")
+    default = item["default"]
+    if item["kind"] == "choice":
+        default = next(label for label, value in settings_catalog._choices_for(key, item) if value == default)
+    elif item["kind"] == "boolean":
+        default = "On" if default else "Off"
+    elif item["kind"] in ("languages", "overrides"):
+        default = "file default"
+    help_text = escape(" ".join(str(value) for value in (
+        item["description"], f"Default: {default}.", item["apply_timing"], reason, usage
+    ) if value))
+    common = (f'id="{ident}" data-audio-mirror="{source}" aria-describedby="{hint}" '
+              f'title="{help_text}" disabled')
     label, now = when(item)
     badge = f'<span class="audio-when{" now" if now else ""}">{escape(label)}</span>'
     kind = item["kind"]
     if kind == "boolean":
         return (f'<div class="audio-row"><div class="audio-row-head"><label class="audio-check" for="{ident}">'
                 f'<input {common} type="checkbox"><strong>{title}</strong></label>{badge}</div>'
-                f'<small id="{hint}">{help_text}</small></div>')
+                f'<details class="audio-help"><summary>Help</summary><small id="{hint}">{help_text}</small></details></div>')
     if kind == "number":
         low = float(cast(float, item.get("min", 0.0)))
         high = float(cast(float, item.get("max", 24.0)))
@@ -142,7 +228,7 @@ def _mirror(key: str) -> str:
         centre = " centre" if low < 0 < high else ""
         control = (f'<div class="audio-fader{centre}">'
                    f'<input type="range" data-audio-range="{ident}" {bounds} value="{max(low, min(high, 0.0)):g}" '
-                   f'aria-label="{title} slider" aria-describedby="{hint}" disabled>'
+                   f'aria-label="{title} slider" aria-describedby="{hint}" title="{help_text}" disabled>'
                    f'<input {common} type="number" inputmode="decimal" {bounds}></div>')
     elif kind in ("languages", "overrides"):
         limit = 200 if kind == "languages" else 2000
@@ -153,7 +239,79 @@ def _mirror(key: str) -> str:
             for label, value in settings_catalog._choices_for(key, item))
         control = f"<select {common}>{options}</select>"
     return (f'<div class="audio-row"><div class="audio-row-head"><label for="{ident}"><strong>{title}</strong></label>'
-            f'{badge}</div>{control}<small id="{hint}">{help_text}</small></div>')
+            f'{badge}</div>{control}<details class="audio-help"><summary>Help</summary><small id="{hint}">{help_text}</small></details></div>')
+
+
+def _tone_graph() -> str:
+    # The three fixed tone controls are not a measured parametric EQ response.
+    return (
+        '<div class="audio-tone-display"><div class="audio-tone-axis" aria-hidden="true">'
+        '<span>+12</span><span>0</span><span>−12</span></div>'
+        '<svg id="audioToneGraph" viewBox="0 0 600 120" preserveAspectRatio="none" '
+        'role="img" aria-label="Three master tone gain settings; use the sliders below for keyboard adjustment">'
+        '<path class="audio-tone-grid" d="M0 12H600 M0 36H600 M0 60H600 M0 84H600 M0 108H600 '
+        'M100 0V120 M200 0V120 M300 0V120 M400 0V120 M500 0V120"/>'
+        '<polyline id="audioToneCurve" points="" fill="none" vector-effect="non-scaling-stroke"/>'
+        '<circle id="audioTonePoint0" cx="100" cy="60" r="5" hidden/>'
+        '<circle id="audioTonePoint1" cx="300" cy="60" r="5" hidden/>'
+        '<circle id="audioTonePoint2" cx="500" cy="60" r="5" hidden/></svg>'
+        '<div class="audio-tone-labels"><span>Bass</span><span>Mid</span><span>Treble</span></div></div>')
+
+
+def _dynamics_display() -> str:
+    def bars(prefix, label):
+        return (f'<div class="audio-dynamics-bank"><strong>{label}</strong>'
+                '<div class="audio-dynamics-pair">' + "".join(
+                    f'<div><div class="audio-dynamics-track"><span id="audioDyn{prefix}{channel}"></span></div>'
+                    f'<small>{channel}</small></div>' for channel in ("L", "R")) + '</div></div>')
+
+    return (
+        '<div class="audio-dynamics" id="audioDynamics" aria-label="Analysed input and output levels">'
+        + bars("In", "IN") +
+        '<div class="audio-dynamics-dial"><strong>Net chain gain</strong>'
+        '<svg viewBox="0 0 240 100" role="img" aria-label="Net change in RMS level, minus 24 to plus 24 dB">'
+        '<path class="audio-dial-arc" d="M61 60 A65 65 0 0 1 179 60"/>'
+        '<path class="audio-dial-tick" d="M61 60L70 65 M85 33L90 41 M120 23V33 M155 33L150 41 M179 60L170 65"/>'
+        '<g class="audio-dial-scale"><text x="49" y="57">−24</text><text x="78" y="24">−12</text>'
+        '<text x="120" y="13">0</text><text x="162" y="24">+12</text><text x="191" y="57">+24</text></g>'
+        '<line id="audioDynNeedle" x1="120" y1="88" x2="120" y2="28" hidden/>'
+        '<circle cx="120" cy="88" r="4" fill="currentColor"/></svg>'
+        '<output id="audioDynGain" aria-live="off">Unavailable</output>'
+        '<small>Analysed window · includes all processing, not compressor-only attenuation.</small>'
+        '<strong>Compressor gain reduction</strong>'
+        '<svg viewBox="0 0 240 100" role="img" aria-label="Compressor gain reduction, 0 to 24 dB">'
+        '<path class="audio-dial-arc" d="M61 60 A65 65 0 0 1 179 60"/>'
+        '<path class="audio-dial-tick" d="M61 60L70 65 M120 23V33 M179 60L170 65"/>'
+        '<g class="audio-dial-scale"><text x="49" y="57">0</text><text x="120" y="13">12</text>'
+        '<text x="191" y="57">24</text></g>'
+        '<line id="audioDynReductionNeedle" x1="120" y1="88" x2="120" y2="28" hidden/>'
+        '<circle cx="120" cy="88" r="4" fill="currentColor"/></svg>'
+        '<output id="audioDynReduction" aria-live="off">Unavailable</output>'
+        '<small>Compressor stage only. Only shown when available for this source.</small></div>'
+        + bars("Out", "OUT") +
+        '<p id="audioDynStatus" class="audio-levels">No analysed input/output reading yet</p></div>')
+
+
+def _compressor_preset_readout() -> str:
+    rows = []
+    for name, (label, _values) in dialogue_compressor.PRESETS.items():
+        values = dialogue_compressor.settings_for(name)
+        stats = (("Threshold", f"{values['threshold_db']:g} dB"), ("Ratio", f"{values['ratio']:g}:1"),
+                 ("Attack", f"{values['attack_ms']:g} ms"), ("Release", f"{values['release_ms']:g} ms"),
+                 ("Knee", f"{values['knee_db']:g} dB"), ("Mix", f"{values['mix'] * 100:g}%"),
+                 ("Makeup", f"{values['makeup_db']:g} dB"))
+        cells = "".join(f'<div><dt>{escape(key)}</dt><dd>{escape(value)}</dd></div>' for key, value in stats)
+        rows.append(f'<div id="audioPreset-{escape(name)}" class="audio-preset-summary" hidden>'
+                    f'<strong>{escape(label)} · next encode</strong><dl>{cells}</dl></div>')
+    nav = ('<div id="audioPresetNav" class="audio-preset-nav" role="group" aria-label="Compressor preset navigation" hidden>'
+           '<button id="audioPresetPrev" type="button" class="secondary">Previous</button>'
+           '<button id="audioPresetNext" type="button" class="secondary">Next</button>'
+           + "".join(f'<button id="audioAb{s}Store" type="button" class="secondary">Store as {s}</button>'
+                     f'<button id="audioAb{s}Load" type="button" class="secondary" disabled>{s}: empty</button>'
+                     for s in ("A", "B")) +
+           '<small>Moves through the saved presets; A and B hold two presets for comparison. '
+           'Each change applies from the next cast.</small></div>')
+    return nav + '<div id="audioPresetDetails" hidden>' + "".join(rows) + '</div>'
 
 
 def _cards() -> str:
@@ -173,8 +331,10 @@ def _cards() -> str:
             extra = (f'<button id="audioToneReset" type="button" class="secondary" disabled '
                      f'data-audio-reset="{" ".join("audioSetting-" + key for key in TONE_FADERS if key in keys)}" '
                      'title="Set bass, mid, top and trim back to 0 dB">Reset to 0</button>')
+        graph = (_tone_graph() if heading == "audioToneHeading" else
+                 (_dynamics_display() + _compressor_preset_readout()) if heading == "audioVoiceHeading" else "")
         out.append(f'<section class="audio-card" aria-labelledby="{heading}"><h3 id="{heading}">'
-                   f'<span>{escape(title)}</span>{extra}</h3><p>{escape(why)}</p>{rows}</section>')
+                   f'<span>{escape(title)}</span>{extra}</h3><p>{escape(why)}</p>{graph}{rows}</section>')
     return "".join(out)
 
 
@@ -185,22 +345,7 @@ def panel_html() -> str:
         '<section id="audioPanel" aria-labelledby="audioHeading">'
         '<div class="room-heading"><h2 id="audioHeading" tabindex="-1">Audio</h2></div>'
         '<p class="section-desc">Everything that changes how the room sounds, in one place.</p>'
-        '<section class="audio-console" aria-labelledby="audioNowHeading"><h3 id="audioNowHeading"><span>Playing now</span>'
-        '<span class="audio-when now" id="audioNowHint">Straight away</span></h3>'
-        '<div class="audio-volume"><label for="audioVolume"><span>TV or speaker volume</span>'
-        '<output id="audioVolumeText" for="audioVolume" role="status" aria-live="polite">Volume unavailable</output></label>'
-        '<input id="audioVolume" type="range" min="0" max="100" value="0" disabled aria-describedby="audioVolumeText">'
-        '<button id="audioMute" type="button" class="secondary" disabled>Mute</button></div>'
-        '<div class="audio-meter" id="audioMeter" role="group" aria-labelledby="audioMeterLabel">'
-        '<div class="audio-meter-head"><span id="audioMeterLabel">Output level</span>'
-        '<span class="audio-clip" id="audioClip" hidden>Clip</span></div>'
-        '<div class="audio-meter-row"><span aria-hidden="true">L</span><span class="audio-meter-track">'
-        '<span class="audio-meter-fill" id="audioMeterL"></span><span class="audio-meter-peak" id="audioMeterPeakL"></span></span></div>'
-        '<div class="audio-meter-row"><span aria-hidden="true">R</span><span class="audio-meter-track">'
-        '<span class="audio-meter-fill" id="audioMeterR"></span><span class="audio-meter-peak" id="audioMeterPeakR"></span></span></div>'
-        '<div class="audio-meter-scale" aria-hidden="true"><span>quiet</span><span>loud</span><span>0 dB</span></div>'
-        '<p id="audioLevels" class="audio-levels" role="status" aria-live="off">No level reading yet</p></div>'
-        '</section>'
+        '<div class="audio-workspace">'
         '<div class="audio-grid">'
         '<section class="audio-card" id="audioTimingCard" aria-labelledby="audioTimingHeading" hidden>'
         '<h3 id="audioTimingHeading"><span>This film</span><span class="audio-when now">Straight away</span></h3>'
@@ -217,6 +362,23 @@ def panel_html() -> str:
         '<small>Moves the sound 50 ms at a time until voices match lips.</small></div>'
         '</section>'
         f'<div id="audioShaping" hidden>{_cards()}</div>'
+        '</div>'
+        '<section class="audio-console" aria-labelledby="audioNowHeading"><h3 id="audioNowHeading"><span>Master</span>'
+        '<span class="audio-when now" id="audioNowHint">Straight away</span></h3>'
+        '<div class="audio-volume"><label for="audioVolume"><span>TV or speaker volume</span>'
+        '<output id="audioVolumeText" for="audioVolume" role="status" aria-live="polite">Volume unavailable</output></label>'
+        '<input id="audioVolume" type="range" min="0" max="100" value="0" disabled aria-describedby="audioVolumeText">'
+        '<button id="audioMute" type="button" class="secondary" disabled>Mute</button></div>'
+        '<div class="audio-meter" id="audioMeter" role="group" aria-labelledby="audioMeterLabel">'
+        '<div class="audio-meter-head"><span id="audioMeterLabel">Output level</span>'
+        '<span class="audio-clip" id="audioClip" hidden>Clip</span></div>'
+        '<div class="audio-meter-ladder"><div class="audio-meter-row"><span aria-hidden="true">L</span><span class="audio-meter-track" id="audioTrackL" role="meter" aria-label="Left channel output level" aria-valuemin="0" aria-valuemax="100">'
+        '<span class="audio-meter-fill" id="audioMeterL"></span><span class="audio-meter-peak" id="audioMeterPeakL"></span></span></div>'
+        '<div class="audio-meter-row"><span aria-hidden="true">R</span><span class="audio-meter-track" id="audioTrackR" role="meter" aria-label="Right channel output level" aria-valuemin="0" aria-valuemax="100">'
+        '<span class="audio-meter-fill" id="audioMeterR"></span><span class="audio-meter-peak" id="audioMeterPeakR"></span></span></div>'
+        '<div class="audio-meter-scale" aria-hidden="true"><span>0</span><span>−12</span><span>−24</span><span>−36</span><span>−48</span><span>−60</span></div></div>'
+        '<p id="audioLevels" class="audio-levels" role="status" aria-live="off">No level reading yet</p></div>'
+        '</section>'
         '</div>'
         '<p id="audioShapingGuest" class="audio-guest">Tone, voice and language settings are set on the SmoothCast computer. '
         'Open this page there to change them.</p>'
@@ -278,6 +440,12 @@ SCRIPT = r"""<script>
     const live=get("masterLevels"),reading=(get("levelsText")?.textContent||"").trim();
     const metered=!!live&&!live.hidden&&!!reading&&!!live.querySelector?.(".live");
     for(const [mine,theirs,name] of BARS)paint(get(mine),metered?get(theirs):null,name);
+    for(const side of ["L","R"]){
+      const bar=get("audioTrack"+side),pct=parseInt(get("audioMeter"+side)?.style.getPropertyValue("--level")||"",10);
+      if(!bar)continue;
+      if(metered&&Number.isFinite(pct)){bar.setAttribute("aria-valuenow",String(pct));bar.setAttribute("aria-valuetext",pct+" percent of the meter scale")}
+      else{bar.removeAttribute("aria-valuenow");bar.setAttribute("aria-valuetext","No level reading")}
+    }
     mark(meter,"live",metered);mark(meter,"clipping",metered&&!!live.classList?.contains("clipping"));
     flag(clip,"hidden",!(metered&&get("levelsClip")&&!get("levelsClip").hidden));
     text(levels,live&&!live.hidden&&reading?reading:"No level reading yet");
@@ -300,16 +468,165 @@ SCRIPT = r"""<script>
       if(document.activeElement!==range&&box.value!==""&&range.value!==box.value)range.value=box.value;
       flag(range,"disabled",box.disabled||!open);
     }
+    syncTone();
+    syncDynamics();
+    syncPreset();
     for(const button of resets){
       const boxes=button.dataset.audioReset.split(" ").map(get).filter(Boolean);
       flag(button,"disabled",!open||!boxes.length||boxes.some(b=>b.disabled)||boxes.every(b=>Number(b.value)===0));
+    }
+  }
+
+  function syncPreset(){
+    const details=get("audioPresetDetails"),preset=get("audioSetting-compressor_preset"),profile=get("audioSetting-audio");
+    if(!details)return;
+    const show=!!preset&&!preset.disabled&&profile?.value==="dialogue"&&!shaping.hidden;
+    const selected=show?get("audioPreset-"+preset.value):null;
+    flag(details,"hidden",!selected);
+    for(const row of details.querySelectorAll(".audio-preset-summary"))flag(row,"hidden",row!==selected);
+    flag(get("audioPresetNav"),"hidden",!show);
+    for(const slot of ["A","B"]){
+      const held=slots[slot],option=held&&[...preset.options].find(o=>o.value===held);
+      text(get("audioAb"+slot+"Load"),slot+": "+(option?option.textContent:"empty"));
+      flag(get("audioAb"+slot+"Load"),"disabled",!option);
+    }
+  }
+  // Preset navigation drives the real compressor_preset setting; A/B slots hold
+  // preset names for this page only and nothing is saved until one is loaded.
+  const slots={A:null,B:null};
+  function choosePreset(value){
+    const mine=get("audioSetting-compressor_preset"),real=mine&&get(mine.dataset.audioMirror);
+    if(!mine||mine.disabled||!real||real.disabled||mine.value===value)return;
+    if(![...mine.options].some(o=>o.value===value))return;
+    mine.value=value;fire(mine,"change");
+  }
+  function stepPreset(direction){
+    const mine=get("audioSetting-compressor_preset");if(!mine)return;
+    const values=[...mine.options].map(o=>o.value),at=values.indexOf(mine.value);
+    choosePreset(values[(at+direction+values.length)%values.length]);
+  }
+  get("audioPresetPrev")?.addEventListener("click",()=>stepPreset(-1));
+  get("audioPresetNext")?.addEventListener("click",()=>stepPreset(1));
+  for(const slot of ["A","B"]){
+    get("audioAb"+slot+"Store")?.addEventListener("click",()=>{slots[slot]=get("audioSetting-compressor_preset")?.value||null;request()});
+    get("audioAb"+slot+"Load")?.addEventListener("click",()=>{if(slots[slot])choosePreset(slots[slot])});
+  }
+
+  // Fixed-band gain guide: no invented frequency response or spectrum.
+  const graph=get("audioToneGraph"),toneKeys=["strip_bass","strip_mid","strip_top"];
+  let toneDrag=null;
+  const toneBox=i=>get("audioSetting-"+toneKeys[i]);
+  const toneValue=i=>{const b=toneBox(i);return b&&b.value!==""&&Number.isFinite(Number(b.value))?Number(b.value):null};
+  function syncTone(){
+    if(!graph)return;
+    const points=[];
+    for(let i=0;i<3;i++){
+      const node=get("audioTonePoint"+i),b=toneBox(i);
+      const value=toneDrag?.index===i?toneDrag.value:toneValue(i);
+      const shownValue=!!b&&!b.disabled&&value!==null&&!shaping.hidden;
+      node.toggleAttribute("hidden",!shownValue);
+      if(shownValue){
+        const y=60-Math.max(-12,Math.min(12,value))*4;
+        if(node.getAttribute("cy")!==String(y))node.setAttribute("cy",String(y));
+        points.push((100+i*200)+","+y);
+      }
+    }
+    const curve=get("audioToneCurve"),value=points.length===3?points.join(" "):"";
+    if(curve.getAttribute("points")!==value)curve.setAttribute("points",value);
+  }
+  function tonePreview(event){
+    if(!toneDrag||event.pointerId!==toneDrag.pointer)return;
+    const rect=graph.getBoundingClientRect();
+    if(rect.height<=0)return;
+    const gain=(60-(event.clientY-rect.top)*120/rect.height)/4;
+    toneDrag.value=Math.max(-12,Math.min(12,Math.round(gain*2)/2));
+    syncTone();
+  }
+  if(graph){
+    graph.addEventListener("pointerdown",event=>{
+      if(toneDrag||event.button!==0||shaping.hidden)return;
+      const rect=graph.getBoundingClientRect();
+      if(rect.width<=0)return;
+      const index=Math.max(0,Math.min(2,Math.floor((event.clientX-rect.left)/rect.width*3)));
+      const box=toneBox(index),real=box&&get(box.dataset.audioMirror);
+      if(!box||box.disabled||!real||real.disabled||toneValue(index)===null)return;
+      toneDrag={index,pointer:event.pointerId,value:toneValue(index),original:real.value};
+      graph.setPointerCapture(event.pointerId);tonePreview(event);event.preventDefault();
+    });
+    graph.addEventListener("pointermove",tonePreview);
+    graph.addEventListener("pointerup",event=>{
+      if(!toneDrag||event.pointerId!==toneDrag.pointer)return;
+      tonePreview(event);
+      const {index,value,original}=toneDrag;toneDrag=null;
+      const box=toneBox(index),real=box&&get(box.dataset.audioMirror);
+      if(!shaping.hidden&&box&&!box.disabled&&real&&!real.disabled&&real.value===original&&Number(box.value)!==value){
+        box.value=String(value);fire(box,"change");
+      }
+      syncTone();request();
+    });
+    const cancel=()=>{toneDrag=null;syncTone();request()};
+    graph.addEventListener("pointercancel",cancel);
+    graph.addEventListener("lostpointercapture",cancel);
+  }
+
+  // Retain only the latest validated sample; repaint through the existing
+  // coalesced visible-tab sync. No new timer or meter request.
+  let dynamics=null,fenced=null;
+  // Compressor reduction is drawn only when the host declares the capability,
+  // the number is finite and >= 0, and the source/position/generation fence is
+  // well formed and does not contradict the last accepted one (the same
+  // generation always names the same source). Anything else is "Unavailable".
+  function reductionOf(sample){
+    const value=sample.gain_reduction_db,caps=sample.capabilities;
+    const fence=typeof sample.source==="string"&&sample.source!==""&&
+      typeof sample.position==="number"&&Number.isFinite(sample.position)&&sample.position>=0&&
+      Number.isInteger(sample.generation)&&sample.generation>=0;
+    if(!caps||caps.gain_reduction_db!==true||typeof value!=="number"||!Number.isFinite(value)||value<0||!fence)return null;
+    if(fenced&&fenced.generation===sample.generation&&fenced.source!==sample.source)return null;
+    fenced={source:sample.source,generation:sample.generation};
+    return value;
+  }
+  window.scAudioDynamics=(sample,floor)=>{
+    const keys=["in_l","in_r","out_l","out_r","net_gain_db"];
+    const valid=sample&&keys.every(key=>typeof sample[key]==="number"&&Number.isFinite(sample[key]));
+    dynamics=valid&&typeof floor==="number"&&Number.isFinite(floor)&&floor<0?
+      {floor,...Object.fromEntries(keys.map(key=>[key,sample[key]])),reduction:reductionOf(sample)}:null;
+    request();
+  };
+  function syncDynamics(){
+    const dial=get("audioDynNeedle");if(!dial)return;
+    for(const [id,key] of [["InL","in_l"],["InR","in_r"],["OutL","out_l"],["OutR","out_r"]]){
+      const value=dynamics?Math.max(0,Math.min(100,(dynamics[key]-dynamics.floor)/-dynamics.floor*100)):0;
+      const node=get("audioDyn"+id),percent=value+"%";
+      if(node.style.getPropertyValue("--level")!==percent)node.style.setProperty("--level",percent);
+    }
+    dial.toggleAttribute("hidden",!dynamics);
+    const reduction=dynamics?dynamics.reduction:null,needle=get("audioDynReductionNeedle");
+    if(needle){
+      needle.toggleAttribute("hidden",reduction===null);
+      if(reduction!==null){
+        const turn="rotate("+(-64.8+Math.min(24,reduction)/24*129.6)+" 120 88)";
+        if(needle.getAttribute("transform")!==turn)needle.setAttribute("transform",turn);
+      }
+      text(get("audioDynReduction"),reduction===null?"Unavailable":reduction.toFixed(1)+" dB");
+    }
+    if(dynamics){
+      const gain=dynamics.net_gain_db,angle=Math.max(-24,Math.min(24,gain))*2.7;
+      const transform="rotate("+angle+" 120 88)";
+      if(dial.getAttribute("transform")!==transform)dial.setAttribute("transform",transform);
+      text(get("audioDynGain"),(gain>0?"+":"")+gain.toFixed(1)+" dB");
+      text(get("audioDynStatus"),"Input L "+dynamics.in_l.toFixed(1)+" · R "+dynamics.in_r.toFixed(1)+
+        " dBFS / Output L "+dynamics.out_l.toFixed(1)+" · R "+dynamics.out_r.toFixed(1)+" dBFS");
+    }else{
+      text(get("audioDynGain"),"Unavailable");
+      text(get("audioDynStatus"),"No analysed input/output reading yet");
     }
   }
   let queued=false;
   const shown=()=>dash.getAttribute("data-room-blade")==="audioPanel";
   function request(){
     if(queued||!shown())return;queued=true;
-    requestAnimationFrame(()=>{queued=false;try{sync()}catch(_){}});
+    requestAnimationFrame(()=>{queued=false;if(shown())try{sync()}catch(_){}});
   }
   window.scAudioTabSync=request;
   volume.addEventListener("input",()=>{const real=get("volume");if(!usable(real))return;real.value=volume.value;fire(real,"input")});
@@ -331,7 +648,7 @@ SCRIPT = r"""<script>
     request();
   });
   for(const mine of mirrors)mine.addEventListener("change",()=>{
-    const theirs=get(mine.dataset.audioMirror);if(!theirs||theirs.disabled)return;
+    const theirs=get(mine.dataset.audioMirror),host=get("hostSettingsControls");if(!host||host.hidden||!theirs||theirs.disabled)return;
     if(mine.type==="checkbox")theirs.checked=mine.checked;else theirs.value=mine.value;
     fire(theirs,"change");request();
   });

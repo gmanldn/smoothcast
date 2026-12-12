@@ -29,6 +29,28 @@ def norm(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", s).strip()
 
 
+def _stamp(value) -> bool:
+    return type(value) in (int, float) and abs(value) < 1e15 and value == value
+
+
+def _clean_reqs(raw) -> dict:
+    """Keep each well-formed saved request; one bad row must not cost the others (or later crash)."""
+    rows: dict = {}
+    for rid, r in (raw.items() if isinstance(raw, dict) else ()):
+        if (isinstance(rid, str) and isinstance(r, dict)
+                and all(isinstance(r.get(k), str) for k in ("id", "text", "key", "kind", "owner", "status"))
+                and isinstance(r.get("guest"), bool) and _stamp(r.get("created"))
+                and isinstance(r.get("voters"), list) and all(isinstance(v, str) for v in r["voters"])):
+            rows[rid] = r
+    return rows
+
+
+def _clean_notes(raw) -> list:
+    return [n for n in (raw if isinstance(raw, list) else ())
+            if isinstance(n, dict) and isinstance(n.get("to"), str)
+            and isinstance(n.get("text"), str) and _stamp(n.get("at"))]
+
+
 class Board:
     def __init__(self, path: Path | None = None, clock=None) -> None:
         import time
@@ -38,7 +60,7 @@ class Board:
         if self.path:
             try:
                 d = store.Store(self.path).read()
-                self.reqs, self.notes = dict(d.get("reqs", {})), list(d.get("notes", []))
+                self.reqs, self.notes = _clean_reqs(d.get("reqs")), _clean_notes(d.get("notes"))
             except (OSError, ValueError, AttributeError, TypeError):
                 pass
 

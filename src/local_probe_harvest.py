@@ -44,9 +44,7 @@ class LocalProbeHarvester:
         with self._lock:
             if identity in self._pending or len(self._pending) >= MAX_PENDING:
                 return
-            if identity in self._recent:
-                self._recent.move_to_end(identity)
-                return
+            recent = self._recent.get(identity)
             self._pending.add(identity)
 
         started = threading.Event()
@@ -54,28 +52,47 @@ class LocalProbeHarvester:
         def work():
             started.set()
             saved = False
+            known, finite = {}, False
             try:
                 if file_identity(path) != identity:
                     return
-                key = self.key_of(path)
+                key = recent[0] if recent is not None else self.key_of(path)
                 if key is None or file_identity(path) != identity:
                     return
-                if summary is not None:
-                    previous = self.index.get(key)
-                    saved = previous == summary or self.index.put(key, summary)
+                previous = self.index.get(key) if summary is not None else None
+                if summary is not None and previous is None:
+                    saved = self.index.put(key, summary)
                 else:
-                    saved = self.index.put_facts(key, facts)
+                    # Enrich technical fields without replacing established
+                    # timeline evidence from the unchanged file.
+                    saved = not facts or self.index.put_facts(key, facts)
+                if saved:
+                    saved = False
+                    # Read the actual accumulated, validated evidence after a
+                    # successful save; never memoize an unsuccessful write.
+                    known = self.index.get_facts(key)
+                    finite = self.index.get(key) is not None
+                    saved = True
             finally:
                 with self._lock:
                     self._pending.discard(identity)
                     if saved:
-                        self._recent[identity] = None
+                        self._recent[identity] = (key, finite, known)
+                        self._recent.move_to_end(identity)
                         while len(self._recent) > MAX_RECENT:
                             self._recent.popitem(last=False)
 
         try:
             summary = media_index.parse_probe(data)
             facts = summary.facts if summary is not None else media_probe_facts.extract(data)
+            with self._lock:
+                if recent is not None:
+                    _, finite, known = recent
+                    if ((summary is None or finite)
+                            and media_probe_facts.merge(known, facts) == known):
+                        self._recent.move_to_end(identity)
+                        self._pending.discard(identity)
+                        return
             if summary is not None or facts:
                 admitted = self.submit(work)
                 if isinstance(admitted, Future):

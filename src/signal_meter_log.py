@@ -22,7 +22,7 @@ FIELDS = ("in_l", "in_r", "out_l", "out_r")
 def _db(value: object) -> float:
     try:
         number = float(value)  # type: ignore[arg-type]
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return FLOOR_DB
     if math.isnan(number):
         return FLOOR_DB

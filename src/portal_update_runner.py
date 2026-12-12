@@ -180,17 +180,20 @@ def room_transfers_active(server) -> bool:
     stream is cut the same way (#5600)."""
     if room_viewers_active(server):
         return True
-    jobs = getattr(server, "link_jobs", None)
-    if jobs is not None and any(row.get("stage") not in link_acquisition.TERMINAL
-                                for row in jobs.snapshot()):
+    try:
+        jobs = getattr(server, "link_jobs", None)
+        if jobs is not None and any(row.get("stage") not in link_acquisition.TERMINAL
+                                    for row in jobs.snapshot()):
+            return True
+        uploads = getattr(server, "uploads", None)
+        if uploads is None:
+            return False
+        if uploads.transfers_active():
+            return True
+        pending = getattr(uploads, "room_transfers", None)
+        return bool(pending is not None and pending())
+    except Exception:  # noqa: BLE001 - unreadable transfer evidence must never read as idle
         return True
-    uploads = getattr(server, "uploads", None)
-    if uploads is None:
-        return False
-    if uploads.transfers_active():
-        return True
-    pending = getattr(uploads, "room_transfers", None)
-    return bool(pending is not None and pending())
 
 
 def attach_daemon(hosted, owner, stop, env, *, root=None, build=None):

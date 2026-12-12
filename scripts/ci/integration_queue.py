@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 from contextlib import contextmanager
+from contextvars import ContextVar
 import json
 import os
 from pathlib import Path
@@ -182,10 +183,17 @@ def rebase_comment(number, branch, head, paths):
             "asks for a rebase.)")
 
 
+_advisory_deadline: ContextVar[float | None] = ContextVar("advisory_deadline", default=None)
+
+
 def run(*args, env=None, data=None, codes=None):
     """stdout of a successful command; with *codes*, ``(returncode, stdout)`` for any of them."""
+    deadline = _advisory_deadline.get()
+    timeout = 45.0 if deadline is None else min(45.0, deadline - time.monotonic())
+    if timeout <= 0:
+        raise Refused("advisory lookahead budget exhausted")
     result = subprocess.run(args, input=data, text=True, capture_output=True,
-                            env=env, timeout=45, check=False)
+                            env=env, timeout=timeout, check=False)
     if codes is not None and result.returncode in codes:
         return result.returncode, result.stdout.strip()
     if result.returncode:
@@ -738,7 +746,7 @@ def _merge_exact(number, base, candidate):
             print(f"PR #{number}: merged (acknowledgement recovered)", flush=True)
             return True
         if current_base != base:
-            raise StaleBase("develop advanced during merge")
+            raise StaleBase("develop advanced during merge") from exc
         if not isinstance(exc, Refused):
             raise MutationUncertain("merge transport interrupted; reobserve next sweep") from exc
         failed = required_check_failures(number, candidate)
@@ -746,7 +754,7 @@ def _merge_exact(number, base, candidate):
             # Do not change the failed head or its handoff label. The next
             # ticket must still qualify independently against current develop.
             raise Refused("terminal required checks failed; repair or rerun: "
-                          + ", ".join(failed[:5]))
+                          + ", ".join(failed[:5])) from exc
         return False
     return None
 
@@ -831,14 +839,27 @@ def _lease_commit(holder, expires):
 
 
 def lease_read():
-    """(sha, {'holder','expires'}) of the current GitHub lease, or (None, None) if absent."""
+    """Observe the remote lease every time; reuse only its immutable local commit."""
     try:
-        git("fetch", "--no-tags", "origin", f"+{LEASE_REF}:refs/sc-integration/seen")
+        rows = git("ls-remote", "--exit-code", "--refs", "origin", LEASE_REF).splitlines()
+        fields = rows[0].split() if len(rows) == 1 else []
+        if len(fields) != 2 or fields[1] != LEASE_REF:
+            return None, None
+        sha = identity(fields[0])
+        try:
+            message = git("show", "-s", "--format=%B", sha)
+        except Refused:
+            # Another machine may have renewed the ref. Fetch the live ref,
+            # then use the fetched SHA (not the earlier observation).
+            git("fetch", "--no-tags", "origin", f"+{LEASE_REF}:refs/sc-integration/seen")
+            sha = identity(git("rev-parse", "refs/sc-integration/seen"))
+            message = git("show", "-s", "--format=%B", sha)
     except Refused:
+        # No cached remote observation can grant ownership. An absent or
+        # unavailable ref still requires the existing empty-ref CAS to win.
         return None, None
-    sha = identity(git("rev-parse", "refs/sc-integration/seen"))
     try:
-        data = json.loads(git("show", "-s", "--format=%B", sha))
+        data = json.loads(message)
         return sha, {"holder": str(data["holder"]), "expires": int(data["expires"])}
     except (ValueError, KeyError, TypeError):
         return sha, {"holder": "", "expires": 0}  # a malformed lease is treated as expired
@@ -933,13 +954,22 @@ LOOKAHEAD_LIMIT = 3
 LOOKAHEAD_CACHE = 128
 LOOKAHEAD_SCAN_LIMIT = 12
 LOOKAHEAD_COOLDOWN = 30.0
+LOOKAHEAD_BUDGET = 6.0
 _lookahead_seen = {}
 _lookahead_observed = {}
 _lookahead_base_retry_at = float("-inf")
 
 
 def preflight_waiting(numbers):
-    """Expose conflicts earlier, without consuming a PATCH or qualifying a tree."""
+    """Expose conflicts early, without delaying the mandatory head checks."""
+    token = _advisory_deadline.set(time.monotonic() + LOOKAHEAD_BUDGET)
+    try:
+        _preflight_waiting(numbers)
+    finally:
+        _advisory_deadline.reset(token)
+
+
+def _preflight_waiting(numbers):
     global _lookahead_base_retry_at
     if not numbers or pressure():
         return
@@ -957,7 +987,8 @@ def preflight_waiting(numbers):
     jobs = []
     # Bound observations too: a huge queue must not postpone the pending head.
     for number in due:
-        if len(jobs) >= LOOKAHEAD_LIMIT or pressure():
+        if (len(jobs) >= LOOKAHEAD_LIMIT or time.monotonic() >= _advisory_deadline.get()
+                or pressure()):
             break
         _lookahead_observed[number] = time.monotonic()
         while len(_lookahead_observed) > LOOKAHEAD_CACHE:
@@ -976,8 +1007,12 @@ def preflight_waiting(numbers):
     if not jobs:
         return
 
+    deadline = _advisory_deadline.get()
+
     def check(job):
         number, head = job
+        # ContextVars do not automatically propagate to executor threads.
+        token = _advisory_deadline.set(deadline)
         try:
             merge_tree(base, head)
             return number, head, "source tree merges at observed base"
@@ -985,6 +1020,8 @@ def preflight_waiting(numbers):
             return number, head, str(exc)
         except (Refused, OSError, subprocess.SubprocessError):
             return number, head, None
+        finally:
+            _advisory_deadline.reset(token)
 
     from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(max_workers=LOOKAHEAD_LIMIT) as pool:

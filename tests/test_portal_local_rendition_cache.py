@@ -147,15 +147,18 @@ def test_failed_work_requires_explicit_retry(tmp_path):
 
 def test_close_cancels_inflight_conversion_without_publication(tmp_path):
     args = source(tmp_path, "one.avi", b"original")
-    started, cancelled = threading.Event(), threading.Event()
+    started, partial_output_ready = threading.Event(), threading.Event()
 
     def prepare(path, root, *a, **kw):
         started.set()
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:
             if kw["cancelled"]():
-                cancelled.set()
-                return output(root)
+                partial = output(root)
+                # close() is asynchronous; signal after the partial output
+                # exists so the cleanup assertion cannot race a late write.
+                partial_output_ready.set()
+                return partial
             time.sleep(.01)
         pytest.fail("worker did not receive cancellation")
 
@@ -164,7 +167,7 @@ def test_close_cancels_inflight_conversion_without_publication(tmp_path):
         assert cache.request(*args) == "pending"
         assert started.wait(5)
         cache.close()
-        assert cancelled.wait(5)
+        assert partial_output_ready.wait(5)
         deadline = time.monotonic() + 5
         while list((tmp_path / "cache").iterdir()) and time.monotonic() < deadline:
             time.sleep(.01)
@@ -313,10 +316,32 @@ def test_restart_keeps_the_bounded_lru_window(tmp_path):
 
     cache = RenditionCache(tmp_path / "cache", budget=budget, job_bytes=LIMIT,
                            max_entries=2, prepare=prepare)
+    # Record the state at each publication lock release, not an arbitrary
+    # scheduling window between two separately locked worker transitions.
+    original_lock = cache._lock
+    publications = []
+    seen = set()
+
+    class PublicationLock:
+        def __enter__(self):
+            original_lock.acquire()
+            return self
+
+        def __exit__(self, *exc):
+            try:
+                for key in cache._entries:
+                    if key not in seen:
+                        seen.add(key)
+                        publications.append(cache._pending)
+            finally:
+                original_lock.release()
+
+    cache._lock = PublicationLock()
     try:
         for args in (first, second):
             assert cache.request(*args) == "pending"
             wait_for(cache, args, "ready")
+        assert publications == [None, None]
     finally:
         cache.close()
     oldest, newest = outputs[first[0]], outputs[second[0]]
@@ -417,3 +442,22 @@ def test_move_file_keeps_the_source_when_the_rename_fails(tmp_path, monkeypatch)
     monkeypatch.undo()
     assert store.move_file(src, dst_dir / "media.mp4").read_bytes() == b"x"
     assert not src.exists()
+
+
+def test_unpublished_output_removal_outlasts_a_slow_sharing_violation(tmp_path, monkeypatch):
+    import portal_local_rendition_cache as module
+    directory = tmp_path / "job"
+    directory.mkdir()
+    (directory / "media.mp4").write_bytes(b"x")
+    real, attempts = module.shutil.rmtree, []
+
+    def busy_four_times(path, *a, **kw):
+        attempts.append(path)
+        if len(attempts) <= 4:
+            raise PermissionError(32, "sharing violation")
+        real(path, *a, **kw)
+
+    monkeypatch.setattr(module.shutil, "rmtree", busy_four_times)
+    monkeypatch.setattr(module.time, "sleep", lambda s: None)
+    module._discard_unpublished(directory)
+    assert not directory.exists() and len(attempts) == 5

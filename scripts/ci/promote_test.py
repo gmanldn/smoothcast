@@ -41,8 +41,10 @@ import time
 from typing import Callable, Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import qualify_baseline as qb  # noqa: E402
-import ticket_scope as scope  # noqa: E402
+import promotion_cycle as cycle
+import promotion_state as pstate
+import qualify_baseline as qb
+import ticket_scope as scope
 
 REPOSITORY = "gmanldn/smoothcast"
 TEST = "test"
@@ -76,8 +78,9 @@ class PromoteError(Exception):
 
 # ---------------------------------------------------------------- decisions
 
-def plan(sha: str, develop: str, test: Optional[str], is_ancestor: Ancestor) -> tuple[bool, str]:
-    """Should this push be qualified? Returns (qualify, reason). Pure."""
+def plan(sha: str, develop: str, test: Optional[str], is_ancestor: Ancestor, *,
+         latest_push: bool = False) -> tuple[bool, str]:
+    """Should this snapshot be qualified? Returns (qualify, reason). Pure."""
     if test is None:
         raise PromoteError("the test branch does not exist; the owner must seed it")
     if is_ancestor(sha, test):
@@ -86,6 +89,8 @@ def plan(sha: str, develop: str, test: Optional[str], is_ancestor: Ancestor) -> 
         raise PromoteError("test is not an ancestor of this commit; refusing a non-fast-forward")
     if not is_ancestor(sha, develop):
         raise PromoteError("snapshot is no longer on develop")
+    if latest_push and sha != develop:
+        return False, "superseded push snapshot; newest develop head will be queued"
     if sha != develop:
         # High commit velocity must not starve qualification: the scheduled
         # event pins a valid ancestor even if develop advanced during checkout.
@@ -689,12 +694,13 @@ def cmd_plan(args) -> int:
     develop, test = remote_tip(DEVELOP), remote_tip(TEST)
     if develop is None:
         raise PromoteError("develop does not exist")
-    qualify, reason = plan(sha, develop, test, is_ancestor)
+    event = os.environ.get("GITHUB_EVENT_NAME", "")
+    if event == "workflow_dispatch" and os.environ.get("SC_QUALIFICATION_CONTINUATION") == "true":
+        event = "push"  # internal dispatch is not an owner retry
+    qualify, reason = plan(sha, develop, test, is_ancestor,
+                           latest_push=args.cadence and event == "push")
     if qualify and args.cadence:
         run_id = os.environ.get("GITHUB_RUN_ID", "")
-        event = os.environ.get("GITHUB_EVENT_NAME", "")
-        if event == "workflow_dispatch" and os.environ.get("SC_QUALIFICATION_CONTINUATION") == "true":
-            event = "push"  # internal dispatch is not an owner retry
         if not run_id.isdecimal() or event not in (*AUTOMATIC_EVENTS, "workflow_dispatch"):
             raise PromoteError("missing scheduled qualification identity")
         if args.guard_active or args.recovery_from is not None:
@@ -710,6 +716,9 @@ def cmd_plan(args) -> int:
                 qualify, reason = False, why
     print(f"qualify={'true' if qualify else 'false'}")
     print(f"reason={reason}")
+    if not qualify:
+        # The run still ends green because every lane is skipped; say so explicitly.
+        print(f"summary=plan-only: {reason} (no lane ran; nothing was qualified)")
     # The range this run will test; promotion moves test, so record it first.
     print(f"previous_test={test}")
     return 0
@@ -857,6 +866,37 @@ def cmd_held(args) -> int:
     return 0
 
 
+def record_decision(args, sha: str, version: str, test: str, previous_version: str) -> "cycle.Decision":
+    """Record the previous test tip and candidate decision BEFORE any ref moves."""
+    store = cycle.DecisionStore(args.decision_store) if args.decision_store else cycle.MemoryStore()
+    decision, reason = cycle.prepare(cycle.decide(sha, version, test, previous_version),
+                                     parse_lanes(args.build), store)
+    if decision is None:
+        raise PromoteError(f"{reason}; test is unchanged at {test[:12]}")
+    return decision
+
+
+def finish_cycle(args, decision: "cycle.Decision", refs=None) -> "cycle.Outcome":
+    """test names the SHA: create any MAJOR candidate, then release the reservation.
+
+    A conflicting candidate ref raises, so admission stays closed until recovery.
+    """
+    refs = refs or cycle.GithubRefs(args.repo, api)
+
+    def release(sha: str) -> Optional[int]:
+        if not args.promotion_state:
+            return None
+        return pstate.PromotionState(pstate.FileStore(args.promotion_state)).release(sha).resolved_ticket
+
+    outcome = cycle.complete(decision, refs, release)
+    if not outcome.confirmed:
+        raise PromoteError(f"{outcome.reason}; recovery is required before admission reopens")
+    set_output(candidate_created=bool(outcome.candidate), resolved_ticket=outcome.resolved_ticket or "")
+    if outcome.candidate:
+        print(f"candidate {outcome.candidate} confirmed at {decision.sha[:12]}")
+    return outcome
+
+
 def cmd_promote(args) -> int:
     sha, repo = _check_sha(args.sha), args.repo
     lanes = parse_lanes(args.lane)
@@ -869,6 +909,9 @@ def cmd_promote(args) -> int:
     if not promotable(sha, develop, test, is_ancestor):
         print(f"nothing to promote: test already contains {sha}")
         set_output(promoted=False, known_red=0)
+        recorded = cycle.DecisionStore(args.decision_store).get(sha) if args.decision_store else None
+        if recorded:  # replay: finish a candidate or release interrupted after test moved
+            finish_cycle(args, recorded)
         return NOTHING
     assert test is not None
     known_red, failing = 0, {}
@@ -883,6 +926,7 @@ def cmd_promote(args) -> int:
         print(f"baseline-relative: no new failures; {known_red} known-red test id(s) remain")
     version = version_label(git("show", f"{sha}:src/version.py"))
     previous_version = version_label(git("show", f"{test}:src/version.py"))
+    decision = record_decision(args, sha, version, test, previous_version)
     subjects = git("log", "--first-parent", "--format=%s", f"-n{JOURNAL_LIMIT}", f"{test}..{sha}").splitlines()
     total = int(git("rev-list", "--first-parent", "--count", f"{test}..{sha}"))
     body = pr_body(sha=sha, previous=test, version=version, previous_version=previous_version,
@@ -922,6 +966,7 @@ def cmd_promote(args) -> int:
         raise PromoteError("test does not name the tested commit after the update")
     print(f"test fast-forwarded {test[:12]} -> {sha[:12]} ({version}); PR #{number}")
     set_output(promoted=True, known_red=known_red)
+    finish_cycle(args, decision)
     if args.baseline_out:
         # The shrunken baseline for the next cycle: exactly this snapshot's failing set.
         Path(args.baseline_out).write_text(qb.render_baseline(sha, failing), encoding="utf-8")
@@ -1078,6 +1123,10 @@ def main(argv: Optional[list[str]] = None) -> int:
             command.add_argument("--baseline-pr", action="store_true",
                                  help="after promoting, open a develop PR shrinking docs/test-baseline.json")
             command.add_argument("--baseline-out", help="write the next baseline JSON here after promoting")
+            command.add_argument("--build", action="append", default=[], metavar="NAME=RESULT",
+                                 help="required build result; a SemVer MAJOR needs every one to succeed")
+            command.add_argument("--decision-store", help="durable JSON of promotion decisions, for replay")
+            command.add_argument("--promotion-state", help="promotion_state file to release once confirmed")
         if name == "seed":
             command.add_argument("--run-id", type=int, required=True, help="the Actions run whose JUnit is read")
             command.add_argument("--evidence-dir", required=True, help="gh run download target")

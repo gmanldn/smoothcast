@@ -80,7 +80,7 @@ def build_generation(indexer: library_index_v2.LibraryIndexer) -> tuple[int, dic
 def _clamp(limit: object) -> int:
     try:
         return max(1, min(int(limit), MAX_PAGE))  # type: ignore[call-overload]
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return MAX_PAGE
 
 

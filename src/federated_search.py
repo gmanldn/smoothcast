@@ -13,6 +13,7 @@ import threading
 import time
 from typing import Callable, Iterator
 
+import library_replication
 import search_engine
 import task_runtime
 
@@ -50,7 +51,7 @@ def merge(local_rows: list[dict], replica_rows: list[dict], origins: dict[str, d
         entry["copies"].sort(key=lambda c: (not c["online"], c["origin"] != "local", c["origin"]))
         entry["_online"] = any(c["online"] for c in entry["copies"])
         out.append(entry)
-    out.sort(key=lambda e: (not e["_online"], e["_rank"], e["sort_title"], e["content_key"]))
+    out.sort(key=lambda e: (not e["_online"], e["_rank"], str(e.get("sort_title") or ""), e["content_key"]))
     for entry in out:
         entry.pop("_rank", None)
         entry.pop("_online", None)
@@ -125,7 +126,7 @@ class FederatedSearch:
             return []
         entries = body.get("entries")
         return [{**e, "origin_id": origin_id} for e in entries
-                if isinstance(e, dict) and isinstance(e.get("content_key"), str)] \
+                if library_replication.validate_entry(e)] \
             if isinstance(entries, list) else []
 
     def _page(self, rows: list[dict], limit: int, cursor: str | None, pending: list[str],

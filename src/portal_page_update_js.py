@@ -22,6 +22,16 @@ JS = r"""(function(){
   function name(text,detail){btn.textContent=text;btn.setAttribute?.("aria-label",detail?text+". "+detail:text)}
   function show(d){
     if(!d||!d.ok){
+      // The host drops while it installs: keep saying so (calm), not "unavailable" (#3987).
+      const last=window.scUpdateSnapshot?.d,going=last&&(last.state==="updating"||last.state==="restarting");
+      if(going&&typeof updateRolloverExpected==="function"&&updateRolloverExpected()){
+        btn.hidden=false;btn.disabled=true;btn.dataset.statusTone="";btn.dataset.statusDetail="In progress";
+        delete btn.dataset.updateAction;delete btn.dataset.updateReady;delete btn.dataset.updateHint;delete btn.dataset.stash;
+        name(last.state==="updating"?"Updating…":"Restarting…","Back in a moment; this page reconnects by itself.");
+        btn.title="Update in progress. Back in a moment.";
+        if(line)line.hidden=true;
+        return;
+      }
       btn.hidden=false;btn.disabled=true;btn.dataset.statusTone="warn";btn.dataset.statusDetail="Reconnecting";
       delete btn.dataset.updateAction;delete btn.dataset.updateReady;delete btn.dataset.updateHint;delete btn.dataset.stash;
       name("Update status unavailable","Open Settings or retry after reconnecting.");
@@ -165,14 +175,14 @@ JS = r"""(function(){
       updateFailures=r.ok?0:Math.min(updateFailures+1,3);
       if(reloadForChangedBuild(d)){window.scUpdateSnapshot=null;return}
       show(r.ok?d:null);
-      window.scUpdateSnapshot=r.ok?{at:Date.now(),d}:null;
+      if(r.ok)window.scUpdateSnapshot={at:Date.now(),d};else if(!updateRolloverState(window.scUpdateSnapshot?.d))window.scUpdateSnapshot=null;
       if(!r.ok){
         // A restarted host may have invalidated the old session. Check the
         // public build endpoint rather than depending on room traffic.
         const config=await fetch("/api/config",{credentials:"same-origin",cache:"no-store",signal:controller.signal});
         if(config.ok&&sessionCurrent(session)){const data=await config.json();if(sessionCurrent(session))reloadForChangedBuild(data)}
       }
-    }catch(_){if(sessionCurrent(session)){updateFailures=Math.min(updateFailures+1,3);if(csrf)show(null);window.scUpdateSnapshot=null}}
+    }catch(_){if(sessionCurrent(session)){updateFailures=Math.min(updateFailures+1,3);if(csrf)show(null);if(!updateRolloverState(window.scUpdateSnapshot?.d))window.scUpdateSnapshot=null}}
     finally{
       if(updateFailures&&timer){clearInterval(timer);timer=0}clearTimeout(deadline);loading=false;window.scUpdateInflight=null;settle();
       // A refresh can restore a session while the public identity read is
@@ -268,7 +278,7 @@ JS = r"""(function(){
     const t=event.target;
     // Navigation is not a pending write; a link draft is tracked by its actual value.
     if(t?.matches?.('#advancedPanel input,#advancedPanel select,#advancedPanel textarea')&&
-        !["settingsFilter","settingsGroupSelect","linkInput"].includes(t.id))window.scMarkDraft(t);
+        !["settingsFilter","settingsGroupSelect","linkInput","hostAccessPin"].includes(t.id))window.scMarkDraft(t);
   });
   window.scHasDrafts=()=>dirty.size>0||!!$("linkInput")?.value?.trim();
   window.scSaveDrafts=()=>{

@@ -24,8 +24,8 @@ def junit(*bad, good=("t::ok",)):
 
 def test_temporary_macos_advisory_never_excuses_other_required_jobs():
     from release_qualification import macos_native_advisory
-    assert macos_native_advisory("2.6.739") and macos_native_advisory("2.7.0")
-    assert not any(macos_native_advisory(v) for v in ("2.5.1", "2.7.1", "2.8.0", "3.0.0", "garbage"))
+    assert all(macos_native_advisory(v) for v in ("2.6.739", "2.7.0", "2.7.639", "2.8.0", "3.0.0"))
+    assert not any(macos_native_advisory(v) for v in ("garbage", "", "2.7", "2.7.x", "v2.7.1", "2.7.1\n"))
     jobs = {name: "success" for name in qb.STRICT_RELEASE_JOBS if name != MAC}
     jobs[qb.MACOS_ADVISORY_JOB] = "failure"
     assert not qb.strict_required_failures(jobs, macos_advisory=True)
@@ -260,7 +260,7 @@ def test_judge_strict_or_no_evidence_or_non_failure_lane_never_passes(monkeypatc
         pt.judge(_args(), "s", "t", {"regressions": "cancelled", "verify": "success"})
 
 
-@pytest.mark.parametrize("minor,patch,advisory", [(6, 742, True), (7, 0, True), (7, 1, False)])
+@pytest.mark.parametrize("minor,patch,advisory", [(6, 742, True), (7, 0, True), (7, 1, True), (8, 0, True)])
 def test_strict_red_report_preserves_exact_job_failures(monkeypatch, minor, patch, advisory):
     sha = "a" * 40
     monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "2")

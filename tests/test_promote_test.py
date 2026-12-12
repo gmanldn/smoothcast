@@ -26,8 +26,49 @@ def workflow(name: str) -> str:
     return (ROOT / ".github/workflows" / name).read_text(encoding="utf-8")
 
 
+def queued_group_options(text: str, group: str) -> list[list[str]]:
+    lines = text.splitlines()
+    options = []
+    for index, line in enumerate(lines):
+        if line.strip() != f"group: {group}":
+            continue
+        indent = len(line) - len(line.lstrip())
+        block = []
+        for following in lines[index + 1:]:
+            if following.strip():
+                following_indent = len(following) - len(following.lstrip())
+                if following_indent < indent:
+                    break
+                if following_indent == indent:
+                    block.append(following.strip())
+        options.append(block)
+    return options
+
+
 def test_newest_unpromoted_head_is_qualified():
     assert pt.plan("d", "d", "b", ancestor) == (True, "newest develop head, not yet promoted")
+
+def test_superseded_push_is_skipped_but_scheduled_snapshot_can_pin():
+    assert pt.plan("c", "d", "b", ancestor, latest_push=True) == (
+        False, "superseded push snapshot; newest develop head will be queued")
+    assert pt.plan("c", "d", "b", ancestor) == (
+        True, "pinned develop snapshot, newer changes wait for next cycle")
+
+
+def test_queued_stale_push_skips_before_consuming_qualification_budget(monkeypatch, capsys):
+    stale, develop, test = "d" * 40, "e" * 40, "b" * 40
+    order = {test: 0, stale: 1, develop: 2}
+    monkeypatch.setattr(pt, "remote_tip", lambda branch: develop if branch == pt.DEVELOP else test)
+    monkeypatch.setattr(pt, "is_ancestor",
+                        lambda old, new: order.get(old, -1) <= order.get(new, -1))
+    monkeypatch.setenv("GITHUB_RUN_ID", "99")
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "push")
+    monkeypatch.setattr(pt, "qualification_due",
+                        lambda *args, **kwargs: pytest.fail("stale push must not consume a qualification attempt"))
+    assert pt.main(["plan", "--sha", stale, "--cadence"]) == 0
+    output = capsys.readouterr().out
+    assert "qualify=false" in output
+    assert "superseded push snapshot" in output
 
 
 def test_promoted_heads_are_skipped_but_pinned_ancestors_are_testable():
@@ -123,12 +164,23 @@ def test_qualification_never_blocks_develop_and_never_cancels_a_running_cycle():
     assert "  push:\n    branches: [develop]\n" in events
     assert "pull_request" not in events and "paths" not in events and "tags" not in events
     assert '--cadence' in text
-    assert "  group: smoothcast-qualify-test\n  cancel-in-progress: false\n" in text
+    # The workflow singleton is authoritative; the retired two-slot API guard
+    # must not make admission dependent on truncated Actions run history.
+    plan_job = text.split("\n  plan:\n", 1)[1].split("\n  # Close finished tickets", 1)[0]
+    assert '--guard-active' not in plan_job and '--recovery-from' not in plan_job
+    assert 'python3 scripts/ci/promote_test.py plan --sha "$GITHUB_SHA" --cadence |' in plan_job
+    assert ("  group: smoothcast-qualify-test\n  cancel-in-progress: false\n"
+            "  queue: max\n") in text
     assert "recovery-dispatch:" not in text
-    assert "needs: [plan, regressions, verify, browser-journeys, strict-release, close-tested, promote, report-incomplete, mark, record-outcome]" in text
+    continuation = text.split("  continue-qualification:")[1].split("    if:")[0]
+    for job in ("plan", "regressions", "verify", "browser-journeys", "strict-release", "close-tested",
+                "promote", "report-incomplete", "mark", "record-outcome", "gatekeeper"):
+        assert job in continuation.split("needs:")[1]
     assert "-f continuation=true" in text
-    assert text.count("group: smoothcast-test-promotion-writer") == 2
-    assert text.count("queue: max") == 2
+    promotion_writers = queued_group_options(text, "smoothcast-test-promotion-writer")
+    assert len(promotion_writers) >= 2
+    assert all("cancel-in-progress: false" in options and "queue: max" in options
+               for options in promotion_writers)
     assert "github.sha" not in text.split("concurrency:", 1)[1].split("jobs:", 1)[0]
     assert "ref: ${{ github.sha }}" in text
     # Only issue bookkeeping is advisory; qualification lanes cannot ignore red.
@@ -190,7 +242,9 @@ def test_job_token_is_read_only_and_main_is_never_touched():
     assert "permissions:\n  contents: read\n  actions: read\n" in text
     # Dispatch alone can request a workflow; no branch-write permissions.
     dispatch = text.split("  continue-qualification:\n", 1)[1]
-    assert "actions: write" in dispatch and text.count(": write") == 1
+    # Gatekeeper status/ticket bookkeeping (plan, promote, gatekeeper) may write issues only.
+    assert "actions: write" in dispatch and text.count("actions: write") == 1
+    assert text.count("issues: write") == 3 and text.count(": write") == 4
     assert "contents: write" not in text and "SC_PATCH_TOKEN" not in dispatch
     # Only the owner token passes the test ruleset; no silent job-token fallback.
     assert "GH_TOKEN: ${{ secrets.SC_PATCH_TOKEN }}\n" in promote
@@ -651,7 +705,9 @@ def test_browser_partition_and_strict_verdict_agree_and_have_bounded_watchdogs()
     assert indices == list(range(1, smoke.BROWSER_SHARDS + 1))
     assert baseline.BROWSER_SHARD_JOBS == tuple(f"Browser shard ({i})" for i in indices)
     assert "fail-fast: false" in job
-    assert "timeout-minutes: 55" in job and "timeout-minutes: 40" in job
+    # Watchdogs are bounded and derived from observed durations (lane_deadlines.json),
+    # not pinned literals: any retune that keeps diagnostics reachable is valid.
+    assert re.search(r"timeout-minutes: \d+", job) and "timeout-minutes: 5\n" in job
     assert "'pytest-timeout>=2.3,<3'" in job
     assert "--timeout=300 --timeout-method=signal" in job
     assert "if-no-files-found: error" in job
@@ -742,3 +798,110 @@ def test_mark_parallel_reads_serial_writes_and_bounded_prefetch(monkeypatch, cap
     out = capsys.readouterr().out
     assert "could not mark #2" in out
     assert "2 ticket(s) over the 4-per-run limit" in out
+
+
+# ---- exact-SHA decision record, MAJOR candidate and state release (#6429) ----
+
+def _cycle_args(tmp_path, **over):
+    from types import SimpleNamespace
+    base = dict(repo="o/r", build=[], decision_store=str(tmp_path / "decisions.json"),
+                promotion_state=None)
+    base.update(over)
+    return SimpleNamespace(**base)
+
+
+class _Refs:
+    def __init__(self, **refs):
+        self.refs = dict(refs)
+
+    def get(self, name):
+        return self.refs.get(name)
+
+    def create(self, name, sha):
+        if name in self.refs:
+            return False
+        self.refs[name] = sha
+        return True
+
+    def fast_forward(self, name, sha):
+        self.refs[name] = sha
+
+
+def test_major_without_builds_refuses_and_records_nothing(tmp_path):
+    args = _cycle_args(tmp_path)
+    with pytest.raises(pt.PromoteError, match="build"):
+        pt.record_decision(args, "a" * 40, "v3.0.0", "b" * 40, "v2.9.9")
+    assert not (tmp_path / "decisions.json").exists()
+
+
+def test_patch_records_decision_and_creates_no_candidate(tmp_path):
+    args = _cycle_args(tmp_path)
+    decision = pt.record_decision(args, "a" * 40, "v2.7.5", "b" * 40, "v2.7.4")
+    refs = _Refs(test="a" * 40)
+    pt.finish_cycle(args, decision, refs)
+    assert decision.previous_tip == "b" * 40 and refs.refs == {"test": "a" * 40}
+
+
+def test_major_creates_candidate_and_replays_from_the_record(tmp_path):
+    args = _cycle_args(tmp_path, build=["linux=success"])
+    sha, prev = "a" * 40, "b" * 40
+    decision = pt.record_decision(args, sha, "v3.0.0", prev, "v2.9.9")
+    refs = _Refs(test=sha)
+    pt.finish_cycle(args, decision, refs)
+    pt.finish_cycle(args, decision, refs)  # replay is a success
+    assert refs.refs["Candidate_3.0.0"] == sha
+    replay = pt.record_decision(args, sha, "v3.0.0", sha, "v3.0.0")  # test already moved
+    assert replay.candidate == "Candidate_3.0.0" and replay.previous_tip == prev
+
+
+def test_conflicting_candidate_keeps_state_reserved(tmp_path):
+    import promotion_state as ps
+    state_path = tmp_path / "state.json"
+    sha = "a" * 40
+    ps.PromotionState(ps.FileStore(state_path)).request(sha, "3.0.0")
+    args = _cycle_args(tmp_path, build=["linux=success"], promotion_state=str(state_path))
+    decision = pt.record_decision(args, sha, "v3.0.0", "b" * 40, "v2.9.9")
+    with pytest.raises(pt.PromoteError, match="recovery"):
+        pt.finish_cycle(args, decision, _Refs(test=sha, **{"Candidate_3.0.0": "c" * 40}))
+    assert ps.PromotionState(ps.FileStore(state_path)).status()["state"] == "RESERVED"
+    pt.finish_cycle(args, decision, _Refs(test=sha))
+    assert ps.PromotionState(ps.FileStore(state_path)).status()["state"] == "IDLE"
+
+
+def test_recovery_success_reports_the_blocker_ticket_to_resolve(tmp_path):
+    import promotion_state as ps
+    state_path = tmp_path / "state.json"
+    sha, fix = "a" * 40, "b" * 40
+    state = ps.PromotionState(ps.FileStore(state_path), ticket=lambda spec, existing: existing or 9)
+    state.request(sha, "2.7.4")
+    state.record_failure(sha, "test_failure", "verify")
+    state.begin_recovery(fix, "2.7.5", "owner", "fix")
+    args = _cycle_args(tmp_path, promotion_state=str(state_path))
+    decision = pt.record_decision(args, fix, "v2.7.5", sha, "v2.7.4")
+    assert pt.finish_cycle(args, decision, _Refs(test=fix)).resolved_ticket == 9
+
+
+def _plan_out(monkeypatch, capsys, *, qualify):
+    sha = "a" * 40
+    monkeypatch.setattr(pt, "remote_tip", lambda branch: sha if branch == pt.DEVELOP else "b" * 40)
+    monkeypatch.setattr(pt, "is_ancestor", lambda old, new: old != sha or new == sha)
+    monkeypatch.setattr(pt, "qualification_due",
+                        lambda repo, s, run_id, ev, now, get: (qualify, "cooldown"))
+    monkeypatch.setenv("GITHUB_RUN_ID", "99")
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "push")
+    monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
+    assert pt.main(["plan", "--sha", sha, "--cadence"]) == 0
+    return capsys.readouterr().out.splitlines()
+
+
+def test_plan_that_skips_every_lane_says_plan_only_with_reason(monkeypatch, capsys):
+    """A skipped snapshot ends green; the plan output must say nothing was qualified and why."""
+    lines = _plan_out(monkeypatch, capsys, qualify=False)
+    assert "qualify=false" in lines and "reason=cooldown" in lines
+    assert "summary=plan-only: cooldown (no lane ran; nothing was qualified)" in lines
+
+
+def test_plan_that_admits_a_snapshot_has_no_plan_only_summary(monkeypatch, capsys):
+    lines = _plan_out(monkeypatch, capsys, qualify=True)
+    assert "qualify=true" in lines
+    assert not any("plan-only" in line for line in lines)

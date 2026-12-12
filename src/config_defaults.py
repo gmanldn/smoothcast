@@ -14,6 +14,7 @@ DEFAULTS: dict = {
     "quality_auto": True,  # benchmark-derived software tier; explicit quality wins (#515)
     "audio": "dialogue",
     "audio_gain": 6.0,
+    "compressor_preset": "legacy",
     "audio_loudness": "off",  # EBU R128 programme/album (#139)
     "music_autogain": False,
     # Live master strip (#5044): Top/Mid/Bass tone plus Trim, dB, 0 is neutral.
@@ -23,6 +24,10 @@ DEFAULTS: dict = {
     "strip_mid": 0.0,
     "strip_top": 0.0,
     "strip_trim": 0.0,
+    # Channel EQ (#6224): preset name or "custom"; flat emits no filter.
+    "eq_preset": "flat",
+    "eq_bypass": False,
+    "eq_bands": [],
     "subs": "auto",
     "subs_path": "",
     "subtitle_track_by_file": {},

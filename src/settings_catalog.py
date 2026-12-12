@@ -13,6 +13,8 @@ row, so parity cannot silently regress.
 from __future__ import annotations
 
 import math
+
+import dialogue_compressor
 from html import escape
 from typing import Literal, TypedDict, cast
 
@@ -169,6 +171,14 @@ HOST_CONTROLS: dict[str, HostControl] = {
         "kind": "choice", "default": "dialogue",
         "apply_timing": "Applies to the next cast or encoder restart.",
     },
+    "compressor_preset": {
+        "group": "Audio", "title": "Compressor preset",
+        "description": "Choose a dynamics preset for films, speech, late-night listening or gentle music processing. Applies only to Dialogue on the Cast encoder.",
+        "kind": "choice", "default": "legacy", "web_only": True,
+        "choices": (("Original multiband", "legacy"), *(
+            (label, name) for name, (label, _values) in dialogue_compressor.PRESETS.items())),
+        "apply_timing": "Applies to the next cast or encoder restart.",
+    },
     "audio_gain": {
         "group": "Audio",
         "title": "Dialogue loudness boost",
@@ -194,8 +204,8 @@ HOST_CONTROLS: dict[str, HostControl] = {
     "strip_mode": {
         "group": "Audio",
         "title": "Master strip mode",
-        "description": "Autogain normalises the master output automatically; "
-                       "the first manual Top/Mid/Bass/Trim change switches to manual.",
+        "description": "Manual applies the saved Bass/Mid/Top/Trim values to Cast encodes. "
+                       "Autogain currently leaves these manual filters off; loudness normalisation is separate.",
         "kind": "choice", "default": "autogain",
         "choices": (("Autogain", "autogain"), ("Manual", "manual")),
         "apply_timing": "Applies to the next cast or encoder restart.",
@@ -274,12 +284,11 @@ HOST_CONTROLS: dict[str, HostControl] = {
     },
     "external_title_duration_lookup": {
         "group": "Shared room",
-        "title": "Estimate external film and episode duration",
-        "description": "When duration is missing, sends the receiver's recognised title and year "
-                       "or season/episode to Apple iTunes or TVmaze (tvmaze.com/api). "
-                       "On by default; disable to keep recognised titles off external metadata services. No private URLs or paths. Results are estimates.",
+        "title": "Look up external media details",
+        "description": "Sends a receiver-reported title and, for songs, artist and album, plus any year or episode to fixed Apple, TVmaze and Wikidata catalogues for exact-match release year, runtime, genres, synopsis and verified information links. "
+                       "Approved artwork uses the existing safe image resolver. Cached and receiver-reported details still work when off. Never sends stream URLs or private paths; IMDb ratings are not scraped.",
         "kind": "boolean", "default": True,
-        "apply_timing": "Applies to the next external video.",
+        "apply_timing": "Applies to the next external stream.",
     },
     "burn_subs": {
         "group": "Captions",
@@ -612,7 +621,7 @@ def validate_host_setting(key: object, value: object) -> tuple[str, object]:
             raise HostSettingError(message)
         try:
             number = float(cast("int | float | str", value))
-        except (TypeError, ValueError) as exc:
+        except (TypeError, ValueError, OverflowError) as exc:
             raise HostSettingError(message) from exc
         if not math.isfinite(number) or not low <= number <= high:
             raise HostSettingError(message)
@@ -674,7 +683,7 @@ ADVANCED_SETTING_REASONS = {
     "music_autogain": "Enable if consecutive songs have noticeably different loudness.",
     "language_overrides": "Use when one series needs different languages from your general preferences.",
     "burn_subs": "Enable if a television cannot display the separate text track.",
-    "external_title_duration_lookup": "Disable if you prefer not to share recognised viewing titles with metadata services; local estimates still work.",
+    "external_title_duration_lookup": "Disable to stop online title, artwork and metadata lookups; cached and receiver-reported details still work.",
     "portal_port": "Keep 0 to prefer 8080 and retry it at startup; set a fixed high port only for a planned network configuration.",
     "hls_port": "Change only to avoid a port conflict or satisfy a local firewall configuration.",
     "mesh_cache_gb": "Raise to keep more media ready on this computer for the mesh; lower to reserve disk space for other uses.",

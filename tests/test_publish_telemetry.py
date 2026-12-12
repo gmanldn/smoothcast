@@ -81,6 +81,16 @@ def test_snapshot_drops_stale_or_future_control_timing(tmp_path, monkeypatch, st
     assert telemetry.snapshot(db=db)["control_timing"] is None
 
 
+@pytest.mark.parametrize("revision,expected", [(None, ""), ("a" * 40, "a" * 40), ("not-a-sha", "")])
+def test_snapshot_survives_an_unknown_running_revision(tmp_path, monkeypatch, revision, expected):
+    """An install without a readable checkout or provenance record has no revision (None)."""
+    monkeypatch.setattr(telemetry.version, "RUNNING_REVISION", revision)
+    monkeypatch.setattr(telemetry.install_store, "activity_summary",
+                        lambda **_kw: {"by_type": {}})
+    monkeypatch.setattr(telemetry.error_tail, "read_records", lambda _log: [])
+    assert telemetry.snapshot(db=tmp_path / "install-state.sqlite3")["build_sha"] == expected
+
+
 def test_ring_accepts_legacy_snapshots_and_validates_control_timing():
     old = entry(1)
     assert telemetry.valid_snapshot(old)

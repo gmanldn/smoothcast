@@ -610,3 +610,19 @@ def test_bare_title_parser_is_total_and_preserves_malformed_or_unknown_tags():
         "programme", "never gonna give you up", 0, 0)
     assert external_title_query({"title": "Darling.1965.1080p.BluRay.x264.YIFY.mp4"}) == (
         "film", "darling", 1965, 0)
+
+
+def test_receiver_application_session_fences_queued_duration_result():
+    provider, jobs = Provider(), []
+    observation = Observation(provider, jobs.append)
+    first = {**INFO, "receiver_session_id": "app-a"}
+    second = {**INFO, "receiver_session_id": "app-b"}
+    _, old = observation.observe(first, "TV", enabled=True)
+    _, new = observation.observe(second, "TV", enabled=True)
+    assert new != old and len(jobs) == 2
+    jobs.pop(0)()
+    assert not provider.calls
+    jobs.pop(0)()
+    result, generation = observation.observe(second, "TV", enabled=True)
+    assert result == ExternalDuration(VIDEO, generation, 120.0)
+    assert provider.calls == [VIDEO]

@@ -143,6 +143,7 @@ function syncRoomBlade(){assert.equal(location.hash,"");calls.push(["route"])}
 function chooseQueueUpload(){}
 async function post(){}
 function reloadForChangedBuild(){}
+function updateRolloverState(){}
 """
     checks = r"""
 goHome({preventDefault(){calls.push(["prevent"])}});

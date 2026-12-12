@@ -138,3 +138,15 @@ def test_adopt_never_raises_into_service_start():
     app_supervisor.adopt(Boom(), "portal", Fake())
     app_supervisor.release(object(), "portal")
     assert app_supervisor.shutdown(object()) == {}
+
+
+def test_service_recovered_by_its_owner_returns_to_running_not_exhausted():
+    app, clock = make()
+    svc = Fake(ok=False)
+    app.adopt("mesh", svc)               # no restart hook: the window recovers it
+    assert app.tick() == {"mesh": sv.FAILED}
+    svc.ok = True                        # the window's watchdog brought it back
+    clock.t += 100
+    assert app.tick() == {"mesh": sv.RUNNING}
+    row = app.supervisor.snapshot()["services"]["mesh"]
+    assert row["exhausted"] is False and app.supervisor.snapshot()["problems"] == []

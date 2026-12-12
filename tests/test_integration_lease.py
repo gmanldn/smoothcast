@@ -1125,3 +1125,68 @@ def test_no_exec_without_the_service_marker_or_launcher(monkeypatch, tmp_path):
     assert q.main() == 0
     monkeypatch.setenv("SC_INTEGRATION_SERVICE_REFRESH", "0")
     assert q.restart_in_place(healthy=True, execv=lambda *a: pytest.fail("not a service")) == 0
+
+
+def test_lease_reads_observe_remote_every_time_without_refetching_known_commit(clones, monkeypatch):
+    a, b = clones
+    monkeypatch.chdir(a)
+    assert q.lease_acquire("host-a:1", now=1000)
+    real = q.git
+    commands = []
+
+    def trace(*args, **kwargs):
+        commands.append(args)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(q, "git", trace)
+    for _ in range(40):
+        assert q.lease_acquire("host-a:1", now=1010)
+    assert sum(cmd[0] == "ls-remote" for cmd in commands) == 40
+    assert not any(cmd[0] in ("fetch", "push") for cmd in commands)
+
+    monkeypatch.chdir(b)
+    commands.clear()
+    assert not q.lease_acquire("host-b:2", now=1010)
+    assert sum(cmd[0] == "fetch" for cmd in commands) == 1
+    assert not q.lease_acquire("host-b:2", now=1011)
+    assert sum(cmd[0] == "fetch" for cmd in commands) == 1
+    assert q.lease_acquire("host-b:2", now=1121)
+
+    monkeypatch.chdir(a)
+    commands.clear()
+    assert not q.lease_acquire("host-a:1", now=1122)
+    assert sum(cmd[0] == "fetch" for cmd in commands) == 1
+    assert not any(cmd[0] == "push" for cmd in commands)
+
+
+def test_lease_remote_read_failure_never_reuses_local_observation(clones, monkeypatch):
+    a, _b = clones
+    monkeypatch.chdir(a)
+    assert q.lease_acquire("host-a:1", now=1000)
+    old, data = q.lease_read()
+    assert data["holder"] == "host-a:1"
+    real = q.git
+
+    def unavailable(*args, **kwargs):
+        if args[0] == "ls-remote":
+            raise q.Refused("remote unavailable")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(q, "git", unavailable)
+    assert q.lease_read() == (None, None)
+    # The existing empty-ref compare-and-swap cannot steal a live ref.
+    assert not q.lease_acquire("host-a:1", now=1010)
+    monkeypatch.setattr(q, "git", real)
+    assert q.lease_read()[0] == old
+
+
+def test_lease_remote_deletion_never_reuses_local_commit(clones, monkeypatch):
+    a, _b = clones
+    monkeypatch.chdir(a)
+    assert q.lease_acquire("host-a:1", now=1000)
+    old, _data = q.lease_read()
+    q.git("push", "origin", ":" + q.LEASE_REF)
+    assert q.lease_read() == (None, None)
+    assert q.lease_acquire("host-b:2", now=1001)
+    new, data = q.lease_read()
+    assert new != old and data["holder"] == "host-b:2"

@@ -8,9 +8,14 @@ so concurrent migrations can remove entries without breaking this gate.
 from __future__ import annotations
 
 import ast
+from collections import Counter
+from html.parser import HTMLParser
+import math
 import re
 import sys
 from pathlib import Path
+
+import pytest
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 SETTINGS = SRC / "settings.py"
@@ -141,3 +146,150 @@ def test_external_lookup_settings_preserve_independent_strict_consent():
         assert ExternalLookupSettings.from_config({
             "external_duration_lookup": True, "external_title_duration_lookup": value,
         }) == ExternalLookupSettings(video=True, title=False)
+
+
+# Cheap executable catalogue contracts: these run in the existing fast-gate
+# file, without a browser, FFmpeg, a receiver, a subprocess or a new test lane.
+def test_host_catalogue_all_defaults_are_canonical_and_renderable():
+    import config_defaults
+    import settings_catalog as cat
+    import storage_folder
+
+    groups = {group for _page, entries in cat.PREFERENCES for group, _ in entries}
+    assert not set(cat.HOST_CONTROLS) & set(cat.HOST_LOCAL_ONLY)
+    assert set(cat.HOST_CONTROLS) <= set(config_defaults.DEFAULTS)
+    assert set(cat.HOST_LOCAL_ONLY) <= set(config_defaults.DEFAULTS) | {storage_folder.CONFIG_KEY}
+    for key, item in cat.HOST_CONTROLS.items():
+        assert item["group"] in groups, key
+        for field in ("title", "description", "apply_timing"):
+            assert isinstance(item[field], str) and item[field].strip(), (key, field)
+        assert item["kind"] in ("choice", "boolean", "number", "languages", "overrides"), key
+        # Overrides have a text representation in the UI and a dict in config.
+        declared = cat.validate_host_setting(key, item["default"])
+        canonical = cat.validate_host_setting(key, config_defaults.DEFAULTS[key])
+        assert declared == canonical, (key, declared, canonical)
+        assert type(declared[1]) is type(canonical[1]), key
+    assert cat.host_setting_values({}) == cat.host_setting_values(config_defaults.DEFAULTS)
+
+
+def test_host_catalogue_every_choice_and_numeric_boundary_is_validated():
+    import settings_catalog as cat
+
+    for key, item in cat.HOST_CONTROLS.items():
+        kind = item["kind"]
+        if kind == "choice":
+            choices = cat._choices_for(key, item)
+            assert choices and len({str(value) for _, value in choices}) == len(choices), key
+            assert any(type(value) is type(item["default"]) and value == item["default"]
+                       for _, value in choices), key
+            for label, value in choices:
+                assert label.strip(), key
+                assert cat.validate_host_setting(key, value) == (key, value)
+                assert cat.validate_host_setting(key, str(value)) == (key, value)
+            rejected = (None, [], {}, "__not_a_catalogue_choice__")
+        elif kind == "boolean":
+            for value in (True, False):
+                assert cat.validate_host_setting(key, value) == (key, value)
+            rejected = (0, 1, "true", None, [])
+        elif kind == "number":
+            low, high, step = (float(item[field]) for field in ("min", "max", "step"))
+            assert all(math.isfinite(v) for v in (low, high, step)), key
+            assert low < high and 0 < step <= high - low, key
+            for value in (low, high, item["default"]):
+                assert cat.validate_host_setting(key, value) == (key, value)
+            rejected = (low - step, high + step, float("nan"), float("inf"),
+                        float("-inf"), True, None, [], "not a number")
+        elif kind == "languages":
+            assert cat.validate_host_setting(key, "fr, en") == (key, ["fra", "eng"])
+            rejected = (None, 1, [False], ["en"] * 33)
+        else:
+            assert cat.validate_host_setting(key, "") == (key, {})
+            rejected = (None, 1, [], "invalid override")
+        for value in rejected:
+            with pytest.raises(cat.HostSettingError):
+                cat.validate_host_setting(key, value)
+    for key in cat.HOST_LOCAL_ONLY:
+        with pytest.raises(cat.HostSettingError):
+            cat.validate_host_setting(key, "")
+
+
+class _CatalogueMarkup(HTMLParser):
+    """Inspect actual rendered controls, not Python source or brittle tag order."""
+
+    def __init__(self, markup):
+        super().__init__()
+        self.ids = Counter()
+        self.controls = []
+        self.options = {}
+        self.select = None
+        self.feed(markup)
+        self.close()
+
+    def handle_starttag(self, tag, attrs):
+        fields = dict(attrs)
+        ident = fields.get("id")
+        if ident:
+            self.ids[ident] += 1
+        if tag in ("input", "select"):
+            self.controls.append(fields)
+        if tag == "select":
+            self.select = ident
+            self.options[ident] = []
+        elif tag == "option" and self.select is not None:
+            self.options[self.select].append(fields.get("value"))
+
+    def handle_endtag(self, tag):
+        if tag == "select":
+            self.select = None
+
+
+def _assert_mirror_parity(mirror, host, pane, settings):
+    real = settings[mirror[f"data-{pane}-mirror"]]
+    hint = mirror["aria-describedby"]
+    assert "disabled" in mirror and host.ids[real["id"]] == 1
+    assert mirror.get("title", "").strip()
+    for attr in ("min", "max", "step", "maxlength"):
+        assert mirror.get(attr) == real.get(attr), (real["id"], attr)
+    assert mirror.get("type") == real.get("type") or (
+        mirror.get("type") == "range" and real.get("type") == "number")
+    return hint
+
+
+def test_rendered_catalogue_and_audio_video_mirrors_keep_one_authority():
+    import portal_audio_panel as audio
+    import portal_video_panel as video
+    import settings_catalog as cat
+
+    host = _CatalogueMarkup(cat.host_controls_html())
+    settings = {row["id"]: row for row in host.controls}
+    assert set(settings) == {"hostSetting-" + key for key in cat.HOST_CONTROLS}
+    for row in settings.values():
+        assert host.ids[row["id"]] == host.ids[row["aria-describedby"]] == 1
+    for name, panel in (("audio", audio.panel_html()), ("video", video.panel_html())):
+        parsed = _CatalogueMarkup(panel)
+        assert all(count == 1 for count in parsed.ids.values()), name
+        mirrors = [row for row in parsed.controls if f"data-{name}-mirror" in row]
+        assert mirrors, name
+        for row in mirrors:
+            hint = _assert_mirror_parity(row, host, name, settings)
+            assert parsed.ids[hint] == 1, hint
+            if row.get("id") in parsed.options:
+                assert parsed.options[row["id"]] == host.options[row[f"data-{name}-mirror"]]
+        if name == "audio":
+            expected = {"hostSetting-" + key for key, item in cat.HOST_CONTROLS.items()
+                        if item["group"] == "Audio"}
+            assert Counter(row["data-audio-mirror"] for row in mirrors) == Counter(expected)
+            numeric = {"audioSetting-" + key for key, item in cat.HOST_CONTROLS.items()
+                       if item["group"] == "Audio" and item["kind"] == "number"}
+            ranges = [row for row in parsed.controls if "data-audio-range" in row]
+            assert Counter(row["data-audio-range"] for row in ranges) == Counter(numeric)
+            by_id = {row["id"]: row for row in mirrors}
+            for row in ranges:
+                real = by_id[row["data-audio-range"]]
+                for attr in ("min", "max", "step", "aria-describedby", "title"):
+                    assert row[attr] == real[attr], (real["id"], attr)
+        else:
+            keys = (*video.ADJUSTMENT_KEYS, *video.AUTO_KEYS,
+                    *(key for _, group in video.VIDEO_GROUPS for key in group))
+            expected = Counter("hostSetting-" + key for key in (*keys, *video.ADJUSTMENT_KEYS))
+            assert Counter(row["data-video-mirror"] for row in mirrors) == expected

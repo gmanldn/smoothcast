@@ -32,6 +32,7 @@ WAITING = {
 
 CHECK_UNREACHABLE = "Could not reach the update server. Check this computer's internet connection."
 STAGE_DISK = "There is not enough disk space to download the update. Free some space, then check again."
+STAGE_READONLY = "The update folder is read-only, so the update could not be downloaded. Make it writable, then check again."
 STAGE_SIGNATURE = "The update is not signed by a trusted key, so it was not installed."
 STAGE_NETWORK = "The update could not be downloaded. SmoothCast will try again."
 STAGE_OTHER = "The update was downloaded but could not be prepared. SmoothCast will try again."
@@ -54,18 +55,38 @@ def deferred(reason: object, *, casting: bool, needs_restart: bool) -> str:
     return WAITING.get(code, READY)
 
 
-def _chain(exc: BaseException):
+def _chain(exc: BaseException | None):
     seen = 0
     while exc is not None and seen < 8:
         yield exc
         exc, seen = exc.__cause__ or exc.__context__, seen + 1
 
 
+def _tool_says(links, *phrases: str) -> bool:
+    """Whether a failed helper process (git, with LC_ALL=C) named a storage condition.
+
+    A subprocess carries no errno, so its captured stderr is the only evidence.
+    The text is matched, never shown (#5144).
+    """
+    for link in links:
+        if type(link).__name__ == "CalledProcessError":
+            text = getattr(link, "stderr", None)
+            if isinstance(text, bytes):
+                text = text.decode("utf-8", "replace")
+            if isinstance(text, str) and any(p in text.lower() for p in phrases):
+                return True
+    return False
+
+
 def stage_failure(exc: BaseException) -> str:
     """Why a newer build could not be made ready, without the exception's own text."""
     links = list(_chain(exc))
-    if any(isinstance(link, OSError) and link.errno == errno.ENOSPC for link in links):
+    if (any(isinstance(link, OSError) and link.errno in (errno.ENOSPC, errno.EDQUOT) for link in links)
+            or _tool_says(links, "no space left on device", "disk quota exceeded")):
         return STAGE_DISK
+    if (any(isinstance(link, OSError) and link.errno == errno.EROFS for link in links)
+            or _tool_says(links, "read-only file system")):
+        return STAGE_READONLY
     if any("signature" in str(link).lower() for link in links
            if type(link).__name__ in _SAFE_REASON_TYPES):
         return STAGE_SIGNATURE

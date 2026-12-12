@@ -164,15 +164,21 @@ def validate_entry(release: str, entry: object) -> None:
 
 
 def macos_native_advisory(release: str) -> bool:
-    """Owner #4754: temporary 2.7.0 preparation/release exception, never 2.7.1+."""
-    return bool(re.fullmatch(r"2\.6\.[0-9]+|2\.7\.0", release))
+    """Native macOS regression is advisory for every well-formed release (owner, 11 Dec 2026).
+
+    Hosted macOS capacity is not ours to guarantee: a lane that never acquires a runner
+    must not block promotion. Supersedes the #4754 limit to 2.6.x and 2.7.0. The lane still
+    runs and is reported; macOS setup/wheel stay mandatory; Linux, Windows and
+    Python 3.10 are never softened. Malformed releases fail closed (not advisory).
+    """
+    return bool(re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", release))
 
 
 def is_required(key: str, major_transition: bool, release: str = "") -> bool:
     """Owner-approved 2.7 automated release gates, without changing historical policy."""
+    if key == "regression-macos" and macos_native_advisory(release):
+        return False
     if release.split(".")[:2] == ["2", "7"]:
-        if key == "regression-macos" and macos_native_advisory(release):
-            return False
         if key == "cast-chromecast":
             return False
         if key in STRICT_27:
@@ -215,7 +221,7 @@ def summary(manifest: dict, release: str, *, major_transition: bool = False) -> 
     required_missing = sum(statuses[key] != "pass" for key in CHECKS if required[key])
     # Preserve the actual advisory status; do not count it as a pass.
     blocked = bool(failures or any(status == "fail" for key, status in statuses.items()
-                                   if not (key == "regression-macos" and release == "2.7.0")))
+                                   if not (key == "regression-macos" and macos_native_advisory(release))))
     return {"release": release, "commit": entry["commit"], "recorded": True,
             "statuses": statuses, "checks": entry["checks"],
             "known_failures": failures, "ready": not blocked and required_missing == 0,
@@ -252,11 +258,9 @@ def markdown(result: dict) -> str:
         lines.append("")
     lines.append("Physical receiver checks require named hardware and recorded results; CI cannot replace them.")
     if result["release"].split(".")[:2] == ["2", "7"]:
-        if result["release"] == "2.7.0":
-            lines.append("Owner #4754: full native macOS qualification is advisory and not claimed as passed. "
-                         "Linux, Windows, macOS setup/wheel, browser and simulated-receiver gates remain required.")
-        else:
-            lines.append("2.7 requires strict automated three-platform, browser and simulated-receiver evidence.")
+        lines.append("Owner #4754 (widened 11 Dec 2026): full native macOS qualification is advisory and not "
+                     "claimed as passed. Linux, Windows, macOS setup/wheel, browser and simulated-receiver gates "
+                     "remain required.")
         lines.append("Missing physical hardware evidence is not a release blocker; track it separately in #208.")
     return "\n".join(lines) + "\n"
 

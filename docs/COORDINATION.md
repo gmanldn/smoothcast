@@ -72,8 +72,9 @@ while real work continues. Assignees and `in-flight` labels are advisory.
 Worktree claims include anticipated production files as advisory scope. Only
 same-ticket ownership or an explicit legacy/manual file lock blocks a claim.
 New claims use phase=work, an empty files= field and scope= paths; old readers
-still fence the issue without treating the scope as a lock. Shared release
-metadata, docs and tests are not exclusive paths. Git's fresh-base, exact-head
+still fence the issue without treating the scope as a lock. Ordinary docs and tests count towards advisory scope and short shipment
+leases, just like source files. Only explicitly named shared/generated
+metadata is exempt. Git's fresh-base, exact-head
 PR merge and serial queue arbitrate publication; source conflicts preserve work.
 
 Use `finish` for durable progress, verification and optional evidence-based
@@ -185,7 +186,7 @@ After a confirmed merge `ship` releases the caller's own lease and records `rele
 
 Work needs no file lease: the worktree holds only an advisory `phase=work` scope, which never blocks anyone. Overlap is checked at ship time against the files really in the diff (after rebasing on `origin/develop`), not against predicted scope, so a stale scope cannot refuse a shipment.
 
-`ship` then takes a `phase=ship` lease for just the lease-worthy diff files (docs, tests and release metadata excluded; none means no lease), TTL 8 minutes (bounds 3-15). It retries a conflict briefly (3 tries, 15 s) and otherwise exits 3 with the worktree preserved. A background beat re-posts it every 3 minutes while ship runs. It is released as soon as the PR with auto-merge exists, and on any exit including SIGTERM (atexit and signal hook). `ship` writes `sc-ship-pids/<agent>.json` in the git common dir; `prune` releases a live ship lease whose recorded local process is dead. Foreign leases without a local pid record are never touched, and a killed `-9` process simply expires within minutes. Logic lives in `scripts/agent_leases.py`; version integrity, never-push-develop and source-SHA fences are unchanged.
+`ship` then takes a `phase=ship` lease for just the lease-worthy diff files (ordinary docs and tests included; named shared/generated metadata excluded; none means no lease), TTL 8 minutes (bounds 3-15). It retries a conflict briefly (3 tries, 15 s) and otherwise exits 3 with the worktree preserved. A background beat re-posts it every 3 minutes while ship runs. It is released after the source-only PR handoff to the serial coordinator, and on any exit including SIGTERM (atexit and signal hook). `ship` writes `sc-ship-pids/<agent>.json` in the git common dir; `prune` releases a live ship lease whose recorded local process is dead. Foreign leases without a local pid record are never touched, and a killed `-9` process simply expires within minutes. Logic lives in `scripts/agent_leases.py`; version integrity, never-push-develop and source-SHA fences are unchanged.
 
 At ship time `ensure_live_task_claim` is given the real diff (`git diff origin/develop...HEAD`) instead of the task's predicted scope: a foreign lease blocks only if it is unexpired (TTL from GitHub timestamps) and its files overlap that diff, so legacy claims with empty or stale scope never refuse a shipment. Foreign leases are never edited or released. Measured with `scripts/ci/ship_report.py` over 23 ships: `ship.total` p50 153 s, p95 430 s (that is now the lease hold, checks included) versus the previous 30-60 minute TTLs held for the whole worktree session.
 

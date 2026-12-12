@@ -339,6 +339,78 @@ assert(!fade.has("sc-boot-late"));assert(nodes.scBootRetry.hidden);
 """)
 
 
+def _run_with(prelude, scenario):
+    """Like ``_run`` but sets up browser state before the boot script runs."""
+    if not shutil.which("node"):
+        raise unittest.SkipTest("requires Node.js")
+    script = HTML.split('<script id="scBootInit">', 1)[1].split("</script>", 1)[0]
+    subprocess.run(["node", "-"], input=HARNESS + prelude + script + scenario,
+                   text=True, check=True, timeout=30)
+
+
+def test_update_wait_keeps_its_own_status_and_the_late_timer_only_adds_the_actions():
+    _run(r"""
+Date.now=()=>now;nodes.scBootReload={hidden:true};
+window.scBootUpdate();tick(30000);
+assert.equal(nodes.scBootState.textContent,"Applying an update");
+assert(/elapsed/.test(nodes.scBootHint.textContent));
+assert(fade.has("sc-boot-late"));assert(!nodes.scBootRetry.hidden);assert(!nodes.scBootReload.hidden);
+""")
+
+
+def test_late_splash_offers_a_reload_link_that_a_new_show_hides_again():
+    _run(r"""
+nodes.scBootReload={hidden:true};
+tick(29999);assert(nodes.scBootReload.hidden);
+tick(30000);assert(!nodes.scBootReload.hidden);
+window.scBootReady();tick(30150);window.scBootShow();assert(nodes.scBootReload.hidden);
+""")
+
+
+def test_a_second_show_while_waiting_does_not_restart_the_recovery_clock():
+    _run(r"""
+tick(20000);window.scBootShow();tick(30000);
+assert(!nodes.scBootRetry.hidden);assert(fade.has("sc-boot-late"));
+""")
+
+
+def test_an_update_wait_can_start_again_after_the_room_returned():
+    _run(r"""
+Date.now=()=>now;
+window.scBootUpdate();tick(5000);window.scBootReady();tick(5150);
+window.scBootShow();window.scBootUpdate();
+assert.equal(nodes.scBootState.textContent,"Applying an update");
+assert(/0 s elapsed/.test(nodes.scBootHint.textContent));
+""")
+
+
+def test_ready_without_a_pending_splash_never_hides_or_fades_it_again():
+    _run(r"""
+window.scBootReady();tick(150);assert(nodes.scBoot.hidden);
+nodes.scBoot.hidden=false;fade.clear();
+window.scBootReady();tick(1000);
+assert(!nodes.scBoot.hidden);assert(!fade.has("sc-boot-fade"));
+""")
+
+
+def test_a_saved_reduce_motion_choice_hides_the_splash_without_a_fade():
+    prelude = r"""
+const saved={sc_reduce_motion:"1"};
+globalThis.localStorage={getItem:key=>saved[key]??null};
+const attributes=new Set();
+document.documentElement.setAttribute=(name)=>attributes.add(name);
+document.documentElement.hasAttribute=(name)=>attributes.has(name);
+"""
+    _run_with(prelude, r"""
+assert(window.scBootPending());window.scBootReady();
+assert(nodes.scBoot.hidden);assert(!fade.has("sc-boot-fade"));
+""")
+    _run_with(prelude.replace('"1"', '"0"'), r"""
+window.scBootReady();
+assert(!nodes.scBoot.hidden);assert(fade.has("sc-boot-fade"));tick(150);assert(nodes.scBoot.hidden);
+""")
+
+
 if __name__ == "__main__":
     # Fast dependency-free release gate; missing Node is a hard error here.
     if not shutil.which("node"):

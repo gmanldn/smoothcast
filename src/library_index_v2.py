@@ -23,6 +23,7 @@ import library_folders
 import media_names
 import media_probe_facts
 import search_engine
+import sqlite_busy
 import media_tools
 import paths
 import task_runtime
@@ -53,13 +54,21 @@ def _open(db: Path) -> sqlite3.Connection:
     db.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     if db.is_symlink():
         raise RuntimeError("Refusing a symbolic link as the library database")
-    connection = sqlite3.connect(db, timeout=5, check_same_thread=False)
+    connection = sqlite_busy.connect_bounded(db, "background", check_same_thread=False)
+    try:
+        _db_schema(connection, db)
+    except BaseException:  # noqa: BLE001 - close the handle, then re-raise
+        connection.close()
+        raise
+    return connection
+
+
+def _db_schema(connection: sqlite3.Connection, db: Path) -> None:
     if os.name == "posix":
         try:
             os.chmod(db, 0o600)
         except OSError:
             pass
-    connection.execute("PRAGMA busy_timeout=5000")
     connection.executescript("""
         CREATE TABLE IF NOT EXISTS entries (
             content_key TEXT PRIMARY KEY, folder_id TEXT NOT NULL, rel_path TEXT NOT NULL,
@@ -79,7 +88,6 @@ def _open(db: Path) -> sqlite3.Connection:
     if "technical_facts" not in columns:
         connection.execute("ALTER TABLE entries ADD COLUMN technical_facts TEXT")
         connection.commit()
-    return connection
 
 
 def _clip(value: object) -> str | None:
@@ -159,15 +167,24 @@ def build_entry(folder: library_folders.LibraryFolder, rel: str, info: os.stat_r
     }
 
 
+def _log_scan_failure() -> None:
+    import error_log
+    error_log.log_throttled("library.scan_file", error_log.site_tag(error_log.SITE_OTHER)
+                            + "Library scan skipped a file after an unexpected error",
+                            code="runtime.background_job_failed")
+
+
 class LibraryIndexer:
     def __init__(self, db: Path = DEFAULT_DB, *, clock: Callable[[], float] = time.time,
                  busy: Callable[[], bool] = lambda: False,
                  probe: Callable[[Path], dict] = probe_tags) -> None:
         self.db_path = Path(db)
         self.clock, self.busy, self.probe = clock, busy, probe
+        self.extra_databases: list[Path] = []   # other databases the worker upkeeps (#5766)
         self._lock = threading.RLock()
         self._conn = _open(self.db_path)
         self._folders: list[library_folders.LibraryFolder] = []
+        self._removed: set[str] = set()  # folder ids dropped while a scan may still hold them
         self._stop = threading.Event()
         self._wake = threading.Event()
         self._thread: threading.Thread | None = None
@@ -289,7 +306,7 @@ class LibraryIndexer:
             raw = json.loads(row[0]) if row and row[0] else None
             return (media_probe_facts.extract({"format": raw, "streams": raw.get("streams")})
                     if isinstance(raw, dict) else {})
-        except (sqlite3.Error, ValueError, TypeError, UnicodeError):
+        except (sqlite3.Error, ValueError, TypeError, UnicodeError, RecursionError):
             return {}
 
     def changes_since(self, epoch: str, seq: int, limit: int = 5000) -> list[dict]:
@@ -334,6 +351,7 @@ class LibraryIndexer:
             before = {f.id: f.shared for f in self._folders}
             self._folders = list(folders)
             new = {f.id for f in folders}
+            self._removed = (self._removed | (set(before) - new)) - new
             for gone in set(before) - new:
                 self._drop_folder(gone)
             for folder in folders:
@@ -412,6 +430,8 @@ class LibraryIndexer:
         root = Path(folder.path)
         now = self.clock()
         with self._lock:
+            if folder.id in self._removed:
+                return result
             if not root.is_dir():
                 row = self._conn.execute(
                     "SELECT missing_since FROM folder_state WHERE folder_id=?", (folder.id,)).fetchone()
@@ -430,6 +450,7 @@ class LibraryIndexer:
         found, complete = self._walk(root)
         seen: set[str] = set()
         pending = 0
+        total = self.count()  # cap check without a COUNT(*) per new file
         for rel, info in found:
             if self._stop.is_set():
                 with self._lock:
@@ -446,7 +467,7 @@ class LibraryIndexer:
             if old is not None and unchanged and old[4]:
                 result["skipped"] += 1
                 continue
-            if not unchanged and self.count() >= MAX_ENTRIES:
+            if not unchanged and total >= MAX_ENTRIES and (total := self.count()) >= MAX_ENTRIES:
                 break
             while self.busy() and not self._stop.wait(0.5):
                 pass
@@ -462,9 +483,14 @@ class LibraryIndexer:
                 entry = build_entry(folder, rel, info, key, self.probe(path))
                 if signature(path.stat()) != signature(info):
                     continue  # do not attach facts to bytes changed during probing
-            except OSError:
+            except Exception as exc:  # noqa: BLE001 - one bad file must not abort the folder scan
+                if not isinstance(exc, OSError):
+                    _log_scan_failure()
                 continue
             with self._lock:
+                if folder.id in self._removed:
+                    self._conn.commit()
+                    return result  # removed mid-scan: never resurrect its entries
                 if unchanged:
                     self._conn.execute("UPDATE entries SET technical_facts=? WHERE content_key=?",
                                        (entry["technical_facts"], key))
@@ -472,12 +498,15 @@ class LibraryIndexer:
                 else:
                     self._upsert(entry, old[3] if old else None, batched=True)
                     pending += 1
+                    total += 1
                 if pending >= SCAN_COMMIT_BATCH:
                     self._conn.commit()
                     pending = 0
             result["skipped" if unchanged else "added"] += 1
         if complete:
             with self._lock:
+                if folder.id in self._removed:
+                    return result
                 for rel, (_s, _m, _i, key, _harvested) in known.items():
                     if rel not in seen:
                         self._conn.execute("DELETE FROM entries WHERE content_key=?", (key,))
@@ -526,7 +555,10 @@ class LibraryIndexer:
             try:
                 self.scan_all()
             except Exception:  # Never let indexing take the app down.  # noqa: BLE001 - indexing must never take the app down
-                pass
+                import error_log
+                error_log.log_throttled("library.scan", error_log.site_tag(error_log.SITE_OTHER)
+                                        + "Library scan failed", code="runtime.background_job_failed")
+            self.housekeep()
             waited = 0.0
             while (waited < self.rescan_seconds and not self._wake.is_set()
                    and not scope.cancelled and not self._stop.is_set()):
@@ -534,6 +566,21 @@ class LibraryIndexer:
                 waited += 1.0
             self._wake.clear()
         self._stop.set()
+
+    def housekeep(self) -> None:
+        """Bounded backup/maintenance on the worker thread; deferred under playback (#5766)."""
+        try:
+            import sqlite_housekeeping
+            sqlite_housekeeping.housekeep(
+                self.db_path, self.db_path.parent / "backups", busy=self.busy, wall=self.clock)
+            if self.extra_databases:
+                sqlite_housekeeping.housekeep_many(
+                    self.extra_databases, busy=self.busy, wall=self.clock)
+        except Exception:  # noqa: BLE001 - upkeep is best effort and must not stop indexing
+            import error_log
+            error_log.log_throttled("library.housekeep", error_log.site_tag(error_log.SITE_OTHER)
+                                    + "Library backup/maintenance failed",
+                                    code="runtime.background_job_failed")
 
     def stop(self, timeout: float = 5.0) -> None:
         self._stop.set()

@@ -279,3 +279,17 @@ def test_malformed_grant_entries_are_ignored_not_fatal_or_counted():
     # Junk does not poison genuine grants that follow it.
     assert roles.election_majority(
         config, request, junk + [(first, request), (second, request)])
+
+
+def test_vote_database_opens_with_interactive_busy_budget(tmp_path):
+    import sqlite3
+    from sqlite_busy import BUDGET_INTERACTIVE_S
+    path = tmp_path / "votes.db"
+    sqlite3.connect(path).close()
+    store = roles.DurableVoter.__new__(roles.DurableVoter)
+    store.path = path
+    db = store._connect()
+    try:
+        assert db.execute("PRAGMA busy_timeout").fetchone()[0] == int(BUDGET_INTERACTIVE_S * 1000)
+    finally:
+        db.close()

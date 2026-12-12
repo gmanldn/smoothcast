@@ -28,7 +28,10 @@ ALLOWED = {
     ("link_sandbox_probe.py", "fdopen"): 2,
     ("link_sandbox_probe.py", "read_text"): 2,
     ("link_sandbox_probe.py", "read_bytes"): 1,
-    ("mesh_service.py", "read_text"): 2,
+    # One left: the node's own stored identity file. load_settings now reads config.json
+    # through config_read.read_config (bounded, BOM-tolerant; #5759), which is not a
+    # request-path module, so the second mesh_service read_text is gone, not unreviewed.
+    ("mesh_service.py", "read_text"): 1,
     ("portal_local_preview_http.py", "open_regular"): 1,  # freshly owner-resolved queue file
     ("portal_local_rendition.py", "open_regular"): 2,  # worker generation and bounded full digest
     ("portal_media.py", "open_regular"): 3,  # def + serve_direct + serve_transcode

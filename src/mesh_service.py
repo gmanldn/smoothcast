@@ -62,10 +62,8 @@ def config_path() -> Path:
 
 def load_settings(path: Path | None = None) -> dict[str, Any]:
     """Read mesh settings straight from config.json (no side effects, no GTK)."""
-    try:
-        raw = json.loads((path or config_path()).read_text())
-    except (OSError, ValueError, RuntimeError):
-        raw = {}
+    import config_read  # same BOM-tolerant, size-capped reader as the other policies
+    raw = config_read.read_config(path or config_path())
     raw = raw if isinstance(raw, dict) else {}
 
     def acquisition(key: str) -> bool:
@@ -87,7 +85,8 @@ def load_identity(path: Path) -> str:
     """Persistent node id (0600). Regenerated if missing or malformed."""
     try:
         value = json.loads(path.read_text()).get("node_id")
-        if isinstance(value, str) and len(value) == 32 and int(value, 16) >= 0:
+        if (isinstance(value, str) and len(value) == 32
+                and all(c in "0123456789abcdefABCDEF" for c in value)):
             return value.lower()
     except (OSError, ValueError, AttributeError):
         pass
@@ -542,8 +541,8 @@ class MeshService:
         for listener in list(getattr(self, "primary_listeners", [])):
             try:
                 listener(change)
-            except Exception:  # noqa: BLE001 - a bad listener must not stop the others; counted
-                self.errors += 1
+            except Exception as exc:  # noqa: BLE001 - report the failure but continue listeners
+                self._on_error(exc)
         writer = self._cache_writer
         if writer is not None and change.new:
             writer.submit(primary=change.new)

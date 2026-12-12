@@ -86,7 +86,9 @@ def test_settings_jump_targets_all_live_in_the_settings_pane():
 
 def _settings_iife(js: str | None = None) -> str:
     js = js or portal._HTML
-    return js[js.index("// Settings sub-navigation"):js.index("function renderRoomIdentity(")]
+    start = js.index("// Settings sub-navigation")
+    # Only the sub-navigation IIFE: later page scripts need their own globals.
+    return js[start:js.index("\n})();\n", start) + len("\n})();\n")]
 
 
 def test_settings_subnav_never_rewrites_hidden_unchanged():
@@ -148,7 +150,7 @@ const make=id=>({id,attrs:{},sil:0,hidden:false,parentElement:null,closest(){ret
   getClientRects(){return [1]},scrollIntoView(){this.sil++},focus(){},
   setAttribute(k,v){this.attrs[k]=v},removeAttribute(k){delete this.attrs[k]},getAttribute(k){return this.attrs[k]??null}});
 const dash=make("dashboard");
-const panes=["homePanel","queuePanel","findPanel","mediaPanel","audioPanel","peoplePanel","meshPanel","advancedPanel"].map(id=>{const p=make(id);p.parentElement=dash;return p});
+const panes=["homePanel","queuePanel","findPanel","mediaPanel","audioPanel","videoPanel","peoplePanel","meshPanel","advancedPanel"].map(id=>{const p=make(id);p.parentElement=dash;return p});
 const inner=make("uploadCard");inner.parentElement=panes[1];inner.closest=()=>panes[1];
 const all=Object.fromEntries([...panes,inner].map(e=>[e.id,e]));
 dash.contains=x=>!!x&&x!==dash;dash.querySelectorAll=()=>[];
@@ -163,6 +165,8 @@ check(dash.getAttribute("data-room-blade")==="queuePanel","blade follows the has
 location.hash="#findPanel";
 for(let i=0;i<6;i++)syncRoomBlade(true);
 check(window.scrolls===1,"a pane hash scrolls to top once, got "+window.scrolls);
+location.hash="#videoPanel";syncRoomBlade(true);
+check(dash.getAttribute("data-room-blade")==="videoPanel","Video is a real routed blade");
 location.hash="#nonsense";syncRoomBlade(true);
 check(!dash.getAttribute("data-room-blade"),"an unknown hash falls back to Home, never to all panes");
 """

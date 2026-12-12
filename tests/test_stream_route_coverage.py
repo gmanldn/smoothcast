@@ -200,7 +200,7 @@ def test_required_buffer_zero_bitrate_and_inflation_cap():
 
 def test_decision_is_frozen():
     d = plan()
-    with pytest.raises(Exception):
+    with pytest.raises(AttributeError):
         d.route = "refuse"  # type: ignore[misc]
 
 

@@ -145,7 +145,7 @@ def test_hostile_tried_history_is_bounded():
 def test_plan_is_pure_and_deterministic():
     ctx = FailureContext("TV", position=5, targets=("Den",))
     assert plan_recovery(ctx) == plan_recovery(ctx)
-    with pytest.raises(Exception):
+    with pytest.raises(AttributeError):
         ctx.device = "other"  # frozen
 
 

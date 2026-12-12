@@ -41,6 +41,15 @@ def test_receipt_requires_each_fact_and_exact_identity(path):
     assert room_queue_receipts([item(complete_path=path)], set()) == {}
 
 
+def test_receipt_reports_observed_received_not_declared_size():
+    path = PurePosixPath("/private/film.mkv")
+    key = queue_key(path)
+    # committed claims full size but fewer bytes were observed: no receipt.
+    assert room_queue_receipts([item(complete_path=path, received=99)], {key}) == {}
+    row = room_queue_receipts([item(complete_path=path)], {key})[key]
+    assert row["received"] == 100
+
+
 @pytest.mark.parametrize("changes", [{"received": 99}, {"committed": 99},
                                      {"complete_path": None}, {"media_catalogued": False},
                                      {"directory_synced": False}, {"receipt_saved": False}])
@@ -71,3 +80,12 @@ def test_summary_never_reports_more_durable_bytes_than_received():
     summary = upload_summary(item(received=99, committed=100), 20)
     assert summary["committed"] == summary["received"] == 99
     assert summary["complete"] is False
+
+
+@pytest.mark.parametrize("changes", [{"directory_synced": False}, {"media_catalogued": False}])
+def test_room_row_not_awaiting_acceptance_before_durable_facts(changes):
+    base = {"receipt_saved": False, "cast_submitted": False}
+    rows = room_transfers([item(**base, **changes)], {}, 20, 10)
+    assert [r["stage"] for r in rows] == ["verifying"]
+    rows = room_transfers([item(**base)], {}, 20, 10)
+    assert [r["stage"] for r in rows] == ["awaiting_acceptance"]

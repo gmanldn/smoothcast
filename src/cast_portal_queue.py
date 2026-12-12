@@ -268,8 +268,8 @@ class PortalQueueController:
         return [dict(row) for row in getattr(w, "_portal_copy_receipts", {}).values()]
 
     def _portal_fetch_remote(self, key: object, contributor: str | None = None,
-                             session_key: object = None) -> str:
-        """Copy a file from another computer into the cache, then queue the copy."""
+                             session_key: object = None, *, placement: str = "append") -> str:
+        """Copy a file, then apply the accepted queue placement intent."""
         w = self.w
         mesh = getattr(w, "_mesh_library", None)
         source = mesh.remote_source(key) if mesh is not None and isinstance(key, str) else None
@@ -323,7 +323,22 @@ class PortalQueueController:
             try:
                 w._portal_queue_display_names = getattr(w, "_portal_queue_display_names", {})
                 w._portal_queue_display_names[str(path)] = title
-                w._portal_enqueue_contributed(str(path), contributor, "library")
+                if placement == "next":
+                    # The original revision was checked at admission. Playback
+                    # and other guests may have advanced during a long copy:
+                    # resolve the relative intent at the live revision, never
+                    # reuse a stale numeric position or fall back to append.
+                    live = {"placement": "next", "queue_revision": w._portal_observe_queue()}
+                    position, revision = self._portal_next_position(live)
+                    if str(path) in w.queue:
+                        current = getattr(w, "now_playing", None) or getattr(w, "_local_video_path", None)
+                        if str(path) != current:
+                            self._portal_queue_action("queue_next", {**live, "id": portal_queue_id(str(path))})
+                    else:
+                        w._portal_enqueue_contributed(str(path), contributor, "library",
+                                                      position=position, expected_revision=revision)
+                else:
+                    w._portal_enqueue_contributed(str(path), contributor, "library")
                 if str(path) in w.queue:
                     receipt.update(stage="ready", queue_id=portal_queue_id(str(path)))
                 else:
@@ -471,11 +486,11 @@ class PortalQueueController:
             except PortalRequestError:
                 path = cache_first.cached_copy(getattr(w, "_mesh_library", None), payload.get("key"))
                 if path is None:
-                    # Placement for a copy that is still being fetched is carried
-                    # through to its completion; that durable hand-off is the
-                    # remaining acceptance for #4407.
+                    # Carry the validated relative placement through the copy,
+                    # rather than appending from the asynchronous completion.
                     return w._portal_fetch_remote(payload.get("key"), w._portal_contributor(payload),
-                                                     payload.get("_portal_auth_key"))
+                                                  payload.get("_portal_auth_key"),
+                                                  placement="next" if position is not None else "append")
                 source = cache_first.FROM_CACHE
             if position is not None and str(path) in w.queue:
                 # Already queued: move it after the current item (fenced, #4407).
@@ -524,8 +539,8 @@ class PortalQueueController:
             if reason is not None:
                 raise PortalRequestError(409, reason)
             if source:
-                return f"Playback requested {source}; waiting for the room receiver."
-            return "Playback requested; waiting for the room receiver."
+                return f"Playback requested {source}; waiting for the TV or speaker."
+            return "Playback requested; waiting for the TV or speaker."
         if operation == "queue_play":
             index = w._portal_queue_index(payload.get("id"))
             # Idempotent: a double tap or an old page never restarts the current item (#324).
@@ -537,7 +552,7 @@ class PortalQueueController:
             reason = w._cast_path(pathlib.Path(w.queue[index]), 0.0)
             if reason is not None:
                 raise PortalRequestError(409, reason)
-            return "Playback requested; waiting for the room receiver."
+            return "Playback requested; waiting for the TV or speaker."
         if operation in {"next", "previous"}:
             if w.busy:
                 raise PortalRequestError(409, "SmoothCast is finishing another command")
@@ -547,7 +562,7 @@ class PortalQueueController:
                 w.on_next()
             else:
                 w.on_prev()
-            return "Playback command sent; the dashboard will refresh with receiver state."
+            return "Playback command sent; the dashboard will refresh with the TV or speaker's state."
         return None
 
     def _portal_batch_queue_action(self, operation: str, payload: dict) -> str:

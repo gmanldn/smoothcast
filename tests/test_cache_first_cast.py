@@ -115,3 +115,24 @@ def test_partial_copies_are_never_served(tmp_path):
     (tmp_path / "house").mkdir()
     (tmp_path / "house" / ("d" * 32 + ".mkv.part")).write_bytes(b"half")
     assert cache_first.cached_copy(SimpleNamespace(cache_dir=tmp_path / "house"), key) is None
+
+
+@pytest.mark.parametrize("operation", ["play_key", "queue_play"])
+@pytest.mark.parametrize("cast_target,detail", [(None, "Confirm Play to Device"),
+                                                ("b" * 64, "playback device changed")])
+def test_authenticated_device_play_is_verified_before_any_cast_or_queue_effect(
+        tmp_path, operation, cast_target, detail):
+    key, target = cached_file(tmp_path)
+    host = Host(tmp_path / "house", peer=False)
+    host._portal_upload_target = lambda: {"target_id": "a" * 64}
+    if operation == "queue_play":
+        host.queue = [str(target)]
+    payload = {"_portal_auth_key": "session", "key": key, "id": "unused"}
+    if cast_target is not None:
+        payload["cast_target"] = cast_target
+    queue_before = list(host.queue)
+    host._portal_queue_index = lambda item_id: 0
+    with pytest.raises(PortalRequestError) as caught:
+        host._portal_queue_action(operation, payload)
+    assert caught.value.status == 409 and detail in str(caught.value)
+    assert host.cast == [] and host.queue == queue_before

@@ -113,3 +113,50 @@ def extract(data):
     if tracks:
         result["streams"] = tracks
     return result
+
+
+def _merge_fields(preferred, supplementary):
+    """Fill missing allowlisted fields; a weaker observation cannot replace a value."""
+    result = {**supplementary, **preferred}
+    for name in ("tags", "disposition"):
+        if name in preferred and name in supplementary:
+            result[name] = {**supplementary[name], **preferred[name]}
+    return result
+
+
+def _indexed(rows):
+    indexed = {}
+    for row in rows:
+        index = row.get("index")
+        if type(index) is not int or index in indexed:
+            return None
+        indexed[index] = row
+    return indexed
+
+
+def merge(preferred, supplementary):
+    """Accumulate measured facts for one content key, never infer track identity.
+
+    Inputs are revalidated. A finite probe's positive values outrank sidecar
+    evidence; only unique absolute stream indices with compatible types and
+    codecs can be joined. No positional matching or fabricated values.
+    """
+    primary = extract({"format": preferred, "streams": preferred.get("streams")})
+    secondary = extract({"format": supplementary, "streams": supplementary.get("streams")})
+    result = _merge_fields(primary, secondary)
+    first, second = primary.get("streams", []), secondary.get("streams", [])
+    if first and second:
+        left, right = _indexed(first), _indexed(second)
+        result["streams"] = first
+        if left is not None and right is not None:
+            tracks = []
+            for index, row in left.items():
+                other = right.get(index)
+                if (other is not None and row["codec_type"] == other["codec_type"]
+                        and (not row.get("codec_name") or not other.get("codec_name")
+                             or row["codec_name"] == other["codec_name"])):
+                    row = _merge_fields(row, other)
+                tracks.append(row)
+            tracks.extend(row for index, row in right.items() if index not in left)
+            result["streams"] = tracks[:MAX_TRACKS]
+    return result

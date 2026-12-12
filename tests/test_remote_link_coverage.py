@@ -25,9 +25,21 @@ def test_backoff_ceiling_and_jitter_bounds(failures, ceiling):
 
 
 def test_backoff_default_rng_stays_within_bounds():
+    state = random.getstate()  # the default rng is the process-wide one: put it back afterwards
     random.seed(1)
-    for n in range(12):
-        assert 0.5 <= rl.backoff(n) <= rl.CAP_S
+    try:
+        for n in range(12):
+            assert 0.5 <= rl.backoff(n) <= rl.CAP_S
+    finally:
+        random.setstate(state)
+
+
+def test_backoff_default_rng_test_does_not_reseed_the_process_rng():
+    """Reseeding the global generator makes every later random draw in the run repeat."""
+    random.seed()
+    state = random.getstate()
+    test_backoff_default_rng_stays_within_bounds()
+    assert random.getstate() == state
 
 
 def test_new_link_is_reconnecting_and_discards_commands():

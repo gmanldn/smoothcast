@@ -1,0 +1,242 @@
+"""Parametric EQ model (#6224): validation plus frequency response measured on real FFmpeg output."""
+from __future__ import annotations
+
+import math
+from pathlib import Path
+import shutil
+import struct
+import subprocess
+import sys
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+import parametric_eq as eq
+
+needs_ffmpeg = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg not installed")
+RATE = 48000
+
+
+def test_flat_bypass_and_zero_gain_emit_no_filter():
+    assert eq.filter_args() == []
+    assert eq.filter_args("speech", bypass=True) == []
+    zero = [eq.band("peak", 1000, 0)] * 6
+    assert eq.filter_args("custom", zero) == []
+
+
+def test_invalid_input_is_clamped_or_flat():
+    assert eq.clamp("junk") == eq.clamp(None) == eq.PRESETS["flat"][1]
+    assert eq.clamp([eq.band()] * 3) == eq.PRESETS["flat"][1]  # fewer than six bands
+    wild = [{"type": "nope", "freq": 1e9, "gain": "x", "q": -4}, {"type": "peak", "freq": float("nan"),
+            "gain": 99, "q": 99}] + [eq.band()] * 4
+    for b in eq.clamp(wild):
+        assert b["type"] in eq.TYPES and eq.FREQ_MIN <= b["freq"] <= eq.FREQ_MAX
+        assert abs(b["gain"]) <= eq.GAIN_MAX_DB and eq.Q_MIN <= b["q"] <= eq.Q_MAX
+
+
+def test_presets_have_at_least_six_bands_and_each_type_builds_its_filter():
+    for _name, bands in eq.PRESETS.values():
+        assert eq.MIN_BANDS <= len(bands) <= eq.MAX_BANDS
+    custom = [eq.band("highpass", 100), eq.band("lowpass", 8000), eq.band("lowshelf", 150, 4),
+              eq.band("highshelf", 6000, -3), eq.band("peak", 1000, 6, 2), eq.band("peak", 3000, 0, 1, on=False)]
+    args = eq.filter_args("custom", custom)
+    # Low shelf (+4) and the +6 bell overlap, so the bound is a hair past the old
+    # largest-boost -6.0 dB assumption (#6427).
+    assert args[0] == "volume=-6.1dB" and eq.headroom_db("custom", custom) == -6.1
+    kinds = [a.split("=")[0] for a in args[1:]]
+    assert kinds == ["highpass", "lowpass", "lowshelf", "highshelf", "equalizer"]
+    assert eq.filter_args("custom", [dict(b, on=False) for b in custom]) == []
+
+
+def _gain_db(filters, freq):
+    """Measured steady-state gain of the chain at ``freq`` (output RMS over input RMS)."""
+    cmd = ["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+           f"sine=frequency={freq}:sample_rate={RATE}:duration=1.0", "-af", ",".join(filters or ["anull"]),
+           "-f", "s16le", "-ac", "1", "-"]
+    data = subprocess.run(cmd, capture_output=True, check=True).stdout
+    values = struct.unpack(f"<{len(data) // 2}h", data)[RATE // 2:]
+    rms = math.sqrt(sum(v * v for v in values) / len(values))
+    return 20 * math.log10(rms / (0.125 * 32768 / math.sqrt(2)))
+
+
+@needs_ffmpeg
+def test_bell_boost_peaks_at_its_centre_with_the_requested_gain():
+    bands = [eq.band("peak", 1000, 9, 2)] + [eq.band("peak", 1000, 0)] * 5
+    args = eq.filter_args("custom", bands)
+    # volume preamp (-9 dB) offsets the +9 dB boost: centre ends near 0 dB, far bins at -9.
+    centre, far = _gain_db(args, 1000), _gain_db(args, 100)
+    assert abs((centre - far) - 9.0) < 0.7
+    assert centre > _gain_db(args, 2000) + 3
+
+
+@needs_ffmpeg
+def test_shelves_and_filters_shape_the_response_on_the_right_side():
+    cases = {
+        "lowshelf": ([eq.band("lowshelf", 200, 8, 0.707)], 50, 4000, True),
+        "highshelf": ([eq.band("highshelf", 4000, -8, 0.707)], 12000, 200, False),
+    }
+    pad = [eq.band("peak", 1000, 0)] * 5
+    for kind, (band, probe, ref, boost) in cases.items():
+        args = eq.filter_args("custom", band + pad)
+        delta = _gain_db(args, probe) - _gain_db(args, ref)
+        assert (delta > 5) if boost else (delta < -5), kind
+    hp = eq.filter_args("custom", [eq.band("highpass", 1000, 0, 0.707)] + pad)
+    assert _gain_db(hp, 100) < _gain_db(hp, 8000) - 15
+    lp = eq.filter_args("custom", [eq.band("lowpass", 1000, 0, 0.707)] + pad)
+    assert _gain_db(lp, 8000) < _gain_db(lp, 100) - 15
+
+
+@needs_ffmpeg
+def test_speech_preset_lifts_presence_over_low_mud_and_headroom_keeps_peak_gain_near_unity():
+    args = eq.filter_args("speech")
+    assert _gain_db(args, 2500) > _gain_db(args, 250) + 3
+    assert max(_gain_db(args, f) for f in (200, 1000, 2500, 4500, 8000)) <= 1.0  # overlapping bells may add ~0.7 dB
+
+
+SWEEP = (31.5, 63, 125, 250, 500, 1000, 2000, 4000, 8000, 16000)
+
+
+def test_response_is_exactly_flat_when_neutral_or_bypassed():
+    assert eq.response_db(SWEEP) == [0.0] * len(SWEEP)
+    assert eq.response_db(SWEEP, "speech", bypass=True) == [0.0] * len(SWEEP)
+    assert eq.headroom_db("speech", bypass=True) == 0.0 and eq.headroom_db() == 0.0
+
+
+def test_response_includes_headroom_and_is_bounded_by_it():
+    bands = [eq.band("peak", 1000, 9, 2)] + [eq.band("peak", 1000, 0)] * 5
+    assert eq.headroom_db("custom", bands) == -9.0
+    curve = eq.response_db([1000, 50], "custom", bands)
+    assert abs(curve[0] - 0.0) < 0.1 and abs(curve[1] + 9.0) < 0.2
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("name", ["speech", "warm_vocal"])
+def test_modelled_response_matches_ffmpeg_measured_sweep(name):
+    args = eq.filter_args(name)
+    modelled = eq.response_db(SWEEP, name)
+    for freq, expect in zip(SWEEP, modelled):
+        assert abs(_gain_db(args, freq) - expect) < 0.5, (name, freq)
+
+
+@needs_ffmpeg
+def test_modelled_response_matches_ffmpeg_for_every_band_type():
+    bands = [eq.band("highpass", 120, 0, 0.9), eq.band("lowpass", 9000, 0, 0.8),
+             eq.band("lowshelf", 200, 6, 0.707), eq.band("highshelf", 5000, -5, 0.707),
+             eq.band("peak", 1500, 7, 2.5), eq.band("peak", 700, -6, 0.6)]
+    args = eq.filter_args("custom", bands)
+    for freq, expect in zip(SWEEP, eq.response_db(SWEEP, "custom", bands)):
+        assert abs(_gain_db(args, freq) - expect) < 0.5, freq
+
+
+@needs_ffmpeg
+def test_each_band_type_measurably_shapes_the_signal_where_it_claims_to():
+    """Independent of the response model: real FFmpeg gain at a probe frequency per band type."""
+    def measured(bands, freq):
+        args = eq.filter_args("custom", bands)
+        return _gain_db(args, freq) - eq.headroom_db("custom", bands)   # isolate the band from headroom
+    flat = [eq.band("peak", 3000, 0)] * 5
+    cases = [
+        (eq.band("highpass", 200), 40, lambda g: g < -12),
+        (eq.band("highpass", 200), 4000, lambda g: abs(g) < 0.5),
+        (eq.band("lowpass", 6000), 16000, lambda g: g < -12),
+        (eq.band("lowpass", 6000), 300, lambda g: abs(g) < 0.5),
+        (eq.band("lowshelf", 150, 6), 40, lambda g: 5 < g < 7),
+        (eq.band("lowshelf", 150, 6), 4000, lambda g: abs(g) < 0.5),
+        (eq.band("highshelf", 6000, -6), 16000, lambda g: -7 < g < -5),
+        (eq.band("peak", 1000, 6, 2), 1000, lambda g: 5.5 < g < 6.5),
+        (eq.band("peak", 1000, 6, 2), 8000, lambda g: abs(g) < 0.5),
+    ]
+    for band, freq, ok in cases:
+        gain = measured([band] + flat, freq)
+        assert ok(gain), (band["type"], freq, gain)
+    # control: a disabled band measures flat, so the assertions above can fail
+    off = dict(eq.band("highpass", 200), on=False)
+    assert abs(measured([off] + flat, 40)) < 0.5
+
+
+def test_every_preset_is_valid_and_neutral_ones_emit_nothing():
+    for name, (_label, bands) in eq.PRESETS.items():
+        assert eq.clamp(bands) == [eq.clamp_band(b) for b in bands]
+        assert eq.MIN_BANDS <= len(bands) <= eq.MAX_BANDS
+    assert eq.filter_args("flat") == []
+    for name in eq.ORDER[1:]:
+        assert eq.filter_args(name), name
+
+
+def test_step_preset_wraps_both_ways_and_recovers_from_custom():
+    assert eq.step_preset("flat", 1) == eq.ORDER[1]
+    assert eq.step_preset("flat", -1) == eq.ORDER[-1]
+    assert eq.step_preset(eq.ORDER[-1], 1) == "flat"
+    assert eq.step_preset("custom", 1) == eq.ORDER[1]
+    assert eq.step_preset(None, -1) == eq.ORDER[-1]
+    seen, cur = [], "flat"
+    for _ in eq.ORDER:
+        cur = eq.step_preset(cur)
+        seen.append(cur)
+    assert sorted(seen) == sorted(eq.ORDER)
+
+
+@pytest.mark.parametrize("off", [False, 0, 0.0, None, "false", "off"])
+def test_a_band_stored_as_off_in_any_common_encoding_stays_off(off):
+    # Persisted JSON/settings may carry 0 or "false"; only a missing flag means on.
+    loud = dict(eq.band("peak", 1000, 9), on=off)
+    assert eq.clamp_band(loud)["on"] is False
+    assert eq.filter_args("custom", [loud] + [eq.band("peak", 300, 0)] * 5) == []
+
+
+@pytest.mark.parametrize("on", [True, 1, "true", "on"])
+def test_a_band_flagged_on_or_without_a_flag_stays_on(on):
+    assert eq.clamp_band({"type": "peak", "gain": 9, "on": on})["on"] is True
+    assert eq.clamp_band({"type": "peak", "gain": 9})["on"] is True
+
+
+def _dense_peak_db(bands, rate=48000):
+    """Highest modelled response of the whole emitted chain, preamp included, on a dense grid."""
+    freqs = [20.0 * (1000.0 ** (i / 1999)) for i in range(2000)] + [b["freq"] for b in bands]
+    return max(eq.response_db(freqs, "custom", bands, rate=rate))
+
+
+STACKED_CURVES = {
+    "identical bells": [eq.band("peak", 1000, 6, 1.0)] * 2 + [eq.band("peak", 1000, 0)] * 4,
+    "triple stack": [eq.band("peak", 1000, 6, 1.0)] * 3 + [eq.band("peak", 1000, 0)] * 3,
+    "overlapping shelf and bell": [eq.band("lowshelf", 200, 8, 0.707), eq.band("peak", 200, 8, 1.0)]
+                                  + [eq.band("peak", 1000, 0)] * 4,
+    "overlapping high shelves": [eq.band("highshelf", 4000, 6, 0.707), eq.band("highshelf", 6000, 6, 0.707)]
+                                + [eq.band("peak", 1000, 0)] * 4,
+    "high-Q shelf overshoot": [eq.band("lowshelf", 300, 12, 10.0)] + [eq.band("peak", 1000, 0)] * 5,
+    "boost under a cut": [eq.band("peak", 1000, 10, 2.0), eq.band("peak", 1000, -4, 2.0)]
+                         + [eq.band("peak", 1000, 0)] * 4,
+}
+
+
+@pytest.mark.parametrize("name", sorted(STACKED_CURVES))
+def test_overlapping_boosts_never_exceed_unity_after_the_preamp(name):
+    bands = STACKED_CURVES[name]
+    assert _dense_peak_db(bands) <= 0.1, (name, _dense_peak_db(bands))
+    assert eq.headroom_db("custom", bands) <= -max(b["gain"] for b in bands) + 1e-9
+    if not any(b["gain"] < 0 for b in bands):  # a cut may legitimately leave the single-boost offset
+        assert _dense_peak_db(bands) >= -0.3, "the bound must not attenuate far past what is needed"
+
+
+@pytest.mark.parametrize("rate", [8000, 44100, 96000])
+def test_headroom_bound_holds_when_the_chain_is_evaluated_at_other_sample_rates(rate):
+    bands = STACKED_CURVES["overlapping shelf and bell"]
+    assert _dense_peak_db(bands, rate) <= 0.5
+
+
+def test_disjoint_boosts_keep_the_single_largest_boost_preamp():
+    bands = [eq.band("peak", 100, 6, 8.0), eq.band("peak", 8000, 6, 8.0)] + [eq.band("peak", 1000, 0)] * 4
+    assert eq.headroom_db("custom", bands) == -6.0
+    assert eq.filter_args("custom", bands)[0] == "volume=-6.0dB"
+
+
+def test_headroom_calculation_is_bounded_and_shared_by_display_and_encoder():
+    import time
+    bands = [eq.band("peak", 1000 + i, 15, 10.0) for i in range(10)]
+    start = time.perf_counter()
+    for _ in range(20):
+        eq.filter_args("custom", bands)
+    assert time.perf_counter() - start < 2.0
+    shown = eq.headroom_db("custom", bands)
+    assert eq.filter_args("custom", bands)[0] == f"volume={shown:.1f}dB"
+    assert eq.response_db([1000], "custom", bands)[0] <= 0.1

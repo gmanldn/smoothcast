@@ -1479,3 +1479,13 @@ def test_publisher_film_catalogue_includes_cosmos_laundromat():
     assert ("Cosmos Laundromat", "cosmos-laundromat",
             "c9e15763f722f23e98a29decdfae341b98d53056") in acquisition._WEBTORRENT_FILMS
     assert len({digest for _, _, digest in acquisition._WEBTORRENT_FILMS}) == len(acquisition._WEBTORRENT_FILMS)
+
+
+def test_a_provider_without_the_isolation_probe_is_simply_not_isolated(monkeypatch):
+    import link_acquisition as la
+    monkeypatch.setattr(la.CommandProvider, "_platform_supported", staticmethod(lambda: False))
+    assert la._read_only_isolated(object()) is False and la._read_only_isolated(None) is False
+    monkeypatch.setattr(la.CommandProvider, "_platform_supported", staticmethod(lambda: True))
+    monkeypatch.setenv("SMOOTHCAST_LINK_SANDBOX", "1")
+    assert la.catalogue_title_metadata(("x",), lambda: False, provider=object()) is None      # was AttributeError
+    assert la.catalogue_title_duration(("x",), lambda: False, provider=object()) is None

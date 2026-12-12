@@ -191,7 +191,7 @@ full Linux/Windows regressions, existing mandatory setup/artifact/media
 checks on applicable platforms, real headless browser journeys (a clean, full
 `major_browser_smoke.py` PASS), and simulated receiver reliability and
 continuity. Missing, stale, failed or skipped applicable evidence blocks release
-acceptance. Owner #4754 temporarily makes native macOS regression advisory for 2.6.x preparation and exact 2.7.0; macOS setup/wheel remain mandatory, and native regression becomes required again at 2.7.1. A baseline-relative staging promotion is not a strict release pass.
+acceptance. Owner #4754, widened on 11 December 2026, makes native macOS regression advisory for every release (hosted macOS capacity must not block promotion); macOS setup/wheel remain mandatory, and native regression becomes required again at 2.7.1. A baseline-relative staging promotion is not a strict release pass.
 Record separate dated exact-SHA evidence in `docs/release_qualification.json`
 and verify with `python3 scripts/ci/release_qualification.py --strict --release 2.7.0`.
 Do not infer success from a green orchestration tick or merge. Physical receiver

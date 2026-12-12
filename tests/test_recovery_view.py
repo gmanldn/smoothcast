@@ -53,3 +53,15 @@ def test_phase_only_and_garbage():
     assert recovery_view.view(None, "recovering")["show"]
     assert not recovery_view.view({"stage": "weird"})["show"]
     assert not recovery_view.view({})["show"]
+
+
+def test_banner_survives_hostile_status_values():
+    """A stepped-back clock or odd snapshot must never crash or print a negative duration."""
+    import math
+
+    for secs in (float("nan"), float("inf"), -5, True, "3"):
+        got = recovery_view.view({"stage": "suspect", "side": "encoder", "stalled_for": secs, "restarts": 0, "max_restarts": 1})
+        assert got["show"] and "for " not in got["detail"] and "-" not in got["detail"], (secs, got)
+    for used, cap in (("1", 2), (None, None), (1, None), (math.nan, 2)):
+        got = recovery_view.view({"stage": "recovering", "restarts": used, "max_restarts": cap})
+        assert got["show"] and "attempt" in got["detail"], (used, cap, got)

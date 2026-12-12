@@ -28,7 +28,8 @@ def parse(text: str) -> dict:
     """Returns {synced, lines:[{t, text, words:[{t,text}]}], meta{}} sorted by time."""
     text = (text or "")[:MAX_BYTES].lstrip("﻿")
     lines, plain, meta, base_offset = [], [], {}, 0.0
-    for raw in text.splitlines():
+    # Only CR/LF end a line: splitlines() would cut a lyric at U+2028, U+0085, VT, FF...
+    for raw in re.split(r"\r\n|\r|\n", text):
         raw = raw.strip()
         if not raw:
             continue
@@ -117,7 +118,7 @@ class Offsets:
         if self.path:
             try:
                 self.d = {k: float(v) for k, v in store.Store(self.path).read().items()}
-            except (OSError, ValueError, AttributeError, TypeError):
+            except (OSError, ValueError, AttributeError, TypeError, OverflowError):
                 pass
 
     def get(self, key: str) -> float:

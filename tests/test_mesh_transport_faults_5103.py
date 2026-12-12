@@ -105,3 +105,37 @@ def test_real_mesh_stack_stays_within_egress_budget_under_faults():
     for handle in world.running():
         assert world.net.egress_bytes_per_s(handle.address, 3) < ms.BUDGETS[
             "egress_bytes_per_s_at_20_nodes"] * 5
+
+
+def test_real_mesh_stack_partition_heal_under_loss_reorder_duplication():
+    """Partitioned halves diverge, then reconverge to one record per node."""
+    world = ms.SimWorld(5103, FullNode)
+    world.set_loss(0.1)
+    world.set_faults(reorder_ms=25, duplicate=0.3)
+    nodes = world.join(6)
+    assert world.run_until(world.converged, 40.0) is not None
+    world.partition(nodes[:3], nodes[3:])
+    world.run(15)
+    assert not world.converged()   # no cross-partition leakage while split
+    world.heal()
+    assert world.run_until(world.converged, 40.0) is not None
+    expected = world.expected_digest()
+    assert len(expected) == 6
+    for handle in world.running():
+        assert handle.node.records() == expected
+    assert world.check_invariants() == []
+
+
+def test_same_seed_reproduces_the_faulty_partition_scenario():
+    def digest():
+        world = ms.SimWorld(77, FullNode)
+        world.set_loss(0.1)
+        world.set_faults(reorder_ms=25, duplicate=0.3)
+        nodes = world.join(4)
+        world.run(10)
+        world.partition(nodes[:2], nodes[2:])
+        world.run(10)
+        world.heal()
+        world.run(20)
+        return sorted(world.expected_digest().items()), world.net.stats
+    assert digest() == digest()

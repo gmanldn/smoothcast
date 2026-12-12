@@ -44,11 +44,15 @@ class StreamClock:
                 return
             if state not in {"PLAYING", "PAUSED", "BUFFERING"}:
                 state = self._display_state  # older ports may omit player_state
-            if isinstance(current, bool) or not isinstance(current, (int, float)):
+            try:  # an integer beyond float range is junk, not a position
+                seconds = None if isinstance(current, bool) else float(current) if isinstance(current, (int, float)) else None
+            except OverflowError:
+                seconds = None
+            if seconds is None:
                 self._set_display_state(state)
                 return
             position = playback_state.absolute_encoded_position(
-                self._offset, float(current), self._duration or 0.0, speed=self._speed)
+                self._offset, seconds, self._duration or 0.0, speed=self._speed)
             if position is not None:
                 # Cast can report a transient zero while the existing HLS
                 # session re-buffers. Do not rewind recovery or the UI to its

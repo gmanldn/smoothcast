@@ -22,6 +22,8 @@ def page():
 
     block = local.SCRIPT.split("// Dialogue replay is scoped", 1)[1]
     block = "// Dialogue replay is scoped" + block.split('video.addEventListener("playing",', 1)[0]
+    keys = local.SCRIPT.split('root.addEventListener("keydown"', 1)[1].split("},true);", 1)[0]
+    keys = 'root.addEventListener("keydown"' + keys + "},true);"
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
         try:
@@ -39,7 +41,12 @@ for(const key of Object.keys(state))Object.defineProperty(video,key,{get:()=>sta
 window.drive=(patch,event)=>{Object.assign(state,patch);video.dispatchEvent(new Event(event))};
 window.make=(mode='disabled')=>{const t=video.addTextTrack('subtitles','English','en');t.mode=mode;return t};
 window.runReplay=()=>{const b=document.querySelector('#localDialogueReplay');b.disabled=false;b.click()};
-""" + block)
+const root=document.getElementById('localPreview');
+function localReady(){return true}
+function syncControls(){}
+function seekLocal(){window.seekCalls=(window.seekCalls||0)+1}
+function stepFrame(){}
+""" + block + keys)
             yield page
         finally:
             browser.close()
@@ -101,3 +108,29 @@ def test_teardown_restores_before_source_changes(page):
     make_track(page)
     page.evaluate("runReplay();endDialogue();epoch++;video.setAttribute('src','/new')")
     assert page.evaluate("t.mode") == "disabled"
+
+
+def test_speed_change_during_replay_keeps_captions_until_the_source_end(page):
+    make_track(page, "hidden")
+    page.evaluate("runReplay();drive({},'seeked')")
+    page.evaluate("drive({playbackRate:2},'ratechange');drive({currentTime:25},'timeupdate')")
+    assert page.evaluate("t.mode") == "showing"
+    page.evaluate("drive({playbackRate:0.5},'ratechange');drive({currentTime:30},'timeupdate')")
+    assert page.evaluate("t.mode") == "hidden"
+
+
+def press(page, key, target="video", **init):
+    return page.evaluate("""([key,target,init])=>{
+        const el=target==='video'?video:document.getElementById('localDialogueReplay');
+        el.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true,...init}));
+        return [state.currentTime,t.mode];
+    }""", [key, target, init])
+
+
+def test_r_on_the_focused_video_replays_and_other_contexts_do_not(page):
+    make_track(page, "hidden")
+    assert press(page, "r", target="button") == [30, "hidden"]
+    assert press(page, "r", ctrlKey=True) == [30, "hidden"]
+    assert press(page, "r", repeat=True) == [30, "hidden"]
+    assert press(page, "R") == [20, "showing"]
+    assert page.evaluate("window.seekCalls||0") == 0

@@ -25,7 +25,7 @@ def test_audio_is_a_room_section_with_a_nav_link_and_blade_rules():
     assert section["web"] == "audioPanel" and section["label"] == "Audio"
     assert '<a href="#audioPanel">' in ui_tokens.web_room_nav_html()
     assert '#dashboard[data-room-blade="audioPanel"]>:not(nav):not(#errorDash):not(#audioPanel),' in portal._HTML
-    assert "#mediaPanel,#audioPanel,#peoplePanel" in portal_page_js.JS
+    assert "#mediaPanel,#audioPanel,#videoPanel,#peoplePanel" in portal_page_js.JS
     assert 'selected==="audioPanel"?"audioHeading":' in portal_page_js.JS
 
 
@@ -86,14 +86,6 @@ def test_live_mirrors_point_at_real_live_controls():
     import portal_host_maintenance
     for pressed in re.findall(r'data-audio-press="(\w+)"', PANEL):
         assert pressed in portal_host_maintenance.__dict__.get("JS", "") + open(portal_host_maintenance.__file__, encoding="utf-8").read()
-
-
-def test_features_without_a_browser_control_are_named_not_faked():
-    assert "Not in the browser yet" in PANEL
-    for name, _why in audio.NOT_YET:
-        assert name in PANEL
-    later = PANEL.split('id="audioLaterHeading"', 1)[1].split("</section>", 1)[0]
-    assert "<input" not in later and "<select" not in later and "<button" not in later
 
 
 def test_script_owns_no_state_requests_or_timers_and_renders_text_only():
@@ -312,17 +304,13 @@ def test_every_setting_sits_in_one_named_card_with_a_takes_effect_badge(monkeypa
         "audioSetting-" + key for key in audio.TONE_FADERS]
     # A setting the catalogue adds later still appears, in a card of its own.
     extra = {**settings_catalog.HOST_CONTROLS, "future_audio": {
-        "group": "Audio", "kind": "boolean", "title": "Future", "description": "d", "apply_timing": "Applies immediately."}}
+        "group": "Audio", "kind": "boolean", "title": "Future", "description": "d", "default": False,
+        "apply_timing": "Applies immediately."}}
     monkeypatch.setattr(settings_catalog, "HOST_CONTROLS", extra)
     later = audio.panel_html()
     assert 'id="audioMoreHeading"' in later and 'id="audioSetting-future_audio"' in later
-
-
-def test_meter_markup_mirrors_the_live_meter_and_never_claims_a_reading():
-    for mine, theirs in (("audioMeterL", "levelsL"), ("audioMeterR", "levelsR"),
-                         ("audioMeterPeakL", "levelsPeakL"), ("audioMeterPeakR", "levelsPeakR")):
-        assert PANEL.count(f'id="{mine}"') == 1 and f'id="{theirs}"' in portal._HTML
-        assert f'"{mine}","{theirs}"' in audio.SCRIPT
-    assert '<p id="audioLevels" class="audio-levels" role="status" aria-live="off">No level reading yet</p>' in PANEL
-    assert '<span class="audio-clip" id="audioClip" hidden>Clip</span>' in PANEL
-    assert "prefers-reduced-motion:reduce" in audio.STYLE
+    assert later.count('id="audioSetting-future_audio"') == 1
+    card = later[later.index('id="audioMoreHeading"'):]
+    card = card[:card.index("</section>")]
+    assert card.count('id="audioSetting-future_audio"') == 1
+    assert '<span class="audio-when now">Straight away</span>' in card

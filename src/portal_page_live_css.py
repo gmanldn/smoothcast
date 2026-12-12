@@ -14,6 +14,9 @@ LIVE_CSS = r"""
 #playback .room-heading{margin-bottom:var(--sc-space-sm)}
 #playback .np-overview{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,40%);gap:10px;align-items:center}
 #playback .np-description{min-width:0}
+#playback #nowLinks{display:flex;flex-wrap:wrap;gap:var(--sc-space-xs) var(--sc-space-md);margin:0;font-size:.78rem;line-height:1.25}
+#playback #nowLinks a{color:var(--accent);font-weight:650;text-decoration:none}
+#playback #nowLinks a:hover{text-decoration:underline}
 #playback .np-overview #livePoster,#playback .np-overview #nowArt{width:100%;max-width:240px;margin:0;justify-self:end}
 #dashboard #homePanel #playback #title.big{font-size:clamp(1.2rem,2.4vw,1.7rem);line-height:1.2;margin:0 0 6px}
 #playback .np-timeline{margin:9px 0 var(--sc-space-sm)}
@@ -133,9 +136,9 @@ LIVE_CSS += r"""
 
 LIVE_CSS += r"""
 /* Restrained cinematic refinement (issue 4305): geometry and light, not another theme. */
-#appBar .home-btn,#appBar #updateBtn,#appBar #barTransfers{border-radius:6px}
+#appBar .home-btn,#appBar #updateBtn,#appBar #barTransfers{border-radius:var(--sc-radius-sm)}
 #dashboard nav{border-radius:var(--sc-radius-sm);gap:3px;padding:3px;background:var(--card);backdrop-filter:none;-webkit-backdrop-filter:none}
-#dashboard nav a{border-radius:5px;border:1px solid transparent}
+#dashboard nav a{border-radius:var(--sc-radius-sm);border:1px solid transparent}
 #dashboard nav a[aria-current="page"]{background:color-mix(in srgb,var(--accent) 13%,var(--card));color:var(--accent);border-color:color-mix(in srgb,var(--accent) 40%,var(--line))}
 #dashboard #homePanel #playback,#dashboard #homePanel #quickCastCard{
   border-radius:var(--sc-radius-sm);background:var(--card);border-color:var(--line);box-shadow:none
@@ -144,12 +147,12 @@ LIVE_CSS += r"""
 #dashboard #homePanel #quickCastCard .actions button,
 #dashboard #homePanel #quickCastCard .actions a,
 #dashboard #homePanel .home-actions .home-action,
-#playback .np-timeline,#playback .np-fine{border-radius:6px;box-shadow:none}
+#playback .np-timeline,#playback .np-fine{border-radius:var(--sc-radius-sm);box-shadow:none}
 #dashboard #homePanel #quickCastCard .primary-action{box-shadow:none}
 #playback .np-timeline{background:var(--input)}
 #playback #livePoster,#playback #livePoster[data-idle="true"],
 #playback .np-overview #livePoster[data-external="true"],#playback .np-overview #nowArt{
-  border-radius:6px;box-shadow:none
+  border-radius:var(--sc-radius-sm);box-shadow:none
 }
 #playback #livePoster[data-idle="true"]{border-color:color-mix(in srgb,var(--accent) 28%,var(--line))}
 #scBoot>.sc-cityscape,#livePoster[data-idle="true"] .sc-cityscape{filter:saturate(.76) brightness(.9)}
@@ -164,13 +167,13 @@ LIVE_CSS += r"""
 @keyframes sc-boot-flow{from{transform:translateX(-100%)}to{transform:translateX(365%)}}
 #scBootState{margin:0;color:var(--scene-status);font-size:clamp(.95rem,2.5vw,1.12rem);font-weight:600;letter-spacing:.01em}
 #scBoot #scBootHint{margin:0;color:var(--scene-hint);font-size:.82rem;font-variant-numeric:tabular-nums;line-height:1.5}
-#scBoot #scBootRetry{background:var(--scene-button);color:var(--scene-button-text);border:1px solid color-mix(in srgb,var(--scene-border) 53%,transparent);border-radius:6px;padding:0 18px;min-height:44px;font-size:.85rem}
+#scBoot #scBootRetry{background:var(--scene-button);color:var(--scene-button-text);border:1px solid color-mix(in srgb,var(--scene-border) 53%,transparent);border-radius:var(--sc-radius-sm);padding:0 18px;min-height:44px;font-size:.85rem}
 #scBoot:not(.sc-boot-late) .recovery-strip{display:none}
 #scBoot .recovery-strip{width:min(88vw,26rem);border:1px solid color-mix(in srgb,var(--scene-panel-border) 27%,transparent);border-radius:var(--sc-radius-sm);background:color-mix(in srgb,var(--scene-panel) 91%,transparent);color:var(--scene-panel-text);margin:var(--sc-space-md) auto 0;padding:10px 14px}
 #scBoot .recovery-strip p,#scBoot .recovery-strip summary{color:var(--scene-panel-text)}
 #scBoot .recovery-strip button,#scBoot .recovery-strip a{color:var(--scene-link)}
 @media(prefers-reduced-motion:reduce){#scBoot .sc-boot-track i{animation:none;transform:translateX(82%)}}
-#appBar #updateBtn[data-update-ready]:not(:disabled){animation:none;box-shadow:none;border-color:var(--warn);color:var(--warn)}
+#appBar #updateBtn[data-update-ready]:not(:disabled){border-color:var(--warn);color:var(--warn)}
 #appBar #updateBtn[data-status-tone="ok"]{border-color:var(--line)}
 @media(prefers-contrast:more){
   #dashboard nav a[aria-current="page"],#appBar #updateBtn[data-update-ready]:not(:disabled){border-width:2px;color:var(--text)}
@@ -199,10 +202,10 @@ LIVE_CSS += r"""
 #playback .np-control-deck{display:grid;grid-template-columns:minmax(0,1.8fr) minmax(0,1fr);gap:var(--sc-space-md);align-items:center}
 #playback .np-control-deck .np-audio{margin:0;padding:0;border:0}
 #playback .np-control-deck .np-transport{margin:0}
-/* #5490, #5586: Cast & add leads the Live pane as one compact row: label, then the five actions. */
-#dashboard #homePanel #playback #quickCastCard{display:grid;grid-template-columns:max-content minmax(0,1fr);align-items:center;column-gap:var(--sc-space-sm);margin:0 0 var(--sc-space-sm);padding:0 0 var(--sc-space-sm);border:0;border-bottom:var(--hair);border-radius:0;background:transparent;box-shadow:none}
+/* Cast & add spans the card: equal-width actions at the pane button height. */
+#dashboard #homePanel #playback #quickCastCard{display:grid;grid-template-columns:minmax(0,1fr);align-items:center;row-gap:var(--sc-space-xs);margin:0 0 var(--sc-space-sm);padding:0 0 var(--sc-space-sm);border:0;border-bottom:var(--hair);border-radius:0;background:transparent;box-shadow:none}
 #dashboard #homePanel #playback #quickCastHeading{font-size:.85rem;font-weight:650;color:var(--muted);margin:0}
-#dashboard #homePanel #playback #quickCastCard .actions{grid-template-columns:repeat(5,minmax(0,1fr));gap:var(--sc-space-xs);margin:0}
+#dashboard #homePanel #playback #quickCastCard .actions{grid-template-columns:repeat(5,minmax(0,1fr));gap:var(--sc-space-sm);margin:0}
 #dashboard #homePanel #playback #quickCastCard>p{grid-column:1/-1;font-size:.76rem}
 /* Phones keep play/pause on the first screen: there the row follows the transport, as it did before. */
 @media(max-width:760px){#dashboard #homePanel #playback{display:flex;flex-direction:column}#dashboard #homePanel #playback>#recoverCast{align-self:flex-start}#dashboard #homePanel #playback #quickCastCard,#dashboard #homePanel #playback>#homeActions{order:1}#dashboard #homePanel #playback>#npFine,#dashboard #homePanel #playback>#nowMore{order:2}#dashboard #homePanel #playback #quickCastCard{grid-template-columns:minmax(0,1fr);margin:var(--sc-space-md) 0 0;padding:var(--sc-space-sm) 0 0;border-bottom:0;border-top:var(--hair)}#dashboard #homePanel #playback #quickCastCard .actions{grid-template-columns:repeat(2,minmax(0,1fr))}#dashboard #homePanel #playback>#homeActions{margin:var(--sc-space-xs) 0 0}}
@@ -236,6 +239,7 @@ dialog#castConfirm .actions button{min-height:48px;min-width:0}
   #dashboard #homePanel #playback .np-overview{grid-template-columns:minmax(0,1fr) minmax(0,clamp(88px,29%,112px))}
   #dashboard #homePanel #playback .np-overview #livePoster,#dashboard #homePanel #playback .np-overview #nowArt{max-width:112px}
   #dashboard #homePanel #playback .home-actions .home-action{overflow-wrap:anywhere}
+  #dashboard #homePanel #playback{padding:var(--sc-space-sm) 14px}#playback .room-heading{margin-bottom:var(--sc-space-xs)}#playback .np-timeline{margin:var(--sc-space-xs) 0;padding:var(--sc-space-xs) 9px}
 }
 @media(max-width:360px){#dashboard #homePanel #playback .home-actions{grid-template-columns:minmax(0,1fr)}}
 """

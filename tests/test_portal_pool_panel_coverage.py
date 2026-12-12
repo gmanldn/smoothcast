@@ -149,3 +149,36 @@ assert.equal(requests,0);
 """
     subprocess.run(["node", "-"], input=harness + helper + actions + asks + checks,
                    text=True, check=True, timeout=30)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node.js unavailable")
+def test_a_quick_return_to_the_pane_reuses_the_page_just_loaded(html):
+    """#6122: revisiting Media or Mesh within seconds must not request /api/pool again."""
+    start = "  async function load(append,cursor,refresh=false){"
+    loader = start + html.split(start, 1)[1].split("  function choose(", 1)[0]
+    head = html.split("const pages=new Map()", 1)[1].split(";", 1)[0]
+    harness = r"""
+const assert=require("node:assert/strict");
+const pages=new Map()""" + head + r""";
+let kind="video",query="",request=null,generation=0,csrf="token",loadedMore=false,loadedKey="",loaded=[];
+const more={hidden:true,dataset:{}};
+let fetches=0,rendered=0,now=1000;
+Date.now=()=>now;
+globalThis.AbortController=class{constructor(){this.signal={aborted:false}}abort(){this.signal.aborted=true}};
+globalThis.fetch=async()=>{fetches++;return{ok:true,json:async()=>({items:[],next:null})}};
+const say=()=>{};
+function render(){rendered++}
+"""
+    checks = r"""
+(async()=>{
+  await load(false);assert.equal(fetches,1);
+  now+=1000;await load(false);
+  assert.equal(fetches,1,"a return within the window must reuse the page");assert.ok(rendered>=2);
+  await load(false,0,true);assert.equal(fetches,2,"the periodic refresh always asks the host");
+  now+=10000;await load(false);assert.equal(fetches,3,"a stale page is fetched again");
+  kind="music";await load(false);assert.equal(fetches,4,"another tab is its own page");
+  pages.clear();now+=1;await load(false);assert.equal(fetches,5,"an upload clears the cache");
+})().catch(error=>{console.error(error);process.exit(1)});
+"""
+    subprocess.run(["node", "-"], input=harness + loader + checks,
+                   text=True, check=True, timeout=30)

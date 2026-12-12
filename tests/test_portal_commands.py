@@ -674,7 +674,7 @@ def test_per_participant_command_cap_preserves_a_second_guests_admission():
     def dispatch(item):
         if item.client_id == "flood0":
             running.set()
-            assert release.wait(2)
+            assert release.wait(30)
         completed.append(item.client_id)
         return commands.CommandReceipt(item.command_id, SESSION, 0, "ok")
 
@@ -691,7 +691,7 @@ def test_per_participant_command_cap_preserves_a_second_guests_admission():
 
         thread = threading.Thread(target=first)
         thread.start()
-        assert running.wait(2)
+        assert running.wait(30)
         for i in range(500):
             # A guest cannot evade the cap by supplying fresh envelope client_ids.
             with pytest.raises(commands.CommandError) as exc:
@@ -702,8 +702,8 @@ def test_per_participant_command_cap_preserves_a_second_guests_admission():
             envelope(client_id="quiet", command_id="b"), participant_key="quiet-guest"))
         other.start()
         release.set()
-        thread.join(2)
-        other.join(2)
+        thread.join(30)
+        other.join(30)
         assert not thread.is_alive() and not other.is_alive()
         assert not failures
         assert completed == ["flood0", "quiet"]

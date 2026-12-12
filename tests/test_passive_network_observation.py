@@ -34,3 +34,16 @@ def test_network_snapshot_uses_passive_observation_by_default(monkeypatch):
     rows = network_activity.snapshot(devices, [])
     assert calls == ["192.168.0.160"]
     assert len(rows) == 1 and rows[0]["title"] == "External"
+
+
+def test_backend_without_passive_observation_keeps_its_existing_status_read(monkeypatch):
+    calls = []
+
+    class Persistent:
+        def info(self, host, timeout=8):
+            calls.append((host, timeout))
+            return {"player_state": "IDLE"}
+
+    monkeypatch.setattr(castctl, "_backend", Persistent())
+    assert castctl.observe_discovered("192.168.0.160", timeout=7) == {"player_state": "IDLE"}
+    assert calls == [("192.168.0.160", 7)]

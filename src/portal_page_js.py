@@ -311,9 +311,22 @@ function liveView(s){if(!s||String(s.state||"").toUpperCase()!=="EXTERNAL")retur
   const x=s.external&&typeof s.external==="object"?s.external:null,num=v=>typeof v==="number"&&Number.isFinite(v)&&v>=0?v:null,str=v=>typeof v==="string"&&v.trim()?v.trim():"";
   const app=x?str(x.app):"",title=(x?str(x.title):"")||str(s.title)||"Another app is playing",receiver=(x?str(x.receiver):"")||str(s.receiver);
   const art=x?str(x.art):"",sameOrigin=art.startsWith("/")&&!art.startsWith("//")&&!art.includes("\\");
+  const raw=x&&x.rich_metadata&&typeof x.rich_metadata==="object"?x.rich_metadata:{},year=num(raw.year),rich=Object.keys(raw).length?{
+    kind:["film","series","episode","music"].includes(raw.kind)?raw.kind:"",year:Number.isInteger(year)&&year>=1920&&year<=2049?year:null,
+    artist:str(raw.artist).slice(0,120),album:str(raw.album).slice(0,120),
+    description:str(raw.description).slice(0,500),genres:Array.isArray(raw.genres)?raw.genres.filter(v=>typeof v==="string"&&v.trim()).slice(0,3):[]}:null;
+  const links=[];for(const row of (x&&Array.isArray(x.industry_links)?x.industry_links:[]).slice(0,3)){
+    if(!row||typeof row.label!=="string"||typeof row.href!=="string")continue;
+    const ok=(row.label==="IMDb"&&/^https:\/\/www\.imdb\.com\/title\/tt[0-9]{7,10}\/$/.test(row.href))||
+      (row.label==="TVmaze"&&/^https:\/\/www\.tvmaze\.com\/shows\/[1-9][0-9]{0,15}$/.test(row.href))||
+      (row.label==="Apple"&&/^https:\/\/itunes\.apple\.com\/movie\/id[1-9][0-9]{0,15}$/.test(row.href))||
+      (row.label==="Apple Music"&&/^https:\/\/music\.apple\.com\/[a-z]{2}\/album\/id[1-9][0-9]{0,15}\?i=[1-9][0-9]{0,15}$/.test(row.href));
+    if(ok)links.push({label:row.label,href:row.href})}
+  const details=str(s.media_details)||(x?str(x.details):""),size=str(s.media_size).slice(0,40);
   const v={...s,external_view:true,external_app:app,external_art:sameOrigin?art:"",external_provenance:x?str(x.duration_provenance):"",
-    active:true,preparing:false,title,receiver:receiver||s.receiver,media_kind:null,media_details:"",media_size:"",
-    can_preview:false,preview_id:null,cover_id:typeof s.cover_id==="string"?s.cover_id:null,cover_title:str(s.cover_title)||title,cover_year:s.cover_year||null,queue_playing_id:null};
+    active:true,preparing:false,title,receiver:receiver||s.receiver,media_kind:null,media_details:details.slice(0,480),media_size:size==="Size unavailable"?"":size,
+    rich_metadata:rich,industry_links:links,can_preview:false,preview_id:null,cover_id:typeof s.cover_id==="string"?s.cover_id:null,cover_title:str(s.cover_title)||title,
+    cover_year:s.cover_year||(rich&&rich.year)||(x&&Number.isInteger(x.year)&&x.year>=1920&&x.year<=2049?x.year:null)||null,queue_playing_id:null};
   if(!x)return {...v,state:"EXTERNAL",state_label:"External · "+(app||"another app"),position:0,duration:0,length_label:"",can_play_pause:false,can_stop:false,can_seek:false};
   const paused=x.paused===true,duration=num(x.duration),position=num(x.position),volume=num(x.volume);
   const buffering=x.buffering===true||position===null,rate=num(x.rate);
@@ -344,6 +357,13 @@ function renderNowIdentity(s,titleCopy){
     }
   }
   if(summary){const value=parts.join(" · ");if(summary.textContent!==value)summary.textContent=value;summary.hidden=!value}
+  const linkBox=$("nowLinks"),links=Array.isArray(s.industry_links)?s.industry_links:[];
+  if(linkBox){const signature=JSON.stringify(links);if(linkBox.dataset.signature!==signature){linkBox.dataset.signature=signature;
+    linkBox.replaceChildren(...links.map(item=>{const a=document.createElement("a");a.textContent=item.label+" ↗";a.href=item.href;a.target="_blank";
+      a.rel="noopener noreferrer";a.referrerPolicy="no-referrer";a.title="Open verified "+item.label+" information in a new tab";return a}))}
+    linkBox.hidden=!links.length}
+  const detailNode=$("nowDetails"),description=s.rich_metadata&&typeof s.rich_metadata.description==="string"?s.rich_metadata.description:"";
+  if(detailNode)detailNode.title=description?description.slice(0,500):"Known source, duration or media details. Missing evidence is not guessed.";
   const f=$("nowFilename"),t=$("nowTech");
   if(f){const value=release?titleCopy:"";if(f.textContent!==value)f.textContent=value;f.hidden=!value}
   if(t){
@@ -1339,7 +1359,7 @@ function paintIncoming(){
     if(text.children[1].textContent!==detail)text.children[1].textContent=detail;
     appendQueueFacts(inspect,upload?queueTransferFacts(row,rate,label):[["Status",label],["Position",clock(row.pos)],["Length",row.dur>0?clock(row.dur):"Unknown"],["Route",row.note||"Not reported"]]);
     if(chip.textContent!==label)chip.textContent=label;
-    chip.title=upload?"Current transfer stage reported by the room. Percentages measure received bytes, not queue acceptance.":"Current receiver playback state reported by the room.";
+    chip.title=upload?"Current transfer stage reported by the room. Percentages measure received bytes, not queue acceptance.":"Current playback state reported by the room.";
     if(li.dataset.stage!==row.stage)li.dataset.stage=row.stage;
     li.setAttribute("aria-label",row.title+": "+label);
     // A progressive Play-now upload is the cast itself: no Cancel there, the host refuses it.
@@ -1480,6 +1500,7 @@ function meterPaint(id,percent){
 function renderLevels(levels){
   const box=$("masterLevels");if(!box)return;
   const l=levels&&typeof levels==="object"?levels:null;
+  if(typeof window!=="undefined")window.scAudioDynamics?.(l?.dynamics??null,l?.floor);
   const floor=l?l.floor:null;
   const left=meterPercent(l&&l.l,floor),right=meterPercent(l&&l.r,floor);
   const peakLeft=meterPercent(l&&l.peak_l,floor),peakRight=meterPercent(l&&l.peak_r,floor);
@@ -1617,7 +1638,7 @@ function applyStatus(d){
     const estimated=typeof s.length_label==="string"&&s.length_label.endsWith(" (estimated)");
     const length=duration>0?(estimated?s.length_label:clock(duration)):(typeof s.length_label==="string"&&s.length_label?s.length_label:(s.active?"length not reported":"—"));
     if(durationText.textContent!==length)durationText.textContent=length;
-    {const why={receiver:"Duration reported by the receiver",provider:"Estimated from matched catalogue metadata",estimate:"Estimated duration",sender:"Duration reported by the paired source tab",live:"Live stream"}[s.external_provenance]||(s.duration_provisional?"Length read from the file; the host confirms it":"");if(durationText.title!==why)durationText.title=why}
+    {const why={receiver:"Duration reported by the TV or speaker",provider:"Estimated from matched catalogue metadata",estimate:"Estimated duration",sender:"Duration reported by the paired source tab",live:"Live stream"}[s.external_provenance]||(s.duration_provisional?"Length read from the file; the host confirms it":"");if(durationText.title!==why)durationText.title=why}
     trackPlayhead(s);
     if(!editingControls.has("volume")){
       const volume=$("volume"),volumeText=$("volumeText"),value=s.volume||0,label=s.volume==null?"Volume unavailable":`${s.volume}%`;
@@ -1699,6 +1720,7 @@ function paintLiveSnapshot(s){
   $("duration").textContent=duration>0?(s.length_label.endsWith(" (estimated)")?s.length_label:clock(duration)):(s.length_label||(s.active?"length not reported":"—"));
   const volume=$("volume");volume.disabled=true;volume.value=s.volume||0;$("volumeText").textContent=s.volume==null?"Volume unavailable":s.volume+"%";
   renderPlaybackToggle(s.state);
+  renderLevels(null); // reserve the output-meter row so the first status never shifts the card
   document.querySelectorAll("[data-action]").forEach(b=>b.disabled=true);
   window.scLivePoster&&window.scLivePoster.update({active:s.active,title:s.title,external:s.external_view},null,{});
   window.scLocalPreview?.reset();
@@ -1718,12 +1740,16 @@ function downFor(ms){const s=Math.max(0,Math.round(ms/1000));return s<60?s+" s":
 // update splash, so the strip stays out of its way. Bounded: an observed restart
 // ends within 90 s; otherwise only an update read from the last 90 s counts,
 // because the host announces "restarting" as it drops and a 5 s poll misses it.
+function updateRolloverState(d){
+  return !!d&&(d.state==="updating"||d.state==="restarting"||
+    (d.state==="deferred"&&d.needs_restart!==false&&(d.auto_restart===true||d.restart_armed===true)));
+}
+// The last good read stays valid for the whole install-and-restart window
+// (compileall and a cold start outlast 90 s), not just one poll interval.
 function updateRolloverExpected(){
   if(typeof scReloadWhenBack==="function"&&scReloadWhenBack.pending)return true;
-  const snap=window.scUpdateSnapshot,d=snap?.d;
-  if(!d||!(Date.now()-snap.at<90000))return false;
-  return d.state==="updating"||d.state==="restarting"||
-    (d.state==="deferred"&&d.needs_restart!==false&&(d.auto_restart===true||d.restart_armed===true));
+  const snap=window.scUpdateSnapshot;
+  return !!snap&&Date.now()-snap.at<240000&&updateRolloverState(snap.d);
 }
 // One compact line on every pane while the room is unreachable; detail and the direct address sit in a disclosure.
 function renderRecoveryStrip(live,why){
@@ -1761,7 +1787,8 @@ function reportRoomInterruption(why,message){
   const joined=!!lastRoomStatusAt&&dashboard&&!dashboard.hidden&&!window.scBootPending?.();
   const publish=()=>{
     renderRecoveryStrip(false,recoveryNoticeReason);
-    showError("errorDash",recoveryNoticeError);
+    // An expected update restart is explained by the header; never alarm over it.
+    showError("errorDash",updateRolloverExpected()?"":recoveryNoticeError);
   };
   if(!joined||!strip||!strip.hidden){cancelRecoveryNotice();recoveryNoticeReason=why;recoveryNoticeError=message;publish();return}
   if(recoveryNoticeTimer!==null)return;
@@ -1856,7 +1883,8 @@ function renderHostSettings(values){
     input.disabled=false;
     if(!input.dataset.bound){input.dataset.bound="1";input.addEventListener("change",()=>saveHostSetting(key,input))}
   }
-  window.scAudioTabSync?.(); // #5522: the Audio tab mirrors these inputs
+  window.scAudioTabSync?.(); // The media panes mirror these inputs.
+  window.scVideoTabSync?.();
 }
 async function loadHostSettings(){
   if(hostSettingsLoaded||hostSettingsLoading||!csrf||stalePage||Date.now()<hostSettingsRetryAt)return;
@@ -1883,7 +1911,7 @@ async function loadHostSettings(){
   }finally{hostSettingsLoading=false}
 }
 async function saveHostSetting(key,input){
-  if(stalePage||!csrf)return;
+  if(stalePage||!csrf)return false;
   window.scMarkDraft?.(input);
   input.disabled=true;$("hostSettingsStatus").textContent="Saving host setting…";
   const value=input.type==="checkbox"?input.checked:input.value;
@@ -1892,8 +1920,22 @@ async function saveHostSetting(key,input){
     renderHostSettings(data.settings);
     if(data.settings&&Object.prototype.hasOwnProperty.call(data.settings,key))window.scDraftSaved?.(input);
     $("hostSettingsStatus").textContent="Saved on this computer. Changes apply to its interface immediately.";
-  }catch(error){$("hostSettingsStatus").textContent=error.message||"Could not save this setting.";input.disabled=false}
+    return true;
+  }catch(error){$("hostSettingsStatus").textContent=error.message||"Could not save this setting.";input.disabled=false;return false}
 }
+// Serial picture resets reuse the exact same authorized save path. Stop on failure.
+window.scSavePictureDefaults=async (entries)=>{
+  if(!hostSettingsLoaded||stalePage||!csrf||$("hostSettingsControls")?.hidden)return false;
+  const allowed=new Set(["picture_brightness","picture_contrast","picture_saturation","picture_hue"]);
+  for(const [key,value] of entries){
+    const input=$("hostSetting-"+key);
+    if(!allowed.has(key)||!input||input.disabled||!input.dataset.bound)return false;
+    if(Number(input.value)===Number(value))continue;
+    input.value=value;
+    if(!await saveHostSetting(key,input))return false;
+  }
+  return true;
+};
 // Settings sub-navigation, one section at a time, and filter (#3148). Only Settings selectors; every
 // section stays in the document (hidden by class), so no control is ever removed.
 (()=>{
@@ -2205,7 +2247,7 @@ function renderPeers(peers,available){
   }
 }
 function activityMatches(event,filter){const d=(event&&event.data)||{},type=event&&event.type;if(!filter||filter==="all")return true;if(filter==="problems")return type==="action"&&(d.outcome==="rejected"||d.outcome==="uncertain");const a=String(d.action||"");if(filter==="queue")return type==="voted"||(type==="action"&&a.startsWith("queue_"));if(filter==="playback")return type==="action"&&!a.startsWith("queue_");if(filter==="people")return ["joined","left","renamed","screen"].includes(type);return false}
-function describe(event){const d=event.data||{},name=d.name||"Someone",q=d.title?" \u201c"+d.title+"\u201d":"";switch(event.type){case "joined":return name+(d.reconnected?" reconnected":" joined");case "left":return name+" left";case "renamed":return "You are now "+name;case "voted":return name+(d.voted===false?" removed a vote from":" voted for")+(q||" an item");case "action":{const a=d.action||"";const words={queue_play:"played"+q+" now",queue_remove:"removed"+q,queue_move:"moved"+q,queue_next:"queued"+q+" next",queue_add_key:"added"+q,play_key:"played"+q+" from search",queue_clear:"cleared Up Next",play_pause:"paused or resumed playback",stop:"stopped playback",seek:"changed the playback position",volume:"changed the volume",mute:"toggled mute",next:"skipped to the next item",previous:"went back to the previous item",music_autogain:"changed music normalisation"};const sentence=name+" "+(words[a]||"used "+(a||"a control").replaceAll("_"," "));const result={accepted:"request accepted; confirmation pending",rejected:"request refused",uncertain:"receiver confirmation unavailable",confirmed:"confirmed"}[d.outcome];return result?sentence+" \u00b7 "+result:sentence}case "screen":return name+" used a browser screen";default:return name+" updated the room"}}
+function describe(event){const d=event.data||{},name=d.name||"Someone",q=d.title?" \u201c"+d.title+"\u201d":"";switch(event.type){case "joined":return name+(d.reconnected?" reconnected":" joined");case "left":return name+" left";case "renamed":return "You are now "+name;case "voted":return name+(d.voted===false?" removed a vote from":" voted for")+(q||" an item");case "action":{const a=d.action||"";const words={queue_play:"played"+q+" now",queue_remove:"removed"+q,queue_move:"moved"+q,queue_next:"queued"+q+" next",queue_add_key:"added"+q,play_key:"played"+q+" from search",queue_clear:"cleared Up Next",play_pause:"paused or resumed playback",stop:"stopped playback",seek:"changed the playback position",volume:"changed the volume",mute:"toggled mute",next:"skipped to the next item",previous:"went back to the previous item",music_autogain:"changed music normalisation"};const sentence=name+" "+(words[a]||"used "+(a||"a control").replaceAll("_"," "));const result={accepted:"request accepted; confirmation pending",rejected:"request refused",uncertain:"TV or speaker confirmation unavailable",confirmed:"confirmed"}[d.outcome];return result?sentence+" \u00b7 "+result:sentence}case "screen":return name+" used a browser screen";default:return name+" updated the room"}}
 function ago(at){const s=Math.max(0,Date.now()/1000-Number(at));if(!Number.isFinite(s))return "";if(s<45)return "just now";if(s<3600)return Math.max(1,Math.round(s/60))+" min ago";return new Date(at*1000).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"})}
 function showShortcutHelp(){
   const dialog=$("shortcutsHelp"),list=$("shortcutsList");
@@ -2926,9 +2968,18 @@ function selectQueueFiles(files,say){
   try{
     quickCastIntent=false;
     $("uploadQueue").checked=true;
+    // The same file dropped twice (same name, size and modified time) is one upload.
+    const seen=new Set(),unique=[];
+    for(const f of Array.from(files)){
+      const key=f.name+"\0"+f.size+"\0"+f.lastModified;
+      if(!seen.has(key)){seen.add(key);unique.push(f)}
+    }
+    const dupes=files.length-unique.length;
+    if(dupes>0){const dt=new DataTransfer();unique.forEach(f=>dt.items.add(f));files=dt.files}
     $("videoFile").files=files;
     $("videoFile").dispatchEvent(new Event("change"));
-    say("Files selected. Review and choose Upload and add.");
+    say(dupes>0?`Files selected (${dupes} duplicate ${dupes===1?"was":"were"} skipped). Review and choose Upload and add.`
+      :"Files selected. Review and choose Upload and add.");
     uploadPanel.scrollIntoView({block:"nearest"});
     $("uploadButton").focus({preventScroll:true});
   }catch(_){say("Use Choose files to select media in this browser.")}
@@ -3137,7 +3188,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     if(type==="artists"||type==="albums"){
       meta.textContent=(it.artist?it.artist+" - ":"")+it.count+" "+(it.count===1?"song":"songs");
       text.append(title,meta);li.append(text);
-      const go=document.createElement("button");go.className="tiny secondary";go.type="button";go.textContent="Show";
+      const go=document.createElement("button");go.className="tiny secondary";go.type="button";go.textContent="Show";go.setAttribute("aria-label","Show songs for "+(it.name||"this item"));
       go.addEventListener("click",()=>{input.value=(type==="artists"?"artist:":"album:")+JSON.stringify(it.name);input.dispatchEvent(new Event("input"));run()});
       const a=document.createElement("div");a.className="queue-actions";a.append(go);li.append(a);return li;
     }
@@ -3192,7 +3243,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
         const d=await post("/api/action",{action:"play_key",cast_target:target,key:it.id,queue_revision:queueRevision,
           queue_command_id:"pk"+Date.now().toString(36)+"-"+(++queueCommandSeq).toString(36)});
         if(csrf!==session)return;
-        feedback.textContent=d.message||"Playback requested; waiting for the room receiver.";
+        feedback.textContent=d.message||"Playback requested; waiting for the TV or speaker.";
         void refresh();
       }catch(err){if(csrf===session){feedback.textContent=err.message||"Could not play media. Retry.";void refresh()}}
       finally{if(csrf===session&&(it.copies||[]).some(c=>c.online))play.disabled=false}
@@ -3290,7 +3341,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
         const t=document.createElement("div"),s=document.createElement("strong"),m=document.createElement("div");
         s.textContent=f.label;m.className="muted";m.textContent=f.count+(f.count===1?" item":" items");t.append(s,m);
         const a=document.createElement("div");a.className="queue-actions";
-        const b=document.createElement("button");b.type="button";b.className="tiny";b.textContent="Browse";
+        const b=document.createElement("button");b.type="button";b.className="tiny";b.textContent="Browse";b.setAttribute("aria-label","Browse "+f.label+" on "+o.name);
         b.addEventListener("click",()=>browse(o.id,o.name,f.label,""));a.append(b);li.append(t,a);ul.append(li);
       }
       body.append(ul);
@@ -3320,7 +3371,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
         const t=document.createElement("div"),s=document.createElement("strong"),m=document.createElement("div");
         s.textContent=dir.name;m.className="muted";m.textContent=dir.count+(dir.count===1?" item":" items");t.append(s,m);
         const a=document.createElement("div");a.className="queue-actions";
-        const b=document.createElement("button");b.type="button";b.className="tiny secondary";b.textContent="Open";
+        const b=document.createElement("button");b.type="button";b.className="tiny secondary";b.textContent="Open";b.setAttribute("aria-label","Open folder "+dir.name);
         b.addEventListener("click",()=>browse(origin,name,folder,(path?path+"/":"")+dir.name));a.append(b);li.append(t,a);ul.append(li);
       }
       for(const it of d.items||[])ul.append(item(it,"songs"));
@@ -3584,7 +3635,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
   let lastNavigatedHash=null;
   function syncRoomBlade(navigate=false){
     const target=$(location.hash.slice(1));
-    const owner=target&&dash.contains(target)&&target.closest("#homePanel,#queuePanel,#findPanel,#mediaPanel,#audioPanel,#peoplePanel,#meshPanel,#advancedPanel");
+    const owner=target&&dash.contains(target)&&target.closest("#homePanel,#queuePanel,#findPanel,#mediaPanel,#audioPanel,#videoPanel,#peoplePanel,#meshPanel,#advancedPanel");
     const blade=owner&&owner.parentElement===dash?owner:null;
     const selected=blade?blade.id:"";
     const previous=dash.getAttribute("data-room-blade")||"";
@@ -3603,7 +3654,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     }
     if(navigate&&!dash.hidden&&blade&&target){
       if((blade===target||["uploadCard","queuePanel","playback","screensPanel"].includes(target.id))&&!target.contains(document.activeElement)){
-        const heading=$(target.id==="queuePanel"?"queueHeading":target.id==="uploadCard"?"uploadHeading":target.id==="playback"?"playbackHeading":selected==="homePanel"?"homeHeading":selected==="findPanel"?"findHeading":selected==="peoplePanel"?"peopleHeading":target.id==="screensPanel"?"screensPanelHeading":selected==="audioPanel"?"audioHeading":selected==="meshPanel"?"meshTitle":selected==="advancedPanel"?"roomSettingsHeading":"localLiveHeading");
+        const heading=$(target.id==="queuePanel"?"queueHeading":target.id==="uploadCard"?"uploadHeading":target.id==="playback"?"playbackHeading":selected==="homePanel"?"homeHeading":selected==="findPanel"?"findHeading":selected==="peoplePanel"?"peopleHeading":target.id==="screensPanel"?"screensPanelHeading":selected==="audioPanel"?"audioHeading":selected==="videoPanel"?"videoHeading":selected==="meshPanel"?"meshTitle":selected==="advancedPanel"?"roomSettingsHeading":"localLiveHeading");
         if(heading&&heading.focus)heading.focus({preventScroll:true});
       }
     }

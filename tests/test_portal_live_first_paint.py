@@ -47,6 +47,7 @@ LIFTED = ("clock", "nowPlayingTitle", "renderNowIdentity", "mediaKindLabel", "mo
           "clearLiveSnapshotMarker")
 
 PAINT_CASES = r"""
+const levelCalls=[];function renderLevels(levels){levelCalls.push(levels)}
 const now=1_000_000_000;
 const status={state:"PLAYING",state_label:"Playing",title:"Big Buck Bunny",receiver:"Lounge TV",media_kind:"video",
   active:true,can_seek:true,duration:596,volume:35,length_label:"9:56",room:{name:"Secret room"},pin:"1234",
@@ -71,6 +72,7 @@ assert.equal($("volume").disabled,true);assert.equal($("volumeText").textContent
 for(const b of buttons)assert.equal(b.disabled,true,"no control is sent from a stale card");
 assert.equal(buttons[1].textContent,"Pause");
 assert.equal(posterCalls.length,1);assert.equal(posterCalls[0][1],null,"no session token reaches the poster while stale");
+assert.deepEqual(levelCalls,[null],"the output-meter row is reserved before the first status");
 clearLiveSnapshotMarker();
 assert.ok(!$("playback").classList.contains("is-stale"));assert.equal($("playback").dataset.stale,undefined);
 // Untrusted storage: bad shapes, old or future snapshots and wrong types fall back to nothing / safe values.

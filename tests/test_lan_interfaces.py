@@ -200,6 +200,17 @@ def test_configured_interface_reads_a_pinned_adapter_and_ignores_junk(tmp_path):
         assert lan_interfaces.configured_interface(path) is None
 
 
+def test_configured_interface_tolerates_a_bom_and_a_hostile_config(tmp_path):
+    """#5759: a hand-edited BOM file keeps the pinned adapter; a deeply nested or huge file never raises."""
+    path = tmp_path / "config.json"
+    path.write_bytes(b'\xef\xbb\xbf{"network_interface": "Wi-Fi 2"}')
+    assert lan_interfaces.configured_interface(path) == "Wi-Fi 2"
+    path.write_text("[" * 100000, encoding="utf-8")
+    assert lan_interfaces.configured_interface(path) is None
+    path.write_bytes(b'{"network_interface": "Eth", "pad": "' + b"x" * (5 * 1024 * 1024) + b'"}')
+    assert lan_interfaces.configured_interface(path) is None
+
+
 def test_pinned_adapter_wins_between_two_physical_adapters(tmp_path):
     records = {"Ethernet": [rec("192.168.1.20")], "Wi-Fi 2": [rec("10.0.0.5")]}
     got = lan_interfaces.select_private_lan_ip(

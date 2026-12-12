@@ -245,7 +245,10 @@ class _Handler(BaseHTTPRequestHandler):
     sys_version = ""
 
     def log_message(self, format: str, *args: object) -> None:  # noqa: A002
-        sys.stderr.write(f"control-api {self.command} {self.path.split('?')[0]} {args[1] if len(args) > 1 else ''}\n")
+        # A request line over the stdlib limit is refused (414) before command/path are parsed.
+        command = getattr(self, "command", None) or "-"
+        path = (getattr(self, "path", None) or "-").split("?")[0]
+        sys.stderr.write(f"control-api {command} {path} {args[1] if len(args) > 1 else ''}\n")
 
     # -- plumbing ----------------------------------------------------------
     def _send(self, status: int, payload: dict) -> None:
@@ -287,7 +290,7 @@ class _Handler(BaseHTTPRequestHandler):
             raise RequestError(400, "could not read request body") from exc
         try:
             body = json.loads(raw.decode("utf-8") or "{}")
-        except (ValueError, UnicodeDecodeError) as exc:
+        except (ValueError, UnicodeDecodeError, RecursionError) as exc:
             raise RequestError(400, "body must be a JSON object") from exc
         if not isinstance(body, dict):
             raise RequestError(400, "body must be a JSON object")

@@ -123,6 +123,7 @@ def cast_worker(status="rejected", *, path="/film.mp4", cfg_extra=None, offset=0
         CAST_SUBTITLE_EXTS=streamer.CAST_SUBTITLE_EXTS,
         require_compatible_ffmpeg=mock.Mock(return_value=(7, 0)),
         normalize_rotation=streamer.normalize_rotation,
+        master_strip_filters=streamer.master_strip_filters,
         schedule_music_analysis=lambda *_args: False,
         music_hint_not_applied=lambda hint, *_args: hint,
         ffprobe=mock.Mock(
@@ -423,3 +424,14 @@ def test_worker_passes_captured_identity_to_handoff_probe():
     selected, _media = work()
     assert selected is first
     probe.assert_called_once_with("TV A", "film", content_id="http://host/ours.mp4")
+
+
+def test_manual_master_eq_requires_encoder_instead_of_silent_direct_bypass():
+    work, first, second, probe, _fake = cast_worker(cfg_extra={"strip_mode": "manual", "strip_bass": 4})
+    selected, _media = work()
+    assert selected is first
+    first.start_direct.assert_not_called()
+    probe.assert_not_called()
+    first.start_transcode.assert_called_once()
+    assert first.start_transcode.call_args.kwargs["master_strip"].strip_bass == 4
+    second.start_transcode.assert_not_called()

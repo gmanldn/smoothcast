@@ -8,6 +8,7 @@ seeded RNG from the top-K so it isn't monotonous. Hard rules: no artist twice in
 from __future__ import annotations
 
 import random
+from typing import AbstractSet
 
 W = {"genre": 3.0, "artist": 2.0, "year": 1.0, "tempo": 1.0, "loudness": 0.5}
 ARTIST_GAP, REPEAT_S, TOP_K = 3, 4 * 3600.0, 5
@@ -63,7 +64,7 @@ class Station:
         recent = [a for _, a, _ in self.played[-ARTIST_GAP:]]
         return not (t.get("artist") and t["artist"] in recent)
 
-    def next(self, now: float, allow=None, exclude: set[str] = frozenset()) -> dict | None:
+    def next(self, now: float, allow=None, exclude: AbstractSet[str] = frozenset()) -> dict | None:
         cands = [t for t in self.library if t["id"] not in exclude and self._allowed(t, now, allow)]
         if not cands:
             return None

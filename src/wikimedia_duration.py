@@ -159,6 +159,44 @@ def film_imdb_id(name, year, fetch, cancelled):
     return next(iter(ids)) if len(ids) == 1 and not cancelled() else None
 
 
+def film_metadata(name, year, fetch, cancelled):
+    """Small exact Wikidata fallback when Apple/TVmaze has no exact film row."""
+    if year is not None and type(year) is not int:
+        return None
+    claims = _film_claims(name, year, fetch, cancelled)
+    if claims is None or cancelled():
+        return None
+    years = {value for row in _values(claims, "P577")
+             if (value := _year(row)) is not None and 1920 <= value <= 2049}
+    if year is not None:
+        resolved_year = year if year in years else None
+    else:
+        resolved_year = next(iter(years)) if len(years) == 1 else None
+    if resolved_year is None:
+        return None
+    durations = {_runtime(value) for value in _values(claims, "P2047")}
+    duration = next(iter(durations)) if len(durations) == 1 else None
+    ids = set()
+    for row in claims.get("P345", []) if isinstance(claims.get("P345", []), list) else ():
+        if not isinstance(row, dict) or row.get("rank") == "deprecated":
+            continue
+        snak = row.get("mainsnak")
+        data = snak.get("datavalue") if isinstance(snak, dict) else None
+        value = data.get("value") if isinstance(data, dict) else None
+        if isinstance(value, str) and re.fullmatch(r"tt[0-9]{7,10}", value):
+            ids.add(value)
+    imdb_id = next(iter(ids)) if len(ids) == 1 else None
+    provenance = {"title": "Wikidata", "year": "Wikidata"}
+    if duration is not None:
+        provenance["runtime"] = "Wikidata"
+    if imdb_id is not None:
+        provenance["imdb_id"] = "Wikidata"
+    return {"kind": "film", "title": name, "year": resolved_year,
+            "runtime": duration, "description": None, "genres": [],
+            "provider": "Wikidata", "provider_id": None, "imdb_id": imdb_id,
+            "provenance": provenance}
+
+
 def commons_filename(value):
     """A single bounded raster filename, never a URL, namespace or path."""
     if not isinstance(value, str) or not 1 <= len(value) <= 240:

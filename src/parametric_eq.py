@@ -1,0 +1,251 @@
+"""Parametric channel equaliser model and FFmpeg filter builder (#6224). Pure: no I/O.
+
+A curve is a list of 1..MAX_BANDS bands, each ``{type, freq, gain, q, on}``. Everything is
+validated and clamped so a bad value can never yield an invalid filter graph. A flat or
+bypassed curve emits no filter, leaving the default audio chain byte-identical. A negative
+preamp offsets the largest boost for headroom. The legacy 10-band graphic EQ
+(``equalizer.py``) is untouched and can later map onto a preset here.
+"""
+from __future__ import annotations
+
+import math
+
+TYPES = ("peak", "lowshelf", "highshelf", "highpass", "lowpass")
+MIN_BANDS, MAX_BANDS = 6, 10
+FREQ_MIN, FREQ_MAX = 20.0, 20000.0
+GAIN_MAX_DB = 15.0
+Q_MIN, Q_MAX = 0.1, 10.0
+_GAINED = ("peak", "lowshelf", "highshelf")
+_OFF = (False, None, "false", "off", "no")  # stored encodings of a disabled band; 0 == False
+
+
+def band(kind="peak", freq=1000.0, gain=0.0, q=1.0, on=True) -> dict:
+    return {"type": kind, "freq": freq, "gain": gain, "q": q, "on": on}
+
+
+# Default layout: HP, low shelf, three bells, high shelf, LP. Flat until gains are set.
+_LAYOUT = (("highpass", 20), ("lowshelf", 100), ("peak", 400), ("peak", 1500),
+           ("peak", 4000), ("highshelf", 10000), ("lowpass", 20000))
+
+
+def flat() -> list[dict]:
+    return [band(k, f, 0.0, 0.707 if k not in ("peak",) else 1.0, k in _GAINED) for k, f in _LAYOUT]
+
+
+PRESETS: dict[str, tuple[str, list[dict]]] = {
+    "flat": ("Flat", flat()),
+    "speech": ("Speech", [band("highpass", 80, 0, 0.707), band("lowshelf", 120, -2, 0.707),
+                          band("peak", 300, -2, 1.0), band("peak", 2500, 3, 1.2),
+                          band("peak", 4500, 2, 1.0), band("highshelf", 9000, -2, 0.707)]),
+    "warm_vocal": ("Warm vocal", [band("highpass", 70, 0, 0.707), band("lowshelf", 150, 2, 0.707),
+                                  band("peak", 250, 1.5, 1.0), band("peak", 3000, -1.5, 1.2),
+                                  band("peak", 6000, -1, 1.0), band("highshelf", 10000, 1.5, 0.707)]),
+}
+DEFAULT = "flat"
+CUSTOM = "custom"
+PRESETS.update({
+    "bass_boost": ("Bass boost", [band("highpass", 30, 0, 0.707), band("lowshelf", 110, 4, 0.707),
+                                  band("peak", 250, 1, 1.0), band("peak", 1500, 0, 1.0),
+                                  band("peak", 4000, 0, 1.0), band("highshelf", 10000, 0, 0.707)]),
+    "bright": ("Bright", [band("highpass", 30, 0, 0.707), band("lowshelf", 120, 0, 0.707),
+                          band("peak", 400, -1, 1.0), band("peak", 3000, 2, 1.0),
+                          band("peak", 6000, 2, 1.0), band("highshelf", 9000, 3, 0.707)]),
+    "night": ("Night", [band("highpass", 100, 0, 0.707), band("lowshelf", 120, -4, 0.707),
+                        band("peak", 400, 0, 1.0), band("peak", 2000, 1, 1.0),
+                        band("peak", 4000, 0, 1.0), band("highshelf", 8000, -3, 0.707)]),
+})
+PRESETS.update({
+    "cinema": ("Cinema", [band("highpass", 65, 0, 0.707), band("lowshelf", 120, -2, 0.707),
+                       band("peak", 350, -2), band("peak", 1000, 1),
+                       band("peak", 3000, 3), band("highshelf", 9000, 1, 0.707)]),
+    "acoustic": ("Acoustic", [band("highpass", 35, 0, 0.707), band("lowshelf", 120, -1, 0.707),
+                       band("peak", 350, 1), band("peak", 1000, 1.5),
+                       band("peak", 3000, 2), band("highshelf", 9000, 1, 0.707)]),
+    "rock": ("Rock", [band("highpass", 30, 0, 0.707), band("lowshelf", 120, 3, 0.707),
+                       band("peak", 350, 1), band("peak", 1000, -1),
+                       band("peak", 3000, 2), band("highshelf", 9000, 2, 0.707)]),
+    "electronic": ("Electronic", [band("highpass", 30, 0, 0.707), band("lowshelf", 120, 4, 0.707),
+                       band("peak", 350, 0), band("peak", 1000, -2),
+                       band("peak", 3000, 0), band("highshelf", 9000, 3, 0.707)]),
+    "classical": ("Classical", [band("highpass", 25, 0, 0.707), band("lowshelf", 120, 0, 0.707),
+                       band("peak", 350, -1), band("peak", 1000, 0),
+                       band("peak", 3000, 1), band("highshelf", 9000, 1, 0.707)]),
+    "jazz": ("Jazz", [band("highpass", 30, 0, 0.707), band("lowshelf", 120, 2, 0.707),
+                       band("peak", 350, 1), band("peak", 1000, -1),
+                       band("peak", 3000, 1), band("highshelf", 9000, 1, 0.707)]),
+    "small_speakers": ("Small speakers", [band("highpass", 100, 0, 0.707), band("lowshelf", 120, -4, 0.707),
+                       band("peak", 350, -1), band("peak", 1000, 0),
+                       band("peak", 3000, 2), band("highshelf", 9000, 0, 0.707)]),
+    "soft_treble": ("Soft treble", [band("highpass", 30, 0, 0.707), band("lowshelf", 120, 0, 0.707),
+                       band("peak", 350, 0), band("peak", 1000, 0),
+                       band("peak", 3000, -1), band("highshelf", 9000, -4, 0.707)]),
+    "bass_light": ("Bass light", [band("highpass", 75, 0, 0.707), band("lowshelf", 120, -4, 0.707),
+                       band("peak", 350, -2), band("peak", 1000, 0),
+                       band("peak", 3000, 1), band("highshelf", 9000, 0, 0.707)]),
+})
+ORDER = tuple(PRESETS)  # stable cycle order for the previous/next controls
+
+
+def _num(value, low, high, default) -> float:
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    return max(low, min(high, number)) if math.isfinite(number) else default
+
+
+def clamp_band(raw) -> dict:
+    raw = raw if isinstance(raw, dict) else {}
+    kind = raw.get("type") if raw.get("type") in TYPES else "peak"
+    return {"type": kind,
+            "freq": _num(raw.get("freq"), FREQ_MIN, FREQ_MAX, 1000.0),
+            "gain": _num(raw.get("gain"), -GAIN_MAX_DB, GAIN_MAX_DB, 0.0) if kind in _GAINED else 0.0,
+            "q": _num(raw.get("q"), Q_MIN, Q_MAX, 0.707 if kind != "peak" else 1.0),
+            "on": raw.get("on", True) not in _OFF}
+
+
+def clamp(bands) -> list[dict]:
+    """1..MAX_BANDS valid bands; a malformed or too-short curve falls back to flat."""
+    if not isinstance(bands, (list, tuple)) or not (MIN_BANDS <= len(bands) <= MAX_BANDS):
+        return [dict(b) for b in PRESETS[DEFAULT][1]]
+    return [clamp_band(b) for b in bands]
+
+
+def normalize(name) -> str:
+    return name if isinstance(name, str) and name in PRESETS else DEFAULT
+
+
+def step_preset(name, step=1) -> str:
+    """Neighbouring preset, wrapping; a custom or unknown curve steps from flat."""
+    names = list(ORDER)
+    at = names.index(name) if name in names else 0
+    return names[(at + (1 if step >= 0 else -1)) % len(names)]
+
+
+def bands_for(name, custom=None) -> list[dict]:
+    return clamp(custom) if name == "custom" else clamp(PRESETS[normalize(name)][1])
+
+
+def _active(b) -> bool:
+    if not b["on"]:
+        return False
+    if b["type"] in _GAINED:
+        return abs(b["gain"]) >= 0.05
+    return True
+
+
+def _biquad(b, rate):
+    """RBJ cookbook coefficients ``(b0, b1, b2, a0, a1, a2)``, as FFmpeg's biquads use."""
+    w0 = 2 * math.pi * min(b["freq"], rate * 0.499) / rate
+    cos, alpha = math.cos(w0), math.sin(w0) / (2 * b["q"])
+    kind = b["type"]
+    if kind == "peak":
+        a = 10 ** (b["gain"] / 40)
+        return (1 + alpha * a, -2 * cos, 1 - alpha * a, 1 + alpha / a, -2 * cos, 1 - alpha / a)
+    if kind in ("lowshelf", "highshelf"):
+        a = 10 ** (b["gain"] / 40)
+        beta = 2 * math.sqrt(a) * alpha
+        if kind == "lowshelf":
+            return (a * ((a + 1) - (a - 1) * cos + beta), 2 * a * ((a - 1) - (a + 1) * cos),
+                    a * ((a + 1) - (a - 1) * cos - beta), (a + 1) + (a - 1) * cos + beta,
+                    -2 * ((a - 1) + (a + 1) * cos), (a + 1) + (a - 1) * cos - beta)
+        return (a * ((a + 1) + (a - 1) * cos + beta), -2 * a * ((a - 1) + (a + 1) * cos),
+                a * ((a + 1) + (a - 1) * cos - beta), (a + 1) - (a - 1) * cos + beta,
+                2 * ((a - 1) - (a + 1) * cos), (a + 1) - (a - 1) * cos - beta)
+    if kind == "highpass":
+        return ((1 + cos) / 2, -(1 + cos), (1 + cos) / 2, 1 + alpha, -2 * cos, 1 - alpha)
+    return ((1 - cos) / 2, 1 - cos, (1 - cos) / 2, 1 + alpha, -2 * cos, 1 - alpha)
+
+
+def _emitted_bands(name, custom) -> list[dict]:
+    """Resolve once and omit disabled, neutral and untouched edge filters."""
+    return [b for b in bands_for(name, custom) if _active(b)
+            and not (b["type"] == "highpass" and b["freq"] <= FREQ_MIN)
+            and not (b["type"] == "lowpass" and b["freq"] >= FREQ_MAX)]
+
+
+_GRID = tuple(FREQ_MIN * (FREQ_MAX / FREQ_MIN) ** (i / 95) for i in range(96))
+_HEADROOM_RATE = 48000
+
+
+def _section_db(sections, freq, rate) -> float:
+    """Summed magnitude (dB) of the cascaded biquads at ``freq`` Hz, before any preamp."""
+    w = 2 * math.pi * _num(freq, 1.0, rate / 2 - 1.0, 1000.0) / rate
+    z1 = complex(math.cos(w), -math.sin(w))
+    z2 = z1 * z1
+    total = 0.0
+    for b0, b1, b2, a0, a1, a2 in sections:
+        mag = abs((b0 + b1 * z1 + b2 * z2) / (a0 + a1 * z1 + a2 * z2))
+        total += 20 * math.log10(max(mag, 1e-9))
+    return total
+
+
+def _cascade_peak_db(sections, centres, rate) -> float:
+    """Peak of the cascade: coarse log grid plus band centres, then two zoom passes of 24
+    points around the best frequency so narrow high-Q overshoot is not stepped over."""
+    points = _GRID + centres
+    scored = [(_section_db(sections, f, rate), f) for f in points]
+    best, at = max(scored)
+    span = (FREQ_MAX / FREQ_MIN) ** (1 / 95)
+    for _ in range(2):
+        lo, hi = at / span, at * span
+        scored = [(_section_db(sections, lo * (hi / lo) ** (i / 23), rate), lo * (hi / lo) ** (i / 23))
+                  for i in range(24)]
+        top, where = max(scored)
+        if top > best:
+            best, at = top, where
+        span = span ** (1 / 8)
+    return best
+
+
+def _preamp_db(bands, rate=_HEADROOM_RATE) -> float:
+    """One canonical headroom: offset the larger of the biggest single boost and the peak
+    of the whole cascade's steady-state response, so stacked or overlapping boosts, and
+    high-Q shelf overshoot, cannot exceed unity. A bounded 96-point log grid plus each
+    band's own centre is evaluated; disjoint boosts keep the old largest-boost offset."""
+    boost = max([0.0] + [b["gain"] for b in bands if b["type"] in _GAINED])
+    if bands:
+        sections = [_biquad(b, rate) for b in bands]
+        boost = max(boost, _cascade_peak_db(sections, tuple(b["freq"] for b in bands), rate))
+    return -round(boost, 1) if boost >= 0.05 else 0.0  # within 0.05 dB: emitted at 0.1 dB steps
+
+
+def headroom_db(name=DEFAULT, custom=None, bypass=False) -> float:
+    """Preamp offset (dB) that keeps the cascade's steady-state peak at or below unity."""
+    return 0.0 if bypass else _preamp_db(_emitted_bands(name, custom))
+
+
+def response_db(freqs, name=DEFAULT, custom=None, bypass=False, rate=48000) -> list[float]:
+    """Magnitude (dB) of the exact chain ``filter_args`` emits, at each frequency in Hz.
+
+    Computed from the same biquad design FFmpeg uses, headroom included, so a plot of it
+    is the real response and not a sketch. Bypassed or neutral curves are exactly 0 dB.
+    """
+    emitted = [] if bypass else _emitted_bands(name, custom)
+    if not emitted:
+        return [0.0 for _ in freqs]
+    sections = [_biquad(b, rate) for b in emitted]
+    preamp = _preamp_db(emitted)
+    out = []
+    for freq in freqs:
+        total = preamp + _section_db(sections, freq, rate)
+        out.append(total)
+    return out
+
+
+def filter_args(name=DEFAULT, custom=None, bypass=False) -> list[str]:
+    """FFmpeg ``-af`` fragments; empty when bypassed or when nothing alters the signal."""
+    if bypass:
+        return []
+    bands = _emitted_bands(name, custom)
+    preamp = _preamp_db(bands)
+    chain = [f"volume={preamp:.1f}dB"] if preamp else []
+    for b in bands:
+        f, q = f"{b['freq']:.1f}", f"{b['q']:.3f}"
+        if b["type"] == "peak":
+            chain.append(f"equalizer=f={f}:t=q:w={q}:g={b['gain']:.1f}")
+        elif b["type"] in ("lowshelf", "highshelf"):
+            chain.append(f"{b['type']}=f={f}:t=q:w={q}:g={b['gain']:.1f}")
+        else:
+            chain.append(f"{b['type']}=f={f}:t=q:w={q}")
+    return chain

@@ -82,3 +82,72 @@ def test_invalid_case_alias_cannot_replace_safe_title():
     evidence = facts.extract(data)
     assert evidence["tags"]["title"] == "Example"
     assert "private.example" not in json.dumps(evidence)
+
+
+def test_content_evidence_accumulates_across_partial_and_finite_probes(tmp_path):
+    key = "qh:example"
+    index = MediaIndexStore(tmp_path)
+    first = {"size": 42, "tags": {"title": "Example", "genre": "Drama"},
+             "streams": [{"index": 0, "codec_type": "video", "codec_name": "hevc",
+                          "width": 1920, "color_transfer": "smpte2084"}]}
+    second = {"bit_rate": 4000, "tags": {"artist": "Example Artist"},
+              "streams": [{"index": 0, "codec_type": "video", "codec_name": "hevc",
+                           "height": 1080}]}
+    assert index.put_facts(key, first)
+    assert index.put_facts(key, second)
+    combined = MediaIndexStore(tmp_path).get_facts(key)
+    assert combined["size"] == 42 and combined["bit_rate"] == 4000
+    assert combined["tags"] == {"title": "Example", "genre": "Drama", "artist": "Example Artist"}
+    assert combined["streams"][0]["width"] == 1920
+    assert combined["streams"][0]["height"] == 1080
+    assert combined["streams"][0]["color_transfer"] == "smpte2084"
+    measured = MediaSummary(120, 0, 120, facts={"size": 43, "tags": {"title": "Measured"}})
+    assert index.put(key, measured)
+    assert index.put_facts(key, {"tags": {"album": "Soundtrack", "title": "Weak"},
+                                 "size": 999})
+    reopened = MediaIndexStore(tmp_path)
+    result = reopened.get(key)
+    assert (result.duration, result.start, result.end) == (120, 0, 120)
+    assert result == measured  # finite-summary API remains independent of the sidecar
+    enriched = reopened.get_facts(key)
+    assert enriched["size"] == 43
+    assert enriched["tags"] == {"title": "Measured", "genre": "Drama",
+                               "artist": "Example Artist", "album": "Soundtrack"}
+    assert enriched["streams"] == combined["streams"]
+    assert reopened.put(key, MediaSummary(121, 0, 121, facts={"format_name": "matroska,webm"}))
+    latest = reopened.get(key)
+    assert latest.duration == 121 and latest.facts["size"] == 43
+    latest_facts = reopened.get_facts(key)
+    assert latest_facts["tags"] == enriched["tags"]
+    assert latest_facts["streams"] == enriched["streams"]
+    assert latest_facts["format_name"] == "matroska,webm"
+    assert reopened.get_facts("qh:other") == {}
+    reopened.delete(key)
+    assert reopened.get(key) is None and reopened.get_facts(key) == {}
+
+
+def test_track_merge_requires_unambiguous_compatible_absolute_index():
+    base = {"streams": [{"index": 0, "codec_type": "video", "codec_name": "hevc", "width": 1920}]}
+    for invalid in (
+        [{"index": 0, "codec_type": "audio", "channels": 6}],
+        [{"index": 0, "codec_type": "video", "codec_name": "h264", "height": 720}],
+        [{"codec_type": "video", "codec_name": "hevc", "height": 720}],
+        [{"index": 0, "codec_type": "video", "height": 720},
+         {"index": 0, "codec_type": "video", "height": 1080}],
+    ):
+        assert facts.merge(base, {"streams": invalid}) == base
+    extra = {"streams": [{"index": 0, "codec_type": "video", "codec_name": "hevc", "height": 1080},
+                         {"index": 1, "codec_type": "audio", "codec_name": "aac", "channels": 2}]}
+    merged = facts.merge(base, extra)
+    assert merged["streams"] == [{**base["streams"][0], "height": 1080}, extra["streams"][1]]
+    assert "height" not in base["streams"][0]
+
+
+def test_accumulation_revalidates_private_and_bounded_facts():
+    primary = {"tags": {"title": "Example"}}
+    extra = {"tags": {"title": "https://private.example", "genre": "Drama"},
+             "filename": "secret", "size": True}
+    assert facts.merge(primary, extra) == {"tags": {"title": "Example", "genre": "Drama"}}
+    rows = [{"index": i, "codec_type": "audio"} for i in range(300)]
+    assert len(facts.merge({}, {"streams": rows})["streams"]) == facts.MAX_TRACKS
+    assert facts.merge({}, {}) == {}

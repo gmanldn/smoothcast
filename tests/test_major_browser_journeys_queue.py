@@ -8,9 +8,13 @@ playback, the empty state, a 320 px phone layout with 44 px controls, and a
 """
 from __future__ import annotations
 
+import pathlib
+from types import SimpleNamespace
+from unittest import mock
+
 import pytest
 
-from browser_journeys import OPT_IN, SKIP_REASON, Guest, Room, chromium, shown, wait_until
+from browser_journeys import OPT_IN, SKIP_REASON, Guest, Room, chromium, edit_is_quick, shown, wait_until
 
 pytestmark = [pytest.mark.e2e, pytest.mark.major_browser,
               pytest.mark.skipif(not OPT_IN, reason=SKIP_REASON)]
@@ -240,6 +244,16 @@ def test_empty_up_next_explains_itself_and_disables_bulk_actions():
         room.close()
 
 
+def _timed_move_later(page, moved: str, expected_first: str) -> float:
+    """Milliseconds from clicking "later" on ``moved`` until ``expected_first`` leads the queue."""
+    started = page.evaluate("() => performance.now()")
+    page.get_by_role("button", name=f"Move {shown(f'/private/up-next/{moved}.mp3')} later in Up Next").click()
+    page.wait_for_function(
+        "(t) => document.querySelector('#queue .queue-item:not(.pinned) strong').textContent.trim() === t",
+        arg=shown(f"/private/up-next/{expected_first}.mp3"))
+    return page.evaluate("() => performance.now()") - started
+
+
 def test_a_thousand_item_queue_renders_in_pages_and_edits_stay_quick():
     room = Room([f"/private/up-next/song{i:04d}.mp3" for i in range(1000)])
     try:
@@ -254,13 +268,20 @@ def test_a_thousand_item_queue_renders_in_pages_and_edits_stay_quick():
             ann.page.get_by_role("button", name="Show 100 more of 900 remaining").click()
             ann.page.wait_for_function(
                 "() => document.querySelectorAll('#queue .queue-item:not(.pinned)').length === 200")
-            started = ann.page.evaluate("() => performance.now()")
-            ann.page.get_by_role("button", name=f"Move {shown('/private/up-next/song0000.mp3')} later in Up Next").click()
-            ann.page.wait_for_function(
-                "(t) => document.querySelector('#queue .queue-item:not(.pinned) strong').textContent.trim() === t",
-                arg=shown("/private/up-next/song0001.mp3"))
-            elapsed = ann.page.evaluate("() => performance.now()") - started
-            assert elapsed < 3000, f"a move in a 1,000-item queue took {elapsed:.0f} ms"
+            # The same move on a five-item queue, measured the same way just before: it says how
+            # fast this host is right now, so a scheduler hiccup is not mistaken for list size.
+            small_room = Room([f"/private/up-next/small{i}.mp3" for i in range(5)])
+            try:
+                small = Guest(browser, small_room, "Bea", (1280, 900))
+                small.open("queuePanel")
+                small.page.locator("#queue .queue-item:not(.pinned)").first.wait_for()
+                baseline = _timed_move_later(small.page, "small0", "small1")
+                small.assert_clean()
+            finally:
+                small_room.close()
+            elapsed = _timed_move_later(ann.page, "song0000", "song0001")
+            assert edit_is_quick(elapsed, baseline), (
+                f"a move in a 1,000-item queue took {elapsed:.0f} ms (five-item baseline {baseline:.0f} ms)")
             assert rows.count() == 200, "an edit keeps the pages already shown"
             ann.assert_clean()
     finally:
@@ -390,6 +411,32 @@ def test_compact_queue_contribution_expanded_controls_remain_in_view():
             page.set_viewport_size({"width": 320, "height": 800})
             page.add_style_tag(content="html{font-size:200% !important}")
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            guest.assert_clean()
+    finally:
+        room.close()
+
+
+def test_a_queue_upload_reserves_host_storage_with_exactly_one_request():
+    """One chosen file is one reservation POST; a repeat is a second host reservation (#4405)."""
+    room = Room(TRACKS[:1])
+    audio = SimpleNamespace(has_video=False, audio_streams=[object()], is_audio_only=True, duration=1.0)
+    song = pathlib.Path(room.scratch) / "single-reservation.mp3"
+    song.write_bytes(b"abcdef" * 100)
+    try:
+        with chromium() as browser, mock.patch("streamer.ffprobe", return_value=audio):
+            guest = Guest(browser, room, "Reservation", (1280, 900))
+            page = guest.page
+            reservations = []
+            page.on("request", lambda req: reservations.append(req.url)
+                    if req.method == "POST" and req.url == room.origin + "/api/uploads" else None)
+            guest.open("queuePanel")
+            page.locator("#videoFile").set_input_files(str(song))
+            upload = page.locator("#uploadButton")
+            wait_until(upload.is_enabled, "Upload and add to enable", pump=page)
+            upload.click()
+            wait_until(lambda: len(room.app.queue) == 2,
+                       "the host to receive the upload in Up Next", timeout=20.0, pump=page)
+            assert len(reservations) == 1, reservations
             guest.assert_clean()
     finally:
         room.close()

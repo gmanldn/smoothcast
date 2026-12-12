@@ -31,6 +31,16 @@ READ_ONLY = {
 FOREIGN_APP = "233637DE"
 FOREIGN_MEDIA = "http://127.0.0.1/external-synthetic.mp4"
 
+def launch_and_wait(cast, app_id):
+    """Start an app and wait until the receiver reports it running.
+
+    play_media sends its own LAUNCH when the client has not yet seen the app, so a
+    slow runner would add a second state-changing call (#6100).
+    """
+    cast.start_app(app_id)
+    assert wait_for(lambda: cast.app_id == app_id), "receiver never reported the app"
+
+
 
 def test_native_cast_matrix_covers_all_profiles():
     assert set(PROFILE_IDS) == set(PROFILES)
@@ -145,7 +155,7 @@ def test_native_cast_observes_external_session_without_taking_control():
                 tries=1, retry_wait=.1, timeout=1,
             )
             external_cast.wait(timeout=2)
-            external_cast.start_app("CC1AD845")
+            launch_and_wait(external_cast, "CC1AD845")
             external_cast.media_controller.play_media(
                 FOREIGN_MEDIA, "video/mp4", title="External synthetic session",
             )
@@ -278,7 +288,7 @@ def test_native_cast_recovers_after_stale_media_session_event():
                 tries=1, retry_wait=.1, timeout=1,
             )
             external_cast.wait(timeout=2)
-            external_cast.start_app("CC1AD845")
+            launch_and_wait(external_cast, "CC1AD845")
             external_cast.media_controller.play_media(
                 media_url, "video/mp4", title="Current synthetic session",
             )
@@ -362,7 +372,7 @@ def test_native_cast_recovers_after_delayed_prior_content_status():
                 tries=1, retry_wait=.1, timeout=1,
             )
             external_cast.wait(timeout=2)
-            external_cast.start_app("CC1AD845")
+            launch_and_wait(external_cast, "CC1AD845")
             external_cast.media_controller.play_media(
                 current_url, "video/mp4", title="Current generation synthetic media",
             )
@@ -530,3 +540,22 @@ def test_native_cast_observes_seek_capability_change_and_recovers():
             (NS_MEDIA, "SEEK"),
         ]
         assert [call for call in observed if call not in READ_ONLY] == expected_changes
+
+
+def test_a_slow_launch_report_still_means_one_launch_call():
+    with FakeCastReceiver(profile="chromecast-with-google-tv", advertise=False) as receiver:
+        receiver.delay_command("LAUNCH", 0.4)
+        cast = pychromecast.get_chromecast_from_host(
+            (receiver.host, receiver.port, uuid.uuid4(), receiver.profile, "External"),
+            tries=1, retry_wait=.1, timeout=1,
+        )
+        try:
+            cast.wait(timeout=2)
+            launch_and_wait(cast, "CC1AD845")
+            cast.media_controller.play_media("http://127.0.0.1/slow.mp4", "video/mp4")
+            assert wait_for(lambda: any(data.get("type") == "LOAD" for _ns, data in receiver.calls))
+        finally:
+            cast.disconnect(timeout=1)
+        with receiver._lock:
+            launches = [data for _ns, data in receiver.calls if data.get("type") == "LAUNCH"]
+        assert len(launches) == 1

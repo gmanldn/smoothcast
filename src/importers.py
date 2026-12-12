@@ -18,6 +18,7 @@ import argparse
 from collections import defaultdict
 from collections.abc import Iterable
 import csv
+import io
 from dataclasses import dataclass, field
 import itertools
 import json
@@ -97,7 +98,7 @@ def parse_jellyfin(path: Path) -> list[Record]:
     """Jellyfin/Emby ``/Items`` JSON (``{"Items": [...]}`` or a bare list)."""
     try:
         payload = json.loads(_read_bounded(path).decode("utf-8-sig"))
-    except (UnicodeError, ValueError) as exc:
+    except (UnicodeError, ValueError, RecursionError) as exc:
         raise ImportError_(f"{path} is not Jellyfin JSON: {exc}") from exc
     items = payload.get("Items") if isinstance(payload, dict) else payload
     if not isinstance(items, list) or not all(isinstance(i, dict) for i in items):
@@ -142,7 +143,7 @@ def parse_plex(path: Path) -> list[Record]:
         text = _read_bounded(path).decode("utf-8-sig")
     except UnicodeError as exc:
         raise ImportError_(f"{path} is not UTF-8 CSV: {exc}") from exc
-    reader = csv.DictReader(text.splitlines())
+    reader = csv.DictReader(io.StringIO(text, newline=""))
     headers = {h.strip().lower(): h for h in (reader.fieldnames or []) if h}
     column = {key: next((headers[n] for n in names if n in headers), None)
               for key, names in _PLEX_COLUMNS.items()}
@@ -339,10 +340,8 @@ def _save(config_file: Path, report: Report) -> int:
 
 
 def _library_folders(config_file: Path) -> list[Path]:
-    try:
-        raw = json.loads(config_file.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return []
+    import config_read
+    raw = config_read.read_config(config_file)
     folders = raw.get("library_folders") if isinstance(raw, dict) else None
     result = []
     for entry in folders if isinstance(folders, list) else []:

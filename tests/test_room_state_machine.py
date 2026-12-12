@@ -136,7 +136,7 @@ class SharedRoomMachine(RuleBasedStateMachine):
         if item == current:  # #324: Play now on the current item never restarts it
             assert reply == ALREADY_PLAYING and self.host.played == before
         else:
-            assert reply == "Playback requested; waiting for the room receiver."
+            assert reply == "Playback requested; waiting for the TV or speaker."
             assert self.host.played[-1] == (item, 0.0)
 
     @precondition(lambda self: bool(self.participants) and bool(self.model_queue))

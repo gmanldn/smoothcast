@@ -12,7 +12,7 @@ import notifications
 
 CSS = """
 #toastRegion{position:fixed;right:12px;bottom:12px;z-index:60;display:flex;flex-direction:column;gap:8px;max-width:min(92vw,360px)}
-#toastRegion .toast{display:flex;gap:10px;align-items:center;padding:10px 12px;border-radius:var(--sc-radius-md,10px);
+#toastRegion .toast{display:flex;gap:10px;align-items:center;padding:10px 12px;border-radius:var(--sc-radius-md,14px);
 background:#16243a;color:#eef3fa;box-shadow:0 8px 28px rgba(0,0,0,.35);border-left:4px solid #3b82f6;animation:toastIn .18s ease-out}
 #toastRegion .toast[data-kind="error"]{border-left-color:#ef4444}
 #toastRegion .toast[data-kind="warn"]{border-left-color:#f59e0b}

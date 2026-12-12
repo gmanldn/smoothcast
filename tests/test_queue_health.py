@@ -230,5 +230,61 @@ def test_report_breaks_blocked_age_down_by_reason_separately_from_latency(monkey
     assert "blocked age by reason (open PRs, since creation):" in out
     assert "  2 x draft; review blocker before admission: max 50 min" in out
     assert "  2 x queued; coordinator outcome not established: max 7 min" in out
-    assert "  1 x not queued; review handoff: max 9 min" in out
+    assert "  1 x not queued; review handoff (missing sc-integration-ready): max 9 min" in out
     assert any(line.startswith("integration latency") and "max 40 min" in line for line in out)
+
+
+def test_main_prints_the_report_instead_of_nothing():
+    printed = []
+    assert q.main(lambda path: [], printed.append) == 0
+    assert printed and "integration queue: empty" in printed[0]
+
+
+def test_missing_handoff_and_conflict_escalate_without_misclassifying_draft(tmp_path):
+    memo = tmp_path / "memo.json"
+    memo.write_text(json.dumps({"5": {"head": "a" * 40}}))
+
+    def pr(n, age, labels=(), draft=False):
+        return {**row(age, n, labels=labels), "draft": draft,
+                "head": {"sha": "a" * 40, "ref": f"sc/issue-{n}-work",
+                         "repo": {"full_name": "gmanldn/smoothcast"}},
+                "base": {"ref": "develop"}}
+
+    rows = [pr(1, 9), pr(2, 10), pr(3, 30), pr(4, 45, draft=True),
+            pr(5, 31, labels=(q.LABEL,)), pr(6, 45, labels=(q.LABEL,))]
+    lines = q.recovery_lines(lambda _: rows, NOW, memo)
+    by_number = {int(line.split("#", 1)[1].split()[0]): line for line in lines[1:]}
+    assert "missing sc-integration-ready" in by_number[1] and "INVESTIGATE" not in by_number[1]
+    assert "INVESTIGATE" in by_number[2] and "missing sc-integration-ready" in by_number[2]
+    assert "ESCALATE" in by_number[3] and "missing sc-integration-ready" in by_number[3]
+    assert "ESCALATE" not in by_number[4] and "draft" in by_number[4]
+    assert "ESCALATE" in by_number[5] and "exact-head conflict" in by_number[5]
+    assert "ESCALATE" not in by_number[6] and "queued" in by_number[6]
+
+
+def test_partial_inventory_failure_preserves_ready_summary_and_latency(monkeypatch, tmp_path):
+    monkeypatch.setattr(q, "_memo_path", lambda: tmp_path / "missing")
+    monkeypatch.setattr(q, "coordinator_reason", lambda: None)
+    def fetch(path):
+        if "/issues?" in path:
+            return [row(1)]
+        if "state=open" in path:
+            raise RuntimeError("PR API unavailable")
+        return []
+    out = q.report(fetch, NOW)
+    assert out[0] == "integration queue: 1 ready PR, oldest 1 min"
+    assert "PR recovery inventory: unavailable (RuntimeError)" in out
+    assert "integration latency: no recent integrated PRs" in out
+
+
+def test_draft_with_matching_conflict_memo_stays_draft_and_never_routes_to_recovery(tmp_path):
+    """Authority fence (#5403): a draft is a review blocker even when its head matches a memo."""
+    memo = tmp_path / "memo.json"
+    memo.write_text(json.dumps({"9": {"head": "d" * 40}}))
+    pr = {**row(45, 9, labels=(q.LABEL,)), "draft": True,
+          "head": {"sha": "d" * 40, "ref": "sc/issue-9-work", "repo": {"full_name": "gmanldn/smoothcast"}},
+          "base": {"ref": "develop"}}
+    inventory, conflicts, _blocked = q._recovery_snapshot(lambda _: [pr], NOW, memo)
+    assert "draft; review blocker" in inventory[1]
+    assert "exact-head conflict" not in inventory[1]
+    assert not any("#9" in line for line in conflicts)

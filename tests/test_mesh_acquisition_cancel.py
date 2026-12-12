@@ -91,3 +91,24 @@ def test_stale_generation_cancel_does_not_discard_the_current_download(tmp_path)
         assert (tmp_path / "w" / "remote" / job).exists()
     finally:
         srv.close()
+
+
+def test_cancel_retries_while_a_revoked_sender_still_holds_the_file(tmp_path, monkeypatch):
+    import mesh_acquisition_executor as mae
+    srv, ledger, host, ex, worker, th, offers, delivered = rig(tmp_path)
+    try:
+        job, _, _ = host.submit("0123456789abcdef01234567", "youtube", VIDEO, offers, 10, 0.0)
+        ex.join()
+        real, attempts = mae.shutil.rmtree, []
+
+        def busy_twice(path, ignore_errors=False):
+            attempts.append(path)
+            if len(attempts) > 2:           # the first two removals meet a sharing violation and do nothing
+                real(path, ignore_errors=ignore_errors)
+
+        monkeypatch.setattr(mae.shutil, "rmtree", busy_twice)
+        monkeypatch.setattr(mae, "REMOVE_DELAYS", (0.0, 0.0, 0.0, 0.0))
+        assert host.cancel(job) is True
+        assert not (tmp_path / "w" / "remote" / job).exists() and len(attempts) == 3
+    finally:
+        srv.close()

@@ -67,7 +67,7 @@ class CastPathMixin:
             return reason
         if not self._device().strip():
             trace_stage("rejected", code=400)
-            reason = "Choose a room receiver before casting"
+            reason = "Choose a TV or speaker before casting"
             self.toast(reason, error=True)
             return reason
         self._last_cast_path = path  # for the failure toast's one-click retry
@@ -86,7 +86,7 @@ class CastPathMixin:
         self._finished_handled = False
         device = self._device()
         self._cast_feedback = {"receiver": device, "state": "preparing",
-                               "message": "Preparing media and connecting to the room receiver."}
+                               "message": "Preparing media and connecting to the TV or speaker."}
         renderer = self._dlna_renderer(device)
         reliability_metrics.start_attempt(self, "dlna" if renderer is not None else "cast")
         cancel = threading.Event()
@@ -100,7 +100,7 @@ class CastPathMixin:
         self._refresh_controls()
         if device.startswith("DLNA · ") and renderer is None:
             trace_stage("rejected", code=404)
-            reason = "DLNA receiver is not currently discovered; scan your network again"
+            reason = "That TV or speaker is not currently discovered; scan your network again"
             self._cast_preflight_failed(reason)
             return reason
         device_ip = self._device_host(device)
@@ -137,8 +137,10 @@ class CastPathMixin:
         audio_track = requested_audio if type(requested_audio) is int and requested_audio >= 0 else -1
         learned = receiver_memory.ReceiverMemory(CONFIG_DIR / receiver_memory.STATE_NAME)
         picture_config = picture_adjustments.for_path(cfg, path)
+        master_filters = (streamer.master_strip_filters(typed.audio)
+                          if typed.audio.strip_mode == "manual" else [])
         use_direct = (
-            bool(cfg["direct"]) and cfg["audio"] == "original"
+            not master_filters and bool(cfg["direct"]) and cfg["audio"] == "original"
             and speed == 1.0 and rotation == 0 and audio_track < 0 and not adelay
             and not picture_adjustments.active(picture_config)
             and not getattr(self, "_portal_early", False)
@@ -152,7 +154,7 @@ class CastPathMixin:
         def work():
             nonlocal resolved_subs
             if cancel.is_set():
-                raise streamer.StreamError("Cast cancelled before receiver handoff")
+                raise streamer.StreamError("Cast cancelled before handoff to the TV or speaker")
             # These bounded, read-only checks do not depend on one another.
             # Collect in their former order so simultaneous failures keep a
             # predictable user-facing cause.
@@ -163,7 +165,7 @@ class CastPathMixin:
                 try:
                     scope.check()
                     if cancel.is_set():
-                        raise streamer.StreamError("Cast cancelled before receiver handoff")
+                        raise streamer.StreamError("Cast cancelled before handoff to the TV or speaker")
                     value = function()
                     trace_stage(completed_stage)
                     return value, None
@@ -176,7 +178,7 @@ class CastPathMixin:
                 while not future.done():
                     if cancel.is_set():
                         scope.cancel()
-                        raise streamer.StreamError("Cast cancelled before receiver handoff")
+                        raise streamer.StreamError("Cast cancelled before handoff to the TV or speaker")
                     if scope.cancelled:
                         scope.cancel()
                         raise streamer.StreamError("Cast preflight exceeded its 35 second deadline")
@@ -222,7 +224,7 @@ class CastPathMixin:
             finally:
                 scope.cancel()
             if cancel.is_set():
-                raise streamer.StreamError("Cast cancelled before receiver handoff")
+                raise streamer.StreamError("Cast cancelled before handoff to the TV or speaker")
             burn = subs_path is not None and (
                 bool(cfg["burn_subs"]) or subs_path.suffix.lower() not in streamer.CAST_SUBTITLE_EXTS
                 or delay != 0 or preset != subtitle_style.DEFAULT
@@ -268,16 +270,19 @@ class CastPathMixin:
                         self._preflight_ok.clear()
                     self._preflight_ok.add(fingerprint)
             if renderer is not None:
+                if master_filters:
+                    raise UserFacingError("Manual master EQ requires a Cast encoder; reset tone or choose a Cast TV or speaker.",
+                                          code="cast.settings_unsupported")
                 if speed != 1.0 or rotation != 0:
                     raise UserFacingError(
-                        "This receiver needs normal speed and unrotated video. Reset those settings and try again.",
+                        "This TV or speaker needs normal speed and unrotated video. Reset those settings and try again.",
                         code="cast.settings_unsupported",
                     )
                 try:
                     media_type = dlna.negotiate_media_type(renderer)
                 except dlna.DlnaError as exc:
                     raise UserFacingError(
-                        "The receiver advertises no supported MP4 or MPEG-TS format. Choose another receiver.",
+                        "This TV or speaker has no supported MP4 or MPEG-TS format. Choose another TV or speaker.",
                         code="cast.no_supported_format",
                     ) from exc
                 if cancel.is_set():
@@ -297,7 +302,7 @@ class CastPathMixin:
                     previous.stop_owned_hls(device, previous_state.stream_url)
                 previous.stop(device, send_stop=previous.mode == "dlna")
             if cancel.is_set():
-                raise streamer.StreamError("Cast cancelled before receiver handoff")
+                raise streamer.StreamError("Cast cancelled before handoff to the TV or speaker")
             if self._closing:
                 raise streamer.StreamError("Cast cancelled because SmoothCast is closing")
             session = dlna.Session() if renderer is not None else streamer.Session()
@@ -322,7 +327,7 @@ class CastPathMixin:
                             and playback_state.direct_session_matches(observed, title)
                         )
                     session.stop(device, send_stop=send_stop)
-                    raise streamer.StreamError("Cast cancelled during receiver handoff")
+                    raise streamer.StreamError("Cast cancelled during handoff to the TV or speaker")
 
             try:
                 if renderer is not None:
@@ -426,6 +431,7 @@ class CastPathMixin:
                         audio_delay_ms=adelay,
                         music_autogain=music_enabled,
                         picture_config=picture_config,
+                        **({"master_strip": typed.audio} if master_filters else {}),
                         cancel=cancel,
                     )
                 except streamer.StreamError as exc:
@@ -499,7 +505,7 @@ class CastPathMixin:
                 )
                 return
             self._cast_feedback = {"receiver": device, "state": "confirmed",
-                                   "message": "Receiver confirmed playback."}
+                                   "message": "The TV or speaker confirmed playback."}
             self._cast_starting = False
             self._dlna_cancel = None
             if self._closing:
@@ -543,6 +549,10 @@ class CastPathMixin:
                 gain = session.state.audio_gain_db if session.state else 0.0
                 chain, hint = streamer.monitor_summary(
                     profile, gain, streamer.state_loudness(session.state))
+                if master_filters:
+                    emitted = getattr(session, "audio_chain", None)
+                    chain = list(emitted) if isinstance(emitted, list) else chain + master_filters
+                    hint += " · Manual master EQ"
             else:
                 chain = []
                 hint = ("DLNA progressive MP4"

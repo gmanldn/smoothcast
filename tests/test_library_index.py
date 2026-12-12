@@ -400,3 +400,11 @@ def test_non_utf8_filename_is_indexed_and_scan_stays_complete(tmp_path, monkeypa
                     str(root / "ok.mkv"): hashlib.sha256(b"fine").hexdigest()}
     again = index.scan(root, db)
     assert again["reused"] == 2 and again["hashed"] == 0
+
+
+def test_db_open_uses_bounded_background_budget(tmp_path):
+    connection = index._db_open(tmp_path / "library.sqlite3")
+    try:
+        assert connection.execute("PRAGMA busy_timeout").fetchone()[0] == 5000
+    finally:
+        connection.close()

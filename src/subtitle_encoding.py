@@ -115,7 +115,8 @@ def cue_preview(source: Path) -> str:
         cue = match[0].split(",", 9)[-1] if match and match[0].count(",") >= 9 else ""
         cue = re.sub(r"\{[^}]*\}", "", cue).replace(r"\N", " ").replace(r"\n", " ")
     else:
-        match = re.search(r"(?m)^\s*\d[\d:.,]+[ \t]+-->[^\n]*\n([^\n]+)", text)
+        # Blank-line runs must not be re-scanned from every line start (quadratic).
+        match = re.search(r"(?m)^[ \t]*\d[\d:.,]+[ \t]+-->[^\n]*\n([^\n]+)", text)
         cue = match[1] if match else ""
     return " ".join(re.sub(r"<[^>]*>", "", cue).split())[:120]
 

@@ -92,7 +92,7 @@ for(const d of [{state:"current"},{state:"available"},{state:"deferred",needs_re
   window.scUpdateSnapshot={at:now-4000,d};$("recoveryStrip").hidden=true;renderRecoveryStrip(false,"");
   assert.equal($("recoveryStrip").hidden,false,d.state+" is not a rollover");
 }
-window.scUpdateSnapshot={at:now-90000,d:{state:"updating"}};$("recoveryStrip").hidden=true;
+window.scUpdateSnapshot={at:now-241000,d:{state:"updating"}};$("recoveryStrip").hidden=true;
 renderRecoveryStrip(false,"");
 assert.equal($("recoveryStrip").hidden,false,"rollover gave up: recovery help returns");
 assert.match($("recoveryLine").textContent,/^Restarting for an update to v2\.6\.351/);
@@ -180,5 +180,45 @@ console.log("ok");
 @pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
 def test_short_mesh_handoff_is_silent_but_sustained_failure_is_visible():
     result = subprocess.run(["node", "-e", HARNESS + BLOCK + NOTICE_SCENARIO],
+                            capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0 and result.stdout.strip() == "ok", result.stderr + result.stdout
+
+
+GRACE_FENCE_SCENARIO = r"""
+let stalePage=false,statusFailures=1;
+const errors=[];
+function showError(id,message){errors.push([id,message])}
+$("dashboard").hidden=false;
+window.scBootPending=()=>false;
+// A callback whose notice was cancelled while failures continue must stay silent.
+reportRoomInterruption("","cancelled");
+const cancelled=timers.at(-1);
+cancelRecoveryNotice();
+now=cancelled[0];cancelled[1]();
+assert.equal($("recoveryStrip").hidden,true,"cancelled notice");
+assert.deepEqual(errors,[]);
+// A room that recovered inside the grace interval never shows the notice.
+reportRoomInterruption("","recovered");
+const recovered=timers.at(-1);
+statusFailures=0;
+now=recovered[0];recovered[1]();
+assert.equal($("recoveryStrip").hidden,true,"recovered room");
+assert.deepEqual(errors,[]);
+// A hidden dashboard (left or expired room) is never alarmed by a late callback.
+statusFailures=1;
+cancelRecoveryNotice();
+reportRoomInterruption("","left");
+const left=timers.at(-1);
+$("dashboard").hidden=true;
+now=left[0];left[1]();
+assert.equal($("recoveryStrip").hidden,true,"hidden dashboard");
+assert.deepEqual(errors,[]);
+console.log("ok");
+"""
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
+def test_a_late_grace_callback_stays_silent_when_cancelled_recovered_or_left():
+    result = subprocess.run(["node", "-e", HARNESS + BLOCK + GRACE_FENCE_SCENARIO],
                             capture_output=True, text=True, timeout=30)
     assert result.returncode == 0 and result.stdout.strip() == "ok", result.stderr + result.stdout

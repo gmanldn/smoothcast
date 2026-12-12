@@ -19,6 +19,7 @@ import json
 import math
 import re
 import secrets
+import select
 import socket
 import sys
 import threading
@@ -32,6 +33,7 @@ import lan_guard
 import latency_stats
 import cast_first_paint
 import portal_upload_reuse
+import portal_command_ack
 import portal_commands
 import room_policy
 from portal_errors import PortalError as PortalError, PortalRequestError as PortalRequestError
@@ -80,6 +82,7 @@ import portal_pool
 import portal_survey
 import portal_survey_panel
 import portal_audio_panel
+import portal_video_panel
 import portal_pool_panel
 import portal_queue_http
 import queue_duplicate
@@ -280,7 +283,7 @@ def page_build() -> str:
     return version.__version__ + "-" + hashlib.sha256(
         (_page_template() + portal_screen_page.panel_html() + portal_mesh_panel.panel_html()
          + portal_network_panel.panel_html() + portal_pool_panel.panel_html()
-         + portal_audio_panel.panel_html()
+         + portal_audio_panel.panel_html() + portal_video_panel.panel_html()
          + portal_survey_panel.panel_html() + shortcut_map.browser_json()).encode("utf-8")
     ).hexdigest()[:12]
 
@@ -299,7 +302,7 @@ def _page(*, room_name: object = None, pin_required: bool | None = None,
     markup = markup.replace("<!--SC_NETWORK_PANEL-->", portal_network_panel.panel_html(), 1)
     markup = markup.replace("<!--SC_SCREENS_PANEL-->", portal_screen_page.panel_html(), 1)
     markup = markup.replace(dashboard_close, portal_pool_panel.panel_html() + portal_audio_panel.panel_html()
-                            + portal_survey_panel.panel_html()
+                            + portal_video_panel.panel_html() + portal_survey_panel.panel_html()
                             + dashboard_close, 1)
     markup = markup.replace("</head><body>", portal_pwa.REGISTER_HEAD + "</head><body>", 1)
     # With a House PIN the owner's page stays byte-identical to a guest's (#3421), so no offer there.
@@ -348,6 +351,7 @@ class _PortalHTTPServer(ThreadingHTTPServer):
                  hostname: str | None = None,
                  commands: portal_commands.CommandDispatcher | None = None,
                  fence: portal_commands.CommandFence | None = None,
+                 ack: portal_command_ack.PortalCommandAck | None = None,
                  peer_directory: peer_discovery.PeerDirectory | None = None,
                  room: portal_room.PortalRoom | None = None, room_name: object = None,
                  listener=None) -> None:
@@ -379,7 +383,7 @@ class _PortalHTTPServer(ThreadingHTTPServer):
         self.clock = clock
         self.fence = fence or portal_commands.CommandFence(clock=clock)
         self.commands = commands or portal_commands.CommandDispatcher(
-            self._apply_default_command, fence=self.fence, clock=clock)
+            self._apply_default_command, fence=self.fence, clock=clock, ack=ack)
         self.request_limiter = portal_commands.ParticipantRateLimiter(clock=clock)
         self.pin_required = bool(pin_required)
         self.status_snapshot = status_snapshot
@@ -1319,8 +1323,18 @@ class _Handler(BaseHTTPRequestHandler):
         # moving playhead is ignored like the room's own.
         screen_rows = tuple(tuple((k, v) for k, v in row.items() if k != "position")
                             for row in screens.snapshot()) if screens is not None else ()
+        # PeerDirectory snapshots are part of /api/status and /api/events too.
+        # Include their bounded public records so joins, endpoint/capability
+        # changes and departures wake SSE without waiting for the resend timer.
+        directory = getattr(self.server, "peer_directory", None)
+        peer_rows = tuple(
+            tuple((name, tuple(value) if isinstance(value, list) else value)
+                  for name, value in sorted(row.items()))
+            for row in (directory.snapshot() if directory is not None else ())
+            if isinstance(row, dict))
         return (fields, recovery, items, self.server.room.seq, jobs.revision() if jobs is not None else 0,
-                activity.revision() if activity is not None else 0, transfers, screen_rows)
+                activity.revision() if activity is not None else 0, transfers, screen_rows,
+                directory is not None, peer_rows)
 
     def _events(self) -> None:
         """GET /api/events: server-sent room state, one event per change (#316 slice 1)."""
@@ -1338,6 +1352,18 @@ class _Handler(BaseHTTPRequestHandler):
             return self._serve_events(session_token, participant_id)
         finally:
             self.server.release_event_stream(participant_id)
+
+    def _client_gone(self) -> bool:
+        """Has the event-stream client closed its end? A stream sends nothing after its request.
+
+        Without this a vanished phone holds its slot until the next ping write fails
+        (EVENT_PING_SECONDS), and its immediate reconnect is refused with 429.
+        """
+        try:
+            readable, _, _ = select.select([self.connection], [], [], 0)
+            return bool(readable) and self.connection.recv(1, socket.MSG_PEEK) == b""
+        except (OSError, ValueError):
+            return True
 
     def _serve_events(self, session_token: str | None, participant_id: str) -> None:
         # Capture the wake cursor BEFORE building the first payload. A newer
@@ -1389,7 +1415,7 @@ class _Handler(BaseHTTPRequestHandler):
                         return
                 elif server.stopping.wait(EVENT_POLL_SECONDS):
                     return
-                if server.session_participant(self._cookie_token()) is None:
+                if server.session_participant(self._cookie_token()) is None or self._client_gone():
                     return
                 now = clock()
                 seen, version = version, self._status_version()
@@ -1495,7 +1521,7 @@ class _Handler(BaseHTTPRequestHandler):
             raise PortalRequestError(413, "Request is too large")
         try:
             value = json.loads(self.rfile.read(length).decode("utf-8") if length else "{}")
-        except (ValueError, UnicodeDecodeError) as exc:
+        except (ValueError, UnicodeDecodeError, RecursionError) as exc:
             raise PortalRequestError(400, "Request must be JSON") from exc
         if not isinstance(value, dict):
             raise PortalRequestError(400, "Request must be a JSON object")
@@ -2770,7 +2796,7 @@ __SC_ROOM_NAV__
 <p id="recoveryBanner" role="status" aria-live="polite" hidden></p><button type="button" id="recoverCast" class="secondary" hidden></button>
 <div id="quickCastCard" role="group" aria-labelledby="quickCastHeading">
 <h3 id="quickCastHeading">Cast &amp; add</h3>
-<div class="actions"><button id="uploadCastNow" data-entry-action="true" class="primary-action" type="button" aria-describedby="quickCastStatus" title="Choose a local media file, then confirm the destination before requesting immediate playback.">Choose a file to cast</button>__SC_OPEN_LOCAL_BUTTON__<a href="#screensPanel" id="homeChooseScreen" data-entry-action="true" title="Open Screens in Mesh to inspect and select the room's playback destination.">Choose a TV or speaker</a><button id="homeAddToggle" data-entry-action="true" class="secondary" type="button" aria-expanded="false" aria-controls="homeActions" title="Add files, links or media from the library to Up Next">Add to Up Next</button><button id="identifyExternal" data-entry-action="true" class="secondary" type="button" aria-describedby="externalAcquireStatus" disabled title="Identify the media playing from another app and find an exact available copy or authorised download; choose a match if more than one is possible.">ID External Stream &amp; Download Automatically</button></div>
+<div class="actions"><button id="uploadCastNow" data-entry-action="true" class="primary-action" type="button" aria-describedby="quickCastStatus" title="Choose a local media file, then confirm the destination before requesting immediate playback.">Choose a file to cast</button>__SC_OPEN_LOCAL_BUTTON__<a href="#screensPanel" id="homeChooseScreen" data-entry-action="true" title="Open Screens in Mesh to inspect and select the room's playback destination.">Choose a TV or speaker</a><button id="homeAddToggle" data-entry-action="true" class="secondary" type="button" aria-expanded="false" aria-controls="homeActions" title="Add files, links or media from the library to Up Next">Add to Up Next</button><button id="identifyExternal" data-entry-action="true" aria-label="ID External Stream &amp; Download Automatically" class="secondary" type="button" aria-describedby="externalAcquireStatus" disabled title="Identify the media playing from another app and find an exact available copy or authorised download; choose a match if more than one is possible.">ID Stream &amp; Download</button></div>
 <p id="externalAcquireStatus" class="field-hint" role="status" aria-live="polite" hidden title="Result of identifying media from another app or requesting a download; this does not confirm the download is complete."></p>
 <p id="quickCastStatus" class="field-hint" role="status" aria-live="polite" title="The selected destination is checked before a file is sent.">Choose a file or add media. Casting confirms the destination before sending.</p>
 </div>
@@ -2781,9 +2807,9 @@ __SC_ROOM_NAV__
 <a class="home-action" id="homeFind" href="#findPanel" title="Search the house libraries and YouTube"><span class="home-icon" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg></span><strong>Find something</strong><span>Search the house and YouTube</span></a>
 </div>
 __SC_OPEN_LOCAL__
-<div class="np-overview"><div class="np-description"><p id="title" class="big" title="Current media identity reported or resolved by SmoothCast.">Nothing playing</p><p id="nowSummary" hidden title="Reported release year and known or estimated runtime."></p><p id="nowTech" hidden title="Technical release tags reported in the media filename"></p><p id="nowFilename" hidden title="Original media identity as reported by the source"></p><p id="nowApp" class="np-app" hidden></p><p id="receiver" title="Current playback destination as reported by the room.">Playing on: —</p><p id="nowDetails" class="muted" hidden title="Known source, duration or media details. Missing evidence is not guessed."></p><p id="idleHint" class="field-hint">Find media or cast a file to get started.</p></div><figure id="livePoster" hidden></figure>__SC_LIVE_POSTER__<img id="nowArt" class="np-art" width="320" height="180" alt="" decoding="async" hidden>__SC_LOCAL_PREVIEW__</div>
+<div class="np-overview"><div class="np-description"><p id="title" class="big" title="Current media identity reported or resolved by SmoothCast.">Nothing playing</p><p id="nowSummary" hidden title="Reported release year and known or estimated runtime."></p><p id="nowTech" hidden title="Technical release tags reported in the media filename"></p><p id="nowFilename" hidden title="Original media identity as reported by the source"></p><p id="nowApp" class="np-app" hidden></p><p id="receiver" title="Current playback destination as reported by the room.">Playing on: —</p><p id="nowDetails" class="muted" hidden title="Known source, duration or media details. Missing evidence is not guessed."></p><p id="nowLinks" class="muted" hidden aria-label="Verified media information links"></p><p id="idleHint" class="field-hint">Find media or cast a file to get started.</p></div><figure id="livePoster" hidden></figure>__SC_LIVE_POSTER__<img id="nowArt" class="np-art" width="320" height="180" alt="" decoding="async" hidden>__SC_LOCAL_PREVIEW__</div>
 <div class="np-timeline">
-<div class="row np-time-labels"><span><small>Start</small><strong id="timelineStart" title="Zero-based origin of a known source timeline.">—</strong></span><span><small>Position</small><strong id="elapsed" title="Current playback position, updated from the TV or speaker and estimated between updates.">0:00</strong></span><span><small>End / length</small><strong id="duration" title="Known or estimated running time; unavailable values are not fabricated.">—</strong></span></div>
+<div class="row np-time-labels"><span><small>Start</small><strong id="timelineStart" title="Zero-based origin of a known source timeline.">—</strong></span><span><small>Position</small><strong id="elapsed" title="Current playback position, updated from the TV or speaker and estimated between updates.">0:00</strong></span><span><small>Length</small><strong id="duration" title="Known or estimated running time; unavailable values are not fabricated.">—</strong></span></div>
 <progress id="progress" max="1" value="0" aria-label="Playback progress" title="Playback position relative to a known duration."></progress>
 <input id="seek" type="range" min="0" max="1" step="any" value="0" aria-label="Playback position" aria-describedby="seekHelp" title="Seek within the current film or track" disabled hidden>
 <p id="seekHelp" class="field-hint">Seeking needs a connected TV or speaker and a known length.</p>

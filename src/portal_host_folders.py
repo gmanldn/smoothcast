@@ -223,7 +223,7 @@ def apply(w, payload: dict) -> dict:
             path = resolve_allowed(payload.get("path"))
             folders, error = library_folders.add(
                 existing, str(path), str(payload.get("label") or ""),
-                str(payload.get("kind") or "auto"), payload.get("shared") is not False)
+                str(payload.get("kind") or "auto"), payload.get("shared", True))
             if error and _same_folder(existing, path):
                 error = None  # retry of an applied add: already added is success
                 folders = existing
@@ -254,8 +254,9 @@ def apply(w, payload: dict) -> dict:
                 if f != target]
             save_config(w.cfg)
         elif op == "subtitle_file":
+            picked = str(resolve_subtitle_file(payload.get("path")))  # validate before touching the config
             w.cfg["subs"] = "pick"
-            w.cfg["subs_path"] = str(resolve_subtitle_file(payload.get("path")))
+            w.cfg["subs_path"] = picked
             save_config(w.cfg)
         elif op == "subtitle_file_clear":
             w.cfg["subs"] = "auto"

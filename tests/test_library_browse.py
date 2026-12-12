@@ -156,4 +156,5 @@ def test_browse_hostile_cursor_never_raises_or_goes_negative(world, raw):
     page = world.browse("local", "Films", "Kids", cursor, limit=1)
     assert page is not None
     if page["next"]:
-        assert int(base64.urlsafe_b64decode(page["next"]).decode()) > 0
+        later = base64.urlsafe_b64decode(page["next"]).decode()
+        assert later[:1] in "df" and (later[:1] == "f" or int(later[1:]) > 0)

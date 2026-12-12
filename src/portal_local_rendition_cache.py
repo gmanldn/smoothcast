@@ -50,6 +50,7 @@ class _Entry:
     size: int
     leases: int = 0
     sha256: str | None = None      # exact output digest, computed on demand (#5065)
+    corrupt: bool = False          # bytes no longer match remembered evidence (#5156)
 
 
 def _verified_sha256(path: Path, *, size: int | None = None, generation: str | None = None,
@@ -91,14 +92,14 @@ def _verified_sha256(path: Path, *, size: int | None = None, generation: str | N
 
 def _discard_unpublished(directory: Path) -> None:
     """Retry transient sharing failures on the worker, never under the cache lock."""
-    for delay in (.025, .05, None):
+    for delay in (.025, .05, .1, .2, .4, .8, None):
         try:
             shutil.rmtree(directory)
             return
         except OSError as exc:
             if isinstance(exc, FileNotFoundError) and not directory.exists():
                 return
-            if isinstance(exc, PermissionError) and delay is not None:
+            if delay is not None:       # Windows scanners and handles clear within a second or so
                 time.sleep(delay)
                 continue
             break
@@ -154,7 +155,7 @@ class RenditionCache:
             return {}
         try:
             record = json.loads(raw)
-        except ValueError:
+        except (ValueError, RecursionError):   # deep nesting fits the size cap
             return {}
         if not isinstance(record, dict) or record.get("version") != _MANIFEST_VERSION:
             return {}
@@ -302,7 +303,7 @@ class RenditionCache:
                 return "closed"
             hit = self._entries.get(key)
             if hit is not None:
-                if self._current(hit.path, hit.generation):
+                if not hit.corrupt and self._current(hit.path, hit.generation):
                     self._entries.move_to_end(key)
                     return "ready"
                 if not self._delete(key):
@@ -366,20 +367,26 @@ class RenditionCache:
                     if entry is not None and not self._closed and not cancelled():
                         self._entries[key] = entry
                         published = True
-                        self._write_manifest()
+                        try:
+                            self._write_manifest()
+                        finally:
+                            # A ready entry and its released reservation are one
+                            # atomic transition. Never clear a later job's latch.
+                            self._pending = None
                 if not published and path is not None and path.parent.parent == self._root:
                     _discard_unpublished(path.parent)
             finally:
-                with self._lock:
-                    if not published and not self._closed:
-                        self._failed[key] = failure
-                        while len(self._failed) > self._max_entries:
-                            self._failed.popitem(last=False)
-                    self._pending = None
-                    self._finish_close()
+                if not published:
+                    with self._lock:
+                        if not self._closed:
+                            self._failed[key] = failure
+                            while len(self._failed) > self._max_entries:
+                                self._failed.popitem(last=False)
+                        self._pending = None
+                        self._finish_close()
 
     def verified_rendition(self, source, generation, digest, kind, *, route=None,
-                           cancelled=lambda: False, compute=True):
+                           cancelled=lambda: False, compute=True, reverify=False):
         """Reuse identity of one currently verified rendition, or ``None`` (#5065).
 
         The exact full-content SHA-256 of the prepared output is computed once,
@@ -393,10 +400,24 @@ class RenditionCache:
             if self._closed or not self._current(source, generation):
                 return None
             entry = self._entries.get(key)
-            if entry is None or not self._current(entry.path, entry.generation):
+            if (entry is None or entry.corrupt
+                    or not self._current(entry.path, entry.generation)):
                 return None
             self._entries.move_to_end(key)
             known = entry.sha256
+        if known is not None and reverify and compute:
+            # Rot changes no stat field, so only a re-read can tell. A mismatch discards the
+            # entry (never the source); the next request rebuilds it (#5156).
+            actual = _verified_sha256(entry.path, size=entry.size,
+                                      generation=entry.generation, cancelled=cancelled)
+            if actual is None:
+                return None
+            if actual != known:
+                with self._lock:
+                    if self._entries.get(key) is entry:
+                        entry.corrupt = True
+                        self._delete(key)    # waits (stays corrupt) while a reader holds a lease
+                return None
         if known is None and not compute:
             return None  # a request thread never hashes: the caller computes it elsewhere
         if known is None:
@@ -481,7 +502,7 @@ class RenditionCache:
         if self._current(source, generation):
             with self._lock:
                 candidate = self._entries.get(key)
-                if (not self._closed and candidate is not None
+                if (not self._closed and candidate is not None and not candidate.corrupt
                         and self._current(candidate.path, candidate.generation)):
                     entry = candidate
                     entry.leases += 1

@@ -26,7 +26,15 @@ Never use `agent/`, `fix/` or other prefixes for a coordinator submission.
 
 Read back the PR metadata before applying the ready label: same repository,
 open, non-draft, base develop, canonical source branch and intended exact SHA,
-no independent auto-merge. If validation fails, correct it first. For an existing
+no independent auto-merge. After applying the label, read the PR again: verify
+the ready label is actually present on the same open, non-draft exact head
+(or reconcile a coordinator-advanced/merged head). A successful label-write
+response alone is not proof of admission. Do not release a submitted handoff
+as queued without that readback; preserve the source SHA and PR number, retry
+the missing label safely, and record the blocker if still unconfirmed.
+Review missing-label or exact-head conflict entries in queue health at 10
+minutes and escalate at 30; never automatically label unreleased or unreviewed
+work. If validation fails, correct it first. For an existing
 misnamed submission, create a canonical branch at its immutable source SHA,
 open a replacement PR and confirm exact head equality; cross-link and close
 the superseded PR, then apply the ready label to the replacement. Do not

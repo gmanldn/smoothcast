@@ -1,6 +1,7 @@
 """Durable fixed-configuration vote transitions: no network or receiver."""
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+import os
 import sqlite3
 
 import pytest
@@ -80,3 +81,32 @@ def test_missing_corrupt_and_foreign_state_fail_closed(tmp_path):
     with pytest.raises(sqlite3.Error):
         vote(corrupt, req)
     assert corrupt.path.read_bytes() == b"bad database"
+
+
+def test_hardlinked_vote_database_fails_closed(tmp_path):
+    voter, req = fixture(tmp_path)
+    alias_path = tmp_path / "alias.sqlite3"
+    try:
+        os.link(voter.path, alias_path)
+    except OSError as exc:
+        pytest.skip(f"hard links unavailable: {exc}")
+    alias = DurableVoter(alias_path, voter.config, voter.local_voter)
+    original = voter.path.read_bytes()
+    for linked in (voter, alias):
+        with pytest.raises(ValueError, match="regular, unlinked"):
+            linked.state()
+        with pytest.raises(ValueError, match="regular, unlinked"):
+            vote(linked, req)
+    assert voter.path.read_bytes() == alias_path.read_bytes() == original
+    alias_path.unlink()
+    assert voter.state().term == 0
+    assert vote(voter, req)[1]
+
+
+def test_nonregular_vote_database_is_refused(tmp_path):
+    voter, req = fixture(tmp_path)
+    nonregular = DurableVoter(tmp_path / "directory", voter.config, voter.local_voter)
+    nonregular.path.mkdir()
+    with pytest.raises(ValueError, match="regular, unlinked"):
+        vote(nonregular, req)
+    assert nonregular.path.is_dir()

@@ -83,7 +83,7 @@ def test_cancel_stops_readers(served):
     g.append(DATA[:10], 0, "id")
     threading.Timer(0.3, g.cancel).start()
     t0 = time.monotonic()
-    with pytest.raises(Exception):
+    with pytest.raises((http.client.HTTPException, OSError)):
         _get(url).read()
     assert time.monotonic() - t0 < 5
 

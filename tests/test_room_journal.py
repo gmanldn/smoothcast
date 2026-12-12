@@ -922,3 +922,24 @@ def test_duplicate_checksummed_event_fields_preserve_corrupt_history(tmp_path, f
     assert not journal.append(_events(2)[1], "k2")
     assert path.read_bytes() == before
     assert _mark(path).read_bytes() == watermark
+
+
+@pytest.mark.parametrize("restart", [False, True])
+def test_durable_receipt_survives_retry_cache_eviction(tmp_path, monkeypatch, restart):
+    monkeypatch.setattr(room_store, "MAX_SEEN_KEYS", 2)
+    path = tmp_path / "journal.log"
+    room = room_journal.open_store(path)
+    command = room_store.Command(room_store.CLEAR, "first")
+    first = room.submit(command)
+    assert first.ok
+    for i in range(4):
+        assert room.submit(room_store.Command(room_store.ADD, f"add-{i}", f"item-{i}")).ok
+        assert not room.submit(room_store.Command(room_store.REMOVE, f"bad-{i}", "missing")).ok
+    if restart:
+        room = room_journal.open_store(path)
+    before = path.read_bytes()
+    snapshot = room.snapshot()
+    result = room.submit(command)
+    assert result.ok and result.duplicate and result.event == first.event
+    assert room.snapshot() == snapshot and path.read_bytes() == before
+    assert room_journal.open_store(path).snapshot() == snapshot

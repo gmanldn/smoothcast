@@ -79,15 +79,15 @@ def test_room_sections_exist_on_the_web_surface():
 def test_web_nav_orders_media_third_with_settings_last():
     nav = ui_tokens.web_room_nav_html()
     assert re.findall(r'href="#([^"]+)"', nav) == [
-        "homePanel", "queuePanel", "mediaPanel", "audioPanel", "peoplePanel", "findPanel",
+        "homePanel", "queuePanel", "mediaPanel", "audioPanel", "videoPanel", "peoplePanel", "findPanel",
         "meshPanel", "advancedPanel",
     ]
     assert nav in portal._HTML
-    assert nav.count('class="sc-nav-icon"') == 8
-    assert nav.count('aria-hidden="true" focusable="false"') == 8
+    assert nav.count('class="sc-nav-icon"') == 9
+    assert nav.count('aria-hidden="true" focusable="false"') == 9
     assert "ui-rounded" not in ui_tokens.FONT_FAMILY
     # Live and Queue remain first; Media immediately follows Queue.
-    assert nav.index(">Queue</a>") < nav.index(">Media</a>") < nav.index(">Audio</a>") < nav.index(">Room</a>") < nav.index(">Find</a>")
+    assert nav.index(">Queue</a>") < nav.index(">Media</a>") < nav.index(">Audio</a>") < nav.index(">Video</a>") < nav.index(">Room</a>") < nav.index(">Find</a>")
     assert nav.endswith(">Settings</a></nav>")
     assert [key for key, _, _ in ui_tokens.gtk_panel_tabs()] == [
         "queue", "room", "devices", "settings", "info",
@@ -135,3 +135,44 @@ def test_nodes_page_uses_shared_geometry_tokens():
     assert not re.search(r"(?<![\w-])(?:gap|padding|margin)(?:-[a-z]+)?:(?:[^;}]* )?(?:4|8|12|16|22)px(?=[ ;}])", html)
     assert not re.search(r"border-radius:(?:8|9|1\d|2\d|99\d?)px", html)
 
+
+
+def test_web_token_fallbacks_match_the_shared_scale():
+    """A literal fallback in var(--sc-radius-x,Npx) must equal the token (#708)."""
+    import pathlib
+
+    scales = {"radius": ui_tokens.RADIUS, "space": ui_tokens.SPACING}
+    drift = []
+    for path in sorted(pathlib.Path(portal.__file__).parent.glob("portal*.py")):
+        text = path.read_text(encoding="utf-8")
+        for kind, name, px in re.findall(r"var\(--sc-(radius|space)-([a-z]+),\s*(\d+)px\)", text):
+            if scales[kind].get(name) != int(px):
+                drift.append(f"{path.name}: --sc-{kind}-{name} fallback {px}px != {scales[kind].get(name)}")
+        for name, px in re.findall(r"var\(--r-(sm|md|lg),\s*(\d+)px\)", text):
+            if ui_tokens.RADIUS[name] != int(px):
+                drift.append(f"{path.name}: --r-{name} fallback {px}px != {ui_tokens.RADIUS[name]}")
+    assert not drift, drift
+
+
+def test_page_stylesheets_have_no_off_scale_control_radii():
+    """5-9px radii are drift: use --sc-radius-*. 0-4px hairlines (tracks, marks) stay literal (#708)."""
+    import pathlib
+
+    src = pathlib.Path(portal.__file__).parent
+    allowed = set(ui_tokens.RADIUS.values())
+    bad = []
+    for name in ("portal_page_css.py", "portal_page_live_css.py"):
+        for no, line in enumerate((src / name).read_text(encoding="utf-8").splitlines(), 1):
+            for px in re.findall(r"border-radius:\s*(\d+)px", line):
+                if int(px) > 4 and int(px) not in allowed:
+                    bad.append(f"{name}:{no} {px}px")
+    assert not bad, bad
+
+
+def test_gtk_snapping_leaves_fractional_lengths_alone_and_snaps_every_radius_corner():
+    # "1.5px" must not have its fractional digits read as a whole "5px" and snapped to "1.4px".
+    assert ui_tokens.snap_gtk_spacing(b"a{padding: 1.5px 6px; margin-left: 5.5px}") == \
+        b"a{padding: 1.5px 4px; margin-left: 5.5px}".replace(b"4px", f"{ui_tokens.snap_space(6)}px".encode())
+    # A multi-corner radius is snapped on every corner, not only the first.
+    out = ui_tokens.snap_gtk_radii(b"a{border-radius: 5px 7px 30px 0px}")
+    assert out == f"a{{border-radius: {ui_tokens.snap(5)}px {ui_tokens.snap(7)}px {ui_tokens.snap(30)}px 0px}}".encode()

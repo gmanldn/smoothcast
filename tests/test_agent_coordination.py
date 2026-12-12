@@ -138,9 +138,9 @@ def test_conflicts_same_ticket_and_overlapping_files_but_not_shared_or_own():
     assert not agent.conflicts(10, {"src/a.py"}, "a1", live)  # my own claim never blocks me
 
 
-def test_predicted_files_ignore_shared_docs_and_tests():
+def test_predicted_files_include_ordinary_docs_and_tests():
     body = "Edit `src/mesh_files.py`, tests/test_mesh_files.py, docs/MESH.md and pyproject.toml; also `portal.py`"
-    assert agent.predicted_files(body) == {"src/mesh_files.py", "src/portal.py"}
+    assert agent.predicted_files(body) == {"src/mesh_files.py", "src/portal.py", "tests/test_mesh_files.py", "docs/MESH.md"}
 
 
 def test_blockers_only_count_open_dependencies():
@@ -617,8 +617,8 @@ def test_scope_expansion_fences_new_source_files_and_persists_metadata(monkeypat
     assert len(acquired) == 1
     assert acquired[0].number == 584
     assert acquired[0].ttl == 40
-    assert acquired[0].files == "src/first.py,src/second.py"
-    assert task["files"] == ["src/first.py", "src/second.py"]
+    assert acquired[0].files == "src/first.py,src/second.py,tests/test_second.py"
+    assert task["files"] == ["src/first.py", "src/second.py", "tests/test_second.py"]
     assert json.loads((tmp_path / "sc-agent-task.json").read_text())["files"] == task["files"]
     # No duplicate lease or work when a subsequent ship touches the same files.
     assert agent.ensure_task_scope(task, ["src/second.py"])
@@ -652,13 +652,35 @@ def test_rival_lease_on_version_py_does_not_overlap_other_claims():
     assert agent.lease_paths({"src/a.py"}) & agent.lease_paths(["src/a.py", "src/version.py"])
 
 
-def test_scope_expansion_does_not_claim_merge_friendly_tests_or_docs(monkeypatch):
-    monkeypatch.setattr(agent, "cmd_claim", lambda *args: (_ for _ in ()).throw(
-        AssertionError("tests and docs are merge-friendly shared paths")))
+def test_scope_expansion_fences_new_docs_and_tests_but_not_named_shared_paths(monkeypatch, tmp_path):
+    acquired = []
+    monkeypatch.setattr(agent, "cmd_claim", lambda args: acquired.append(args) or 0)
+    monkeypatch.setattr(agent, "git", lambda *args, **kwargs: str(tmp_path))
+    task = {"issue": 584, "files": []}
     assert agent.ensure_task_scope(
-        {"issue": 584, "files": []},
-        ["tests/test_widget.py", "docs/COORDINATION.md", "pyproject.toml"]
+        task, ["tests/test_widget.py", "docs/COORDINATION.md", "pyproject.toml"]
     )
+    assert acquired[0].files == "docs/COORDINATION.md,tests/test_widget.py"
+    assert task["files"] == ["docs/COORDINATION.md", "tests/test_widget.py"]
+
+
+def test_sqlite_inventory_and_regression_files_are_real_contention():
+    live = claims(marker_comment(1, 5758, 1, "other",
+                                 ["src/library_index_v2.py", "docs/SQLITE.md", "tests/test_sqlite.py"]))
+    for path in ("docs/SQLITE.md", "tests/test_sqlite.py"):
+        reasons = agent.conflicts(5757, {path}, "me", live)
+        assert len(reasons) == 1 and "#5758" in reasons[0] and path in reasons[0]
+    assert not agent.conflicts(5757, {"docs/MESH.md", "tests/test_media.py"}, "me", live)
+    assert not agent.lease_paths(set(agent.SHARED) | set(agent.RELEASE_LANE))
+
+
+def test_worker_routing_keeps_shared_inventory_out_of_parallel_disjoint_lanes():
+    candidates = [(100, 5758, {}, {"src/library_index_v2.py", "docs/SQLITE.md"}, []),
+                  (90, 5757, {}, {"src/media_knowledge.py", "docs/SQLITE.md"}, []),
+                  (80, 100, {}, {"src/mesh.py", "tests/test_mesh.py"}, [])]
+    lanes = agent.worker_lanes(candidates)
+    assert any({5758, 5757} <= {c[1] for c in lane} for lane in lanes)
+    assert not any({5758, 5757} <= {lane[0][1] for lane in lanes} for _ in (0,))
 
 
 def test_scope_narrows_remote_claim_and_private_journal(monkeypatch):
@@ -1266,7 +1288,7 @@ def test_fallback_union_prevents_secondary_scope_collision():
 
 def test_scope_proportional_lease_defaults_and_explicit_overrides():
     assert agent.proportional_ttl(set()) == 30
-    assert agent.proportional_ttl({"src/a.py", "tests/test_a.py"}) == 30
+    assert agent.proportional_ttl({"src/a.py", "tests/test_a.py"}) == 45
     assert agent.proportional_ttl({"src/a.py", "src/b.py"}) == 45
     assert agent.proportional_ttl({f"src/{n}.py" for n in range(4)}) == 60
     assert agent.proportional_ttl(set(), 90) == 90

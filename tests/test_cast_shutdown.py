@@ -212,11 +212,17 @@ class GuardTests(unittest.TestCase):
     @requires_gui_modules("cast_portal.py")
     def test_portal_quit_runs_the_two_goodbyes_concurrently(self):
         entry_zeroconf, portal_zeroconf = mock.Mock(), mock.Mock()
-        starts: list[float] = []
+        # Both goodbyes must be inside unregister at the same moment. A barrier proves
+        # that without sleeping: serialised goodbyes can never meet and the wait breaks.
+        meeting = threading.Barrier(2, timeout=5)
+        met: list[bool] = []
 
         def unregister(_info):
-            starts.append(time.monotonic())
-            time.sleep(0.25)
+            try:
+                meeting.wait()
+                met.append(True)
+            except threading.BrokenBarrierError:
+                met.append(False)
 
         for zeroconf in (entry_zeroconf, portal_zeroconf):
             zeroconf.unregister_service.side_effect = unregister
@@ -237,12 +243,7 @@ class GuardTests(unittest.TestCase):
         with mock.patch("cast_mesh.stop"):
             obj._stop_portal()
 
-        # Both 250 ms goodbyes must begin together, not one after the other
-        # (which would start the second ~250 ms later). Compare start times, not
-        # total wall time, so machine load cannot make the check flaky.
-        self.assertEqual(len(starts), 2)
-        self.assertLess(abs(starts[1] - starts[0]), 0.1,
-                        f"goodbyes were serialised: {abs(starts[1] - starts[0]) * 1000:.1f} ms apart")
+        self.assertEqual(met, [True, True], "the two goodbyes were serialised, not concurrent")
         self.assertIsNone(entry.name)
         for zeroconf in (entry_zeroconf, portal_zeroconf):
             zeroconf.unregister_service.assert_called_once()

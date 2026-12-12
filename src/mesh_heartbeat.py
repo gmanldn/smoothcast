@@ -185,7 +185,7 @@ def _starting_snapshot(epoch: str) -> dict[str, Any]:
 def _count(value: Any) -> int:
     try:
         number = int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return 0
     return max(0, min(number, 1_000_000))
 

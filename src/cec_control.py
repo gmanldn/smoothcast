@@ -54,7 +54,8 @@ class Waker:
     """Wake the TV once per cast; remember a TV that ignores CEC so the log isn't spammed."""
 
     def __init__(self, send_fn=send, log=None) -> None:
-        self.send, self.log, self.ignored = send_fn, log or (lambda m: None), set()
+        self.send, self.log = send_fn, log or (lambda m: None)
+        self.ignored: set = set()
 
     def wake_for_cast(self, room: str, tv_state: str, has_cec_node: bool, address: int = 0) -> dict:
         if not has_cec_node:

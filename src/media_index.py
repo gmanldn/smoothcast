@@ -9,7 +9,7 @@ No GTK, no threads and no process is started here except in ``run_probe``.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import json
 import math
 import os
@@ -196,6 +196,11 @@ def run_probe(path: str | os.PathLike[str], *, cancel: threading.Event | None = 
     return summary
 
 
+def _supplement_facts(primary: dict, secondary: dict) -> dict:
+    """Fill absent fields using validated content-keyed evidence."""
+    return media_probe_facts.merge(primary, secondary)
+
+
 class MediaIndexStore:
     """One JSON file per opaque key, atomic writes, oldest-first eviction."""
 
@@ -216,7 +221,7 @@ class MediaIndexStore:
             return None
         try:
             return MediaSummary.from_json(json.loads(target.read_text("utf-8")))
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             return None
 
     def put(self, key: str, summary: MediaSummary) -> bool:
@@ -227,6 +232,9 @@ class MediaIndexStore:
             try:
                 import cache_privacy
                 cache_privacy.ensure_private_directory(self.root)
+                previous = self.get(key)
+                if previous is not None:
+                    summary = replace(summary, facts=_supplement_facts(summary.facts, previous.facts))
                 store.replace_bytes(target, json.dumps(summary.to_json()).encode("utf-8"),
                                     durable=False)
                 self._evict()
@@ -238,20 +246,25 @@ class MediaIndexStore:
         target = self._file(key)
         return target.with_suffix(".facts.json") if target is not None else None
 
-    def get_facts(self, key: str) -> dict:
-        """Technical evidence can exist even without a finite timeline."""
-        summary = self.get(key)
-        if summary is not None and summary.facts:
-            return summary.facts
+    def _read_sidecar(self, key: str) -> dict:
         target = self._facts_file(key)
         if target is None:
             return {}
         try:
-            raw = json.loads(target.read_text("utf-8")).get("facts")
+            data = json.loads(target.read_text("utf-8"))
+            if not isinstance(data, dict) or data.get("schema") != SCHEMA:
+                return {}
+            raw = data.get("facts")
             return (media_probe_facts.extract({"format": raw, "streams": raw.get("streams")})
                     if isinstance(raw, dict) else {})
-        except (OSError, ValueError, AttributeError):
+        except (OSError, ValueError, RecursionError):
             return {}
+
+    def get_facts(self, key: str) -> dict:
+        """Read complementary technical evidence without downgrading a finite summary."""
+        summary = self.get(key)
+        sidecar = self._read_sidecar(key)
+        return _supplement_facts(summary.facts, sidecar) if summary is not None else sidecar
 
     def put_facts(self, key: str, facts: dict) -> bool:
         """A technical-only sidecar cannot overwrite a concurrent finite timeline."""
@@ -262,12 +275,16 @@ class MediaIndexStore:
         if not clean:
             return False
         with self._lock:
-            if self.get_facts(key) == clean:
+            current = self.get_facts(key)
+            if _supplement_facts(current, clean) == current:
                 return True
+            # Preserve earlier partial evidence separately from the authoritative
+            # finite timeline, including when the summary is later replaced.
+            merged = _supplement_facts(self._read_sidecar(key), clean)
             try:
                 import cache_privacy
                 cache_privacy.ensure_private_directory(self.root)
-                store.replace_bytes(target, json.dumps({"schema": SCHEMA, "facts": clean}).encode("utf-8"),
+                store.replace_bytes(target, json.dumps({"schema": SCHEMA, "facts": merged}).encode("utf-8"),
                                     durable=False)
                 self._evict()
                 return True

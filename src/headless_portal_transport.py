@@ -47,7 +47,7 @@ class HeadlessTransportMixin:
             command, args = "mute", {"muted": muted}
         else:
             value = payload.get("value")
-            if isinstance(value, bool) or not isinstance(value, (int, float)):
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or abs(value) > 1e12:
                 raise PortalRequestError(400, "Seek position must be a number")
             command, args = "seek", {"position": float(value)}
         reply = self.owner.handle(command, args, load_wait=OWNER_LOAD_WAIT)

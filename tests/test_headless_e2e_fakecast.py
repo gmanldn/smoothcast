@@ -67,6 +67,81 @@ def needs(slice_name: str):
 
 
 
+def confirmed_target(client, timeout: float = 30.0) -> dict:
+    """The room's cast target, once the host has published its first receiver state (#6132).
+
+    The control socket answers before the first receiver poll finishes; until then the
+    portal truthfully answers 409 NO_RECEIVER. Only that answer is retried, so any other
+    refusal still fails at once.
+    """
+    seen = []
+
+    def ask():
+        status, target, _ = client.request("POST", "/api/uploads/target", {})
+        seen.append(status)
+        return target if status == 200 and target.get("target_id") else None
+
+    target = until(ask, timeout, step=0.1)
+    assert target, f"no cast target within {timeout}s; statuses {sorted(set(seen))}"
+    return target
+
+
+def action_when_started(client, action: str, timeout: float = 15.0, **fields) -> dict:
+    """POST an action, retrying only the documented "still starting" 409 (cast.still_starting).
+
+    The room refuses transport commands in words while the TV is still settling a LOAD, and
+    tells the caller to try again. Any other refusal fails at once, so a real error is not hidden.
+    """
+    seen = []
+
+    def ask():
+        status, data, _ = client.request("POST", "/api/action", {"action": action, **fields})
+        seen.append((status, data))
+        if status == 409 and (data.get("code") == "cast.still_starting"
+                              or "still starting" in str(data.get("error", ""))):
+            return None
+        return True
+
+    until(ask, timeout, step=0.2)
+    status, data = seen[-1]
+    assert status in (200, 202), f"{action} returned {status}: {data} after {len(seen)} tries"
+    return data
+
+
+def test_action_when_started_retries_only_the_still_starting_refusal():
+    class Scripted:
+        def __init__(self, answers):
+            self.answers = list(answers)
+
+        def request(self, method, path, body):
+            return self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
+
+    starting = (409, {"ok": False, "error": "The TV or speaker is still starting this. Try again in a moment.",
+                      "code": "cast.still_starting"}, b"")
+    ok = (200, {"ok": True}, b"")
+    assert action_when_started(Scripted([starting, starting, ok]), "volume", value=40) == {"ok": True}
+    with pytest.raises(AssertionError, match="409"):
+        action_when_started(Scripted([starting]), "volume", timeout=0.5, value=40)
+    other = (409, {"ok": False, "error": "Receiver volume is unavailable"}, b"")
+    with pytest.raises(AssertionError, match="unavailable"):
+        action_when_started(Scripted([starting, other]), "volume", value=40)
+
+
+def test_confirmed_target_waits_out_the_first_receiver_poll_and_only_that():
+    class Slow:
+        def __init__(self, answers):
+            self.answers = list(answers)
+
+        def request(self, method, path, body):
+            return self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
+
+    ready = (200, {"target_id": "abc"}, b"")
+    refused = (409, {"error": "No reachable TV or speaker."}, b"")
+    assert confirmed_target(Slow([refused, refused, ready]), timeout=5)["target_id"] == "abc"
+    with pytest.raises(AssertionError, match="409"):
+        confirmed_target(Slow([refused]), timeout=0.3)
+
+
 def until(condition, timeout: float = 4.0, step: float = 0.05):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -176,6 +251,20 @@ def own_processes(root: Path, name: str) -> list[str]:
         except (psutil.NoSuchProcess, psutil.AccessDenied):
             continue
     return found
+
+
+# How long a daemon's ffmpeg children may outlive its stop. Slack covers slow process
+# teardown on shared Windows runners; the failure message names what was still alive.
+FFMPEG_EXIT_WAIT = 5.0
+
+
+def assert_no_ffmpeg(root: Path, wait: float = FFMPEG_EXIT_WAIT) -> None:
+    began = time.monotonic()
+    if until(lambda: not own_processes(root, "ffmpeg"), wait):
+        return
+    alive = own_processes(root, "ffmpeg")
+    raise AssertionError(f"ffmpeg leaked: waited {time.monotonic() - began:.1f}s of {wait}s; "
+                         f"{len(alive)} still alive: {[a[:300] for a in alive]}")
 
 
 @pytest.fixture(scope="module")
@@ -378,7 +467,7 @@ def test_web_volume_and_mute_reach_the_fake_and_are_published_acknowledged(auto_
     client.login()
     status = PacedPortalStatus(client)
     assert until(lambda: status().get("state") in ("PLAYING", "BUFFERING"), LOAD_WAIT)
-    client.action("volume", value=40)
+    action_when_started(client, "volume", value=40)
     assert until(lambda: main.receiver._volume == pytest.approx(0.4), TRANSPORT_WAIT)
     assert until(lambda: status().get("volume") == 40, TRANSPORT_WAIT)
     client.action("mute")  # toggle from a fresh receiver read
@@ -403,6 +492,31 @@ def _stream_facts(service) -> dict:
     return {"mode": state.get("mode"), "offset": state.get("offset"),
             "progress": [line for line in tail if line.startswith(("out_time=", "progress="))][-2:],
             "playlists": sorted(path.name for path in cache.parent.glob("*.m3u8"))}
+
+
+def scrub_timeout_report(service, value, before, room_before, facts_before, seen) -> str:
+    """Everything a red scrub run needs: what moved, the stream facts and the daemon's own report (#6159)."""
+    return (f"scrub to {value}: LOAD/SEEK before={before} now="
+            f"{(len(service.calls('LOAD')), len(service.calls('SEEK')))}\n"
+            f"room before={room_before}\nstream before={facts_before}\n"
+            f"stream now={_stream_facts(service)}\nrecent status={seen}\n{service.failure()}")
+
+
+def test_scrub_timeout_report_carries_the_daemon_failure_report_and_receiver_counts():
+    class Stub:
+        sandbox = None
+
+        def calls(self, kind):
+            return [{"type": kind}] * (2 if kind == "LOAD" else 0)
+
+        def failure(self):
+            return "DAEMON-LOG-TAIL and receiver calls"
+
+    stub = Stub()
+    stub.sandbox = type("S", (), {"root": Path("/nonexistent-sandbox")})()
+    report = scrub_timeout_report(stub, 60.0, (1, 0), {"state": "PLAYING"}, {"mode": "transcode"}, [])
+    assert "DAEMON-LOG-TAIL and receiver calls" in report
+    assert "now=(2, 0)" in report and "scrub to 60.0" in report
 
 
 def _upload_in_chunks(client, path: Path) -> None:
@@ -433,8 +547,7 @@ def test_guest_scrub_outside_the_retained_hls_window_restarts_there_and_plays(au
     guest.login("Guest")
     _upload_in_chunks(guest, clip)
     assert until(lambda: len(guest.queue_ids()) == 1), "the guest upload never reached the queue"
-    status, target, _ = guest.request("POST", "/api/uploads/target", {})
-    assert status == 200 and target.get("target_id"), target
+    target = confirmed_target(guest)
     guest.action("queue_play", id=guest.queue_ids()[0], cast_target=target["target_id"])
     state = PacedPortalStatus(guest)
     assert until(lambda: service.calls("LOAD"), LOAD_WAIT), service.failure()
@@ -454,9 +567,8 @@ def test_guest_scrub_outside_the_retained_hls_window_restarts_there_and_plays(au
         room_before, facts_before = service.status()["room"]["playback"], _stream_facts(service)
         guest.action("seek", value=value)
         assert until(lambda: (len(service.calls("LOAD")), len(service.calls("SEEK")))
-                     == (before[0] + loads, before[1] + seeks), LOAD_WAIT), (
-            value, before, len(service.calls("LOAD")), len(service.calls("SEEK")), room_before,
-            facts_before, _stream_facts(service), seen[-2:])
+                     == (before[0] + loads, before[1] + seeks), LOAD_WAIT), scrub_timeout_report(
+            service, value, before, room_before, facts_before, seen[-2:])
         if not settles:
             return
 
@@ -502,8 +614,7 @@ def test_scenario5_finish_auto_advances_and_stop_releases_with_no_leaked_ffmpeg(
     assert not service.calls("LOAD")
     # Match the browser's explicit device confirmation before an authenticated
     # first LOAD; this fixture is a real HTTP client, so it must carry the target.
-    status, target, _ = service.client.request("POST", "/api/uploads/target", {})
-    assert status == 200 and target.get("target_id"), target
+    target = confirmed_target(service.client)
     receipt = service.client.action("queue_play", id=first, cast_target=target["target_id"])
     # A replay of item 1 could also send two LOADs. Require the core to report item 2 (#3238).
     # Retain a bounded transition history so a red run distinguishes a failed LOAD,
@@ -531,7 +642,7 @@ def test_scenario5_finish_auto_advances_and_stop_releases_with_no_leaked_ffmpeg(
     assert service.api("stop", timeout=TRANSPORT_WAIT)["result"]["accepted"] is True
     playback = service.status()["room"]["playback"]
     assert playback["owner"] is None and playback["status"] == "idle"
-    assert until(lambda: not own_processes(service.sandbox.root, "ffmpeg"), 5), "ffmpeg leaked"
+    assert_no_ffmpeg(service.sandbox.root)
 
 
 def test_scenario6_refused_load_and_receiver_drop_are_reported_not_silent(refused_load_service):
@@ -681,7 +792,7 @@ def test_scenario8_sigint_exits_cleanly_removes_the_socket_and_leaves_no_childre
     service.request_exit(signal.SIGINT)
     assert service.proc.wait(10) == 0, service.stderr()
     assert not service.socket.exists()
-    assert not own_processes(service.sandbox.root, "ffmpeg")
+    assert_no_ffmpeg(service.sandbox.root)
 
 
 def test_scenario8_queue_is_restored_after_a_sigterm_restart(fleet):
@@ -700,8 +811,17 @@ def test_scenario8_queue_is_restored_after_a_sigterm_restart(fleet):
 def test_scenario8_sigterm_mid_play_stops_saves_state_and_restart_offers_checkpoint(fleet):
     term = fleet["term"]
     term.api("queue.add", {"media": str(term.media[1])})
-    assert term.play(term.media[0])["accepted"] is True
+    # The fixture's default clips are 0.2 s long. Let this one run long enough
+    # that a slow fake receiver can fetch its first segment and still be playing.
+    media = e2e.tiny_wav(term.sandbox.media / "sigterm-mid-play.wav", 30.0)
+    assert term.play(media)["accepted"] is True
     assert until(lambda: term.calls("LOAD"), LOAD_WAIT), term.failure()
+
+    def receiver_playing():
+        status = term.receiver._media_status()
+        return status if status.get("playerState") == "PLAYING" and status.get("currentTime", 0) > 0 else None
+
+    assert until(receiver_playing, LOAD_WAIT), term.failure()
     deadline = time.monotonic() + SHUTDOWN_WAIT
     term.request_exit(signal.SIGTERM)
     assert term.proc.wait(max(0.0, deadline - time.monotonic())) == 0, term.failure()
@@ -712,7 +832,7 @@ def test_scenario8_sigterm_mid_play_stops_saves_state_and_restart_offers_checkpo
     )
     checkpoints = list(term.sandbox.root.rglob("room-checkpoint.json"))
     assert checkpoints and json.loads(checkpoints[0].read_text("utf-8")), "no state saved"
-    assert not own_processes(term.sandbox.root, "ffmpeg")
+    assert_no_ffmpeg(term.sandbox.root)
     term.spawn()
     assert term.ready(), term.stderr()
     assert term.status()["room"].get("checkpoint"), "restart did not offer the checkpoint"

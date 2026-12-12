@@ -60,6 +60,25 @@ class PlaybackStateTests(unittest.TestCase):
         self.assertFalse(playback_ended("IDLE", "IDLE", has_session=True, busy=False))
         self.assertFalse(playback_ended("PLAYING", "IDLE", has_session=False, busy=False))
 
+    def test_idle_standby_or_lost_receivers_never_trigger_autonext(self):
+        """#5291/#5285: only a played-then-IDLE device advances; no unsolicited LOAD."""
+        for previous in ("IDLE", "UNKNOWN", "STANDBY", "OFFLINE", "", "LAUNCHING"):
+            for current in ("IDLE", "UNKNOWN", "STANDBY", "OFFLINE", "", "PLAYING"):
+                self.assertFalse(
+                    playback_ended(previous, current, has_session=True, busy=False),
+                    (previous, current))
+        for current in ("UNKNOWN", "STANDBY", "OFFLINE", "", "BUFFERING"):
+            self.assertFalse(
+                playback_ended("PLAYING", current, has_session=True, busy=False), current)
+
+    def test_autonext_off_or_empty_queue_chooses_no_successor(self):
+        self.assertIsNone(playback_state.next_media(
+            "a", ["a", "b"], repeat_current=False, auto_next=False))
+        self.assertIsNone(playback_state.next_media(
+            None, ["a", "b"], repeat_current=False, auto_next=True))
+        self.assertIsNone(playback_state.next_media(
+            "b", ["a", "b"], repeat_current=False, auto_next=True))
+
 
 if __name__ == "__main__":
     unittest.main()
@@ -239,3 +258,24 @@ def test_finite_identity_can_recover_from_receiver_live_hint():
     assert playback_state.external_display_duration(info, meta, generation=4) == (1800.0, "provider")
     assert playback_state.external_display_duration(info, meta, generation=5) == (0.0, "unknown")
     assert playback_state.external_display_duration({"stream_type": "LIVE"}) == (0.0, "live")
+
+
+def test_external_display_clock_uses_injected_clock_for_all_transitions():
+    now = [100.0]
+    tracker = playback_state.external_display_clock(
+        {"current_time": 409, "duration": 600}, "PLAYING", clock=lambda: now[0])
+    assert tracker.value() == 409
+    now[0] += 10
+    assert tracker.value() == 419
+    tracker.set_state(False)
+    now[0] += 30
+    assert tracker.value() == 419 and tracker.paused_for() == 30
+    tracker.set_state(True)
+    now[0] += 5
+    assert tracker.value() == 424
+    tracker.device_update(450, 600)
+    now[0] += 3
+    assert tracker.value() == 453
+    tracker.rebase(590)
+    now[0] += 20
+    assert tracker.value() == 600

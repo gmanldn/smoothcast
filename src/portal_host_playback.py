@@ -26,6 +26,9 @@ def _value(cfg: dict, key: str):
     return cfg.get(key)
 
 
+MAX_SKIPPED = 100_000
+
+
 class PlaybackChoiceError(ValueError):
     """A refused request; the message is authored copy safe to show the host."""
 
@@ -88,7 +91,10 @@ def apply(w, payload: dict) -> dict:
             if additions:
                 w._enqueue(additions)
             result = state(w.cfg)
-            result["playlist"] = {"added": len(additions), "skipped": int(payload.get("skipped") or 0)}
+            skipped = payload.get("skipped")  # advisory display count from the client: never trust its type
+            if type(skipped) is not int or not 0 <= skipped <= MAX_SKIPPED:
+                skipped = 0
+            result["playlist"] = {"added": len(additions), "skipped": skipped}
             return result
         elif op == "playlist_save":
             result = state(w.cfg)

@@ -351,6 +351,19 @@ def test_a_tracker_that_cannot_answer_is_treated_as_watching(monkeypatch):
     assert media_activity.shared is real_tracker
 
 
+@pytest.mark.parametrize("attrs", [
+    {"link_jobs": SimpleNamespace(snapshot=lambda: (_ for _ in ()).throw(RuntimeError("journal closed")))},
+    {"link_jobs": SimpleNamespace(snapshot=lambda: ["not a row"])},
+    {"link_jobs": SimpleNamespace(snapshot=lambda: None)},
+    {"uploads": SimpleNamespace(transfers_active=lambda: 1 / 0)},
+    {"uploads": SimpleNamespace(transfers_active=lambda: False,
+                                room_transfers=lambda: (_ for _ in ()).throw(OSError("gone")))},
+])
+def test_unreadable_transfer_evidence_is_treated_as_in_flight(activity, attrs):
+    """Like viewer evidence, an unreadable job/upload registry must never read as idle."""
+    assert portal_update_runner.room_transfers_active(SimpleNamespace(**attrs)) is True
+
+
 def test_a_room_with_no_screens_and_no_streams_is_idle(activity):
     assert portal_update_runner.room_viewers_active(SimpleNamespace()) is False
     assert portal_update_runner.room_transfers_active(SimpleNamespace()) is False

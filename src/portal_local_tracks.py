@@ -95,6 +95,15 @@ def audio_menu(facts, kind, *, video_index=None):
     for row in audio_rows(facts):
         route, reason = audio_choice(facts, kind, row["index"], video_index=video_index)
         rows.append({**row, "available": route is not None, "reason": reason})
+    seen, counts = {}, {}
+    for row in rows:
+        counts[row["label"]] = counts.get(row["label"], 0) + 1
+    for row in rows:  # identical labels are numbered so the listener can tell them apart
+        label = row["label"]
+        if counts[label] > 1:
+            seen[label] = seen.get(label, 0) + 1
+            suffix = f" #{seen[label]}"
+            row["label"] = label[:MAX_LABEL - len(suffix)] + suffix
     return rows
 
 

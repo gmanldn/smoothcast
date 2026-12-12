@@ -93,7 +93,7 @@ def migrate(source: Path | str, target: Path | str, *, clock=time.time) -> dict:
             try:
                 return {"status": "already-migrated",
                         "marker": json.loads(marker_path.read_text(encoding="utf-8"))}
-            except (OSError, ValueError):
+            except (OSError, ValueError, RecursionError):
                 return {"status": "already-migrated", "marker": None}
         if target.exists() and any(target.iterdir()):
             return {"status": "refused", "reason": "target-not-empty"}

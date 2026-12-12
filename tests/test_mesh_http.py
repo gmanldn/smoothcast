@@ -6,6 +6,7 @@ from pathlib import Path
 import socket
 import sys
 import threading
+import time
 
 import pytest
 
@@ -244,7 +245,7 @@ def test_membership_probes_have_reserved_capacity_under_replication_load(rpc):
         results.append(args)
 
     for _ in range(mesh_http.MAX_CLIENT_PENDING):
-        transport.request("127.0.0.1:8888", b'sync\n{}', callback)
+        transport.request("127.0.0.1:8888", b'acquisition_job\n{}', callback)
     transport.request("127.0.0.1:8888", b'push\n{}', callback)
     transport.request("127.0.0.1:8888", b'ping\n{}', callback)
     transport.request("127.0.0.1:8888", b'pingreq\n{}', callback)
@@ -306,7 +307,7 @@ def test_one_peer_cannot_take_every_inbound_slot_and_slots_return(rpc, monkeypat
     transport, loop = rpc
     transport.set_handler(lambda *_a: b"ok")
     monkeypatch.setattr(mesh_http, "SERVE_TIMEOUT_S", 0)
-    for lane, cap in ((b"sync\n{}", mesh_http.MAX_INBOUND_PER_PEER),
+    for lane, cap in ((b"acquisition_job\n{}", mesh_http.MAX_INBOUND_PER_PEER),
                       (b"ping\n{}", mesh_http.MAX_INBOUND_PROBE_PER_PEER)):
         for _ in range(cap):
             assert transport._call("10.0.0.7", lane) is None
@@ -365,7 +366,7 @@ def test_inbound_probe_admission_survives_full_regular_backlog(rpc, monkeypatch)
     with monkeypatch.context() as patch:
         patch.setattr(mesh_http, "SERVE_TIMEOUT_S", 0)
         for _ in range(mesh_http.MAX_INBOUND_PENDING):
-            assert transport._call("127.0.0.1", b"sync\n{}") is None
+            assert transport._call("127.0.0.1", b"acquisition_job\n{}") is None
         with pytest.raises(mesh_http._InboundBusy):
             transport._call("127.0.0.1", b"pingother\n{}")
     # Allow the next submitted callback to execute, without freeing any of
@@ -389,7 +390,7 @@ def test_inbound_probe_timeout_backlog_is_independently_bounded(rpc, monkeypatch
         with pytest.raises(mesh_http._InboundBusy):
             transport._call("127.0.0.1", b"pingreq\n{}")
     for _ in range(mesh_http.MAX_INBOUND_PENDING):
-        assert transport._call("127.0.0.1", b"sync\n{}") is None
+        assert transport._call("127.0.0.1", b"acquisition_job\n{}") is None
     assert len(loop.callbacks) == (mesh_http.MAX_INBOUND_PENDING
                                    + mesh_http.MAX_INBOUND_PROBE_PENDING)
     loop.drain()
@@ -439,15 +440,15 @@ def test_completed_ordinary_calls_hold_admission_until_delivery(rpc):
     transport, loop = rpc
     seen = []
     for _ in range(mesh_http.MAX_CLIENT_PENDING):
-        transport.request("127.0.0.1:8888", b"sync\n{}", lambda *args: seen.append(args))
+        transport.request("127.0.0.1:8888", b"acquisition_job\n{}", lambda *args: seen.append(args))
     for _work, future, _scope in transport._runtime.tasks["network"]:
         future.set_result((b"ok", None))
-    transport.request("127.0.0.1:8888", b"sync\n{}", lambda *args: seen.append(args))
+    transport.request("127.0.0.1:8888", b"acquisition_job\n{}", lambda *args: seen.append(args))
     assert len(transport._runtime.tasks["network"]) == mesh_http.MAX_CLIENT_PENDING
     loop.drain()
     assert seen.count((b"ok", None)) == mesh_http.MAX_CLIENT_PENDING
     assert seen[-1] == (None, "busy")
-    transport.request("127.0.0.1:8888", b"sync\n{}", lambda *args: seen.append(args))
+    transport.request("127.0.0.1:8888", b"acquisition_job\n{}", lambda *args: seen.append(args))
     assert len(transport._runtime.tasks["network"]) == mesh_http.MAX_CLIENT_PENDING + 1
 
 
@@ -510,10 +511,13 @@ def test_non_canonical_content_length_is_rejected_before_dispatch(rpc, value):
     assert seen == [] and loop.callbacks == []
 
 
-def test_oversized_content_length_is_413_without_reading_body(rpc):
-    transport, _ = rpc
-    response = _raw_post(transport.port, mesh_http.MAX_RPC_BYTES + 1)
+@pytest.mark.parametrize("length", [mesh_http.MAX_RPC_BYTES + 1, "9" * 5000],
+                         ids=["over-limit", "oversized-decimal"])
+def test_oversized_content_length_is_413_without_reading_body(rpc, length):
+    transport, loop = rpc
+    response = _raw_post(transport.port, length)
     assert response.startswith(b"HTTP/1.1 413 ")
+    assert loop.callbacks == []
 
 
 def test_truncated_body_is_400_without_dispatch(rpc):
@@ -525,19 +529,25 @@ def test_truncated_body_is_400_without_dispatch(rpc):
     assert loop.callbacks == []
 
 
-def test_body_read_error_closes_quietly_instead_of_raising(rpc):
+@pytest.mark.parametrize("length", ["4", "0" * 5000 + "4"], ids=["plain", "zero-padded"])
+def test_body_read_error_closes_quietly_instead_of_raising(rpc, length):
     transport, loop = rpc
     handler_cls = transport._server.RequestHandlerClass
     handler = handler_cls.__new__(handler_cls)
     handler.client_address = ("127.0.0.1", 1)
     handler.path = mesh_http.PATH
-    handler.headers = {"Content-Length": "4"}
+    handler.headers = {"Content-Length": length}
 
     class Boom:
-        def read(self, _n):
+        def read1(self, _n):
             raise TimeoutError("slow sender")
 
+    class Conn:
+        def settimeout(self, _t):
+            pass
+
     handler.rfile = Boom()
+    handler.connection = Conn()
     handler.close_connection = False
     handler.do_POST()
     assert handler.close_connection is True and loop.callbacks == []
@@ -559,7 +569,9 @@ def test_peer_vanishing_mid_exchange_logs_no_traceback(rpc, capsys):
 
 
 @pytest.mark.parametrize("address", ["127.0.0.1:²", "127.0.0.1:0", "127.0.0.1:65536",
-                                     "127.0.0.1:99999999999", "127.0.0.1:", "127.0.0.1"])
+                                     "127.0.0.1:99999999999",
+                                     pytest.param("127.0.0.1:" + "9" * 5000, id="oversized-decimal"),
+                                     "127.0.0.1:", "127.0.0.1"])
 def test_malformed_or_out_of_range_peer_port_is_unreachable_without_a_worker(rpc, address):
     transport, loop = rpc
     results = []
@@ -567,6 +579,16 @@ def test_malformed_or_out_of_range_peer_port_is_unreachable_without_a_worker(rpc
     loop.drain()
     assert results == [(None, "unreachable")]
     assert transport._runtime.tasks == {"network": [], "network_probe": []}
+
+
+def test_zero_padded_port_remains_eligible_for_worker_admission(rpc):
+    transport, loop = rpc
+    results = []
+    transport.request("127.0.0.1:" + "0" * 5000 + "8888", b"x",
+                      lambda r, e: results.append((r, e)))
+    assert len(transport._runtime.tasks["network"]) == 1
+    loop.drain()
+    assert results == []
 
 
 def test_slow_callback_does_not_leak_outbound_admission(rpc):
@@ -603,7 +625,7 @@ def test_charged_rpc_receipts_survive_both_full_timer_and_urgent_lanes(rpc, monk
     seen = []
     monkeypatch.setattr(loop, "call_soon_threadsafe", lambda run: False)
     monkeypatch.setattr(loop, "call_soon_urgent", lambda run: False)
-    for lane, payload, count in (("network", b"sync\n{}", mesh_http.MAX_CLIENT_PENDING),
+    for lane, payload, count in (("network", b"acquisition_job\n{}", mesh_http.MAX_CLIENT_PENDING),
                                  ("network_probe", b"ping\n{}", mesh_http.MAX_PROBE_PENDING)):
         for _ in range(count):
             transport.request("127.0.0.1:8888", payload, lambda *args: seen.append(args))
@@ -688,7 +710,7 @@ def test_unadmitted_busy_notices_use_only_spare_completion_headroom(rpc, monkeyp
         return True
 
     monkeypatch.setattr(loop, "call_soon_completion", complete)
-    for lane, payload, count in (("network", b"sync\n{}", mesh_http.MAX_CLIENT_PENDING),
+    for lane, payload, count in (("network", b"acquisition_job\n{}", mesh_http.MAX_CLIENT_PENDING),
                                  ("network_probe", b"ping\n{}", mesh_http.MAX_PROBE_PENDING)):
         for _ in range(count):
             transport.request("127.0.0.1:8888", payload, lambda *args: seen.append(args))
@@ -737,3 +759,117 @@ def test_close_fences_queued_overflow_notice(rpc, monkeypatch):
     transport.close()
     loop.drain()
     assert not seen
+
+
+def test_dripped_request_body_has_an_absolute_read_deadline(rpc, monkeypatch):
+    """A peer dripping a request body must be cut off by an absolute deadline (#1230)."""
+    transport, _loop = rpc
+    monkeypatch.setattr(mesh_http, "REQUEST_READ_DEADLINE_S", 0.6, raising=False)
+    calls = []
+    transport.set_handler(lambda *args: calls.append(args) or b"ok")
+    sock = socket.create_connection(("127.0.0.1", transport.port), timeout=5)
+    started = time.monotonic()
+    closed_after = None
+    try:
+        sock.sendall(b"POST " + mesh_http.PATH.encode() + b" HTTP/1.1\r\n"
+                     b"Content-Length: 100\r\n\r\n")
+        for _ in range(30):  # 30 x 0.2s = 6s of drip, each gap far below the socket timeout
+            time.sleep(0.2)
+            try:
+                sock.sendall(b"x")
+                sock.settimeout(0.01)
+                if sock.recv(1) == b"":
+                    closed_after = time.monotonic() - started
+                    break
+            except socket.timeout:
+                continue
+            except OSError:
+                closed_after = time.monotonic() - started
+                break
+            closed_after = time.monotonic() - started
+            break
+    finally:
+        sock.close()
+    assert closed_after is not None
+    assert not calls
+
+
+def test_dripped_request_headers_have_an_absolute_read_deadline(rpc, monkeypatch):
+    """A peer dripping header bytes must not hold a connection slot indefinitely (#1230)."""
+    transport, _loop = rpc
+    monkeypatch.setattr(mesh_http, "HEADER_READ_DEADLINE_S", 0.6, raising=False)
+    sock = socket.create_connection(("127.0.0.1", transport.port), timeout=5)
+    closed = False
+    try:
+        sock.sendall(b"POST " + mesh_http.PATH.encode() + b" HTTP/1.1\r\n")
+        for _ in range(30):  # 6s of one-byte header drip, each gap far below the socket timeout
+            time.sleep(0.2)
+            try:
+                sock.sendall(b"X")
+                sock.settimeout(0.01)
+                if sock.recv(1) == b"":
+                    closed = True
+                    break
+            except socket.timeout:
+                continue
+            except OSError:
+                closed = True
+                break
+    finally:
+        sock.close()
+    assert closed
+
+
+def test_bulk_replication_cannot_queue_control_commands_out_of_the_client_lane(rpc):
+    """Control kinds keep reserved client admission while bulk sync/push is saturated (#1230)."""
+    transport, loop = rpc
+    results = []
+    def cb(*args):
+        results.append(args)
+
+    for kind in (b"sync", b"push"):
+        for _ in range(mesh_http.MAX_CLIENT_PENDING):
+            transport.request("127.0.0.1:8888", kind + b"\n{}", cb)
+    assert len(transport._runtime.tasks["network"]) == mesh_http.MAX_CLIENT_BULK_PENDING
+    loop.drain()
+    assert results == [(None, "busy")] * (2 * mesh_http.MAX_CLIENT_PENDING
+                                          - mesh_http.MAX_CLIENT_BULK_PENDING)
+    results.clear()
+    reserved = mesh_http.MAX_CLIENT_PENDING - mesh_http.MAX_CLIENT_BULK_PENDING
+    assert reserved > 0
+    for _ in range(reserved):
+        transport.request("127.0.0.1:8888", b"acquisition_job\n{}", cb)
+    loop.drain()
+    assert results == []  # every control command was admitted, none refused busy
+    assert len(transport._runtime.tasks["network"]) == mesh_http.MAX_CLIENT_PENDING
+    # Retiring a bulk request returns its bulk admission.
+    _work, future, _scope = transport._runtime.tasks["network"][0]
+    future.set_result((b"ok", None))
+    loop.drain()
+    transport.request("127.0.0.1:8888", b"sync\n{}", cb)
+    assert len(transport._runtime.tasks["network"]) == mesh_http.MAX_CLIENT_PENDING + 1
+
+
+def test_bulk_inbound_replication_cannot_take_control_callback_slots(rpc, monkeypatch):
+    """Many peers replicating at once leave reserved inbound slots for control kinds (#1230)."""
+    transport, loop = rpc
+    transport.set_handler(lambda *_a: b"ok")
+    monkeypatch.setattr(mesh_http, "SERVE_TIMEOUT_S", 0)
+    admitted = 0
+    for peer in range(mesh_http.MAX_INBOUND_PENDING):  # one request from each of many peers
+        try:
+            transport._call(f"10.0.0.{peer + 1}", b"sync\n{}")
+            admitted += 1
+        except mesh_http._InboundBusy:
+            pass
+    assert admitted == mesh_http.MAX_INBOUND_BULK_PENDING
+    reserved = mesh_http.MAX_INBOUND_PENDING - mesh_http.MAX_INBOUND_BULK_PENDING
+    assert reserved > 0
+    for peer in range(reserved):  # control commands from further peers are still admitted
+        assert transport._call(f"10.0.1.{peer + 1}", b"acquisition_job\n{}") is None
+    loop.drain()
+    assert transport._peer_pending == {}
+    # Retired bulk admission is returned.
+    for peer in range(mesh_http.MAX_INBOUND_BULK_PENDING):
+        assert transport._call(f"10.0.2.{peer + 1}", b"push\n{}") is None
+    loop.drain()

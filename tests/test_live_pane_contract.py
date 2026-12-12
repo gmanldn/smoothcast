@@ -232,7 +232,9 @@ def test_R2_playhead_moves_live_on_external_streams(pane):
     _load(pane, kind="external", title="Live channel", base=30.0, t0=time.monotonic())
     _wait(pane, "document.getElementById('duration').textContent === 'Live'")
     first = _elapsed_s(pane)
-    pane.page.wait_for_timeout(2300)
+    deadline = time.monotonic() + 20  # poll: a loaded host may delay the page timer
+    while _elapsed_s(pane) - first < 2 and time.monotonic() < deadline:
+        pane.page.wait_for_timeout(200)
     assert _elapsed_s(pane) - first >= 2, "elapsed froze on an external stream"
     assert pane.page.evaluate("document.getElementById('duration').textContent") == "Live"  # honest end time
     # not a frozen bar: determinate fill is absent, so the browser animates it

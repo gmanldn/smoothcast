@@ -8,6 +8,8 @@
     "homePanel",
     "queuePanel",
     "mediaPanel",
+    "audioPanel",
+    "videoPanel",
     "peoplePanel",
     "findPanel",
     "meshPanel",

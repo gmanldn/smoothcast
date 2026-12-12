@@ -26,6 +26,7 @@ import task_runtime
 import audio_delay
 import bookmarks
 import cache_policy
+import config_read
 import subtitle_delay
 import subtitle_search
 import accent
@@ -278,12 +279,26 @@ def _advisory_lock(path: Path) -> Iterator[None]:
 _RETRY_TRANSIENT_READS = os.name == "nt"
 
 
+def _read_bounded_text(path: Path) -> str:
+    """The file's text, or ``ValueError`` when it exceeds the shared config cap.
+
+    An oversized settings file is corrupt, not a reason to buffer gigabytes at
+    start-up; callers already treat ``ValueError`` as corrupt (#693).
+    """
+    limit = config_read.MAX_CONFIG_BYTES
+    with open(path, "rb") as handle:
+        data = handle.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError("settings file exceeds the size limit")
+    return data.decode("utf-8-sig")  # tolerate the BOM Windows editors add
+
+
 def _read_text_retrying(path: Path) -> str:
     deadline = time.monotonic() + (2.0 if _RETRY_TRANSIENT_READS else 0.0)
     delay = 0.005
     while True:
         try:
-            return path.read_text(encoding="utf-8")
+            return _read_bounded_text(path)
         except PermissionError:
             if time.monotonic() >= deadline:
                 raise
@@ -317,7 +332,13 @@ def _atomic_write(path: Path, cfg: dict) -> None:
     # exclusive 0600 temp, fsync, Windows-safe rename); the directory fsync
     # that orders the rename stays here.
     """Durably replace a config without sharing a temporary pathname."""
-    payload = (json.dumps(cfg, indent=1, ensure_ascii=False, allow_nan=False) + "\n").encode("utf-8")
+    text = json.dumps(cfg, indent=1, ensure_ascii=False, allow_nan=False) + "\n"
+    try:
+        payload = text.encode("utf-8")
+    except UnicodeEncodeError:
+        # A non-UTF-8 filename is a lone surrogate (os.fsdecode). Raw UTF-8 cannot hold it and
+        # refused every later save; ASCII escapes round-trip it losslessly through json.loads.
+        payload = (json.dumps(cfg, indent=1, ensure_ascii=True, allow_nan=False) + "\n").encode("ascii")
     if _already_current(path, payload):
         # Nothing changed (the normal case at every exit): skip two fsyncs, which
         # stall the 1 s shutdown budget when the disk is busy.
@@ -382,12 +403,30 @@ def migrate(raw: dict) -> tuple[dict, int]:
 def _backup(path: Path, label: str) -> bool:
     """Keep one copy of the original; an existing backup is never replaced."""
     target = path.with_name(f"{path.name}.{label}.bak")
+    temporary = path.with_name(f".{target.name}.{os.getpid()}.tmp")
     try:
         if target.exists():
             return False
-        shutil.copy2(path, target)
+        # Copy beside the target and publish only a complete, synced file: a full
+        # disk must not leave a torn backup that blocks the real one forever.
+        shutil.copy2(path, temporary)
+        with open(temporary, "rb") as written:
+            os.fsync(written.fileno())
+        try:
+            os.link(temporary, target)   # exclusive: an existing backup is never replaced
+        except FileExistsError:
+            return False
+        except OSError:
+            if target.exists():
+                return False
+            store.promote_file(temporary, target)   # no hard links on this filesystem
     except OSError:
         return False
+    finally:
+        try:
+            temporary.unlink()
+        except OSError:
+            pass
     return True
 
 
@@ -399,7 +438,7 @@ def load_file(path: Path, defaults: dict) -> dict:
         _PROTECTED.discard(key)
         _CORRUPT_BACKED_UP.discard(key)
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        raw = json.loads(_read_text_retrying(path))
     except FileNotFoundError:
         return _remember(path, sanitise_config({}, defaults))
     except OSError:

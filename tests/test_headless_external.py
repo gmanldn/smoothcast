@@ -98,11 +98,9 @@ def test_unknown_fields_are_null_and_paused_is_reported():
     assert snap["can_seek"] is False  # no receiver-reported length: never seekable
 
 
-def test_display_clock_is_smooth_while_playing_and_frozen_when_paused(monkeypatch):
-    import position_tracker
+def test_display_clock_is_smooth_while_playing_and_frozen_when_paused():
     now = [1000.0]
-    monkeypatch.setattr(position_tracker.time, "monotonic", lambda: now[0])
-    model = he.ExternalPlayback(clock=Clock())
+    model = he.ExternalPlayback(clock=lambda: now[0])
     model.observe("tv", YOUTUBE, ours=False)
     now[0] += 2.5
     assert model.snapshot()["position"] == pytest.approx(63.5)
@@ -111,11 +109,9 @@ def test_display_clock_is_smooth_while_playing_and_frozen_when_paused(monkeypatc
     assert model.snapshot()["position"] == pytest.approx(70.0)
 
 
-def test_a_repeated_cached_sample_keeps_the_running_clock(monkeypatch):
-    import position_tracker
+def test_a_repeated_cached_sample_keeps_the_running_clock():
     now = [1000.0]
-    monkeypatch.setattr(position_tracker.time, "monotonic", lambda: now[0])
-    model = he.ExternalPlayback(clock=Clock())
+    model = he.ExternalPlayback(clock=lambda: now[0])
     model.observe("tv", YOUTUBE, ours=False)
     now[0] += 3
     model.observe("tv", dict(YOUTUBE), ours=False)  # the same pushed sample again
@@ -171,11 +167,9 @@ def test_content_less_sample_right_after_our_playback_is_ours_until_grace_ends()
     assert model.snapshot() is not None
 
 
-def test_late_receiver_duration_does_not_rewind_cached_position(monkeypatch):
-    import position_tracker
+def test_late_receiver_duration_does_not_rewind_cached_position():
     now = [1000.0]
-    monkeypatch.setattr(position_tracker.time, "monotonic", lambda: now[0])
-    model = he.ExternalPlayback(clock=Clock())
+    model = he.ExternalPlayback(clock=lambda: now[0])
     sample = {k: v for k, v in YOUTUBE.items() if k != "duration"}
     model.observe("tv", sample, ours=False)
     now[0] += 4
@@ -206,15 +200,17 @@ def test_external_stationary_seek_pushes_new_position(state):
         assert not watch.tick()
 
 
-def test_external_new_session_reanchors_even_with_same_position(monkeypatch):
-    import position_tracker
+@pytest.mark.parametrize("field,old,new", [("media_session_id", 1, 2),
+                                           ("receiver_session_id", "app-a", "app-b")])
+def test_external_new_session_reanchors_even_with_same_position(monkeypatch, field, old, new):
     now = [1000.0]
-    monkeypatch.setattr(position_tracker.time, "monotonic", lambda: now[0])
-    model = he.ExternalPlayback(clock=Clock())
-    sample = {**YOUTUBE, "media_session_id": 1}
+    model = he.ExternalPlayback(clock=lambda: now[0])
+    sample = {**YOUTUBE, "media_session_id": 1, field: old}
     model.observe("tv", sample, ours=False)
+    prior_key = model.media_key()
     now[0] += 4
-    model.observe("tv", {**sample, "media_session_id": 2}, ours=False)
+    model.observe("tv", {**sample, field: new}, ours=False)
+    assert model.media_key() != prior_key
     assert model.snapshot()["position"] == pytest.approx(61.0)
 
 
@@ -239,9 +235,9 @@ class Provider:
         return 5400.0
 
 
-def _lookup_model(cfg, provider):
+def _lookup_model(cfg, provider, *, clock=None):
     published = []
-    model = he.ExternalPlayback(cfg=lambda: cfg, provider=lambda: provider, clock=Clock(),
+    model = he.ExternalPlayback(cfg=lambda: cfg, provider=lambda: provider, clock=clock if clock is not None else Clock(),
                                 on_change=lambda: published.append(1))
     pending = []
     model._submit = lambda work, done: pending.append((work, done)) or True
@@ -645,11 +641,9 @@ def test_observers_are_released_once_a_receiver_is_bound_and_gone_ones_retired()
     assert host.external_watch.port_for("192.168.1.20:8009") is None
 
 
-def test_external_buffering_and_rate_are_preserved(monkeypatch):
-    import position_tracker
+def test_external_buffering_and_rate_are_preserved():
     now = [1000.0]
-    monkeypatch.setattr(position_tracker.time, "monotonic", lambda: now[0])
-    model = he.ExternalPlayback(clock=Clock())
+    model = he.ExternalPlayback(clock=lambda: now[0])
     model.observe("tv", {**YOUTUBE, "playback_rate": 2.0}, ours=False)
     now[0] += 3
     assert model.snapshot()["position"] == pytest.approx(67.0)
@@ -661,11 +655,9 @@ def test_external_buffering_and_rate_are_preserved(monkeypatch):
     assert model.snapshot()["position"] == pytest.approx(67.0)
 
 
-def test_late_short_runtime_cannot_rewind_repeated_cached_sample(monkeypatch):
-    import position_tracker
+def test_late_short_runtime_cannot_rewind_repeated_cached_sample():
     now = [1000.0]
-    monkeypatch.setattr(position_tracker.time, "monotonic", lambda: now[0])
-    model, pending, _ = _lookup_model({}, Provider())
+    model, pending, _ = _lookup_model({}, Provider(), clock=lambda: now[0])
     sample = {k: v for k, v in YOUTUBE.items() if k != "duration"}
     model.observe("tv", sample, ours=False)
     now[0] += 200
@@ -1012,9 +1004,11 @@ def test_passive_swarm_harvests_secondary_receivers_without_switching_live(tmp_p
     try:
         watch.tick()
         assert model.receiver() == keys[0]
-        assert len(jobs) == 2  # foreground persistence and one secondary read
+        # foreground persistence, one secondary read, and the foreground's cached-metadata lookup
+        # (a receiver-reported length is still looked up to enrich metadata since #4173)
+        assert len(jobs) == 3
         watch.tick()
-        assert len(jobs) == 2  # no competing secondary read
+        assert len(jobs) == 3  # no competing secondary read
         drain()
         clock.now += he.ACTIVE_INTERVAL + 0.01
         watch.tick()
@@ -1078,3 +1072,35 @@ def test_receiver_artwork_retains_later_approved_cdn_candidate():
     # Do not walk arbitrarily long receiver-provided image lists.
     summary = _metadata_summary({"images": [None] * 8 + [{"url": canonical}]})
     assert "images" not in summary
+
+
+@pytest.mark.parametrize("next_session", ["app-a", "app-b", None])
+def test_sparse_metadata_stays_with_receiver_application_session(next_session):
+    first = {"player_state": "PLAYING", "current_time": 20, "duration": 5400,
+             "title": "Example Film (2020)", "stream_type": "BUFFERED",
+             "app_id": "app", "media_session_id": 1, "content_id": "opaque",
+             "receiver_session_id": "app-a",
+             "media_metadata": {"images": [{"url": "https://image.tmdb.org/t/p/w500/example.jpg"}]}}
+    sparse = {**first, "duration": None, "media_metadata": {},
+              "receiver_session_id": next_session}
+    result = he._continuous_metadata(first, sparse)
+    if next_session == "app-a":
+        assert result["duration"] == 5400
+        assert result["media_metadata"]["images"] == first["media_metadata"]["images"]
+    else:
+        assert result == sparse
+    assert sparse["duration"] is None and sparse["media_metadata"] == {}
+
+
+def test_injected_clock_is_independent_of_process_monotonic(monkeypatch):
+    import position_tracker
+
+    wall = [9000.0]
+    now = [100.0]
+    monkeypatch.setattr(position_tracker.time, "monotonic", lambda: wall[0])
+    model = he.ExternalPlayback(clock=lambda: now[0])
+    model.observe("tv", YOUTUBE, ours=False)
+    wall[0] += 500
+    assert model.snapshot()["position"] == pytest.approx(61.0)
+    now[0] += 4
+    assert model.snapshot()["position"] == pytest.approx(65.0)

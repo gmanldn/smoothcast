@@ -79,7 +79,13 @@ def measure(folder, fps, seek, speed, audio_ms, cue_ms):
 def assert_sync(picture, sound, cues, expected, fps):
     assert len(picture) == len(sound) == len(cues) == len(expected)
     np.testing.assert_allclose(picture, expected, atol=1 / fps, rtol=0)
-    np.testing.assert_allclose(sound, picture, atol=.04 + 1e-8, rtol=0)
+    # Audio is not frame-quantised, so it is anchored to the ideal time directly.
+    np.testing.assert_allclose(sound, expected, atol=.04 + 1e-8, rtol=0)
+    # A picture onset can only land on a frame boundary at or after the marker, so
+    # against the audio it may sit up to one whole frame later (#5637: at 25 fps and
+    # 2x the marker at 0.5 s can only appear at 0.52 s, 20 ms late, while atempo
+    # leaves the sound up to 28 ms early).
+    np.testing.assert_allclose(sound, picture, atol=.04 + 1 / fps + 1e-8, rtol=0)
     np.testing.assert_allclose(cues, picture, atol=.1, rtol=0)
 
 

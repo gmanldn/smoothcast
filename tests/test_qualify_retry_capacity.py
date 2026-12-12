@@ -1,0 +1,35 @@
+"""A capacity-cancelled qualification job is retried once, never a real failure (#6133)."""
+from pathlib import Path
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from scripts.ci import retry_unacquired as retry  # noqa: E402
+
+UNSTARTED = {"name": "Setup contract (macos-15)", "conclusion": "cancelled", "steps": []}
+STARTED = {"name": "x", "conclusion": "cancelled", "steps": [{"name": "Set up job"}]}
+RED = {"name": "y", "conclusion": "failure", "steps": [{"name": "Run tests"}]}
+
+
+def test_a_job_cancelled_before_any_step_is_retried_once():
+    assert retry.should_retry([UNSTARTED, RED], run_attempt=1) is True
+
+
+def test_a_second_attempt_is_never_retried():
+    assert retry.should_retry([UNSTARTED], run_attempt=2) is False
+
+
+def test_a_cancellation_after_steps_ran_is_left_alone():
+    assert retry.should_retry([UNSTARTED, STARTED], run_attempt=1) is False
+    assert retry.should_retry([RED], run_attempt=1) is False
+    assert retry.should_retry([], run_attempt=1) is False
+
+
+def test_the_workflow_retries_only_a_failed_first_attempt_of_develop():
+    text = (ROOT / ".github/workflows/qualify-retry-capacity.yml").read_text(encoding="utf-8")
+    assert 'workflows: ["Qualify develop and promote test"]' in text
+    for guard in ("conclusion == 'failure'", "run_attempt == 1", "head_branch == 'develop'"):
+        assert guard in text
+    assert "actions: write" in text and "continue-on-error" not in text
+    name = (ROOT / ".github/workflows/qualify-test.yml").read_text(encoding="utf-8").splitlines()[0]
+    assert name == "name: Qualify develop and promote test"

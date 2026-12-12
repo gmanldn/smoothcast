@@ -19,7 +19,7 @@ UNSAFE_PARTS = ("/", "/usr", "/bin", "/etc", "/System", "C:\\", "C:\\Windows", "
 
 
 def python_ok(version: tuple | None) -> bool:
-    return bool(version) and tuple(version[:2]) >= MIN_PYTHON
+    return version is not None and bool(version) and tuple(version[:2]) >= MIN_PYTHON
 
 
 _UNSAFE_TREES = ("/usr", "/bin", "/etc", "/System", "C:\\Windows", "C:\\Program Files")

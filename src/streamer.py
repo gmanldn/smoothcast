@@ -33,6 +33,8 @@ from media_probe_runner import (
     _run_ffprobe_json as _run_ffprobe_json,
 )
 
+import audio_chain
+import dialogue_compressor
 import audio_copy
 import audio_downmix
 import cache_policy
@@ -70,6 +72,7 @@ import storage_folder
 import video_policy
 import aspect_override
 import media_tools
+import tone_knobs
 
 ROOT = paths.hls_cache_dir()
 SERVER_SCRIPT = pathlib.Path(__file__).resolve().parent / "server.py"
@@ -258,7 +261,7 @@ AUDIO_DETAILS = {
 
 
 def audio_filters(profile: str, gain_db: float = 0.0,
-                  loudness_mode: str = loudness.DEFAULT) -> list:
+                  loudness_mode: str = loudness.DEFAULT, compressor: dict | None = None) -> list:
     """Return the ffmpeg -af chain for a profile, gain and loudness choice.
 
     ``gain_db`` is *prepended* so it feeds the compressor: positive values lift
@@ -269,10 +272,43 @@ def audio_filters(profile: str, gain_db: float = 0.0,
     loudness choice is appended last (after the limiter) for all profiles.
     """
     filters = list(AUDIO_FILTERS.get(profile) or [])
+    if profile == "dialogue" and compressor is not None:
+        custom = audio_chain.from_settings(compressor=compressor)  # limiter last (#6225)
+        filters = custom or filters  # a neutral setting keeps the multiband chain
     if filters and gain_db is not None and float(gain_db) != 0:
         filters = [f"volume={float(gain_db):g}dB"] + filters
     filters += loudness.filter_args(loudness_mode)
     return filters
+
+
+def dialogue_preset(audio: settings.AudioSettings | None) -> dict | None:
+    """Resolve an explicit preset; None retains the original multiband chain."""
+    name = audio.compressor_preset if audio is not None else "legacy"
+    return dialogue_compressor.settings_for(name) if name in dialogue_compressor.PRESETS else None
+
+
+def master_strip_filters(audio: settings.AudioSettings | None) -> list[str]:
+    """Manual master shaping; the legacy/default mode leaves playback unchanged."""
+    if audio is None or audio.strip_mode != "manual":
+        return []
+    gains = tone_knobs.normalize({"bass": audio.strip_bass, "mid": audio.strip_mid,
+                                  "treble": audio.strip_top})
+    trim = tone_knobs.clamp(audio.strip_trim)
+    parts = tone_knobs.band_filters(gains)
+    if trim:
+        parts.append(f"volume={trim:.1f}dB")
+    if trim > 0 or any(value > 0 for value in gains.values()):
+        parts.append(tone_knobs.LIMITER)
+    return parts
+
+
+def state_master_strip(state) -> settings.AudioSettings:
+    """Revalidate the saved scalar snapshot; never execute stored filter text."""
+    return settings.AudioSettings.from_config({
+        key: getattr(state, key, default) for key, default in (
+            ("strip_mode", "autogain"), ("strip_bass", 0.0), ("strip_mid", 0.0),
+            ("strip_top", 0.0), ("strip_trim", 0.0), ("compressor_preset", "legacy"))
+    })
 
 
 def state_loudness(state) -> str:
@@ -320,13 +356,13 @@ def schedule_music_analysis(path, media, audio_track, owner, cfg) -> bool:
 
 def monitor_summary(profile: str, gain_db: float,
                     loudness_mode: str = loudness.DEFAULT, *,
-                    music_state=None) -> tuple[list, str]:
+                    music_state=None, compressor: dict | None = None) -> tuple[list, str]:
     """Metering chain and a concise hint for the current audio settings."""
     music_mode = loudness_mode in {"music_autogain", "music_autogain_measured"}
     measured = loudness_mode == "music_autogain_measured"
     if music_mode:
         loudness_mode = loudness.DEFAULT
-    chain = audio_filters(profile, gain_db, loudness_mode)
+    chain = audio_filters(profile, gain_db, loudness_mode, compressor)
     hint = AUDIO_LABELS.get(profile, profile)
     if gain_db > 0:
         hint += f" · +{gain_db:g} dB"
@@ -361,6 +397,13 @@ def _finite_offset(offset: float, duration: float) -> float:
     if duration and duration > 0:
         return min(offset, max(0.0, duration - 1.0))
     return 0.0 if math.isinf(offset) else offset
+
+
+def _reset_progress_file(path: pathlib.Path) -> None:
+    """Clear old encoder progress without requiring delete-sharing on Windows."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("wb"):
+        pass
 
 
 def atempo_filters(speed: float) -> list:
@@ -914,7 +957,7 @@ def pid_alive(pid: int | None) -> bool:
         return False
     except PermissionError:
         return True
-    except (OSError, OverflowError, ValueError):
+    except OSError:
         # Out-of-range or otherwise invalid PID (e.g. from a corrupt state file).
         return False
 
@@ -1572,6 +1615,12 @@ class SessionState:
     subtitle_delay_ms: int = 0
     audio_delay_ms: int = 0
     aspect_mode: str = "original"
+    strip_mode: str = "autogain"
+    strip_bass: float = 0.0
+    strip_mid: float = 0.0
+    strip_top: float = 0.0
+    strip_trim: float = 0.0
+    compressor_preset: str = "legacy"
 
 
 def load_session() -> SessionState | None:
@@ -1659,6 +1708,12 @@ class _ReceiverUpdates:
                 self._changed.wait(timeout)
 
 
+# How long a cancelled LOAD waits for its own media status before giving up the STOP (#6200).
+# The receiver's status trails the LOAD on a separate connection and a loaded host stretches it;
+# stays inside the daemon's 5 s exit budget (headless_lifecycle.STOP_WAIT).
+CANCELLED_LOAD_SETTLE = 3.5
+
+
 class Session:
     """A live casting session: HLS transcode (or direct play) plus cast."""
 
@@ -1701,8 +1756,10 @@ class Session:
         hls_url = state.stream_url if state.mode == "transcode" else ""
         self._playlist_name, self._segment_pattern = _hls_names_from_url(hls_url)
         self._init_name = _hls_init_from_url(hls_url)
-        self.audio_chain = audio_filters(
-            state.audio, state.audio_gain_db, state.audio_loudness)
+        saved_audio = state_master_strip(state)
+        self.audio_chain = (audio_filters(state.audio, state.audio_gain_db, state.audio_loudness,
+                                          dialogue_preset(saved_audio))
+                            + master_strip_filters(saved_audio))
         def recovered(pid: int, role: str, created_at: float):
             if (type(created_at) not in (int, float)
                     or not math.isfinite(created_at) or created_at <= 0
@@ -1941,7 +1998,7 @@ class Session:
         active content identity, or send a STOP without exact ownership.
         """
         try:
-            deadline = time.monotonic() + 2.0 if settle else 0.0
+            deadline = time.monotonic() + CANCELLED_LOAD_SETTLE if settle else 0.0
             while True:
                 remaining = deadline - time.monotonic() if settle else 2.0
                 if remaining <= 0:
@@ -2325,9 +2382,12 @@ class Session:
         audio_delay_ms: int = 0,
         music_autogain: bool = False,
         picture_config: dict | None = None,
+        master_strip: settings.AudioSettings | None = None,
         cancel: threading.Event | None = None,
     ) -> None:
         self.cancelled_load_stopped = False
+        strip = master_strip or settings.AudioSettings()
+        master_filters = master_strip_filters(strip)
         if not device.strip():
             raise StreamError(castctl.NO_DEVICE_MESSAGE)
         if cancel is not None and cancel.is_set():
@@ -2337,7 +2397,7 @@ class Session:
         browser_input = None
         if media.browser_source is not None:
             if (subs_file is not None or burn_subs or embedded_subtitle_index is not None
-                    or music_autogain or AUDIO_FILTERS.get(audio_profile)
+                    or music_autogain or AUDIO_FILTERS.get(audio_profile) or master_filters
                     or any(video_policy.load_flags())):
                 raise StreamPreparationError(
                     "These playback settings require a completed upload", code="media.probe_failed")
@@ -2362,7 +2422,9 @@ class Session:
         generation = secrets.token_hex(16)
         (self._playlist_name, self._segment_pattern, self._init_name,
          hls_output_args) = _hls_output(generation)
-        PROGRESS_FILE.unlink(missing_ok=True)
+        # The sampler can briefly hold a read handle. Truncating in place avoids
+        # Windows' delete-sharing failure when a seek starts a replacement encoder.
+        _reset_progress_file(PROGRESS_FILE)
         for segment in ROOT.glob(SEGMENT_GLOB):
             segment.unlink(missing_ok=True)
         for segment in ROOT.glob("segment-*.m4s"):
@@ -2508,7 +2570,8 @@ class Session:
             args += ["-map", "[v]"]
         downmix = (audio_downmix.downmix_filter(audio_track.channels, audio_track.layout, audio_profile)
                    if audio_track is not None else None)
-        profile_filters = AUDIO_FILTERS.get(audio_profile) or []
+        compressor = dialogue_preset(strip)
+        profile_filters = audio_filters(audio_profile, compressor=compressor)
         music_autogain_active = (
             bool(music_autogain) and media.is_audio_only
             and loudness.normalize(audio_loudness) == loudness.DEFAULT
@@ -2533,9 +2596,11 @@ class Session:
             filters = list(profile_filters)
             filters.append(loudness.music_filter(music_analysis))
         else:
-            filters = audio_filters(audio_profile, effective_gain, audio_loudness)
+            filters = audio_filters(audio_profile, effective_gain, audio_loudness, compressor)
         if downmix:
             filters = [downmix] + filters  # matrix first, then gain/compressor
+        if audio_track is not None:
+            filters += master_filters  # master shaping after programme processing
         if speed != 1.0:
             # Change the playback/transcode rate: video timestamps are scaled
             # and audio is resampled with atempo so A/V stay in sync.
@@ -2631,6 +2696,7 @@ class Session:
                     subtitle_delay_ms=subtitle_delay_ms,
                     audio_delay_ms=audio_delay_ms,
                     music_autogain=music_autogain,
+                    master_strip=master_strip,
                     cancel=cancel,
                 )
                 return
@@ -2686,6 +2752,9 @@ class Session:
             audio_loudness=loudness.normalize(audio_loudness),
             music_autogain=music_autogain_active,
             music_autogain_measured=music_analysis is not None,
+            strip_mode=strip.strip_mode, strip_bass=strip.strip_bass,
+            strip_mid=strip.strip_mid, strip_top=strip.strip_top, strip_trim=strip.strip_trim,
+            compressor_preset=strip.compressor_preset,
             audio_track_index=audio_track_index,
             subs=str(subs_file or ""), burn_subs=burn_subs,
             embedded_subtitle_index=(embedded_subtitle_index if embedded_subtitle_index is not None else -1),

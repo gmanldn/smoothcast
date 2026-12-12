@@ -200,3 +200,130 @@ def test_pause_never_invents_silence_for_an_unmetered_source():
     levels = live_levels.Levels(monitor_factory=_FakeMonitor)
     levels.start("/m/a.mkv", [])                                 # no window was ever analysed
     assert live_levels.status_payload(_paused_host(levels, False), 5.0) is None
+
+
+def test_dynamics_are_aligned_measured_fields_not_invented_compressor_reduction():
+    meter = live_levels.Meter()
+    sample = _sample(-24, -18, peak=-6)
+    sample.in_l, sample.in_r, sample.in_rms, sample.out_rms = -36, -30, -32, -20
+    meter.update(sample, now=0)
+    assert meter.payload(now=0)["dynamics"] == {
+        "in_l": -36.0, "in_r": -30.0, "out_l": -24.0, "out_r": -18.0,
+        "net_gain_db": 12.0,
+        "capabilities": {"net_gain_db": True, "gain_reduction_db": False}}
+    sample.out_rms = -40
+    meter.update(sample, now=1)
+    assert meter.payload(now=1)["dynamics"]["net_gain_db"] == -8.0
+    assert meter.payload(now=5) is None
+    meter.update(_sample(-20, -20), now=6)
+    assert "dynamics" not in meter.payload(now=6)
+    sample.in_l = float("nan")
+    meter.update(sample, now=7)
+    assert "dynamics" not in meter.payload(now=7)
+
+
+def test_dynamics_and_output_never_survive_source_or_chain_change():
+    levels = live_levels.Levels(monitor_factory=_FakeMonitor)
+    assert levels.start("a.mkv", ["acompressor"])
+    sample = _sample(-24, -18)
+    sample.in_l, sample.in_r, sample.in_rms, sample.out_rms = -30, -30, -30, -20
+    levels._sampler.monitor.sample = sample
+    assert levels.payload(1, now=0)["dynamics"]["net_gain_db"] == 10
+    assert levels.start("a.mkv", ["acompressor"])
+    assert levels.payload(1, now=0)["dynamics"]["net_gain_db"] == 10
+    assert levels.start("a.mkv", ["volume=3dB"])
+    assert levels.payload(1, now=0.1) is None
+    assert levels.resting(now=0.1) is None
+    levels._sampler.monitor.sample = sample
+    assert levels.payload(1, now=1)["dynamics"]["net_gain_db"] == 10
+    assert "dynamics" not in levels.resting(now=2)
+    assert levels.start("b.mkv", [])
+    assert levels.payload(1, now=2.1) is None
+
+
+def test_held_peak_does_not_refresh_clip_latch_on_quiet_windows():
+    meter = live_levels.Meter()
+    meter.update(_sample(-3, -3, peak=-0.5), now=0)
+    meter.update(_sample(-24, -24, peak=-20), now=1)
+    assert meter.payload(now=1)["clip"]
+    meter.update(_sample(-24, -24, peak=-20), now=2.6)
+    assert not meter.payload(now=2.6)["clip"]
+
+
+def test_gain_reduction_is_compressor_attenuation_only_and_needs_a_declared_stage():
+    meter = live_levels.Meter()
+    sample = _sample(-24, -24)
+    sample.in_l, sample.in_r, sample.in_rms, sample.out_rms = -20, -20, -20, -17
+    # 6 dB makeup + 2 dB output gain, net +3 dB => the compressor removed 5 dB.
+    meter.update(sample, now=0, stage={"makeup_db": 6, "output_gain_db": 2})
+    dyn = meter.payload(now=0)["dynamics"]
+    assert dyn["gain_reduction_db"] == 5.0 and dyn["net_gain_db"] == 3.0
+    assert dyn["capabilities"] == {"net_gain_db": True, "gain_reduction_db": True}
+    meter.update(sample, now=1)                       # no stage declared: never invented
+    dyn = meter.payload(now=1)["dynamics"]
+    assert "gain_reduction_db" not in dyn and dyn["capabilities"]["gain_reduction_db"] is False
+    meter.update(sample, now=2, stage={"makeup_db": "x", "output_gain_db": 0})
+    assert "gain_reduction_db" not in meter.payload(now=2)["dynamics"]
+    meter.update(sample, now=3, stage={"makeup_db": 0, "output_gain_db": 0})
+    assert meter.payload(now=3)["dynamics"]["gain_reduction_db"] == 0.0  # never negative
+
+
+def test_dynamics_carry_source_position_and_generation_fences():
+    levels = live_levels.Levels(monitor_factory=_FakeMonitor)
+    assert levels.start("a.mkv", ["acompressor"], stage={"makeup_db": 0, "output_gain_db": 0})
+    sample = _sample(-24, -18)
+    sample.in_l, sample.in_r, sample.in_rms, sample.out_rms = -30, -30, -30, -34
+    levels._sampler.monitor.sample = sample
+    first = levels.payload(1.234, now=0)["dynamics"]
+    assert first["gain_reduction_db"] == 4.0 and first["position"] == 1.23
+    assert levels.start("a.mkv", ["acompressor"])      # same source keeps the generation
+    assert levels.payload(2, now=0.1)["dynamics"]["generation"] == first["generation"]
+    assert levels.start("b.mkv", ["acompressor"])
+    levels._sampler.monitor.sample = sample
+    second = levels.payload(2, now=1)["dynamics"]
+    assert second["generation"] == first["generation"] + 1 and second["source"] != first["source"]
+    assert "gain_reduction_db" not in second           # new source declared no stage
+
+
+def test_stage_is_declared_only_for_compressor_only_chains():
+    stage = live_levels.compressor_stage(
+        ["acompressor=threshold=-24.0dB:ratio=3.00:makeup=2.000:mix=1.00", "volume=3.0dB",
+         "alimiter=limit=0.89:level=disabled"])
+    assert round(stage["makeup_db"], 1) == 6.0 and stage["output_gain_db"] == 3.0
+    assert live_levels.compressor_stage([]) is None
+    assert live_levels.compressor_stage("acompressor") is None
+    assert live_levels.compressor_stage(["acompressor=ratio=2", "equalizer=f=1000:g=3"]) is None
+    assert live_levels.compressor_stage(["mcompand='x'", "alimiter=limit=0.95"]) is None
+    assert live_levels.compressor_stage(["acompressor=ratio=2", "acompressor=ratio=2"]) is None
+    assert live_levels.compressor_stage(["acompressor=makeup=bad"]) is None
+
+
+def test_host_declares_the_stage_for_the_monitor_it_starts():
+    import cast_host
+
+    owner = next(cls for cls in vars(cast_host).values()
+                 if isinstance(cls, type) and "_start_monitor" in vars(cls))
+    host = SimpleNamespace(session=SimpleNamespace(state=SimpleNamespace(audio_track_index=0)),
+                           _live_levels=live_levels.Levels(monitor_factory=_FakeMonitor))
+    host._meter_track_index = owner._meter_track_index.__get__(host)
+    owner._start_monitor(host, "/m/a.mkv", 0.0, ["acompressor=makeup=2.0"])
+    assert round(host._live_levels._sampler.stage["makeup_db"], 1) == 6.0
+    owner._start_monitor(host, "/m/b.mkv", 0.0, ["mcompand='x'"])
+    assert host._live_levels._sampler.stage is None
+
+
+def test_peak_ticks_are_measured_per_channel_with_independent_holds():
+    from audio_monitor import LevelSample
+    meter = live_levels.Meter()
+    win = LevelSample(in_rms=-20, out_rms=-20, in_peak=-3, out_peak=-3, in_l=-20, in_r=-20,
+                      out_l=-24, out_r=-26, out_peak_l=-3.0, out_peak_r=-18.0)
+    meter.update(win, now=0.0)
+    payload = meter.payload(now=0.1)
+    assert (payload["peak_l"], payload["peak_r"]) == (-3.0, -18.0)   # not one shared max
+    quiet = LevelSample(in_rms=-20, out_rms=-20, in_peak=-9, out_peak=-9, in_l=-20, in_r=-20,
+                        out_l=-24, out_r=-26, out_peak_l=-30.0, out_peak_r=-9.0)
+    meter.update(quiet, now=0.5)
+    assert (meter.payload(now=0.6)["peak_l"], meter.payload(now=0.6)["peak_r"]) == (-3.0, -9.0)
+    assert meter.payload(now=2.0)["peak_l"] == -24.0       # L hold (t=0) expired
+    assert meter.payload(now=2.0)["peak_r"] == -9.0        # R hold restarted at t=0.5
+    assert meter.payload(now=0.6)["clip"] is False

@@ -190,13 +190,14 @@ def _recovery_snapshot(fetch, now: datetime, path: Path | None = None, *, max_pa
                 elif LABEL in labels:
                     reason = "queued; coordinator outcome not established"
                 else:
-                    reason = "not queued; review handoff"
+                    reason = "not queued; review handoff (missing sc-integration-ready)"
                 try:
                     made = datetime.fromisoformat(str(row["created_at"]).replace("Z", "+00:00"))
                     age = max(0, int((now - made).total_seconds() // 60))
                 except (KeyError, ValueError, TypeError):
                     age = None
-                if not valid_branch and age is not None:
+                if (age is not None and (not valid_branch
+                        or reason.startswith(("not queued;", "exact-head conflict;")))):
                     if age >= 30:
                         reason = "ESCALATE: " + reason
                     elif age >= 10:
@@ -212,7 +213,7 @@ def _recovery_snapshot(fetch, now: datetime, path: Path | None = None, *, max_pa
             out.append(f"  #{n} {sha[:12]} {age_text}: {reason}")
         return out, _format_conflicts(now, memo, current_conflicts), blocked_age_lines(found)
     except Exception as exc:  # diagnostics must not interrupt dispatch
-        return [f"PR recovery inventory: unavailable ({type(exc).__name__})"], []
+        return [f"PR recovery inventory: unavailable ({type(exc).__name__})"], [], []
 
 
 def blocked_age_lines(found: list[tuple]) -> list[str]:
@@ -272,3 +273,18 @@ def latency_lines(fetch, now: datetime, *, window: int = 100) -> list[str]:
 def recovery_lines(fetch, now: datetime, path: Path | None = None, *, max_pages: int = 10) -> list[str]:
     """Bounded, read-only inventory; a local memo is evidence only for its exact head."""
     return _recovery_snapshot(fetch, now, path, max_pages=max_pages)[0]
+
+
+def _gh_api(path: str) -> object:
+    out = subprocess.run(["gh", "api", path], capture_output=True, text=True, timeout=60, check=True)
+    return json.loads(out.stdout) if out.stdout.strip() else None
+
+
+def main(fetch=None, out=print) -> int:
+    """Standalone entry: print the same report fleet/board embed (it used to print nothing)."""
+    out("\n".join(report(fetch or _gh_api)))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -92,3 +92,72 @@ def test_ready_branch_guard_executes_exact_workflow_python():
         assert (result.returncode == 0) == bool(re.fullmatch(pattern, branch)), branch
         if result.returncode:
             assert "sc/issue-<number>-<slug>" in result.stderr
+
+
+def test_identity_fetches_only_exact_event_ancestry(tmp_path):
+    import os
+    import subprocess
+    import textwrap
+
+    import pytest
+
+    if os.name != "posix":
+        pytest.skip("the identity job runs its Bash script on Ubuntu")
+    upstream = tmp_path / "upstream.git"
+    workspace = tmp_path / "workspace"
+    upstream.mkdir()
+    workspace.mkdir()
+
+    def git(cwd, *args):
+        return subprocess.check_output(["git", *args], cwd=cwd, text=True,
+                                       stderr=subprocess.PIPE).strip()
+
+    git(upstream, "init", "-q", "-b", "develop")
+    git(upstream, "config", "user.name", "Identity fixture")
+    git(upstream, "config", "user.email", "identity@example.invalid")
+    (upstream / "payload.txt").write_text("base", encoding="utf-8")
+    git(upstream, "add", "payload.txt")
+    git(upstream, "commit", "-qm", "base")
+    base = git(upstream, "rev-parse", "HEAD")
+    git(upstream, "checkout", "-qb", "ticket")
+    (upstream / "payload.txt").write_text("source", encoding="utf-8")
+    git(upstream, "commit", "-qam", "source")
+    head = git(upstream, "rev-parse", "HEAD")
+    git(upstream, "checkout", "-qb", "synthetic", base)
+    git(upstream, "merge", "--no-ff", "-qm", "event merge", head)
+    event = git(upstream, "rev-parse", "HEAD")
+    git(upstream, "checkout", "-qb", "unrelated", base)
+    (upstream / "unrelated.txt").write_text("unrelated branch only", encoding="utf-8")
+    git(upstream, "add", "unrelated.txt")
+    git(upstream, "commit", "-qm", "unrelated")
+    unrelated = git(upstream, "rev-parse", "HEAD")
+    git(upstream, "tag", "unrelated-tag", unrelated)
+
+    text = workflow("pr-identity.yml")
+    step = text.split("- name: Fetch exact event ancestry without checking out source", 1)[1].split(
+        "- name: Validate the exact PR against the current develop base", 1)[0]
+    script = textwrap.dedent(step.split("run: |", 1)[1])
+    env = {**os.environ, "GITHUB_SERVER_URL": tmp_path.as_uri(),
+           "GITHUB_REPOSITORY": "upstream", "GITHUB_SHA": event}
+    subprocess.run(["bash", "-c", script], cwd=workspace, env=env, check=True, timeout=30)
+    assert git(workspace, "rev-parse", "HEAD") == event
+    assert git(workspace, "rev-parse", "HEAD^1") == base
+    assert git(workspace, "rev-parse", "HEAD^2") == head
+    assert git(workspace, "rev-parse", "--is-shallow-repository") == "false"
+    assert git(workspace, "ls-remote", "--exit-code", "--refs", "origin",
+               "refs/heads/develop") == f"{base}\trefs/heads/develop"
+    assert git(workspace, "show", f"{base}:payload.txt") == "base"
+    assert git(workspace, "show", f"{head}:payload.txt") == "source"
+    assert git(workspace, "for-each-ref", "--format=%(refname)") == ""
+    assert {p.name for p in workspace.iterdir()} == {".git"}
+    assert subprocess.run(["git", "cat-file", "-e", unrelated], cwd=workspace,
+                          capture_output=True).returncode != 0
+
+    failed = tmp_path / "missing"
+    failed.mkdir()
+    result = subprocess.run(["bash", "-c", script], cwd=failed,
+                            env={**env, "GITHUB_SHA": "f" * 40},
+                            capture_output=True, timeout=30)
+    assert result.returncode != 0
+    assert subprocess.run(["git", "rev-parse", "--verify", "HEAD"], cwd=failed,
+                          capture_output=True).returncode != 0

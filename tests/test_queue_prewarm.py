@@ -9,6 +9,7 @@ from unittest import mock
 
 import playback_state
 import queue_metadata
+import queue_successor
 
 
 def load_mixin(async_jobs, ffprobe):
@@ -20,6 +21,7 @@ def load_mixin(async_jobs, ffprobe):
         "threading": threading,
         "playback_state": playback_state,
         "queue_metadata": queue_metadata,
+        "queue_successor": queue_successor,
         "streamer": SimpleNamespace(ffprobe=ffprobe),
         "Async": SimpleNamespace(run=async_jobs),
     }
@@ -238,3 +240,33 @@ def test_auto_next_off_and_repeat_current_do_not_prewarm(tmp_path):
     window.cfg.update(autonext=True, loop=True)
     window._prewarm_queue_media()
     assert jobs == []
+
+
+def test_removed_playing_item_prewarms_its_remembered_successor(tmp_path):
+    current = str(tmp_path / "current.mkv")
+    first, successor = tmp_path / "first.mkv", tmp_path / "next.mkv"
+    first.write_bytes(b"first")
+    successor.write_bytes(b"next")
+    jobs = []
+    media = SimpleNamespace(duration=45.0)
+    ffprobe = mock.Mock(return_value=media)
+    mixin = load_mixin(
+        lambda work, done=None, failed=None, **options:
+            jobs.append((work, done, failed, options)), ffprobe,
+    )
+    window = Window()
+    window.__class__ = type("Window", (mixin, Window), {})
+    memory = queue_successor.SuccessorMemory()
+    memory.note([str(first), current, str(successor)], [str(first), str(successor)])
+    window._room_service = SimpleNamespace(successors=memory)
+    window.queue = [str(first), str(successor)]
+    window.now_playing = current
+
+    window._prewarm_queue_media()
+    assert len(jobs) == 1
+    work, done, _, options = jobs.pop()
+    assert options["valid"]()
+    done(work())
+    assert ffprobe.call_args.args[0] == successor
+    assert list(window._media_cache) == [str(successor)]
+    assert window.queue_durations == {str(successor): 45.0}

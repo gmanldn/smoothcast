@@ -278,14 +278,17 @@ def test_catt_backend_contract_uses_only_the_loopback_fake(media_endpoint):
             pytest.skip("catt could not discover the loopback fake over mDNS")
         target = fake[0].name
         assert backend.info(target, timeout=8) is not None
-        assert backend.command(target, "cast", media_endpoint, timeout=15)[0]
+        cast_ok, cast_why = backend.command(target, "cast", media_endpoint, timeout=15)
+        assert cast_ok, f"catt cast refused: {cast_why!r}; fake saw {[d.get('type') for _n, d in receiver.calls]}"
         assert wait_for(
             lambda: any(data.get("type") == "LOAD" for _ns, data in receiver.calls),
             timeout=5,
         )
-        assert backend.command(target, "pause", timeout=8)[0]
+        ok, why = backend.command(target, "pause", timeout=8)
+        assert ok, f"catt pause refused: {why!r}"
         assert wait_for(lambda: bool(receiver.media_fetch_results), timeout=10)
-        assert backend.command(target, "stop", timeout=8)[0]
+        ok, why = backend.command(target, "stop", timeout=8)
+        assert ok, f"catt stop refused: {why!r}"
         sent = [data.get("type") for _namespace, data in receiver.calls]
         assert "LOAD" in sent
         assert "PAUSE" in sent

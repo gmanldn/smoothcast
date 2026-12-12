@@ -23,6 +23,13 @@ _ID = re.compile(r"[A-Za-z0-9:_\-.]{4,80}\Z")
 _FP = re.compile(r"[0-9a-fA-F:]{16,128}\Z")
 
 
+def _finite(value: float) -> bool:
+    try:
+        return math.isfinite(value)
+    except OverflowError:  # an int too large for a float is one bad row, not a failed start-up
+        return False
+
+
 def conflict_message(name: str) -> str:
     return f"{name} was reinstalled or replaced. Accept the new identity?"
 
@@ -47,13 +54,13 @@ class Known:
                             continue
                         fp, seen, name = v.get("fp"), v.get("first_seen"), v.get("name")
                         if (not isinstance(fp, str) or not _FP.fullmatch(fp)
-                                or type(seen) not in (int, float) or not math.isfinite(seen)
+                                or type(seen) not in (int, float) or not _finite(seen)
                                 or not isinstance(name, str)):
                             continue
                         self.nodes[k] = {"fp": fp.lower(), "first_seen": seen, "name": name[:60]}
             except (OSError, AttributeError):
                 pass  # missing or transiently unreadable: leave the file alone
-            except ValueError:
+            except (ValueError, RecursionError):
                 # Garbage or truncated: keep the bytes for inspection, never overwrite
                 # every pinned identity silently with the next join.
                 store.quarantine(self.path, ".bad")

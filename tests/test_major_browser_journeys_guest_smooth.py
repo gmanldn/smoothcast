@@ -250,6 +250,15 @@ def test_browser_guest_joins_a_daemon_room_and_every_step_is_quick_and_clean():
                 page.add_init_script(COVER_BODY_OBSERVER)
                 page.on("pageerror", lambda exc: problems.append(f"page error: {exc}"))
 
+                def dialog(box):
+                    # Playing to a TV asks the guest first; answer that one question, flag any other.
+                    if box.type == "confirm" and box.message.startswith("Play this media on "):
+                        box.accept()
+                    else:
+                        problems.append(f"unexpected dialog: {box.message}")
+                        box.dismiss()
+                page.on("dialog", dialog)
+
                 cover = CoverEvidence(problems)
 
                 def response(reply):

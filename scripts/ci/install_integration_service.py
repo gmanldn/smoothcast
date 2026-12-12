@@ -189,4 +189,4 @@ if __name__ == "__main__":
             raise RuntimeError("usage: install_integration_service.py [--run]")
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
         print(f"Coordinator refused: {exc}", file=sys.stderr)
-        raise SystemExit(1)
+        raise SystemExit(1) from exc

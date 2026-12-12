@@ -105,13 +105,16 @@ def test_narrowing_drops_a_predicted_file_held_by_another_ship_lease(monkeypatch
     assert live_scope(hub) == ["scripts/agent.py"]
 
 
-def test_narrowing_accepts_the_full_diff_and_ignores_test_and_doc_paths(monkeypatch, hub, capsys):
-    task = held_work_task(hub, ["scripts/agent.py", "scripts/agent_leases.py", LEASED])
+def test_narrowing_keeps_test_and_doc_paths_in_the_lease(monkeypatch, hub, capsys):
+    requested = ["scripts/agent.py", "scripts/agent_leases.py",
+                 "tests/test_agent_leases.py", "docs/COORDINATION.md"]
+    task = held_work_task(hub, [*requested, LEASED])
     code, _ = run_scope(monkeypatch, task,
                         "scripts/agent.py,scripts/agent_leases.py,tests/test_agent_leases.py,docs/COORDINATION.md")
     assert code == 0
-    assert task["files"] == ["scripts/agent.py", "scripts/agent_leases.py"]
-    assert "tests/test_agent_leases.py" in capsys.readouterr().out  # reported, not leased
+    assert task["files"] == sorted(requested)
+    assert live_scope(hub) == sorted(requested)
+    assert "scope narrowed:" in capsys.readouterr().out
 
 
 def test_narrowing_may_keep_a_file_that_a_later_ship_lease_overlaps(monkeypatch, hub):
@@ -123,7 +126,7 @@ def test_narrowing_may_keep_a_file_that_a_later_ship_lease_overlaps(monkeypatch,
 def test_narrowing_still_refuses_files_outside_the_lease(monkeypatch, hub):
     task = held_work_task(hub, ["scripts/agent.py", LEASED])
     assert run_scope(monkeypatch, task, "scripts/agent.py,src/other.py")[0] == 2
-    assert run_scope(monkeypatch, task, "tests/test_agent_leases.py")[0] == 2  # empty after filtering
+    assert run_scope(monkeypatch, task, "tests/test_agent_leases.py")[0] == 2  # not in this claim
     assert task["files"] == ["scripts/agent.py", LEASED] and not hub.posted()
 
 
@@ -145,7 +148,7 @@ def test_lapsed_claim_gets_full_arbitration_when_narrowing(monkeypatch, hub):
 def test_ship_renewal_near_expiry_uses_real_diff_not_predicted_scope(hub):
     task = held_work_task(hub, ["scripts/agent.py", LEASED], minutes_ago=12)  # renewal due
     assert agent.ensure_live_task_claim(task, {"scripts/agent.py", "tests/test_agent_leases.py"})
-    assert live_scope(hub) == ["scripts/agent.py"]
+    assert live_scope(hub) == ["scripts/agent.py", "tests/test_agent_leases.py"]
 
 
 def test_ship_refuses_when_the_real_diff_touches_the_leased_file(hub, capsys):
@@ -154,11 +157,14 @@ def test_ship_refuses_when_the_real_diff_touches_the_leased_file(hub, capsys):
     assert "another agent now owns this scope" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("diff", [set(), {"tests/test_agent_leases.py"}])
-def test_ship_reclaim_never_falls_back_to_predicted_issue_files(hub, diff):
+@pytest.mark.parametrize(("diff", "expected"), [
+    (set(), []),
+    ({"tests/test_agent_leases.py"}, ["tests/test_agent_leases.py"]),
+])
+def test_ship_reclaim_uses_the_actual_test_file_diff(hub, diff, expected):
     task = held_work_task(hub, [LEASED], minutes_ago=30)  # expired: reclaim from the diff
     assert agent.ensure_live_task_claim(task, diff)
-    assert live_scope(hub) == []
+    assert live_scope(hub) == expected
 
 
 def test_pending_pr_resume_hands_off_current_receipts_without_scope_recheck(monkeypatch, hub, capsys):
@@ -186,8 +192,9 @@ def test_ship_scope_expansion_claims_the_diff_not_stale_predicted_paths(monkeypa
     task = held_work_task(hub, ["scripts/agent.py", LEASED])
     monkeypatch.setattr(agent, "git", lambda *a, **k: str(tmp_path))
     assert agent.ensure_task_scope(task, ["scripts/agent.py", "scripts/agent_leases.py", "tests/t.py"])
-    assert task["files"] == ["scripts/agent.py", "scripts/agent_leases.py"]
-    assert live_scope(hub) == ["scripts/agent.py", "scripts/agent_leases.py"]
+    expected = ["scripts/agent.py", "scripts/agent_leases.py", "tests/t.py"]
+    assert task["files"] == expected
+    assert live_scope(hub) == expected
 
 
 def test_ship_scope_expansion_still_refuses_a_leased_diff_file(monkeypatch, hub, tmp_path):

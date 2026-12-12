@@ -121,13 +121,14 @@ def room_queue_receipts(uploads, queue_ids: set[str]) -> dict[str, dict]:
         path = upload.complete_path
         if (path is None or upload.cancelled or not upload.cast_submitted
                 or not upload.receipt_saved or not upload.media_catalogued
-                or not upload.directory_synced or upload.committed != upload.size):
+                or not upload.directory_synced or upload.committed != upload.size
+                or upload.received != upload.size):
             continue
         queue_id = portal_queue_id(str(path))
         if queue_id in queue_ids:
             receipts[queue_id] = {
                 "stage": "ready", "size": upload.size,
-                "received": upload.size, "committed": upload.committed,
+                "received": upload.received, "committed": upload.committed,
                 "kind": "audio" if upload.audio_only else "video",
                 "source": "Upload → room",
             }

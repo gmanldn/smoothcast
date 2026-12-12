@@ -96,6 +96,45 @@ assert.equal(el.uploadProgress.value,0,"invalid byte count must never be display
     subprocess.run(["node", "-"], input=harness+helper+checks,
                    check=True, timeout=30, text=True)
 
+def test_stalled_transfer_stops_showing_a_stale_rate_and_eta():
+    """A paused or stalled upload must not keep advertising its last speed and 'remaining' time (#570)."""
+    if not shutil.which("node"):
+        pytest.skip("Node.js needed for the headless JS contract")
+    script = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
+    helper = script[script.index("const TRANSFER_STAGES="):
+                    script.index("const MAX_UPLOAD_CHUNK_BYTES=")]
+    harness = """
+const assert=require("node:assert/strict");
+let now=0;const performance={now:()=>now};
+const el={transferSteps:{children:[]},uploadQueue:{checked:true},
+  transferDestination:{},transferPercent:{},transferBytes:{},transferRate:{},
+  transferEta:{},transferStage:{},uploadProgress:{max:1,value:0}};
+const $=id=>el[id];
+const clock=s=>String(s);
+let batchCastTargetName=null;
+function localUploadProgress(){}
+let pendingUpload=null;
+"""
+    checks = """
+const TOTAL=10485760;
+transferView("transfer",0,TOTAL);
+now=1000;transferView("transfer",1048576,TOTAL);
+assert(el.transferRate.textContent.includes("/s")&&el.transferEta.textContent.includes("remaining"));
+now=2000;transferView("transfer",2097152,TOTAL);
+// The connection goes quiet; a later call with the same byte count (pause, retry note) must not repeat the old rate.
+now=12000;transferView("transfer",2097152,TOTAL,"Paused — Resume available");
+assert(!el.transferRate.textContent.includes("MiB/s"),"stale rate: "+el.transferRate.textContent);
+assert(!el.transferEta.textContent.includes("remaining"),"stale ETA: "+el.transferEta.textContent);
+assert.equal(el.transferRate.textContent,"Waiting for data…");
+// Progress resumes: a fresh rate is measured from the stall point, not averaged over the silence.
+now=13000;transferView("transfer",3145728,TOTAL);
+assert(el.transferRate.textContent.includes("MiB/s"),el.transferRate.textContent);
+assert(el.transferEta.textContent.includes("remaining"));
+"""
+    subprocess.run(["node", "-"], input=harness+helper+checks,
+                   check=True, timeout=30, text=True)
+
+
 def test_pause_aborts_chunk_retry_without_implicit_resend():
     if not shutil.which("node"):
         pytest.skip("Node.js needed for the headless JS contract")
@@ -544,4 +583,107 @@ const fetch=async()=>({status:401,ok:false,json:async()=>({error:"expired"})});
 })().catch(e=>{console.error(e);process.exitCode=1});
 """
     subprocess.run(["node", "-"], input=harness+helper+checks,
+                   check=True, timeout=30, text=True)
+
+
+def test_byte_formatter_never_shows_1024_of_a_unit():
+    """#6481: a value that rounds to 1024 must move up a unit."""
+    if not shutil.which("node"):
+        pytest.skip("Node.js needed for the headless JS contract")
+    script = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
+    start = script.index("function fileUnits(")
+    helper = script[start:script.index("function transferView(", start)]
+    checks = """
+const assert=require("node:assert/strict");
+assert.equal(fileUnits(1048500),"1.0 MiB");
+assert.equal(fileUnits(1024*1024-1),"1.0 MiB");
+assert.equal(fileUnits(1024*1024*1024-1),"1.0 GiB");
+assert.equal(fileUnits(1023.4*1024),"1023 KiB");
+assert.equal(fileUnits(1536),"1.5 KiB");
+assert.equal(fileUnits(1023),"1023 B");
+assert.equal(fileUnits(1024),"1.0 KiB");
+assert.equal(fileUnits(5*1024**4),"5.0 TiB");
+assert.equal(fileUnits(1024**5),"1024 TiB");
+"""
+    subprocess.run(["node", "-"], input=helper + checks, check=True, timeout=30, text=True)
+
+
+def test_dropping_the_same_file_twice_selects_it_once_and_says_so():
+    """A duplicate in one drop must not become two uploads or two 'incoming' rows (#570)."""
+    if not shutil.which("node"):
+        pytest.skip("Node.js needed for the headless JS contract")
+    script = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
+    helper = script[script.index("function selectQueueFiles("):
+                    script.index("uploadPanel.addEventListener(\"dragover\"")]
+    harness = """
+const assert=require("node:assert/strict");
+class DataTransfer{constructor(){this._f=[];this.items={add:f=>this._f.push(f)}}get files(){return this._f}}
+globalThis.DataTransfer=DataTransfer;
+let quickCastIntent=true;
+const el={uploadQueue:{checked:false},uploadButton:{focus(){}},
+  videoFile:{files:null,dispatchEvent(){this.changed=(this.changed||0)+1}}};
+const $=id=>el[id];
+const uploadPanel={scrollIntoView(){}};
+class Event{constructor(t){this.type=t}}
+"""
+    checks = """
+const f=(name,size,lastModified)=>({name,size,lastModified});
+const A=f("a.mp4",10,1),A2=f("a.mp4",10,1),B=f("a.mp4",11,1),C=f("c.mp4",10,1);
+let said="";
+selectQueueFiles([A,A2,B,C],t=>{said=t});
+assert.deepEqual(Array.from(el.videoFile.files).map(x=>x.size+x.name),["10a.mp4","11a.mp4","10c.mp4"]);
+assert(/1 duplicate/.test(said),said);
+said="";
+selectQueueFiles([A,C],t=>{said=t});
+assert.equal(Array.from(el.videoFile.files).length,2);
+assert(!/duplicate/.test(said),said);
+"""
+    subprocess.run(["node", "-"], input=harness+helper+checks,
+                   check=True, timeout=30, text=True)
+
+
+def test_chunk_reconnect_resumes_from_the_host_offset_without_duplicating_bytes():
+    """After a dropped connection the chunk is re-sent only if the host did not get it (#570)."""
+    if not shutil.which("node"):
+        pytest.skip("Node.js needed for the headless JS contract")
+    script = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
+    segment = script[script.index("async function sendChunk("):
+                     script.index("// The final room action", script.index("async function sendChunk("))]
+    harness = """
+const assert=require("node:assert/strict");
+let pauseRequested=false,cancelUpload=false,csrf="session";
+const realSetTimeout=setTimeout;
+globalThis.setTimeout=(fn)=>realSetTimeout(fn,0);
+const file={size:12,slice:(a,b)=>({start:a,end:b})};
+let puts,gets,hostReceived,scenario;
+async function uploadRequest(method){
+  if(method==="PUT"){
+    puts++;
+    if(puts===1){
+      if(scenario==="lost")throw Object.assign(Error("network"),{});
+      if(scenario==="landed"){hostReceived=12;throw Object.assign(Error("network"),{});}
+      if(scenario==="moved"){hostReceived=4;throw Object.assign(Error("network"),{});}
+    }
+    hostReceived=12;return {received:12};
+  }
+  gets++;return {received:hostReceived};
+}
+function showError(){}
+function reset(s){scenario=s;puts=0;gets=0;hostReceived=0}
+"""
+    checks = """
+(async()=>{
+ reset("lost");
+ assert.equal((await sendChunk("/p",file,0,12)).received,12);
+ assert.equal(puts,2,"lost chunk is sent again exactly once");
+ reset("landed");
+ assert.equal((await sendChunk("/p",file,0,12)).received,12);
+ assert.equal(puts,1,"a chunk the host already holds is never re-sent");
+ assert.equal(gets,1);
+ reset("moved");
+ await assert.rejects(sendChunk("/p",file,0,12),e=>e.offsetMismatch===true);
+ assert.equal(puts,1,"a moved host offset stops the upload instead of overwriting");
+})().catch(e=>{console.error(e);process.exitCode=1});
+"""
+    subprocess.run(["node", "-"], input=harness+segment+checks,
                    check=True, timeout=30, text=True)

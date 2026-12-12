@@ -109,7 +109,7 @@ def test_duplicate_key_is_idempotent_and_reported():
 def test_bad_payloads_are_rejected_without_raising():
     r = svc.RoomService()
     for bad in (None, [], {}, {"kind": 1, "key": "k"}, {"kind": "add"}, {"kind": "add", "key": "k", "item": 5},
-                {"kind": "add", "key": "k", "item": "x" * 600}, {"kind": "move", "key": "k", "item": "a", "index": True},
+                {"kind": "add", "key": "k", "item": "x" * (svc.MAX_ITEM + 1)}, {"kind": "move", "key": "k", "item": "a", "index": True},
                 {"kind": "add", "key": "k", "base_revision": "0"}, {"kind": "explode", "key": "k"}):
         out = r.command(bad)
         assert out["ok"] is False and out["reason"] in ("bad_payload", "unknown_kind"), bad
@@ -218,3 +218,14 @@ def test_standalone_queue_revision_matches_snapshot():
     assert room.queue_revision() == 0
     assert room.command({"kind": "add", "key": "k", "item": "one"})["ok"]
     assert room.queue_revision() == room.snapshot()["queue"]["revision"] == 1
+
+
+def test_item_limit_covers_every_path_the_room_checkpoint_can_save():
+    import room_checkpoint
+    assert svc.MAX_ITEM >= room_checkpoint.MAX_PATH_CHARS
+
+
+def test_a_600_char_item_is_accepted_but_oversized_titles_are_still_refused():
+    r = svc.RoomService()
+    assert r.command({"kind": "add", "key": "k1", "item": "/" + "x" * 599})["ok"] is True
+    assert r.command({"kind": "add", "key": "k2", "item": "/b", "title": "t" * 600})["reason"] == "bad_payload"

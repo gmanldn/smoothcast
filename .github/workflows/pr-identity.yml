@@ -42,10 +42,18 @@ jobs:
         run: |
           echo "Ticket must be handed to the serial integration coordinator (#3910)" >&2
           exit 1
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
+      - name: Fetch exact event ancestry without checking out source
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The guard reads immutable objects only. Fetch complete reachable
+          # history of the event commit, not every branch/tag or working file.
+          git init --quiet
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          git fetch --quiet --no-tags --no-recurse-submodules origin "$GITHUB_SHA"
+          test "$(git rev-parse FETCH_HEAD)" = "$GITHUB_SHA"
+          git update-ref --no-deref HEAD "$GITHUB_SHA"
+          test "$(git rev-parse --is-shallow-repository)" = false
       - name: Validate the exact PR against the current develop base
         env:
           EVENT: ${{ github.event_name }}
@@ -56,7 +64,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # The full checkout already contains both event parents. A ref
+          # The full event ancestry contains both event parents. A ref
           # observation is enough to reject a stale base; don't fetch objects
           # for a candidate we must refuse anyway.
           remote_base="$(git ls-remote --exit-code --refs origin refs/heads/develop)"

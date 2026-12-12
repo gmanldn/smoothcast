@@ -28,6 +28,9 @@ class _Adopted:
 
     def start(self) -> None:
         if self._restart is None:
+            # The window's own watchdog may already have recovered it; adopt that.
+            if self.healthy():
+                return
             raise RuntimeError("restart is owned by the window")
         self._restart()
 

@@ -225,7 +225,10 @@ def test_up_next_advances_alone_while_no_client_is_connected(agent):
     stale = {"revision": 6, "items": []}
     assert not client.result("set_up_next", {"session": sid, "up_next": stale})["applied"]
     client.close()
-    time.sleep(1.5)
+    journal = agent.state / "cast-agent.journal"  # watched from disk: no client is connected meanwhile
+    # Wait for the cast to play out, not a fixed 1.5 s: two 0.3 s casts overran that on a loaded host.
+    assert _wait(lambda: journal.exists() and "up_next_empty" in journal.read_text(),
+                 timeout=30.0, step=0.05), "the queued casts never played out"
     client = _connect(agent)
     status = client.result("status", {"session": sid})
     assert status["state"] == "ended" and status["ended_reason"] == "up_next_empty"

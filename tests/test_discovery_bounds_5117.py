@@ -46,3 +46,24 @@ def test_dlna_host_change_and_invalid_cast_port():
     assert adapter.snapshot()[0].probe == ("127.0.0.2", 8000)
     assert adapter.update([cast(port="invalid")], [])
     assert next(item for item in adapter.snapshot() if item.kind == "cast").probe is None
+
+
+def test_discovery_update_p95_p99_within_budget():
+    """Full-size churning scans stay inside the 250 ms control-loop budget."""
+    import time
+
+    adapter = discovery.DiscoveryAdapter()
+    samples = []
+    for rnd in range(60):
+        casts = [cast(uuid=str(n), host=f"10.0.{rnd % 2}.{n % 250}") for n in range(discovery._MAX)]
+        dlnas = [dlna(location=f"http://10.0.0.1:8000/{n}") for n in range(discovery._MAX)]
+        start = time.perf_counter()
+        adapter.update(casts, dlnas)
+        adapter.snapshot()
+        samples.append((time.perf_counter() - start) * 1000.0)
+    samples.sort()
+    p95 = samples[int(len(samples) * 0.95) - 1]
+    p99 = samples[int(len(samples) * 0.99) - 1]
+    assert p95 < 250.0, p95
+    assert p99 < 250.0, p99
+    assert sum(1 for s in samples if s > 250.0) == 0

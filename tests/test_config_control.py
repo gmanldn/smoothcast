@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 
 import config_control
 import config_defaults
@@ -105,6 +106,39 @@ class ConfigRecoveryTests(unittest.TestCase):
             path.write_text('{"audio":null,"recents":', encoding="utf-8")
             self.assertEqual(config_persistence.load_config(path, real_defaults()),
                              real_defaults())
+
+    def test_settings_saved_with_a_utf8_bom_are_read_not_treated_as_corrupt(self):
+        # Windows editors prepend a BOM; the user's settings must survive, not reset to defaults.
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "bom.json"
+            path.write_bytes(b"\xef\xbb\xbf" + json.dumps({"loop": True}).encode("utf-8"))
+            cfg = config_persistence.load_config(path, real_defaults())
+            self.assertIs(cfg["loop"], True)
+            self.assertFalse(path.with_name("bom.json.corrupt.bak").exists())
+
+    def test_oversized_settings_file_is_corrupt_not_buffered(self):
+        # A tiny injected cap stands in for a multi-GB file: nothing large is allocated.
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "big.json"
+            # Trailing blanks keep the first bytes valid JSON, so only the size check can reject it.
+            body = json.dumps({"direct": True}) + " " * 200
+            path.write_text(body, encoding="utf-8")
+            with mock.patch.object(config_control.config_read, "MAX_CONFIG_BYTES", 64):
+                loaded = config_control.load_file(path, real_defaults())
+            self.assertEqual(loaded, real_defaults())
+            self.assertEqual(path.read_text(encoding="utf-8"), body)
+            backup = path.with_name("big.json.corrupt.bak")
+            self.assertEqual(backup.read_text(encoding="utf-8"), body)
+
+    def test_settings_file_at_the_cap_still_loads(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "edge.json"
+            body = json.dumps({"direct": True})
+            path.write_text(body, encoding="utf-8")
+            with mock.patch.object(config_control.config_read, "MAX_CONFIG_BYTES", len(body)):
+                loaded = config_control.load_file(path, real_defaults())
+            self.assertTrue(loaded["direct"])
+            self.assertFalse(path.with_name("edge.json.corrupt.bak").exists())
 
     def test_invalid_track_selections_and_boolean_numbers_rejected(self):
         defaults = real_defaults()
@@ -381,3 +415,23 @@ def test_per_file_maps_below_the_limit_are_untouched():
     raw = {"positions": {path: float(i) for i, path in enumerate(films)}}
     cfg = config_control.sanitise_config(raw, config_defaults.DEFAULTS)
     assert list(cfg["positions"]) == films
+
+
+def test_a_non_utf8_filename_in_the_settings_does_not_stop_every_save(tmp_path):
+    # A Linux filename that is not UTF-8 reaches the config as a lone surrogate
+    # (os.fsdecode). Encoding it raw failed the save, so no setting persisted again.
+    path = tmp_path / "config.json"
+    cfg = {"quality": "high", "last_dir": "/music/caf\udce9", "recent": ["/a/\udcff.mp3", "ok"]}
+    assert config_control.save_file(path, cfg), config_control.last_save_error()
+    on_disk = json.loads(path.read_text(encoding="utf-8"))
+    assert on_disk["last_dir"] == "/music/caf\udce9" and on_disk["recent"][0] == "/a/\udcff.mp3"
+    cfg["quality"] = "balanced"                    # later, unrelated changes still persist
+    assert config_control.save_file(path, cfg)
+    assert json.loads(path.read_text(encoding="utf-8"))["quality"] == "balanced"
+    assert config_control.load_file(path, {"quality": "high", "last_dir": "", "recent": []})["quality"] == "balanced"
+
+
+def test_ordinary_unicode_settings_are_still_written_as_readable_utf8(tmp_path):
+    path = tmp_path / "config.json"
+    assert config_control.save_file(path, {"quality": "high", "last_dir": "/musik/Zoë 客厅"})
+    assert "Zoë 客厅" in path.read_text(encoding="utf-8")

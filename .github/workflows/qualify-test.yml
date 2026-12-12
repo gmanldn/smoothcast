@@ -33,26 +33,49 @@ on:
         description: Require strict release qualification (automatic for 2.7.x)
         type: boolean
         default: false
+      recovery_mode:
+        description: Owner only; lift a CI_BLOCKED hold for this develop tip (fix needs a descendant of the blocked commit)
+        type: choice
+        options: [none, fix, infra_retry]
+        default: none
+      confirmed_infrastructure:
+        description: Owner only; confirms the failure was infrastructure (infra_retry)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
   actions: read
 
-# One non-preemptive slot. Pending ticks may coalesce, admitted cycles may not.
+# One non-preemptive slot. Keep a bounded queue so push bursts cannot cancel
+# every pending qualification. Old queued push snapshots exit at the plan job;
+# an admitted exact-SHA candidate runs to completion and dispatches the latest
+# head afterward. Promotion remains bound to the tested SHA.
 concurrency:
   group: smoothcast-qualify-test
   cancel-in-progress: false
+  queue: max
 
 jobs:
   plan:
     name: Plan qualification
-    if: github.repository == 'gmanldn/smoothcast' && github.ref == 'refs/heads/develop'
+    # develop pushes, ticks and continuations run at develop. An owner dispatch may instead pin
+    # a branch or tag; plan refuses it unless its tip descends from test and is on develop, and
+    # promotion then fast-forwards test to exactly that SHA ("dispatch at a ref").
+    if: >-
+      github.repository == 'gmanldn/smoothcast' &&
+      (github.ref == 'refs/heads/develop' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      issues: write
     outputs:
-      qualify: ${{ steps.plan.outputs.qualify }}
+      qualify: ${{ steps.reserve.outputs.qualify }}
       previous_test: ${{ steps.plan.outputs.previous_test }}
       browser_weights: ${{ steps.browser-history.outputs.weights }}
+      reason: ${{ steps.plan.outputs.reason }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -66,11 +89,61 @@ jobs:
           SC_QUALIFICATION_CONTINUATION: ${{ inputs.continuation }}
         run: |
           set -euo pipefail
-          python3 scripts/ci/promote_test.py plan --sha "$GITHUB_SHA" --cadence --guard-active | tee -a "$GITHUB_OUTPUT" >> "$GITHUB_STEP_SUMMARY"
+          # Workflow-level concurrency owns the singleton; do not infer locks from paged API history.
+          python3 scripts/ci/promote_test.py plan --sha "$GITHUB_SHA" --cadence | tee -a "$GITHUB_OUTPUT" >> "$GITHUB_STEP_SUMMARY"
+
+      # An owner-dispatched recovery is admitted through the same durable state the
+      # reservation reads. A refusal fails this job, so the hold stays in place.
+      - name: Admit an authorised recovery attempt
+        id: recover
+        if: (inputs.recovery_mode == 'fix' || inputs.recovery_mode == 'infra_retry') && steps.plan.outputs.qualify == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODE: ${{ inputs.recovery_mode }}
+          CONFIRMED: ${{ inputs.confirmed_infrastructure == true && '--confirmed-infrastructure' || '' }}
+          ACTOR: ${{ github.actor }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/promotion"
+          develop="$(git ls-remote "https://github.com/$GITHUB_REPOSITORY" refs/heads/develop | cut -f1)"
+          test -n "$develop"
+          version="$(python3 -c 'from scripts.ci.release_qualification import canonical_version; print(canonical_version())')"
+          python3 scripts/ci/promotion_github.py --repo "$GITHUB_REPOSITORY" pull --dir "$dir"
+          python3 scripts/ci/promotion_cycle.py recover --state "$dir/promotion-state.json" \
+            --mode "$MODE" --sha "$GITHUB_SHA" --version "$version" --authorised-by "$ACTOR" \
+            --develop "$develop" --run-url "$RUN_URL" $CONFIRMED | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 scripts/ci/promotion_github.py --repo "$GITHUB_REPOSITORY" push --dir "$dir"
+
+      # Reserve promotion capacity and publish the pinned SHA and version BEFORE any
+      # lane starts. While another cycle is reserved, or promotion is latched by
+      # CI_BLOCKED, the request is queued and this run does nothing further.
+      - name: Reserve promotion capacity and publish the status
+        id: reserve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLANNED: ${{ steps.plan.outputs.qualify }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          if [ "$PLANNED" != true ]; then
+            printf 'qualify=false\n' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          version="$(python3 -c 'from scripts.ci.release_qualification import canonical_version; print(canonical_version())')"
+          out="$(python3 scripts/ci/promotion_github.py --repo "$GITHUB_REPOSITORY" admit \
+            --sha "$GITHUB_SHA" --version "$version" --run-url "$RUN_URL")"
+          echo "$out" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$out" = admitted=true ]; then
+            printf 'qualify=true\n' >> "$GITHUB_OUTPUT"
+          else
+            echo "Promotion is reserved or latched; request queued. Fast checks and merges to develop remain open." >> "$GITHUB_STEP_SUMMARY"
+            printf 'qualify=false\n' >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Load bounded historical browser timings (scheduling only)
         id: browser-history
-        if: steps.plan.outputs.qualify == 'true'
+        if: steps.reserve.outputs.qualify == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -100,7 +173,7 @@ jobs:
       always() && !cancelled() && needs.plan.outputs.qualify == 'true'
     continue-on-error: true
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 27
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -155,7 +228,10 @@ jobs:
     runs-on: ubuntu-24.04
     # Separate hosted machines, isolated profiles; retain evidence from every sibling.
     # A stuck test must fail with diagnostics before the job's outer watchdog.
-    timeout-minutes: 55
+    # Deadlines come from observed successful shards (scripts/ci/lane_deadlines.json):
+    # startup 5 + execution 10 + upload 3 min, with slack. The execution step ends
+    # early enough that the always-run, bounded uploads below leave a diagnostic record.
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -196,7 +272,7 @@ jobs:
           command -v ffmpeg
           command -v ffprobe
       - name: Run one complete partition of browser journeys
-        timeout-minutes: 40
+        timeout-minutes: 10
         env:
           # Signal interrupts stuck individual cases on Linux and records failure;
           # the outer step deadline also catches a stuck teardown/native process.
@@ -214,6 +290,7 @@ jobs:
             echo "::warning::Browser journey cost profile unavailable"
       - name: Preserve browser-journey evidence
         if: always()
+        timeout-minutes: 5
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: browser-piece-${{ github.sha }}.${{ github.run_attempt }}.${{ matrix.shard }}
@@ -223,6 +300,7 @@ jobs:
 
       - name: Preserve all-pane visual review evidence and diffs
         if: always()
+        timeout-minutes: 5
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: visual-gallery-${{ github.sha }}.${{ github.run_attempt }}.${{ matrix.shard }}
@@ -372,7 +450,7 @@ jobs:
           def check_run_identity():
               run = pt.api(endpoint)
               if (run.get("id") != run_id or run.get("head_sha") != sha
-                      or run.get("head_branch") != "develop"
+                      or run.get("head_branch") != os.environ["GITHUB_REF_NAME"]
                       or run.get("run_attempt") != attempt):
                   raise SystemExit("Strict release: run identity does not match candidate")
 
@@ -432,8 +510,14 @@ jobs:
       queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      issues: write
     outputs:
       promoted: ${{ steps.promote.outputs.promoted }}
+      candidate_created: ${{ steps.promote.outputs.candidate_created }}
+      resolved_ticket: ${{ steps.promote.outputs.resolved_ticket }}
       known_red: ${{ steps.promote.outputs.known_red }}
       red_recorded: ${{ steps.promote.outputs.red_recorded }}
     steps:
@@ -453,6 +537,11 @@ jobs:
         with:
           pattern: verify-${{ github.sha }}-*
           path: ${{ runner.temp }}/junit
+      - name: Pull durable promotion state
+        id: pull
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/promotion_github.py --repo "$GITHUB_REPOSITORY" pull --dir "$RUNNER_TEMP/promotion"
       - name: Fast-forward test to the tested commit, or update the tracking issue
         id: promote
         env:
@@ -483,8 +572,13 @@ jobs:
             strict_lanes=(--lane "browser=$BROWSER" --lane "strict-release=$STRICT_RELEASE")
           fi
           # Normal pre-2.7 staging retains the existing baseline-relative verdict.
+          # Required builds, the decision replay store and the reservation to release
+          # once test is confirmed at the tested SHA (a MAJOR also needs its candidate).
+          state_dir="$RUNNER_TEMP/promotion"
           common=(--sha "$GITHUB_SHA" --run-url "$RUN_URL" --lane "regressions=$REGRESSIONS" --lane "verify=$VERIFY"
-                  --run-id "$GITHUB_RUN_ID" --evidence-dir "$EVIDENCE" $STRICT "${strict_lanes[@]}")
+                  --run-id "$GITHUB_RUN_ID" --evidence-dir "$EVIDENCE" $STRICT "${strict_lanes[@]}"
+                  --build "strict-release=$STRICT_RELEASE" --build "browser=$BROWSER"
+                  --decision-store "$state_dir/decisions.json" --promotion-state "$state_dir/promotion-state.json")
           if [ "$STRICT" = "--strict" ] && { [ "$STRICT_RELEASE" != success ] ||
                [ "$BROWSER" != success ] || [ "$REGRESSIONS" != success ] || [ "$VERIFY" != success ]; }; then
             python3 scripts/ci/promote_test.py red "${common[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -504,6 +598,40 @@ jobs:
           fi
           # 10 means test already contains this commit: success, nothing to do.
           if [ "$status" != 0 ] && [ "$status" != 10 ]; then exit "$status"; fi
+
+      # Reopen admission only for a promotion read back at the tested SHA. Exit 10
+      # means develop has not moved since: wait, which is success. Refusal fails.
+      - name: Reopen admission after a confirmed promotion
+        id: reopen
+        if: steps.promote.outputs.promoted == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESOLVED: ${{ steps.promote.outputs.resolved_ticket }}
+          CANDIDATE: ${{ steps.promote.outputs.candidate_created }}
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/promotion"
+          url="https://github.com/$GITHUB_REPOSITORY"
+          develop="$(git ls-remote "$url" refs/heads/develop | cut -f1)"
+          test_tip="$(git ls-remote "$url" refs/heads/test | cut -f1)"
+          args=(--state "$dir/promotion-state.json" --decision-store "$dir/decisions.json"
+                --sha "$GITHUB_SHA" --test-tip "$test_tip" --develop "$develop")
+          if [ "$CANDIDATE" = true ]; then
+            version="$(python3 -c 'from scripts.ci.release_qualification import canonical_version; print(canonical_version())')"
+            args+=(--candidate-tip "$(git ls-remote "$url" "refs/heads/Candidate_$version" | cut -f1)")
+          fi
+          test -z "$RESOLVED" || args+=(--resolved-ticket "$RESOLVED")
+          status=0
+          python3 scripts/ci/promotion_cycle.py reopen "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY" || status=${PIPESTATUS[0]}
+          case "$status" in 0|10) ;; *) exit "$status" ;; esac
+
+      # The runner is ephemeral: persist whatever the promoter and reopen decided,
+      # even when they failed, so the next cycle reads the true state.
+      - name: Push durable promotion state
+        if: always() && steps.pull.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/promotion_github.py --repo "$GITHUB_REPOSITORY" push --dir "$RUNNER_TEMP/promotion"
 
   # An admitted run without a promotion receipt is not a qualification.
   # Also report infrastructure failure before the promoter recorded red.
@@ -591,7 +719,7 @@ jobs:
     needs: [plan, regressions, verify, browser-journeys, strict-release, promote, report-incomplete]
     if: always() && !cancelled() && needs.plan.outputs.qualify == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 3
+    timeout-minutes: 4
     steps:
       - name: Record observed lane results and promotion receipt
         env:
@@ -622,15 +750,53 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  # Latch or release the reservation from the observed outcomes. Runs on cancel
+  # too (an admitted run that is cancelled blocks promotion). The first non-success
+  # lane, a failed or skipped promoter, or a recorded red latches ONE CI_BLOCKED
+  # P0 ticket; nothing here retries on a timer or clears the hold when develop
+  # changes. Only a confirmed promotion releases the reservation.
+  gatekeeper:
+    name: Latch or release promotion reservation
+    needs: [plan, regressions, verify, browser-journeys, strict-release, promote, report-incomplete]
+    if: always() && needs.plan.outputs.qualify == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Conclude the admitted cycle
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REGRESSIONS: ${{ needs.regressions.result }}
+          VERIFY: ${{ needs.verify.result }}
+          BROWSER: ${{ needs.browser-journeys.result }}
+          STRICT_RELEASE: ${{ needs.strict-release.result }}
+          PROMOTION: ${{ needs.promote.result }}
+          RED_RECORDED: ${{ needs.promote.outputs.red_recorded }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          python3 scripts/ci/promotion_github.py --repo "$GITHUB_REPOSITORY" conclude \
+            --sha "$GITHUB_SHA" --run-url "$RUN_URL" \
+            --lane "regressions=$REGRESSIONS" --lane "verify=$VERIFY" \
+            --lane "browser=$BROWSER" --lane "strict-release=$STRICT_RELEASE" \
+            --promote "$PROMOTION" --red-recorded "${RED_RECORDED:-}" | tee -a "$GITHUB_STEP_SUMMARY"
+
   # A push may have arrived while tests were running. Queue a fresh immutable
   # event at the latest develop only after all work/evidence has finished.
   # The same concurrency group prevents this continuation from starting early.
   continue-qualification:
     name: Queue newest develop after qualification
-    needs: [plan, regressions, verify, browser-journeys, strict-release, close-tested, promote, report-incomplete, mark, record-outcome]
+    needs: [plan, regressions, verify, browser-journeys, strict-release, close-tested, promote, report-incomplete, mark, record-outcome, gatekeeper]
     if: always() && !cancelled() && needs.plan.outputs.qualify == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 3
+    timeout-minutes: 4
     permissions:
       contents: read
       actions: write
@@ -646,3 +812,20 @@ jobs:
             gh workflow run qualify-test.yml --repo "$GITHUB_REPOSITORY" --ref develop \
               -f continuation=true -f strict="$STRICT"
           fi
+
+  # A plan that declines to qualify (superseded snapshot, already promoted,
+  # unchanged, saturated history) skips every lane yet concludes success. Say so
+  # visibly; this changes no conclusion or branch-protection semantics.
+  plan-only:
+    name: Declare plan-only run
+    needs: plan
+    if: always() && needs.plan.outputs.qualify != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Mark this run as plan-only (no lane ran)
+        env:
+          REASON: ${{ needs.plan.outputs.reason }}
+        run: |
+          echo "::notice::plan-only: ${REASON:-no reason declared} (no test or build lane ran; not a qualification)"
+          echo "plan-only: ${REASON:-no reason declared}" >> "$GITHUB_STEP_SUMMARY"

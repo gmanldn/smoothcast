@@ -36,6 +36,7 @@ from local_api_guard import AlreadyRunning, _acquire_lock, peer_uid  # noqa: F40
 
 Handler = Callable[[str, dict], Any]
 READ_TIMEOUT = 5.0
+MAX_CLIENTS = 16
 
 
 def _read_line(conn: socket.socket) -> bytes | None:
@@ -117,6 +118,7 @@ class LocalApiServer:
         self._owns_path = False
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
+        self._client_slots = threading.BoundedSemaphore(MAX_CLIENTS)
         self._scope = task_runtime.shared().scope()
 
     def start(self) -> "LocalApiServer":
@@ -224,17 +226,35 @@ class LocalApiServer:
             if self._stop.is_set():
                 conn.close()
                 return
+            # The listener must never wait for a client slot or spawn an
+            # unbounded number of threads. An unadmitted client receives no
+            # success and can reconnect after an admitted request finishes.
+            if not self._client_slots.acquire(blocking=False):
+                conn.close()
+                continue
             try:
                 # Once accepted, the socket needs a cleanup owner even if
                 # cancellation wins before the worker's first instruction.
                 worker = task_runtime.shared().spawn_daemon(
-                    "local-api-client", self._scope, lambda _scope, c=conn: self._client(c),
+                    "local-api-client", self._scope, lambda _scope, c=conn: self._serve_client(c),
                     thread_name="local-api-client", run_after_cancel=True)
             except BaseException:  # noqa: BLE001 - close accepted socket before re-raising
-                conn.close()
+                try:
+                    conn.close()
+                finally:
+                    self._client_slots.release()
                 raise
             if worker is None:
-                conn.close()
+                try:
+                    conn.close()
+                finally:
+                    self._client_slots.release()
+
+    def _serve_client(self, conn: socket.socket) -> None:
+        try:
+            self._client(conn)
+        finally:
+            self._client_slots.release()
 
     def _client(self, conn: socket.socket) -> None:
         with conn:

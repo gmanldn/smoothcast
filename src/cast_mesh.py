@@ -17,6 +17,14 @@ import task_runtime
 from version import __version__
 
 
+def _follow_primary(window: object, service: object, entry: "entry_name.EntryName"):
+    """Primary listener for the mesh loop thread: never waits on mDNS registration."""
+    def listener(change) -> None:
+        if getattr(window, "_mesh", None) is service:
+            entry.follow(change.new == service.node_id)  # type: ignore[attr-defined]
+    return listener
+
+
 def start(window: object, address: str) -> None:
     """(Re)start the mesh on *address* in the background; never raises."""
     try:
@@ -69,9 +77,7 @@ def start(window: object, address: str) -> None:
         else:
             window._mesh_entry_owned = False      # type: ignore[attr-defined]
         window._entry_name = entry                # type: ignore[attr-defined]
-        service.primary_listeners.append(
-            lambda change: entry.apply(change.new == service.node_id)
-            if getattr(window, "_mesh", None) is service else None)
+        service.primary_listeners.append(_follow_primary(window, service, entry))
         window._mesh = service                       # type: ignore[attr-defined]
         window._mesh_sig = None                      # type: ignore[attr-defined]
 

@@ -44,7 +44,7 @@ def _number(value: object) -> float | None:
         return None
     try:
         parsed = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     return max(0.0, parsed) if math.isfinite(parsed) else None
 

@@ -52,3 +52,12 @@ def test_batch_cap_is_hard_limit():
     with pytest.raises(portal.PortalRequestError) as err:
         _handler(raw)._body(allow_queue_batch=True)
     assert err.value.status == 413
+
+
+@pytest.mark.parametrize("depth", [20_000, 200_000])
+def test_deeply_nested_json_is_a_400_not_a_recursion_crash(depth):
+    # state_import accepts a multi-megabyte body, so nesting can exceed the interpreter's recursion limit.
+    raw = b'{"a":' * depth + b"1" + b"}" * depth
+    with pytest.raises(portal.PortalRequestError) as err:
+        _handler(raw)._body(max_bytes=portal.IMPORT_MAX_BODY)
+    assert err.value.status == 400

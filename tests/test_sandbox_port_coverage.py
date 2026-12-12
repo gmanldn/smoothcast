@@ -17,7 +17,7 @@ def which_only(*names):
 def test_policy_defaults_are_closed_and_frozen():
     p = sp.Policy()
     assert (p.read, p.write, p.network) == ((), (), False)
-    with pytest.raises(Exception):
+    with pytest.raises(AttributeError):
         p.network = True  # type: ignore[misc]
 
 

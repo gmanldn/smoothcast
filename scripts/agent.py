@@ -30,17 +30,18 @@ import time
 import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import agent_dispatch  # noqa: E402
-import agent_leases  # noqa: E402
-import queue_health  # noqa: E402
-import agent_network  # noqa: E402
-import agent_snapshot  # noqa: E402
-import gh_tally  # noqa: E402
-import ticket_digest as td  # noqa: E402
-from ci import ship_patch, changelog, closure_evidence, process_budget, ship_slots, ship_telemetry, finish_resolve, ship_impact, conflict_markers  # noqa: E402
-from ci import regression_attribution, selective_receipt  # noqa: E402
-from ci import tmp_clean  # noqa: E402
-from ci import pipeline_lag  # noqa: E402
+import agent_dispatch
+import agent_leases
+import queue_health
+import agent_network
+import agent_snapshot
+import gh_tally
+import ticket_digest as td
+from ci import ship_patch, changelog, closure_evidence, process_budget, ship_slots, ship_telemetry, finish_resolve, ship_impact, conflict_markers
+from ci import regression_attribution, selective_receipt
+from ci import tmp_clean
+from ci import pipeline_lag
+from ci import fast_gate
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO = "gmanldn/smoothcast"
@@ -206,9 +207,8 @@ RELEASE_LANE = {"src/version.py"}
 
 
 def lease_paths(files: set[str]) -> set[str]:
-    """Exclude generated and merge-friendly metadata even from explicit claims."""
-    return {f for f in files if f not in SHARED and f not in RELEASE_LANE
-            and not f.startswith(("docs/", "tests/"))}
+    """Fence ordinary source, docs and tests; exempt only named shared metadata."""
+    return {f for f in files if f not in SHARED and f not in RELEASE_LANE}
 
 
 def exclusive_paths(claim: dict) -> set[str]:
@@ -329,6 +329,11 @@ def lane_line(issue: dict, files: set[str], **kwargs) -> str:
     lane, reasons = model_lane(issue, files, **kwargs)
     return f"lane: {lane} — {', '.join(reasons)}"
 
+
+
+def _repo_rel(path: Path, root: Path | None = None) -> str:
+    """Repo-relative path with forward slashes on every platform, as git reports changed files."""
+    return path.relative_to(ROOT if root is None else root).as_posix()
 
 
 def tests_for(changed: list[str], tests: dict[str, str]) -> list[str]:
@@ -506,13 +511,8 @@ def _sweep_feed_tmp(directory: Path) -> None:
         try:
             if not pid.isdigit() or time.time() - path.stat().st_mtime < FEED_TMP_STALE_S:
                 continue
-            try:
-                os.kill(int(pid), 0)
+            if agent_leases.pid_alive(int(pid)):
                 continue                    # the writer is still alive (or not ours to signal)
-            except ProcessLookupError:
-                pass
-            except PermissionError:
-                continue
             path.unlink()
         except (OSError, ValueError):
             continue
@@ -522,27 +522,51 @@ def _locked_feed_cache(directory: Path):
     """Exclusive advisory lock on the cache; yields False when it cannot be taken in time."""
     from contextlib import contextmanager
 
+    def try_lock(handle) -> bool:
+        """One non-blocking exclusive attempt: fcntl.flock on POSIX, msvcrt.locking on Windows."""
+        try:
+            import fcntl
+        except ImportError:
+            import msvcrt
+            try:
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                return True
+            except OSError:
+                return False
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except OSError:
+            return False
+
+    def unlock(handle) -> None:
+        try:
+            import msvcrt
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+        except (ImportError, OSError, ValueError):
+            pass        # POSIX releases on close; a failed Windows unlock releases on close too
+
     @contextmanager
     def lock():
         try:
-            import fcntl
             directory.mkdir(parents=True, exist_ok=True)
             handle = open(directory / "sc-feed-cache.lock", "a+")
-        except (ImportError, OSError):
+        except OSError:
             yield False
             return
         try:
             deadline = time.monotonic() + 30
-            while True:
-                try:
-                    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    break
-                except OSError:
-                    if time.monotonic() >= deadline:
-                        yield False
-                        return
-                    time.sleep(0.05)
-            yield True
+            while not try_lock(handle):
+                if time.monotonic() >= deadline:
+                    yield False
+                    return
+                time.sleep(0.05)
+            try:
+                yield True
+            finally:
+                unlock(handle)
         finally:
             handle.close()
     return lock()
@@ -1958,7 +1982,7 @@ def end_ship_lease() -> None:
 
 
 def ensure_task_scope(task: dict, changed: list[str]) -> bool:
-    """Fenced lease expansion for source files first discovered during work.
+    """Fenced lease expansion for files first discovered during work.
 
     A task brief predicts files, but tests/refactors may reveal a second
     production file. Do not push it under a narrower claim: another agent
@@ -2005,14 +2029,13 @@ def cmd_scope(a: argparse.Namespace) -> int:
         print("scope requires a private agent worktree")
         return 2
     asked = {p.strip() for p in a.files.split(",") if p.strip()}
-    # Tests, docs and release metadata are never leased; accept them (e.g. the full
-    # `git diff --name-only` list) and filter them out rather than refusing (#3417).
+    # Only explicitly exempt shared/generated metadata is filtered from a full diff.
     wanted = lease_paths(asked)
     if ignored := sorted(asked - wanted):
-        print("not leased (tests/docs/release metadata): " + ", ".join(ignored[:8]))
+        print("not leased (shared/generated metadata): " + ", ".join(ignored[:8]))
     owned = lease_paths(set(task.get("files") or []))
     if not wanted or not wanted <= owned:
-        print("scope must be a nonempty subset of the current production lease")
+        print("scope must be a nonempty subset of the current file scope")
         return 2
     if wanted == owned:
         return 0
@@ -2294,12 +2317,7 @@ def mypy_gated() -> set[str]:
 # source text for a class of drift that had gone red on develop within a day, and all of
 # them together take a few seconds. Every other selected test file is recorded for
 # central certification and reported UNVERIFIED. SC_SHIP_LOCAL_TESTS=1 restores local runs.
-STATIC_GUARDS = tuple("tests/" + name for name in (
-    "test_sync_pyproject.py", "test_installed_artifact_contract.py", "test_openapi_contract.py",
-    "test_raw_threads.py", "test_no_raw_replace.py", "test_store.py",
-    "test_settings_key_literals.py", "test_request_path_file_openers_ratchet.py",
-    "test_no_source_text_tests.py", "test_broad_except_ratchet.py",
-    "test_no_silent_swallow.py", "test_complexity_budget.py", "test_mypy_gate_paths.py"))
+STATIC_GUARDS = fast_gate.EARLY_WARNING_TESTS  # the maintained fast-gate list (scripts/ci/fast_gate.py)
 
 
 def ship_local_tests(environ=os.environ) -> bool:
@@ -3235,6 +3253,26 @@ def resume_queued_shipment(task: dict) -> int:
                 label = gh_cli("pr", "edit", str(number), "--repo", REPO, "--add-label", QUEUE_LABEL)
                 if label.returncode:
                     return 7
+                # A successful edit acknowledgement is not queue membership.
+                # The coordinator may already advance the head; in that case
+                # preserve the receipt and let normal reconciliation prove it.
+                confirmed = queue_json("pr", "view", str(number), "--json",
+                                       "number,headRefName,headRefOid,baseRefName,isCrossRepository,"
+                                       "isDraft,state,labels,autoMergeRequest")
+                if (not isinstance(confirmed, dict)
+                        or confirmed.get("number") != number
+                        or confirmed.get("headRefName") != branch
+                        or confirmed.get("headRefOid") != source
+                        or confirmed.get("baseRefName") != "develop"
+                        or confirmed.get("isCrossRepository") is not False
+                        or confirmed.get("isDraft") is not False
+                        or confirmed.get("state") != "OPEN"
+                        or "autoMergeRequest" not in confirmed
+                        or confirmed["autoMergeRequest"] is not None
+                        or QUEUE_LABEL not in {item.get("name") for item in confirmed.get("labels") or []
+                                               if isinstance(item, dict)}):
+                    print(f"PR #{number} handoff not confirmed; preserving receipt; rerun ship")
+                    return 7
             print(f"PR #{number} handed to serial integration; source {source[:12]}; rerun ship to reconcile")
             return 7
         if row.get("state") != "MERGED":
@@ -3602,7 +3640,7 @@ def _cmd_ship(a: argparse.Namespace) -> int:
             print("CONFLICT MARKERS; refusing to ship. Resolve the merge in: " + conflict_markers.describe(marked))
             return abandon_generated(remote_before, 1)
         if not a.skip_checks and recheck:
-            tests = {str(p.relative_to(ROOT)): p.read_text(errors="replace")
+            tests = {_repo_rel(p): p.read_text(errors="replace")
                      for p in (ROOT / "tests").glob("test_*.py")}
             near, note = ship_impact.extra_tests(changed, tests_for(changed, tests))
             if note:
@@ -3678,7 +3716,7 @@ def _cmd_ship(a: argparse.Namespace) -> int:
             checked_base = git("rev-parse", "origin/develop").strip()
         elif a.skip_checks:
             print("  checks skipped by request; this push is UNVERIFIED")
-            guard_tests = {str(p.relative_to(ROOT)): p.read_text(errors="replace")
+            guard_tests = {_repo_rel(p): p.read_text(errors="replace")
                            for p in (ROOT / "tests").glob("test_*.py")}
             skipped_doc_guards = doc_guard_steps(changed, guard_tests)
             if skipped_doc_guards:

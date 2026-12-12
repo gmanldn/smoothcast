@@ -92,7 +92,7 @@ jobs:
           # Use the same cumulative range for the release class. A skipped or
           # failed MINOR/MAJOR cannot become qualified by a later PATCH.
           python3 scripts/ci/release_class.py --before "$BASE" --after "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
-          # Owner #4754: native macOS suite advisory only during 2.7.0 preparation.
+          # Owner #4754, widened 11 Dec 2026: native macOS suite is advisory for every release.
           python3 -c 'from scripts.ci.release_qualification import canonical_version, macos_native_advisory; print("macos_advisory=" + str(macos_native_advisory(canonical_version())).lower())' >> "$GITHUB_OUTPUT"
           # Qualification for test never takes the PATCH free pass (last value wins).
           if [ "$FORCE_FULL" = true ]; then

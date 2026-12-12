@@ -20,6 +20,8 @@ import ab_repeat_marks
 from browser_journeys import OPT_IN, SKIP_REASON, Guest, Room, RoomHost, chromium, wait_until
 from portal_errors import PortalRequestError
 
+SETTLED = "() => document.fonts.ready.then(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))))"  # fonts loaded + two frames: layout and transitions-start have run
+
 pytestmark = [pytest.mark.e2e, pytest.mark.major_browser,
               pytest.mark.skipif(not OPT_IN, reason=SKIP_REASON)]
 
@@ -157,7 +159,7 @@ def test_now_playing_card_and_timeline_fit_the_viewport(room, name, size):
         g = Guest(browser, room, "Ann", size)
         g.open("homePanel")
         g.page.locator("#title").filter(has_text="a-rather-long").wait_for(timeout=8000)
-        g.page.wait_for_timeout(600)
+        g.page.evaluate(SETTLED)
         _shot(g.page, f"now-playing-{name}")
         over = g.page.evaluate("""() => {
           const w = document.documentElement.clientWidth, bad = [];

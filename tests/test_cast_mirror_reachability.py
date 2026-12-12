@@ -4,6 +4,9 @@ import sys
 import time
 import castctl
 
+# Capture at collection, before the autouse socket guard replaces the method.
+_REAL_INFO = castctl._StatusMirror.info
+
 
 def test_mirror_evidence_lifecycle(monkeypatch):
     clock = [100.0]
@@ -17,6 +20,9 @@ def test_mirror_evidence_lifecycle(monkeypatch):
     monkeypatch.setitem(sys.modules, "pychromecast", SimpleNamespace(
         get_chromecast_from_host=lambda *a, **kw: receiver))
     monkeypatch.setattr(mirror, "_observe", lambda *a, **kw: {"app_id": "external"})
+    # Only this instance has a fake constructor and a fake observation path.
+    # Leave the global autouse network guard in force for every other instance.
+    monkeypatch.setattr(mirror, "info", _REAL_INFO.__get__(mirror))
     assert not backend.passive_reachable(host, 8009)
     assert mirror.info(host, 2)
     assert not backend.passive_reachable(host, 8009)
@@ -36,5 +42,13 @@ def test_mirror_evidence_lifecycle(monkeypatch):
     assert not backend.passive_reachable(host, 8009)
     assert mirror.info(host, 2)
     assert mirror.info(host, 2)
+    # An unacknowledged status must revoke evidence, even on a live socket.
+    monkeypatch.setattr(mirror, "_observe", lambda *a, **kw: None)
+    assert mirror.info(host, 2) is None
+    assert not backend.passive_reachable(host, 8009)
+    assert calls
     mirror.close()
     assert not backend.passive_reachable(host, 8009)
+    released = list(calls)
+    assert mirror.info(host, 2) is None
+    assert calls == released

@@ -6,6 +6,8 @@ import time
 from concurrent.futures import TimeoutError as FutureTimeoutError
 
 import entry_name
+import paths
+import portal_command_ack
 import lan_interfaces
 from portal_errors import PortalRequestError
 import portal_status
@@ -73,7 +75,8 @@ class PortalController:
                 fence = w._portal_fence = portal_commands.CommandFence(
                     generation=lambda: (w.now_playing, id(w.session)),
                     owner=w._device)
-            commands = portal_commands.CommandDispatcher(w._portal_apply_command, fence=fence)
+            commands = portal_commands.CommandDispatcher(
+                w._portal_apply_command, fence=fence, ack=self._command_ack())
             pin, w._portal_reuse_pin = getattr(w, "_portal_reuse_pin", None), None
             # An in-place restart carries the manager so an active early cast
             # keeps reading its growing upload (#4011).
@@ -129,6 +132,18 @@ class PortalController:
             w._save_room_checkpoint()
         return True
 
+
+    def _command_ack(self):
+        """One durable ack per process: pending commands resolve uncertain once, at first start."""
+        w = self.w
+        ack = getattr(w, "_portal_command_ack", None)
+        if ack is None:
+            try:
+                ack = w._portal_command_ack = portal_command_ack.open_acker(
+                    str(paths.state_dir() / "command-journal.sqlite3"))
+            except Exception:  # noqa: BLE001 - without a journal commands stay in-memory idempotent
+                _status_log("SmoothCast command journal unavailable; commands are not durable.")
+        return ack
 
     def _keep_uploads(self, current) -> None:
         """Detach the upload manager so an in-place restart does not cancel readers.

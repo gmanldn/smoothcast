@@ -29,4 +29,8 @@ def canonical_external_art(url: object) -> str | None:
             r"/uploads/images/(?:medium_portrait|medium_landscape|original_untouched)/[0-9]{1,10}/[0-9]{1,12}\.jpg",
             parts.path):
         return f"https://static.tvmaze.com{parts.path}"
+    if (re.fullmatch(r"is[0-9]{1,2}-ssl\.mzstatic\.com", host)
+            and re.fullmatch(r"/image/thumb/[A-Za-z0-9._/-]{1,1800}\.(?:jpe?g|png|webp)", parts.path, re.I)
+            and all(part not in {".", ".."} for part in parts.path.split("/"))):
+        return f"https://{host}{parts.path}"
     return None

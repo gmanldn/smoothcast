@@ -17,7 +17,7 @@ dialog#shortcutsHelp{background:var(--card);color:var(--text);border:1px solid v
 dialog#shortcutsHelp::backdrop{background:var(--scrim)}
 #shortcutsList{display:grid;gap:var(--sc-space-sm)}
 #shortcutsList li{display:flex;justify-content:space-between;gap:var(--sc-space-md);align-items:center}
-#shortcutsList kbd{border:1px solid var(--border);border-radius:6px;padding:var(--sc-space-xs) 7px;white-space:nowrap}
+#shortcutsList kbd{border:1px solid var(--border);border-radius:var(--sc-radius-sm);padding:var(--sc-space-xs) 7px;white-space:nowrap}
 button.secondary{background:var(--secondary);color:var(--on-secondary)}button:disabled,input:disabled{opacity:.55;cursor:default}.actions{display:flex;gap:var(--sc-space-sm);flex-wrap:wrap}
 .actions button{flex:1 1 120px}.actions input{flex:1 1 160px;min-width:0}.muted{color:var(--muted)}.big{font-size:1.35rem;font-weight:700}.row{display:flex;justify-content:space-between;gap:var(--sc-space-md)}
 progress{width:100%;height:10px}ul{padding-left:0;list-style:none}li{padding:var(--sc-space-xs) 0;overflow-wrap:anywhere}#error{color:var(--danger);min-height:1.4em}
@@ -193,7 +193,7 @@ main{max-width:none;padding:clamp(var(--sc-space-md),3vw,28px)}
 #uploadCard.drop-active{outline:3px dashed var(--focus);outline-offset:3px}
 #uploadCard .upload-view-queue{display:inline-flex;align-items:center;min-height:44px;padding:9px 10px;font-weight:650;color:var(--accent);text-decoration:underline;text-underline-offset:3px}
 #uploadCard .actions{align-items:center}
-#queuePanel .queue-position{display:inline-block;margin-right:var(--sc-space-sm);padding:2px 7px;border-radius:7px;background:var(--input);color:var(--muted);font-variant-numeric:tabular-nums}
+#queuePanel .queue-position{display:inline-block;margin-right:var(--sc-space-sm);padding:2px 7px;border-radius:var(--sc-radius-sm);background:var(--input);color:var(--muted);font-variant-numeric:tabular-nums}
 #queuePanel .queue-actions button[data-queue-action="play"]{background:var(--accent);color:var(--on-accent)}
 #queuePanel .queue-actions button[data-queue-action="remove"]{border:1px solid var(--line)}
 #queuePanel .queue-actions{justify-content:flex-start;row-gap:6px}
@@ -276,13 +276,14 @@ main{padding-top:6px}
 #dashboard[data-room-blade="findPanel"]>:not(nav):not(#errorDash):not(#findPanel),
 #dashboard[data-room-blade="mediaPanel"]>:not(nav):not(#errorDash):not(#mediaPanel),
 #dashboard[data-room-blade="audioPanel"]>:not(nav):not(#errorDash):not(#audioPanel),
+#dashboard[data-room-blade="videoPanel"]>:not(nav):not(#errorDash):not(#videoPanel),
 #dashboard[data-room-blade="advancedPanel"]>:not(nav):not(#errorDash):not(#advancedPanel){display:none!important}
 #dashboard:not([data-room-blade])>:not(nav):not(#errorDash):not(#homePanel){display:none!important}
 #dashboard[data-room-blade]>#findPanel,#dashboard[data-room-blade]>#advancedPanel{grid-column:1/-1}
 #dashboard[data-room-blade]>#queuePanel{grid-column:1/-1}
 #dashboard[data-room-blade]>#homePanel,#dashboard[data-room-blade]>#peoplePanel,#dashboard[data-room-blade]>#meshPanel{grid-column:1/-1}
 #dashboard>#mediaPanel{grid-column:1/-1}
-#dashboard>#audioPanel{grid-column:1/-1}
+#dashboard>#audioPanel,#dashboard>#videoPanel{grid-column:1/-1}
 #dashboard nav a[aria-current="page"]{border-color:var(--accent);font-weight:750}
 #dashboard section,#advancedPanel,#dashboard :target{scroll-margin-top:calc(var(--bar-h) + 80px)}
 section,.welcome,#advancedPanel{border-radius:var(--r-lg);border:1px solid var(--line);box-shadow:0 1px 0 color-mix(in srgb,var(--text) 6%,transparent) inset,0 14px 34px var(--shadow)}
@@ -556,7 +557,7 @@ input[type="file"]::file-selector-button{font:inherit;font-weight:650;min-height
 @media(min-width:820px){#dashboard #homePanel #glance{grid-template-columns:repeat(4,minmax(0,1fr))}}
 #homePanel .home-player-column{gap:14px}
 @media(min-width:900px){#homePanel .home-player-column{grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);grid-template-rows:auto 1fr;align-items:start}#homePanel #playback{grid-row:1/3}}
-#dashboard #homePanel #playback{padding:clamp(18px,3vw,30px);border:var(--hair);border-radius:var(--r-lg)}
+#dashboard #homePanel #playback{border:var(--hair);border-radius:var(--r-lg)}
 #playback .np-timeline{margin:18px 0 var(--sc-space-md);padding:0;border:0}
 #playback #scrubPreview{margin:var(--sc-space-sm) 0;font-size:.85rem}
 #playback #scrubPreview[hidden],#playback #scrubFrame[hidden]{display:none}

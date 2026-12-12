@@ -645,6 +645,29 @@ class DlnaRangeServerTests(unittest.TestCase):
         # A malformed client must not kill the server's accept loop.
         self.assertEqual(self._request("GET", path)[0], 200)
 
+    def test_the_media_file_is_released_before_the_last_bytes_are_sent(self):
+        # Windows refuses to delete a file a handler still holds open, and a client that
+        # has the whole body may do exactly that at once (WinError 32 in tearDown).
+        import socketserver
+        opened, states = [], []
+        real_open, real_write = Path.open, socketserver._SocketWriter.write
+
+        def tracking_open(path, *args, **kwargs):
+            handle = real_open(path, *args, **kwargs)
+            if path == self.path:
+                opened.append(handle)
+            return handle
+
+        def tracking_write(writer, data):
+            if len(data) == len(self.data) and opened:
+                states.append(opened[-1].closed)
+            return real_write(writer, data)
+
+        with mock.patch.object(Path, "open", tracking_open), \
+                mock.patch.object(socketserver._SocketWriter, "write", tracking_write):
+            self.assertEqual(self._request("GET", "/media/" + self.server.token)[0], 200)
+        self.assertEqual(states, [True])
+
     def test_receiver_routed_binding_is_exact_and_never_wildcard(self):
         # No NIC or TV required: assert the actual socket bind arguments.
         with mock.patch.object(dlna, "_DLNAMediaHTTPServer") as server_class, \

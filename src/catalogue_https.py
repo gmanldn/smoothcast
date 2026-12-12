@@ -45,11 +45,12 @@ def endpoint(url):
     params = {key: values[0] for key, values in raw.items()}
     valid = False
     if host == "itunes.apple.com" and path == "/search":
+        shape = (params.get("media"), params.get("entity"), params.get("limit"))
         valid = ((set(params) == {"term", "media", "entity", "limit"}
                   or (set(params) == {"term", "media", "entity", "limit", "country"}
                       and params["country"] == "GB"))
-                 and _title(params["term"]) and params["media"] == "movie"
-                 and params["entity"] == "movie" and params["limit"] == "50")
+                 and _title(params["term"]) and shape in {
+                     ("movie", "movie", "50"), ("music", "song", "50")})
     elif host == "api.tvmaze.com" and path == "/search/shows":
         valid = set(params) == {"q"} and _title(params["q"])
     elif host == "api.tvmaze.com" and re.fullmatch(r"/shows/[1-9]\d{0,8}/episodebynumber", path):

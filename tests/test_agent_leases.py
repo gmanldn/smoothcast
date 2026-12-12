@@ -99,15 +99,21 @@ def test_ship_hook_claims_only_diff_lease_paths_with_short_ttl_and_releases(monk
     monkeypatch.setattr(agent, "_SHIP_LEASE", None)
     monkeypatch.setattr(agent_leases, "SHIP_BEAT", 0)
     assert agent.begin_ship_lease({"issue": 7}, ["src/a.py", "tests/t.py", "docs/x.md"])
-    assert seen[0].phase == "ship" and seen[0].files == "src/a.py" and seen[0].ttl == 8
+    assert seen[0].phase == "ship" and seen[0].files == "docs/x.md,src/a.py,tests/t.py" and seen[0].ttl == 8
     agent.end_ship_lease()
     agent.end_ship_lease()
     assert rel == [(7, "me")]
     assert not (tmp_path / "sc-ship-pids" / "me.json").exists()
-    # docs/tests-only diff needs no lease at all
+    # A documentation-only diff can conflict just as source code can.
     seen.clear()
     monkeypatch.setattr(agent, "_SHIP_LEASE", None)
-    assert agent.begin_ship_lease({"issue": 8}, ["docs/x.md"]) and not seen
+    assert agent.begin_ship_lease({"issue": 8}, ["docs/x.md"])
+    assert seen[0].files == "docs/x.md"
+    agent.end_ship_lease()
+    seen.clear()
+    monkeypatch.setattr(agent, "_SHIP_LEASE", None)
+    assert agent.begin_ship_lease({"issue": 9}, ["src/version.py", "CHANGELOG.md"])
+    assert not seen
 
 
 def test_ship_time_check_ignores_stale_predicted_scope_but_blocks_real_overlap(monkeypatch):

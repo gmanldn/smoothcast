@@ -5,6 +5,7 @@ from __future__ import annotations
 import pathlib
 import re
 
+import cue_search
 import streamer
 import subtitle_delay
 import subtitle_encoding
@@ -79,6 +80,17 @@ class SubtitleFileController:
         self.w.toast(f"Subtitles: {subtitle.name}")
         return True
 
+
+    def find_caption(self, query: str) -> list[tuple[float, str]]:
+        """Matches for *query* in the already-loaded cue cache; never loads or blocks (#5150)."""
+        cached = self._caption_cue_cache
+        if cached is None:
+            return []
+        hits = cue_search.search_cues(cached[1], query)
+        if hits:
+            self.w.subs_detail.set_text(
+                f"{self.w._subs_status_text()}\nFound at {fmt_time(hits[0][0])}: {hits[0][1]}")
+        return hits
 
     def _timed_subtitle_preview(self, at: float | None) -> None:
         """Show the selected caption at the hovered source time; never block GTK."""

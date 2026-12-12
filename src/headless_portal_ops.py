@@ -132,7 +132,7 @@ class HeadlessOpsMixin:
             refused = self.owner.recover(payload.get("token"), closing=self._closing)
             if refused:
                 raise PortalRequestError(409, refused)
-            return "Recovery started; the dashboard will refresh with receiver state."
+            return "Recovery started; the dashboard will refresh with the TV or speaker's state."
         # A standalone test/embedding host may have no checkpoint. Production
         # installs bind the profile's durable writer before serving delivery.
         if operation == "queue_add" and not self.queue_delivery_authorised:

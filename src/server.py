@@ -483,11 +483,17 @@ class H(SimpleHTTPRequestHandler):
                     # The advertised Content-Length can no longer be met.
                     self.close_connection = True
                     return False, length - remaining
-                self.wfile.write(chunk)
                 remaining -= len(chunk)
+                if remaining == 0:
+                    # Release the file before the last bytes leave: once the client has the
+                    # whole body it may delete the segment, which Windows refuses while open.
+                    os.close(fd)
+                    fd = -1
+                self.wfile.write(chunk)
             return True, length
         finally:
-            os.close(fd)
+            if fd >= 0:
+                os.close(fd)
 
     def do_GET(self):
         self._serve(False)
@@ -574,7 +580,7 @@ def kept_encoder_pids(root: Path, proc: Path = Path("/proc")) -> list[int]:
 def _session_encoder_alive(root: Path, proc: Path = Path("/proc")) -> bool:
     try:
         pid = int(json.loads((root / "session.json").read_text("utf-8")).get("ffmpeg_pid") or 0)
-    except (OSError, ValueError, TypeError, AttributeError, OverflowError):
+    except (OSError, ValueError, TypeError, AttributeError, OverflowError, RecursionError):
         return False
     if pid <= 1 or not pid_probe.alive(pid):
         return False

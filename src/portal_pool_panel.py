@@ -58,7 +58,7 @@ _PANEL = STYLE + r"""
     music:"No music in the pool yet. Share a library folder or upload a track.",
     pictures:"No pictures in the pool. Shared libraries hold video and music today.",
     other:"Nothing else in the pool."};
-  const pages=new Map();let kind="video",picked=false,query="",request=null,generation=0,timer=null,typing=null;
+  const pages=new Map(),stamps=new Map(),FRESH_MS=3000;let kind="video",picked=false,query="",request=null,generation=0,timer=null,typing=null;
   const sort=$("mediaSort"),availability=$("mediaAvailability"),source=$("mediaSource");
   let loaded=[],loadedKey="",loadedMore=false;
   const el=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n};
@@ -244,6 +244,13 @@ _PANEL = STYLE + r"""
   }
   async function load(append,cursor,refresh=false){
     if(typeof csrf==="undefined"||!csrf)return;
+    // Coming back to Media or Mesh within seconds reuses the page just loaded; the
+    // 20 s refresh, searches past this window and uploads still ask the host.
+    const known=kind+"\n"+query;
+    if(!refresh&&!append&&pages.has(known)&&Date.now()-(stamps.get(known)||0)<FRESH_MS){
+      if(request)request.abort();
+      generation++;render(pages.get(known),false);return;
+    }
     if(request)request.abort();
     const mine=++generation,controller=request=new AbortController(),session=csrf,wanted=kind,text=query;
     const cached=pages.get(wanted+"\n"+text);
@@ -254,7 +261,7 @@ _PANEL = STYLE + r"""
       const d=await r.json();
       if(mine!==generation||csrf!==session)return;
       if(!r.ok)throw Error(d.error||"The media pool is unavailable right now.");
-      if(!append)pages.set(wanted+"\n"+text,d);
+      if(!append){pages.set(wanted+"\n"+text,d);stamps.set(wanted+"\n"+text,Date.now())}
       if(refresh&&loadedMore&&loadedKey===wanted+"\n"+text){
         // Refresh shared rows even after Show more, without collapsing loaded library pages.
         const ids=new Set(d.items.map(item=>item.id));

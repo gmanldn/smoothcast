@@ -180,3 +180,38 @@ def test_cancelled_load_reports_only_acknowledged_owned_stop(monkeypatch):
     port.cancel_load()
     assert not port.load("another.mkv")
     assert port.stop() is False  # previous generation cannot supply a receipt
+
+
+def test_live_room_audio_settings_reach_each_new_headless_encoder(monkeypatch):
+    port, log = port_with(monkeypatch, [("one",), ("two",)])
+    from headless_owner import _load
+
+    captured = []
+    original = port._session_factory
+
+    def create():
+        session = original()
+        start = session.start_transcode
+
+        def record(*args, **kwargs):
+            captured.append(kwargs)
+            start(*args, **kwargs)
+
+        session.start_transcode = record
+        return session
+
+    port._session_factory = create
+    config = {"audio": "dialogue", "audio_gain": 3, "audio_loudness": "off",
+              "compressor_preset": "broadcast", "strip_mode": "manual", "strip_bass": 4}
+    assert _load(port, "a.wav", 0, lambda: config)
+    assert captured[0]["audio_gain_db"] == 3
+    assert captured[0]["master_strip"].compressor_preset == "broadcast"
+    assert captured[0]["master_strip"].strip_bass == 4
+    config.update(audio_gain=8, compressor_preset="warm", strip_bass=-2)
+    # The same port and its bound provider are used on an encoder restart.
+    assert port.load("a.wav", start=15)
+    assert captured[1]["audio_gain_db"] == 8
+    assert captured[1]["master_strip"].compressor_preset == "warm"
+    assert captured[1]["master_strip"].strip_bass == -2
+    assert captured[0]["master_strip"].strip_bass == 4
+    assert log == [("start", "one"), ("stop", "one", False), ("start", "two")]

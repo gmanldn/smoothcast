@@ -72,12 +72,14 @@ def test_live_does_not_regrow_queue_management_controls():
 
 NODE_CASES = r"""
 const assert=require("node:assert/strict");
-const full={state:"EXTERNAL",receiver:"Lounge TV",snapshot_age_ms:0,volume:40,external:{title:"Big Buck Bunny",app:"YouTube",
+const full={state:"EXTERNAL",receiver:"Lounge TV",snapshot_age_ms:0,volume:40,
+  media_details:"Subtitle: Chapter · Video: h264",media_size:"2.00 GB",external:{title:"Big Buck Bunny",app:"YouTube",
   art:"/api/external-art/1",position:62,duration:596,duration_label:"9:56",duration_provenance:"receiver",paused:false,
-  can_pause:true,can_seek:true,can_stop:true,volume:35,receiver:"Living Room TV"}};
+  can_pause:true,can_seek:true,can_stop:true,volume:35,receiver:"Living Room TV",details:"Fallback details"}};
 let v=liveView(full);
 assert.equal(v.external_view,true);assert.equal(v.active,true);assert.equal(v.state,"PLAYING");
 assert.equal(v.title,"Big Buck Bunny");assert.equal(v.external_app,"YouTube");assert.equal(v.receiver,"Living Room TV");
+assert.equal(v.media_details,"Subtitle: Chapter · Video: h264");assert.equal(v.media_size,"2.00 GB");
 assert.equal(v.position,62);assert.equal(v.duration,596);assert.equal(v.length_label,"9:56");assert.equal(v.volume,35);
 assert.equal(v.can_play_pause,true);assert.equal(v.can_seek,true);assert.equal(v.can_stop,true);
 assert.equal(v.external_art,"/api/external-art/1");assert.equal(v.can_preview,false);assert.equal(v.cover_id,null);
@@ -93,6 +95,9 @@ v=liveView({...full,external:{...full.external,can_pause:false,can_seek:false,ca
 assert.equal(v.can_play_pause,false);assert.equal(v.can_seek,false);assert.equal(v.can_stop,false);assert.equal(v.volume,null);
 assert.equal(v.external_art,"","remote artwork is not loaded (page CSP is same-origin)");
 assert.equal(shortcutCommand("play_pause",v,0,0),null);
+v=liveView({state:"EXTERNAL",external:{title:"Example",details:"Receiver details"},media_size:"Size unavailable"});
+assert.equal(v.media_details,"Receiver details","external details fill a missing top-level field");
+assert.equal(v.media_size,"");
 const nulls={};for(const k of Object.keys(full.external))nulls[k]=null;
 v=liveView({state:"EXTERNAL",receiver:"Kitchen speaker",title:null,external:nulls});
 assert.equal(v.title,"Another app is playing");assert.equal(v.receiver,"Kitchen speaker");
@@ -152,7 +157,8 @@ class ExternalRoom:
     def dispatch(self, action, payload):
         if action == "status":
             status = {"state": "EXTERNAL", "state_label": "External playback", "receiver": "Living Room TV",
-                      "title": "", "active": False, "queue": [], "volume": 35}
+                      "title": "", "active": False, "queue": [], "volume": 35,
+                      "media_details": "Subtitle: Sample chapter", "media_size": "1.20 GB"}
             if self.external_sample is not None:
                 status["external"] = self.external_sample.snapshot()
             elif self.external:
@@ -214,6 +220,7 @@ def test_external_cast_shows_title_app_clock_and_permitted_transport(external_pa
       return {app: t('nowApp'), appShown: !document.getElementById('nowApp').hidden, state: t('state'),
         receiver: t('receiver'), duration: t('duration'), seek: !document.getElementById('seek').hidden
           && !document.getElementById('seek').disabled,
+        details: t('nowDetails'), detailsShown: !document.getElementById('nowDetails').hidden,
         play: !btn('play_pause').disabled, stop: !btn('stop').disabled, next: !btn('next').disabled,
         previous: !btn('previous').disabled, volume: t('volumeText'),
         poster: !document.getElementById('livePoster').hidden,
@@ -221,14 +228,16 @@ def test_external_cast_shows_title_app_clock_and_permitted_transport(external_pa
     assert card["appShown"] and card["app"] == "From YouTube", card
     assert card["state"] == "External · Playing" and "Living Room TV" in card["receiver"], card
     assert card["duration"] == "9:56" and card["seek"], card
+    assert card["detailsShown"] and "Subtitle: Sample chapter" in card["details"] and "1.20 GB" in card["details"], card
     assert card["play"] and not card["stop"] and not card["next"] and not card["previous"], card
     assert card["volume"] == "35%" and card["poster"] and card["sideways"] == 0, card
     assert page.locator("#livePoster .lp-card strong").text_content() == "Big Buck Bunny"
     assert page.locator("#livePoster .lp-card span").text_content() == "External media"
     assert page.locator("#livePoster figcaption").is_hidden()
     first = _seconds(page.evaluate("document.getElementById('elapsed').textContent"))
-    page.wait_for_timeout(2200)
-    assert _seconds(page.evaluate("document.getElementById('elapsed').textContent")) - first >= 2, "clock froze"
+    page.wait_for_function(
+        "([first]) => { const t = document.getElementById('elapsed').textContent.split(':').map(Number);"
+        " return t.reduce((a, b) => a * 60 + b, 0) >= first + 2; }", arg=[first], timeout=20000)
 
     page.locator('#playback [data-action="play_pause"]').click()
     page.wait_for_function("() => document.getElementById('state').textContent.includes('Paused')")
@@ -238,10 +247,50 @@ def test_external_cast_shows_title_app_clock_and_permitted_transport(external_pa
     assert page.evaluate("document.getElementById('elapsed').textContent") == held, "paused clock moved"
 
 
+def _live_stack_geometry(page) -> str:
+    """Every visible block above the transport with its height and wrapped line count, so a
+    layout overrun names the element that grew under that machine's fonts (#6361)."""
+    details = page.evaluate("""() => {
+        const stop = document.querySelector('#playback [data-action="play_pause"]');
+        const limit = stop ? stop.getBoundingClientRect().top : Infinity;
+        const rows = [...document.querySelectorAll('#homePanel *, #playback *')].filter(el => {
+            const r = el.getBoundingClientRect();
+            const cs = getComputedStyle(el);
+            return r.height > 0 && r.bottom <= limit + 1 && cs.display !== 'inline';
+        }).map(el => {
+            const r = el.getBoundingClientRect();
+            const lh = parseFloat(getComputedStyle(el).lineHeight) || 0;
+            return [el.id || el.tagName.toLowerCase() + '.' + String(el.className).split(' ')[0],
+                    Math.round(r.top), Math.round(r.height), lh ? Math.round(r.height / lh) : 0,
+                    getComputedStyle(el).fontFamily.slice(0, 40)];
+        }).slice(0, 40);
+        const labels = [...document.querySelectorAll('#playback .np-time-labels small')].map(el => {
+            const range = document.createRange();
+            range.selectNodeContents(el);
+            return {text: el.textContent.trim(), lines: range.getClientRects().length};
+        });
+        const padding = getComputedStyle(document.querySelector('#playback'));
+        return {
+            rows,
+            labels,
+            padding: [padding.paddingTop, padding.paddingRight, padding.paddingBottom, padding.paddingLeft],
+        };
+    }""")
+    return (
+        f"\nTimeline labels (text, rendered lines): {details['labels']!r}"
+        f"\nEffective playback padding (top, right, bottom, left): {details['padding']!r}"
+        "\n" + "\n".join(" ".join(map(str, row)) for row in details["rows"])
+    )
+
+
+# The first screen the product promises: primary actions stay inside this viewport height.
+VIEWPORT_HEIGHT = 850
+
+
 def test_live_keeps_primary_actions_visible_and_discloses_fine_controls(external_page):
     page = external_page.page
     for width in (320, 390, 1280):
-        page.set_viewport_size({"width": width, "height": 850})
+        page.set_viewport_size({"width": width, "height": VIEWPORT_HEIGHT})
         assert page.locator("#title").is_visible()
         preview = page.locator('#livePoster[data-external="true"]').bounding_box()
         title = page.locator("#title").bounding_box()
@@ -257,7 +306,19 @@ def test_live_keeps_primary_actions_visible_and_discloses_fine_controls(external
             assert min(card["width"] - 40, 240) <= preview["width"], (preview, card)
             assert preview["y"] + preview["height"] <= title["y"] + 1, (preview, title)
             assert abs((preview["x"] + preview["width"] / 2) - (card["x"] + card["width"] / 2)) <= 2
-        assert transport and transport["y"] + transport["height"] <= 850, transport
+        if width <= 390:
+            labels = page.locator("#playback .np-time-labels small").evaluate_all("""elements => elements.map(el => {
+                const range = document.createRange();
+                range.selectNodeContents(el);
+                return {text: el.textContent.trim(), lines: range.getClientRects().length};
+            })""")
+            assert all(label["lines"] == 1 for label in labels), (
+                f"{width}px viewport: timeline labels must fit on one line; labels={labels!r}"
+                f"{_live_stack_geometry(page)}")
+        bottom = transport["y"] + transport["height"] if transport else None
+        assert bottom is not None and bottom <= VIEWPORT_HEIGHT, (
+            f"{width}px viewport: primary Play bottom={bottom!r}px exceeds the {VIEWPORT_HEIGHT}px viewport; "
+            f"transport={transport!r}{_live_stack_geometry(page)}")
         assert page.locator('#playback [data-action="play_pause"]').is_visible()
         assert page.locator("#volume").is_visible()
         assert page.locator("#uploadCastNow").is_visible()
@@ -290,8 +351,9 @@ def test_external_film_shows_estimated_end_and_moving_read_only_playhead(externa
     assert page.locator("#seek").is_hidden()
     assert page.locator("#progress").get_attribute("max") == "5160"
     first = _seconds(page.locator("#elapsed").text_content())
-    page.wait_for_timeout(2200)
-    assert _seconds(page.locator("#elapsed").text_content()) >= first + 2
+    page.wait_for_function(
+        "([first]) => { const t = document.getElementById('elapsed').textContent.split(':').map(Number);"
+        " return t.reduce((a, b) => a * 60 + b, 0) >= first + 2; }", arg=[first], timeout=20000)
     assert room.actions == []  # observing an external film never controls its receiver
 
 
@@ -355,8 +417,9 @@ def test_external_cast_survives_silent_version_change_in_same_document(external_
     first = _seconds(page.locator("#elapsed").text_content())
     next_poll()
     page.wait_for_function("() => document.getElementById('scVersion').textContent === 'v2.6.901'")
-    page.wait_for_timeout(2200)
-    assert _seconds(page.locator("#elapsed").text_content()) >= first + 2
+    page.wait_for_function(
+        "([first]) => { const t = document.getElementById('elapsed').textContent.split(':').map(Number);"
+        " return t.reduce((a, b) => a * 60 + b, 0) >= first + 2; }", arg=[first], timeout=20000)
     assert page.evaluate("() => window.updateJourneyDocument === document.querySelector('#playback')")
     assert page.url.endswith("#homePanel")
     assert page.locator("#playback").is_visible() and page.locator("#scBoot").is_hidden()
@@ -808,7 +871,11 @@ def test_owner_external_film_length_appears_without_manual_refresh(external_page
 
     def fetch(url, cancelled, _deadline):
         assert not cancelled()
-        assert catalogue_https.endpoint(url)[0] == "itunes.apple.com"
+        host = catalogue_https.endpoint(url)[0]
+        if host != "itunes.apple.com":
+            # Metadata enrichment (#4173) also asks the other fixed catalogues; they know nothing here.
+            assert host in {"api.tvmaze.com", "www.wikidata.org"}
+            return [] if host == "api.tvmaze.com" else {"search": []}
         return {"results": [
             {"kind": "feature-movie", "trackName": REGRESSION_QUERY[1],
              "releaseDate": "2004-01-01", "trackTimeMillis": 90_000},

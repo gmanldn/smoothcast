@@ -260,19 +260,31 @@ def test_hung_stop_after_runtime_shutdown_is_still_bounded():
 
 
 def test_tick_probes_hung_services_concurrently():
+    # Oracle: probes overlap (counted in flight), not wall time, which depends on host load.
     fakes = [Fake() for _ in range(4)]
     release = threading.Event()
+    lock = threading.Lock()
+    in_flight = [0, 0]  # current, peak
+
+    def hung_probe():
+        with lock:
+            in_flight[0] += 1
+            in_flight[1] = max(in_flight[1], in_flight[0])
+        try:
+            return release.wait(5) and True
+        finally:
+            with lock:
+                in_flight[0] -= 1
+
     for f in fakes:
-        f.healthy = lambda: release.wait(5) and True
+        f.healthy = hung_probe
     s = sv.Supervisor()
     for i, f in enumerate(fakes):
         s.add(f"svc{i}", f, graceful=0.3, hard=0.05)
         s.start(f"svc{i}")
-    began = time.monotonic()
     states = s.tick()
-    elapsed = time.monotonic() - began
     release.set()
-    assert elapsed < 0.3 * 4 * 0.75        # not the sum of four probe deadlines
+    assert in_flight[1] >= 2, "probes ran one after another (peak in flight was 1)"
     assert set(states.values()) <= {sv.FAILED, sv.STUCK}
 
 

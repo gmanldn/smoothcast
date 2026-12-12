@@ -220,10 +220,39 @@ def run_identity(args, cwd=None) -> str | None:
         return None  # not a checkout or git unavailable: no dedupe, never a failure
 
 
+IDENTICAL_STALE_SECONDS = 3600.0
+
+
+def prune_identical(root, keep: str = "", now=None, max_age: float = IDENTICAL_STALE_SECONDS) -> int:
+    """Delete unheld ``identical-*.lock`` files older than *max_age*; each unique run left one forever.
+
+    The lock is taken before unlinking, so a live run is never touched. POSIX only: Windows cannot
+    unlink an open file. Returns the number removed.
+    """
+    if os.name != "posix":
+        return 0
+    now = time.time() if now is None else now
+    removed = 0
+    for path in root.glob("identical-*.lock"):
+        if path.name == f"identical-{keep}.lock":
+            continue
+        try:
+            if now - path.stat().st_mtime < max_age:
+                continue
+            with open(path, "a+") as handle:
+                if process_budget._try_lock(handle):
+                    path.unlink()
+                    removed += 1
+        except OSError:
+            continue
+    return removed
+
+
 def serialize_identical(key: str, wait: float, root=None, sleep=time.sleep, say=None):
     """Hold an advisory lock for this exact run; wait while another process has it. None on timeout."""
     root = process_budget.default_root() if root is None else root
     root.mkdir(parents=True, exist_ok=True)
+    prune_identical(root, keep=key)
     handle = open(root / f"identical-{key}.lock", "a+")
     deadline = time.monotonic() + wait
     announced = False

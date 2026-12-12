@@ -42,11 +42,39 @@ def image_url(value):
     return None
 
 
-def catalogue_url(query, fetch, cancelled, *, film_fallback=None):
-    """Exact film/year or unique series/episode only; never first result guesses."""
+def catalogue_url(query, fetch, cancelled, *, film_fallback=None, qualified_film=None):
+    """Exact film, song or unique series/episode art; never guess from first result."""
     kind, name, first, second = query
     if cancelled():
         return None
+    if kind == "music":
+        title, artist, album = name, first, second
+        if not all(isinstance(value, str) and value for value in (title, artist)):
+            return None
+        params = {"term": " ".join(value for value in (title, artist, album or "") if value),
+                  "media": "music", "entity": "song", "limit": 50}
+        rows = fetch("https://itunes.apple.com/search?" + urlencode(params))
+        rows = rows.get("results") if isinstance(rows, dict) else None
+        if not isinstance(rows, list) or len(rows) >= 50 or cancelled():
+            return None
+        exact = [row for row in rows if isinstance(row, dict) and row.get("kind") == "song"
+                 and _normal(row.get("trackName")) == _normal(title)
+                 and _normal(row.get("artistName")) == _normal(artist)]
+        if isinstance(album, str) and album.strip():
+            exact = [row for row in exact
+                     if _normal(row.get("collectionName")) == _normal(album)]
+        track_ids = {row.get("trackId") for row in exact
+                     if type(row.get("trackId")) is int and 0 < row["trackId"] <= 2**53 - 1}
+        if (not exact or any(type(row.get("trackId")) is not int
+                             or not 0 < row["trackId"] <= 2**53 - 1 for row in exact)
+                or len(track_ids) != 1):
+            return None
+        urls = {image_url(row.get("artworkUrl100")) or image_url(row.get("artworkUrl60"))
+                or image_url(row.get("artworkUrl30")) for row in exact}
+        urls.discard(None)
+        if len(urls) != 1:
+            return None
+        return next(iter(urls)) if not cancelled() else None
     if kind in {"film", "programme"}:
         if kind == "programme":
             # A bare title is a candidate, not a verified film identity. Do
@@ -67,7 +95,8 @@ def catalogue_url(query, fetch, cancelled, *, film_fallback=None):
                 # Do not guess an arbitrary bare programme or bypass a
                 # positive same-title series result.
                 reference = reference_film(query)
-                return catalogue_url(reference[0], fetch, cancelled) if reference and not cancelled() else None
+                return (catalogue_url(reference[0], fetch, cancelled, film_fallback=film_fallback,
+                                      qualified_film=qualified_film) if reference and not cancelled() else None)
             if (len(shows) >= 50 or cancelled()
                     or any(not isinstance(row, dict) or not isinstance(row.get("show"), dict)
                            or not _normal(row["show"].get("name")) for row in shows)
@@ -105,13 +134,24 @@ def catalogue_url(query, fetch, cancelled, *, film_fallback=None):
             # still fail closed; a second storefront cannot override them.
             urls = {next((url for field in ("artworkUrl100", "artworkUrl60", "artworkUrl30")
                           if (url := image_url(r.get(field)))), None) for r in matches}
-            if kind == "film":
-                urls.discard(None)
-            if len(urls) > 1:
+            urls.discard(None)
+            if len(urls) > 1 or cancelled():
                 return None
+            if kind == "programme":
+                # TV search ruled out a same-title show, and the complete
+                # movie response identified exactly one release year.
+                year = int(next(iter(years)))
+                if qualified_film is not None:
+                    qualified_film(name, year)
+                if not urls:
+                    return film_fallback(name, year, fetch, cancelled) if film_fallback else None
             if urls:
-                return next(iter(urls)) if not cancelled() else None
+                if kind == "film" and qualified_film is not None:
+                    qualified_film(name, first)
+                return next(iter(urls))
         if kind == "film" and film_fallback is not None and not cancelled():
+            if qualified_film is not None:
+                qualified_film(name, first)
             return film_fallback(name, first, fetch, cancelled)
         return None
     if kind != "episode":
@@ -198,7 +238,7 @@ def _cache():
 
 def resolve(query, provider, cancelled, *, cache=None, fetch=None, fetch_image=None):
     """Run on the existing network lane with a bounded total budget."""
-    if cancelled() or not query or query[0] not in {"film", "episode", "programme"}:
+    if cancelled() or not query or query[0] not in {"film", "episode", "programme", "music"}:
         return None
     cache = cache if cache is not None else _cache()
     key = hashlib.sha256(repr((1, query)).encode("utf-8")).hexdigest()
@@ -223,7 +263,7 @@ def resolve(query, provider, cancelled, *, cache=None, fetch=None, fetch_image=N
         if not isolated and os.environ.get("SMOOTHCAST_LINK_SANDBOX"):
             return None
         from wikimedia_duration import film_image_url
-        deadline = time.monotonic() + (22 if query[0] == "film" else 12)
+        deadline = time.monotonic() + (22 if query[0] in {"film", "programme"} else 12)
         def get(url):
             catalogue_https.endpoint(url)
             end = min(deadline, time.monotonic() + (2 if url.startswith("https://itunes.apple.com/") else 3))
@@ -249,7 +289,9 @@ def resolve(query, provider, cancelled, *, cache=None, fetch=None, fetch_image=N
                                       **({"user_agent": catalogue_https.USER_AGENT} if commons else {}))
             return _pinned_image(url, cancelled, end)
         metadata = fetch or get
-        url = catalogue_url(query, metadata, cancelled, film_fallback=film_image_url)
+        qualified = []
+        url = catalogue_url(query, metadata, cancelled, film_fallback=film_image_url,
+                            qualified_film=lambda name, year: qualified.append((name, year)))
         if not url or cancelled():
             return None
 
@@ -268,9 +310,10 @@ def resolve(query, provider, cancelled, *, cache=None, fetch=None, fetch_image=N
             return None
 
         result = acquire(url)
-        if (result is None and query[0] == "film" and not cancelled()
+        if (result is None and qualified and not cancelled()
                 and not url.startswith("https://upload.wikimedia.org/") and time.monotonic() < deadline):
-            alternative = film_image_url(query[1], query[2], metadata, cancelled)
+            name, year = qualified[-1]
+            alternative = film_image_url(name, year, metadata, cancelled)
             if alternative:
                 result = acquire(alternative)
         return result

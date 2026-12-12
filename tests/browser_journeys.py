@@ -174,7 +174,8 @@ class RoomHost(PortalQueueMixin):
     def _transport(self, action: str, payload: dict) -> str | None:
         if action not in {"play_pause", "stop", "seek", "seek_back", "seek_forward", "volume"}:
             return None
-        if self.now_playing is None:
+        # Receiver volume is online-and-controllable, not playback-gated (action_state.can_volume).
+        if self.now_playing is None and action != "volume":
             raise PortalRequestError(409, "There is nothing playing")
         if action == "play_pause":
             self.state = "PAUSED" if self.state == "PLAYING" else "PLAYING"
@@ -238,6 +239,28 @@ class Room(PortalRig):
         shutil.rmtree(self.scratch, ignore_errors=True)
 
 
+def edit_is_quick(elapsed_ms: float, baseline_ms: float, cap_ms: float = 3000.0,
+                  scale: float = 3.0, ceiling_ms: float = 10000.0) -> bool:
+    """Whether an edit on a big list was quick, judged against the same host's own speed.
+
+    One slow sample is either the product or the host scheduler. Within the cap it is
+    quick. Past the cap it is still quick when a small-list edit measured seconds earlier
+    on the same page was itself slow, because then the host, not list size, is the cause;
+    a size-dependent regression is many times slower than the small-list baseline.
+    Nothing past the hard ceiling is accepted.
+    """
+    if elapsed_ms >= ceiling_ms:
+        return False
+    return elapsed_ms < cap_ms or elapsed_ms <= scale * baseline_ms
+
+
+_LIVE_PAGES: list = []  # every Guest page of the running browser, so waits can service them
+
+
+def _default_pump():
+    return next((page for page in reversed(_LIVE_PAGES) if not page.is_closed()), None)
+
+
 def wait_until(predicate: Callable[[], bool], what: str, timeout: float = 8.0, pump=None) -> None:
     """Poll host-side state; never sleep a fixed time and hope.
 
@@ -248,7 +271,11 @@ def wait_until(predicate: Callable[[], bool], what: str, timeout: float = 8.0, p
     while time.monotonic() < deadline:
         if predicate():
             return
-        pump.wait_for_timeout(50) if pump is not None else time.sleep(0.05)
+        # A bare sleep never services page events: a confirm dialog raised after the click
+        # returned stayed unanswered and the command was never sent (#6099). Any Playwright
+        # call dispatches events for every page of the connection.
+        target = pump if pump is not None else _default_pump()
+        target.wait_for_timeout(50) if target is not None else time.sleep(0.05)
     raise AssertionError(f"timed out after {timeout}s waiting for {what}")
 
 
@@ -259,14 +286,18 @@ class Guest:
         self.room = room
         self.errors: list[str] = []
         self.blocked: list[str] = []
+        self.console_errors: list[str] = []
         self.http_errors: list[str] = []
         self.device_confirm = True
         self.clear_confirm = False
+        self.accept_confirms: tuple[str, ...] = ()  # exact confirm() prefixes this journey expects
         self.confirmations: list[str] = []
         self.context = browser.new_context(
             viewport={"width": viewport[0], "height": viewport[1]}, service_workers="block")
         self.page = page = self.context.new_page()
+        _LIVE_PAGES.append(page)
         page.on("pageerror", lambda error: self.errors.append(f"pageerror: {error}"))
+        page.on("console", self._record_console)
         page.on("response", self._record_failure)
         page.on("dialog", self._handle_dialog)
         page.route(lambda url: not url.startswith(room.origin + "/"), self._only_room)
@@ -287,6 +318,8 @@ class Guest:
               and message.startswith("Clear ")
               and message.endswith(" from Up Next for everyone? This does not stop what is currently playing.")):
             dialog.accept()
+        elif dialog.type == "confirm" and self.accept_confirms and message.startswith(self.accept_confirms):
+            dialog.accept()
         else:
             self.errors.append(f"unexpected dialog: {message}")
             dialog.dismiss()
@@ -296,6 +329,13 @@ class Guest:
         # only inside a Playwright call, which stalled uploads and host-state polling.
         self.blocked.append(route.request.url)
         route.abort()
+
+    def _record_console(self, message) -> None:
+        # console.error()/warn-as-error output is a page defect the user never sees. A failed
+        # fetch is also logged by Chromium as "Failed to load resource"; those are already
+        # judged by status in http_errors/blocked, so they are not counted twice here.
+        if message.type == "error" and not message.text.startswith("Failed to load resource"):
+            self.console_errors.append(message.text)
 
     def _record_failure(self, response) -> None:
         # The page hides many failed fetches; a journey must not pass over them.
@@ -311,6 +351,7 @@ class Guest:
 
     def assert_clean(self) -> None:
         assert not self.errors, self.errors
+        assert not self.console_errors, f"page logged console errors: {self.console_errors}"
         assert not self.blocked, f"page tried to leave the room origin: {self.blocked}"
         assert not self.http_errors, f"room requests failed: {self.http_errors}"
 
@@ -325,4 +366,5 @@ def chromium() -> Iterator[object]:
         try:
             yield browser
         finally:
+            _LIVE_PAGES.clear()
             browser.close()

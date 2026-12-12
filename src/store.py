@@ -150,7 +150,7 @@ def promote_file(src: Path | str, dst: Path | str, *, durable: bool = True,
         if mode is not None:
             os.chmod(source, mode)
         _replace(source, target)
-    except BaseException:  # noqa: BLE001 - clean up the partial, then re-raise unchanged
+    except BaseException:  # noqa: BLE001, RUF100 - clean up the partial, then re-raise unchanged
         if not keep_source:
             try:
                 os.unlink(source)
@@ -212,7 +212,7 @@ def replace_bytes(path: Path | str, payload: bytes, *, durable: bool = True,
         if before_replace is not None:
             before_replace()
         _replace(name, target)
-    except BaseException:  # noqa: BLE001 - remove the temp file, then re-raise unchanged
+    except BaseException:  # noqa: BLE001, RUF100 - remove the temp file, then re-raise unchanged
         try:
             os.unlink(name)
         except OSError:
@@ -254,8 +254,18 @@ def create_exclusive(path: Path | str, payload: bytes, *, mode: int = 0o600,
             if exc.errno not in (errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS):
                 raise
             out = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), mode)
-            with os.fdopen(out, "wb") as handle:
-                handle.write(payload)
+            try:
+                with os.fdopen(out, "wb") as handle:
+                    handle.write(payload)
+                    handle.flush()
+                    if durable:
+                        os.fsync(handle.fileno())
+            except BaseException:  # noqa: BLE001, RUF100 - never leave a torn target for the next creator
+                try:
+                    os.unlink(target)
+                except OSError:
+                    pass
+                raise
     finally:
         try:
             os.unlink(name)
@@ -277,6 +287,7 @@ def quarantine(path: Path | str, suffix: str) -> bool:
 
 def _report_write_error(store: "Store", exc: OSError) -> None:
     store.last_error = classify_error(exc)
+    store.last_detail = f"{type(exc).__name__}: {exc}"[:200]  # diagnosable cause (#6463)
     try:
         import errors
         errors.record("app.save_failed", {"file": store.path.name, "reason": store.last_error})
@@ -292,6 +303,7 @@ class Store:
         self._migrate = migrate
         self._lock = _thread_lock(self.path)
         self.last_error: str | None = None  # reason for the latest failed write
+        self.last_detail: str | None = None  # underlying exception text of that failure
 
     @contextmanager
     def _advisory_lock(self) -> Iterator[None]:
@@ -354,7 +366,7 @@ class Store:
                 raw = json.load(handle)
         except OSError:
             return fallback
-        except ValueError:
+        except (ValueError, RecursionError):  # nested-too-deep JSON is corrupt too
             self._quarantine()  # unparseable: keep it for the owner, start clean
             return fallback
         if not isinstance(raw, dict):
@@ -384,7 +396,7 @@ class Store:
                 import errors
                 errors.record("app.store_future_schema",
                               {"file": self.path.name, "found": str(found)[:16], "supported": self.schema})
-            except Exception:  # noqa: BLE001 - diagnostics must never block start-up
+            except Exception:  # noqa: BLE001, RUF100 - diagnostics must never block start-up
                 logging.getLogger(__name__).debug("could not record app.store_future_schema", exc_info=True)
 
     def _quarantine(self) -> None:
@@ -398,7 +410,7 @@ class Store:
         try:
             import errors
             errors.record("app.store_corrupt_set_aside", {"file": self.path.name})
-        except Exception:  # noqa: BLE001 - diagnostics must never block start-up
+        except Exception:  # noqa: BLE001, RUF100 - diagnostics must never block start-up
             logging.getLogger(__name__).debug("could not record app.store_corrupt_set_aside", exc_info=True)
 
     def write(self, data: dict[str, Any], *, raise_errors: bool = False) -> bool:

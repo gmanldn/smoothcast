@@ -268,6 +268,11 @@ class UpdateRunner:
             return True
         ok = self._git(self.repo, ["stash", "pop", "--quiet"], 60) is not None
         self._stashed = not ok
+        if not ok:
+            # A pop that conflicts leaves markers in tracked source (the app would not start) and
+            # keeps the stash. The tree was clean before the pop, so return it to HEAD; the edits
+            # stay safe in the stash.
+            self._git(self.repo, ["reset", "-q", "--hard", "HEAD"], 60)
         return ok
 
     def _stash_and_update(self, files: list[str], play_confirmed: bool) -> dict:

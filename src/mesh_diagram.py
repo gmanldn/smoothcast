@@ -7,6 +7,7 @@ alone. All text is XML-escaped; the output has no scripts or external references
 from __future__ import annotations
 
 import math
+from typing import Any
 from xml.sax.saxutils import escape
 
 W, H = 640, 420
@@ -41,6 +42,18 @@ def _legend(x: float, y: float, text: str) -> str:
     return line
 
 
+def _plural(n: int, word: str) -> str:
+    return f"{n} {word}" + ("" if n == 1 else "s")
+
+
+def summary(items, observations) -> str:
+    """Counts of what the profiles report, nothing inferred: devices, receivers, clients, failing links."""
+    failing = sum(1 for reports in observations.values() if not all(link.healthy for _, link in reports))
+    parts = [_plural(len(items), "device"), _plural(sum(len(p.targets) for p in items), "receiver"),
+             _plural(sum(len(p.clients) for p in items), "client"), _plural(failing, "failing link")]
+    return " \u00b7 ".join(parts)
+
+
 def render(profiles, *, max_orbit: int = 6) -> str:
     """*profiles* is an iterable of ``node_profile.NodeProfile``."""
     items = list(profiles)
@@ -69,7 +82,7 @@ def render(profiles, *, max_orbit: int = 6) -> str:
     # Reachability is measured independently in each direction. A successful
     # observation must not hide a failed reverse path when records are reordered.
     names = {p.node_id: p.name for p in items}
-    observations = {}
+    observations: dict[tuple[str, ...], list[tuple[str, Any]]] = {}
     for p in items:
         for link in p.links:
             if link.peer_kind != "node" or link.peer not in pos or link.peer == p.node_id:
@@ -86,6 +99,7 @@ def render(profiles, *, max_orbit: int = 6) -> str:
         for i, (source, link) in enumerate(sorted(reports, key=lambda item: item[0])):
             label = f"{names[source]} → {names[link.peer]}: {link.text}"
             out.append(_t((x1 + x2) / 2, (y1 + y2) / 2 - 4 + i * 12, label, 10, limit=60))
+    out.append(_t(12, 18, summary(items, observations), 12, anchor="start", weight="700"))
     for p in items:
         x, y, a = pos[p.node_id]
         mine = p.role == "This device"

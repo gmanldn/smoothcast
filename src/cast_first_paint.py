@@ -28,7 +28,7 @@ GENERIC_TITLES = frozenset({
 
 def provisional_seconds(value: object) -> float | None:
     """The browser's media-header length, or None when it is not a plausible length."""
-    if type(value) not in (int, float) or not isinstance(value, (int, float)) or not math.isfinite(value):
+    if type(value) not in (int, float) or not isinstance(value, (int, float)) or not abs(value) < 1e12:
         return None
     seconds = float(value)
     return round(seconds, 3) if 0 < seconds <= MAX_PROVISIONAL_SECONDS else None
