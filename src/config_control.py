@@ -290,7 +290,7 @@ def _read_bounded_text(path: Path) -> str:
         data = handle.read(limit + 1)
     if len(data) > limit:
         raise ValueError("settings file exceeds the size limit")
-    return data.decode("utf-8")
+    return data.decode("utf-8-sig")  # tolerate the BOM Windows editors add
 
 
 def _read_text_retrying(path: Path) -> str:
