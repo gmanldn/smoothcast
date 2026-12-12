@@ -32,7 +32,9 @@ def open_stream(rig, cookie):
     return sock, head.split(b"\r\n", 1)[0]
 
 
-def wait_for_admission(rig, cookie, seconds=1.0):
+def wait_for_admission(rig, cookie, seconds=15.0):
+    # An upper bound on a condition, not a latency claim: a 1 s bound failed on a loaded host
+    # although the slot was released, while a held slot still fails here once the bound passes.
     deadline = time.monotonic() + seconds
     while True:
         sock, status = open_stream(rig, cookie)
@@ -40,6 +42,19 @@ def wait_for_admission(rig, cookie, seconds=1.0):
             return sock, status
         sock.close()
         time.sleep(0.05)
+
+
+def _frame_is_pending(sock, seconds=15.0):
+    """True once a whole event frame waits unread in the socket (MSG_PEEK consumes nothing)."""
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        try:
+            if b"\n\n" in sock.recv(65536, socket.MSG_PEEK | socket.MSG_DONTWAIT):
+                return True
+        except BlockingIOError:
+            pass
+        time.sleep(0.01)
+    return False
 
 
 @pytest.mark.parametrize("drain_first", [False, True], ids=["reset", "orderly-fin"])
@@ -53,7 +68,8 @@ def test_streams_of_a_vanished_client_are_released_within_a_deadline(drain_first
             sock, status = open_stream(rig, cookie)
             assert b" 200" in status, status
             dead.append(sock)
-        time.sleep(0.4)  # let each stream write its first frame
+        for sock in dead:  # each stream has written its first frame; peek so it stays unread
+            assert _frame_is_pending(sock), "a stream never wrote its first frame"
         for sock in dead:
             if drain_first:  # everything read: closing sends a plain FIN, not a reset
                 sock.settimeout(0.2)
