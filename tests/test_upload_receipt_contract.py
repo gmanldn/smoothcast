@@ -41,6 +41,15 @@ def test_receipt_requires_each_fact_and_exact_identity(path):
     assert room_queue_receipts([item(complete_path=path)], set()) == {}
 
 
+def test_receipt_reports_observed_received_not_declared_size():
+    path = PurePosixPath("/private/film.mkv")
+    key = queue_key(path)
+    # committed claims full size but fewer bytes were observed: no receipt.
+    assert room_queue_receipts([item(complete_path=path, received=99)], {key}) == {}
+    row = room_queue_receipts([item(complete_path=path)], {key})[key]
+    assert row["received"] == 100
+
+
 @pytest.mark.parametrize("changes", [{"received": 99}, {"committed": 99},
                                      {"complete_path": None}, {"media_catalogued": False},
                                      {"directory_synced": False}, {"receipt_saved": False}])
