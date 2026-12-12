@@ -5,23 +5,14 @@ Renders only what ``StreamHealth.snapshot`` measured; an unmeasured value reads
 """
 from __future__ import annotations
 
-import math
 
-
-def _num(value: object) -> bool:
-    """True for a real, finite, non-negative measurement (not bool, nan, inf or a string)."""
-    try:
-        return type(value) in (int, float) and math.isfinite(float(value)) and value >= 0
-    except OverflowError:
-        return False
-
-
-def _count(value: object) -> int:
-    return value if type(value) is int and value >= 0 else 0
+def _num(value: object, whole: bool = False) -> int | float | None:
+    """A sane non-negative measurement (an int when ``whole``), else None: no nan, inf, bool or str."""
+    return value if type(value) in ((int,) if whole else (int, float)) and 0 <= value < 1e9 else None
 
 
 def _stat(stat: dict | None, unit: str, scale: float = 1.0, digits: int = 0) -> str:
-    if not isinstance(stat, dict) or not all(_num(stat.get(k)) for k in ("last", "median", "p95", "samples")):
+    if not isinstance(stat, dict) or any(_num(stat.get(k)) is None for k in ("last", "median", "p95", "samples")):
         return "not measured"
 
     def f(value: float) -> str:
@@ -39,9 +30,9 @@ def rows(snapshot: dict | None, receiver: dict | None = None) -> list[tuple[str,
                 measured[key] = receiver[key]
     if not measured:
         return [("Stream health", "not measured")]
-    failed, ok = _count(measured.get("segments_failed")), _count(measured.get("segments_ok"))
-    rate = measured.get("failure_rate")
-    rate = rate if _num(rate) and rate <= 1 else None
+    failed, ok = (_num(measured.get(k), True) or 0 for k in ("segments_failed", "segments_ok"))
+    rate = _num(measured.get("failure_rate"))
+    rate = rate if rate is not None and rate <= 1 else None
     seg = (f"{ok} ok, {failed} failed" + (f" ({rate * 100:.1f}% failing)" if rate else "")
            if ok or failed else "not measured")
     return [
