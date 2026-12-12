@@ -249,8 +249,8 @@ def test_partial_file_fetches_far_ahead_index_from_serving_uploader(tmp_path):
     try:
         assert session.serving()
         started = time.monotonic()
-        assert src.read(total - len(tail), len(tail), wait=2.0) == tail
-        assert time.monotonic() - started < 1.0
+        assert src.read(total - len(tail), len(tail), wait=30.0) == tail
+        assert time.monotonic() - started < 10.0   # not served would cost the full 30 s
         assert src.read(0, 4, wait=2.0) == b"hhhh"   # arrived bytes still come from disk
     finally:
         stop.set()

@@ -125,8 +125,8 @@ def test_slow_network_is_bounded_and_falls_back(tmp_path):
     checkout(tmp_path, False)
     run(tmp_path, Net())
     started = time.monotonic()
-    choice = run(tmp_path, Net(tip=NEWER, history=[NEWER, TIP], delay=2.0), budget_s=0.2)
-    assert time.monotonic() - started < 1.5
+    choice = run(tmp_path, Net(tip=NEWER, history=[NEWER, TIP], delay=30.0), budget_s=0.2)
+    assert time.monotonic() - started < 10.0   # an ignored budget costs the full 30 s
     assert choice.source == "cached" and choice.sha == TIP and "exceeded" in choice.reason
 
 
