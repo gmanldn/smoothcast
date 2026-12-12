@@ -3,7 +3,7 @@ from dataclasses import replace
 
 import pytest
 
-from portal_local_progressive import Fragment, Publication, playlist
+from portal_local_progressive import Fragment, Publication, playlist, resolve, status
 
 GEN = "a"*64
 OTHER = "b"*64
@@ -134,3 +134,51 @@ def test_playlist_refuses_cancelled_or_unsafe_token():
     assert playlist(p.snapshot(GEN), "") is None
     p.cancel()
     assert playlist(p.snapshot(GEN), "tok") is None
+
+
+def test_resolve_published_names_only():
+    p = ledger()
+    p.publish(GEN, fragment(0, 0, 1500, 7, "e"*64))
+    snap = p.snapshot(GEN)
+    assert resolve(snap, "init.mp4") == ("init", 10, "d"*64, None, None)
+    assert resolve(snap, "0.m4s") == ("segment", 7, "e"*64, 0, 1500)
+    assert resolve(snap, "1.m4s") is None
+    assert resolve(Publication(GEN).snapshot(GEN), "init.mp4") is None
+
+
+@pytest.mark.parametrize("name", [
+    "", "00.m4s", "01.m4s", "-1.m4s", "+1.m4s", "1.M4S", "1.m4s ", "1.m4s\n",
+    "../0.m4s", "a/0.m4s", "..\\0.m4s", "%2f0.m4s", "%300.m4s", "0%2em4s",
+    "..%2finit.mp4", "init.mp4/", "/init.mp4", "INIT.MP4", "99999999999.m4s",
+    "16384.m4s", "\u0660.m4s", "0.m4s.m4s", "0", "init", None, 0, b"0.m4s",
+])
+def test_resolve_rejects_malformed_names(name):
+    p = ledger()
+    p.publish(GEN, fragment())
+    assert resolve(p.snapshot(GEN), name) is None
+
+
+def test_resolve_and_status_refuse_stale_or_cancelled():
+    p = ledger()
+    p.publish(GEN, fragment())
+    assert resolve(p.snapshot(OTHER), "0.m4s") is None
+    assert status(p.snapshot(OTHER)) is None
+    snap = p.snapshot(GEN)
+    p.cancel()
+    assert resolve(p.snapshot(GEN), "init.mp4") is None
+    assert status(p.snapshot(GEN)) is None
+    assert resolve(None, "init.mp4") is None and status(None) is None
+    assert resolve({**snap, "state": "cancelled"}, "0.m4s") is None
+    assert status({**snap, "state": "cancelled"}) is None
+
+
+def test_status_states_without_leaks():
+    p = ledger()
+    assert status(p.snapshot(GEN)) == {"state": "preparing", "buffered_ms": 0, "duration_ms": None}
+    p.publish(GEN, fragment(0, 0, 2500))
+    assert status(p.snapshot(GEN)) == {"state": "ready", "buffered_ms": 2500, "duration_ms": None}
+    p.finish(GEN, 2500)
+    out = status(p.snapshot(GEN))
+    assert out == {"state": "complete", "buffered_ms": 2500, "duration_ms": 2500}
+    assert set(out) == {"state", "buffered_ms", "duration_ms"}
+    assert GEN not in repr(out) and "c"*64 not in repr(out)
