@@ -77,7 +77,9 @@ class Transfers:
                 return None
             x["fp"] = tuple(x["fp"])
             x["received_bytes"] = x["durable_bytes"] = row["committed"]
-            x["state"] = "negotiating" if not row["committed"] else "transferring"
+            # every byte durable: the crash came before finalise, so finalise must still work
+            x["state"] = ("negotiating" if not row["committed"]
+                          else "buffering" if row["committed"] >= row["size"] else "transferring")
             x["expires_at"] = self.clock() + IDLE_TTL_S
             x["owner"], x["op"], x["size"]  # the fields every later call relies on
         except (TypeError, ValueError, KeyError):
