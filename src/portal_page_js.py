@@ -3188,7 +3188,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     if(type==="artists"||type==="albums"){
       meta.textContent=(it.artist?it.artist+" - ":"")+it.count+" "+(it.count===1?"song":"songs");
       text.append(title,meta);li.append(text);
-      const go=document.createElement("button");go.className="tiny secondary";go.type="button";go.textContent="Show";
+      const go=document.createElement("button");go.className="tiny secondary";go.type="button";go.textContent="Show";go.setAttribute("aria-label","Show songs for "+(it.name||"this item"));
       go.addEventListener("click",()=>{input.value=(type==="artists"?"artist:":"album:")+JSON.stringify(it.name);input.dispatchEvent(new Event("input"));run()});
       const a=document.createElement("div");a.className="queue-actions";a.append(go);li.append(a);return li;
     }
@@ -3341,7 +3341,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
         const t=document.createElement("div"),s=document.createElement("strong"),m=document.createElement("div");
         s.textContent=f.label;m.className="muted";m.textContent=f.count+(f.count===1?" item":" items");t.append(s,m);
         const a=document.createElement("div");a.className="queue-actions";
-        const b=document.createElement("button");b.type="button";b.className="tiny";b.textContent="Browse";
+        const b=document.createElement("button");b.type="button";b.className="tiny";b.textContent="Browse";b.setAttribute("aria-label","Browse "+f.label+" on "+o.name);
         b.addEventListener("click",()=>browse(o.id,o.name,f.label,""));a.append(b);li.append(t,a);ul.append(li);
       }
       body.append(ul);
@@ -3371,7 +3371,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
         const t=document.createElement("div"),s=document.createElement("strong"),m=document.createElement("div");
         s.textContent=dir.name;m.className="muted";m.textContent=dir.count+(dir.count===1?" item":" items");t.append(s,m);
         const a=document.createElement("div");a.className="queue-actions";
-        const b=document.createElement("button");b.type="button";b.className="tiny secondary";b.textContent="Open";
+        const b=document.createElement("button");b.type="button";b.className="tiny secondary";b.textContent="Open";b.setAttribute("aria-label","Open folder "+dir.name);
         b.addEventListener("click",()=>browse(origin,name,folder,(path?path+"/":"")+dir.name));a.append(b);li.append(t,a);ul.append(li);
       }
       for(const it of d.items||[])ul.append(item(it,"songs"));
