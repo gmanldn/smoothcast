@@ -13,7 +13,6 @@ TESTS = pathlib.Path(__file__).parent
 ALLOWED = {
     "test_browser_journeys_wait_pump.py": 1,
     "test_live_pane_contract.py": 6,
-    "test_major_browser_journeys_a11y.py": 2,
     "test_major_browser_journeys_guest_daemon.py": 1,
     "test_major_browser_journeys_guest_smooth.py": 2,
     "test_major_browser_journeys_host_notice.py": 2,
@@ -21,13 +20,11 @@ ALLOWED = {
     "test_major_browser_journeys_panes.py": 1,
     "test_major_browser_journeys_requests.py": 5,
     "test_major_browser_journeys_settings.py": 1,
-    "test_portal_audio_tab_browser.py": 3,
     "test_portal_guest_upload_smoke.py": 4,
     "test_portal_live_external.py": 2,
     "test_portal_queue_browser.py": 3,
     "test_pwa_browser.py": 2,
     "test_sender_companion.py": 1,
-    "test_web_controls_browser.py": 1,
 }
 
 

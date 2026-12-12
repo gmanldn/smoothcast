@@ -10,6 +10,8 @@ import pytest
 
 from test_portal_live_external import ExternalRoom, sync_playwright
 
+SETTLED = "() => document.fonts.ready.then(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))))"  # fonts loaded + two frames: layout and transitions-start have run
+
 FILL = """() => {
   window.audioSaved = [];
   addEventListener('change', event => {
@@ -123,7 +125,9 @@ def test_meters_follow_the_live_meter_and_show_nothing_they_were_not_given(tab):
     assert page.evaluate("getComputedStyle(document.getElementById('audioMeterL')).height") == "0px"
     page.evaluate("renderLevels({l:-30,r:-12,peak_l:-20,peak_r:-6,floor:-60,clip:false})")
     page.wait_for_function("() => document.getElementById('audioMeter').classList.contains('live')")
-    page.wait_for_timeout(200)  # bar width transition
+    page.wait_for_function("""() => { const h = id => document.getElementById(id).getBoundingClientRect().height;
+      const t = document.querySelector('#audioMeter .audio-meter-track').getBoundingClientRect().height;
+      return t > 0 && Math.abs(h('audioMeterL') / t - 0.5) < 0.03 && Math.abs(h('audioMeterR') / t - 0.8) < 0.03; }""", timeout=20000)  # bar width transition finished
     seen = page.evaluate("""() => { const w = id => document.getElementById(id).getBoundingClientRect().height;
       const track = document.querySelector('#audioMeter .audio-meter-track').getBoundingClientRect().height;
       return {left: w('audioMeterL') / track, right: w('audioMeterR') / track,
@@ -145,9 +149,9 @@ def test_volume_and_mute_drive_the_live_controls_and_nothing_repaints_off_tab(ta
     assert page.locator("#audioVolume").is_enabled() == page.evaluate("!document.getElementById('volume').disabled")
     page.locator('nav a[href="#homePanel"]').click()
     page.wait_for_function("() => document.getElementById('dashboard').getAttribute('data-room-blade') !== 'audioPanel'")
-    page.wait_for_timeout(100)  # let any frame queued while the tab was still shown run first
+    page.evaluate(SETTLED)  # let any frame queued while the tab was still shown run first
     page.evaluate("renderLevels({l:-6,r:-6,peak_l:-6,peak_r:-6,floor:-60,clip:false})")
-    page.wait_for_timeout(150)
+    page.evaluate(SETTLED)
     assert page.evaluate("document.getElementById('audioMeterL').style.getPropertyValue('--level')") != "90%"
     page.locator('nav a[href="#audioPanel"]').click()
     page.wait_for_function("() => document.getElementById('audioMeterL').style.getPropertyValue('--level') === '90%'")
