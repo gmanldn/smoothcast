@@ -25,7 +25,7 @@ def _clamp(value: object, floor: float) -> float:
     """One bounded dBFS value; NaN/clip/inf clamp into ``[floor, 0]``."""
     try:
         number = float(value)  # type: ignore[arg-type]
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return floor
     if number != number or number == float("-inf"):
         return floor
