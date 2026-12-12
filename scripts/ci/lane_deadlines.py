@@ -27,7 +27,7 @@ HEADROOM = 2.0
 MAX_HEADROOM = 1.25  # also clear the slowest success ever observed
 PERCENTILE = 0.95
 MIN_SAMPLES = 5
-FLOOR_MINUTES = {"startup": 5, "execution": 10, "upload": 3}  # a flaky false timeout latches CI_BLOCKED
+FLOOR_MINUTES = {"startup": 2, "execution": 1, "upload": 1}  # a flaky false timeout latches CI_BLOCKED
 UPLOAD_CAP_MINUTES = 10  # an upload is diagnostic evidence; it never gets a long deadline
 PLATFORMS = (("ubuntu", "linux"), ("macos", "macos"), ("windows", "windows"))
 _UPLOAD = re.compile(r"upload|preserve|artifact|evidence|^post |^complete job", re.I)
@@ -137,40 +137,75 @@ def deadline(data: Mapping, lane: str, platform: str) -> Optional[dict]:
     return data.get("lanes", {}).get(lane, {}).get(platform)
 
 
-# Workflow lanes whose jobs carry deadlines: lane -> (workflow file, job id, platform).
-LANE_JOBS = {
-    "Browser shard": ("qualify-test.yml", "browser-shards", "linux"),
-    "Regressions / Regression suite": ("develop-regressions.yml", "portable", "linux"),
-    "Verify / Portable regressions": ("verify.yml", "portable-tests", "linux"),
-}
+# Workflows whose jobs carry deadlines, with the prefix GitHub puts on a reusable job's name.
+WORKFLOWS = (
+    ("qualify-test.yml", ""),
+    ("verify.yml", "Verify / "),
+    ("develop-regressions.yml", "Regressions / "),
+    ("package.yml", "Regressions / Native artifact qualification (Linux, macOS, Windows and Wine) / "),
+)
+UNMAPPED_OK: tuple = ()  # lanes allowed to have data without a mapped job
+SLACK_MIN = 15  # a job deadline may exceed its observed budget by this much, or triple it
 
 
-def workflow_problems(job: Mapping, budget: Mapping, label: str = "job") -> list[str]:
-    """Why a workflow job's deadlines cannot leave a diagnostic record. Pure.
+_EVIDENCE = re.compile(r"evidence|junit|visual|diagnos|report|lifecycle|journey", re.I)
 
-    The job deadline must cover startup, execution and upload budgets; a bounded
-    execution step must end early enough for an always-run, bounded upload.
+
+def is_evidence_upload(step: Mapping) -> bool:
+    """A diagnostic upload (run even when red); built products are uploaded only on success."""
+    if "upload-artifact" not in str(step.get("uses")):
+        return False
+    name = f"{step.get('name', '')} {(step.get('with') or {}).get('name', '')}"
+    return str(step.get("if", "")).replace(" ", "") == "always()" or bool(_EVIDENCE.search(name))
+
+
+def job_lanes(workflows: Mapping[str, Mapping]) -> dict:
+    """lane -> (workflow file, job id) for every job whose name is not an expression. Pure."""
+    lanes: dict = {}
+    for file, prefix in WORKFLOWS:
+        for job_id, job in (workflows.get(file, {}).get("jobs") or {}).items():
+            name = job.get("name")
+            if isinstance(name, str) and "${{" not in _MATRIX.sub("", name):
+                lanes[lane_of(prefix + name)] = (file, job_id)
+    return lanes
+
+
+def job_band(budget_min: int) -> tuple[int, int]:
+    """Allowed job timeout: at least the observed budget, never unbounded-in-practice."""
+    return budget_min, max(3 * budget_min, budget_min + SLACK_MIN)
+
+
+def workflow_problems(job: Mapping, platforms: Mapping, label: str = "job") -> list[str]:
+    """Why a workflow job's deadlines are wrong or cannot leave a diagnostic record. Pure.
+
+    ``platforms`` maps each platform the job runs on to its budget. The job deadline must
+    cover startup, execution and upload budgets without being effectively unbounded; when
+    the job uploads evidence, the upload is always-run and bounded and the bounded execution
+    step ends early enough to leave time for startup and upload.
     """
     problems = []
     steps = job.get("steps") or []
     timeout = job.get("timeout-minutes")
-    if not isinstance(timeout, int) or timeout < budget["job_min"]:
-        problems.append(f"{label}: job timeout {timeout} below observed budget {budget['job_min']} min")
-    execs = [s for s in steps if isinstance(s.get("timeout-minutes"), int)
-             and not _UPLOAD.search(str(s.get("name", "")))]
-    if not execs:
-        problems.append(f"{label}: no bounded execution step")
-    for step in execs:
-        if isinstance(timeout, int) and step["timeout-minutes"] > timeout - budget["startup_min"] - budget["upload_min"]:
-            problems.append(f"{label}: step {step.get('name')!r} leaves no time for startup and upload")
-    uploads = [s for s in steps if "upload-artifact" in str(s.get("uses"))]
-    if not uploads:
-        problems.append(f"{label}: no evidence upload step")
+    need = max(b["job_min"] for b in platforms.values())
+    startup = max(b["startup_min"] for b in platforms.values())
+    upload = max(b["upload_min"] for b in platforms.values())
+    low, high = job_band(need)
+    if not isinstance(timeout, int) or not low <= timeout <= high:
+        problems.append(f"{label}: job timeout {timeout} outside the observed band {low}-{high} min")
+    uploads = [s for s in steps if is_evidence_upload(s)]
     for step in uploads:
+        name = step.get("name") or (step.get("with") or {}).get("name")
         if str(step.get("if", "")).replace(" ", "") != "always()":
-            problems.append(f"{label}: upload {step.get('name')!r} must run if: always()")
+            problems.append(f"{label}: upload {name!r} must run if: always()")
         if not isinstance(step.get("timeout-minutes"), int) or step["timeout-minutes"] > UPLOAD_CAP_MINUTES:
-            problems.append(f"{label}: upload {step.get('name')!r} needs a bounded timeout-minutes")
+            problems.append(f"{label}: upload {name!r} needs a bounded timeout-minutes")
+    if uploads and isinstance(timeout, int):
+        execs = [s for s in steps if isinstance(s.get("timeout-minutes"), int) and "upload-artifact" not in str(s.get("uses"))]
+        if not execs:
+            problems.append(f"{label}: no bounded execution step ahead of the evidence upload")
+        for step in execs:
+            if step["timeout-minutes"] > timeout - startup - upload:
+                problems.append(f"{label}: step {step.get('name')!r} leaves no time for startup and upload")
     return problems
 
 

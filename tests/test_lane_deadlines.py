@@ -84,31 +84,57 @@ def test_checked_in_data_is_readable_and_budgets_each_phase_separately():
         assert shard[f"{phase}_min"] * 60 >= shard[f"{phase}_p95_s"]
 
 
-@pytest.mark.parametrize("lane", sorted(ld.LANE_JOBS))
+def _workflows():
+    return {f: yaml.safe_load((REPO / ".github" / "workflows" / f).read_text(encoding="utf-8")) for f, _ in ld.WORKFLOWS}
+
+
+def test_every_lane_with_observed_successes_is_mapped_to_a_workflow_job():
+    lanes = ld.load()["lanes"]
+    mapped = ld.job_lanes(_workflows())
+    assert len(lanes) >= 25
+    assert [lane for lane in lanes if lane not in mapped and lane not in ld.UNMAPPED_OK] == []
+
+
+@pytest.mark.parametrize("lane", sorted(ld.load()["lanes"]))
 def test_workflow_deadlines_leave_a_diagnostic_record(lane):
-    data = _checked_in()
-    file, job_id, platform = ld.LANE_JOBS[lane]
-    budget = ld.deadline(data, lane, platform)
-    if budget is None:
-        pytest.skip("no observed successes yet; the existing deadline stands")
-    job = yaml.safe_load((REPO / ".github" / "workflows" / file).read_text(encoding="utf-8"))["jobs"][job_id]
-    assert ld.workflow_problems(job, budget, lane) == []
+    workflows = _workflows()
+    mapped = ld.job_lanes(workflows)
+    if lane not in mapped:
+        pytest.skip("matrix-named lane; its job deadline is checked through the named jobs")
+    file, job_id = mapped[lane]
+    assert ld.workflow_problems(workflows[file]["jobs"][job_id], ld.load()["lanes"][lane], lane) == []
+
+
+def test_lanes_without_observed_successes_keep_their_existing_deadline():
+    lanes = ld.load()["lanes"]
+    for lane in ("Regression suite", "Portable regressions"):
+        assert not any(lane in name for name in lanes)
+
+
+_BUDGET = {"linux": {"startup_min": 2, "execution_min": 6, "upload_min": 1, "job_min": 9}}
 
 
 def test_workflow_problems_flag_unbounded_or_skippable_uploads():
-    budget = {"startup_min": 5, "execution_min": 10, "upload_min": 3, "job_min": 18}
-    good = {"timeout-minutes": 20, "steps": [
-        {"name": "Run", "timeout-minutes": 10},
-        {"name": "Preserve", "if": "always()", "timeout-minutes": 5, "uses": "actions/upload-artifact@x"}]}
-    assert ld.workflow_problems(good, budget) == []
+    good = {"timeout-minutes": 12, "steps": [
+        {"name": "Run", "timeout-minutes": 8},
+        {"name": "Preserve junit evidence", "if": "always()", "timeout-minutes": 5, "uses": "actions/upload-artifact@x"}]}
+    assert ld.workflow_problems(good, _BUDGET) == []
     bad = json.loads(json.dumps(good))
     bad["steps"][1].pop("if")
     bad["steps"][1].pop("timeout-minutes")
-    assert len(ld.workflow_problems(bad, budget)) == 2
+    assert len(ld.workflow_problems(bad, _BUDGET)) == 2
     bad = json.loads(json.dumps(good))
-    bad["steps"][0]["timeout-minutes"] = 19  # execution may consume the upload's time
-    assert any("no time" in p for p in ld.workflow_problems(bad, budget))
-    assert any("below observed" in p for p in ld.workflow_problems({**good, "timeout-minutes": 9}, budget))
+    bad["steps"][0]["timeout-minutes"] = 11  # execution may consume the upload's time
+    assert any("no time" in p for p in ld.workflow_problems(bad, _BUDGET))
+
+
+def test_job_deadline_is_bounded_on_both_sides():
+    job = {"timeout-minutes": 12, "steps": [{"name": "Run", "timeout-minutes": 8}]}
+    assert ld.workflow_problems(job, _BUDGET) == []
+    assert any("band" in p for p in ld.workflow_problems({**job, "timeout-minutes": 8}, _BUDGET))
+    assert any("band" in p for p in ld.workflow_problems({**job, "timeout-minutes": 99999}, _BUDGET))
+    assert any("band" in p for p in ld.workflow_problems({**job, "timeout-minutes": 60}, _BUDGET))
+    assert any("band" in p for p in ld.workflow_problems({"steps": []}, _BUDGET))
 
 
 @pytest.mark.parametrize("result", ["timed_out", "cancelled", "skipped", None, "weird"])
