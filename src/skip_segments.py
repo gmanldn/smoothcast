@@ -8,6 +8,7 @@ caller's job). ``button`` / ``auto_skip`` decide what the player shows and does,
 from __future__ import annotations
 
 import re
+from typing import Sequence
 
 KINDS = {
     "intro": re.compile(r"^(intro(duction)?|opening|op|title(s| sequence)?|theme|générique(\s+d.ouverture)?|vorspann|introducción|apertura|sigla|オープニング)$", re.I),
@@ -79,7 +80,7 @@ def auto_skip(marker_btn: dict | None, enabled: bool, episode_number: int, secon
     return seconds_shown >= 1.0 and (marker_btn["kind"], marker_btn["target"]) not in already_skipped
 
 
-def merge(chapter_markers: list[dict], audio_markers: list[dict], manual: list[dict] = ()) -> list[dict]:
+def merge(chapter_markers: list[dict], audio_markers: list[dict], manual: Sequence[dict] = ()) -> list[dict]:
     """Manual beats chapters beats audio-match for the same kind."""
     chosen: dict[str, dict] = {}
     for rank, group in enumerate((audio_markers, chapter_markers, manual)):
