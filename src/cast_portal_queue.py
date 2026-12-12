@@ -562,7 +562,7 @@ class PortalQueueController:
                 w.on_next()
             else:
                 w.on_prev()
-            return "Playback command sent; the dashboard will refresh with receiver state."
+            return "Playback command sent; the dashboard will refresh with the TV or speaker's state."
         return None
 
     def _portal_batch_queue_action(self, operation: str, payload: dict) -> str:

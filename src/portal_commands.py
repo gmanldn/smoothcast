@@ -608,33 +608,33 @@ def run_mutation(controller: object, fence: CommandFence,
                                            controller.external, preview_path, controller.busy):
             raise CommandError(409, "Playback is not available right now", revision=revision)
         controller.toggle_play()
-        message = "Playback command sent; the dashboard will refresh with receiver state."
+        message = "Playback command sent; the dashboard will refresh with the TV or speaker's state."
     elif action == "stop":
         if not action_state.can_stop(controller.device_state, controller.session,
                                      controller.external, preview_path, controller.busy,
                                      dlna_cancel, restart_pending=restart_pending):
             raise CommandError(409, "Nothing SmoothCast can stop right now", revision=revision)
         controller.stop_stream()
-        message = "Stop requested; the dashboard will refresh with receiver state."
+        message = "Stop requested; the dashboard will refresh with the TV or speaker's state."
     elif action == "seek":
         if not action_state.can_seek(controller.session, controller.external,
                                      controller.tracker.known, controller.busy,
                                      controller.tracker.duration):
             raise CommandError(409, "Seeking is not available for this stream", revision=revision)
         controller.seek_to(envelope.payload["value"])
-        message = "Seek requested; the dashboard will refresh with receiver state."
+        message = "Seek requested; the dashboard will refresh with the TV or speaker's state."
     elif action == "volume":
         if not action_state.can_volume(controller.device_state,
                                        controller._volume_control_available()):
-            raise CommandError(409, "Receiver volume is unavailable", revision=revision)
+            raise CommandError(409, "This TV or speaker's volume is unavailable", revision=revision)
         controller.volume_scale.set_value(envelope.payload["value"])
-        message = "Volume change requested; the dashboard will refresh with receiver state."
+        message = "Volume change requested; the dashboard will refresh with the TV or speaker's state."
     elif action == "mute":
         if not action_state.can_volume(controller.device_state,
                                        controller._volume_control_available()):
-            raise CommandError(409, "Receiver mute is unavailable", revision=revision)
+            raise CommandError(409, "This TV or speaker's mute is unavailable", revision=revision)
         controller.toggle_mute()
-        message = "Mute change requested; the dashboard will refresh with receiver state."
+        message = "Mute change requested; the dashboard will refresh with the TV or speaker's state."
     elif action == "audio_track":
         media = getattr(controller, "media", None)
         can_change = action_state.can_select_audio_track(
@@ -652,7 +652,7 @@ def run_mutation(controller: object, fence: CommandFence,
         if not controller._apply_audio_track_choice(-1 if index is None else index):
             raise CommandError(409, "Audio-track selection is unavailable for this playback",
                                revision=revision)
-        message = "Soundtrack change requested; the dashboard will refresh with receiver state."
+        message = "Soundtrack change requested; the dashboard will refresh with the TV or speaker's state."
     elif action == "subtitle_track":
         media = getattr(controller, "media", None)
         can_change = action_state.can_select_subtitle_track(
@@ -670,7 +670,7 @@ def run_mutation(controller: object, fence: CommandFence,
         if not controller._apply_subtitle_track_choice(-1 if index is None else index):
             raise CommandError(409, "Subtitle-track selection is unavailable for this playback",
                                revision=revision)
-        message = "Subtitle-track change requested; the dashboard will refresh with receiver state."
+        message = "Subtitle-track change requested; the dashboard will refresh with the TV or speaker's state."
     elif action == "picture":
         media = getattr(controller, "media", None)
         if not action_state.can_adjust_picture(
@@ -686,7 +686,7 @@ def run_mutation(controller: object, fence: CommandFence,
         if not applied:
             raise CommandError(409, "Picture adjustment is unavailable for this playback",
                                revision=revision)
-        message = "Picture change requested; the dashboard will refresh with receiver state."
+        message = "Picture change requested; the dashboard will refresh with the TV or speaker's state."
     elif action in ("subtitle_delay", "subtitle_toggle"):
         can_delay, can_toggle = subtitle_capabilities(controller)
         if action == "subtitle_delay" and can_delay:
@@ -713,7 +713,7 @@ def run_mutation(controller: object, fence: CommandFence,
             message = f"Audio timing {audio_delay.label(saved)}; it applies the next time you cast."
         else:
             message = (f"Audio timing {audio_delay.label(saved)} requested; the dashboard "
-                       "will refresh with receiver state.")
+                       "will refresh with the TV or speaker's state.")
     elif action == "ab_repeat":
         outcome = controller._portal_ab_repeat(envelope.payload["op"])
         if not outcome.ok:
@@ -723,7 +723,7 @@ def run_mutation(controller: object, fence: CommandFence,
         refused = controller._retry.web_recover(envelope.payload["token"])
         if refused:
             raise CommandError(409, refused, revision=revision)
-        message = "Recovery started; the dashboard will refresh with receiver state."
+        message = "Recovery started; the dashboard will refresh with the TV or speaker's state."
     elif action == "music_autogain":
         message = controller._portal_apply_music_autogain(envelope.payload["value"])
     else:
