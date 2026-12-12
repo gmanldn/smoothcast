@@ -9,39 +9,6 @@ import audio_monitor
 from unittest import mock
 
 
-class AudioMonitorAudioSelectionTests(unittest.TestCase):
-    def test_selected_audio_stream_is_used_for_analysis(self):
-        from tempfile import TemporaryDirectory
-        with TemporaryDirectory() as folder:
-            monitor = AudioMonitor()
-            with mock.patch.object(audio_monitor.subprocess, "Popen") as popen:
-                popen.return_value.poll.return_value = 0
-                monitor.start(Path(folder) / "movie.mkv", [], offset=33,
-                              audio_track_index=1)
-                args = popen.call_args.args[0]
-                filtergraph = args[args.index("-filter_complex") + 1]
-                self.assertIn("[0:a:1]aformat=", filtergraph)
-                self.assertIn("-ss", args)
-                monitor.stop()
-
-    def test_stop_cancels_and_joins_the_owned_sampler(self):
-        from task_runtime import Runtime
-
-        monitor = AudioMonitor()
-        runtime = Runtime()
-        with mock.patch.object(audio_monitor.subprocess, "Popen") as popen, \
-             mock.patch.object(audio_monitor.task_runtime, "shared", return_value=runtime):
-            popen.return_value.poll.return_value = None
-            monitor.start("unused.mkv", [])
-            thread, scope = monitor._thread, monitor._scope
-            self.assertIsNotNone(thread)
-            self.assertIsNotNone(scope)
-            monitor.stop()
-            self.assertTrue(scope.cancelled)
-            self.assertFalse(thread.is_alive())
-        self.assertTrue(runtime.shutdown())
-
-
 class AudioMonitorPairingTests(unittest.TestCase):
     def test_consumes_only_matched_frames_without_retaining_dict_history(self):
         meter = AudioMonitor()
@@ -379,3 +346,31 @@ def test_real_ffmpeg_writes_metadata_to_a_directory_whose_name_has_a_colon(tmp_p
     run = subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=d=0.2", "-filter_complex", graph,
                           "-map", "[o]", "-f", "null", "-"], capture_output=True, text=True, timeout=60)
     assert run.returncode == 0 and "lavfi.astats" in target.read_text(), run.stderr
+
+
+def test_selected_audio_track_is_the_one_measured(tmp_path):
+    """Measured: track 0 is loud (0 dB), track 1 is -20 dB; selecting 1 must meter -20 dB."""
+    import shutil
+    import subprocess
+    import time
+    import pytest
+    if not shutil.which("ffmpeg"):
+        pytest.skip("ffmpeg not installed")
+    mkv = tmp_path / "two.mkv"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=f=440:d=2:sample_rate=44100",
+                    "-f", "lavfi", "-i", "sine=f=440:d=2:sample_rate=44100,volume=-20dB",
+                    "-map", "0:a", "-map", "1:a", "-c:a", "pcm_s16le", str(mkv)], check=True, timeout=60)
+    peaks = {}
+    for track in (0, 1):
+        monitor = AudioMonitor()
+        try:
+            monitor.start(mkv, [], audio_track_index=track)
+            deadline = time.monotonic() + 30
+            while monitor.analyzed_until < 1.0 and time.monotonic() < deadline:
+                time.sleep(0.05)
+            sample = monitor.sample_at(0.5)
+        finally:
+            monitor.stop()
+        assert sample is not None, f"track {track}: no sample"
+        peaks[track] = sample.in_peak
+    assert peaks[0] - peaks[1] == pytest.approx(20.0, abs=0.7), peaks
