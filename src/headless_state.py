@@ -112,4 +112,7 @@ class QueueCheckpoint:
                       "items": [Path(item).name for item in kept], "error": None}
         if rejected:
             self.offer["rejected"] = rejected  # refused by the room: reported, never silent
+        if rejected or saved.unavailable:
+            self._console(f"Saved room queue: restored {restored} queued item(s); "
+                          f"{rejected} refused by the room, {saved.unavailable} unavailable")
         return self.offer
