@@ -55,6 +55,15 @@ def _open(db: Path) -> sqlite3.Connection:
     if db.is_symlink():
         raise RuntimeError("Refusing a symbolic link as the library database")
     connection = sqlite_busy.connect_bounded(db, "background", check_same_thread=False)
+    try:
+        _db_schema(connection, db)
+    except BaseException:  # noqa: BLE001 - close the handle, then re-raise
+        connection.close()
+        raise
+    return connection
+
+
+def _db_schema(connection: sqlite3.Connection, db: Path) -> None:
     if os.name == "posix":
         try:
             os.chmod(db, 0o600)
@@ -79,7 +88,6 @@ def _open(db: Path) -> sqlite3.Connection:
     if "technical_facts" not in columns:
         connection.execute("ALTER TABLE entries ADD COLUMN technical_facts TEXT")
         connection.commit()
-    return connection
 
 
 def _clip(value: object) -> str | None:
