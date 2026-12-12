@@ -95,3 +95,46 @@ def test_processing_keeps_duration_so_audio_sync_is_unchanged():
     _, plain = _decoded_peak([], 0.3)
     _, processed = _decoded_peak(dc.profile_args("dialogue"), 0.3)
     assert plain == processed
+
+
+# Persisted Custom compressor model (#6225): flat compressor_* config keys round-trip.
+FIXTURE = dict(threshold_db=-18, ratio=3, attack_ms=10, release_ms=120, knee_db=6,
+               makeup_db=4.5, mix=1.0)
+
+
+def test_custom_fixture_roundtrips_through_config_settings_and_filter():
+    import config_defaults
+    import settings
+    cfg = {"compressor_preset": "custom",
+           **{dc.config_key(k): v for k, v in FIXTURE.items()}}
+    audio = settings.AudioSettings.from_config(cfg)
+    values = audio.compressor_values()
+    assert {k: values[k] for k in FIXTURE} == {k: float(v) for k, v in FIXTURE.items()}
+    args = dc.filter_args(values)
+    assert "threshold=-18.0dB:ratio=3.00:attack=10.0:release=120.0" in args[0]
+    assert "mix=1.00" in args[0]
+    # The fixture is not a forced default: defaults stay neutral and legacy.
+    assert config_defaults.DEFAULTS["compressor_preset"] == "legacy"
+    assert dc.is_neutral(settings.AudioSettings().compressor_values() or {})
+
+
+def test_custom_settings_clamp_malformed_values_and_named_presets_ignore_them():
+    import settings
+    bad = settings.AudioSettings.from_config({
+        "compressor_preset": "custom", "compressor_ratio": 999, "compressor_threshold_db": "x",
+        "compressor_mix": True, "compressor_attack_ms": float("nan")})
+    values = bad.compressor_values()
+    assert values["ratio"] == 20.0 and values["threshold_db"] == 0.0 and values["mix"] == 1.0
+    assert values["attack_ms"] == 20.0
+    named = settings.AudioSettings.from_config({"compressor_preset": "warm", "compressor_ratio": 9})
+    assert named.compressor_values() == dc.settings_for("warm")
+    assert settings.AudioSettings.from_config({"compressor_preset": "bogus"}).compressor_values() is None
+
+
+def test_catalog_exposes_every_custom_value_with_units_and_ranges():
+    import settings_catalog
+    for name, (low, high, default) in dc.RANGES.items():
+        entry = settings_catalog.HOST_CONTROLS[dc.config_key(name)]
+        assert (entry["min"], entry["max"], entry["default"]) == (low, high, default)
+        assert entry.get("unit", "") == dc.UNITS[name]
+    assert ("Custom", "custom") in settings_catalog.HOST_CONTROLS["compressor_preset"]["choices"]
