@@ -164,13 +164,54 @@ def _emitted_bands(name, custom) -> list[dict]:
             and not (b["type"] == "lowpass" and b["freq"] >= FREQ_MAX)]
 
 
-def _preamp_db(bands) -> float:
+_GRID = tuple(FREQ_MIN * (FREQ_MAX / FREQ_MIN) ** (i / 95) for i in range(96))
+_HEADROOM_RATE = 48000
+
+
+def _section_db(sections, freq, rate) -> float:
+    """Summed magnitude (dB) of the cascaded biquads at ``freq`` Hz, before any preamp."""
+    w = 2 * math.pi * _num(freq, 1.0, rate / 2 - 1.0, 1000.0) / rate
+    z1 = complex(math.cos(w), -math.sin(w))
+    z2 = z1 * z1
+    total = 0.0
+    for b0, b1, b2, a0, a1, a2 in sections:
+        mag = abs((b0 + b1 * z1 + b2 * z2) / (a0 + a1 * z1 + a2 * z2))
+        total += 20 * math.log10(max(mag, 1e-9))
+    return total
+
+
+def _cascade_peak_db(sections, centres, rate) -> float:
+    """Peak of the cascade: coarse log grid plus band centres, then two zoom passes of 24
+    points around the best frequency so narrow high-Q overshoot is not stepped over."""
+    points = _GRID + centres
+    scored = [(_section_db(sections, f, rate), f) for f in points]
+    best, at = max(scored)
+    span = (FREQ_MAX / FREQ_MIN) ** (1 / 95)
+    for _ in range(2):
+        lo, hi = at / span, at * span
+        scored = [(_section_db(sections, lo * (hi / lo) ** (i / 23), rate), lo * (hi / lo) ** (i / 23))
+                  for i in range(24)]
+        top, where = max(scored)
+        if top > best:
+            best, at = top, where
+        span = span ** (1 / 8)
+    return best
+
+
+def _preamp_db(bands, rate=_HEADROOM_RATE) -> float:
+    """One canonical headroom: offset the larger of the biggest single boost and the peak
+    of the whole cascade's steady-state response, so stacked or overlapping boosts, and
+    high-Q shelf overshoot, cannot exceed unity. A bounded 96-point log grid plus each
+    band's own centre is evaluated; disjoint boosts keep the old largest-boost offset."""
     boost = max([0.0] + [b["gain"] for b in bands if b["type"] in _GAINED])
-    return -boost if boost >= 0.05 else 0.0
+    if bands:
+        sections = [_biquad(b, rate) for b in bands]
+        boost = max(boost, _cascade_peak_db(sections, tuple(b["freq"] for b in bands), rate))
+    return -round(boost, 1) if boost >= 0.05 else 0.0  # within 0.05 dB: emitted at 0.1 dB steps
 
 
 def headroom_db(name=DEFAULT, custom=None, bypass=False) -> float:
-    """Current preamp offsets the largest individual boost, not their sum."""
+    """Preamp offset (dB) that keeps the cascade's steady-state peak at or below unity."""
     return 0.0 if bypass else _preamp_db(_emitted_bands(name, custom))
 
 
@@ -187,13 +228,7 @@ def response_db(freqs, name=DEFAULT, custom=None, bypass=False, rate=48000) -> l
     preamp = _preamp_db(emitted)
     out = []
     for freq in freqs:
-        w = 2 * math.pi * _num(freq, 1.0, rate / 2 - 1.0, 1000.0) / rate
-        z1 = complex(math.cos(w), -math.sin(w))
-        z2 = z1 * z1
-        total = preamp
-        for b0, b1, b2, a0, a1, a2 in sections:
-            mag = abs((b0 + b1 * z1 + b2 * z2) / (a0 + a1 * z1 + a2 * z2))
-            total += 20 * math.log10(max(mag, 1e-9))
+        total = preamp + _section_db(sections, freq, rate)
         out.append(total)
     return out
 
