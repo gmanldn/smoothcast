@@ -53,11 +53,12 @@ def test_gatekeeper_runs_even_when_cancelled_after_every_lane_and_promotion():
     assert "continue-on-error" not in job
 
 
-def test_next_cycle_waits_for_explicit_admission_and_is_not_timer_driven():
+def test_next_cycle_waits_for_the_gatekeeper_and_is_not_timer_driven():
     assert set(DOC_ON) == {"workflow_dispatch"}
     assert "continue-qualification" not in JOBS
     assert JOBS["plan"]["if"].count("github.event_name == 'workflow_dispatch'") == 1
     assert "inputs.continuation != true" in JOBS["plan"]["if"]
+    assert "promote" in JOBS["gatekeeper"]["needs"]
     assert "retry" not in JOBS["gatekeeper"]["name"].lower()
     assert "expire" not in yaml.dump(JOBS["gatekeeper"]).lower()
     assert not any(job.get("permissions", {}).get("actions") == "write"
