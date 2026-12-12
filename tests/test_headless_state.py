@@ -179,3 +179,20 @@ def test_restore_reports_items_the_room_refused_and_lists_only_those_it_kept(tmp
     assert offer["restored"] == 2 and offer["unavailable"] == 0
     assert offer["rejected"] == 1                       # the user is told one item did not come back
     assert offer["items"] == ["one.wav", "three.wav"]   # and the list names only what is queued
+
+
+def test_a_long_but_valid_queued_path_survives_save_and_restore(tmp_path):
+    """room_checkpoint accepts paths up to 4096 chars; the room must accept every path it saved."""
+    folder = tmp_path
+    while len(str(folder)) < 600:
+        folder = folder / ("d" * 100)
+    folder.mkdir(parents=True)
+    media = folder / "long.wav"
+    media.write_bytes(b"x")
+    assert 512 < len(str(media)) <= room_checkpoint.MAX_PATH_CHARS
+    path = tmp_path / "room-checkpoint.json"
+    room_checkpoint.write_checkpoint(path, [str(media)])
+    owner = headless_owner.HeadlessOwner()
+    offer = headless_state.QueueCheckpoint(owner, path).restore()
+    assert [row["item"] for row in owner.room.snapshot()["queue"]["items"]] == [str(media)]
+    assert offer["restored"] == 1 and "rejected" not in offer
