@@ -115,8 +115,10 @@ def read_xspf(path: Path) -> list[str]:
 
 def read_m3u8(path: Path) -> list[str]:
     """Entries in order, without resolving or dropping missing files."""
-    lines = Path(path).read_text(encoding="utf-8-sig").splitlines()
-    return [line.strip() for line in lines if line.strip() and not line.startswith("#")]
+    text = Path(path).read_text(encoding="utf-8-sig")
+    # Only CR/LF end an entry: str.splitlines() would also cut a path at U+2028, U+0085, FF, VT...
+    lines = re.split(r"\r\n|\r|\n", text)
+    return [line.strip(" \t") for line in lines if line.strip(" \t") and not line.startswith("#")]
 
 
 def preferences(config: Mapping) -> dict:

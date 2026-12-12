@@ -18,6 +18,7 @@ import argparse
 from collections import defaultdict
 from collections.abc import Iterable
 import csv
+import io
 from dataclasses import dataclass, field
 import itertools
 import json
@@ -142,7 +143,7 @@ def parse_plex(path: Path) -> list[Record]:
         text = _read_bounded(path).decode("utf-8-sig")
     except UnicodeError as exc:
         raise ImportError_(f"{path} is not UTF-8 CSV: {exc}") from exc
-    reader = csv.DictReader(text.splitlines())
+    reader = csv.DictReader(io.StringIO(text, newline=""))
     headers = {h.strip().lower(): h for h in (reader.fieldnames or []) if h}
     column = {key: next((headers[n] for n in names if n in headers), None)
               for key, names in _PLEX_COLUMNS.items()}
