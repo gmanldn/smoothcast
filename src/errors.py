@@ -15,7 +15,7 @@ from dataclasses import dataclass
 import threading
 import time
 
-CATEGORIES = ("app", "cast", "discovery", "dlna", "entry", "ffmpeg", "knowledge", "media", "network", "portal",
+CATEGORIES = ("app", "cast", "command", "discovery", "dlna", "entry", "ffmpeg", "knowledge", "media", "network", "portal",
               "room", "runtime", "subtitle", "ui", "upload", "internal")
 SEVERITIES = ("info", "warning", "error")
 
@@ -86,6 +86,10 @@ CATALOGUE: dict[str, ErrorSpec] = {s.code: s for s in (
           "A SmoothCast data file was damaged, so it was set aside and defaults are in use.",
           "Check the settings that look reset and set them again.",
           "The original file was kept next to it with a .corrupt suffix."),
+    _spec("command.not_confirmed", "warning", False,
+          "SmoothCast could not confirm the last command. Check playback before trying again.",
+          "Refresh the room and check whether the requested change took effect.",
+          "If the change is still needed, send a new command."),
     _spec("cast.command_in_progress", "info", True,
           "SmoothCast is finishing another command. Wait a moment, then retry.",
           "Wait a few seconds.", "Retry the action."),
