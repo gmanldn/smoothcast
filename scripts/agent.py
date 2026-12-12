@@ -2325,7 +2325,10 @@ STATIC_GUARDS = tuple("tests/" + name for name in (
     "test_browser_suite_registry.py",
     # Held-rule ratchets and the Windows portability lint: static, and each was reached
     # only after merge when it was left out (B023 hit, Windows-only breakage).
-    "test_ruff_baselines.py", "test_windows_portability_lint.py"))
+    "test_ruff_baselines.py", "test_windows_portability_lint.py",
+    # Import cycles and the SQLite owner inventory are source scans too; both went red on
+    # develop after merges because ship never reached them (#6391).
+    "test_import_cycles.py", "test_module_import_graph.py", "test_sqlite_inventory.py"))
 
 
 def ship_local_tests(environ=os.environ) -> bool:
