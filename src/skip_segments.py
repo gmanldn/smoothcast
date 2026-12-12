@@ -33,7 +33,7 @@ def from_chapters(chapters: list[dict]) -> list[dict]:
     for c in chapters or []:
         try:
             s, e = float(c["start"]), float(c["end"])
-        except (KeyError, TypeError, ValueError):
+        except (KeyError, TypeError, ValueError, OverflowError):
             continue
         k = classify(c.get("title", ""))
         if k and e > s:

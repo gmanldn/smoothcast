@@ -32,7 +32,7 @@ def parse(name: str, tags: dict | None = None) -> dict | None:
         if t.get("show") and t.get("season") is not None and t.get("episode") is not None:
             return {"show": str(t["show"]).strip(), "season": int(t["season"]), "episode": int(t["episode"]),
                     "episode_end": None, "title": str(t.get("title") or "")}
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         pass
     base = re.sub(r"^\s*\[[^\]]*\]\s*", "", _EXT.sub("", name.rsplit("/", 1)[-1]))
     for rx in (_SXE, _LONG, _NXN):
