@@ -119,3 +119,51 @@ def test_proxy_forwards_a_genuine_media_type_and_policy():
         proxy.close()
         server.shutdown()
         server.server_close()
+
+
+# -- a peer's generation label is copied into our response, so it is validated --
+
+class GenerationPeer(Peer):
+    generation = ""
+
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(DATA)))
+        self.send_header("Content-Type", "video/mp4")
+        self.send_header("X-SmoothCast-Generation", GenerationPeer.generation)
+        self.end_headers()
+        self.wfile.write(DATA)
+
+
+def _through_proxy(generation):
+    GenerationPeer.generation = generation
+    server = ThreadingHTTPServer(("127.0.0.1", 0), GenerationPeer)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    proxy = proxy_of(server)
+    try:
+        port = proxy.server.server_address[1]
+        conn = HTTPConnection("127.0.0.1", port, timeout=10)
+        conn.request("GET", f"/mesh/file/{KEY}", headers={"Host": f"127.0.0.1:{port}"})
+        reply = conn.getresponse()
+        reply.read()
+        return reply.status, {k.lower(): v for k, v in reply.getheaders()}
+    finally:
+        proxy.close()
+        server.shutdown()
+        server.server_close()
+
+
+def test_a_real_generation_label_is_forwarded():
+    label = "a" * 64
+    status, headers = _through_proxy(label)
+    assert status == 200 and headers["x-smoothcast-generation"] == label
+
+
+@pytest.mark.parametrize("hostile", [
+    "abc\r\n X-Evil: 1", "a b", "a" * 129, "caf\xe9", "<script>",
+])
+def test_a_hostile_generation_label_is_never_echoed_to_the_viewer(hostile):
+    status, headers = _through_proxy(hostile)
+    assert status != 200
+    assert "x-evil" not in headers
+    assert hostile not in headers.values()
