@@ -8,6 +8,7 @@ Guests never write. Max 500 per resident, least-recently-updated evicted.
 from __future__ import annotations
 
 import json
+import math
 import time
 from pathlib import Path
 
@@ -96,8 +97,12 @@ class ResumeStore:
                 res, ck = str(b["resident"]), str(b["content_key"])
                 rec = {"pos": float(b["pos"]), "dur": float(b["dur"]), "updated_at": float(b["updated_at"]),
                        "node_id": str(b["node_id"]), "counter": int(b.get("counter", 0))}
-            except (KeyError, TypeError, ValueError):
+            except (KeyError, TypeError, ValueError, OverflowError):
                 continue
+            if not all(math.isfinite(rec[k]) for k in ("pos", "dur", "updated_at")):
+                continue    # inf or nan could never be superseded or shown
+            if not 0 <= rec["counter"] < 2**53:
+                continue    # a runaway counter would pin the row forever
             if rec["dur"] <= 0 or not 0 <= rec["pos"] <= rec["dur"]:
                 continue
             if rec["updated_at"] <= self.forgotten.get(res, -1.0):
@@ -125,7 +130,9 @@ class ResumeStore:
         for res, at in list(tombs.items())[:MAX_LOAD_ROWS]:
             try:
                 res, at = str(res), float(at)
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if not math.isfinite(at):
                 continue
             if at <= self.forgotten.get(res, -1.0):
                 continue
