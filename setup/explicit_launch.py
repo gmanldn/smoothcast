@@ -146,10 +146,11 @@ def _clean_runtime(installed: Path, enabled: bool):
     if runtime.is_symlink() or not runtime.is_dir():
         raise ValueError("Refusing to rebuild a linked or non-directory runtime")
     backup = Path(tempfile.mkdtemp(prefix=BACKUP_PREFIX, dir=installed.parent))
-    (backup / BACKUP_OWNER).write_text(str(installed.resolve()), encoding="utf-8")
     saved = backup / ".venv"
     moved = False
     try:
+        # Inside the guard: a failed marker write must not strand the folder.
+        (backup / BACKUP_OWNER).write_text(str(installed.resolve()), encoding="utf-8")
         runtime.rename(saved)
         moved = True
         yield
