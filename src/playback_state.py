@@ -108,7 +108,7 @@ def timer_expired(deadline: object, now: float) -> bool:
     """Treat invalid config values and disabled timers as unarmed."""
     try:
         value = float(deadline)
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, OverflowError):
         return False
     return math.isfinite(value) and value > 0 and now >= value
 
