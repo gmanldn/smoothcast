@@ -486,17 +486,19 @@ class CommandDispatcher:
         if state == portal_command_ack.IN_FLIGHT:
             raise CommandError(503, "Command is still running", revision=revision)
         if state == portal_command_ack.REPLAY:
+            session_id, original, message = portal_command_ack.receipt_parts(row)
             if row["status"] == command_receipt.CONFIRMED:
-                return CommandReceipt(envelope.command_id, envelope.expected_session_id,
-                                      revision, row["message"])
-            raise CommandError(409, row["message"] or "Command did not complete; send it again with a new ID",
+                return CommandReceipt(envelope.command_id, session_id or envelope.expected_session_id,
+                                      revision if original is None else original, message)
+            raise CommandError(409, message or "Command did not complete; send it again with a new ID",
                                revision=revision, code="command.not_confirmed")
         committed = False
         try:
             receipt = self._apply(envelope)
             if not isinstance(receipt, CommandReceipt):
                 raise CommandError(500, "Command did not return a receipt")
-            committed = ack.commit(*ids, receipt.message)
+            committed = ack.commit(*ids, receipt.message, session_id=receipt.session_id,
+                                   revision=receipt.revision)
             return receipt
         finally:
             if not committed:  # any raise path: the effect is not confirmed
