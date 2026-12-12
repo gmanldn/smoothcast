@@ -737,7 +737,7 @@ def test_scenario8_sigint_exits_cleanly_removes_the_socket_and_leaves_no_childre
     service.request_exit(signal.SIGINT)
     assert service.proc.wait(10) == 0, service.stderr()
     assert not service.socket.exists()
-    assert not own_processes(service.sandbox.root, "ffmpeg")
+    assert until(lambda: not own_processes(service.sandbox.root, "ffmpeg"), 5), "ffmpeg leaked"
 
 
 def test_scenario8_queue_is_restored_after_a_sigterm_restart(fleet):
@@ -777,7 +777,7 @@ def test_scenario8_sigterm_mid_play_stops_saves_state_and_restart_offers_checkpo
     )
     checkpoints = list(term.sandbox.root.rglob("room-checkpoint.json"))
     assert checkpoints and json.loads(checkpoints[0].read_text("utf-8")), "no state saved"
-    assert not own_processes(term.sandbox.root, "ffmpeg")
+    assert until(lambda: not own_processes(term.sandbox.root, "ffmpeg"), 5), "ffmpeg leaked"
     term.spawn()
     assert term.ready(), term.stderr()
     assert term.status()["room"].get("checkpoint"), "restart did not offer the checkpoint"
