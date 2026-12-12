@@ -48,7 +48,7 @@ def _valid_pass(v: object) -> bool:
     if not isinstance(v, dict):
         return False
     expires, uses, max_uses = v.get("expires_at"), v.get("uses"), v.get("max_uses")
-    return (type(expires) in (int, float) and math.isfinite(expires)
+    return ((type(expires) is int or type(expires) is float) and math.isfinite(expires)
             and type(v.get("id")) is str and type(v.get("label")) is str and v.get("scope") in SCOPES
             and type(max_uses) is int and 1 <= max_uses <= 100
             and isinstance(uses, list) and len(uses) <= max_uses and all(type(u) is str for u in uses))

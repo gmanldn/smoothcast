@@ -16,7 +16,7 @@ import sys
 import threading
 import traceback
 from types import TracebackType
-from typing import Optional
+from typing import Optional, cast
 
 import command_trace
 import store
@@ -270,7 +270,7 @@ def install_excepthook() -> None:
             return
         try:
             log("uncaught thread exception",
-                exc_info=(args.exc_type, args.exc_value, args.exc_traceback))
+                exc_info=(args.exc_type, cast(BaseException, args.exc_value), args.exc_traceback))
         except Exception:  # noqa: BLE001 - logging is best-effort; the previous hook still runs
             pass
         finally:
