@@ -56,3 +56,32 @@ def test_bad_records_dropped_eviction_and_continue_order():
     assert s.continue_row("sam", 1)[0]["content_key"] == f"k{pr.MAX_PER_RESIDENT + 4}"
     s.forget_resident("sam")
     assert s.continue_row("sam") == []
+
+
+def test_persistence_roundtrip_forget_and_hostile_files(tmp_path):
+    path = tmp_path / "resume.json"
+    s = pr.ResumeStore("A", path=path)
+    s.record("sam", "f", 600, 6000, 1)
+    s.record("mum", "g", 700, 6000, 2)
+    s.record(None, "guest", 700, 6000, 3)
+    again = pr.ResumeStore("A", path=path)
+    assert again.get("sam", "f")["pos"] == 600 and again.get("mum", "g")["pos"] == 700
+    assert again.get(None, "guest") is None and again._counter == s._counter
+    again.record("sam", "f", 990, 1000, 4)                       # finished clears and persists
+    assert pr.ResumeStore("A", path=path).get("sam", "f") is None
+    again.forget_resident("mum")
+    reloaded = pr.ResumeStore("A", path=path)
+    assert reloaded.records == {} or "mum" not in reloaded.records
+    path.write_text("{not json")
+    assert pr.ResumeStore("A", path=path).records == {}
+    path.write_text('{"records": [{"resident": "r", "content_key": "k", "pos": 9, "dur": 5, "updated_at": 1, "node_id": "B"}, 7]}')
+    assert pr.ResumeStore("A", path=path).records == {}          # invalid rows dropped on load
+
+
+def test_peer_apply_persists(tmp_path):
+    path = tmp_path / "resume.json"
+    b = pr.ResumeStore("B")
+    b.record("sam", "f", 500, 1000, 20)
+    a = pr.ResumeStore("A", path=path)
+    assert a.apply(b.delta()) == 1
+    assert pr.ResumeStore("A", path=path).get("sam", "f")["pos"] == 500
