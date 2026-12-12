@@ -388,7 +388,7 @@
   "portal_local_preview.py": 657,
   "portal_local_preview_http.py": 220,
   "portal_local_probe.py": 100,
-  "portal_local_progressive.py": 122,
+  "portal_local_progressive.py": 183,
   "portal_local_rendition.py": 215,
   "portal_local_rendition_admission.py": 277,
   "portal_local_rendition_cache.py": 529,
