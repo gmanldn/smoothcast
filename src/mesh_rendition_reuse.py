@@ -49,7 +49,7 @@ def offer(cache, source, generation, digest, kind, *, route=None,
     partial rendition.
     """
     try:
-        options = {} if compute else {"compute": False}
+        options = {"reverify": True} if compute else {"compute": False}
         identity = cache.verified_rendition(source, generation, digest, kind,
                                             route=route, cancelled=cancelled, **options)
     except (ValueError, OSError):
