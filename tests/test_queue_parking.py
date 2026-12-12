@@ -57,3 +57,23 @@ def test_watchdog_uses_only_owner_progress(monkeypatch):
     q.mark_progress()
     q.mark_progress()
     assert touched == [42]
+
+
+def test_queue_uses_portable_gh_fields_and_only_one_base_read(monkeypatch):
+    calls = []
+
+    def gh(*args):
+        assert args[-1] == "number,headRefOid,labels"
+        return '[{"number":1,"headRefOid":"a"},{"number":2,"headRefOid":"d"}]'
+
+    monkeypatch.setattr(q, "gh", gh)
+    monkeypatch.setattr(q, "remote_base", lambda: calls.append(1) or "b")
+    monkeypatch.setattr(q, "_parked", {})
+    assert q.queued_numbers() == [1, 2] and not calls
+    q._parked.update({1: ("b", "a", "lost"), 2: ("b", "d", "lost")})
+    assert q.queued_numbers() == [] and calls == [1]
+
+    def unavailable():
+        raise q.Refused("offline")
+    monkeypatch.setattr(q, "remote_base", unavailable)
+    assert q.queued_numbers() == [1, 2]

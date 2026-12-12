@@ -1004,9 +1004,20 @@ def queue_order(rows):
 
 
 def queued_numbers():
-    return queue_order(_json(gh("pr", "list", "--base", "develop", "--state", "open",
-                                "--label", LABEL, "--limit", "1000", "--json",
-                                "number,baseRefOid,headRefOid,labels")))
+    # Older gh releases expose headRefOid but no baseRefOid. The one
+    # shared base lookup is only needed when a parked PR is still present.
+    rows = _json(gh("pr", "list", "--base", "develop", "--state", "open",
+                    "--label", LABEL, "--limit", "1000", "--json",
+                    "number,headRefOid,labels"))
+    if _parked and set(queue_numbers(rows)).intersection(_parked):
+        try:
+            base = remote_base()
+        except (Refused, OSError, subprocess.SubprocessError):
+            base = None  # never suppress work using uncertain evidence
+        for row in rows:
+            if isinstance(row, dict):
+                row["baseRefOid"] = base
+    return queue_order(rows)
 
 
 # Lookahead is advisory: never allocate or publish younger candidates while an
