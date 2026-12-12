@@ -616,7 +616,7 @@ def test_panes_are_isolated_at_every_width_and_nested_anchors_clear_navigation(w
                 page.locator("#name").fill("Layout test")
                 page.locator("#loginForm button").click()
                 page.locator("#dashboard").wait_for()
-                from test_portal_pane_contract import PANES, REQUIRED
+                from test_portal_pane_contract import BROWSER_ESSENTIALS, PANES, REQUIRED
                 for blade in PANES:
                     page.locator(f'nav a[href="#{blade}"]').click()
                     page.wait_for_function("id => document.getElementById('dashboard').dataset.roomBlade===id", arg=blade)
@@ -642,17 +642,7 @@ def test_panes_are_isolated_at_every_width_and_nested_anchors_clear_navigation(w
                         assert not any(row["visible"] and row["expected"] != blade for row in inventory)
                     # Required controls that are not state/capability dependent
                     # must actually be visible, not merely present in the DOM.
-                    essentials = {
-                        "homePanel": ("homeHeading", "playback", "title", "receiver"),
-                        "queuePanel": ("queueAddToolbar", "queue", "clearQueue"),
-                        "findPanel": ("findHeading", "findInput", "findSubmit"),
-                        "mediaPanel": ("mediaHeading", "mediaSearch", "mediaTabVideo"),
-                        "audioPanel": ("audioHeading", "audioVolume", "audioMute"),
-                        "meshPanel": ("meshTitle", "localLiveHeading", "screensPanelHeading"),
-                        "peoplePanel": ("peopleHeading",),
-                        "advancedPanel": ("roomSettingsHeading", "displayName"),
-                    }
-                    for ident in essentials[blade]:
+                    for ident in BROWSER_ESSENTIALS[blade]:
                         assert page.locator(f"#{ident}").is_visible(), (blade, ident)
                     assert page.locator('nav a[aria-current="page"]').count() == 1
                     assert page.locator(f'nav a[href="#{blade}"]').get_attribute("aria-current") == "page"
