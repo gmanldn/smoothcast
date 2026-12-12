@@ -165,3 +165,9 @@ def test_ascii_text_skips_the_accent_stripping_pass(monkeypatch):
     assert search_query.normalise("Beyoncé  Café") == "beyonce cafe"
     assert calls
     assert search_query.normalise("Straße") == "strasse"
+
+
+def test_two_character_cjk_substring_found_mid_title(tmp_path):
+    idx = library(tmp_path, [{"title": "東京タワー物語"}, {"title": "Paddington"}])
+    assert titles(idx.search("京タ")) == ["東京タワー物語"]      # trigram cannot match 2 chars
+    assert titles(idx.search("京ー")) == []                         # absent pair: no false hit
