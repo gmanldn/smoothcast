@@ -70,3 +70,10 @@ def test_duplicate_keys_and_messy_reorder_fall_back_to_one_bounded_splice():
     shuffled = list("xdbeacy")
     ops = s.splice_ops(keep, shuffled)
     assert ops[0][0] == 1 and s.touched(ops) <= 10 and s.apply_ops(keep, ops) == shuffled
+
+
+def test_messy_change_wider_than_fifty_rows_is_never_truncated():
+    old = [f"k{i}" for i in range(80)]
+    new = list(reversed(old))
+    ops = s.splice_ops(old, new)
+    assert len(ops) == 1 and s.apply_ops(old, ops) == new

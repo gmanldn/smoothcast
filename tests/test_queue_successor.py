@@ -154,3 +154,49 @@ def test_removed_item_obeys_playback_policy(repeat_current, auto_next, repeat_al
         B, [A, C], repeat_current=repeat_current, auto_next=auto_next,
         repeat_all=repeat_all, successor=C,
     ) == expected
+
+
+def test_only_removed_items_are_remembered_and_their_successor_skips_other_removals():
+    memory = queue_successor.SuccessorMemory()
+    memory.note([A, B, C, D], [A, D])
+    assert memory._successor == {B: D, C: D}
+    small = queue_successor.SuccessorMemory(limit=2)
+    small.note(["/r", "/k", "/l"], ["/k", "/l"])
+    assert small.after("/r", ["/k", "/l"]) == "/k"      # survivors must not crowd the removed item out
+
+
+def test_memory_evicts_the_oldest_and_a_renoted_item_counts_as_newest():
+    memory = queue_successor.SuccessorMemory(limit=3)
+    for index in range(4):
+        memory.note([f"/x{index}", "/keep"], ["/keep"])
+    assert memory.after("/x0", ["/keep"]) is None
+    assert memory.after("/x3", ["/keep"]) == "/keep"
+    memory = queue_successor.SuccessorMemory(limit=2)
+    for name in ("/a", "/b", "/a", "/c"):
+        memory.note([name, "/keep"], ["/keep"])
+    assert memory.after("/a", ["/keep"]) == "/keep"
+    assert memory.after("/b", ["/keep"]) is None
+
+
+def test_empty_item_has_no_successor():
+    memory = queue_successor.SuccessorMemory()
+    memory.note(["", "/keep"], ["/keep"])
+    assert memory.after("", ["/keep"]) is None and memory.after(None, ["/keep"]) is None
+
+
+def test_a_cycle_in_the_memory_terminates_without_a_successor():
+    import signal
+    memory = queue_successor.SuccessorMemory()
+    memory.note([A, B], [B])
+    memory.note([B, A], [A])
+    assert memory._successor == {A: B, B: A}
+
+    def _stuck(*_):
+        raise AssertionError("successor walk did not terminate on a cycle")
+    previous = signal.signal(signal.SIGALRM, _stuck)
+    signal.alarm(5)
+    try:
+        assert memory.after(A, [C]) is None
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, previous)
