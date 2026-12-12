@@ -60,6 +60,8 @@ class ResumeStore:
     def record(self, resident: str | None, content_key: str, pos: float, dur: float, now: float) -> bool:
         if not resident or not content_key or dur <= 0:     # guests / unknown people never write
             return False
+        if not all(math.isfinite(v) for v in (pos, dur, now)):
+            return False                                    # NaN or inf would be stored, saved and never superseded
         if now <= self.forgotten.get(resident, -1.0):
             return False
         rows = self.records.setdefault(resident, {})
