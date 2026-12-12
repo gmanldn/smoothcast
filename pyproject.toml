@@ -379,6 +379,7 @@ py-modules = [
     "node_profile",
     "node_targets",
     "node_trust",
+    "noise_reduction",
     "notifications",
     "offline_rules",
     "operation_state",

@@ -26,6 +26,14 @@ class Mutation:
 
 
 MUTATIONS = (
+    Mutation("audio-headless-stale-config", "src/cast_receiver_port.py",
+             "cfg = {**self._cfg, **live}",
+             "cfg = dict(self._cfg)",
+             "tests/test_cast_receiver_port_switch.py::test_live_room_audio_settings_reach_each_new_headless_encoder"),
+    Mutation("audio-compressor-preset-ignored", "src/streamer.py",
+             "return dialogue_compressor.settings_for(name) if name in dialogue_compressor.PRESETS else None",
+             "return None",
+             "tests/test_audio_compressor_routing.py::test_catalogued_compressor_presets_select_real_dsp_and_keep_legacy_default"),
     Mutation("audio-source-change-keeps-stale-meter", "src/live_levels.py",
              "        self.meter.reset()  # a prior source/chain/track must never appear live\n",
              "",
