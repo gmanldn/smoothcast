@@ -21,8 +21,10 @@ EARLY_WARNING_TESTS = tuple("tests/" + name for name in (
     "test_browser_suite_registry.py",
     # Held-rule ratchets and the Windows portability lint: static, and each was reached
     # only after merge when it was left out (B023 hit, Windows-only breakage).
-    "test_ruff_baselines.py", "test_windows_portability_lint.py"))
-MAX_EARLY_WARNING_TESTS = 16
+    "test_ruff_baselines.py", "test_windows_portability_lint.py",
+    # #6365/#6368: a SQLite import cycle escaped to develop qualification.
+    "test_module_import_graph.py"))
+MAX_EARLY_WARNING_TESTS = 17
 REQUIRED_HOSTED_CHECKS = ("Fresh develop and release identity",)
 REQUIRED_CHECK_MAX_MINUTES = 5
 _PROMOTION_WORDS = ("qualify", "promot", "reserv", "ci_blocked")
