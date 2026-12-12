@@ -124,3 +124,25 @@ def test_modelled_response_matches_ffmpeg_for_every_band_type():
     args = eq.filter_args("custom", bands)
     for freq, expect in zip(SWEEP, eq.response_db(SWEEP, "custom", bands)):
         assert abs(_gain_db(args, freq) - expect) < 0.5, freq
+
+
+def test_every_preset_is_valid_and_neutral_ones_emit_nothing():
+    for name, (_label, bands) in eq.PRESETS.items():
+        assert eq.clamp(bands) == [eq.clamp_band(b) for b in bands]
+        assert eq.MIN_BANDS <= len(bands) <= eq.MAX_BANDS
+    assert eq.filter_args("flat") == []
+    for name in eq.ORDER[1:]:
+        assert eq.filter_args(name), name
+
+
+def test_step_preset_wraps_both_ways_and_recovers_from_custom():
+    assert eq.step_preset("flat", 1) == eq.ORDER[1]
+    assert eq.step_preset("flat", -1) == eq.ORDER[-1]
+    assert eq.step_preset(eq.ORDER[-1], 1) == "flat"
+    assert eq.step_preset("custom", 1) == eq.ORDER[1]
+    assert eq.step_preset(None, -1) == eq.ORDER[-1]
+    seen, cur = [], "flat"
+    for _ in eq.ORDER:
+        cur = eq.step_preset(cur)
+        seen.append(cur)
+    assert sorted(seen) == sorted(eq.ORDER)

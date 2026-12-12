@@ -146,6 +146,11 @@ class ExternalLookupSettings:
         )
 
 
+def _eq_bands(raw) -> tuple:
+    import parametric_eq
+    return tuple(tuple(b.items()) for b in parametric_eq.clamp(raw))
+
+
 @dataclass(frozen=True)
 class AudioSettings:
     gain: float = 6.0              # dB of make-up gain
@@ -157,14 +162,26 @@ class AudioSettings:
     strip_top: float = 0.0
     strip_trim: float = 0.0
     compressor_preset: str = "legacy"
+    eq_preset: str = "flat"        # parametric_eq preset name or "custom" (#6224)
+    eq_bypass: bool = False
+    eq_bands: tuple = field(default_factory=lambda: _eq_bands(None))  # custom curve; read only when eq_preset is "custom"
+
+    def eq_curve(self) -> list[dict]:
+        return [dict(band) for band in self.eq_bands]
 
     @classmethod
     def from_config(cls, cfg: dict) -> "AudioSettings":
         import dialogue_compressor
+        import parametric_eq
 
         mode = cfg.get("audio_loudness", "off")
         strip_mode = cfg.get("strip_mode", "autogain")
-        return cls(gain=_number(cfg, "audio_gain", 6.0, 0.0, 24.0),
+        preset = cfg.get("eq_preset", "flat")
+        if not (isinstance(preset, str) and (preset in parametric_eq.PRESETS or preset == parametric_eq.CUSTOM)):
+            preset = parametric_eq.DEFAULT
+        return cls(eq_preset=preset, eq_bypass=_flag(cfg, "eq_bypass", False),
+                   eq_bands=_eq_bands(cfg.get("eq_bands")),
+                   gain=_number(cfg, "audio_gain", 6.0, 0.0, 24.0),
                    loudness=mode if mode in LOUDNESS_MODES else "off",
                    music_autogain=_flag(cfg, "music_autogain", False),
                    strip_mode=strip_mode if strip_mode in STRIP_MODES else "autogain",
