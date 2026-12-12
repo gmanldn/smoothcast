@@ -27,6 +27,13 @@ def _path(root: Path) -> Path:
     return Path(root) / NAME
 
 
+def _finite(value: float) -> bool:
+    try:
+        return math.isfinite(value)
+    except OverflowError:  # an int too large for a float is an invalid expiry, not a crash
+        return False
+
+
 def _load(root: Path, now: float) -> dict | None:
     path = _path(root)
     try:
@@ -39,7 +46,7 @@ def _load(root: Path, now: float) -> dict | None:
         return None
     expires, pid = data.get("expires"), data.get("pid")
     if (type(pid) is not int or isinstance(expires, bool) or not isinstance(expires, (int, float))
-            or not math.isfinite(expires)   # JSON NaN/Infinity would otherwise never expire
+            or not _finite(expires)   # JSON NaN/Infinity would otherwise never expire
             or expires < now or expires - now > GRANTED_TTL + 1.0   # never trust a far-future expiry
             or data.get("state") not in ("requested", "granted")):
         return None
