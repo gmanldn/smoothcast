@@ -26,6 +26,7 @@ import task_runtime
 import audio_delay
 import bookmarks
 import cache_policy
+import config_read
 import subtitle_delay
 import subtitle_search
 import accent
@@ -278,12 +279,26 @@ def _advisory_lock(path: Path) -> Iterator[None]:
 _RETRY_TRANSIENT_READS = os.name == "nt"
 
 
+def _read_bounded_text(path: Path) -> str:
+    """The file's text, or ``ValueError`` when it exceeds the shared config cap.
+
+    An oversized settings file is corrupt, not a reason to buffer gigabytes at
+    start-up; callers already treat ``ValueError`` as corrupt (#693).
+    """
+    limit = config_read.MAX_CONFIG_BYTES
+    with open(path, "rb") as handle:
+        data = handle.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError("settings file exceeds the size limit")
+    return data.decode("utf-8")
+
+
 def _read_text_retrying(path: Path) -> str:
     deadline = time.monotonic() + (2.0 if _RETRY_TRANSIENT_READS else 0.0)
     delay = 0.005
     while True:
         try:
-            return path.read_text(encoding="utf-8")
+            return _read_bounded_text(path)
         except PermissionError:
             if time.monotonic() >= deadline:
                 raise
@@ -399,7 +414,7 @@ def load_file(path: Path, defaults: dict) -> dict:
         _PROTECTED.discard(key)
         _CORRUPT_BACKED_UP.discard(key)
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        raw = json.loads(_read_text_retrying(path))
     except FileNotFoundError:
         return _remember(path, sanitise_config({}, defaults))
     except OSError:

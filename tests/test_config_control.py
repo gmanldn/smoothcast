@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 
 import config_control
 import config_defaults
@@ -105,6 +106,30 @@ class ConfigRecoveryTests(unittest.TestCase):
             path.write_text('{"audio":null,"recents":', encoding="utf-8")
             self.assertEqual(config_persistence.load_config(path, real_defaults()),
                              real_defaults())
+
+    def test_oversized_settings_file_is_corrupt_not_buffered(self):
+        # A tiny injected cap stands in for a multi-GB file: nothing large is allocated.
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "big.json"
+            # Trailing blanks keep the first bytes valid JSON, so only the size check can reject it.
+            body = json.dumps({"direct": True}) + " " * 200
+            path.write_text(body, encoding="utf-8")
+            with mock.patch.object(config_control.config_read, "MAX_CONFIG_BYTES", 64):
+                loaded = config_control.load_file(path, real_defaults())
+            self.assertEqual(loaded, real_defaults())
+            self.assertEqual(path.read_text(encoding="utf-8"), body)
+            backup = path.with_name("big.json.corrupt.bak")
+            self.assertEqual(backup.read_text(encoding="utf-8"), body)
+
+    def test_settings_file_at_the_cap_still_loads(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "edge.json"
+            body = json.dumps({"direct": True})
+            path.write_text(body, encoding="utf-8")
+            with mock.patch.object(config_control.config_read, "MAX_CONFIG_BYTES", len(body)):
+                loaded = config_control.load_file(path, real_defaults())
+            self.assertTrue(loaded["direct"])
+            self.assertFalse(path.with_name("edge.json.corrupt.bak").exists())
 
     def test_invalid_track_selections_and_boolean_numbers_rejected(self):
         defaults = real_defaults()
