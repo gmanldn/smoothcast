@@ -30,7 +30,9 @@ import actions
 import ab_repeat_marks
 import audio_delay
 import portal_track_choices
+import command_receipt
 import command_trace
+import portal_command_ack
 import picture_adjustments
 
 ACTIONS = actions.ENVELOPE_ACTIONS
@@ -361,8 +363,10 @@ class CommandDispatcher:
                  capacity: int = COMMAND_CACHE_CAPACITY,
                  queue_capacity: int = COMMAND_QUEUE_CAPACITY,
                  wait_seconds: float = COMMAND_WAIT_SECONDS,
-                 per_client_cap: int = 2) -> None:
+                 per_client_cap: int = 2,
+                 ack: portal_command_ack.PortalCommandAck | None = None) -> None:
         self._apply = apply
+        self._ack = ack
         self.fence = fence
         self._clock = clock
         self._ttl = ttl
@@ -437,9 +441,7 @@ class CommandDispatcher:
             raise error
         try:
             with self._execute_lock:
-                receipt = self._apply(envelope)
-            if not isinstance(receipt, CommandReceipt):
-                raise CommandError(500, "Command did not return a receipt")
+                receipt = self._journaled_apply(envelope, participant_key, fingerprint)
         except CommandError as exc:
             with self._lock:
                 entry.error = exc
@@ -466,6 +468,38 @@ class CommandDispatcher:
                 self._client_pending[owner] -= 1
                 if not self._client_pending[owner]:
                     self._client_pending.pop(owner, None)
+
+    def _journaled_apply(self, envelope: MutationEnvelope, participant_key: str | None,
+                         fingerprint: str) -> CommandReceipt:
+        """Run ``apply``; with a journal, record before and ack only after it committed."""
+        ack = self._ack
+        if ack is None:
+            receipt = self._apply(envelope)
+            if not isinstance(receipt, CommandReceipt):
+                raise CommandError(500, "Command did not return a receipt")
+            return receipt
+        ids = (participant_key, envelope.client_id, envelope.command_id)
+        state, row = ack.begin(*ids, envelope.action, fingerprint)
+        revision = self.fence.snapshot()[1]
+        if state == portal_command_ack.CONFLICT:
+            raise CommandError(409, "Command ID was already used with different data", revision=revision)
+        if state == portal_command_ack.IN_FLIGHT:
+            raise CommandError(503, "Command is still running", revision=revision)
+        if state == portal_command_ack.REPLAY:
+            if row["status"] == command_receipt.CONFIRMED:
+                return CommandReceipt(envelope.command_id, envelope.expected_session_id,
+                                      revision, row["message"])
+            raise CommandError(409, row["message"] or "Command did not complete; send it again with a new ID",
+                               revision=revision, code="command.not_confirmed")
+        try:
+            receipt = self._apply(envelope)
+            if not isinstance(receipt, CommandReceipt):
+                raise CommandError(500, "Command did not return a receipt")
+        except BaseException as exc:
+            ack.fail(*ids, str(exc))
+            raise
+        ack.commit(*ids, receipt.message)
+        return receipt
 
     def close(self) -> None:
         """Stop accepting work and release any waiting duplicate."""
