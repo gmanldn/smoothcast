@@ -36,6 +36,9 @@ def _safe_peer_content_type(value: str | None) -> str:
     return "application/octet-stream"
 
 
+_GENERATION = re.compile(r"[0-9A-Za-z._-]{1,128}")
+
+
 def key_from_path(path: str) -> str | None:
     prefix = "/mesh/file/"
     if not path.startswith(prefix):
@@ -115,6 +118,10 @@ class MeshFiles:
                        "Accept-Ranges": "bytes",
                        "Content-Security-Policy": "default-src 'none'; sandbox"}
             generation = reply.getheader("X-SmoothCast-Generation")
+            if generation is not None and _GENERATION.fullmatch(generation) is None:
+                # A peer value is copied into our response line by line; a folded, CRLF or
+                # oversized value must fail this route, never reach send_header.
+                return False
             if generation is not None:
                 # Internal generation only; do not expose origin filesystem identity.
                 headers["X-SmoothCast-Generation"] = generation
