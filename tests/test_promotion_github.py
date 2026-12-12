@@ -1,6 +1,7 @@
 """Durable gatekeeper store and CI_BLOCKED publishers with a fake GitHub."""
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -161,3 +162,102 @@ def test_latched_state_persists_across_runners_and_ticks(gh):
     m2.tick()
     assert m2.request(B, "2.7.760").admitted is False
     assert m2.status()["state"] == ps.LATCHED
+
+
+# ------------------------------------------------------------- workflow CLI
+
+def run(gh, *argv):
+    return pg.main(["--repo", REPO, *argv], api=gh)
+
+
+def lanes(**kw):
+    base = {"regressions": "success", "verify": "success",
+            "browser": "success", "strict-release": "success"}
+    base.update(kw)
+    return [x for k, v in base.items() for x in ("--lane", f"{k}={v}")]
+
+
+def test_cli_admit_publishes_then_queues_second(gh, capsys):
+    assert run(gh, "admit", "--sha", A, "--version", "2.7.759", "--run-url", "https://x/r/1") == 0
+    assert capsys.readouterr().out.strip().endswith("admitted=true")
+    assert run(gh, "admit", "--sha", B, "--version", "2.7.760") == 0
+    assert capsys.readouterr().out.strip().endswith("admitted=false")
+
+
+def test_cli_conclude_success_releases_and_resolves_blocker(gh):
+    m = machine(gh)
+    m.request(A, "2.7.759")
+    m.record_failure(A, "timeout", lane="l")
+    m.begin_recovery(B, "2.7.760", authorised_by="o", mode="fix")
+    assert run(gh, "conclude", "--sha", B, "--promote", "success", *lanes()) == 0
+    assert machine(gh).status()["state"] == ps.IDLE
+    assert all(i["state"] == "closed" for i in gh.issues.values() if i["title"] == "CI_BLOCKED")
+
+
+@pytest.mark.parametrize("bad,kind", [("failure", "test_failure"),
+                                      ("cancelled", "cancelled"),
+                                      ("skipped", "missing_evidence")])
+def test_cli_conclude_latches_on_any_non_success_lane(gh, bad, kind):
+    machine(gh).request(A, "2.7.759")
+    assert run(gh, "conclude", "--sha", A, "--promote", "skipped", *lanes(verify=bad)) == 0
+    st = machine(gh).status()
+    assert st["state"] == ps.LATCHED
+    assert st["blocker"]["failure"]["kind"] == kind and st["blocker"]["failure"]["lane"] == "verify"
+    assert len([i for i in gh.issues.values() if i["title"] == "CI_BLOCKED"]) == 1
+
+
+def test_cli_conclude_latches_when_promoter_recorded_red_or_failed(gh):
+    machine(gh).request(A, "2.7.759")
+    assert run(gh, "conclude", "--sha", A, "--promote", "success", "--red-recorded", "true", *lanes()) == 0
+    assert machine(gh).status()["state"] == ps.LATCHED
+
+
+def test_cli_conclude_promote_failure_latches_and_replay_is_idempotent(gh):
+    machine(gh).request(A, "2.7.759")
+    for _ in range(2):
+        assert run(gh, "conclude", "--sha", A, "--promote", "failure", *lanes()) == 0
+    assert machine(gh).status()["blocker"]["diagnostics"] == []
+    assert len([i for i in gh.issues.values() if i["title"] == "CI_BLOCKED"]) == 1
+
+
+def test_cli_conclude_success_replay_after_release_is_noop(gh):
+    machine(gh).request(A, "2.7.759")
+    assert run(gh, "conclude", "--sha", A, "--promote", "success", *lanes()) == 0
+    assert run(gh, "conclude", "--sha", A, "--promote", "success", *lanes()) == 0
+    assert machine(gh).status()["state"] == ps.IDLE
+
+
+def test_cli_admit_while_latched_is_held_and_requires_no_timer(gh, capsys):
+    m = machine(gh)
+    m.request(A, "2.7.759")
+    m.record_failure(A, "timeout", lane="l")
+    run(gh, "admit", "--sha", B, "--version", "2.7.760")
+    assert capsys.readouterr().out.strip().endswith("admitted=false")
+
+
+def test_pull_push_bridge_files_and_keep_state_and_decisions_independent(gh, tmp_path):
+    machine(gh).request(A, "2.7.759")
+    d = tmp_path / "s"
+    assert run(gh, "pull", "--dir", str(d)) == 0
+    state = json.loads((d / "promotion-state.json").read_text())
+    assert state["state"] == ps.RESERVED and not (d / "decisions.json").exists()
+    (d / "decisions.json").write_text(json.dumps({"x": 1}))
+    state["state"] = ps.IDLE  # what the promoter does on release
+    state["snapshot"] = None
+    (d / "promotion-state.json").write_text(json.dumps(state))
+    assert run(gh, "push", "--dir", str(d)) == 0
+    assert machine(gh).status()["state"] == ps.IDLE
+    again = tmp_path / "t"
+    run(gh, "pull", "--dir", str(again))
+    assert json.loads((again / "decisions.json").read_text()) == {"x": 1}
+    machine(gh).request(B, "2.7.760")  # state write must not drop decisions
+    run(gh, "pull", "--dir", str(again))
+    assert json.loads((again / "decisions.json").read_text()) == {"x": 1}
+
+
+def test_push_refuses_garbage(gh, tmp_path):
+    machine(gh).request(A, "2.7.759")
+    (tmp_path / "promotion-state.json").write_text("{nope")
+    with pytest.raises(ValueError):
+        run(gh, "push", "--dir", str(tmp_path))
+    assert machine(gh).status()["state"] == ps.RESERVED
