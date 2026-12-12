@@ -2,12 +2,13 @@
 
 Each stage is its own module and emits its own filter fragment; this builder only owns the
 order: downmix -> delay -> night -> parametric EQ -> speech clean-up
-(de-esser, speech normaliser) -> dialogue compressor -> limiter, with the
+(noise reduction, de-esser, speech normaliser) -> dialogue compressor -> limiter, with the
 limiter always last. Empty (neutral) stages emit nothing, so an all-default chain is empty.
 """
 from __future__ import annotations
 
 import dialogue_compressor
+import noise_reduction
 import parametric_eq
 import speech_enhance
 
@@ -35,10 +36,11 @@ def compose(*, downmix=None, delay=None, night=None, eq=None, speech=None,
 
 def from_settings(*, downmix=None, delay_filters=None, night=None, eq_name="flat", eq_custom=None,
                   eq_bypass=False, deess=0.0, normalise_peak=0.0, max_gain_db=12.0,
-                  compressor=None, limiter: bool = True) -> list[str]:
+                  noise=0.0, noise_floor_db=-45.0, compressor=None, limiter: bool = True) -> list[str]:
     """Build the chain from raw module settings (validated by each module)."""
     return compose(downmix=downmix, delay=delay_filters, night=night,
                    eq=parametric_eq.filter_args(eq_name, eq_custom, eq_bypass),
-                   speech=speech_enhance.filter_args(deess, normalise_peak, max_gain_db),
+                   speech=noise_reduction.filter_args(noise, noise_floor_db)
+                   + speech_enhance.filter_args(deess, normalise_peak, max_gain_db),
                    compressor=dialogue_compressor.filter_args(compressor, limiter=False),
                    limiter=limiter)
