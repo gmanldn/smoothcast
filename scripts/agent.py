@@ -2322,7 +2322,10 @@ STATIC_GUARDS = tuple("tests/" + name for name in (
     "test_settings_key_literals.py", "test_request_path_file_openers_ratchet.py",
     "test_no_source_text_tests.py", "test_broad_except_ratchet.py",
     "test_no_silent_swallow.py", "test_complexity_budget.py", "test_mypy_gate_paths.py",
-    "test_browser_suite_registry.py"))
+    "test_browser_suite_registry.py",
+    # Held-rule ratchets and the Windows portability lint: static, and each was reached
+    # only after merge when it was left out (B023 hit, Windows-only breakage).
+    "test_ruff_baselines.py", "test_windows_portability_lint.py"))
 
 
 def ship_local_tests(environ=os.environ) -> bool:
