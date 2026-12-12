@@ -501,7 +501,10 @@ class InstalledRunner:
     def _playback_safety(self) -> tuple[bool, bool] | None:
         """Unknown playback state cannot authorise shutdown, even if confirmed."""
         try:
-            playing = bool(self._busy())
+            answer = self._busy()
+            if not isinstance(answer, bool):  # only an explicit idle/busy answer is evidence
+                return None
+            playing = answer
             return playing, playing and bool(self._intent) and bool(self._preserve())
         except Exception:  # noqa: BLE001 - unknown live state must defer activation
             return None
