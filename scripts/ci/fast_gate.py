@@ -23,8 +23,8 @@ EARLY_WARNING_TESTS = tuple("tests/" + name for name in (
     # only after merge when it was left out (B023 hit, Windows-only breakage).
     "test_ruff_baselines.py", "test_windows_portability_lint.py",
     # #6365/#6368: a SQLite import cycle escaped to develop qualification.
-    "test_module_import_graph.py"))
-MAX_EARLY_WARNING_TESTS = 17
+    "test_module_import_graph.py", "test_import_cycles.py", "test_sqlite_inventory.py"))
+MAX_EARLY_WARNING_TESTS = 19
 REQUIRED_HOSTED_CHECKS = ("Fresh develop and release identity",)
 REQUIRED_CHECK_MAX_MINUTES = 5
 _PROMOTION_WORDS = ("qualify", "promot", "reserv", "ci_blocked")
