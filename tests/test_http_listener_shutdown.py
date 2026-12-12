@@ -20,7 +20,10 @@ class Handler(BaseHTTPRequestHandler):
 
 
 @pytest.mark.parametrize("server_class", [http_listener.HTTPServer, http_listener.ThreadingHTTPServer])
-def test_idle_shutdown_wakes_selector_without_extra_client(server_class):
+def test_idle_shutdown_wakes_selector_without_extra_client(server_class, monkeypatch):
+    # Without the wake the selector sleeps out its whole poll. Make that poll 30 s so the
+    # regression is unmistakable and the bound below can be loose enough for a loaded host.
+    monkeypatch.setattr(http_listener, "IDLE_POLL_SECONDS", 30.0)
     server = server_class(("127.0.0.1", 0), Handler)
     worker = threading.Thread(target=server.serve_forever, daemon=True)
     worker.start()
@@ -33,9 +36,9 @@ def test_idle_shutdown_wakes_selector_without_extra_client(server_class):
             conn.close()
         started = time.monotonic()
         server.shutdown()
-        worker.join(0.15)
+        worker.join(10)
         assert not worker.is_alive()
-        assert time.monotonic() - started < 0.15
+        assert time.monotonic() - started < 10  # a missed wake costs the 30 s poll
         assert server._wake is None
         server.shutdown()
     finally:
