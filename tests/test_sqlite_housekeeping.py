@@ -94,3 +94,16 @@ def test_default_targets_are_install_and_replica_stores():
     import install_store
     import replica_store
     assert hk.default_targets() == [install_store.database_path(), Path(replica_store.DEFAULT_DB)]
+
+
+def test_indexer_housekeep_failure_is_logged_with_a_code_not_silent(tmp_path, monkeypatch):
+    import error_log
+    lines = []
+    monkeypatch.setattr(error_log, "_THROTTLE", {})
+    monkeypatch.setattr(error_log, "log", lambda message, **kw: lines.append((message, kw.get("code"))))
+    monkeypatch.setattr(hk, "housekeep", lambda *a, **k: 1 / 0)
+    ix = library_index_v2.LibraryIndexer(tmp_path / "ix.db")
+    ix.housekeep()
+    ix.housekeep()  # throttled: a failing worker must not flood the log
+    ix._conn.close()
+    assert len(lines) == 1 and lines[0][1] == "runtime.background_job_failed"
