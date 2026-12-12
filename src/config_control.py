@@ -317,7 +317,13 @@ def _atomic_write(path: Path, cfg: dict) -> None:
     # exclusive 0600 temp, fsync, Windows-safe rename); the directory fsync
     # that orders the rename stays here.
     """Durably replace a config without sharing a temporary pathname."""
-    payload = (json.dumps(cfg, indent=1, ensure_ascii=False, allow_nan=False) + "\n").encode("utf-8")
+    text = json.dumps(cfg, indent=1, ensure_ascii=False, allow_nan=False) + "\n"
+    try:
+        payload = text.encode("utf-8")
+    except UnicodeEncodeError:
+        # A non-UTF-8 filename is a lone surrogate (os.fsdecode). Raw UTF-8 cannot hold it and
+        # refused every later save; ASCII escapes round-trip it losslessly through json.loads.
+        payload = (json.dumps(cfg, indent=1, ensure_ascii=True, allow_nan=False) + "\n").encode("ascii")
     if _already_current(path, payload):
         # Nothing changed (the normal case at every exit): skip two fsyncs, which
         # stall the 1 s shutdown budget when the disk is busy.

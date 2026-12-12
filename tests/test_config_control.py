@@ -381,3 +381,23 @@ def test_per_file_maps_below_the_limit_are_untouched():
     raw = {"positions": {path: float(i) for i, path in enumerate(films)}}
     cfg = config_control.sanitise_config(raw, config_defaults.DEFAULTS)
     assert list(cfg["positions"]) == films
+
+
+def test_a_non_utf8_filename_in_the_settings_does_not_stop_every_save(tmp_path):
+    # A Linux filename that is not UTF-8 reaches the config as a lone surrogate
+    # (os.fsdecode). Encoding it raw failed the save, so no setting persisted again.
+    path = tmp_path / "config.json"
+    cfg = {"quality": "high", "last_dir": "/music/caf\udce9", "recent": ["/a/\udcff.mp3", "ok"]}
+    assert config_control.save_file(path, cfg), config_control.last_save_error()
+    on_disk = json.loads(path.read_text(encoding="utf-8"))
+    assert on_disk["last_dir"] == "/music/caf\udce9" and on_disk["recent"][0] == "/a/\udcff.mp3"
+    cfg["quality"] = "balanced"                    # later, unrelated changes still persist
+    assert config_control.save_file(path, cfg)
+    assert json.loads(path.read_text(encoding="utf-8"))["quality"] == "balanced"
+    assert config_control.load_file(path, {"quality": "high", "last_dir": "", "recent": []})["quality"] == "balanced"
+
+
+def test_ordinary_unicode_settings_are_still_written_as_readable_utf8(tmp_path):
+    path = tmp_path / "config.json"
+    assert config_control.save_file(path, {"quality": "high", "last_dir": "/musik/Zoë 客厅"})
+    assert "Zoë 客厅" in path.read_text(encoding="utf-8")
