@@ -48,13 +48,14 @@ def test_idle_shutdown_wakes_selector_without_extra_client(server_class, monkeyp
 
 
 @pytest.mark.parametrize("server_class", [http_listener.HTTPServer, http_listener.ThreadingHTTPServer])
-def test_stop_before_start_is_nonblocking(server_class):
+def test_stop_before_start_is_nonblocking(server_class, monkeypatch):
+    monkeypatch.setattr(http_listener, "IDLE_POLL_SECONDS", 30.0)  # a missed early stop costs this
     server = server_class(("127.0.0.1", 0), Handler)
     try:
         server.shutdown()
         worker = threading.Thread(target=server.serve_forever, daemon=True)
         worker.start()
-        worker.join(0.15)
+        worker.join(10)  # a serve loop that missed the early stop sits out the 30 s poll
         assert not worker.is_alive()
         assert server._wake is None
     finally:
