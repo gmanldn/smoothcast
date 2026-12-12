@@ -90,7 +90,7 @@ def handle_command(topic: str, payload: str, node: str, rooms: list[dict], contr
     if action == "volume_set":
         try:
             arg = max(0, min(100, int(round(float(arg) * (100 if isinstance(arg, float) and arg <= 1 else 1)))))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return {"ok": False, "reason": "bad_value"}
     elif action in ("select_source", "move_to"):
         if not isinstance(arg, str) or not any(publishable(x) and x["name"] == arg for x in rooms) and action == "move_to":
