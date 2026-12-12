@@ -1,3 +1,5 @@
+import pytest
+
 import recovery_view
 from stream_watchdog import StreamWatchdog
 
@@ -55,13 +57,16 @@ def test_phase_only_and_garbage():
     assert not recovery_view.view({})["show"]
 
 
-def test_banner_survives_hostile_status_values():
+@pytest.mark.parametrize("secs", [float("nan"), float("inf"), -5, True, "3"], ids=["nan", "inf", "negative", "bool", "str"])
+def test_banner_survives_hostile_seconds(secs):
     """A stepped-back clock or odd snapshot must never crash or print a negative duration."""
-    import math
+    got = recovery_view.view({"stage": "suspect", "side": "encoder", "stalled_for": secs, "restarts": 0, "max_restarts": 1})
+    assert got["show"] and "for " not in got["detail"] and "-" not in got["detail"], (secs, got)
 
-    for secs in (float("nan"), float("inf"), -5, True, "3"):
-        got = recovery_view.view({"stage": "suspect", "side": "encoder", "stalled_for": secs, "restarts": 0, "max_restarts": 1})
-        assert got["show"] and "for " not in got["detail"] and "-" not in got["detail"], (secs, got)
-    for used, cap in (("1", 2), (None, None), (1, None), (math.nan, 2)):
-        got = recovery_view.view({"stage": "recovering", "restarts": used, "max_restarts": cap})
-        assert got["show"] and "attempt" in got["detail"], (used, cap, got)
+
+@pytest.mark.parametrize("used,cap", [("1", 2), (None, None), (1, None), (float("nan"), 2)],
+                         ids=["str-counter", "none-counters", "none-cap", "nan-counter"])
+def test_banner_survives_hostile_counters(used, cap):
+    for stage in ("suspect", "recovering"):
+        got = recovery_view.view({"stage": stage, "restarts": used, "max_restarts": cap})
+        assert got["show"] and "None" not in got["detail"] and "nan" not in got["detail"], (stage, used, cap, got)
