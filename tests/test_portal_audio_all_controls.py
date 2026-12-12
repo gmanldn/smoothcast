@@ -6,6 +6,8 @@ Group cases by control kind to avoid a browser launch per catalogue value.
 """
 from __future__ import annotations
 
+import pytest
+
 import dialogue_compressor as dc
 import settings_catalog
 from test_portal_audio_tab_browser import browser, tab  # noqa: F401
@@ -84,7 +86,7 @@ def test_every_numeric_slider_has_preview_bounds_step_and_single_commit(tab):  #
         _clear(page)
         slider.focus()
         slider.press("ArrowRight")
-        assert float(box.input_value()) == low + 2 * step, key
+        assert float(box.input_value()) == pytest.approx(low + 2 * step), key
         _saved(page, key, slider.input_value())
         # Typed number entry uses the very same host authority.
         _clear(page)
