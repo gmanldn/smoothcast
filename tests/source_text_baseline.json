@@ -1,6 +1,5 @@
 {
  "files": [
-  "test_async_av_ownership.py",
   "test_async_jobs.py",
   "test_audio_delay.py",
   "test_audio_only_media.py",
