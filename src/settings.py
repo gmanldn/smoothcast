@@ -126,7 +126,7 @@ def _deadline(cfg: dict, key: str) -> float:
 
 STRIP_MODES = ("autogain", "manual")   # Live master strip mode (#5044)
 STRIP_DB = 12.0                        # dB bound; mirrors tone_knobs.MAX_DB (tested)
-LOUDNESS_MODES = ("off", "programme", "album")
+LOUDNESS_MODES = ("off", "programme", "album", "streaming")
 
 
 @dataclass(frozen=True)
