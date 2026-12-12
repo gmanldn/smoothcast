@@ -125,3 +125,20 @@ class RemoteSendTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class CompatibilityFormHostTests(unittest.TestCase):
+    def test_compatibility_form_site_hosts_are_still_recognised_as_pages(self):
+        for url in (
+            "https://www.ｙｏｕｔｕｂｅ.com/watch?v=abc",
+            "https://youtube。com/watch?v=abc",
+            "https://WWW.ＹＯＵＴＵＢＥ.COM。/watch?v=abc",
+        ):
+            with self.subTest(url=url), self.assertRaises(url_control.MediaUrlError) as ctx:
+                classify_media_url(url)
+            self.assertIn("YouTube", str(ctx.exception))
+
+    def test_international_hosts_that_are_not_site_pages_stay_allowed(self):
+        self.assertEqual(classify_media_url("https://münchen.example/a.mp4").kind, "direct")
+
+    def test_host_that_cannot_be_idna_encoded_is_not_treated_as_a_site_page(self):
+        self.assertEqual(url_control._site_page("ü" * 64 + ".example"), "")
