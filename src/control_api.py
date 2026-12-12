@@ -287,7 +287,7 @@ class _Handler(BaseHTTPRequestHandler):
             raise RequestError(400, "could not read request body") from exc
         try:
             body = json.loads(raw.decode("utf-8") or "{}")
-        except (ValueError, UnicodeDecodeError) as exc:
+        except (ValueError, UnicodeDecodeError, RecursionError) as exc:
             raise RequestError(400, "body must be a JSON object") from exc
         if not isinstance(body, dict):
             raise RequestError(400, "body must be a JSON object")

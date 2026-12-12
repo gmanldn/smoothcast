@@ -184,6 +184,14 @@ def test_body_must_be_a_json_object(rig, raw):
     assert status == 400 and body["ok"] is False
 
 
+@pytest.mark.parametrize("raw", [b"[" * 60000, b'{"a":' * 12000])
+def test_deeply_nested_body_is_a_clean_400_not_a_dropped_connection(rig, raw):
+    r = rig()
+    status, body, _ = r.request("POST", "/v1/pause", raw)
+    assert status == 400 and body["ok"] is False
+    assert r.calls == []
+
+
 def test_oversized_body_is_refused_without_reading_it(rig):
     r = rig()
     status, body, _ = r.request("POST", "/v1/pause", b"{" + b" " * (api.MAX_BODY + 10) + b"}")
