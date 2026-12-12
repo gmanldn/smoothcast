@@ -22,7 +22,7 @@ def maintain_database(path: Path | str, *,
     if (busy is not None and busy()) or not path.is_file():
         return {"deferred": True}
     try:
-        db = sqlite_busy.connect_bounded(f"file:{path}?mode=rw", "interactive", uri=True)
+        db = sqlite_busy.connect_bounded(path.absolute().as_uri() + "?mode=rw", "interactive", uri=True)
     except sqlite3.Error as exc:
         return {"deferred": True, "error": str(exc)}
     try:
