@@ -16,6 +16,7 @@ FREQ_MIN, FREQ_MAX = 20.0, 20000.0
 GAIN_MAX_DB = 15.0
 Q_MIN, Q_MAX = 0.1, 10.0
 _GAINED = ("peak", "lowshelf", "highshelf")
+_OFF = (False, None, "false", "off", "no")  # stored encodings of a disabled band; 0 == False
 
 
 def band(kind="peak", freq=1000.0, gain=0.0, q=1.0, on=True) -> dict:
@@ -100,7 +101,7 @@ def clamp_band(raw) -> dict:
             "freq": _num(raw.get("freq"), FREQ_MIN, FREQ_MAX, 1000.0),
             "gain": _num(raw.get("gain"), -GAIN_MAX_DB, GAIN_MAX_DB, 0.0) if kind in _GAINED else 0.0,
             "q": _num(raw.get("q"), Q_MIN, Q_MAX, 0.707 if kind != "peak" else 1.0),
-            "on": raw.get("on", True) is not False}
+            "on": raw.get("on", True) not in _OFF}
 
 
 def clamp(bands) -> list[dict]:
