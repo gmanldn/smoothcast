@@ -49,7 +49,7 @@ def test_media_put_is_atomic_and_keeps_format(tmp_path, monkeypatch):
     assert [p.name for p in tmp_path.iterdir()] == [target.name]
 
 
-def test_browser_marker_is_atomic_and_keeps_format(tmp_path, monkeypatch):
+def test_browser_marker_is_atomic_and_keeps_format(tmp_path, monkeypatch, capsys):
     marker = tmp_path / "state" / "browser-open.json"
     opened = []
     token = "a" * 32
@@ -71,6 +71,8 @@ def test_browser_marker_is_atomic_and_keeps_format(tmp_path, monkeypatch):
         later = browser_single_open.single_open(lambda url: opened.append(url) or True, marker=marker,
                                                 clock=lambda: now, env={})
         assert later("http://y/") is False
+        # The underlying OSError is reported, not just a generic failure (#6463).
+        assert "OSError: killed before rename" in capsys.readouterr().err
         assert opened == ["http://x/#sc-launch=" + token]
         assert marker.read_bytes() == previous
         # The stable lock inode is deliberate, not an orphaned temporary file.

@@ -93,7 +93,8 @@ def single_open(opener: Callable[[str], bool], *, marker=None, ttl: float = OPEN
             # Without a durable reservation there is no safe way to know whether
             # another launcher already owns the tab. Fail closed instead of
             # bypassing the singleton and spawning a duplicate.
-            print("SmoothCast: browser tab reservation failed; automatic open skipped. "
+            print("SmoothCast: browser tab reservation failed "
+                  f"({record.last_detail or record.last_error}); automatic open skipped. "
                   f"Open this URL manually: {url}", file=sys.stderr, flush=True)
             return False
         if reuse:
