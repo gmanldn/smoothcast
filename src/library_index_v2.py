@@ -547,7 +547,10 @@ class LibraryIndexer:
                 sqlite_housekeeping.housekeep_many(
                     self.extra_databases, busy=self.busy, wall=self.clock)
         except Exception:  # noqa: BLE001 - upkeep is best effort and must not stop indexing
-            pass
+            import error_log
+            error_log.log_throttled("library.housekeep", error_log.site_tag(error_log.SITE_OTHER)
+                                    + "Library backup/maintenance failed",
+                                    code="runtime.background_job_failed")
 
     def stop(self, timeout: float = 5.0) -> None:
         self._stop.set()
