@@ -6,19 +6,12 @@ Nothing is invented: unmeasured means no banner.
 """
 from __future__ import annotations
 
-import math
-
 _SIDE = {"encoder": "SmoothCast is preparing the picture", "receiver": "The TV is slow to respond"}
 
 
-def _count(value: object) -> int:
-    """A restart counter; anything that is not a real non-negative int counts as 0."""
-    return value if type(value) is int and value >= 0 else 0
-
-
-def _seconds_ok(value: object) -> bool:
-    """True only for a finite, non-negative measured duration (a stepped-back clock is not one)."""
-    return type(value) in (int, float) and math.isfinite(value) and value >= 0
+def _num(value: object, whole: bool = False) -> int | float | None:
+    """A sane non-negative measurement (an int when ``whole``), else None: no nan, inf, bool or str."""
+    return value if type(value) in ((int,) if whole else (int, float)) and 0 <= value < 1e9 else None
 
 
 def view(status: dict | None, phase: str = "") -> dict:
@@ -27,10 +20,10 @@ def view(status: dict | None, phase: str = "") -> dict:
     stage = (status or {}).get("stage", "idle")
     side = (status or {}).get("side", "")
     secs = (status or {}).get("stalled_for")
-    used, cap = _count((status or {}).get("restarts")), _count((status or {}).get("max_restarts"))
+    used, cap = (_num((status or {}).get(k), True) or 0 for k in ("restarts", "max_restarts"))
     who = _SIDE.get(side, "Playback has paused briefly")
     if stage == "suspect":
-        n = f" for {int(secs)}s" if _seconds_ok(secs) else ""
+        n = f" for {int(secs)}s" if _num(secs) is not None else ""
         left = "will restart automatically if it doesn't pick up" if used < cap else "automatic restart already used"
         return {"show": True, "level": "warn", "stage": stage, "title": "Playback is slow",
                 "detail": f"{who}{n}; {left}."}
