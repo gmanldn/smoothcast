@@ -93,3 +93,20 @@ def test_restore_refuses_when_no_backup_verifies_and_leaves_the_database(tmp_pat
     assert restore_database(src, tmp_path / "bak") is None
     assert src.read_bytes() == before
     assert not list(tmp_path.glob("a.db.damaged-*"))
+
+
+def test_missing_source_is_not_created_and_leaves_no_partial(tmp_path):
+    src = tmp_path / "gone.db"
+    assert backup_database(src, tmp_path / "bak") is None
+    assert not src.exists()
+    assert list_backups(src, tmp_path / "bak") == []
+    assert not list((tmp_path / "bak").glob("*.partial"))
+
+
+def test_keep_below_one_still_retains_the_newest_backup(tmp_path):
+    src = tmp_path / "a.db"
+    _make(src)
+    clock = iter(range(1000, 1010))
+    made = [backup_database(src, tmp_path / "bak", keep=0, wall=lambda: next(clock))
+            for _ in range(3)]
+    assert list_backups(src, tmp_path / "bak") == made[-1:]
