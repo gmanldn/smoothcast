@@ -10,6 +10,7 @@ from __future__ import annotations
 from http.client import HTTPConnection, HTTPException
 import errno
 import os
+import stat
 from pathlib import Path
 import re
 import shutil
@@ -182,16 +183,31 @@ def fetch(url: str, key: str, dest_dir: Path, *, suffix: str = ".bin",
 def evict(dest_dir: Path, budget_bytes: int, keep: set[str] | None = None) -> list[str]:
     """Delete least-recently-used cached files until under budget; never those in ``keep``."""
     keep = {os.path.realpath(p) for p in (keep or set())}
-    files = [p for p in Path(dest_dir).glob("*") if p.is_file() and not p.name.endswith(".part")]
-    total = sum(p.stat().st_size for p in files)
+    entries = []
+    try:
+        listing = list(Path(dest_dir).glob("*"))
+    except OSError:
+        return []
+    for path in listing:
+        if path.name.endswith(".part"):
+            continue
+        try:
+            info = path.lstat()      # a link is never a cache file: do not count or follow its target
+        except OSError:
+            continue                 # vanished mid-scan
+        if stat.S_ISREG(info.st_mode):
+            entries.append((info.st_mtime, info.st_size, path))
+    total = sum(size for _mtime, size, _path in entries)
     removed = []
-    for path in sorted(files, key=lambda p: p.stat().st_mtime):
+    for _mtime, size, path in sorted(entries, key=lambda row: row[0]):
         if total <= budget_bytes:
             break
         if os.path.realpath(path) in keep:
             continue
-        size = path.stat().st_size
-        path.unlink(missing_ok=True)
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            continue                 # read-only or busy: a failed trim never fails the fetch
         total -= size
         removed.append(path.name)
     return removed
