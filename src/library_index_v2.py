@@ -446,6 +446,7 @@ class LibraryIndexer:
         found, complete = self._walk(root)
         seen: set[str] = set()
         pending = 0
+        total = self.count()  # cap check without a COUNT(*) per new file
         for rel, info in found:
             if self._stop.is_set():
                 with self._lock:
@@ -462,7 +463,7 @@ class LibraryIndexer:
             if old is not None and unchanged and old[4]:
                 result["skipped"] += 1
                 continue
-            if not unchanged and self.count() >= MAX_ENTRIES:
+            if not unchanged and total >= MAX_ENTRIES and (total := self.count()) >= MAX_ENTRIES:
                 break
             while self.busy() and not self._stop.wait(0.5):
                 pass
@@ -490,6 +491,7 @@ class LibraryIndexer:
                 else:
                     self._upsert(entry, old[3] if old else None, batched=True)
                     pending += 1
+                    total += 1
                 if pending >= SCAN_COMMIT_BATCH:
                     self._conn.commit()
                     pending = 0
