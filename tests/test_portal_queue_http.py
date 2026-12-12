@@ -84,6 +84,29 @@ def test_batch_rejects_duplicates_and_bad_direction_without_dispatch():
     assert not host.calls
 
 
+def test_batch_bounds_are_exact_and_rejected_before_dispatch():
+    bad = [
+        [f"q{i}" for i in range(1001)], [""], ["x" * 65], [True], [1], "q1",
+        None, {"q1": 1},
+    ]
+    for action in ("queue_remove", "queue_move"):
+        host = FakePortalHost()
+        for ids in bad:
+            body = {"ids": ids, "direction": "later"}
+            assert portal_queue_http.dispatch_queue_edit(
+                host, "p", action, body).status == 400, (action, str(ids)[:20])
+        for extra in ({"id": "q1"}, {"position": 0}):
+            assert portal_queue_http.dispatch_queue_edit(
+                host, "p", action, {"ids": ["q1"], "direction": "later", **extra}
+            ).status == 400
+        assert not host.calls
+        for ids in ([f"q{i}" for i in range(1000)], ["x" * 64]):
+            body = {"ids": ids, "direction": "later"}
+            assert portal_queue_http.dispatch_queue_edit(
+                host, "p", action, body).status == 202
+        assert len(host.calls) == 2
+
+
 def test_singular_remove_replay_bypasses_stale_queue_projection():
     from test_portal import PortalRig, decode, login
 
