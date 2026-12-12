@@ -277,6 +277,7 @@ def quarantine(path: Path | str, suffix: str) -> bool:
 
 def _report_write_error(store: "Store", exc: OSError) -> None:
     store.last_error = classify_error(exc)
+    store.last_detail = f"{type(exc).__name__}: {exc}"[:200]  # diagnosable cause (#6463)
     try:
         import errors
         errors.record("app.save_failed", {"file": store.path.name, "reason": store.last_error})
@@ -292,6 +293,7 @@ class Store:
         self._migrate = migrate
         self._lock = _thread_lock(self.path)
         self.last_error: str | None = None  # reason for the latest failed write
+        self.last_detail: str | None = None  # underlying exception text of that failure
 
     @contextmanager
     def _advisory_lock(self) -> Iterator[None]:
