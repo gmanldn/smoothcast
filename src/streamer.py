@@ -388,6 +388,12 @@ def _finite_offset(offset: float, duration: float) -> float:
     return 0.0 if math.isinf(offset) else offset
 
 
+def _reset_progress_file(path: pathlib.Path) -> None:
+    """Clear old encoder progress without requiring delete-sharing on Windows."""
+    with path.open("wb"):
+        pass
+
+
 def atempo_filters(speed: float) -> list:
     """Build one or more ffmpeg ``atempo`` filters for a playback speed.
 
@@ -2401,7 +2407,9 @@ class Session:
         generation = secrets.token_hex(16)
         (self._playlist_name, self._segment_pattern, self._init_name,
          hls_output_args) = _hls_output(generation)
-        PROGRESS_FILE.unlink(missing_ok=True)
+        # The sampler can briefly hold a read handle. Truncating in place avoids
+        # Windows' delete-sharing failure when a seek starts a replacement encoder.
+        _reset_progress_file(PROGRESS_FILE)
         for segment in ROOT.glob(SEGMENT_GLOB):
             segment.unlink(missing_ok=True)
         for segment in ROOT.glob("segment-*.m4s"):
