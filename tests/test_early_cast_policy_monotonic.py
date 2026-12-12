@@ -43,7 +43,6 @@ def test_a_faster_upload_or_lower_bitrate_or_more_received_never_withdraws_an_ad
 
 
 def test_crossing_the_soft_cap_or_the_floor_never_withdraws_an_admit():
-    rng = random.Random(7)
     for boundary in (FLOOR_BYTES, CAP_BYTES):
         for size in (2 * boundary, 4 * boundary, 100 * boundary):
             for bitrate in (None, 1e6, 8e6, 40e6):
