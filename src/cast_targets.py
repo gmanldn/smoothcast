@@ -26,15 +26,12 @@ def ordered_names(
     last_used: dict | None,
 ) -> list[str]:
     """Return unique target names: pinned first, then most recently used."""
-    # Discovery rows and saved manual targets are untrusted text: keep real strings
-    # only, and treat names that differ by surrounding whitespace as one receiver.
-    seen: set[str] = set()
-    names: list[str] = []
-    for raw in list(discovered) + list(manual):
-        if not isinstance(raw, str) or not raw.strip() or raw.strip() in seen:
-            continue
-        seen.add(raw.strip())
-        names.append(raw)
+    # Untrusted text: real strings only; names differing by edge whitespace are one receiver.
+    names, seen = [], set()
+    for raw in [*discovered, *manual]:
+        if isinstance(raw, str) and raw.strip() and not {raw.strip()} & seen:
+            seen.add(raw.strip())
+            names.append(raw)
     pinned = {f for f in favourites if isinstance(f, str)}
     recent = last_used or {}
 
