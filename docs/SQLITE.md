@@ -36,7 +36,7 @@ Rules for new or changed connections:
 | `src/sqlite_backup.py` | backup/verify/restore | 5 s | read-only source; restore moves the damaged db aside, never deletes |
 | `src/sqlite_backup_restore.py` | authoritative backup restore verification | 5 s default | Candidates and staged restores use read-only `mode=ro`; SQLite's default connection timeout is implicit here |
 | `src/sqlite_maintenance.py` | passive WAL checkpoint, optimize | 0.15 s (`connect_bounded` interactive) | deferred under playback pressure, lock reported not raised |
-| `src/sqlite_housekeeping.py` | sole caller of maintenance/backup; run by `LibraryIndexer._run` after each scan (#5766) | inherits callee budgets | no connection of its own; deferred while `busy()`; backs up only if newest backup is over 24 h old; backups in `<cache>/backups` |
+| `src/sqlite_housekeeping.py` | sole caller of maintenance/backup; run by `LibraryIndexer._run` after each scan (#5766) | inherits callee budgets | no connection of its own; deferred while `busy()`; backs up only if newest backup is over `BACKUP_INTERVAL` (24 h) old, keeping `BACKUP_KEEP` (3); backups in `<db dir>/backups`. Also covers `install_store` and `replica_store` (`default_targets()`, wired by `portal_library_attach`); `media_catalogue` is per upload root and not yet covered |
 | `src/transfer_journal.py` | resumable transfer committed offsets (wired into `transfer_session.Transfers`) | 5 s (`connect_bounded` background) | WAL, synchronous=FULL; only confirmed-durable offsets |
 
 Follow-up slices: classify `importers`, `diagnostics` budgets;
