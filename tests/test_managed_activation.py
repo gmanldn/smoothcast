@@ -774,3 +774,164 @@ def test_launch_during_switch_and_rollback_sees_one_verified_generation(root):
     assert commits[0] == A and (("after_switch", B) in seen or ("switched", B) in seen), seen
     assert dict(seen)["rolled_back"] == A
     assert any(point.startswith("active.json") for point, _c in seen)   # read while active.json was being replaced
+
+
+# ---- guard: failed probes and failed cleanups never leave a half-activated generation ----
+
+@pytest.mark.parametrize("verdict", [1, "ok", [True], None, False])
+def test_only_an_exact_true_probe_verdict_activates(root, verdict):
+    clock = Clock()
+    before = settle_into_a(root, clock)
+    with pytest.raises(ma.ActivationError, match="Health probe rejected"):
+        ma.activate(root, B, probe=lambda _path: verdict, clock=clock)
+    assert ma.read_active(root) == before
+    assert ma.pending_transaction(root) is None
+    assert ma.activation_outcome(root)[0] == "aborted"
+
+
+def test_a_failing_cleanup_never_hides_the_probe_rejection(root):
+    clock = Clock()
+    before = settle_into_a(root, clock)
+
+    def hook(step):
+        if step == "state:aborted":
+            raise RuntimeError("disk full while recording the abort")
+
+    with pytest.raises(ma.ActivationError, match="Health probe rejected"):
+        ma.activate(root, B, probe=lambda _path: False, clock=clock, hook=hook)
+    assert ma.read_active(root) == before          # never switched; recovery settles the journal
+    clock.now += 10_000
+    assert ma.recover(root, clock=clock) in {"aborted", "rolled_back"}
+    assert ma.read_active(root) == before
+
+
+def test_rollback_leaves_a_reference_that_already_moved_on_alone(root):
+    clock = Clock()
+    settle_into_a(root, clock)
+    ma.acknowledge(root, ma.activate(root, C, probe=ok, clock=clock), C, clock=clock)
+    current = ma.read_active(root)
+    stale = {"txn": "stale", "to": B, "from": A, "prev_before": None,
+             "runtime_before": None, "state": "switched"}
+    assert ma._rollback(root, stale, ma._noop) == "rolled_back"
+    assert ma.read_active(root) == current          # only the transaction's own switch is undone
+    assert current["current"] == C
+
+
+def test_equivalent_activation_never_undoes_a_lease_another_owner_took(tmp_path):
+    install, runtime, clock = _equivalent_fixture(tmp_path)
+
+    def probe(_path):
+        ma._atomic_write(install / ma.LEASE, {"txn": "otherowner", "uid": os.getuid(),
+                                              "expires": clock.now + 60}, ma._noop)
+        return True
+
+    before = ma.read_active(install)
+    with pytest.raises(ma.ActivationError):
+        ma.activate(install, B, probe=probe, runtime=runtime, equivalent_to=A, clock=clock)
+    assert ma.read_active(install) == before
+    pending = ma.pending_transaction(install)
+    assert pending is not None and pending["state"] == "probed"   # left for its real owner
+    assert ma._validated_lease(install)["txn"] == "otherowner"
+
+
+def test_acknowledgement_at_the_exact_lease_expiry_rolls_back(root):
+    clock = Clock()
+    before = settle_into_a(root, clock)
+    txn = ma.activate(root, B, probe=ok, clock=clock, ack_seconds=60)
+    clock.now += 60                                   # the lease expires at exactly this instant
+    with pytest.raises(ma.ActivationError, match="lease expired"):
+        ma.acknowledge(root, txn, B, clock=clock)
+    assert ma.read_active(root)["current"] == before["current"]
+    assert ma.activation_outcome(root)[0] == "rolled_back"
+
+
+def test_acknowledgement_is_refused_when_the_reference_is_no_longer_the_switched_generation(root):
+    clock = Clock()
+    settle_into_a(root, clock)
+    txn = ma.activate(root, B, probe=ok, clock=clock)
+    active = ma.read_active(root)
+    ma._atomic_write(root / ma.ACTIVE, {**active, "current": C, "seq": active["seq"] + 1}, ma._noop)
+    with pytest.raises(ma.ActivationError, match="wrong generation"):
+        ma.acknowledge(root, txn, B, clock=clock)
+    assert ma.activation_outcome(root)[0] != "acked"
+
+
+def _switched_to_b(root):
+    clock = Clock()
+    settle_into_a(root, clock)
+    return clock, ma.activate(root, B, probe=ok, clock=clock)
+
+
+def _point_reference_at(root, commit):
+    active = ma.read_active(root)
+    ma._atomic_write(root / ma.ACTIVE, {**active, "current": commit, "seq": active["seq"] + 1}, ma._noop)
+
+
+def test_recovery_aborts_a_launch_wait_whose_reference_moved_away(root):
+    clock, txn = _switched_to_b(root)
+    assert ma.defer_for_launch(root, txn, B) == "awaiting_launch"
+    assert ma.recover(root, clock=clock) == "awaiting_launch"       # still the switched generation
+    _point_reference_at(root, A)
+    assert ma.recover(root, clock=clock) == "aborted"
+    assert ma.pending_transaction(root) is None
+
+
+def test_deferring_for_launch_requires_the_switched_generation_to_still_be_current(root):
+    _clock, txn = _switched_to_b(root)
+    _point_reference_at(root, A)
+    with pytest.raises(ma.ActivationError, match="No matching switched"):
+        ma.defer_for_launch(root, txn, B)
+    assert ma.pending_transaction(root)["state"] == "switched"
+
+
+def test_deferring_for_launch_requires_this_transactions_own_lease(root):
+    clock, txn = _switched_to_b(root)
+    ma._atomic_write(root / ma.LEASE, {"txn": "otherowner", "uid": os.getuid(),
+                                       "expires": clock.now + 60}, ma._noop)
+    with pytest.raises(ma.ActivationError, match="no longer owns"):
+        ma.defer_for_launch(root, txn, B)
+    assert ma.pending_transaction(root)["state"] == "switched"
+
+
+def test_adopting_a_launch_wait_requires_the_switched_generation_to_still_be_current(root):
+    clock, txn = _switched_to_b(root)
+    ma.defer_for_launch(root, txn, B)
+    _point_reference_at(root, A)
+    with pytest.raises(ma.ActivationError, match="No matching generation"):
+        ma.adopt_for_launch(root, txn, B, clock=clock)
+    assert not (root / ma.LEASE).exists()
+
+
+def test_equivalent_activation_refuses_to_settle_someone_elses_open_transaction(tmp_path):
+    install, runtime, clock = _equivalent_fixture(tmp_path)
+    ma.activate(install, B, probe=ok, runtime=runtime, clock=clock)   # switched, never acknowledged
+    clock.now += 10_000                                               # its lease has lapsed
+    opened = ma.read_active(install)
+    with pytest.raises(ma.ActivationError, match="open transaction"):
+        ma.activate(install, B, probe=ok, runtime=runtime, equivalent_to=A, clock=clock)
+    assert ma.read_active(install) == opened
+    assert ma.pending_transaction(install)["state"] == "switched"
+
+
+def test_equivalent_activation_refuses_when_the_installer_marker_shadows_the_generation(tmp_path):
+    install, runtime, clock = _equivalent_fixture(tmp_path)
+    before = ma.read_active(install)
+    ma._atomic_write(install / ma.MARKER, {"active_seq": before["seq"] + 5}, ma._noop)
+    assert ma.generation_shadowed(install) is True
+    with pytest.raises(ma.ActivationError, match="baseline or runtime changed"):
+        ma.activate(install, B, probe=ok, runtime=runtime, equivalent_to=A, clock=clock)
+    assert ma.read_active(install) == before
+
+
+def test_equivalent_activation_refuses_when_the_reference_changed_after_the_baseline_was_read(tmp_path):
+    install, runtime, clock = _equivalent_fixture(tmp_path)
+
+    def probe(_path):
+        active = ma.read_active(install)
+        ma._atomic_write(install / ma.ACTIVE, {**active, "seq": active["seq"] + 1}, ma._noop)
+        return True
+
+    with pytest.raises(ma.ActivationError, match="proof failed"):
+        ma.activate(install, B, probe=probe, runtime=runtime, equivalent_to=A, clock=clock)
+    assert ma.read_active(install)["current"] == A
+    assert ma.activation_outcome(install)[0] != "settled"
