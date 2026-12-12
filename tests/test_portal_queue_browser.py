@@ -55,7 +55,9 @@ def test_queue_320px_no_overflow_named_buttons_and_keyboard_move():
             assert unnamed == 0
             items.nth(2).get_by_role("button", name="earlier in Up Next").first.focus()
             page.keyboard.press("Enter")
-            page.wait_for_timeout(600)
+            deadline = time.monotonic() + 20
+            while time.monotonic() < deadline and not any(a == "queue_move" for a, _ in rig.calls):
+                page.wait_for_timeout(100)
             moves = [payload for action, payload in rig.calls if action == "queue_move"]
             assert moves and moves[0]["id"] == "q2" and moves[0]["position"] == 1
             assert not errors, errors
