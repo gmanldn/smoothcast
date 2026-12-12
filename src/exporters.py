@@ -196,7 +196,7 @@ def _load_config(path: Path) -> dict:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return {}
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         raise ExportError(f"Cannot read settings {path}: {exc}") from exc
     return payload if isinstance(payload, dict) else {}
 
