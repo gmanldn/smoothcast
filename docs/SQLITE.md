@@ -22,7 +22,7 @@ Rules for new or changed connections:
 | Module | Role | Busy budget | Notes |
 |---|---|---|---|
 | `src/install_store.py` | per-install state | 0 ms probe, 1500 ms ops | WAL, synchronous=NORMAL |
-| `src/media_catalogue.py` | media catalogue | 5 s | synchronous=FULL |
+| `src/media_catalogue.py` | media catalogue | 5 s | `sqlite_busy.connect_bounded("background")`, synchronous=FULL |
 | `src/media_knowledge.py` | persistent media knowledge | 0.15 s rw, ro reads | observed |
 | `src/external_metadata_cache.py` | external metadata cache | 0.15 s rw, ro reads | `sqlite_busy.connect_bounded("interactive")` |
 | `src/mesh_cache.py` | mesh cache | 5 s (`connect_bounded` background) | WAL, synchronous=NORMAL, observed |
