@@ -12,7 +12,7 @@ ruff_baseline = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(ruff_baseline)
 
 
-@pytest.mark.parametrize("rule", ["B023", "BLE001"])
+@pytest.mark.parametrize("rule", ["B023", "BLE001", "RUF100"])
 def test_rule_gains_no_new_hits(rule):
     baseline = ruff_baseline.load().get(rule)
     assert baseline is not None, f"no {rule} baseline: python3 scripts/ci/ruff_baseline.py --write {rule}"
