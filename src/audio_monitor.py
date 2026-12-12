@@ -222,37 +222,41 @@ class AudioMonitor:
         self._dir = directory
         in_path = directory / "in.txt"
         out_path = directory / "out.txt"
-        chain_str = ",".join(chain) if chain else "anull"
-        # Split the decoded stereo stream: [a] measures the untouched source,
-        # [b] measures the same audio after the dialogue/night chain. asetnsamples
-        # gives both branches identical windowing so their records align 1:1.
-        track = audio_track_index if type(audio_track_index) is int and audio_track_index >= 0 else 0
-        filter_complex = (
-            f"[0:a:{track}]aformat=sample_fmts=fltp:channel_layouts=stereo,asplit=2[a][b];"
-            f"[a]asetnsamples={_WINDOW},astats=metadata=1:reset=1,"
-            f"ametadata=mode=print:file={_filter_path(in_path)}:direct=1[o1];"
-            f"[b]{chain_str},asetnsamples={_WINDOW},astats=metadata=1:reset=1,"
-            f"ametadata=mode=print:file={_filter_path(out_path)}:direct=1[o2]"
-        )
-        args = [media_tools.resolve_media_tool("ffmpeg"), "-hide_banner", "-nostdin", "-loglevel", "error", "-vn"]
-        if self._offset > 0:
-            args += ["-ss", f"{self._offset:.3f}"]
-        args += [
-            "-i", str(media_path),
-            "-filter_complex", filter_complex,
-            "-map", "[o1]", "-map", "[o2]", "-f", "null", "-",
-        ]
-        self._stderr_tail = ""
-        self._stderr_file = directory / "err.txt"
         try:
-            with open(self._stderr_file, "wb") as err:
-                self._proc = subprocess.Popen(
-                    args, stdout=subprocess.DEVNULL, stderr=err,
-                    env=process_identity.tagged_environment("monitor"),
-                )
-        except OSError:
+            chain_str = ",".join(chain) if chain else "anull"
+            # Split the decoded stereo stream: [a] measures the untouched source,
+            # [b] measures the same audio after the dialogue/night chain. asetnsamples
+            # gives both branches identical windowing so their records align 1:1.
+            track = audio_track_index if type(audio_track_index) is int and audio_track_index >= 0 else 0
+            filter_complex = (
+                f"[0:a:{track}]aformat=sample_fmts=fltp:channel_layouts=stereo,asplit=2[a][b];"
+                f"[a]asetnsamples={_WINDOW},astats=metadata=1:reset=1,"
+                f"ametadata=mode=print:file={_filter_path(in_path)}:direct=1[o1];"
+                f"[b]{chain_str},asetnsamples={_WINDOW},astats=metadata=1:reset=1,"
+                f"ametadata=mode=print:file={_filter_path(out_path)}:direct=1[o2]"
+            )
+            args = [media_tools.resolve_media_tool("ffmpeg"), "-hide_banner", "-nostdin", "-loglevel", "error", "-vn"]
+            if self._offset > 0:
+                args += ["-ss", f"{self._offset:.3f}"]
+            args += [
+                "-i", str(media_path),
+                "-filter_complex", filter_complex,
+                "-map", "[o1]", "-map", "[o2]", "-f", "null", "-",
+            ]
+            self._stderr_tail = ""
+            self._stderr_file = directory / "err.txt"
+            try:
+                with open(self._stderr_file, "wb") as err:
+                    self._proc = subprocess.Popen(
+                        args, stdout=subprocess.DEVNULL, stderr=err,
+                        env=process_identity.tagged_environment("monitor"),
+                    )
+            except (OSError, ValueError):  # ValueError: a path Popen refuses (embedded NUL)
+                self._cleanup()
+                return
+        except BaseException:  # noqa: BLE001 - never leak the scratch folder, then re-raise unchanged
             self._cleanup()
-            return
+            raise
         self._rin = _Reader(in_path)
         self._rout = _Reader(out_path)
         runtime = task_runtime.shared()
