@@ -138,7 +138,10 @@ class ErrorLog:
             if not self._loaded:
                 self._load()
             self._retain(entry)
-            self._append(entry)
+            try:
+                self._append(entry)
+            except OSError:
+                pass  # full or read-only disk: keep the in-memory entry; never break the failing caller
 
     def read(self) -> list[str]:
         with self._lock:
