@@ -196,3 +196,33 @@ const saveHostSetting=async(key,input)=>{calls.push([key,input.value]);return ke
     result = subprocess.run(["node", "-"], input=harness + script[start:end] + checks,
                             capture_output=True, text=True, timeout=20)
     assert result.returncode == 0, result.stderr
+
+def test_video_guest_copy_uses_plain_words():
+    """Protect the guest vocabulary before the full served-page suite runs."""
+    import re
+
+    class Visible(html.parser.HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.in_code = False
+            self.text = []
+
+        def handle_starttag(self, tag, attrs):
+            if tag in ("style", "script"):
+                self.in_code = True
+            if not self.in_code:
+                self.text.extend(value for key, value in attrs
+                                 if key in ("title", "aria-label", "placeholder", "alt") and value)
+
+        def handle_endtag(self, tag):
+            if tag in ("style", "script"):
+                self.in_code = False
+
+        def handle_data(self, data):
+            if not self.in_code:
+                self.text.append(data)
+
+    parser = Visible()
+    parser.feed(VIDEO_HTML)
+    jargon = re.compile(r"\b(receivers?|hosts?|acquisitions?|acquire|worker|chunk|offset|advertised)\b", re.I)
+    assert [text for text in parser.text if jargon.search(text)] == []

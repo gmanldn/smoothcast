@@ -79,6 +79,9 @@ def _descriptor(key: str) -> settings_catalog.HostControl:
 def _help(key: str, item: settings_catalog.HostControl) -> str:
     description = VIDEO_DESCRIPTIONS.get(key, cast(str, item["description"]))
     reason = settings_catalog.ADVANCED_SETTING_REASONS.get(key)
+    if key == "direct":
+        description = "Send a compatible file unchanged; sound filters and rotation may require conversion."
+        reason = "Disable to force conversion when a TV or speaker cannot play an otherwise compatible file."
     text = f'{description} Default: {item["default"]}. {item["apply_timing"]}'
     return f"{text} {reason}" if reason else text
 
@@ -182,7 +185,7 @@ def panel_html() -> str:
     return STYLE + (
         '<section id="videoPanel" aria-labelledby="videoHeading">'
         '<div class="room-heading"><h2 id="videoHeading" tabindex="-1">Video</h2></div>'
-        '<p class="section-desc">Local picture tools and host video delivery settings.</p>'
+        '<p class="section-desc">Local picture tools and video delivery settings.</p>'
         + _local_console() +
         '<section class="video-adjustments" aria-labelledby="videoAdjustmentsHeading">'
         '<div class="video-adjustments-head"><h3 id="videoAdjustmentsHeading">Cast adjustments</h3>'
@@ -195,7 +198,7 @@ def panel_html() -> str:
         '<div class="video-groups">'
         + "".join(_card(title, keys) for title, keys in VIDEO_GROUPS)
         + '</div><small id="videoSettingsStatus" class="video-state" role="status" aria-live="polite">'
-        'Open this page on the SmoothCast host to change video settings.</small></section>'
+        'Open this page on the SmoothCast computer to change video settings.</small></section>'
     ) + SCRIPT
 
 
@@ -238,7 +241,7 @@ SCRIPT = r"""<script>
     }
     flag(reset,"disabled",resetting||!editable||!ranges.every(m=>authorized(source(m)))||typeof window.scSavePictureDefaults!=="function");
     const hostStatus=get("hostSettingsStatus")?.textContent;
-    text(status,resetError||(!host||host.hidden?"Open this page on the SmoothCast host to change Cast settings.":hostStatus||"Host settings loading…"));
+    text(status,resetError||(!host||host.hidden?"Open this page on the SmoothCast computer to change Cast settings.":hostStatus||"Host settings loading…"));
     const ready=localReady();
     for(const mine of local){
       const real=get(mine.dataset.videoLocal);
