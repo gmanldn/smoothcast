@@ -206,9 +206,8 @@ RELEASE_LANE = {"src/version.py"}
 
 
 def lease_paths(files: set[str]) -> set[str]:
-    """Exclude generated and merge-friendly metadata even from explicit claims."""
-    return {f for f in files if f not in SHARED and f not in RELEASE_LANE
-            and not f.startswith(("docs/", "tests/"))}
+    """Fence ordinary source, docs and tests; exempt only named shared metadata."""
+    return {f for f in files if f not in SHARED and f not in RELEASE_LANE}
 
 
 def exclusive_paths(claim: dict) -> set[str]:
@@ -1982,7 +1981,7 @@ def end_ship_lease() -> None:
 
 
 def ensure_task_scope(task: dict, changed: list[str]) -> bool:
-    """Fenced lease expansion for source files first discovered during work.
+    """Fenced lease expansion for files first discovered during work.
 
     A task brief predicts files, but tests/refactors may reveal a second
     production file. Do not push it under a narrower claim: another agent
@@ -2029,14 +2028,13 @@ def cmd_scope(a: argparse.Namespace) -> int:
         print("scope requires a private agent worktree")
         return 2
     asked = {p.strip() for p in a.files.split(",") if p.strip()}
-    # Tests, docs and release metadata are never leased; accept them (e.g. the full
-    # `git diff --name-only` list) and filter them out rather than refusing (#3417).
+    # Only explicitly exempt shared/generated metadata is filtered from a full diff.
     wanted = lease_paths(asked)
     if ignored := sorted(asked - wanted):
-        print("not leased (tests/docs/release metadata): " + ", ".join(ignored[:8]))
+        print("not leased (shared/generated metadata): " + ", ".join(ignored[:8]))
     owned = lease_paths(set(task.get("files") or []))
     if not wanted or not wanted <= owned:
-        print("scope must be a nonempty subset of the current production lease")
+        print("scope must be a nonempty subset of the current file scope")
         return 2
     if wanted == owned:
         return 0
