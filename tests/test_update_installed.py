@@ -132,6 +132,25 @@ def test_apply_playing_preserved_writes_intent_first():
     assert [e[0] for e in ev] == ["stage", "spawn", "intent", "quit"]
 
 
+@pytest.mark.parametrize("unknown", [None, "", 0, "unknown"])
+def test_apply_never_restarts_on_an_unknown_playback_answer(unknown):
+    """Only an explicit False is proof of idle; None/odd values are unknown, even when confirmed."""
+    r, ev = make(busy=unknown)
+    r.check()
+    for confirmed in (False, True):
+        result = r.apply(confirmed=confirmed)
+        assert result["ok"] is False and "could not be verified" in result["message"]
+    assert [e[0] for e in ev] == ["stage"] and r.snapshot()["state"] == "available"
+
+
+def test_apply_never_restarts_when_the_playback_probe_raises():
+    r, ev = make()
+    r._busy = lambda: 1 / 0
+    r.check()
+    assert r.apply(confirmed=True)["ok"] is False
+    assert [e[0] for e in ev] == ["stage"]
+
+
 def test_apply_playing_not_preservable_asks_then_proceeds_when_confirmed():
     r, ev = make(busy=True)
     r.check()
