@@ -578,6 +578,8 @@ _CATT_MEDIA_KEYS = (
 
 
 _MEDIA_NAMESPACE = "urn:x-cast:com.google.cast.media"
+# How long a freshly joined media app may take to report its session before it counts as idle.
+_SESSION_GRACE_S = 1.5
 
 
 class _StatusMirror:
@@ -678,7 +680,7 @@ class _StatusMirror:
             # A connection that already saw this same app without a session knows
             # the app is idle: waiting again (or reconnecting) every poll gains nothing.
             idle_known = reused and getattr(cc, "_sc_idle_app", None) == app_id
-            wait_until = min(deadline, time.monotonic() + (0.0 if idle_known else 1.5))
+            wait_until = min(deadline, time.monotonic() + (0.0 if idle_known else _SESSION_GRACE_S))
             while (time.monotonic() < wait_until
                    and getattr(media.status, "media_session_id", None) is None):
                 time.sleep(0.05)

@@ -121,14 +121,16 @@ def test_kept_connection_that_never_joins_the_running_app_reconnects(monkeypatch
 
 
 def test_app_without_a_media_channel_is_reported_without_waiting(monkeypatch):
+    # A wait that crept back would cost the whole grace: make it 30 s so the bound can be loose.
+    monkeypatch.setattr(castctl, "_SESSION_GRACE_S", 30.0)
     backdrop = FakeChromecast(app_id="E8C28D3C", namespaces=(), media_after_update=False)
     mirror, _created = _mirror_with(monkeypatch)
     mirror._casts["10.0.0.5"] = backdrop
 
     started = time.monotonic()
-    status = REAL_INFO(mirror, "10.0.0.5", 6.0)
+    status = REAL_INFO(mirror, "10.0.0.5", 60.0)
 
-    assert time.monotonic() - started < 1.0  # used to burn 1.5 s per poll
+    assert time.monotonic() - started < 10.0  # a restored grace wait costs 30 s
     assert status is not None and status["app_id"] == "E8C28D3C"
     assert backdrop.media_updates == 0 and backdrop.passive_requests == 0 and not backdrop.disconnected
 
@@ -138,13 +140,14 @@ def test_idle_app_with_a_media_channel_keeps_one_connection_across_polls(monkeyp
     mirror, created = _mirror_with(monkeypatch, idle, FakeChromecast(media_after_update=False))
 
     REAL_INFO(mirror, "10.0.0.5", 4.0)  # the first connection reports honestly
+    monkeypatch.setattr(castctl, "_SESSION_GRACE_S", 30.0)  # each regressed poll would wait 30 s
     started = time.monotonic()
     for _poll in range(3):
-        status = REAL_INFO(mirror, "10.0.0.5", 2.0)
+        status = REAL_INFO(mirror, "10.0.0.5", 60.0)
         assert status is not None and status["player_state"] == "UNKNOWN"
 
     assert created == [idle] and not idle.disconnected  # no reconnect per poll
-    assert time.monotonic() - started < 1.0  # no session grace wait per poll
+    assert time.monotonic() - started < 10.0  # no session grace wait per poll (30 s each if regressed)
 
 
 def test_app_change_after_connecting_still_forces_a_fresh_connection(monkeypatch):
