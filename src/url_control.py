@@ -58,6 +58,12 @@ class MediaUrl:
 def _site_page(host: str) -> str:
     """Return the site name when *host* is (a subdomain of) a known page host."""
     host = host.lower().rstrip(".")
+    if not host.isascii():
+        # Full-width letters and ideographic dots map to the ASCII name a resolver sees.
+        try:
+            host = host.encode("idna").decode("ascii").lower().rstrip(".")
+        except UnicodeError:
+            return ""
     for domain, name in SITE_PAGES.items():
         if host == domain or host.endswith("." + domain):
             return name
