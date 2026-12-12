@@ -160,7 +160,9 @@ def test_a_failed_transaction_restores_the_old_sources_and_discards_its_backup(t
     with pytest.raises(RuntimeError):
         with il.installed_sources(_source(tmp_path), destination):
             raise RuntimeError("setup failed")
-    assert (destination / "setup" / "bootstrap.py").read_text() == "# old\n"
+    _f = (destination / "setup" / "bootstrap.py")
+    _got = _f.read_text()
+    assert _got == "# old\n"
     assert not (destination / "src").exists()
     assert _backups(tmp_path) == []
 
@@ -225,7 +227,9 @@ def test_an_incomplete_rollback_keeps_the_recovery_files(tmp_path, monkeypatch):
             raise RuntimeError("setup failed")
     backups = _backups(tmp_path)
     assert len(backups) == 1
-    assert (backups[0] / "src" / "old.py").read_text() == "old\n"
+    _f = (backups[0] / "src" / "old.py")
+    _got = _f.read_text()
+    assert _got == "old\n"
 
 
 # ---- remembered install directory --------------------------------------------
