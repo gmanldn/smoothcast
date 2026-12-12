@@ -9,9 +9,9 @@ from __future__ import annotations
 
 import re
 
-_SXE = re.compile(r"(?P<show>.*?)[\s._-]*[Ss](?P<s>\d{1,2})[\s._-]*[Ee](?P<e>\d{1,3})(?:[\s._-]*(?:-|[Ee])[\s._-]*[Ee]?(?P<e2>\d{1,3}))?(?P<rest>.*)")
+_SXE = re.compile(r"(?P<show>.*?)[\s._-]*[Ss](?P<s>\d{1,2})[\s._-]*[Ee](?P<e>\d{1,4})(?!\d)(?:[\s._-]*(?:-|[Ee])[\s._-]*[Ee]?(?P<e2>\d{1,4})(?!\d))?(?P<rest>.*)")
 _NXN = re.compile(r"(?P<show>.*?)[\s._-]+(?P<s>\d{1,2})x(?P<e>\d{2,3})(?P<rest>(?:[\s._-].*)?)$", re.I)
-_LONG = re.compile(r"(?P<show>.*?)[\s._-]*Season[\s._-]*(?P<s>\d{1,2})[\s._-]*Episode[\s._-]*(?P<e>\d{1,3})(?P<rest>.*)", re.I)
+_LONG = re.compile(r"(?P<show>.*?)[\s._-]*Season[\s._-]*(?P<s>\d{1,2})[\s._-]*Episode[\s._-]*(?P<e>\d{1,4})(?!\d)(?P<rest>.*)", re.I)
 _ABS = re.compile(r"(?P<show>.*?[A-Za-z].*?)\s+-\s+(?P<e>\d{2,4})(?:v\d)?(?P<rest>(?:\s.*)?)$")
 _JUNK = re.compile(r"[\s._-]*(?:\d{3,4}p|x26[45]|h\.?26[45]|hevc|web[-.]?dl|webrip|bluray|brrip|hdtv|aac|ac3|dts|10bit|\[.*?\]|\(.*?\)).*$", re.I)
 _EXT = re.compile(r"\.(mkv|mp4|avi|m4v|mov|ts|webm)$", re.I)
