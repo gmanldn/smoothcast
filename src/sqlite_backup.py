@@ -35,7 +35,7 @@ def backup_database(source: Path | str, backup_dir: Path | str, *, keep: int = 3
     final = backup_dir / f"{source.name}.{stamp:015d}{SUFFIX}"
     partial = final.with_name(final.name + ".partial")
     try:
-        src = sqlite3.connect(f"file:{source}?mode=ro", uri=True, timeout=5.0)
+        src = sqlite3.connect(source.absolute().as_uri() + "?mode=ro", uri=True, timeout=5.0)
         try:
             dst = sqlite3.connect(partial)
             try:
