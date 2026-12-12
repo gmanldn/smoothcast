@@ -163,6 +163,18 @@ def test_redact_masks_url_credentials_and_bearer_tokens():
     assert "x=1" in text
 
 
+def test_redact_masks_quoted_and_json_style_secret_values():
+    cases = ['password="hunter2 and more"', '{"token": "abc123secret"}',
+             "api_key='k1k2k3'", "token: 'abc123secret'",
+             '{"client_secret":"abc123secret","ok":1}']
+    for line in cases:
+        out = diagnostics.redact(line)
+        for leaked in ("hunter2", "and more", "abc123secret", "k1k2k3"):
+            assert leaked not in out, (line, out)
+        assert "[redacted]" in out
+    assert diagnostics.redact('{"ok": "fine", "n": 1}') == '{"ok": "fine", "n": 1}'
+
+
 def test_redact_bounds_huge_input_without_leaking_cut_word():
     text = diagnostics.redact("word " * 200000 + "token=secretvalue")
     assert len(text) <= diagnostics.MAX_STRING + 1
