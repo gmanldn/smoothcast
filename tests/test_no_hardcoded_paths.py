@@ -6,14 +6,16 @@ from __future__ import annotations
 
 from pathlib import Path
 
-SRC = Path(__file__).resolve().parents[1] / "src"
+REPO = Path(__file__).resolve().parents[1]
+SRC = REPO / "src"
 ALLOWED = {
     "paths.py",
 }
 
 
 def _offenders() -> list[str]:
-    return sorted(p.name for p in SRC.glob("*.py")
+    # Root launchers (bounce.py, sc.py, ...) must not re-derive the app directory either.
+    return sorted(p.name for p in (*SRC.glob("*.py"), *REPO.glob("*.py"))
                   if "cast-control" in p.read_text(encoding="utf-8", errors="ignore"))
 
 

@@ -132,6 +132,14 @@ def _launch() -> None:
                      env={**os.environ, "SMOOTHCAST_UPDATE_APPLIED": "1", "SMOOTHCAST_NO_BROWSER": "1"})
 
 
+def _session_file() -> Path:
+    """The streamer's session record, resolved by the shared paths layer (#701)."""
+    if str(ROOT / "src") not in sys.path:
+        sys.path.insert(0, str(ROOT / "src"))
+    import paths
+    return paths.hls_cache_dir() / "session.json"
+
+
 def _saved_playback() -> bool:
     # A saved session can outlive its GUI process (for example during a crash
     # or a delayed shutdown callback). Its receiver/worker ownership may still
@@ -139,7 +147,7 @@ def _saved_playback() -> bool:
     # The normal stop path removes this file; stale or unreadable state is a
     # safe defer, not a reason to kill a stream whose owner is uncertain.
     try:
-        session = Path.home() / ".cache" / "cast-control" / "session.json"
+        session = _session_file()
         session.stat()
     except FileNotFoundError:
         return False
@@ -165,7 +173,7 @@ def qualified_handoff() -> bool:
     """
     try:
         import json
-        state = json.loads((Path.home() / ".cache" / "cast-control" / "session.json").read_text())
+        state = json.loads(_session_file().read_text())
         mode = state.get("mode")
         if mode == "direct":
             return True
