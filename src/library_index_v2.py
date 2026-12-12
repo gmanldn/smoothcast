@@ -167,6 +167,13 @@ def build_entry(folder: library_folders.LibraryFolder, rel: str, info: os.stat_r
     }
 
 
+def _log_scan_failure() -> None:
+    import error_log
+    error_log.log_throttled("library.scan_file", error_log.site_tag(error_log.SITE_OTHER)
+                            + "Library scan skipped a file after an unexpected error",
+                            code="runtime.background_job_failed")
+
+
 class LibraryIndexer:
     def __init__(self, db: Path = DEFAULT_DB, *, clock: Callable[[], float] = time.time,
                  busy: Callable[[], bool] = lambda: False,
@@ -471,7 +478,9 @@ class LibraryIndexer:
                 entry = build_entry(folder, rel, info, key, self.probe(path))
                 if signature(path.stat()) != signature(info):
                     continue  # do not attach facts to bytes changed during probing
-            except OSError:
+            except Exception as exc:  # noqa: BLE001 - one bad file must not abort the folder scan
+                if not isinstance(exc, OSError):
+                    _log_scan_failure()
                 continue
             with self._lock:
                 if unchanged:
