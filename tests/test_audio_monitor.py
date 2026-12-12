@@ -303,7 +303,7 @@ def test_real_ffmpeg_reports_independent_channel_peaks_through_the_meter(tmp_pat
         monitor.stop()
     detail = (f"analyzed_until history (s, pos)={history[-12:]}, final={monitor.analyzed_until}, "
               f"still running={running}, waited={time.monotonic() - began:.1f}s of 30s, "
-              f"ffmpeg={shutil.which('ffmpeg')}")
+              f"ffmpeg={shutil.which('ffmpeg')}, ffmpeg stderr={monitor.stderr_tail!r}")
     assert sample is not None, "no sample at 0.5 s: " + detail
     assert sample.out_peak_l is not None and sample.out_peak_r is not None, "missing channel peak: " + detail
     assert sample.out_peak_l - sample.out_peak_r == pytest.approx(20.0, abs=0.5)
@@ -312,3 +312,70 @@ def test_real_ffmpeg_reports_independent_channel_peaks_through_the_meter(tmp_pat
     meter.update(sample, now=0.0)
     payload = meter.payload(now=0.1)
     assert payload["peak_l"] - payload["peak_r"] == pytest.approx(20.0, abs=0.6)
+
+
+# -- filtergraph path escaping (Windows drive colon and backslashes) ----------------------
+
+def _graph_unescape(text: str) -> str:
+    """Undo one level of ffmpeg filtergraph escaping (backslash escapes the next char)."""
+    out, i = [], 0
+    while i < len(text):
+        if text[i] == "\\" and i + 1 < len(text):
+            i += 1
+        out.append(text[i])
+        i += 1
+    return "".join(out)
+
+
+def test_filter_path_escapes_a_windows_drive_path_for_both_parser_levels():
+    value = audio_monitor._filter_path(r"C:\Users\RUNNER~1\AppData\Local\Temp\cast-mon-x\in.txt")
+    # Parse as ffmpeg does: the graph parser unescapes once, then the option parser splits
+    # on ':' and unescapes again. The path must survive as one value with forward slashes.
+    option_text = _graph_unescape(value)
+    assert ":" not in option_text.replace("\\:", ""), option_text  # no bare option separator
+    assert _graph_unescape(option_text) == "C:/Users/RUNNER~1/AppData/Local/Temp/cast-mon-x/in.txt"
+
+
+def test_filter_path_leaves_a_posix_temp_path_byte_identical():
+    for path in ("/tmp/cast-mon-ab_1/in.txt", "/var/folders/xy/T/cast-mon-9/out.txt"):
+        assert audio_monitor._filter_path(path) == path
+
+
+def test_start_builds_the_filter_with_the_escaped_metadata_paths(tmp_path, monkeypatch):
+    seen = {}
+
+    class _Proc:
+        def poll(self):
+            return 0
+
+    def fake_popen(args, **_kw):
+        seen["args"] = args
+        return _Proc()
+
+    monkeypatch.setattr(audio_monitor.subprocess, "Popen", fake_popen)
+    colon_dir = tmp_path / "C:Temp"
+    colon_dir.mkdir()
+    monkeypatch.setattr(audio_monitor.tempfile, "mkdtemp", lambda prefix="": str(colon_dir))
+    monitor = AudioMonitor()
+    try:
+        monitor.start(tmp_path / "a.wav", [])
+    finally:
+        monitor.stop()
+    graph = seen["args"][seen["args"].index("-filter_complex") + 1]
+    assert "/C\\\\:Temp/in.txt:direct" in graph and "/C\\\\:Temp/out.txt:direct" in graph, graph
+
+
+def test_real_ffmpeg_writes_metadata_to_a_directory_whose_name_has_a_colon(tmp_path):
+    """A colon in the path (a drive letter on Windows) must not split the option; runs on POSIX."""
+    import shutil
+    import subprocess
+    import pytest
+    if not shutil.which("ffmpeg"):
+        pytest.skip("ffmpeg not installed")
+    target = tmp_path / "C:dir" / "in.txt"
+    target.parent.mkdir()
+    graph = ("[0:a]asetnsamples=1024,astats=metadata=1:reset=1,"
+             f"ametadata=mode=print:file={audio_monitor._filter_path(target)}:direct=1[o]")
+    run = subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=d=0.2", "-filter_complex", graph,
+                          "-map", "[o]", "-f", "null", "-"], capture_output=True, text=True, timeout=60)
+    assert run.returncode == 0 and "lavfi.astats" in target.read_text(), run.stderr
