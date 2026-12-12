@@ -165,8 +165,11 @@ def first_parent_peak(base: str) -> tuple[int, int, int]:
     if not rows or len(rows) > 50000 or any(not _SHA.fullmatch(row) for row in rows):
         raise VersionHistoryError("invalid first-parent version history")
     blobs = set()
-    for offset in range(0, len(rows), 100):
-        batch = rows[offset:offset + 100]
+    # Metadata-only responses are bounded even for SHA-256 repositories:
+    # a missing-path row is at most 88 bytes, so 512 rows fit in 64 KiB.
+    # Larger batches avoid starting a new Git process every 100 releases.
+    for offset in range(0, len(rows), 512):
+        batch = rows[offset:offset + 512]
         # Path-limited history includes deletion commits. Resolve each
         # immutable tree entry independently without losing the whole batch
         # when an older commit genuinely has no canonical version file.
