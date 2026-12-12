@@ -21,7 +21,7 @@ class SlowPoll(e2e.PortalClient):
         if path == "/api/uploads/target":
             self.asked += 1
             if self.asked <= self.refusals:
-                return 409, {"error": "No reachable room receiver."}, b""
+                return 409, {"error": "No reachable TV or speaker."}, b""
             return self.final
         self.played.append(body)
         return 200, {"ok": True}, b""

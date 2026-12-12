@@ -162,14 +162,14 @@ def test_early_dispatch_tracks_the_cast_and_dedupes_finalize(tmp_path):
     partial.write_bytes(b"abcd")
     payload = {"path": str(partial), "name": "film.mkv", "upload_id": upload_id}
     assert window._portal_handle("cast_upload", {**payload, "early": True}) == (
-        "Cast request submitted; receiver confirmation is pending.")
+        "Cast request submitted; the TV or speaker has not confirmed yet.")
     assert window.casts == [(str(partial), 0)]
     assert window.early_flags == [True]  # forced transcode, never direct-cast
     assert upload_id in window._portal_cast_uploads
     assert upload_id in window._portal_accepted_uploads
     # The finalize dispatch for the same upload is deduped, not cast again.
     assert window._portal_handle("cast_upload", {**payload, "early": False}) == (
-        "Cast request already submitted. Check Now Playing for receiver status.")
+        "Cast request already submitted. Check Now Playing for the TV or speaker status.")
     assert window.casts == [(str(partial), 0)]
 
 
@@ -308,9 +308,9 @@ def test_immediate_receiver_rejection_does_not_poison_upload_id(tmp_path):
     partial.write_bytes(b"abcd")
     payload = {"path": str(partial), "name": "film.mkv", "upload_id": upload_id}
     accepted_cast = window._cast_path
-    window._cast_path = lambda *_args: "Choose a room receiver before casting"
+    window._cast_path = lambda *_args: "Choose a TV or speaker before casting"
 
-    with pytest.raises(PortalRequestError, match="Choose a room receiver") as rejected:
+    with pytest.raises(PortalRequestError, match="Choose a TV or speaker") as rejected:
         window._portal_handle("cast_upload", {**payload, "early": True})
     assert rejected.value.status == 409
     assert upload_id not in window._portal_accepted_uploads
@@ -351,7 +351,7 @@ def test_failed_early_cast_fallback_clears_deduplication(tmp_path, raises):
     def rejected(*_args):
         if raises:
             raise RuntimeError("could not submit")
-        return "Choose a room receiver before casting"
+        return "Choose a TV or speaker before casting"
 
     window._cast_path = rejected
     if raises:

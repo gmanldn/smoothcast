@@ -347,7 +347,7 @@ def test_cast_is_rejected_while_a_command_is_in_flight(rig):
 def test_cast_without_a_receiver_is_rejected_before_any_work(rig):
     rig.device_name = "  "
     reason = rig._cast_path(pathlib.Path(rig.films[0]), 0.0)
-    assert reason == "Choose a room receiver before casting"
+    assert reason == "Choose a TV or speaker before casting"
     assert rig.toasts == [(reason, True)]
     assert (rig.busy, rig.async_.jobs, rig.cast.calls()) == (False, [], [])
 
