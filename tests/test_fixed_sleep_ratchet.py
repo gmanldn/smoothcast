@@ -25,6 +25,10 @@ ALLOWED = {
     # 250 ms steps of a bounded poll for the refused update requests, plus a 1.5 s settle for the
     # failed read to render (#3987).
     "test_major_browser_journeys_update.py": 2,
+    "test_major_browser_journeys_local_refresh.py": 1,  # negative hold: a late resume must not show up (1.5 s)
+    "test_major_browser_journeys_update_details.py": 2,  # negative holds: a ready/current update must not open the details unasked
+    "test_major_browser_journeys_update_reload.py": 1,  # negative hold: no automatic install may arrive (1.5 s)
+    "test_portal_local_listening_6382.py": 1,  # negative hold: a refused cross-origin source must stay unprocessed (#6382)
     "test_portal_guest_upload_smoke.py": 4,
     "test_portal_live_external.py": 2,
     "test_portal_queue_browser.py": 1,

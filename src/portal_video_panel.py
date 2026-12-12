@@ -168,7 +168,9 @@ def _local_console() -> str:
         '<span title="Current playback condition on this device">State <strong id="videoLocalState">Unavailable</strong></span>'
         '<span title="Current position in the local media timeline">Position <strong id="videoLocalPosition">Unavailable</strong></span>'
         '<span title="Duration reported by the local player; indefinite streams have no finite end">Duration <strong id="videoLocalDuration">Unavailable</strong></span>'
-        '<span title="Continuous downloaded media ahead of the playhead; gaps are excluded">Buffered ahead <strong id="videoLocalBuffer">Unavailable</strong></span></div>'
+        '<span title="Continuous downloaded media ahead of the playhead; gaps are excluded">Buffered ahead <strong id="videoLocalBuffer">Unavailable</strong></span>'
+        '<span title="Seekable interval containing the current position; gaps and other intervals are excluded">Seek window <strong id="videoLocalSeekWindow">Unavailable</strong></span>'
+        '<span title="Share of browser-reported video frames dropped since the current media load; not source frame rate">Frame loss <strong id="videoLocalFrameLoss">Unavailable</strong></span></div>'
         '<div class="video-tools" aria-label="Local picture presets">'
         '<button type="button" data-video-look="neutral" disabled title="Restore original colour values">Original</button>'
         '<button type="button" data-video-look="cinema" disabled title="Slightly lower saturation and lift contrast for films">Cinema</button>'
@@ -224,7 +226,30 @@ SCRIPT = r"""<script>
   const fire=(node,type)=>node.dispatchEvent(new Event(type,{bubbles:true}));
   const source=mine=>get(mine.dataset.videoMirror);
   const authorized=real=>!!host&&!host.hidden&&!!real&&!real.disabled&&!!real.dataset.bound;
-  const localReady=()=>!!video&&!video.hidden&&!!picture&&!picture.hidden&&video.videoWidth>0;
+  const localActive=()=>!!video&&!video.hidden;
+  const localReady=()=>localActive()&&!!picture&&!picture.hidden&&video.videoWidth>0;
+  const seconds=value=>Number.isFinite(value)&&value>=0?value.toFixed(1)+" s":"Unavailable";
+  function mediaRange(key,position){
+    if(!Number.isFinite(position)||position<0)return null;
+    try{
+      const ranges=video[key];
+      if(!ranges)return null;
+      for(let i=0;i<ranges.length;i++){
+        const start=ranges.start(i),end=ranges.end(i);
+        if(!Number.isFinite(start)||!Number.isFinite(end)||start<0||end<start)return null;
+        if(start<=position&&position<=end)return [start,end];
+      }
+      return [];
+    }catch(_error){return null}
+  }
+  function frameQuality(){
+    try{
+      const quality=video.getVideoPlaybackQuality?.();
+      const total=quality?.totalVideoFrames,dropped=quality?.droppedVideoFrames;
+      return Number.isSafeInteger(total)&&Number.isSafeInteger(dropped)&&
+        dropped>=0&&total>=dropped?[dropped,total]:null;
+    }catch(_error){return null}
+  }
   const shown=()=>dash.getAttribute("data-room-blade")==="videoPanel";
   let queued=false,resetting=false,resetError="";
   function request(){
@@ -257,34 +282,29 @@ SCRIPT = r"""<script>
       text(get(mine.id+"Value"),ready&&real?real.value:"—");
     }
     for(const button of looks)flag(button,"disabled",!ready);
+    const active=localActive(),metadata=active&&video.readyState>=1&&!video.error;
+    const quality=ready&&!video.error?frameQuality():null;
     let stats="Start Play Locally in Live to enable picture controls.";
-    if(ready){
+    if(active&&video.error)stats="Local playback error.";
+    else if(ready){
       stats=video.videoWidth+" × "+video.videoHeight+" · "+video.playbackRate+"×";
-      const quality=video.getVideoPlaybackQuality?.();
-      if(quality&&Number.isFinite(quality.totalVideoFrames)&&Number.isFinite(quality.droppedVideoFrames)){
-        stats+=" · "+quality.droppedVideoFrames+" dropped / "+quality.totalVideoFrames+" frames";
-      }
-    }
+      if(quality)stats+=" · "+quality[0]+" dropped / "+quality[1]+" frames";
+    }else if(active)stats="Local picture measurements are not available yet.";
     text(get("videoLocalStats"),stats);
-    const seconds=value=>Number.isFinite(value)&&value>=0?value.toFixed(1)+" s":"Unavailable";
-    const state=!ready?"Unavailable":video.error?"Playback error":video.ended?"Ended":video.seeking?"Seeking":
-      video.paused?"Paused":video.readyState<3?"Waiting for data":video.readyState>=3?"Playing":"Unavailable";
-    let ahead=null;
-    if(ready&&Number.isFinite(video.currentTime)&&video.buffered){
-      // Only count the contiguous range containing the current playhead.
-      // A future buffered island must not imply that playback can reach it.
-      for(let i=0;i<video.buffered.length;i++){
-        const start=video.buffered.start(i),end=video.buffered.end(i);
-        if(Number.isFinite(start)&&Number.isFinite(end)&&start<=video.currentTime&&video.currentTime<=end){
-          ahead=Math.max(0,end-video.currentTime);break;
-        }
-      }
-      if(ahead===null)ahead=0;
-    }
+    const state=!active?"Unavailable":video.error?"Playback error":video.readyState===0?"Loading metadata":
+      video.ended?"Ended":video.seeking?"Seeking":video.paused?"Paused":
+      video.readyState<3?"Waiting for data":video.readyState>=3?"Playing":"Unavailable";
+    const position=metadata?video.currentTime:NaN;
+    // Only count the contiguous range containing the current playhead.
+    const buffered=metadata?mediaRange("buffered",position):null;
+    const seekable=metadata?mediaRange("seekable",position):null;
+    const ahead=buffered===null?null:buffered.length?Math.max(0,buffered[1]-position):0;
     text(get("videoLocalState"),state);
-    text(get("videoLocalPosition"),ready?seconds(video.currentTime):"Unavailable");
-    text(get("videoLocalDuration"),ready?(video.duration===Infinity?"Indefinite":seconds(video.duration)):"Unavailable");
-    text(get("videoLocalBuffer"),ready&&ahead!==null?seconds(ahead):"Unavailable");
+    text(get("videoLocalPosition"),seconds(position));
+    text(get("videoLocalDuration"),metadata?(video.duration===Infinity?"Indefinite":seconds(video.duration)):"Unavailable");
+    text(get("videoLocalBuffer"),ahead===null?"Unavailable":seconds(ahead));
+    text(get("videoLocalSeekWindow"),seekable?.length?seconds(seekable[0])+" – "+seconds(seekable[1]):"Unavailable");
+    text(get("videoLocalFrameLoss"),quality&&quality[1]>0?(100*quality[0]/quality[1]).toFixed(1)+"%":"Unavailable");
   }
   function write(mine){
     const real=source(mine);
@@ -325,7 +345,7 @@ SCRIPT = r"""<script>
   for(const node of [host,picture,video])if(node)watch.observe(node,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:["hidden","disabled"]});
   if(host){host.addEventListener("input",request,true);host.addEventListener("change",request,true)}
   if(picture){picture.addEventListener("input",request,true);picture.addEventListener("change",request,true)}
-  if(video)for(const event of ["loadedmetadata","emptied","timeupdate","ratechange","resize","progress","waiting","playing","pause","seeking","seeked","ended","durationchange","error"])video.addEventListener(event,request);
+  if(video)for(const event of ["loadstart","loadedmetadata","loadeddata","canplay","emptied","timeupdate","ratechange","resize","progress","waiting","stalled","playing","pause","seeking","seeked","ended","durationchange","error"])video.addEventListener(event,request);
   new MutationObserver(request).observe(dash,{attributes:true,attributeFilter:["data-room-blade","hidden"]});
   request();
 })();

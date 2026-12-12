@@ -80,3 +80,46 @@ def test_idle_volume_slider_reaches_the_host_without_an_error():
             guest.assert_clean()
     finally:
         room.close()
+
+
+SETTLED = """() => { const c = document.getElementById('hostSettingsControls');
+  return c && !c.hidden && !c.querySelector('[id^=hostSetting-]:disabled'); }"""
+
+
+def test_guest_sees_the_computer_only_note_and_no_shaping_controls():
+    room = Room(SONGS)
+    try:
+        with chromium() as browser:
+            room.server.is_host_client = lambda client: False
+            guest = Guest(browser, room, "Guest", (1280, 900))
+            guest.open("audioPanel")
+            page = guest.page
+            page.wait_for_function("() => document.getElementById('audioVolumeText').textContent.trim() === '40%'")
+            assert page.locator("#audioShapingGuest").is_visible()
+            assert page.locator("#audioShaping").is_hidden() and page.locator("#audioShapingRest").is_hidden()
+            assert "settings_update" not in room.app.actions
+            guest.assert_clean()
+    finally:
+        room.close()
+
+
+def test_host_gets_shaping_controls_and_an_edit_lands_in_the_host_store():
+    room = Room(SONGS)
+    try:
+        with chromium() as browser:
+            room.server.is_host_client = lambda client: True  # the role is fixed at login
+            host = Guest(browser, room, "Host", (1280, 900))
+            host.open("advancedPanel")
+            host.page.wait_for_function(SETTLED, timeout=20000)
+            host.open("audioPanel")
+            page = host.page
+            page.wait_for_function("() => !document.getElementById('audioShaping').hidden", timeout=10000)
+            assert page.locator("#audioShapingGuest").is_hidden()
+            select = page.locator("#audioSetting-audio")
+            before = room.app.settings["audio"]
+            other = next(o for o in select.locator("option").evaluate_all("els => els.map(e => e.value)") if o != before)
+            select.select_option(other)
+            wait_until(lambda: room.app.settings["audio"] == other, "host store takes the Audio edit", pump=page)
+            host.assert_clean()
+    finally:
+        room.close()

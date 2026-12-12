@@ -126,7 +126,7 @@ def _deadline(cfg: dict, key: str) -> float:
 
 STRIP_MODES = ("autogain", "manual")   # Live master strip mode (#5044)
 STRIP_DB = 12.0                        # dB bound; mirrors tone_knobs.MAX_DB (tested)
-LOUDNESS_MODES = ("off", "programme", "album")
+LOUDNESS_MODES = ("off", "programme", "album", "streaming")
 
 
 @dataclass(frozen=True)
@@ -162,9 +162,19 @@ class AudioSettings:
     strip_top: float = 0.0
     strip_trim: float = 0.0
     compressor_preset: str = "legacy"
+    compressor_custom: tuple = ()  # (name, value) pairs; read only when preset is "custom" (#6225)
     eq_preset: str = "flat"        # parametric_eq preset name or "custom" (#6224)
     eq_bypass: bool = False
     eq_bands: tuple = field(default_factory=lambda: _eq_bands(None))  # custom curve; read only when eq_preset is "custom"
+
+    def compressor_values(self) -> dict | None:
+        """Dialogue compressor values for the chosen preset; None keeps the legacy chain."""
+        import dialogue_compressor
+        if self.compressor_preset == dialogue_compressor.CUSTOM:
+            return dialogue_compressor.clamp(dict(self.compressor_custom))
+        if self.compressor_preset in dialogue_compressor.PRESETS:
+            return dialogue_compressor.settings_for(self.compressor_preset)
+        return None
 
     def eq_curve(self) -> list[dict]:
         return [dict(band) for band in self.eq_bands]
@@ -190,8 +200,10 @@ class AudioSettings:
                    strip_top=_number(cfg, "strip_top", 0.0, -STRIP_DB, STRIP_DB),
                    strip_trim=_number(cfg, "strip_trim", 0.0, -STRIP_DB, STRIP_DB),
                    compressor_preset=(cfg.get("compressor_preset")
-                                      if cfg.get("compressor_preset") in ("legacy", *dialogue_compressor.PRESETS)
-                                      else "legacy"))
+                                      if cfg.get("compressor_preset") in (
+                                          "legacy", dialogue_compressor.CUSTOM, *dialogue_compressor.PRESETS)
+                                      else "legacy"),
+                   compressor_custom=tuple(dialogue_compressor.custom_from_config(cfg).items()))
 
 
 @dataclass(frozen=True)

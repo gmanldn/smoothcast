@@ -144,7 +144,7 @@ WORKFLOWS = (
     ("develop-regressions.yml", "Regressions / "),
     ("package.yml", "Regressions / Native artifact qualification (Linux, macOS, Windows and Wine) / "),
 )
-UNMAPPED_OK: tuple = ()  # lanes allowed to have data without a mapped job
+UNMAPPED_OK: tuple = ("Queue newest develop after qualification",)  # retired by #6461; history only
 SLACK_MIN = 15  # a job deadline may exceed its observed budget by this much, or triple it
 
 

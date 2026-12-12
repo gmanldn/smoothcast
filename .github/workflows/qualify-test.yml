@@ -758,6 +758,19 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
+      # Failing node IDs let a later automatic recovery prove exactly those tests
+      # green (#6861). Best effort: a lane without JUnit records no IDs.
+      - name: Download exact-SHA JUnit for failure identity
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: '*-${{ github.sha }}*'
+          path: ${{ runner.temp }}/latch-junit
+      - name: Fetch job step results to tell install outages from test failures
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" > "$RUNNER_TEMP/run-jobs.json"
       - name: Conclude the admitted cycle
         env:
           GH_TOKEN: ${{ github.token }}
@@ -771,7 +784,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/ci/promotion_github.py --repo "$GITHUB_REPOSITORY" conclude \
-            --sha "$GITHUB_SHA" --run-url "$RUN_URL" \
+            --sha "$GITHUB_SHA" --run-url "$RUN_URL" --junit-dir "$RUNNER_TEMP/latch-junit" --jobs-json "$RUNNER_TEMP/run-jobs.json" \
             --lane "regressions=$REGRESSIONS" --lane "verify=$VERIFY" \
             --lane "browser=$BROWSER" --lane "strict-release=$STRICT_RELEASE" \
             --promote "$PROMOTION" --red-recorded "${RED_RECORDED:-}" | tee -a "$GITHUB_STEP_SUMMARY"

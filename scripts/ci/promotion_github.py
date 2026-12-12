@@ -224,9 +224,71 @@ def resolve_blocker(api: Api, repo: str, number: int, sha: str) -> None:
 _LANE_KIND = {"failure": "test_failure", "cancelled": "cancelled", "skipped": "missing_evidence"}
 
 
+_LANE_PREFIX = (("regressions-", "regressions"), ("verify-", "verify"),
+                ("browser-journeys-", "browser"), ("browser-piece-", "browser"))
+_MAX_IDS = 200
+# Steps whose failure proves the runner could not fetch its toolchain, not that a
+# test failed. Anything else failing in a job keeps the lane a test failure.
+_INFRA_STEPS = frozenset({"Restore the Chromium browser download",
+                          "Install headless Chromium and its system packages"})
+_JOB_LANES = (("Browser shard", "browser"),)
+
+
+def infra_lanes(jobs: list) -> set:
+    """Lanes whose every failed job failed only at a toolchain-install step (#6861).
+
+    Missing step detail, a failed job outside the map, or any other failed step
+    keeps the lane a test failure; only wholly infrastructure lanes qualify.
+    """
+    verdict: dict = {}
+    for job in jobs:
+        if job.get("conclusion") != "failure":
+            continue
+        lane = next((lane for prefix, lane in _JOB_LANES if str(job.get("name", "")).startswith(prefix)), None)
+        if lane is None:
+            continue
+        failed = {s.get("name") for s in job.get("steps") or () if s.get("conclusion") == "failure"}
+        verdict[lane] = verdict.get(lane, True) and bool(failed) and failed <= _INFRA_STEPS
+    return {lane for lane, infra in verdict.items() if infra}
+
+
+def failing_ids(junit_dir: str) -> dict:
+    """Failing test node IDs per lane from downloaded JUnit artifacts (#6861).
+
+    Directory names select the lane; unreadable or oversized reports contribute
+    nothing, so a lane without parseable evidence keeps an empty list (and the
+    recovery policy then demands owner approval rather than guessing).
+    """
+    import xml.etree.ElementTree as ET
+    found: dict = {}
+    root = Path(junit_dir)
+    if not root.is_dir():
+        return found
+    for directory in sorted(d for d in root.iterdir() if d.is_dir() and not d.is_symlink()):
+        lane = next((lane for prefix, lane in _LANE_PREFIX if directory.name.startswith(prefix)), None)
+        if lane is None:
+            continue
+        for report in sorted(directory.glob("*.xml")):
+            try:
+                if report.is_symlink() or report.stat().st_size > 32 * 1024 * 1024:
+                    continue
+                cases = ET.parse(report).getroot().iter("testcase")
+                for case in cases:
+                    if case.find("failure") is None and case.find("error") is None:
+                        continue
+                    ident = f"{case.get('classname', '')}::{case.get('name', '')}".strip(":")
+                    ids = found.setdefault(lane, [])
+                    if ident and ident not in ids and len(ids) < _MAX_IDS:
+                        ids.append(ident)
+            except (OSError, ET.ParseError):
+                continue
+    return found
+
+
 def conclude(machine: ps.PromotionState, sha: str, lanes: dict, promote: str,
              red_recorded: bool = False, run_url: Optional[str] = None,
-             resolve: Optional[Callable[[int], None]] = None) -> str:
+             resolve: Optional[Callable[[int], None]] = None,
+             test_ids: Optional[dict] = None, infra: Optional[set] = None) -> str:
     """Latch on the first lane or promoter outcome that is not a success; release
     the reservation only after a confirmed, unreported-red promotion."""
     problems = [(name, _LANE_KIND.get(result, "missing_evidence"))
@@ -236,13 +298,26 @@ def conclude(machine: ps.PromotionState, sha: str, lanes: dict, promote: str,
     elif red_recorded:
         problems.append(("promotion", "test_failure"))
     for lane, kind in problems:
-        machine.record_failure(sha, kind, lane=lane, run_url=run_url)
+        if kind == "test_failure" and lane in (infra or ()):
+            kind = "missing_evidence"  # the runner never ran the tests; eligible for one infra retry
+        ids = (test_ids or {}).get(lane, ()) if kind == "test_failure" else ()
+        machine.record_failure(sha, kind, lane=lane, test_ids=ids, run_url=run_url)
     if problems:
         return "latched"
     released = machine.release(sha)
     if released.resolved_ticket is not None and resolve:
         resolve(released.resolved_ticket)
     return "released"
+
+
+def _read_jobs(path: str) -> list:
+    """Jobs from `gh api --paginate` output; unreadable evidence means no infra claim."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    pages = data if isinstance(data, list) else [data]
+    return [job for page in pages if isinstance(page, dict) for job in page.get("jobs") or ()]
 
 
 def gh_api(path: str, method: str = "GET", payload: Optional[dict] = None, ok_missing: bool = False):
@@ -295,6 +370,8 @@ def main(argv: Optional[list] = None, api: Api = gh_api) -> int:
     done.add_argument("--promote", required=True)
     done.add_argument("--red-recorded", default="")
     done.add_argument("--run-url")
+    done.add_argument("--jobs-json", help="GitHub run jobs payload; install-only failures become infrastructure evidence")
+    done.add_argument("--junit-dir", help="downloaded exact-SHA JUnit artifacts; failing IDs are recorded per lane")
     a = parser.parse_args(argv)
     gate = Gatekeeper(api, a.repo)
     machine = ps.PromotionState(gate.store, publish=gate.publish,
@@ -305,8 +382,11 @@ def main(argv: Optional[list] = None, api: Api = gh_api) -> int:
             print(f"admitted={'true' if admitted else 'false'}")
         elif a.cmd == "conclude":
             lanes = dict(item.split("=", 1) for item in a.lane)
+            ids = failing_ids(a.junit_dir) if a.junit_dir else None
+            jobs = _read_jobs(a.jobs_json) if a.jobs_json else []
             print(conclude(machine, a.sha, lanes, a.promote, a.red_recorded == "true", a.run_url,
-                           lambda n: resolve_blocker(api, a.repo, n, a.sha)))
+                           lambda n: resolve_blocker(api, a.repo, n, a.sha), ids,
+                           infra_lanes(jobs)))
         elif a.cmd in ("pull", "push"):
             _sync_files(gate, Path(a.dir), a.cmd)
         else:

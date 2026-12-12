@@ -1,6 +1,8 @@
 """Independent native browser preview; no room transport actions (#4420)."""
 from __future__ import annotations
 
+import portal_local_audio
+
 CSS = """
 #localPreview{grid-column:1/-1;min-width:0;display:grid;gap:8px}
 #localPreview[hidden],#localPreviewVideo[hidden],#localPreviewStop[hidden],#localPreviewPlay[hidden]{display:none}
@@ -112,6 +114,7 @@ HTML = """
 </div>
 <p class="field-hint">Display adjustments only; the original file and TV picture are unchanged.</p>
 </details>
+__SC_LOCAL_LISTENING__
 <p class="field-hint local-preview-hint">Local only · focus the video for Space/K, ←/→, M, F, R (replay dialogue) and 0–9 shortcuts.</p>
 </details>
 </div></div>
@@ -654,4 +657,5 @@ window.scLocalPreview={
 def panel_html() -> str:
     # Like the other inline components, retain an explicit script type.
     # The bare script tag is reserved for the room controller's test boundary.
-    return f'<style>{CSS}</style>{HTML}<script type="text/javascript">{SCRIPT}</script>'
+    markup = HTML.replace("__SC_LOCAL_LISTENING__", portal_local_audio.html())
+    return f'<style>{CSS}</style>{markup}<script type="text/javascript">{SCRIPT}</script>{portal_local_audio.assets()}'

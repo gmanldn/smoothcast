@@ -257,3 +257,90 @@ def test_audio_panel_plots_real_preset_response_and_host_controls():
     values = settings_catalog.host_setting_values({"eq_preset": "speech", "eq_bypass": True})
     assert values["eq_preset"] == "speech" and values["eq_bypass"] is True
     assert settings_catalog.host_setting_values({"eq_preset": "evil"})["eq_preset"] == "flat"
+
+# --- #6427 acceptance: regression, edge inputs, measured FFmpeg behaviour ------------------
+
+def _largest_boost_only(bands):
+    return -max([0.0] + [b["gain"] for b in eq.clamp(bands) if b["on"] and b["type"] in ("peak", "lowshelf", "highshelf")])
+
+
+def test_old_largest_boost_assumption_is_provably_insufficient_for_stacked_bells():
+    bands = STACKED_CURVES["triple stack"]
+    old = _largest_boost_only(bands)
+    assert old == -6.0
+    assert eq.headroom_db("custom", bands) < old - 5.0   # three coincident +6 dB bells need ~ -18 dB
+    assert _dense_peak_db(bands) <= 0.1
+    assert _dense_peak_db(bands) - (eq.headroom_db("custom", bands) - old) > 3  # old preamp left > +3 dB
+
+
+def test_disabled_zero_and_malformed_bands_add_no_attenuation():
+    junk = [eq.band("peak", 1000, 6, 2), dict(eq.band("peak", 1000, 12, 2), on=False),
+            eq.band("peak", 1000, 0, 2), {"type": "peak", "freq": "x", "gain": None, "q": float("nan")},
+            {"gain": float("inf")}, None, "bad"]
+    assert eq.headroom_db("custom", junk) <= 0.0
+    assert eq.filter_args("custom", junk)[0].startswith("volume=-")
+    assert eq.headroom_db("custom", [eq.band("peak", 1000, 6, 2)] + [eq.band("peak", 1000, 0)] * 5) == -6.0
+    assert eq.headroom_db("custom", junk[:1] + junk[1:3] * 2 + [eq.band("peak", 1000, 0)] * 2) == -6.0
+
+
+@pytest.mark.parametrize("count", [6, 7, 8, 9, 10])
+def test_arbitrary_band_counts_stay_under_unity_and_are_deterministic(count):
+    kinds = ["peak", "lowshelf", "highshelf", "peak"]
+    bands = [eq.band(kinds[i % 4], 80 * (1.9 ** i), 3 + i % 5, 0.5 + i % 4) for i in range(count)]
+    first = eq.headroom_db("custom", bands)
+    assert first == eq.headroom_db("custom", bands)
+    assert _dense_peak_db(bands) <= 0.15
+    assert eq.filter_args("custom", bands) == eq.filter_args("custom", list(bands))
+
+
+@pytest.mark.parametrize("rate", [8000, 11025, 22050, 44100, 48000, 88200, 96000, 192000])
+def test_nyquist_edge_rates_produce_finite_bounded_headroom(rate):
+    bands = [eq.band("highshelf", 20000, 12, 4.0), eq.band("peak", 19000, 9, 8.0)] + [eq.band("peak", 1000, 0)] * 4
+    curve = eq.response_db([100, 1000, 10000, 20000, rate / 2 - 1], "custom", bands, rate=rate)
+    assert all(math.isfinite(v) for v in curve)
+    assert math.isfinite(eq.headroom_db("custom", bands))
+
+
+def test_headroom_cost_is_a_fixed_budget_independent_of_gain_and_q():
+    import time
+    heavy = [eq.band("peak", 50 * (1.5 ** i), 15, 20.0) for i in range(10)]
+    start = time.perf_counter()
+    for _ in range(10):
+        eq.headroom_db("custom", heavy)
+    per_call = (time.perf_counter() - start) / 10
+    assert per_call < 0.25, per_call   # 10 bands x (96 + centres + 48) evaluations; generous CI budget
+
+
+def _ffmpeg_f32(filters, samples, channels=1):
+    data = struct.pack(f"<{len(samples)}f", *samples)
+    cmd = ["ffmpeg", "-v", "error", "-f", "f32le", "-ar", str(RATE), "-ac", str(channels), "-i", "-",
+           "-af", ",".join(filters or ["anull"]), "-f", "f32le", "-"]
+    out = subprocess.run(cmd, input=data, capture_output=True, check=True).stdout
+    return struct.unpack(f"<{len(out) // 4}f", out)
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("name", ["triple stack", "overlapping shelf and bell", "high-Q shelf overshoot"])
+def test_measured_tone_sweep_of_stacked_curves_stays_below_unity_on_real_ffmpeg(name):
+    bands = STACKED_CURVES[name]
+    args = eq.filter_args("custom", bands)
+    probes = [b["freq"] for b in bands if b["gain"]] + [50, 150, 400, 2500, 8000]
+    for freq in probes:
+        assert _gain_db(args, freq) <= 0.5, (name, freq)
+
+
+@needs_ffmpeg
+def test_impulse_is_finite_and_hot_stereo_multitone_does_not_clip_with_stacked_boosts():
+    bands = STACKED_CURVES["triple stack"]
+    args = eq.filter_args("custom", bands)
+    impulse = _ffmpeg_f32(args, [1.0] + [0.0] * 4095)
+    assert len(impulse) == 4096 and all(math.isfinite(v) for v in impulse)
+    # The steady-state bound is not a transient-peak guarantee, so an impulse is only checked
+    # for sanity here: the limiter downstream of the EQ keeps owning transient safety.
+    tones = (500.0, 1000.0, 2000.0)
+    n = RATE
+    left = [sum(math.sin(2 * math.pi * f * i / RATE) for f in tones) / len(tones) for i in range(n)]
+    right = [sum(math.sin(2 * math.pi * f * i / RATE + 1) for f in tones) / len(tones) for i in range(n)]
+    inter = [v for pair in zip(left, right) for v in pair]
+    out = _ffmpeg_f32(args, inter, channels=2)[RATE:]   # skip the settling second half
+    assert max(abs(v) for v in out) <= 1.0   # each tone's gain <= 1 and amplitudes sum to 1

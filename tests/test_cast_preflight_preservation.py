@@ -226,6 +226,48 @@ def test_incompatible_dlna_formats_preserve_previous_cast(monkeypatch):
     assert "no supported MP4 or MPEG-TS" in w.toast.call_args.args[0]
 
 
+def test_manual_master_eq_on_dlna_is_refused_before_handoff(monkeypatch):
+    """#6264: manual tone/trim needs the Cast encoder; DLNA must not silently ignore it."""
+    import audio_delay
+    import subtitle_delay
+
+    def run(work, *, done=None, failed=None, domain):
+        try:
+            result = work()
+        except UserFacingError as exc:
+            if failed is not None:
+                failed(exc.user_message)
+        else:
+            if done is not None and not isinstance(result, pathlib.Path):
+                raise AssertionError(f"manual master EQ reached DLNA handoff: {result!r}")
+
+    w, previous = window(device="DLNA · Living Room · 192.168.1.41", subs="off",
+                         dependencies={
+                             "Async": SimpleNamespace(run=run), "dlna": dlna,
+                             "UserFacingError": UserFacingError,
+                             "streamer": streamer, "subtitle_style": subtitle_style,
+                             "audio_delay": audio_delay, "subtitle_delay": subtitle_delay,
+                         })
+    renderer = dlna.Renderer("Living Room", "192.168.1.41", "", "", "")
+    w._dlna_renderer = mock.Mock(return_value=renderer)
+    w.np_meta = mock.Mock()
+    w._closing = False
+    w.cfg.update(direct=True, audio="original", strip_mode="manual", strip_bass=4.0)
+    previous.stop = mock.Mock()
+    monkeypatch.setattr(streamer, "ffprobe", lambda path, **_kwargs: object())
+    monkeypatch.setattr(streamer, "require_compatible_ffmpeg", lambda: None)
+    negotiate = mock.Mock()
+    monkeypatch.setattr(dlna, "negotiate_media_type", negotiate)
+
+    w._cast_path(pathlib.Path("/new-film.mp4"), 0.0)
+
+    negotiate.assert_not_called()
+    previous.stop.assert_not_called()
+    w._cast_failed.assert_not_called()
+    assert w.session is previous
+    assert "Manual master EQ requires a Cast encoder" in w.toast.call_args.args[0]
+
+
 def test_stop_cancels_cast_during_probe_before_stopping_previous_session(monkeypatch):
     import audio_delay
     import subtitle_delay

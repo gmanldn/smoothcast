@@ -32,6 +32,8 @@ TARGETS: dict[str, tuple[str, float]] = {
     "off": ("Off", 0.0),
     "programme": ("Programme (-16 LUFS)", -16.0),
     "album": ("Album (-18 LUFS)", -18.0),
+    # Custom streaming target (#6227); the EBU R128 programme default stays -16.
+    "streaming": ("Streaming (-14 LUFS)", -14.0),
 }
 DEFAULT = "off"
 TRUE_PEAK_DB = -1.5

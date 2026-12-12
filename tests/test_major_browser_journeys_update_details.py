@@ -73,7 +73,7 @@ def test_details_fit_a_phone_and_stay_text_only(monkeypatch):
             panel = ann.page.locator(PANEL)
             panel.wait_for(state="visible", timeout=5000)
             box = panel.bounding_box()
-            assert box["x"] >= 0 and box["x"] + box["width"] <= 360 and box["y"] + box["height"] <= 740, box
+            assert box["x"] >= 0 and box["x"] + box["width"] <= 360 and box["y"] + box["height"] <= 740, box  # layout-limit: 360x740 phone viewport this test runs at
             assert panel.locator("button, a, input").count() == 0, "the button stays the single update action"
             ann.assert_clean()
     finally:
