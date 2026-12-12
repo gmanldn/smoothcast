@@ -46,3 +46,10 @@ def test_local_video_policy_detects_regressions(original, replacement):
     assert mutated != markup
     with pytest.raises(AssertionError):
         _assert_local_policy(mutated)
+
+
+def test_local_player_records_first_frame_latency_locally():
+    markup = portal_local_preview.panel_html()
+    assert "dataset.firstFrameMs" in markup
+    assert '"loadeddata"' in markup
+    assert "/api/action" not in markup.split("firstFrameStart=performance.now()")[1][:200]
