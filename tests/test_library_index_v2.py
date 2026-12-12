@@ -398,3 +398,22 @@ def test_a_stopped_scan_still_commits_what_it_indexed(tmp_path):
     idx.scan_all()
     assert idx._conn.in_transaction is False
     assert idx.count() >= 3
+
+
+def test_database_open_uses_the_shared_bounded_connection_helper(tmp_path, monkeypatch):
+    import sqlite_busy
+
+    seen = []
+    real = sqlite_busy.connect_bounded
+
+    def spy(database, budget="background", **kwargs):
+        seen.append((budget, kwargs.get("check_same_thread")))
+        return real(database, budget, **kwargs)
+
+    monkeypatch.setattr(sqlite_busy, "connect_bounded", spy)
+    connection = li._open(tmp_path / "idx" / "library.db")
+    try:
+        assert seen == [("background", False)]
+        assert connection.execute("PRAGMA busy_timeout").fetchone()[0] == 5000
+    finally:
+        connection.close()
