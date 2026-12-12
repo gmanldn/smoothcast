@@ -70,6 +70,7 @@ py-modules = [
     "aspect_override",
     "async_jobs",
     "attempt_log",
+    "audio_chain",
     "audio_copy",
     "audio_delay",
     "audio_downmix",
