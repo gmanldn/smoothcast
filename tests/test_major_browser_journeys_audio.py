@@ -59,3 +59,24 @@ def test_volume_keys_reach_the_host_and_the_readout_follows_when_playing():
             guest.assert_clean()
     finally:
         room.close()
+
+
+def test_idle_volume_slider_reaches_the_host_without_an_error():
+    """Production lets an online receiver's volume change with nothing playing (#6547)."""
+    room = Room(SONGS)
+    try:
+        with chromium() as browser:
+            guest = Guest(browser, room, "Ann", (1280, 900))
+            guest.open("audioPanel")
+            page = guest.page
+            page.wait_for_function("() => document.getElementById('audioVolumeText').textContent.trim() === '40%'")
+            assert page.locator("#audioVolume").is_enabled()
+            page.locator("#audioVolume").focus()
+            page.keyboard.press("ArrowLeft")
+            wait_until(lambda: room.app.volume == 39, "idle host volume follows the slider", pump=page)
+            assert room.app.now_playing is None
+            page.wait_for_function("() => document.getElementById('audioVolumeText').textContent.trim() === '39%'",
+                                   timeout=10000)
+            guest.assert_clean()
+    finally:
+        room.close()
