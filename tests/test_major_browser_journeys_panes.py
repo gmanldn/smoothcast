@@ -22,7 +22,7 @@ def test_each_tab_shows_only_its_pane_and_does_not_drift():
         with chromium() as browser:
             page = Guest(browser, room, "Ann", (1280, 900)).page
             panes = page.evaluate("() => [...document.querySelectorAll('#dashboard > nav a')].map(a => a.getAttribute('href').slice(1))")
-            assert len(panes) == 8
+            assert len(panes) == 9
             for pane in panes:
                 page.locator(f'#dashboard > nav a[href="#{pane}"]').first.click()
                 page.wait_for_function(f"() => document.getElementById('dashboard').getAttribute('data-room-blade') === '{pane}'")
@@ -45,7 +45,7 @@ def test_every_pane_uses_the_same_available_workspace(width):
             page = guest.page
             panes = page.locator("#dashboard > nav a").evaluate_all(
                 "links => links.map(a => a.getAttribute('href').slice(1))")
-            assert panes == ["homePanel", "queuePanel", "mediaPanel", "audioPanel", "peoplePanel",
+            assert panes == ["homePanel", "queuePanel", "mediaPanel", "audioPanel", "videoPanel", "peoplePanel",
                              "findPanel", "meshPanel", "advancedPanel"]
             dashboard = page.locator("#dashboard")
             main = page.locator("main").first

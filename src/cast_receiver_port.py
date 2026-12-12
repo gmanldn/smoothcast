@@ -26,6 +26,7 @@ import error_log
 import headless_pace
 import headless_position
 import streamer
+import settings
 from pychromecast_backend import PyChromecastBackend
 
 DEFAULT_APP = "CC1AD845"  # the default media receiver
@@ -70,6 +71,7 @@ class CastReceiverPort:
         self.host, self.port = host, int(port)
         self.name = f"{host}:{port}"
         self._cfg = dict(config_defaults.DEFAULTS if cfg is None else cfg)
+        self._audio_settings = None
         self._session_factory = session_factory
         self._backend_factory = backend_factory
         self._backend: Any = None
@@ -167,6 +169,10 @@ class CastReceiverPort:
         finally:
             self._loaded.set()
 
+    def bind_audio_settings(self, provider):
+        """Read host-owned audio settings on each new encoder, not on every meter tick."""
+        self._audio_settings = provider
+
     def _load(self, media: str, start: float) -> bool:
         # The owner arms cancellation before handing the LOAD to the worker.
         # Standalone synchronous callers retain the original probe contract.
@@ -175,6 +181,9 @@ class CastReceiverPort:
         if cancel is not None and cancel.is_set():
             return False
         try:
+            live = self._audio_settings() if self._audio_settings is not None else {}
+            cfg = {**self._cfg, **live}
+            audio = settings.AudioSettings.from_config(cfg)
             info = streamer.ffprobe(pathlib.Path(media), **cancel_kw)
             if cancel is not None and cancel.is_set():
                 return False  # preserve any previous stream for ordered shutdown
@@ -198,13 +207,13 @@ class CastReceiverPort:
         session = None
         try:
             session = self._session_factory()
-            cfg = self._cfg
             quality = self.pace.quality(media, cfg["quality"])  # lighter once stepped down
             session.start_transcode(
                 info, start, device=device, quality=quality, audio_profile=cfg["audio"],
                 subs_file=None, burn_subs=False,
                 title=str(getattr(info, "title", "") or "").strip() or pathlib.Path(media).stem,
-                device_ip=self.host, **cancel_kw)
+                device_ip=self.host, audio_gain_db=audio.gain, audio_loudness=audio.loudness,
+                music_autogain=audio.music_autogain, master_strip=audio, **cancel_kw)
         except Exception:  # noqa: BLE001 - any engine failure is a refused LOAD, never a daemon crash
             error_log.log("Headless receiver load failed", exc_info=True, code="cast.backend_failure")
             # Startup may have created an encoder, HLS server or helper before

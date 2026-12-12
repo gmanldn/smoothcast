@@ -26,6 +26,14 @@ PRESETS: dict[str, tuple[str, dict[str, float]]] = {
                                     knee_db=3, mix=1.0, makeup_db=4)),
     "warm": ("Warm", dict(threshold_db=-20, ratio=2.0, attack_ms=30, release_ms=300,
                           knee_db=6, mix=0.8, makeup_db=2)),
+    "cinema": ("Cinema", dict(threshold_db=-15, ratio=2.5, attack_ms=25, release_ms=350,
+                                knee_db=4, mix=0.85, makeup_db=2)),
+    "late_night": ("Late night", dict(threshold_db=-32, ratio=5, attack_ms=5, release_ms=250,
+                                      knee_db=6, mix=1.0, makeup_db=5)),
+    "spoken_word": ("Spoken word", dict(threshold_db=-26, ratio=4, attack_ms=8, release_ms=120,
+                                        knee_db=3, mix=1.0, makeup_db=4)),
+    "music_gentle": ("Music gentle", dict(threshold_db=-12, ratio=1.5, attack_ms=40, release_ms=400,
+                                          knee_db=4, mix=0.6, makeup_db=1)),
 }
 PROFILES = ("original", "dialogue", "night")
 PROFILE_PRESET = {"dialogue": "broadcast", "night": "custom"}
@@ -55,6 +63,21 @@ def settings_for(preset, custom=None) -> dict[str, float]:
 def is_neutral(settings) -> bool:
     values = clamp(settings)
     return values["ratio"] <= 1.0 or values["threshold_db"] >= 0.0 or values["mix"] <= 0.0
+
+
+def static_gain_db(settings, input_db: float) -> float:
+    """Steady-state gain change (dB, makeup and mix included, output gain excluded) for a tone at
+    ``input_db`` dBFS: the textbook soft-knee curve that acompressor's static response follows."""
+    values = clamp(settings)
+    if is_neutral(values):
+        return 0.0
+    over, knee, slope = input_db - values["threshold_db"], values["knee_db"], 1 - 1 / values["ratio"]
+    if knee > 0 and abs(over) <= knee / 2:
+        reduction = slope * (over + knee / 2) ** 2 / (2 * knee)
+    else:
+        reduction = slope * over if over > 0 else 0.0
+    wet = 10 ** ((values["makeup_db"] - reduction) / 20.0)
+    return 20 * math.log10(values["mix"] * wet + (1 - values["mix"]))
 
 
 def filter_args(settings=None, limiter: bool = True) -> list[str]:

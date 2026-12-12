@@ -32,6 +32,7 @@ WAITING = {
 
 CHECK_UNREACHABLE = "Could not reach the update server. Check this computer's internet connection."
 STAGE_DISK = "There is not enough disk space to download the update. Free some space, then check again."
+STAGE_READONLY = "The update folder is read-only, so the update could not be downloaded. Make it writable, then check again."
 STAGE_SIGNATURE = "The update is not signed by a trusted key, so it was not installed."
 STAGE_NETWORK = "The update could not be downloaded. SmoothCast will try again."
 STAGE_OTHER = "The update was downloaded but could not be prepared. SmoothCast will try again."
@@ -64,8 +65,10 @@ def _chain(exc: BaseException):
 def stage_failure(exc: BaseException) -> str:
     """Why a newer build could not be made ready, without the exception's own text."""
     links = list(_chain(exc))
-    if any(isinstance(link, OSError) and link.errno == errno.ENOSPC for link in links):
+    if any(isinstance(link, OSError) and link.errno in (errno.ENOSPC, errno.EDQUOT) for link in links):
         return STAGE_DISK
+    if any(isinstance(link, OSError) and link.errno == errno.EROFS for link in links):
+        return STAGE_READONLY
     if any("signature" in str(link).lower() for link in links
            if type(link).__name__ in _SAFE_REASON_TYPES):
         return STAGE_SIGNATURE

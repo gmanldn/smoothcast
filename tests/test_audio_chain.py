@@ -37,3 +37,32 @@ def test_limiter_is_dropped_when_not_requested_or_when_nothing_is_active():
     assert audio_chain.compose(limiter=True) == []
     chain = audio_chain.from_settings(compressor={"threshold_db": -24, "ratio": 3}, limiter=False)
     assert dialogue_compressor.LIMITER not in chain
+
+
+def test_speech_stage_sits_between_eq_and_compressor_and_is_neutral_by_default():
+    assert audio_chain.from_settings(deess=0, normalise_peak=0) == []
+    comp = {"threshold_db": -24, "ratio": 3}
+    chain = audio_chain.from_settings(deess=0.6, normalise_peak=0.5, compressor=comp)
+    kinds = [part.split("=")[0] for part in chain]
+    assert kinds.index("deesser") < kinds.index("speechnorm") < kinds.index("acompressor")
+    assert chain[-1] == audio_chain.LIMITER
+    eq = audio_chain.from_settings(eq_name="custom", deess=0.6,
+                                   eq_custom=[parametric_eq.band("peak", 1000, 6)] + [parametric_eq.band("peak", 3000, 0)] * 5)
+    assert [p.split("=")[0] for p in eq].index("volume") < [p.split("=")[0] for p in eq].index("deesser")
+
+
+def test_full_chain_runs_in_real_ffmpeg_keeps_length_and_bounds_peak():
+    import shutil
+    import struct
+    import subprocess
+    import pytest
+    if not shutil.which("ffmpeg"):
+        pytest.skip("ffmpeg not installed")
+    chain = audio_chain.from_settings(deess=0.8, normalise_peak=0.9, max_gain_db=24,
+                                      compressor={"threshold_db": -24, "ratio": 3})
+    cmd = ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=300:sample_rate=48000:duration=2",
+           "-af", ",".join(["volume=8"] + chain), "-f", "s16le", "-ac", "1", "-"]
+    data = subprocess.run(cmd, capture_output=True, check=True).stdout
+    samples = struct.unpack(f"<{len(data) // 2}h", data)
+    assert abs(len(samples) - 96000) <= 1024              # no dropped or added audio
+    assert max(abs(v) for v in samples) / 32768.0 <= 0.99  # limiter holds the ceiling

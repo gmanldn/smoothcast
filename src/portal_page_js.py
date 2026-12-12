@@ -1883,7 +1883,8 @@ function renderHostSettings(values){
     input.disabled=false;
     if(!input.dataset.bound){input.dataset.bound="1";input.addEventListener("change",()=>saveHostSetting(key,input))}
   }
-  window.scAudioTabSync?.(); // #5522: the Audio tab mirrors these inputs
+  window.scAudioTabSync?.(); // The media panes mirror these inputs.
+  window.scVideoTabSync?.();
 }
 async function loadHostSettings(){
   if(hostSettingsLoaded||hostSettingsLoading||!csrf||stalePage||Date.now()<hostSettingsRetryAt)return;
@@ -1910,7 +1911,7 @@ async function loadHostSettings(){
   }finally{hostSettingsLoading=false}
 }
 async function saveHostSetting(key,input){
-  if(stalePage||!csrf)return;
+  if(stalePage||!csrf)return false;
   window.scMarkDraft?.(input);
   input.disabled=true;$("hostSettingsStatus").textContent="Saving host setting…";
   const value=input.type==="checkbox"?input.checked:input.value;
@@ -1919,8 +1920,22 @@ async function saveHostSetting(key,input){
     renderHostSettings(data.settings);
     if(data.settings&&Object.prototype.hasOwnProperty.call(data.settings,key))window.scDraftSaved?.(input);
     $("hostSettingsStatus").textContent="Saved on this computer. Changes apply to its interface immediately.";
-  }catch(error){$("hostSettingsStatus").textContent=error.message||"Could not save this setting.";input.disabled=false}
+    return true;
+  }catch(error){$("hostSettingsStatus").textContent=error.message||"Could not save this setting.";input.disabled=false;return false}
 }
+// Serial picture resets reuse the exact same authorized save path. Stop on failure.
+window.scSavePictureDefaults=async (entries)=>{
+  if(!hostSettingsLoaded||stalePage||!csrf||$("hostSettingsControls")?.hidden)return false;
+  const allowed=new Set(["picture_brightness","picture_contrast","picture_saturation","picture_hue"]);
+  for(const [key,value] of entries){
+    const input=$("hostSetting-"+key);
+    if(!allowed.has(key)||!input||input.disabled||!input.dataset.bound)return false;
+    if(Number(input.value)===Number(value))continue;
+    input.value=value;
+    if(!await saveHostSetting(key,input))return false;
+  }
+  return true;
+};
 // Settings sub-navigation, one section at a time, and filter (#3148). Only Settings selectors; every
 // section stays in the document (hidden by class), so no control is ever removed.
 (()=>{
@@ -3611,7 +3626,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
   let lastNavigatedHash=null;
   function syncRoomBlade(navigate=false){
     const target=$(location.hash.slice(1));
-    const owner=target&&dash.contains(target)&&target.closest("#homePanel,#queuePanel,#findPanel,#mediaPanel,#audioPanel,#peoplePanel,#meshPanel,#advancedPanel");
+    const owner=target&&dash.contains(target)&&target.closest("#homePanel,#queuePanel,#findPanel,#mediaPanel,#audioPanel,#videoPanel,#peoplePanel,#meshPanel,#advancedPanel");
     const blade=owner&&owner.parentElement===dash?owner:null;
     const selected=blade?blade.id:"";
     const previous=dash.getAttribute("data-room-blade")||"";
@@ -3630,7 +3645,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     }
     if(navigate&&!dash.hidden&&blade&&target){
       if((blade===target||["uploadCard","queuePanel","playback","screensPanel"].includes(target.id))&&!target.contains(document.activeElement)){
-        const heading=$(target.id==="queuePanel"?"queueHeading":target.id==="uploadCard"?"uploadHeading":target.id==="playback"?"playbackHeading":selected==="homePanel"?"homeHeading":selected==="findPanel"?"findHeading":selected==="peoplePanel"?"peopleHeading":target.id==="screensPanel"?"screensPanelHeading":selected==="audioPanel"?"audioHeading":selected==="meshPanel"?"meshTitle":selected==="advancedPanel"?"roomSettingsHeading":"localLiveHeading");
+        const heading=$(target.id==="queuePanel"?"queueHeading":target.id==="uploadCard"?"uploadHeading":target.id==="playback"?"playbackHeading":selected==="homePanel"?"homeHeading":selected==="findPanel"?"findHeading":selected==="peoplePanel"?"peopleHeading":target.id==="screensPanel"?"screensPanelHeading":selected==="audioPanel"?"audioHeading":selected==="videoPanel"?"videoHeading":selected==="meshPanel"?"meshTitle":selected==="advancedPanel"?"roomSettingsHeading":"localLiveHeading");
         if(heading&&heading.focus)heading.focus({preventScroll:true});
       }
     }

@@ -75,6 +75,7 @@ _STORAGE_PARTIAL_SUFFIX = ".storage-partial"
 
 ANNOUNCE_TTL_SECONDS = 15 * 60
 ANNOUNCE_MAX = 100
+ANNOUNCE_MAX_OWNERS = 256
 # Start casting while a large upload is still arriving, once this much is
 # buffered. FFmpeg transcodes with ``-readrate``, so on a LAN the transfer
 # stays well ahead of playback and never catches the end of the file.
@@ -1313,10 +1314,14 @@ class UploadManager:
                 rows.append({"name": name, "size": size, "audio": audio,
                              "queue": bool(item.get("queue", True))})
         with self._lock:
+            now = self._clock()
+            for stale in [k for k, (expiry, _rows) in self._announced.items() if expiry <= now]:
+                del self._announced[stale]
+            self._announced.pop(key, None)
             if rows:
-                self._announced[key] = (self._clock() + ANNOUNCE_TTL_SECONDS, rows)
-            else:
-                self._announced.pop(key, None)
+                self._announced[key] = (now + ANNOUNCE_TTL_SECONDS, rows)
+                while len(self._announced) > ANNOUNCE_MAX_OWNERS:
+                    del self._announced[next(iter(self._announced))]   # oldest announcement first
         return len(rows)
 
     def attach_index(self, owner: str, upload_id: str, index) -> bool:

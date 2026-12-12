@@ -12,26 +12,11 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
+from sqlite_backup_restore import SUFFIX as SUFFIX
+from sqlite_backup_restore import _verify as _verify
+from sqlite_backup_restore import list_backups as list_backups
+from sqlite_backup_restore import restore_database as restore_database
 from store import promote_file
-
-SUFFIX = ".bak"
-
-
-def _verify(path: Path) -> bool:
-    try:
-        db = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
-        try:
-            return db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
-        finally:
-            db.close()
-    except sqlite3.Error:
-        return False
-
-
-def list_backups(source: Path, backup_dir: Path) -> list[Path]:
-    """Published backups of ``source``, oldest first."""
-    return sorted(Path(backup_dir).glob(f"{Path(source).name}.*{SUFFIX}"))
-
 
 def backup_database(source: Path | str, backup_dir: Path | str, *, keep: int = 3,
                     busy: Callable[[], bool] | None = None,

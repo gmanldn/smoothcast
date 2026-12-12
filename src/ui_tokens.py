@@ -43,6 +43,7 @@ ROOM_SECTIONS = (
     {"key": "find", "label": "Find", "icon": "system-search-symbolic", "web": "findPanel", "gtk": None, "gap": "GTK searches from the queue toolbar, no Find tab"},
     {"key": "media", "label": "Media", "icon": "folder-videos-symbolic", "web": "mediaPanel", "gtk": None, "gap": "GTK has no pooled media view; it plays from the queue and Find"},
     {"key": "audio", "label": "Audio", "icon": "audio-volume-high-symbolic", "web": "audioPanel", "gtk": None, "gap": "GTK keeps audio in Preferences and Cast Control, no Audio tab"},
+    {"key": "video", "label": "Video", "icon": "video-display-symbolic", "web": "videoPanel", "gtk": None, "gap": "GTK keeps video in Preferences, no Video tab"},
     {"key": "mesh", "label": "Mesh", "icon": "network-server-symbolic", "web": "meshPanel", "gtk": "room"},
     {"key": "devices", "label": "Devices", "web_label": "Screens", "icon": "video-display-symbolic", "web": "screensPanel", "web_nav": False, "gtk": "devices"},
     {"key": "people", "label": "Room", "icon": "network-workgroup-symbolic", "web": "peoplePanel", "gtk": "room"},
@@ -73,6 +74,7 @@ _NAV_PATHS = {
     "find": "M21 21l-4.5-4.5M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0z",
     "media": "M3 5h18v14H3zM7 5v14M17 5v14M3 10h4M17 10h4M3 14h4M17 14h4",
     "audio": "M4 9v6M8 6v12M12 3v18M16 7v10M20 10v4",
+    "video": "M3 5h13v14H3zM16 10l5-3v10l-5-3z",
     "mesh": "M12 7v4M5 17l5-4M19 17l-5-4M12 3a2 2 0 1 0 0 4 2 2 0 0 0 0-4M5 17a2 2 0 1 0 0 4 2 2 0 0 0 0-4M19 17a2 2 0 1 0 0 4 2 2 0 0 0 0-4M12 11a2 2 0 1 0 0 4 2 2 0 0 0 0-4",
     "devices": "M3 4h18v13H3zM12 17v4M8 21h8",
     "settings": "M4 6h16M4 12h16M4 18h16M8 4v4M15 10v4M10 16v4",
@@ -89,7 +91,7 @@ def web_room_nav_html() -> str:
     """Generate browser room navigation from the shared room-section model."""
     links = []
     # Browser order is owner-defined; leave the legacy GTK sequence intact.
-    order = ("home", "queue", "media", "audio", "people", "find", "mesh", "devices", "settings")
+    order = ("home", "queue", "media", "audio", "video", "people", "find", "mesh", "devices", "settings")
     sections = {item["key"]: item for item in ROOM_SECTIONS}
     for key in order:
         item = sections[key]

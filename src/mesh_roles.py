@@ -25,6 +25,7 @@ import sqlite3
 import stat
 
 from mesh_ports import Clock, TimerHandle
+from sqlite_busy import connect_bounded
 
 
 @dataclass(frozen=True)
@@ -349,8 +350,10 @@ class DurableVoter:
         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
             raise ValueError("vote database must be a regular, unlinked file")
         # Never implicitly create or reset election state on restart.
-        db = sqlite3.connect(self.path.as_uri() + "?mode=rw", uri=True,
-                             isolation_level=None, timeout=0.25)
+        # Vote RPCs answer inside election timing: fail closed fast, never
+        # block on a locked ballot (#5758, interactive budget).
+        db = connect_bounded(self.path.as_uri() + "?mode=rw", "interactive",
+                             uri=True, isolation_level=None)
         try:
             db.execute("PRAGMA synchronous=EXTRA")
         except sqlite3.Error:

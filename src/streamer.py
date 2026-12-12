@@ -34,6 +34,7 @@ from media_probe_runner import (
 )
 
 import audio_chain
+import dialogue_compressor
 import audio_copy
 import audio_downmix
 import cache_policy
@@ -280,6 +281,12 @@ def audio_filters(profile: str, gain_db: float = 0.0,
     return filters
 
 
+def dialogue_preset(audio: settings.AudioSettings | None) -> dict | None:
+    """Resolve an explicit preset; None retains the original multiband chain."""
+    name = audio.compressor_preset if audio is not None else "legacy"
+    return dialogue_compressor.settings_for(name) if name in dialogue_compressor.PRESETS else None
+
+
 def master_strip_filters(audio: settings.AudioSettings | None) -> list[str]:
     """Manual master shaping; the legacy/default mode leaves playback unchanged."""
     if audio is None or audio.strip_mode != "manual":
@@ -300,7 +307,7 @@ def state_master_strip(state) -> settings.AudioSettings:
     return settings.AudioSettings.from_config({
         key: getattr(state, key, default) for key, default in (
             ("strip_mode", "autogain"), ("strip_bass", 0.0), ("strip_mid", 0.0),
-            ("strip_top", 0.0), ("strip_trim", 0.0))
+            ("strip_top", 0.0), ("strip_trim", 0.0), ("compressor_preset", "legacy"))
     })
 
 
@@ -1612,6 +1619,7 @@ class SessionState:
     strip_mid: float = 0.0
     strip_top: float = 0.0
     strip_trim: float = 0.0
+    compressor_preset: str = "legacy"
 
 
 def load_session() -> SessionState | None:
@@ -1747,8 +1755,10 @@ class Session:
         hls_url = state.stream_url if state.mode == "transcode" else ""
         self._playlist_name, self._segment_pattern = _hls_names_from_url(hls_url)
         self._init_name = _hls_init_from_url(hls_url)
-        self.audio_chain = (audio_filters(state.audio, state.audio_gain_db, state.audio_loudness)
-                            + master_strip_filters(state_master_strip(state)))
+        saved_audio = state_master_strip(state)
+        self.audio_chain = (audio_filters(state.audio, state.audio_gain_db, state.audio_loudness,
+                                          dialogue_preset(saved_audio))
+                            + master_strip_filters(saved_audio))
         def recovered(pid: int, role: str, created_at: float):
             if (type(created_at) not in (int, float)
                     or not math.isfinite(created_at) or created_at <= 0
@@ -2559,7 +2569,8 @@ class Session:
             args += ["-map", "[v]"]
         downmix = (audio_downmix.downmix_filter(audio_track.channels, audio_track.layout, audio_profile)
                    if audio_track is not None else None)
-        profile_filters = AUDIO_FILTERS.get(audio_profile) or []
+        compressor = dialogue_preset(strip)
+        profile_filters = audio_filters(audio_profile, compressor=compressor)
         music_autogain_active = (
             bool(music_autogain) and media.is_audio_only
             and loudness.normalize(audio_loudness) == loudness.DEFAULT
@@ -2584,7 +2595,7 @@ class Session:
             filters = list(profile_filters)
             filters.append(loudness.music_filter(music_analysis))
         else:
-            filters = audio_filters(audio_profile, effective_gain, audio_loudness)
+            filters = audio_filters(audio_profile, effective_gain, audio_loudness, compressor)
         if downmix:
             filters = [downmix] + filters  # matrix first, then gain/compressor
         if audio_track is not None:
@@ -2742,6 +2753,7 @@ class Session:
             music_autogain_measured=music_analysis is not None,
             strip_mode=strip.strip_mode, strip_bass=strip.strip_bass,
             strip_mid=strip.strip_mid, strip_top=strip.strip_top, strip_trim=strip.strip_trim,
+            compressor_preset=strip.compressor_preset,
             audio_track_index=audio_track_index,
             subs=str(subs_file or ""), burn_subs=burn_subs,
             embedded_subtitle_index=(embedded_subtitle_index if embedded_subtitle_index is not None else -1),

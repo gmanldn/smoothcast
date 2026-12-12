@@ -26,15 +26,16 @@ Rules for new or changed connections:
 | `src/media_knowledge.py` | persistent media knowledge | 0.15 s rw, ro reads | `sqlite_busy.connect_bounded("interactive")`, observed |
 | `src/external_metadata_cache.py` | external metadata cache | 0.15 s rw, ro reads | `sqlite_busy.connect_bounded("interactive")` |
 | `src/mesh_cache.py` | mesh cache | 5 s (`connect_bounded` background) | WAL, synchronous=NORMAL, observed |
-| `src/mesh_roles.py` | mesh roles | default | synchronous=EXTRA; budget to classify |
+| `src/mesh_roles.py` | mesh roles (vote ballot) | 0.15 s | `sqlite_busy.connect_bounded("interactive")`, fail closed, synchronous=EXTRA |
 | `src/replica_store.py` | mesh replica | 5 s | `sqlite_busy.connect_bounded("background")`, observed |
 | `src/library_index.py` | library index v1 | 5 s (`connect_bounded` background) | busy_timeout=5000 |
 | `src/library_index_v2.py` | library index v2 | 5 s | `sqlite_busy.connect_bounded("background")` |
 | `src/importers.py` | foreign DB import | default | read-only |
 | `src/diagnostics.py` | diagnostics probe | default | read-only / :memory: |
 | `src/sqlite_busy.py` | shared bounded connect helper | named budget | adopted per owner |
-| `src/sqlite_backup.py` | backup/verify | 5 s | read-only source |
+| `src/sqlite_backup.py` | backup/verify/restore | 5 s | read-only source; restore moves the damaged db aside, never deletes |
 | `src/sqlite_maintenance.py` | passive WAL checkpoint, optimize | 0.15 s (`connect_bounded` interactive) | deferred under playback pressure, lock reported not raised |
+| `src/transfer_journal.py` | resumable transfer committed offsets (wired into `transfer_session.Transfers`) | 5 s (`connect_bounded` background) | WAL, synchronous=FULL; only confirmed-durable offsets |
 
-Follow-up slices: classify `mesh_roles`, `importers`, `diagnostics` budgets;
+Follow-up slices: classify `importers`, `diagnostics` budgets;
 shared connect helper adopted by one owner at a time with contention tests.

@@ -21,7 +21,7 @@ FILL = """() => {
   const set = (key, value) => { const n = document.getElementById('hostSetting-' + key);
     n.disabled = false; if (n.type === 'checkbox') n.checked = !!value; else n.value = value; };
   set('strip_mode', 'manual'); set('strip_bass', '3'); set('strip_mid', '0'); set('strip_top', '-1.5'); set('strip_trim', '0');
-  set('audio', 'dialogue'); set('audio_gain', '6'); set('audio_loudness', 'off'); set('music_autogain', true);
+  set('audio', 'dialogue'); set('compressor_preset', 'legacy'); set('audio_gain', '6'); set('audio_loudness', 'off'); set('music_autogain', true);
   set('preferred_audio_languages', 'en, ja'); set('language_overrides', '');
   document.getElementById('hostSettingsStatus').textContent = 'Saved on this computer.';
 }"""
@@ -280,3 +280,50 @@ def test_gain_reduction_needle_needs_the_capability_and_matching_fences(tab):
     page.evaluate("renderLevels(null)")
     page.evaluate("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
     assert _reduction_state(page)["hidden"] and _reduction_state(page)["text"] == "Unavailable"
+
+
+def test_compressor_presets_use_real_settings_and_show_the_actual_parameters(tab):
+    page = tab(1440, 1000, "dark")
+    selector = page.locator("#audioSetting-compressor_preset")
+    assert selector.input_value() == "legacy"
+    assert page.locator("#audioPresetDetails").is_hidden()
+    selector.select_option("broadcast")
+    assert page.evaluate("window.audioSaved") == [["compressor_preset", "broadcast"]]
+    page.locator("#audioPreset-broadcast").wait_for(state="visible")
+    assert "-24 dB" in page.locator("#audioPreset-broadcast").inner_text()
+    assert "3.5:1" in page.locator("#audioPreset-broadcast").inner_text()
+    selector.select_option("warm")
+    page.locator("#audioPreset-broadcast").wait_for(state="hidden")
+    page.locator("#audioPreset-warm").wait_for(state="visible")
+    assert "2:1" in page.locator("#audioPreset-warm").inner_text()
+    selector.select_option("late_night")
+    page.locator("#audioPreset-late_night").wait_for(state="visible")
+    assert "5:1" in page.locator("#audioPreset-late_night").inner_text()
+    page.locator("#audioSetting-audio").select_option("night")
+    page.locator("#audioPresetDetails").wait_for(state="hidden")
+
+
+@pytest.mark.parametrize("width", [320, 768, 1280])
+def test_console_modules_follow_approved_order_without_overflow_and_meters_are_labelled(tab, width):
+    page = tab(width, 900, "dark")
+    page.evaluate("renderLevels({l:-30,r:-12,peak_l:-20,peak_r:-6,floor:-60,clip:false})")
+    page.wait_for_function("() => document.getElementById('audioMeter').classList.contains('live')")
+    seen = page.evaluate("""() => {
+      const box = id => document.getElementById(id).closest('section').getBoundingClientRect().toJSON();
+      const m = {eq: box('audioToneHeading'), comp: box('audioVoiceHeading'), master: box('audioNowHeading'), settings: box('audioLanguageHeading')};
+      const meter = side => { const n = document.getElementById('audioTrack' + side);
+        return {role: n.getAttribute('role'), label: n.getAttribute('aria-label'), now: n.getAttribute('aria-valuenow')}; };
+      return {m, l: meter('L'), r: meter('R'), sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth};
+    }""")
+    m = seen["m"]
+    assert seen["sideways"] <= 0, seen
+    assert seen["l"] == {"role": "meter", "label": "Left channel output level", "now": "50"}, seen
+    assert seen["r"] == {"role": "meter", "label": "Right channel output level", "now": "80"}, seen
+    assert m["settings"]["top"] >= m["master"]["bottom"] - 1, seen
+    if width < 760:  # one column: tone, compressor, master, settings
+        assert m["eq"]["bottom"] <= m["comp"]["top"] + 1 and m["comp"]["bottom"] <= m["master"]["top"] + 1, seen
+    else:  # master module sits to the right of the EQ and compressor
+        assert m["eq"]["right"] <= m["master"]["left"] + 1 and m["comp"]["right"] <= m["master"]["left"] + 1, seen
+    page.evaluate("renderLevels(null)")
+    page.wait_for_function("() => !document.getElementById('audioMeter').classList.contains('live')")
+    assert page.evaluate("document.getElementById('audioTrackL').hasAttribute('aria-valuenow')") is False
