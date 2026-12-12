@@ -79,15 +79,15 @@ def test_room_sections_exist_on_the_web_surface():
 def test_web_nav_orders_media_third_with_settings_last():
     nav = ui_tokens.web_room_nav_html()
     assert re.findall(r'href="#([^"]+)"', nav) == [
-        "homePanel", "queuePanel", "mediaPanel", "audioPanel", "peoplePanel", "findPanel",
+        "homePanel", "queuePanel", "mediaPanel", "audioPanel", "videoPanel", "peoplePanel", "findPanel",
         "meshPanel", "advancedPanel",
     ]
     assert nav in portal._HTML
-    assert nav.count('class="sc-nav-icon"') == 8
-    assert nav.count('aria-hidden="true" focusable="false"') == 8
+    assert nav.count('class="sc-nav-icon"') == 9
+    assert nav.count('aria-hidden="true" focusable="false"') == 9
     assert "ui-rounded" not in ui_tokens.FONT_FAMILY
     # Live and Queue remain first; Media immediately follows Queue.
-    assert nav.index(">Queue</a>") < nav.index(">Media</a>") < nav.index(">Audio</a>") < nav.index(">Room</a>") < nav.index(">Find</a>")
+    assert nav.index(">Queue</a>") < nav.index(">Media</a>") < nav.index(">Audio</a>") < nav.index(">Video</a>") < nav.index(">Room</a>") < nav.index(">Find</a>")
     assert nav.endswith(">Settings</a></nav>")
     assert [key for key, _, _ in ui_tokens.gtk_panel_tabs()] == [
         "queue", "room", "devices", "settings", "info",

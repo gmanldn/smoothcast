@@ -58,10 +58,11 @@ STYLE = r"""<style>
 #audioPanel .audio-card{break-inside:avoid;margin:0 0 var(--sc-space-md);padding:var(--sc-space-md);border:1px solid var(--line);border-radius:var(--sc-radius-md);background:var(--card);min-width:0}
 #audioPanel .audio-card h3{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--sc-space-sm);margin:0 0 var(--sc-space-xs);font-size:1rem}
 #audioPanel .audio-card>p{margin:0 0 var(--sc-space-md);color:var(--muted);font-size:.84rem;line-height:1.45}
-#audioPanel .audio-row{display:grid;gap:var(--sc-space-xs);margin:0 0 var(--sc-space-md);padding:0 0 var(--sc-space-md);border-bottom:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
+#audioPanel .audio-row{display:grid;gap:var(--sc-space-xs);margin:0 0 var(--sc-space-sm);padding:0 0 var(--sc-space-sm);border-bottom:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
 #audioPanel .audio-row:last-child,#audioPanel .audio-row:last-of-type{margin-bottom:0;padding-bottom:0;border-bottom:0}
 #audioPanel .audio-row-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--sc-space-xs) var(--sc-space-sm)}
 #audioPanel .audio-row strong{font-size:.9rem;font-weight:650}
+#audioPanel .audio-help summary{cursor:pointer;color:var(--muted);font-size:.77rem}
 #audioPanel .audio-row small{color:var(--muted);font-size:.78rem;line-height:1.4;overflow-wrap:anywhere}
 #audioPanel .audio-when{flex:none;padding:0 var(--sc-space-sm);border:1px solid var(--line);border-radius:var(--sc-radius-pill);color:var(--muted);font-size:.68rem;font-weight:600;line-height:1.7;white-space:nowrap}
 #audioPanel .audio-when.now{border-color:color-mix(in srgb,var(--accent) 60%,var(--line));color:var(--text)}
@@ -182,16 +183,37 @@ def when(item: dict) -> tuple[str, bool]:
 def _mirror(key: str) -> str:
     item = settings_catalog.HOST_CONTROLS[key]
     ident, source, hint = f"audioSetting-{key}", f"hostSetting-{key}", f"audioSetting-{key}-help"
-    common = f'id="{ident}" data-audio-mirror="{source}" aria-describedby="{hint}" disabled'
     title = escape(PLAIN_TITLES.get(key) or cast(str, item["title"]))
-    help_text = escape(f'{item["description"]} {item["apply_timing"]}')
+    reason = settings_catalog.ADVANCED_SETTING_REASONS.get(key, "")
+    usage = {
+        "audio": "Choose Original for fidelity, Dialogue for unclear speech, or Night when loud peaks disturb others.",
+        "compressor_preset": "Choose gentle compression for music and stronger compression for dialogue in noisy rooms.",
+        "strip_mode": "Choose Manual to enable individual tone controls; leave Autogain for unattended playback.",
+        "strip_bass": "Reduce boom on small speakers or lift thin bass; large boosts reduce headroom.",
+        "strip_mid": "Lift speech presence or reduce harsh midrange; start with small changes.",
+        "strip_top": "Lift dull recordings or reduce hiss and sibilance; avoid large boosts.",
+        "strip_trim": "Reduce overall level to preserve headroom after EQ boosts.",
+        "preferred_audio_languages": "Set preferred spoken language order; blank respects the source default.",
+    }.get(key, "")
+    default = item["default"]
+    if item["kind"] == "choice":
+        default = next(label for label, value in settings_catalog._choices_for(key, item) if value == default)
+    elif item["kind"] == "boolean":
+        default = "On" if default else "Off"
+    elif item["kind"] in ("languages", "overrides"):
+        default = "file default"
+    help_text = escape(" ".join(str(value) for value in (
+        item["description"], f"Default: {default}.", item["apply_timing"], reason, usage
+    ) if value))
+    common = (f'id="{ident}" data-audio-mirror="{source}" aria-describedby="{hint}" '
+              f'title="{help_text}" disabled')
     label, now = when(item)
     badge = f'<span class="audio-when{" now" if now else ""}">{escape(label)}</span>'
     kind = item["kind"]
     if kind == "boolean":
         return (f'<div class="audio-row"><div class="audio-row-head"><label class="audio-check" for="{ident}">'
                 f'<input {common} type="checkbox"><strong>{title}</strong></label>{badge}</div>'
-                f'<small id="{hint}">{help_text}</small></div>')
+                f'<details class="audio-help"><summary>Help</summary><small id="{hint}">{help_text}</small></details></div>')
     if kind == "number":
         low = float(cast(float, item.get("min", 0.0)))
         high = float(cast(float, item.get("max", 24.0)))
@@ -204,7 +226,7 @@ def _mirror(key: str) -> str:
         centre = " centre" if low < 0 < high else ""
         control = (f'<div class="audio-fader{centre}">'
                    f'<input type="range" data-audio-range="{ident}" {bounds} value="{max(low, min(high, 0.0)):g}" '
-                   f'aria-label="{title} slider" aria-describedby="{hint}" disabled>'
+                   f'aria-label="{title} slider" aria-describedby="{hint}" title="{help_text}" disabled>'
                    f'<input {common} type="number" inputmode="decimal" {bounds}></div>')
     elif kind in ("languages", "overrides"):
         limit = 200 if kind == "languages" else 2000
@@ -215,7 +237,7 @@ def _mirror(key: str) -> str:
             for label, value in settings_catalog._choices_for(key, item))
         control = f"<select {common}>{options}</select>"
     return (f'<div class="audio-row"><div class="audio-row-head"><label for="{ident}"><strong>{title}</strong></label>'
-            f'{badge}</div>{control}<small id="{hint}">{help_text}</small></div>')
+            f'{badge}</div>{control}<details class="audio-help"><summary>Help</summary><small id="{hint}">{help_text}</small></details></div>')
 
 
 def _tone_graph() -> str:
@@ -588,7 +610,7 @@ SCRIPT = r"""<script>
     request();
   });
   for(const mine of mirrors)mine.addEventListener("change",()=>{
-    const theirs=get(mine.dataset.audioMirror);if(!theirs||theirs.disabled)return;
+    const theirs=get(mine.dataset.audioMirror),host=get("hostSettingsControls");if(!host||host.hidden||!theirs||theirs.disabled)return;
     if(mine.type==="checkbox")theirs.checked=mine.checked;else theirs.value=mine.value;
     fire(theirs,"change");request();
   });
