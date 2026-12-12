@@ -172,3 +172,17 @@ def test_step_preset_wraps_both_ways_and_recovers_from_custom():
         cur = eq.step_preset(cur)
         seen.append(cur)
     assert sorted(seen) == sorted(eq.ORDER)
+
+
+@pytest.mark.parametrize("off", [False, 0, 0.0, None, "false", "off"])
+def test_a_band_stored_as_off_in_any_common_encoding_stays_off(off):
+    # Persisted JSON/settings may carry 0 or "false"; only a missing flag means on.
+    loud = dict(eq.band("peak", 1000, 9), on=off)
+    assert eq.clamp_band(loud)["on"] is False
+    assert eq.filter_args("custom", [loud] + [eq.band("peak", 300, 0)] * 5) == []
+
+
+@pytest.mark.parametrize("on", [True, 1, "true", "on"])
+def test_a_band_flagged_on_or_without_a_flag_stays_on(on):
+    assert eq.clamp_band({"type": "peak", "gain": 9, "on": on})["on"] is True
+    assert eq.clamp_band({"type": "peak", "gain": 9})["on"] is True
