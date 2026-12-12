@@ -415,7 +415,8 @@ def test_play_key_enqueues_then_plays_the_local_result_and_hides_paths(tmp_path)
     host._enqueue = lambda paths: host.queue.extend(paths)
     host._cast_path = lambda p, start: cast.append((str(p), start)) or None
     message = host._portal_queue_action("play_key", {"key": "opaque"})
-    assert message == "Playback requested; waiting for the room receiver."
+    assert message == "Playback requested; waiting for the TV or speaker."
+    assert "receiver" not in message.lower()  # guests see this text (#599)
     assert path in host.queue and cast == [(path, 0.0)]
 
 
@@ -582,3 +583,18 @@ def test_remote_copy_retains_placement_after_queue_changes(tmp_path, placement, 
     assert host.now_playing == "/private/two.mkv"
     assert host._portal_copy_status()[0]["stage"] == "ready"
     assert room_events.replay(host._room_service.queue.log).items == expected
+
+
+def test_every_playback_requested_reply_uses_plain_guest_words():
+    """#599: the cached-source reply (not reached by the host fakes above) is plain too.
+
+    Source-text guard (tight to the literal layout) because that branch needs a
+    mesh cache fake to reach through the action.
+    """
+    import re
+    import cast_portal_queue
+
+    source = Path(cast_portal_queue.__file__).read_text(encoding="utf-8")
+    replies = re.findall(r'f?"Playback requested[^"]*"', source)
+    assert len(replies) >= 3
+    assert not [r for r in replies if "receiver" in r.lower()]
