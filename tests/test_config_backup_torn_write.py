@@ -6,7 +6,7 @@ from pathlib import Path
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-import config_control  # noqa: E402
+import config_control
 
 ORIGINAL = b'{"quality": "high", "padding": "' + b"x" * 4096 + b'"}'
 
