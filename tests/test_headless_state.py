@@ -159,3 +159,23 @@ def test_profile_checkpoint_save_reports_the_durability_result(tmp_path, monkeyp
     monkeypatch.undo()
     assert checkpoint.save() is True
     assert (tmp_path / "room.json").exists()
+
+
+def test_restore_reports_items_the_room_refused_and_lists_only_those_it_kept(tmp_path):
+    first, second, third = _media(tmp_path, "one.wav", "two.wav", "three.wav")
+    path = tmp_path / "room-checkpoint.json"
+    room_checkpoint.write_checkpoint(path, [first, second, third])
+    owner = headless_owner.HeadlessOwner()
+    real = owner.room.command
+
+    def refuse_second(command):
+        if command.get("item") == second:
+            return {"ok": False, "reason": "journal_unavailable"}
+        return real(command)
+
+    owner.room.command = refuse_second
+    offer = headless_state.QueueCheckpoint(owner, path).restore()
+    assert [row["item"] for row in owner.room.snapshot()["queue"]["items"]] == [first, third]
+    assert offer["restored"] == 2 and offer["unavailable"] == 0
+    assert offer["rejected"] == 1                       # the user is told one item did not come back
+    assert offer["items"] == ["one.wav", "three.wav"]   # and the list names only what is queued

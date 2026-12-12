@@ -94,15 +94,22 @@ class QueueCheckpoint:
             return self.offer
         if not saved.items and not saved.unavailable:
             return None
-        restored = 0
+        restored = rejected = 0
+        kept = list(saved.items)
         if not self.queue:
+            kept = []
             for item in saved.items:
                 result = self.owner.room.command(
                     {"kind": "add", "key": secrets.token_hex(8), "item": item})
-                restored += bool(result["ok"])
+                if result["ok"]:
+                    kept.append(item)
+            restored = len(kept)
+            rejected = len(saved.items) - restored
         self._recovered_names = dict(saved.display_names)
         # The restored queue is what is on disk now: do not rewrite it unchanged.
         self._room_checkpoint_last = tuple(self.queue)
         self.offer = {"restored": restored, "unavailable": saved.unavailable,
-                      "items": [Path(item).name for item in saved.items], "error": None}
+                      "items": [Path(item).name for item in kept], "error": None}
+        if rejected:
+            self.offer["rejected"] = rejected  # refused by the room: reported, never silent
         return self.offer
