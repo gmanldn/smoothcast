@@ -112,7 +112,7 @@ def snapshot(db=None, log=None):
     now = int(time.time())
     target = Path(db) if db is not None else install_store.database_path()
     result = {"observed_at": now,
-            "build_sha": sha if re.fullmatch(r"[0-9a-f]{40}", sha) else "",
+            "build_sha": sha if isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{40}", sha) else "",
             "activity": {k: min(2000, v) for k, v in counts.items() if k in EVENTS},
             "control_timing": _control_timing(db, observed_at=now),
             "command_timing": developer_command_telemetry.read(target, now),
