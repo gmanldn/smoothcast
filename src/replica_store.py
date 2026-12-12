@@ -13,6 +13,7 @@ import time
 from typing import Any
 
 import paths
+import sqlite_busy
 from sqlite_observe import metrics as db_metrics
 from store import is_sqlite_corruption
 
@@ -115,7 +116,7 @@ class ReplicaStore:
             return self._connect()
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.path, timeout=5, check_same_thread=False)
+        conn = sqlite_busy.connect_bounded(self.path, "background", check_same_thread=False)
         if os.name == "posix":
             try:
                 os.chmod(self.path, 0o600)
