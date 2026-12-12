@@ -188,7 +188,7 @@
   "headless_position.py": 124,
   "headless_recovery.py": 70,
   "headless_restart.py": 29,
-  "headless_state.py": 108,
+  "headless_state.py": 115,
   "hls_cache_migration.py": 133,
   "hls_copy_plan.py": 48,
   "hls_pause_recovery.py": 57,
@@ -285,7 +285,7 @@
   "mesh_file_wire.py": 199,
   "mesh_files.py": 168,
   "mesh_heartbeat.py": 242,
-  "mesh_http.py": 486,
+  "mesh_http.py": 536,
   "mesh_library.py": 392,
   "mesh_membership.py": 582,
   "mesh_model.py": 795,
@@ -339,7 +339,7 @@
   "paths.py": 100,
   "peer_discovery.py": 231,
   "peer_protocol.py": 150,
-  "person_resume.py": 116,
+  "person_resume.py": 148,
   "photo_slideshow.py": 154,
   "picture_adjustments.py": 92,
   "pid_probe.py": 47,
@@ -507,7 +507,7 @@
   "restart_intent.py": 90,
   "retry_component.py": 46,
   "room_activity.py": 100,
-  "room_checkpoint.py": 152,
+  "room_checkpoint.py": 157,
   "room_checkpoint_ui.py": 87,
   "room_event_replay.py": 77,
   "room_events.py": 267,
@@ -630,6 +630,6 @@
   "win_console.py": 36,
   "zoom_pan.py": 78
  },
- "src_lines": 122683,
+ "src_lines": 122777,
  "src_modules": 627
 }

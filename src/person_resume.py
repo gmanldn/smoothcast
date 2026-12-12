@@ -8,6 +8,7 @@ Guests never write. Max 500 per resident, least-recently-updated evicted.
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 
 import store
@@ -31,6 +32,7 @@ def _key(r: dict) -> tuple:
 class ResumeStore:
     def __init__(self, node_id: str, data: dict | None = None, path: Path | None = None) -> None:
         self.node, self.records = node_id, (data or {})
+        self.forgotten: dict[str, float] = {}               # resident -> forget time; peers cannot resurrect older rows
         self.path = Path(path) if path else None
         if self.path:
             self._load()
@@ -42,7 +44,9 @@ class ResumeStore:
         try:
             with self.path.open("rb") as stream:
                 raw = stream.read(MAX_FILE_BYTES + 1)
-            rows = json.loads(raw.decode("utf-8"))["records"] if len(raw) <= MAX_FILE_BYTES else []
+            doc = json.loads(raw.decode("utf-8")) if len(raw) <= MAX_FILE_BYTES else {}
+            self.apply_tombstones(doc.get("forgotten") or {}, save=False)
+            rows = doc["records"] if doc else []
             if isinstance(rows, list):
                 self.apply(rows, limit=MAX_LOAD_ROWS, save=False)
         except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
@@ -50,10 +54,12 @@ class ResumeStore:
 
     def _save(self) -> None:
         if self.path:
-            store.Store(self.path).write({"version": 1, "records": self.delta()})   # atomic, owner-only
+            store.Store(self.path).write({"version": 1, "records": self.delta(), "forgotten": self.forgotten})   # atomic, owner-only
 
     def record(self, resident: str | None, content_key: str, pos: float, dur: float, now: float) -> bool:
         if not resident or not content_key or dur <= 0:     # guests / unknown people never write
+            return False
+        if now <= self.forgotten.get(resident, -1.0):
             return False
         rows = self.records.setdefault(resident, {})
         if pos < MIN_POS or pos >= dur * NEAR_END:
@@ -94,6 +100,8 @@ class ResumeStore:
                 continue
             if rec["dur"] <= 0 or not 0 <= rec["pos"] <= rec["dur"]:
                 continue
+            if rec["updated_at"] <= self.forgotten.get(res, -1.0):
+                continue
             rows = self.records.setdefault(res, {})
             cur = rows.get(ck)
             if cur is None or _key(rec) > _key(cur):
@@ -104,9 +112,33 @@ class ResumeStore:
             self._save()
         return changed
 
-    def forget_resident(self, resident: str) -> None:
-        if self.records.pop(resident, None) is not None:
+    def forget_resident(self, resident: str, now: float | None = None) -> None:
+        """Drop a resident and tombstone them so older peer rows are not re-applied."""
+        at = time.time() if now is None else float(now)
+        self.forgotten[resident] = max(at, self.forgotten.get(resident, 0.0))
+        self.records.pop(resident, None)
+        self._save()
+
+    def apply_tombstones(self, tombs: dict, save: bool = True) -> int:
+        """Merge a peer's forgotten map (max time wins) and purge rows it covers."""
+        changed = 0
+        for res, at in list(tombs.items())[:MAX_LOAD_ROWS]:
+            try:
+                res, at = str(res), float(at)
+            except (TypeError, ValueError):
+                continue
+            if at <= self.forgotten.get(res, -1.0):
+                continue
+            self.forgotten[res] = at
+            rows = self.records.get(res, {})
+            for k in [k for k, v in rows.items() if v.get("updated_at", 0) <= at]:
+                del rows[k]
+            if not rows:
+                self.records.pop(res, None)
+            changed += 1
+        if changed and save:
             self._save()
+        return changed
 
     def prompt(self, resident: str | None, content_key: str) -> str | None:
         r = self.get(resident, content_key)
