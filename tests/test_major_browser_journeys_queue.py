@@ -440,3 +440,33 @@ def test_a_queue_upload_reserves_host_storage_with_exactly_one_request():
             guest.assert_clean()
     finally:
         room.close()
+
+
+IDLE_REVIEW_HIDDEN = r"""() => ['videoFile','uploadQueue','uploadButton','uploadSelectionSummary','musicFolderPick']
+  .every(id => !document.getElementById(id).checkVisibility({visibilityProperty: true}))"""
+
+
+def test_the_idle_review_oracle_detects_a_visible_open_help_and_an_active_review():
+    """Negative controls for the ``idleReviewHidden`` oracle (#5246): it must turn False when
+    the controls it names are genuinely visible, so a closed-but-laid-out ``<details>`` cannot
+    pass it by accident and a regression that always reports hidden cannot go unseen."""
+    room = Room([])
+    try:
+        with chromium() as browser:
+            ann = Guest(browser, room, "Ann", (320, 800))
+            ann.open("queuePanel")
+            page = ann.page
+            assert page.evaluate(IDLE_REVIEW_HIDDEN) is True
+            summary = page.locator("#queueHelp > summary")
+            summary.press("Enter")  # genuinely open Help reveals the music-folder route
+            assert page.evaluate(IDLE_REVIEW_HIDDEN) is False
+            summary.press("Enter")
+            assert page.evaluate(IDLE_REVIEW_HIDDEN) is True
+            with page.expect_file_chooser() as chosen:  # an active review shows its summary and button
+                page.locator("#openUploadEntry").press("Enter")
+            chosen.value.set_files({"name": "review.mp4", "mimeType": "video/mp4", "buffer": b"review"})
+            page.locator("#uploadSelectionSummary").wait_for(state="visible")
+            assert page.evaluate(IDLE_REVIEW_HIDDEN) is False
+            ann.assert_clean()
+    finally:
+        room.close()
