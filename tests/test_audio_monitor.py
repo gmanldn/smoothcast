@@ -203,3 +203,14 @@ class AudioMonitorReadBoundsTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_reader_parses_per_channel_peak_levels(tmp_path):
+    import audio_monitor
+    path = tmp_path / "m.txt"
+    path.write_text("frame:0 pts:0 pts_time:0.0\nlavfi.astats.1.Peak_level=-3.5\n"
+                    "lavfi.astats.2.Peak_level=-inf\n")
+    reader = audio_monitor._Reader(path)
+    reader.poll()
+    reader.finish()
+    assert reader.records[0]["pl"] == -3.5 and reader.records[0]["pr"] == audio_monitor.FLOOR_DB

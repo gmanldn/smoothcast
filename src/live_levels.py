@@ -92,7 +92,7 @@ class Meter:
     def _reset_state(self) -> None:
         self._l = self._r = self._floor
         self._peak_l = self._peak_r = self._floor
-        self._peak_at = 0.0
+        self._peak_at_l = self._peak_at_r = 0.0
         self._clip_at: float | None = None
         self._updated: float | None = None
         self._dynamics: dict | None = None
@@ -131,13 +131,18 @@ class Meter:
                     self._dynamics["capabilities"]["gain_reduction_db"] = True
                 if fence:
                     self._dynamics.update(fence)
-        peak_l, peak_r = max(peak, left), max(peak, right)
-        # A real hold: a quieter window keeps the tick until PEAK_HOLD_S passes;
-        # only a louder one (or an expired hold) moves it and restarts the hold.
-        if (moment - self._peak_at > PEAK_HOLD_S
-                or max(peak_l, peak_r) >= max(self._peak_l, self._peak_r)):
-            self._peak_l, self._peak_r = peak_l, peak_r
-            self._peak_at = moment
+        # Per-channel sample peaks when the monitor reports them; otherwise the
+        # overall peak bounds both channels (never an invented lower value).
+        peak_l, peak_r = (
+            _clamp(value, self._floor) if type(value) in (int, float) else max(peak, own)
+            for value, own in ((getattr(sample, "out_peak_l", None), left),
+                               (getattr(sample, "out_peak_r", None), right)))
+        # A real hold per channel: a quieter window keeps the tick until PEAK_HOLD_S
+        # passes; only a louder one (or an expired hold) moves it and restarts it.
+        if moment - self._peak_at_l > PEAK_HOLD_S or peak_l >= self._peak_l:
+            self._peak_l, self._peak_at_l = peak_l, moment
+        if moment - self._peak_at_r > PEAK_HOLD_S or peak_r >= self._peak_r:
+            self._peak_r, self._peak_at_r = peak_r, moment
         if max(peak_l, peak_r) >= CLIP_DB:
             self._clip_at = moment
         self._updated = moment
@@ -165,12 +170,13 @@ class Meter:
         moment = self._clock() if now is None else now
         if moment - self._updated > STALE_S:
             return None  # a stale window must never look like a live level
-        holding = moment - self._peak_at <= PEAK_HOLD_S
+        hold_l = moment - self._peak_at_l <= PEAK_HOLD_S
+        hold_r = moment - self._peak_at_r <= PEAK_HOLD_S
         return {
             "l": round(self._l, 1),
             "r": round(self._r, 1),
-            "peak_l": round(self._peak_l if holding else self._l, 1),
-            "peak_r": round(self._peak_r if holding else self._r, 1),
+            "peak_l": round(self._peak_l if hold_l else self._l, 1),
+            "peak_r": round(self._peak_r if hold_r else self._r, 1),
             "clip": self._clip_at is not None and moment - self._clip_at <= CLIP_HOLD_S,
             "floor": round(self._floor, 1),
             **({"dynamics": dict(self._dynamics)} if self._dynamics is not None else {}),

@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import array
 import bisect
+import math
 import pathlib
 import re
 import shutil
@@ -48,6 +49,8 @@ _KEYS = {
     "lavfi.astats.Overall.Peak_level": "peak",
     "lavfi.astats.1.RMS_level": "l",
     "lavfi.astats.2.RMS_level": "r",
+    "lavfi.astats.1.Peak_level": "pl",
+    "lavfi.astats.2.Peak_level": "pr",
 }
 
 
@@ -76,6 +79,9 @@ class LevelSample:
     in_r: float
     out_l: float
     out_r: float
+    # Per-channel output sample peaks (dBFS); None when astats did not report them.
+    out_peak_l: float | None = None
+    out_peak_r: float | None = None
 
     @property
     def gain_db(self) -> float:
@@ -178,6 +184,8 @@ class AudioMonitor:
         self._out_rms: array.array = array.array("f")
         self._in_peak: array.array = array.array("f")
         self._out_peak: array.array = array.array("f")
+        self._out_pl: array.array = array.array("f")
+        self._out_pr: array.array = array.array("f")
 
     # ---- lifecycle ----
 
@@ -185,7 +193,7 @@ class AudioMonitor:
         self.stop()
         self._offset = max(0.0, offset)
         for seq in (self._times, self._in_l, self._in_r, self._out_l, self._out_r,
-                    self._in_rms, self._out_rms, self._in_peak, self._out_peak):
+                    self._in_rms, self._out_rms, self._in_peak, self._out_peak, self._out_pl, self._out_pr):
             del seq[:]
         directory = pathlib.Path(tempfile.mkdtemp(prefix="cast-mon-"))
         self._dir = directory
@@ -273,6 +281,9 @@ class AudioMonitor:
                 self._out_r.append(dst.get("r", FLOOR_DB))
                 self._out_rms.append(dst.get("rms", FLOOR_DB))
                 self._out_peak.append(dst.get("peak", FLOOR_DB))
+                # NaN marks "not reported" so the compact array stays typed.
+                self._out_pl.append(dst.get("pl", math.nan))
+                self._out_pr.append(dst.get("pr", math.nan))
             # Each record is now represented by compact arrays. Keeping both
             # branches' original dictionaries for an entire film wastes RAM.
             # Leave only unmatched frames for the next incremental pass.
@@ -311,7 +322,14 @@ class AudioMonitor:
                 in_peak=self._in_peak[idx], out_peak=self._out_peak[idx],
                 in_l=self._in_l[idx], in_r=self._in_r[idx],
                 out_l=self._out_l[idx], out_r=self._out_r[idx],
+                out_peak_l=self._channel_peak(self._out_pl, idx),
+                out_peak_r=self._channel_peak(self._out_pr, idx),
             )
+
+    @staticmethod
+    def _channel_peak(values: array.array, idx: int) -> float | None:
+        """The per-channel peak at ``idx``, or None when astats did not report it."""
+        return values[idx] if idx < len(values) and not math.isnan(values[idx]) else None
 
     @property
     def analyzed_until(self) -> float:
