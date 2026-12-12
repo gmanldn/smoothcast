@@ -36,7 +36,8 @@ def test_static_guards_exist_and_cover_the_drift_that_reddened_develop():
     for needed in ("test_sync_pyproject.py", "test_installed_artifact_contract.py", "test_openapi_contract.py",
                    "test_raw_threads.py", "test_no_raw_replace.py", "test_no_silent_swallow.py",
                    "test_broad_except_ratchet.py", "test_complexity_budget.py",
-                   "test_browser_suite_registry.py"):
+                   "test_browser_suite_registry.py", "test_ruff_baselines.py",
+                   "test_windows_portability_lint.py"):
         assert "tests/" + needed in agent.STATIC_GUARDS, needed
 
 
