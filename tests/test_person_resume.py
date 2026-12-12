@@ -85,3 +85,19 @@ def test_peer_apply_persists(tmp_path):
     a = pr.ResumeStore("A", path=path)
     assert a.apply(b.delta()) == 1
     assert pr.ResumeStore("A", path=path).get("sam", "f")["pos"] == 500
+
+
+def test_forgotten_resident_not_resurrected_by_peer_or_restart(tmp_path):
+    f = tmp_path / "r.json"
+    a = pr.ResumeStore("a", path=f)
+    a.record("ann", "k", 100, 1000, 50.0)
+    stale = a.delta()
+    a.forget_resident("ann", now=60.0)
+    assert a.apply(stale) == 0 and a.get("ann", "k") is None      # old peer row rejected
+    assert pr.ResumeStore("a", path=f).get("ann", "k") is None     # tombstone survives restart
+    assert not a.record("ann", "k", 100, 1000, 55.0)
+    assert a.record("ann", "k", 100, 1000, 70.0) and a.get("ann", "k")  # later watching works
+    peer = pr.ResumeStore("b")
+    peer.record("ann", "j", 100, 1000, 40.0)
+    assert peer.apply_tombstones(a.forgotten) == 1 and peer.get("ann", "j") is None
+    assert peer.apply_tombstones({"ann": "bad", "x": 1.0}) == 1
