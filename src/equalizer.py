@@ -24,7 +24,7 @@ def clamp(gains) -> tuple[float, ...]:
     """Ten finite gains within range; anything malformed becomes flat."""
     try:
         values = [float(g) for g in gains]
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return PRESETS[DEFAULT][1]
     if len(values) != len(BANDS_HZ) or not all(math.isfinite(v) for v in values):
         return PRESETS[DEFAULT][1]
