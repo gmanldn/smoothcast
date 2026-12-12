@@ -282,3 +282,95 @@ def reopen(outcome: Outcome, develop: str) -> ReopenPlan:
         raise RecoveryRefused("promotion and any candidate must be confirmed before reopening")
     changed = develop != outcome.decision.sha
     return ReopenPlan(outcome.resolved_ticket, True, develop if changed else None)
+
+
+# ------------------------------------------------------------------- CLI
+# Exit codes a workflow step can branch on: 0 done, 10 reopen but nothing new to
+# admit (wait for develop to change), 3 refused (JSON "reason"), 2 not latched.
+# Output is one JSON object on stdout; the recorded decision/state are the inputs.
+
+REFUSED, NOT_LATCHED, WAIT = 3, 2, 10
+
+
+def _git_ancestor(old: str, new: str) -> bool:
+    import subprocess
+    code = subprocess.run(["git", "merge-base", "--is-ancestor", old, new],
+                          capture_output=True, timeout=120).returncode
+    if code not in (0, 1):
+        raise RecoveryRefused(f"cannot compare {old[:12]} and {new[:12]}")
+    return code == 0
+
+
+def _emit(payload: dict, code: int) -> int:
+    print(json.dumps(payload, sort_keys=True))
+    return code
+
+
+def _cmd_recover(args, ancestor: Ancestor) -> int:
+    import promotion_state as ps
+    state = ps.PromotionState(ps.FileStore(args.state))
+    latch = latch_from_status(state.status())
+    if latch is None:
+        return _emit({"admitted": False, "reason": "no latched hold to recover from"}, NOT_LATCHED)
+    kind = "infrastructure" if args.mode == "infra_retry" else "fix"
+    try:
+        adm = admit_recovery(latch, RecoveryRequest(kind, args.sha, args.authorised_by,
+                                                    args.confirmed_infrastructure), args.develop, ancestor)
+        state.begin_recovery(args.sha, args.version, args.authorised_by, args.mode, args.run_url)
+    except (RecoveryRefused, ps.StateError) as exc:
+        return _emit({"admitted": False, "reason": str(exc)}, REFUSED)
+    return _emit({"admitted": True, "sha": adm.sha, "mode": args.mode, "early_lane": adm.early_lane,
+                  "full_verdict_required": adm.full_verdict_required, "ticket": latch.ticket}, 0)
+
+
+def _cmd_reopen(args, ancestor: Ancestor) -> int:
+    import promotion_state as ps
+    decision = DecisionStore(args.decision_store).get(args.sha)
+    if decision is None:
+        return _emit({"reason": "no recorded decision for this SHA"}, REFUSED)
+    if args.test_tip != args.sha:
+        return _emit({"reason": "test does not name the promoted SHA"}, REFUSED)
+    if decision.candidate and args.candidate_tip != args.sha:
+        return _emit({"reason": f"{decision.candidate} is not confirmed at the promoted SHA"}, REFUSED)
+    if ps.PromotionState(ps.FileStore(args.state)).status()["state"] != "IDLE":
+        return _emit({"reason": "reservation or hold is still active; release it first"}, REFUSED)
+    try:
+        plan = reopen(Outcome(True, decision, "promoted", decision.candidate,
+                              resolved_ticket=args.resolved_ticket), args.develop)
+    except RecoveryRefused as exc:
+        return _emit({"reason": str(exc)}, REFUSED)
+    return _emit({"resolve_blocker": plan.resolve_blocker,
+                  "release_reservation": plan.release_reservation, "admit": plan.admit},
+                 0 if plan.admit else WAIT)
+
+
+def main(argv: Optional[list] = None, ancestor: Optional[Ancestor] = None) -> int:
+    import argparse
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    rec = sub.add_parser("recover")
+    rec.add_argument("--state", type=Path, required=True)
+    rec.add_argument("--mode", choices=("fix", "infra_retry"), required=True)
+    rec.add_argument("--sha", required=True)
+    rec.add_argument("--version", required=True)
+    rec.add_argument("--authorised-by", required=True)
+    rec.add_argument("--develop", required=True, help="official develop tip")
+    rec.add_argument("--confirmed-infrastructure", action="store_true")
+    rec.add_argument("--run-url")
+    reo = sub.add_parser("reopen")
+    reo.add_argument("--state", type=Path, required=True)
+    reo.add_argument("--decision-store", type=Path, required=True)
+    reo.add_argument("--sha", required=True)
+    reo.add_argument("--test-tip", required=True, help="test read back after promotion")
+    reo.add_argument("--candidate-tip", help="candidate ref read back (MAJOR only)")
+    reo.add_argument("--develop", required=True, help="official develop tip")
+    reo.add_argument("--resolved-ticket", type=int)
+    args = parser.parse_args(argv)
+    check = ancestor or _git_ancestor
+    return (_cmd_recover if args.cmd == "recover" else _cmd_reopen)(args, check)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
