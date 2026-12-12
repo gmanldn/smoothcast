@@ -5,7 +5,6 @@ import socket
 
 import pytest
 
-import mdns_names
 from mdns_names import FRIENDLY_NAME_MAX, _dns_label, friendly_name, valid_friendly_name
 
 
