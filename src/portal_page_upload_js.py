@@ -451,6 +451,7 @@ async function matchesPendingFile(file,upload){
 const TRANSFER_STAGES=["choose","prepare","transfer","verify","deliver"];
 let pauseRequested=false;
 let transferSample=null;
+const TRANSFER_STALL_SECONDS=4;
 // Live transfer line (#570): elapsed, smoothed MB/s, bytes, ETA only when the rate and total are known.
 // Unknown stays "—" (never 0 MB/s) and an unknown total is said so rather than faked.
 function transferLine(received,total,rate,elapsed){
@@ -506,10 +507,14 @@ function transferView(phase,received=0,total=0,note="",queueOnly=$("uploadQueue"
     if(elapsed>=0.5&&delta>0){
       const instant=delta/elapsed;
       transferSample.rate=transferSample.rate?transferSample.rate*0.65+instant*0.35:instant;
-      transferSample.at=now;transferSample.received=received;
+      transferSample.at=now;transferSample.received=received;transferSample.stalled=false;
+    }else if(elapsed>=TRANSFER_STALL_SECONDS&&delta===0){
+      // No bytes for several seconds (paused, offline, slow retry): drop the old rate rather than
+      // advertise it, and restart the window so resumed progress is not averaged over the silence.
+      transferSample.rate=0;transferSample.at=now;transferSample.stalled=true;
     }
     const rate=transferSample.rate;
-    $("transferRate").textContent=rate>0?fileUnits(rate)+"/s":"Measuring speed…";
+    $("transferRate").textContent=rate>0?fileUnits(rate)+"/s":transferSample.stalled?"Waiting for data…":"Measuring speed…";
     const seconds=rate>0?(total-received)/rate:Infinity;
     $("transferEta").textContent=received===total?"Bytes received":Number.isFinite(seconds)&&seconds<86400
       ?"About "+(seconds<60?Math.max(1,Math.ceil(seconds))+" sec":Math.ceil(seconds/60)+" min")+" remaining":"ETA calculating…";

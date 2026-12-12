@@ -96,6 +96,44 @@ assert.equal(el.uploadProgress.value,0,"invalid byte count must never be display
     subprocess.run(["node", "-"], input=harness+helper+checks,
                    check=True, timeout=30, text=True)
 
+def test_stalled_transfer_stops_showing_a_stale_rate_and_eta():
+    """A paused or stalled upload must not keep advertising its last speed and 'remaining' time (#570)."""
+    if not shutil.which("node"):
+        pytest.skip("Node.js needed for the headless JS contract")
+    script = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
+    helper = script[script.index("const TRANSFER_STAGES="):
+                    script.index("const MAX_UPLOAD_CHUNK_BYTES=")]
+    harness = """
+const assert=require("node:assert/strict");
+let now=0;const performance={now:()=>now};
+const el={transferSteps:{children:[]},uploadQueue:{checked:true},
+  transferDestination:{},transferPercent:{},transferBytes:{},transferRate:{},
+  transferEta:{},transferStage:{},uploadProgress:{max:1,value:0}};
+const $=id=>el[id];
+let batchCastTargetName=null;
+function localUploadProgress(){}
+let pendingUpload=null;
+"""
+    checks = """
+const TOTAL=10485760;
+transferView("transfer",0,TOTAL);
+now=1000;transferView("transfer",1048576,TOTAL);
+assert(el.transferRate.textContent.includes("/s")&&el.transferEta.textContent.includes("remaining"));
+now=2000;transferView("transfer",2097152,TOTAL);
+// The connection goes quiet; a later call with the same byte count (pause, retry note) must not repeat the old rate.
+now=12000;transferView("transfer",2097152,TOTAL,"Paused — Resume available");
+assert(!el.transferRate.textContent.includes("MiB/s"),"stale rate: "+el.transferRate.textContent);
+assert(!el.transferEta.textContent.includes("remaining"),"stale ETA: "+el.transferEta.textContent);
+assert.equal(el.transferRate.textContent,"Waiting for data…");
+// Progress resumes: a fresh rate is measured from the stall point, not averaged over the silence.
+now=13000;transferView("transfer",3145728,TOTAL);
+assert(el.transferRate.textContent.includes("MiB/s"),el.transferRate.textContent);
+assert(el.transferEta.textContent.includes("remaining"));
+"""
+    subprocess.run(["node", "-"], input=harness+helper+checks,
+                   check=True, timeout=30, text=True)
+
+
 def test_pause_aborts_chunk_retry_without_implicit_resend():
     if not shutil.which("node"):
         pytest.skip("Node.js needed for the headless JS contract")
