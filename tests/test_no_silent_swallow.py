@@ -42,7 +42,7 @@ def test_allow_list_shrinks_with_the_code():
 # Whole-tree ratchet (#694): silent *broad* handlers (``except Exception: pass``,
 # ``BaseException`` or bare) anywhere in src/. Route new ones through
 # ``error_log.log(..., code=...)``. The number only goes down.
-BROAD_SILENT_LIMIT = 46
+BROAD_SILENT_LIMIT = 45
 
 
 def broad_silent_handlers() -> int:
