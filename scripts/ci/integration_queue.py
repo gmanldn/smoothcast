@@ -18,7 +18,7 @@ import tempfile
 import time
 import uuid
 
-from check_pr_identity import validate
+from check_pr_identity import TestRemoval, validate
 from check_version_history import RECOVERY_SUBJECT, recovery_version, validate_recovery, VersionHistoryError
 from tmp_clean import disk_hint
 from temp_base import configured_temp
@@ -55,7 +55,7 @@ PRESSURE_CLEAR_GRACE = 60.0
 _pressure_since: list = [None]  # monotonic time the CPU/memory gate first stood down, or None
 _clear_since: list = [None]     # monotonic time the host last looked calm, or None
 MIN_FREE_DISK_MIB = 1024
-BUSY_POLL, IDLE_POLL_MAX = 5, 60
+BUSY_POLL, IDLE_POLL_MAX = 5, 25
 # The one required check finishes about twenty seconds after publication. Checking
 # it once and handing the head to the next sweep made the poll interval a whole
 # pass (queue list, lease, PR view, fetch, prepare, audit), not BUSY_POLL: a median
@@ -186,8 +186,27 @@ def rebase_comment(number, branch, head, paths):
 _advisory_deadline: ContextVar[float | None] = ContextVar("advisory_deadline", default=None)
 
 
+_progress_fd = None
+_progress_at = float("-inf")
+
+
+def mark_progress():
+    """Touch the exclusively held lock at most once per 10s from the serial lane."""
+    global _progress_at
+    if _progress_fd is None or _advisory_deadline.get() is not None:
+        return
+    now = time.monotonic()
+    if now - _progress_at >= 10:
+        try:
+            os.utime(_progress_fd)
+        except OSError:
+            return
+        _progress_at = now
+
+
 def run(*args, env=None, data=None, codes=None):
     """stdout of a successful command; with *codes*, ``(returncode, stdout)`` for any of them."""
+    mark_progress()
     deadline = _advisory_deadline.get()
     timeout = 45.0 if deadline is None else min(45.0, deadline - time.monotonic())
     if timeout <= 0:
@@ -621,7 +640,16 @@ def integrate(number, apply, holder=None, *, wait=0.0, while_waiting=None):
         require_current_runtime(base)
     try:
         candidate = prepare(base, head, branch)
+    except TestRemoval as exc:
+        if apply:
+            _parked[number] = (base, head, str(exc)[:400])
+            print(json.dumps(dict(event="repair_required", pr=number, base=base,
+                                  head=head, reason=str(exc)[:400])), flush=True)
+        raise
     except Conflict as exc:
+        if apply:
+            print(json.dumps(dict(event="repair_required", pr=number, base=base,
+                                  head=head, reason="conflict", paths=exc.paths[:32])), flush=True)
         review_handoff.report_test_impact(number, head, row.get("body"))
         remember_conflict(number, branch, head, base, exc.paths, apply)
         raise
@@ -924,7 +952,14 @@ def exclusive():
         else:
             import fcntl
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        yield  # OS releases lock on exit, including process crash.
+        global _progress_fd
+        if os.utime in os.supports_fd:
+            _progress_fd = handle.fileno()
+        try:
+            mark_progress()
+            yield  # OS releases lock on exit, including process crash.
+        finally:
+            _progress_fd = None
 
 
 def integrate_with_retry(number, apply, holder=None, *, wait=0.0, while_waiting=None):
@@ -942,9 +977,36 @@ def integrate_with_retry(number, apply, holder=None, *, wait=0.0, while_waiting=
     raise AssertionError("unreachable")
 
 
+# Only deterministic removals are parked. A new process, base or head
+# forces full validation. Missing snapshot fields never suppress an attempt.
+_parked = {}
+
+
+def queue_order(rows):
+    numbers = queue_numbers(rows)
+    active, urgent = set(), set()
+    for row in rows:
+        if not isinstance(row, dict) or type(row.get("number")) is not int:
+            continue
+        number = row["number"]
+        parked = _parked.get(number)
+        if parked and parked[:2] == (row.get("baseRefOid"), row.get("headRefOid")):
+            continue
+        active.add(number)
+        labels = row.get("labels")
+        if isinstance(labels, list) and any(isinstance(item, dict) and
+                item.get("name") == "release-blocker" for item in labels):
+            urgent.add(number)
+    for number in list(_parked):
+        if number not in numbers or number in active:
+            del _parked[number]
+    return sorted((n for n in numbers if n in active), key=lambda n: (n not in urgent, n))
+
+
 def queued_numbers():
-    return queue_numbers(_json(gh("pr", "list", "--base", "develop", "--state", "open",
-                                  "--label", LABEL, "--limit", "100", "--json", "number")))
+    return queue_order(_json(gh("pr", "list", "--base", "develop", "--state", "open",
+                                "--label", LABEL, "--limit", "1000", "--json",
+                                "number,baseRefOid,headRefOid,labels")))
 
 
 # Lookahead is advisory: never allocate or publish younger candidates while an
@@ -1024,7 +1086,7 @@ def _preflight_waiting(numbers):
             _advisory_deadline.reset(token)
 
     from concurrent.futures import ThreadPoolExecutor
-    with ThreadPoolExecutor(max_workers=LOOKAHEAD_LIMIT) as pool:
+    with ThreadPoolExecutor(max_workers=min(len(jobs), LOOKAHEAD_LIMIT, max(1, (os.cpu_count() or 1) - 1))) as pool:
         for number, head, result in pool.map(check, jobs):
             if result is None:
                 continue
@@ -1226,6 +1288,7 @@ def main():
                    os.environ.get("SC_INTEGRATION_SERVICE_REFRESH") == "1" else None)
         try:
             while True:
+                mark_progress()
                 reason = pressure()
                 if reason:
                     print(f"standing down: {reason}", flush=True)
