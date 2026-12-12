@@ -16,7 +16,7 @@ import sqlite_busy
 _SCHEMA = (
     "CREATE TABLE IF NOT EXISTS transfers("
     "tid TEXT PRIMARY KEY, owner TEXT NOT NULL, size INTEGER NOT NULL, "
-    "digest TEXT, committed INTEGER NOT NULL DEFAULT 0, done INTEGER NOT NULL DEFAULT 0)"
+    "digest TEXT, meta TEXT, committed INTEGER NOT NULL DEFAULT 0, done INTEGER NOT NULL DEFAULT 0)"
 )
 
 
@@ -29,10 +29,11 @@ class TransferJournal:
         self._db.execute(_SCHEMA)
         self._db.commit()
 
-    def begin(self, tid: str, *, owner: str, size: int, digest: str | None) -> None:
+    def begin(self, tid: str, *, owner: str, size: int, digest: str | None,
+              meta: str | None = None) -> None:
         with self._lock, self._db:
-            self._db.execute("INSERT OR IGNORE INTO transfers(tid, owner, size, digest) "
-                             "VALUES(?,?,?,?)", (tid, owner, int(size), digest))
+            self._db.execute("INSERT OR IGNORE INTO transfers(tid, owner, size, digest, meta) "
+                             "VALUES(?,?,?,?,?)", (tid, owner, int(size), digest, meta))
 
     def commit(self, tid: str, offset: int) -> None:
         """Record ``offset`` as durable: monotonic and capped at the declared size."""
@@ -62,7 +63,7 @@ class TransferJournal:
     def restore(self) -> dict[str, dict[str, Any]]:
         with self._lock:
             rows = self._db.execute(
-                "SELECT tid, owner, size, digest, committed, done FROM transfers").fetchall()
+                "SELECT tid, owner, size, digest, committed, done, meta FROM transfers").fetchall()
         return {tid: {"owner": owner, "size": size, "digest": digest,
-                      "committed": committed, "done": bool(done)}
-                for tid, owner, size, digest, committed, done in rows}
+                      "committed": committed, "done": bool(done), "meta": meta}
+                for tid, owner, size, digest, committed, done, meta in rows}

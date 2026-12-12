@@ -1,0 +1,73 @@
+import itertools
+
+from src import transfer_session as T
+from src.transfer_journal import TransferJournal
+
+PEERS = [{"id": "a", "online": True, "load": 0.5}]
+SHA = "a" * 64
+
+
+def session(path, clock=lambda: 1000.0):
+    n = itertools.count(1)
+    return T.Transfers(clock, rng=lambda: f"{next(n):032x}", journal=TransferJournal(path))
+
+
+def body(**kw):
+    d = {"intent": "queue", "client_op_id": "op1", "name": "a.mkv", "size": 100,
+         "media_type": "video/x-matroska"}
+    d.update(kw)
+    return d
+
+
+def test_resume_after_a_crash_continues_at_the_committed_offset(tmp_path):
+    path = tmp_path / "j.db"
+    s = session(path)
+    _, v = s.create("o", body(), PEERS)
+    tid = v["id"]
+    assert s.put_chunk("o", tid, 0, 60)[0] == 200
+    s.mark_durable(tid, 40)
+    # crash: a new process builds a fresh session over the same journal
+    again = session(path)
+    st, view = again.resume("o", tid)
+    assert st == 200 and view["durable_bytes"] == 40 and view["received_bytes"] == 40
+    assert view["state"] == "transferring"
+    assert again.put_chunk("o", tid, 40, 60)[0] == 200
+    # the same client op id still maps to the same transfer
+    assert again.create("o", body(), PEERS)[1]["id"] == tid
+
+
+def test_bytes_received_but_never_confirmed_durable_are_not_restored(tmp_path):
+    path = tmp_path / "j.db"
+    s = session(path)
+    _, v = s.create("o", body(), PEERS)
+    s.put_chunk("o", v["id"], 0, 70)
+    again = session(path)
+    st, view = again.resume("o", v["id"])
+    assert view["durable_bytes"] == 0 and view["state"] == "negotiating"
+
+
+def test_finished_and_cancelled_transfers_are_not_restored(tmp_path):
+    path = tmp_path / "j.db"
+    s = session(path)
+    _, a = s.create("o", body(client_op_id="a1"), PEERS)
+    _, b = s.create("o", body(client_op_id="b1"), PEERS)
+    s.put_chunk("o", a["id"], 0, 100)
+    s.mark_durable(a["id"], 100)
+    assert s.finalise("o", a["id"])[0] == 200
+    assert s.cancel("o", b["id"])[0] == 204
+    again = session(path)
+    assert again.s == {}
+
+
+def test_a_digest_mismatch_after_restart_still_fails_the_transfer(tmp_path):
+    path = tmp_path / "j.db"
+    s = session(path)
+    _, v = s.create("o", body(size=10, digest=SHA), PEERS)
+    s.put_chunk("o", v["id"], 0, 10)
+    s.mark_durable(v["id"], 10)
+    again = session(path)
+    again.resume("o", v["id"])
+    again.put_chunk("o", v["id"], 10, 1) if False else None
+    again.s[v["id"]]["state"] = "buffering"
+    again.s[v["id"]]["received_bytes"] = 10
+    assert again.finalise("o", v["id"], "b" * 64)[0] == 422

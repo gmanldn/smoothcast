@@ -11,7 +11,7 @@ def test_committed_offset_survives_a_crash_and_reopen(tmp_path):
     # No close: the process dies here. A new instance must see the commit.
     again = TransferJournal(path)
     assert again.restore() == {"t1": {"owner": "o", "size": 100, "digest": "abc",
-                                      "committed": 40, "done": False}}
+                                      "committed": 40, "done": False, "meta": None}}
 
 
 def test_an_unconfirmed_offset_is_never_restored(tmp_path):
