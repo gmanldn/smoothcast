@@ -46,7 +46,8 @@ def test_browser_demuxer_args_are_the_exact_safe_set():
 
 def test_cancelled_before_start_never_launches_a_process(monkeypatch):
     monkeypatch.setattr(mpr.subprocess, "Popen", lambda *a, **k: pytest.fail("launched"))
-    ev = threading.Event(); ev.set()
+    ev = threading.Event()
+    ev.set()
     with pytest.raises(mpr.StreamError, match="cancelled"):
         mpr._ffprobe_cancellable(["x"], ev)
 
