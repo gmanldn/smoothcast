@@ -58,7 +58,8 @@ def test_idle_listener_wakes_rarely_even_when_asked_for_a_short_poll(counting, s
 
 
 @pytest.mark.parametrize("bind", ["127.0.0.1", "0.0.0.0"])
-def test_shutdown_is_prompt_and_serves_no_phantom_request(counting, bind):
+def test_shutdown_is_prompt_and_serves_no_phantom_request(counting, bind, monkeypatch):
+    monkeypatch.setattr(http_listener, "IDLE_POLL_SECONDS", 30.0)
     server, thread, hits = _serve(http_listener.ThreadingHTTPServer, bind)
     time.sleep(0.2)
     started = time.monotonic()
@@ -66,7 +67,7 @@ def test_shutdown_is_prompt_and_serves_no_phantom_request(counting, bind):
     elapsed = time.monotonic() - started
     server.server_close()
     thread.join(2)
-    assert elapsed < 0.5, elapsed
+    assert elapsed < 10.0, elapsed  # a missed wake costs the 30 s idle poll
     assert not thread.is_alive()
     assert hits == []
 
@@ -112,7 +113,8 @@ def _other_ipv4():
     return None if ip.startswith("127.") or ip == "0.0.0.0" else ip
 
 
-def test_shutdown_is_prompt_on_a_non_loopback_bind(counting):
+def test_shutdown_is_prompt_on_a_non_loopback_bind(counting, monkeypatch):
+    monkeypatch.setattr(http_listener, "IDLE_POLL_SECONDS", 30.0)
     ip = _other_ipv4()
     if ip is None:
         pytest.skip("no non-loopback IPv4 address")
@@ -120,14 +122,15 @@ def test_shutdown_is_prompt_on_a_non_loopback_bind(counting):
     time.sleep(0.2)
     started = time.monotonic()
     server.shutdown()
-    assert time.monotonic() - started < 0.5
+    assert time.monotonic() - started < 10.0  # a missed wake costs the 30 s idle poll
     server.server_close()
     thread.join(2)
     assert hits == []
 
 
 @pytest.mark.parametrize("bind", ["::1", "::"])
-def test_shutdown_is_prompt_on_an_ipv6_bind(counting, bind):
+def test_shutdown_is_prompt_on_an_ipv6_bind(counting, bind, monkeypatch):
+    monkeypatch.setattr(http_listener, "IDLE_POLL_SECONDS", 30.0)
     import socket
 
     class V6(http_listener.ThreadingHTTPServer):
@@ -140,7 +143,7 @@ def test_shutdown_is_prompt_on_an_ipv6_bind(counting, bind):
     time.sleep(0.2)
     started = time.monotonic()
     server.shutdown()
-    assert time.monotonic() - started < 0.5
+    assert time.monotonic() - started < 10.0  # a missed wake costs the 30 s idle poll
     server.server_close()
     thread.join(2)
     assert hits == []
