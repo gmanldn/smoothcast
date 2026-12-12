@@ -53,6 +53,9 @@ _PROBE_PREFIXES = (b"ping\n", b"pingreq\n")
 # always find admission instead of queueing behind bulk transfers (#1230).
 _BULK_PREFIXES = (b"sync\n", b"push\n")
 MAX_CLIENT_BULK_PENDING = MAX_CLIENT_PENDING // 2
+# Inbound: the same split, across all peers, so several peers replicating at once cannot
+# take every routine callback slot that control commands need.
+MAX_INBOUND_BULK_PENDING = MAX_INBOUND_PENDING // 2
 BUSY_RETRY_AFTER_S = 1
 _BUSY_RESPONSE = (b"HTTP/1.1 503 Service Unavailable\r\n"
                   b"Content-Length: 0\r\nConnection: close\r\n"
@@ -161,6 +164,7 @@ class HttpRpc:
         self._inbound_probe_slots = threading.BoundedSemaphore(MAX_INBOUND_PROBE_PENDING)
         self._peer_lock = threading.Lock()
         self._peer_pending: dict[tuple[bool, str], int] = {}
+        self._inbound_bulk = 0
         self._client_slots = threading.BoundedSemaphore(MAX_CLIENT_PENDING)
         self._probe_slots = threading.BoundedSemaphore(MAX_PROBE_PENDING)
         self._notice_slots = threading.BoundedSemaphore(MAX_NOTICE_OVERFLOW)
@@ -300,16 +304,23 @@ class HttpRpc:
         slots = self._inbound_probe_slots if probe else self._inbound_slots
         peer_key = (probe, source)
         cap = MAX_INBOUND_PROBE_PER_PEER if probe else MAX_INBOUND_PER_PEER
+        bulk = payload.startswith(_BULK_PREFIXES)
         with self._peer_lock:
             if self._peer_pending.get(peer_key, 0) >= cap:
                 raise _InboundBusy()
+            if bulk and self._inbound_bulk >= MAX_INBOUND_BULK_PENDING:
+                raise _InboundBusy()
             if not slots.acquire(blocking=False):
                 raise _InboundBusy()
+            if bulk:
+                self._inbound_bulk += 1
             self._peer_pending[peer_key] = self._peer_pending.get(peer_key, 0) + 1
         done = threading.Event()
 
         def release_slot() -> None:
             with self._peer_lock:
+                if bulk:
+                    self._inbound_bulk -= 1
                 left = self._peer_pending.get(peer_key, 0) - 1
                 if left > 0:
                     self._peer_pending[peer_key] = left
