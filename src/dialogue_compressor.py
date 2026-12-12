@@ -26,6 +26,14 @@ PRESETS: dict[str, tuple[str, dict[str, float]]] = {
                                     knee_db=3, mix=1.0, makeup_db=4)),
     "warm": ("Warm", dict(threshold_db=-20, ratio=2.0, attack_ms=30, release_ms=300,
                           knee_db=6, mix=0.8, makeup_db=2)),
+    "cinema": ("Cinema", dict(threshold_db=-15, ratio=2.5, attack_ms=25, release_ms=350,
+                                knee_db=4, mix=0.85, makeup_db=2)),
+    "late_night": ("Late night", dict(threshold_db=-32, ratio=5, attack_ms=5, release_ms=250,
+                                      knee_db=6, mix=1.0, makeup_db=5)),
+    "spoken_word": ("Spoken word", dict(threshold_db=-26, ratio=4, attack_ms=8, release_ms=120,
+                                        knee_db=3, mix=1.0, makeup_db=4)),
+    "music_gentle": ("Music gentle", dict(threshold_db=-12, ratio=1.5, attack_ms=40, release_ms=400,
+                                          knee_db=4, mix=0.6, makeup_db=1)),
 }
 PROFILES = ("original", "dialogue", "night")
 PROFILE_PRESET = {"dialogue": "broadcast", "night": "custom"}

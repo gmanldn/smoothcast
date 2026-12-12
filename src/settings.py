@@ -156,9 +156,12 @@ class AudioSettings:
     strip_mid: float = 0.0
     strip_top: float = 0.0
     strip_trim: float = 0.0
+    compressor_preset: str = "legacy"
 
     @classmethod
     def from_config(cls, cfg: dict) -> "AudioSettings":
+        import dialogue_compressor
+
         mode = cfg.get("audio_loudness", "off")
         strip_mode = cfg.get("strip_mode", "autogain")
         return cls(gain=_number(cfg, "audio_gain", 6.0, 0.0, 24.0),
@@ -168,7 +171,10 @@ class AudioSettings:
                    strip_bass=_number(cfg, "strip_bass", 0.0, -STRIP_DB, STRIP_DB),
                    strip_mid=_number(cfg, "strip_mid", 0.0, -STRIP_DB, STRIP_DB),
                    strip_top=_number(cfg, "strip_top", 0.0, -STRIP_DB, STRIP_DB),
-                   strip_trim=_number(cfg, "strip_trim", 0.0, -STRIP_DB, STRIP_DB))
+                   strip_trim=_number(cfg, "strip_trim", 0.0, -STRIP_DB, STRIP_DB),
+                   compressor_preset=(cfg.get("compressor_preset")
+                                      if cfg.get("compressor_preset") in ("legacy", *dialogue_compressor.PRESETS)
+                                      else "legacy"))
 
 
 @dataclass(frozen=True)
