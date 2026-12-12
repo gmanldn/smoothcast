@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 import unicodedata
 
+import search_query
 from subtitle_encoding import TimedCues
 
 MAX_SEARCH_QUERY = 100
@@ -12,7 +13,7 @@ MAX_SEARCH_RESULTS = 50
 
 def _fold(text: str) -> str:
     folded = unicodedata.normalize("NFKD", text).casefold()
-    folded = "".join(c for c in folded if not unicodedata.combining(c))
+    folded = search_query.fold_letters("".join(c for c in folded if not unicodedata.combining(c)))
     return " ".join(re.sub(r"[\W_]+", " ", folded).split())
 
 

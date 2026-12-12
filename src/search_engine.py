@@ -31,22 +31,40 @@ LOCAL = Source("entries", "entries_fts", "entries_tri", COLS)
 REPLICA = Source("rentries", "rentries_fts", "rentries_tri", REPLICA_COLS)
 SELECT = LOCAL.select
 
-SCHEMA = """
+_TEXT = ("title", "show", "artist", "album", "album_artist", "genre")
+
+
+def _fold(expr: str) -> str:
+    """SQL twin of search_query's letter folding (Æ->ae, Ł->l ...): FTS5 cannot decompose these."""
+    for src, dst in search_query.FOLDS:
+        for ch in {src, src.upper()}:
+            expr = f"replace({expr},'{ch}','{dst}')"
+    return expr
+
+
+def _schema() -> str:
+    cols = ", ".join(_TEXT)
+    view = ", ".join(f"{_fold(c)} AS {c}" for c in _TEXT)
+
+    def values(row: str) -> str:
+        return ",".join(_fold(f"{row}.{c}") for c in _TEXT)
+    return f"""
 PRAGMA recursive_triggers=ON;
+CREATE VIEW IF NOT EXISTS entries_fold AS
+  SELECT rowid AS id, {view}, {_fold('sort_title')} AS sort_title FROM entries;
 CREATE VIRTUAL TABLE IF NOT EXISTS entries_fts USING fts5(
-    title, show, artist, album, album_artist, genre,
-    content='entries', tokenize='unicode61 remove_diacritics 2');
+    {cols}, content='entries_fold', content_rowid='id',
+    tokenize='unicode61 remove_diacritics 2');
 CREATE VIRTUAL TABLE IF NOT EXISTS entries_tri USING fts5(
-    sort_title, content='entries', tokenize='trigram');
+    sort_title, content='entries_fold', content_rowid='id', tokenize='trigram');
 CREATE TRIGGER IF NOT EXISTS entries_ai AFTER INSERT ON entries BEGIN
-  INSERT INTO entries_fts(rowid,title,show,artist,album,album_artist,genre)
-    VALUES(new.rowid,new.title,new.show,new.artist,new.album,new.album_artist,new.genre);
-  INSERT INTO entries_tri(rowid,sort_title) VALUES(new.rowid,new.sort_title);
+  INSERT INTO entries_fts(rowid,{cols}) VALUES(new.rowid,{values('new')});
+  INSERT INTO entries_tri(rowid,sort_title) VALUES(new.rowid,{_fold('new.sort_title')});
 END;
 CREATE TRIGGER IF NOT EXISTS entries_ad AFTER DELETE ON entries BEGIN
-  INSERT INTO entries_fts(entries_fts,rowid,title,show,artist,album,album_artist,genre)
-    VALUES('delete',old.rowid,old.title,old.show,old.artist,old.album,old.album_artist,old.genre);
-  INSERT INTO entries_tri(entries_tri,rowid,sort_title) VALUES('delete',old.rowid,old.sort_title);
+  INSERT INTO entries_fts(entries_fts,rowid,{cols}) VALUES('delete',old.rowid,{values('old')});
+  INSERT INTO entries_tri(entries_tri,rowid,sort_title)
+    VALUES('delete',old.rowid,{_fold('old.sort_title')});
 END;
 """
 
@@ -55,9 +73,12 @@ INDEXES = "CREATE INDEX IF NOT EXISTS entries_kind_year ON entries(kind, year, s
 
 
 def ensure_schema(conn: sqlite3.Connection) -> None:
-    fresh = conn.execute(
-        "SELECT 1 FROM sqlite_master WHERE name='entries_fts'").fetchone() is None
-    conn.executescript(SCHEMA + INDEXES)
+    row = conn.execute("SELECT sql FROM sqlite_master WHERE name='entries_fts'").fetchone()
+    fresh = row is None or "entries_fold" not in row[0]
+    if row is not None and fresh:  # pre-folding index: rebuild it from the folded view
+        conn.executescript("DROP TRIGGER IF EXISTS entries_ai; DROP TRIGGER IF EXISTS entries_ad;"
+                           "DROP TABLE entries_fts; DROP TABLE IF EXISTS entries_tri;")
+    conn.executescript(_schema() + INDEXES)
     if fresh:
         conn.execute("INSERT INTO entries_fts(entries_fts) VALUES('rebuild')")
         conn.execute("INSERT INTO entries_tri(entries_tri) VALUES('rebuild')")
