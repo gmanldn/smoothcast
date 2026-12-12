@@ -161,7 +161,9 @@ def test_count_cap_keeps_exactly_max_events():
 
 def test_tz_offset_bounds_are_the_real_utc_range():
     e = dict(GOOD, ts=T0)                                   # 2023-11-14 22:13:20 UTC
-    day = lambda off: [d["day"] for d in h.group_by_day_room([e], off)]
+    def day(off):
+        return [d["day"] for d in h.group_by_day_room([e], off)]
+
     assert day(h.MAX_TZ_OFFSET_S) == ["2023-11-15"]         # +14h applies
     assert day(h.MAX_TZ_OFFSET_S + 1) == ["2023-11-14"]     # beyond it is ignored
     early = dict(GOOD, ts=1_699_920_000.0 + 3600)           # 2023-11-14 01:00 UTC
