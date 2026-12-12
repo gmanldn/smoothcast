@@ -28,7 +28,6 @@ def list_backups(source: Path, backup_dir: Path) -> list[Path]:
     return sorted(Path(backup_dir).glob(f"{Path(source).name}.*{SUFFIX}"))
 
 
-
 def restore_database(target: Path | str, backup_dir: Path | str, *,
                      wall: Callable[[], float] = time.time) -> Path | None:
     """Restore ``target`` from the newest backup that verifies; return it.

@@ -12,8 +12,11 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
+from sqlite_backup_restore import SUFFIX as SUFFIX
+from sqlite_backup_restore import _verify as _verify
+from sqlite_backup_restore import list_backups as list_backups
+from sqlite_backup_restore import restore_database as restore_database
 from store import promote_file
-from sqlite_backup_restore import SUFFIX, _verify, list_backups, restore_database  # noqa: F401
 
 def backup_database(source: Path | str, backup_dir: Path | str, *, keep: int = 3,
                     busy: Callable[[], bool] | None = None,
@@ -50,4 +53,3 @@ def backup_database(source: Path | str, backup_dir: Path | str, *, keep: int = 3
     for stale in list_backups(source, backup_dir)[:-max(1, keep)]:
         stale.unlink(missing_ok=True)
     return final
-
