@@ -80,3 +80,13 @@ def test_internationalised_domains_validate_to_their_ascii_form():
     assert why == "" and canon == "https://xn--mnchen-3ya.example/a.mp4"
     assert gu.validate("https://ｅｘａｍｐｌｅ.com/a")[0] == "https://example.com/a"
     assert gu.validate("http://[fe80::1%25eth0]/x")[0] is None
+
+
+def test_idna_mapped_host_is_lowercased_and_loses_a_trailing_dot():
+    assert gu.validate("https://MÜNCHEN.Example/a")[0] == "https://xn--mnchen-3ya.example/a"
+    assert gu.validate("https://münchen.example。/a")[0] == "https://xn--mnchen-3ya.example/a"
+
+
+def test_hosts_that_cannot_be_idna_encoded_are_refused():
+    assert gu.validate("https://" + "ü" * 64 + ".example/a")[0] is None
+    assert gu.validate("https://a..ü.example/a")[0] is None
