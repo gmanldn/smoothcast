@@ -69,7 +69,10 @@ def test_saved_compressor_preset_roundtrip_and_invalid_snapshot():
     assert streamer.dialogue_preset(streamer.state_master_strip(broken)) is None
 
 
-@pytest.mark.parametrize("name,min_contrast,max_contrast", [("broadcast", 12, 16), ("warm", 4, 8)])
+@pytest.mark.parametrize("name,min_contrast,max_contrast", [
+    ("broadcast", 12, 16), ("warm", 4, 8), ("cinema", 3, 7),
+    ("late_night", 20, 24), ("spoken_word", 14, 18), ("music_gentle", 0.5, 3),
+])
 def test_named_compressor_presets_measurably_reduce_loud_quiet_contrast(name, min_contrast, max_contrast):
     import math
     import shutil
