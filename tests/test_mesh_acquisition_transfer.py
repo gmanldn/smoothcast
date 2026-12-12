@@ -501,3 +501,67 @@ def test_sender_paces_verified_transfer_using_attached_control_pressure(tmp_path
         assert srv.diagnostics()["rate_bytes_s"] == 16 * (1 << 20)
     finally:
         srv.close()
+
+
+def _wait_for(predicate, seconds=5):
+    import time
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        time.sleep(0.01)
+    return predicate()
+
+
+def test_close_interrupts_pacing_wait_and_releases_active_transfer(server, tmp_path, monkeypatch):
+    import threading
+    data = b"x" * (transfer.SEND_CHUNK * 2)
+    job, token, _ = served(server, tmp_path, data=data)
+    # One byte per second: the second chunk would wait for hours unless close interrupts it.
+    monkeypatch.setattr(server._pacer, "_rate", lambda: 1)
+    entered = threading.Event()
+    real_admit = server._pacer.admit
+
+    def admit(size, wait):
+        entered.set()
+        return real_admit(size, wait)
+
+    monkeypatch.setattr(server._pacer, "admit", admit)
+    outcome = []
+
+    def pull():
+        conn = http.client.HTTPConnection("127.0.0.1", server.port, timeout=10)
+        try:
+            conn.request("GET", f"/acq/{job}/{token}")
+            outcome.append(len(conn.getresponse().read()))
+        except (OSError, http.client.HTTPException):
+            outcome.append(-1)
+        finally:
+            conn.close()
+
+    thread = threading.Thread(target=pull, daemon=True)
+    thread.start()
+    assert entered.wait(5)
+    server.close()
+    thread.join(5)
+    assert not thread.is_alive(), "close did not interrupt the pacing wait"
+    assert outcome and outcome[0] < len(data)
+    assert server.diagnostics()["active_transfers"] == 0
+
+
+@pytest.mark.parametrize("failure", ["revoked", "client_gone"])
+def test_active_transfer_count_is_released_on_every_exit(server, tmp_path, monkeypatch, failure):
+    job, token, _ = served(server, tmp_path, data=b"x" * (transfer.SEND_CHUNK * 3))
+    if failure == "revoked":
+        monkeypatch.setattr(server._pacer, "admit",
+                            lambda size, wait: server.revoke(job) or True)
+    conn = http.client.HTTPConnection("127.0.0.1", server.port, timeout=3)
+    try:
+        conn.request("GET", f"/acq/{job}/{token}")
+        response = conn.getresponse()
+        assert response.status == 200
+        if failure == "client_gone":
+            response.read(1)
+    finally:
+        conn.close()
+    assert _wait_for(lambda: server.diagnostics()["active_transfers"] == 0)
