@@ -242,9 +242,9 @@ def test_job_token_is_read_only_and_main_is_never_touched():
     assert "permissions:\n  contents: read\n  actions: read\n" in text
     # Dispatch alone can request a workflow; no branch-write permissions.
     dispatch = text.split("  continue-qualification:\n", 1)[1]
-    # Gatekeeper status/ticket bookkeeping (plan, gatekeeper) may write issues only.
+    # Gatekeeper status/ticket bookkeeping (plan, promote, gatekeeper) may write issues only.
     assert "actions: write" in dispatch and text.count("actions: write") == 1
-    assert text.count("issues: write") == 2 and text.count(": write") == 3
+    assert text.count("issues: write") == 3 and text.count(": write") == 4
     assert "contents: write" not in text and "SC_PATCH_TOKEN" not in dispatch
     # Only the owner token passes the test ruleset; no silent job-token fallback.
     assert "GH_TOKEN: ${{ secrets.SC_PATCH_TOKEN }}\n" in promote
