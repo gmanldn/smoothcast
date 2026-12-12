@@ -60,7 +60,7 @@ class ShareLedger:
             raw = json.loads(self.path.read_text("utf-8"))
         except FileNotFoundError:
             return
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             # Keep the unreadable file for inspection instead of overwriting it.
             store.quarantine(self.path, ".bad")
             return
