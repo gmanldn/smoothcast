@@ -48,6 +48,11 @@ MAX_PROBE_PENDING = 2 * PROBE_WORKERS
 # The single transport may borrow only spare completion capacity for notices.
 MAX_NOTICE_OVERFLOW = max(0, MAX_COMPLETION_PENDING - MAX_CLIENT_PENDING - MAX_PROBE_PENDING)
 _PROBE_PREFIXES = (b"ping\n", b"pingreq\n")
+# Replication (sync/push) carries bulk record batches. It may hold at most half of the
+# routine client slots, so control commands such as acquisition assignment and cancel
+# always find admission instead of queueing behind bulk transfers (#1230).
+_BULK_PREFIXES = (b"sync\n", b"push\n")
+MAX_CLIENT_BULK_PENDING = MAX_CLIENT_PENDING // 2
 BUSY_RETRY_AFTER_S = 1
 _BUSY_RESPONSE = (b"HTTP/1.1 503 Service Unavailable\r\n"
                   b"Content-Length: 0\r\nConnection: close\r\n"
@@ -160,6 +165,7 @@ class HttpRpc:
         self._probe_slots = threading.BoundedSemaphore(MAX_PROBE_PENDING)
         self._notice_slots = threading.BoundedSemaphore(MAX_NOTICE_OVERFLOW)
         self._client_lock = threading.Lock()
+        self._bulk_pending = 0
         self._client_scopes: dict[Future, task_runtime.Scope] = {}
         self._pending_client_scopes: set[task_runtime.Scope] = set()
         self._closed = False
@@ -415,11 +421,15 @@ class HttpRpc:
         probe = payload.startswith(_PROBE_PREFIXES)
         slots = self._probe_slots if probe else self._client_slots
         work_class = "network_probe" if probe else "network"
+        bulk = payload.startswith(_BULK_PREFIXES)
         with self._client_lock:
             if self._closed:
                 return
-            accepted = slots.acquire(blocking=False)
+            accepted = not (bulk and self._bulk_pending >= MAX_CLIENT_BULK_PENDING)
+            accepted = accepted and slots.acquire(blocking=False)
             if accepted:
+                if bulk:
+                    self._bulk_pending += 1
                 scope = self._runtime.scope(deadline=max(0.01, timeout))
                 self._pending_client_scopes.add(scope)
         if not accepted:
@@ -427,6 +437,12 @@ class HttpRpc:
             return
         queued_at = time.monotonic()
         deadline = queued_at + timeout
+
+        def retire() -> None:
+            if bulk:
+                with self._client_lock:
+                    self._bulk_pending -= 1
+            slots.release()
 
         def work() -> tuple[bytes | None, str | None]:
             self.queue_delay.note("client_probe" if probe else "client", time.monotonic() - queued_at)
@@ -470,14 +486,14 @@ class HttpRpc:
                     None, "closed" if self._closed else "timeout")
             except Exception:  # noqa: BLE001 - future failure becomes a failed reply
                 reply, error = None, "failed"
-            self._post_result(callback, reply, error, urgent=probe, retire=slots.release)
+            self._post_result(callback, reply, error, urgent=probe, retire=retire)
 
         future = self._runtime.submit(work_class, scope, guarded)
         if future is None:
             with self._client_lock:
                 self._pending_client_scopes.discard(scope)
             scope.cancel()
-            self._post_result(callback, None, "closed", urgent=probe, retire=slots.release)
+            self._post_result(callback, None, "closed", urgent=probe, retire=retire)
         else:
             with self._client_lock:
                 self._pending_client_scopes.discard(scope)
