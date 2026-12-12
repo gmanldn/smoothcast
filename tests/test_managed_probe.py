@@ -354,3 +354,72 @@ def test_daemon_import_check_rejects_a_nonzero_exit(tmp_path):
     gen = _daemon_generation(tmp_path)
     with mock.patch.object(mp.subprocess, "run", return_value=mock.Mock(returncode=3)):
         assert mp.daemon_importable(gen, "py") is False
+
+
+# --- default_probe branch guards (#580 audit): legacy GTK opt-in parsing and
+# which generations it applies to; the cast-dependency and media-tool gates. ---
+
+def _probe_with(gen, *, works, tools=()):
+    seen = []
+
+    def fake_works(_p, code, **_):
+        seen.append(code)
+        return works(code)
+
+    with mock.patch.object(bootstrap, "check_tools", return_value=list(tools)), \
+         mock.patch.object(bootstrap, "python_ok", return_value=True), \
+         mock.patch.object(bootstrap, "works", side_effect=fake_works), \
+         mock.patch.object(mp, "daemon_importable", return_value=True):
+        return mp.default_probe(gen), seen
+
+
+@pytest.mark.parametrize("value", ["1", "true", "yes", "on", "ON", " True ", "\tyes\n"])
+def test_every_truthy_legacy_gtk_opt_in_spelling_requires_gtk(tmp_path, monkeypatch, value):
+    monkeypatch.setenv("SMOOTHCAST_REQUIRE_GTK", value)
+    verdict, seen = _probe_with(generation(tmp_path),
+                                works=lambda code: code != bootstrap.GUI_CHECK)
+    assert verdict is False
+    assert bootstrap.GUI_CHECK in seen
+
+
+@pytest.mark.parametrize("value", ["", "0", "no", "off", "false", "2", "enabled"])
+def test_other_legacy_gtk_opt_in_values_do_not_require_gtk(tmp_path, monkeypatch, value):
+    monkeypatch.setenv("SMOOTHCAST_REQUIRE_GTK", value)
+    verdict, seen = _probe_with(generation(tmp_path),
+                                works=lambda code: code != bootstrap.GUI_CHECK)
+    assert verdict is True
+    assert bootstrap.GUI_CHECK not in seen
+
+
+def test_a_generation_with_a_daemon_entry_ignores_the_legacy_gtk_opt_in(tmp_path, monkeypatch):
+    monkeypatch.setenv("SMOOTHCAST_REQUIRE_GTK", "1")
+    gen = generation(tmp_path)
+    (gen / mp.DAEMON_ENTRY).write_text("# headless entry\n")
+    verdict, seen = _probe_with(gen, works=lambda code: code != bootstrap.GUI_CHECK)
+    assert verdict is True
+    assert bootstrap.GUI_CHECK not in seen
+
+
+def test_probe_refuses_a_runtime_missing_cast_dependencies(tmp_path, monkeypatch):
+    monkeypatch.delenv("SMOOTHCAST_REQUIRE_GTK", raising=False)
+    verdict, seen = _probe_with(
+        generation(tmp_path),
+        works=lambda code: code != bootstrap.CAST_DEPENDENCIES_CHECK)
+    assert verdict is False
+    assert bootstrap.CAST_DEPENDENCIES_CHECK in seen
+
+
+def test_probe_refuses_when_a_media_tool_is_missing(tmp_path, monkeypatch):
+    monkeypatch.delenv("SMOOTHCAST_REQUIRE_GTK", raising=False)
+    verdict, _seen = _probe_with(generation(tmp_path), works=lambda _code: True,
+                                 tools=["ffmpeg"])
+    assert verdict is False
+
+
+def test_probe_refuses_an_unusable_python_before_running_any_check(tmp_path, monkeypatch):
+    monkeypatch.delenv("SMOOTHCAST_REQUIRE_GTK", raising=False)
+    with mock.patch.object(bootstrap, "python_ok", return_value=False), \
+         mock.patch.object(bootstrap, "works",
+                           side_effect=AssertionError("must not probe an unusable python")), \
+         mock.patch.object(bootstrap, "check_tools", return_value=[]):
+        assert mp.default_probe(generation(tmp_path)) is False
