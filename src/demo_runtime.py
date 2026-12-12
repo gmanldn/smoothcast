@@ -17,6 +17,7 @@ import importlib.util
 import json
 from pathlib import Path
 import secrets
+import config_read
 import store
 from typing import Callable, Iterator
 
@@ -53,7 +54,9 @@ class DemoRuntime:
 def _register_target(session: DemoSession, host: str, port: int) -> None:
     """Point the disposable profile at the fake receiver and its media folder."""
     path = session.config_file
-    config = json.loads(path.read_text(encoding="utf-8"))
+    config = config_read.read_config(path)
+    if not isinstance(config, dict):
+        raise OSError(f"demo profile config is missing or unreadable: {path}")
     config["device"] = DEMO_DEVICE_NAME
     config["cast_targets"] = [{"name": DEMO_DEVICE_NAME, "host": host, "port": port}]
     config["library_folders"] = [str(session.media_dir)]
