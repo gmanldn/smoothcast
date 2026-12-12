@@ -96,6 +96,18 @@ def level_tuple(value: object) -> tuple[int, int] | None:
     return int(major), int(minor)
 
 
+# H.264 decoders accept every lower profile; other codecs' profiles are not a ladder.
+_H264_LADDER = ("constrained baseline", "baseline", "main", "high")
+
+
+def _profile_fits(codec: str, limit_profile: str, stream_profile: str) -> bool:
+    if stream_profile == limit_profile:
+        return True
+    ladder = _H264_LADDER if codec == "h264" else ()
+    return (stream_profile in ladder and limit_profile in ladder
+            and ladder.index(stream_profile) < ladder.index(limit_profile))
+
+
 def supports(profile: str, stream: object) -> bool:
     """Return whether an explicit test stream fits a documented profile."""
     capabilities = PROFILES.get(profile)
@@ -117,7 +129,7 @@ def supports(profile: str, stream: object) -> bool:
     for limit in capabilities.codecs:
         if codec != limit.codec:
             continue
-        if limit.profile is not None and video_profile != limit.profile:
+        if limit.profile is not None and not _profile_fits(codec, limit.profile, video_profile):
             continue
         if limit.max_level is not None and (level is None or level > limit.max_level):
             continue
