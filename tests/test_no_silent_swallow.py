@@ -47,7 +47,7 @@ BROAD_SILENT_LIMIT = 45
 
 def broad_silent_handlers() -> int:
     total = 0
-    for path in sorted((ROOT / "src").glob("*.py")):
+    for path in sorted((ROOT / "src").rglob("*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if (isinstance(node, ast.ExceptHandler)

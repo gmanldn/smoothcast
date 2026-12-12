@@ -31,7 +31,7 @@ ALLOWED = {
 def _scan() -> tuple[dict[tuple[str, str], int], list[str]]:
     found: dict[tuple[str, str], int] = {}
     imports: list[str] = []
-    for path in sorted((ROOT / "src").glob("*.py")):
+    for path in sorted((ROOT / "src").rglob("*.py")):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if isinstance(node, ast.Call):
                 func = node.func
@@ -54,3 +54,15 @@ def test_no_public_internet_client_is_built_outside_the_egress_policy():
     assert not {key for key in found if key[1] in PUBLIC_CLIENTS}
     assert imports == []
     assert not any(name == "egress.py" for name, _ in found)
+
+
+def test_scan_descends_into_source_subpackages(tmp_path, monkeypatch):
+    # A module in a subpackage (src/smoothcast_assets/...) is still src: it must not be a blind spot.
+    pkg = tmp_path / "src" / "pkg"
+    pkg.mkdir(parents=True)
+    (pkg / "fetch.py").write_text("import http.client\nhttp.client.HTTPSConnection('x')\nimport requests\n",
+                                  encoding="utf-8")
+    monkeypatch.setitem(globals(), "ROOT", tmp_path)
+    found, imports = _scan()
+    assert found == {("fetch.py", "HTTPSConnection"): 1}
+    assert imports == ["fetch.py:requests"]
