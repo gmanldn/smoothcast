@@ -25,7 +25,7 @@ def test_normalise_caps_length_before_folding():
 
 def test_parse_extracts_filters_and_terms():
     q = sq.parse('Kind:film artist:"Björk Guð" year:1990s The Matrix')
-    assert q.filters == {"kind": "film", "artist": "bjork guð", "year": "1990s"}
+    assert q.filters == {"kind": "film", "artist": "bjork gud", "year": "1990s"}
     assert q.terms == ["the", "matrix"]
     assert q.text == "the matrix"
 

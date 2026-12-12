@@ -21,6 +21,16 @@ class Query:
         return " ".join(self.terms)
 
 
+# Letters NFD cannot decompose: folded so "aero" finds "Ærø" (mirrored in search_engine SQL).
+FOLDS = (("æ", "ae"), ("œ", "oe"), ("ø", "o"), ("ł", "l"), ("đ", "d"), ("ð", "d"), ("þ", "th"))
+
+
+def fold_letters(value: str) -> str:
+    for src, dst in FOLDS:
+        value = value.replace(src, dst)
+    return value
+
+
 def normalise(text: object) -> str:
     """NFKC, casefold, accents stripped, whitespace collapsed, length capped."""
     value = unicodedata.normalize("NFKC", str(text or ""))[:MAX_QUERY]
@@ -28,6 +38,7 @@ def normalise(text: object) -> str:
         return " ".join(value.casefold().split())
     value = "".join(ch for ch in unicodedata.normalize("NFD", value.casefold())
                     if not unicodedata.combining(ch))
+    value = fold_letters(value)
     return " ".join(value.split())
 
 

@@ -53,3 +53,11 @@ def test_controller_searches_cache_only_and_reports_first_hit():
     hits = ctl.find_caption("hello")
     assert [h[0] for h in hits] == [1.0, 120.0]
     assert text == ["status\nFound at 0:01: Hello, World!"]
+
+
+def test_search_finds_non_decomposing_letters_from_ascii_query():
+    c = se._parse_timed_cues(
+        "1\n00:00:09,000 --> 00:00:10,000\nWelcome to Ærø, Łódź and Œuvre\n", ".srt")
+    for query in ("aero", "lodz", "oeuvre", "ærø"):
+        assert [h[0] for h in cue_search.search_cues(c, query)] == [9.0], query
+    assert cue_search.search_cues(c, "zzzz") == []
