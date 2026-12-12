@@ -1,6 +1,7 @@
 """Verified recovery of an authoritative SQLite database backup (#6329)."""
 from __future__ import annotations
 
+import glob
 import shutil
 import sqlite3
 import time
@@ -25,7 +26,7 @@ def _verify(path: Path) -> bool:
 
 def list_backups(source: Path, backup_dir: Path) -> list[Path]:
     """Published backups of ``source``, oldest first."""
-    return sorted(Path(backup_dir).glob(f"{Path(source).name}.*{SUFFIX}"))
+    return sorted(Path(backup_dir).glob(f"{glob.escape(Path(source).name)}.*{SUFFIX}"))
 
 
 def restore_database(target: Path | str, backup_dir: Path | str, *,
