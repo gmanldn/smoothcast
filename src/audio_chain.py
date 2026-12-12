@@ -7,6 +7,7 @@ limiter always last. Empty (neutral) stages emit nothing, so an all-default chai
 """
 from __future__ import annotations
 
+import audio_delay
 import dialogue_compressor
 import noise_reduction
 import parametric_eq
@@ -36,8 +37,14 @@ def compose(*, downmix=None, delay=None, night=None, eq=None, speech=None,
 
 def from_settings(*, downmix=None, delay_filters=None, night=None, eq_name="flat", eq_custom=None,
                   eq_bypass=False, deess=0.0, normalise_peak=0.0, max_gain_db=12.0,
-                  noise=0.0, noise_floor_db=-45.0, compressor=None, limiter: bool = True) -> list[str]:
-    """Build the chain from raw module settings (validated by each module)."""
+                  noise=0.0, noise_floor_db=-45.0, compressor=None, limiter: bool = True,
+                  delay_ms=None) -> list[str]:
+    """Build the chain from raw module settings (validated by each module). ``delay_ms`` (the
+    user's lip-sync offset) overrides ``delay_filters`` and is reduced by the noise stage's
+    reported latency, so the net audio/picture offset stays what the user set."""
+    if delay_ms is not None:
+        delay_filters = audio_delay.filters(int(audio_delay.normalize(delay_ms)
+                                                - round(noise_reduction.latency_ms(noise))))
     return compose(downmix=downmix, delay=delay_filters, night=night,
                    eq=parametric_eq.filter_args(eq_name, eq_custom, eq_bypass),
                    speech=noise_reduction.filter_args(noise, noise_floor_db)
