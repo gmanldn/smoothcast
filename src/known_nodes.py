@@ -53,7 +53,7 @@ class Known:
                         self.nodes[k] = {"fp": fp.lower(), "first_seen": seen, "name": name[:60]}
             except (OSError, AttributeError):
                 pass  # missing or transiently unreadable: leave the file alone
-            except ValueError:
+            except (ValueError, RecursionError):
                 # Garbage or truncated: keep the bytes for inspection, never overwrite
                 # every pinned identity silently with the next join.
                 store.quarantine(self.path, ".bad")
