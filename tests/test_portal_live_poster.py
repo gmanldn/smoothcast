@@ -999,7 +999,8 @@ def test_metadata_enrichment_preserves_retry_and_painted_cover():
                 const ctx=canvas.getContext('2d');ctx.fillStyle='#ff0000';ctx.fillRect(0,0,2,2);
                 window.image=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
             }""")
-            page.clock.install()
+            page.clock.install(time=0)
+            page.clock.pause_at(1000)   # time moves only through run_for, never with host load
             page.evaluate("""() => {
                 window.calls=[];window.ready=false;
                 window.fetch=async (url,options)=>{
