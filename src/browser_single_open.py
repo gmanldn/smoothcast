@@ -30,7 +30,7 @@ def _valid_token(token: object) -> bool:
 def _live(record: dict, now: float, ttl: float) -> bool:
     try:
         return 0 <= now - float(record["at"]) < ttl and _valid_token(record["token"])
-    except (ValueError, KeyError, TypeError):
+    except (ValueError, KeyError, TypeError, OverflowError):
         return False
 
 
