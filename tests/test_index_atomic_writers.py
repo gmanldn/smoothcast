@@ -64,14 +64,15 @@ def test_browser_marker_is_atomic_and_keeps_format(tmp_path, monkeypatch):
     assert lock.is_file()
     _die_before_rename(monkeypatch)
     # Both a failed refresh of a live lease and a failed replacement of an
-    # expired lease preserve the complete previous record byte for byte.
+    # expired lease preserve the complete previous record byte for byte. With no
+    # durable reservation the launcher fails closed (#4656): nothing is opened.
     monkeypatch.setattr(browser_single_open.secrets, "token_hex", lambda _: "b" * 32)
     for now in (1001.0, 5000.0):
         later = browser_single_open.single_open(lambda url: opened.append(url) or True, marker=marker,
                                                 clock=lambda: now, env={})
-        assert later("http://y/") is True
-        assert opened[-1] == "http://y/"
+        assert later("http://y/") is False
+        assert opened == ["http://x/#sc-launch=" + token]
         assert marker.read_bytes() == previous
         # The stable lock inode is deliberate, not an orphaned temporary file.
         assert sorted(p.name for p in marker.parent.iterdir()) == sorted([marker.name, lock.name])
-    assert len(opened) == 3
+    assert len(opened) == 1
