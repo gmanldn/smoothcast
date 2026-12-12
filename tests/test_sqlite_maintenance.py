@@ -39,6 +39,8 @@ def test_a_concurrent_writer_is_never_blocked_or_raised_against(tmp_path):
     writer.execute("INSERT INTO t VALUES(999)")
     result = maintain_database(path)
     assert result["deferred"] is False
+    assert result["checkpoint_busy"] == 0
+    assert result["wal_pages"] >= 1 and result["checkpointed_pages"] >= 1
     writer.commit()
     assert writer.execute("SELECT count(*) FROM t").fetchone()[0] == 51
     writer.close()
