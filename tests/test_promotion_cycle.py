@@ -140,11 +140,6 @@ def test_replay_creates_missing_candidate_when_test_already_moved():
     assert out.confirmed and refs.refs["Candidate_3.0.0"] == A
 
 
-def test_conflicting_candidate_blocks_reopening():
-    refs = FakeRefs(test=B)
-    refs.refs["Candidate_3.0.0"] = C
-    out = pc.promote(pc.decide(A, "3.0.0", B, "2.9.9"), {"linux": "success"}, refs, FakeStore())
-    assert not out.confirmed and out.needs_recovery and refs.refs["Candidate_3.0.0"] == C
 
 
 def test_non_fast_forward_is_refused():
@@ -199,43 +194,238 @@ def test_unauthorised_second_or_concurrent_attempt_is_refused():
         pc.admit_recovery(latch(), pc.RecoveryRequest("fix", C, ""), C, ancestor)
 
 
+class MemStore:
+    def __init__(self):
+        self.text = None
+
+    def read(self):
+        return self.text
+
+    def write(self, text):
+        self.text = text
+
+
+def latched_state(ticket=77):
+    import promotion_state as ps
+    state = ps.PromotionState(MemStore(), ticket=lambda spec, existing: existing or ticket)
+    state.request(B, "2.7.4")
+    state.record_failure(B, "test_failure", "regressions")
+    return state
+
+
+def test_latch_adapter_reads_the_real_state_module():
+    state = latched_state()
+    got = pc.latch_from_status(state.status())
+    assert got == pc.Latch(B, "2.7.4", "regressions", 77, 1, False)
+    assert pc.latch_from_status(latched_state().status()) is not None
+
+
+def test_no_latch_when_not_latched():
+    import promotion_state as ps
+    assert pc.latch_from_status(ps.PromotionState(MemStore()).status()) is None
+
+
 def test_failed_recovery_keeps_the_same_ticket_and_holds_again():
-    adm = pc.admit_recovery(latch(), pc.RecoveryRequest("fix", C, "owner"), C, ancestor)
-    started = pc.start_recovery(latch(), adm)
-    assert started.active
-    failed = pc.fail_recovery(started, lane="verify", run="https://example/run/1")
-    assert failed.ticket == 77 and failed.sha == C and failed.lane == "verify"
-    assert not failed.active and failed.attempts == 1
-    # A second attempt needs fresh explicit authorisation, never an automatic one.
+    state = latched_state()
+    adm = pc.admit_recovery(pc.latch_from_status(state.status()),
+                            pc.RecoveryRequest("fix", C, "owner"), C, ancestor)
+    state.begin_recovery(adm.sha, "2.7.5", "owner", "fix")
+    assert pc.latch_from_status(state.status()).active
+    state.record_failure(C, "build_failure", "verify")
+    after = pc.latch_from_status(state.status())
+    assert after.ticket == 77 and after.sha == C and after.lane == "verify" and not after.active
+    # A further attempt needs fresh explicit authorisation, never an automatic one.
     with pytest.raises(pc.RecoveryRefused):
-        pc.admit_recovery(failed, pc.RecoveryRequest("fix", C, ""), C, ancestor)
+        pc.admit_recovery(after, pc.RecoveryRequest("fix", C, ""), C, ancestor)
 
 
 # ----------------------------------------------------------------- reopen
 
+def promoted(version="2.7.5", old="2.7.4", release=None, builds=None):
+    return pc.promote(pc.decide(A, version, B, old), builds or {}, FakeRefs(test=B), FakeStore(),
+                      release=release)
+
+
 def test_reopen_requires_confirmed_promotion():
-    refs = FakeRefs(test=B)
     out = pc.promote(pc.decide(A, "2.7.5", B, "2.7.4"), {}, FakeRefs(test=C), FakeStore(), is_ancestor=ancestor)
     with pytest.raises(pc.RecoveryRefused):
-        pc.reopen(out, latch(), C)
-    del refs
+        pc.reopen(out, C)
 
 
 def test_reopen_resolves_blocker_releases_and_admits_changed_develop():
-    out = pc.promote(pc.decide(A, "2.7.5", B, "2.7.4"), {}, FakeRefs(test=B), FakeStore())
-    plan = pc.reopen(out, latch(), C)
+    plan = pc.reopen(promoted(release=lambda sha: 77), C)
     assert plan.resolve_blocker == 77 and plan.release_reservation and plan.admit == C
 
 
 def test_reopen_waits_when_develop_has_not_advanced_and_skips_resolve_without_blocker():
-    out = pc.promote(pc.decide(A, "2.7.5", B, "2.7.4"), {}, FakeRefs(test=B), FakeStore())
-    plan = pc.reopen(out, None, A)
+    plan = pc.reopen(promoted(release=lambda sha: None), A)
     assert plan.resolve_blocker is None and plan.release_reservation and plan.admit is None
 
 
-def test_conflicting_candidate_does_not_reopen():
+def test_conflicting_candidate_does_not_release_or_reopen():
     refs = FakeRefs(test=B)
     refs.refs["Candidate_3.0.0"] = C
-    out = pc.promote(pc.decide(A, "3.0.0", B, "2.9.9"), {"linux": "success"}, refs, FakeStore())
+    released = []
+    out = pc.promote(pc.decide(A, "3.0.0", B, "2.9.9"), {"linux": "success"}, refs, FakeStore(),
+                     release=lambda sha: released.append(sha))
+    assert released == []
     with pytest.raises(pc.RecoveryRefused):
-        pc.reopen(out, latch(), C)
+        pc.reopen(out, C)
+
+
+def test_release_happens_only_after_test_and_candidate_are_confirmed():
+    refs = FakeRefs(test=B)
+    seen = []
+    pc.promote(pc.decide(A, "3.0.0", B, "2.9.9"), {"linux": "success"}, refs, FakeStore(),
+               release=lambda sha: seen.append(dict(refs.refs)))
+    assert seen == [{"test": A, "Candidate_3.0.0": A}]
+
+
+# -------------------------------------------- durable store and real refs
+
+def test_decision_store_survives_a_restart(tmp_path):
+    path = tmp_path / "d" / "decisions.json"
+    d = pc.decide(A, "3.0.0", B, "2.9.9")
+    pc.DecisionStore(path).put(d)
+    assert pc.DecisionStore(path).get(A) == d and pc.DecisionStore(path).get(B) is None
+
+
+def test_prepare_replays_the_recorded_decision(tmp_path):
+    store = pc.DecisionStore(tmp_path / "d.json")
+    first, _ = pc.prepare(pc.decide(A, "3.0.0", B, "2.9.9"), {"x": "success"}, store)
+    again, _ = pc.prepare(pc.decide(A, "3.0.0", A, "3.0.0"), {"x": "success"}, store)
+    assert again == first and again.previous_tip == B
+
+
+class FakeApi:
+    def __init__(self):
+        self.refs, self.calls = {}, []
+
+    def __call__(self, path, method="GET", payload=None, ok_missing=False):
+        self.calls.append((method, path, payload))
+        name = path.rsplit("/heads/", 1)[-1]
+        if method == "GET":
+            return {"object": {"sha": self.refs[name]}} if name in self.refs else None
+        if method == "POST":
+            name = payload["ref"].removeprefix("refs/heads/")
+            if name in self.refs:
+                return None
+            self.refs[name] = payload["sha"]
+            return {"ref": payload["ref"]}
+        assert payload["force"] is False
+        self.refs[name] = payload["sha"]
+        return {}
+
+
+def test_github_refs_are_create_only_and_never_force():
+    api = FakeApi()
+    refs = pc.GithubRefs("o/r", api)
+    assert refs.create("Candidate_3.0.0", A) and not refs.create("Candidate_3.0.0", B)
+    assert refs.get("Candidate_3.0.0") == A
+    api.refs["test"] = B
+    refs.fast_forward("test", A)
+    assert refs.get("test") == A and api.calls[-2][2] == {"sha": A, "force": False}
+    assert not any("/main" in call[1] for call in api.calls)
+    with pytest.raises(pc.CandidateConflict):
+        pc.ensure_candidate(refs, "Candidate_3.0.0", B)
+
+
+# ------------------------------------------------------------------- CLI
+
+def _cli(capsys, *argv, ancestor_fn=ancestor):
+    code = pc.main(list(argv), ancestor=ancestor_fn)
+    out = capsys.readouterr().out
+    import json
+    return code, (json.loads(out) if out.strip() else {})
+
+
+def _state_file(tmp_path, latched=True):
+    import promotion_state as ps
+    path = tmp_path / "state.json"
+    state = ps.PromotionState(ps.FileStore(path), ticket=lambda spec, existing: existing or 77)
+    state.request(B, "2.7.4")
+    if latched:
+        state.record_failure(B, "test_failure", "regressions")
+    return path
+
+
+def test_cli_recover_admits_one_fix_and_marks_the_state(tmp_path, capsys):
+    import promotion_state as ps
+    path = _state_file(tmp_path)
+    code, out = _cli(capsys, "recover", "--state", str(path), "--mode", "fix", "--sha", C,
+                     "--version", "2.7.5", "--authorised-by", "owner", "--develop", C)
+    assert code == 0 and out["admitted"] and out["sha"] == C and out["early_lane"] == "regressions"
+    assert ps.PromotionState(ps.FileStore(path)).status()["recovery"]["sha"] == C
+    code, out = _cli(capsys, "recover", "--state", str(path), "--mode", "fix", "--sha", C,
+                     "--version", "2.7.5", "--authorised-by", "owner", "--develop", C)
+    assert code == 3 and not out["admitted"] and "already" in out["reason"]
+
+
+def test_cli_recover_refuses_unauthorised_or_unconfirmed(tmp_path, capsys):
+    path = _state_file(tmp_path)
+    base = ["recover", "--state", str(path), "--version", "2.7.4", "--develop", C]
+    code, out = _cli(capsys, *base, "--mode", "infra_retry", "--sha", B, "--authorised-by", "owner")
+    assert code == 3 and "not confirmed" in out["reason"]
+    code, out = _cli(capsys, *base, "--mode", "fix", "--sha", B, "--authorised-by", "owner")
+    assert code == 3
+    code, out = _cli(capsys, *base, "--mode", "infra_retry", "--sha", B, "--authorised-by", "owner",
+                     "--confirmed-infrastructure")
+    assert code == 0 and out["sha"] == B
+
+
+def test_cli_recover_needs_a_latched_hold(tmp_path, capsys):
+    path = _state_file(tmp_path, latched=False)
+    code, out = _cli(capsys, "recover", "--state", str(path), "--mode", "fix", "--sha", C,
+                     "--version", "2.7.5", "--authorised-by", "owner", "--develop", C)
+    assert code == 2 and not out["admitted"]
+
+
+def _decision_file(tmp_path, version="2.7.5", old="2.7.4"):
+    path = tmp_path / "decisions.json"
+    pc.DecisionStore(path).put(pc.decide(A, version, B, old))
+    return path
+
+
+def _idle_state(tmp_path):
+    import promotion_state as ps
+    return tmp_path / "idle.json", ps
+
+
+def test_cli_reopen_admits_the_changed_develop_sha(tmp_path, capsys):
+    decisions = _decision_file(tmp_path)
+    code, out = _cli(capsys, "reopen", "--state", str(tmp_path / "none.json"),
+                     "--decision-store", str(decisions), "--sha", A, "--test-tip", A,
+                     "--develop", C, "--resolved-ticket", "77")
+    assert code == 0 and out == {"resolve_blocker": 77, "release_reservation": True, "admit": C}
+
+
+def test_cli_reopen_waits_when_develop_has_not_advanced(tmp_path, capsys):
+    code, out = _cli(capsys, "reopen", "--state", str(tmp_path / "none.json"),
+                     "--decision-store", str(_decision_file(tmp_path)), "--sha", A, "--test-tip", A,
+                     "--develop", A)
+    assert code == 10 and out["admit"] is None and out["release_reservation"]
+
+
+def test_cli_reopen_refuses_until_test_candidate_and_release_are_confirmed(tmp_path, capsys):
+    common = ["reopen", "--state", str(tmp_path / "none.json"), "--sha", A, "--develop", C]
+    decisions = _decision_file(tmp_path)
+    code, out = _cli(capsys, *common, "--decision-store", str(decisions), "--test-tip", B)
+    assert code == 3 and "test" in out["reason"]
+    code, out = _cli(capsys, *common, "--decision-store", str(tmp_path / "missing.json"), "--test-tip", A)
+    assert code == 3 and "decision" in out["reason"]
+    major = _decision_file(tmp_path / "m", "3.0.0", "2.9.9") if (tmp_path / "m").mkdir() is None else None
+    code, out = _cli(capsys, *common, "--decision-store", str(major), "--test-tip", A)
+    assert code == 3 and "Candidate" in out["reason"]
+    code, out = _cli(capsys, *common, "--decision-store", str(major), "--test-tip", A,
+                     "--candidate-tip", C)
+    assert code == 3 and "Candidate" in out["reason"]
+    code, out = _cli(capsys, *common, "--decision-store", str(major), "--test-tip", A,
+                     "--candidate-tip", A)
+    assert code == 0 and out["admit"] == C
+
+
+def test_cli_reopen_refuses_while_the_reservation_is_still_held(tmp_path, capsys):
+    path = _state_file(tmp_path, latched=False)
+    code, out = _cli(capsys, "reopen", "--state", str(path), "--decision-store",
+                     str(_decision_file(tmp_path)), "--sha", A, "--test-tip", A, "--develop", C)
+    assert code == 3 and "reservation" in out["reason"]

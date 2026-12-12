@@ -12,10 +12,6 @@
     blocker_publisher(api, repo)     ticket(spec, existing) -> number; creates
                                      or updates the single CI_BLOCKED P0
     resolve_blocker(api, repo, n, sha)  close the ticket once, idempotently
-    conclude(machine, sha, lanes, promote, red_recorded, resolve)
-                                     latch on the first non-success lane or
-                                     promoter outcome, else release
-    main(argv, api=gh_api)           workflow CLI: admit | conclude | status
 
 Public text is sanitised: only allow-listed fields, https evidence links and
 well-formed test ids are ever written.
@@ -30,19 +26,25 @@ import sys
 from pathlib import Path
 from typing import Callable, Optional
 
-import promotion_state as ps
-
 GATEKEEPER_LABEL = "promotion-gatekeeper"
 BLOCKER_LABEL = "ci-blocked"
 GATEKEEPER_TITLE = "Promotion gatekeeper status"
 BLOCKER_TITLE = "CI_BLOCKED"
 STATE_BLOCK, DECISIONS_BLOCK = "promotion-state", "promotion-decisions"
+_BEGIN, _END = "<!-- promotion-state:begin\n", "\npromotion-state:end -->"
 _TEST_ID = re.compile(r"^[\w.\-/:\[\]]{1,300}$")
 _OWNER = re.compile(r"^[A-Za-z0-9_.\-]{1,64}$")
 _SHA = re.compile(r"^[0-9a-f]{40}$")
 _VERSION = re.compile(r"^\d+\.\d+\.\d+$")
 
 Api = Callable[..., object]
+
+if __package__:
+    from . import promotion_state as ps
+    from .promotion_state import StateError, _empty
+else:
+    import promotion_state as ps
+    from promotion_state import StateError, _empty
 
 
 def _url(value) -> Optional[str]:
@@ -70,50 +72,71 @@ class Gatekeeper:
 
     def _issue(self) -> int:
         if self._number is None:
-            found = self._api(f"repos/{self._repo}/issues?state=open&labels={GATEKEEPER_LABEL}&per_page=10")
-            numbers = sorted(i["number"] for i in found if "pull_request" not in i)
-            if numbers:
-                self._number = numbers[0]
+            # Closed or duplicate records are not evidence of a fresh system.
+            found = self._api(f"repos/{self._repo}/issues?state=all&labels={GATEKEEPER_LABEL}&per_page=10")
+            if not isinstance(found, list) or len(found) >= 10:
+                raise StateError("gatekeeper issue discovery incomplete")
+            issues = [i for i in found if "pull_request" not in i]
+            if len(issues) > 1:
+                raise StateError("multiple promotion gatekeeper issues; refusing to choose")
+            if issues:
+                issue = issues[0]
+                if issue.get("state") != "open" or issue.get("title") != GATEKEEPER_TITLE:
+                    raise StateError("gatekeeper issue closed or identity invalid")
+                self._number = issue["number"]
             else:
+                # An empty body must never mean IDLE, even on the first read.
+                body = _render_status({"state": "IDLE"}) + _BEGIN + json.dumps(_empty()) + _END
                 self._number = self._api(
                     f"repos/{self._repo}/issues", "POST",
-                    {"title": GATEKEEPER_TITLE, "body": "", "labels": [GATEKEEPER_LABEL]})["number"]
+                    {"title": GATEKEEPER_TITLE, "body": body, "labels": [GATEKEEPER_LABEL]})["number"]
         return self._number
 
     def _body(self) -> str:
-        return self._api(f"repos/{self._repo}/issues/{self._issue()}")["body"] or ""
+        issue = self._api(f"repos/{self._repo}/issues/{self._issue()}")
+        if (issue.get("state") != "open" or issue.get("title") != GATEKEEPER_TITLE
+                or not isinstance(issue.get("body"), str)):
+            raise StateError("gatekeeper issue closed or identity invalid")
+        return issue["body"]
 
     def _patch(self, body: str) -> None:
         self._api(f"repos/{self._repo}/issues/{self._issue()}", "PATCH", {"body": body})
 
     @staticmethod
-    def _find(body: str, name: str) -> tuple:
-        begin, end = f"<!-- {name}:begin\n", f"\n{name}:end -->"
-        start = body.find(begin)
-        stop = body.find(end, start + len(begin)) if start >= 0 else -1
-        if start < 0 or stop < 0:
-            return None
-        return start, stop + len(end), body[start + len(begin):stop]
+    def _split(body: str) -> tuple:
+        """Read exactly one state block and at most one subsequent decisions block."""
+        start = body.find(_BEGIN)
+        stop = body.find(_END, start + len(_BEGIN)) if start >= 0 else -1
+        if (start < 0 or stop < start + len(_BEGIN)
+                or body.count("promotion-state:begin") != 1
+                or body.count("promotion-state:end") != 1):
+            raise StateError("gatekeeper state markers missing, damaged or ambiguous")
+        state = body[start + len(_BEGIN):stop]
+        if not state.strip():
+            raise StateError("gatekeeper state block empty")
+        header, tail = body[:start], body[stop + len(_END):].strip()
+        blocks = {STATE_BLOCK: state}
+        begin, end = "<!-- promotion-decisions:begin\n", "\npromotion-decisions:end -->"
+        if tail:
+            if (not tail.startswith(begin) or not tail.endswith(end)
+                    or body.count("promotion-decisions:begin") != 1
+                    or body.count("promotion-decisions:end") != 1):
+                raise StateError("gatekeeper decisions markers missing, damaged or ambiguous")
+            decisions = tail[len(begin):-len(end)]
+            if not decisions.strip():
+                raise StateError("gatekeeper decisions block empty")
+            blocks[DECISIONS_BLOCK] = decisions
+        elif "promotion-decisions:begin" in body or "promotion-decisions:end" in body:
+            raise StateError("gatekeeper decisions markers damaged or ambiguous")
+        return header, blocks
 
-    def blocks(self) -> dict:
-        """All stored blocks of the status body, by name."""
-        body = self._body()
-        out = {}
-        for name in (STATE_BLOCK, DECISIONS_BLOCK):
-            found = self._find(body, name)
-            if found:
-                out[name] = found[2]
-        return out
-
-    def _header(self, body: str) -> str:
-        cut = [i for i in (body.find(f"<!-- {n}:begin") for n in (STATE_BLOCK, DECISIONS_BLOCK)) if i >= 0]
-        return body[:min(cut)] if cut else body
-
-    def _compose(self, header: str, blocks: dict) -> str:
-        return header + "".join(f"<!-- {n}:begin\n{t}\n{n}:end -->\n" for n, t in blocks.items() if t is not None)
+    @staticmethod
+    def _compose(header: str, blocks: dict) -> str:
+        return header + "".join(f"<!-- {n}:begin\n{t}\n{n}:end -->\n" for n, t in blocks.items())
 
     def _publish(self, status: dict) -> None:
-        self._patch(self._compose(_render_status(status), self.blocks()))
+        _, blocks = self._split(self._body())
+        self._patch(self._compose(_render_status(status), blocks))
 
 
 class _Store:
@@ -121,13 +144,13 @@ class _Store:
         self._gate, self._name = gate, name
 
     def read(self) -> Optional[str]:
-        return self._gate.blocks().get(self._name)
+        _, blocks = self._gate._split(self._gate._body())
+        return blocks.get(self._name)
 
     def write(self, text: str) -> None:
-        body = self._gate._body()
-        blocks = self._gate.blocks()
+        header, blocks = self._gate._split(self._gate._body())
         blocks[self._name] = text.rstrip("\n").replace(">", "\\u003e")
-        self._gate._patch(self._gate._compose(self._gate._header(body), blocks))
+        self._gate._patch(self._gate._compose(header, blocks))
 
 
 def _render_status(status: dict) -> str:

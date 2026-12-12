@@ -11,6 +11,8 @@ from __future__ import annotations
 import hashlib
 import math
 import time
+from collections.abc import Iterable
+from typing import Any
 
 FLOOR_DB = -60.0
 PEAK_HOLD_S = 1.5   # how long the peak tick lingers before it decays to the level
@@ -116,7 +118,8 @@ class Meter:
         raw = tuple(getattr(sample, name, None) for name in
                     ("in_l", "in_r", "in_rms", "out_rms", "out_l", "out_r"))
         self._dynamics = None
-        if all(type(value) in (int, float) and math.isfinite(value) for value in raw):
+        if all(isinstance(value, (int, float)) and type(value) in (int, float)
+               and math.isfinite(value) for value in raw):
             in_l, in_r, in_rms, out_rms, out_l, out_r = (
                 _clamp(value, self._floor) for value in raw)
             # Near the analysis floor the ratio is not identifiable.
@@ -196,11 +199,11 @@ class Sampler:
         self.meter = meter
         self._factory = monitor_factory
         self.monitor = None
-        self._key: tuple | None = None
+        self._key: tuple[Any, ...] | None = None
         self.generation = 0
         self.stage: dict | None = None
 
-    def ensure(self, path: object, chain: object, *, offset: float = 0.0,
+    def ensure(self, path: object, chain: Iterable[Any] | None, *, offset: float = 0.0,
                audio_track_index: int = 0, stage: dict | None = None) -> bool:
         """Start (or keep) the monitor for this exact source; False if it cannot."""
         key = (str(path), tuple(chain or ()), int(audio_track_index), round(float(offset), 2))
@@ -257,7 +260,7 @@ class Levels:
     def started(self) -> bool:
         return self._sampler.monitor is not None
 
-    def start(self, path: object, chain: object, *, offset: float = 0.0,
+    def start(self, path: object, chain: Iterable[Any] | None, *, offset: float = 0.0,
               audio_track_index: int = 0, stage: dict | None = None) -> bool:
         """Begin (or keep) metering this source; False when it cannot be metered."""
         return self._sampler.ensure(path, chain, offset=offset,

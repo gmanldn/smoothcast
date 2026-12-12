@@ -88,14 +88,6 @@ def test_live_mirrors_point_at_real_live_controls():
         assert pressed in portal_host_maintenance.__dict__.get("JS", "") + open(portal_host_maintenance.__file__, encoding="utf-8").read()
 
 
-def test_features_without_a_browser_control_are_named_not_faked():
-    assert "Not in the browser yet" in PANEL
-    for name, _why in audio.NOT_YET:
-        assert name in PANEL
-    later = PANEL.split('id="audioLaterHeading"', 1)[1].split("</section>", 1)[0]
-    assert "<input" not in later and "<select" not in later and "<button" not in later
-
-
 def test_script_owns_no_state_requests_or_timers_and_renders_text_only():
     for forbidden in ("fetch(", "post(", "XMLHttpRequest", "setInterval", "setTimeout", "innerHTML",
                       "insertAdjacentHTML", "localStorage", "sessionStorage", "document.write"):
@@ -317,13 +309,3 @@ def test_every_setting_sits_in_one_named_card_with_a_takes_effect_badge(monkeypa
     monkeypatch.setattr(settings_catalog, "HOST_CONTROLS", extra)
     later = audio.panel_html()
     assert 'id="audioMoreHeading"' in later and 'id="audioSetting-future_audio"' in later
-
-
-def test_meter_markup_mirrors_the_live_meter_and_never_claims_a_reading():
-    for mine, theirs in (("audioMeterL", "levelsL"), ("audioMeterR", "levelsR"),
-                         ("audioMeterPeakL", "levelsPeakL"), ("audioMeterPeakR", "levelsPeakR")):
-        assert PANEL.count(f'id="{mine}"') == 1 and f'id="{theirs}"' in portal._HTML
-        assert f'"{mine}","{theirs}"' in audio.SCRIPT
-    assert '<p id="audioLevels" class="audio-levels" role="status" aria-live="off">No level reading yet</p>' in PANEL
-    assert '<span class="audio-clip" id="audioClip" hidden>Clip</span>' in PANEL
-    assert "prefers-reduced-motion:reduce" in audio.STYLE

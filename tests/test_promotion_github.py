@@ -32,7 +32,8 @@ class FakeGitHub:
         if method == "GET" and path.startswith(base + "?"):
             labels = path.split("labels=")[1].split("&")[0]
             return [dict(i, number=n) for n, i in self.issues.items()
-                    if labels in i["labels"] and i["state"] == "open"]
+                    if labels in i["labels"]
+                    and ("state=all" in path or i["state"] == "open")]
         if method == "GET":
             n = int(path.rsplit("/", 1)[1])
             return dict(self.issues[n], number=n)
@@ -164,6 +165,62 @@ def test_latched_state_persists_across_runners_and_ticks(gh):
     assert m2.status()["state"] == ps.LATCHED
 
 
+def test_fresh_gatekeeper_has_explicit_canonical_idle_state(gh):
+    import json
+
+    gate = gatekeeper(gh)
+    assert json.loads(gate.store.read()) == ps._empty()
+    assert machine(gh).status()["state"] == ps.IDLE
+
+
+@pytest.mark.parametrize("damage", ["empty_body", "start", "end", "duplicate", "empty_block", "trailing"])
+def test_damaged_gatekeeper_never_becomes_idle(gh, damage):
+    m = machine(gh)
+    m.request(A, "2.7.759")
+    m.record_failure(A, "timeout", lane="linux")
+    n = next(k for k, i in gh.issues.items() if pg.GATEKEEPER_LABEL in i["labels"])
+    body = gh.issues[n]["body"]
+    damaged = {
+        "empty_body": "",
+        "start": body.replace(pg._BEGIN, ""),
+        "end": body.replace(pg._END, ""),
+        "duplicate": body + pg._BEGIN + "{}" + pg._END,
+        "empty_block": pg._BEGIN + pg._END,
+        "trailing": body + "unexpected text",
+    }
+    gh.issues[n]["body"] = damaged[damage]
+    writes = len([c for c in gh.calls if c[0] != "GET"])
+    with pytest.raises(ps.StateError):
+        machine(gh).request(B, "2.7.760")
+    assert gh.issues[n]["body"] == damaged[damage]
+    assert len([c for c in gh.calls if c[0] != "GET"]) == writes
+
+
+@pytest.mark.parametrize("damage", ["closed", "duplicate", "wrong_title", "saturated"])
+def test_gatekeeper_discovery_refuses_ambiguous_or_closed_state(gh, damage):
+    machine(gh).request(A, "2.7.759")
+    n = next(k for k, i in gh.issues.items() if pg.GATEKEEPER_LABEL in i["labels"])
+    if damage == "closed":
+        gh.issues[n]["state"] = "closed"
+    elif damage == "wrong_title":
+        gh.issues[n]["title"] = "Other issue"
+    else:
+        for i in range(1 if damage == "duplicate" else 9):
+            gh.issues[200 + i] = dict(gh.issues[n])
+    before = dict(gh.issues)
+    with pytest.raises(ps.StateError):
+        machine(gh).request(B, "2.7.760")
+    assert gh.issues == before
+
+
+def test_cached_gatekeeper_refuses_closure_between_operations(gh):
+    g = gatekeeper(gh)
+    g.store.read()
+    gh.issues[g._number]["state"] = "closed"
+    with pytest.raises(ps.StateError):
+        g.store.read()
+
+
 # ------------------------------------------------------------- workflow CLI
 
 def run(gh, *argv):
@@ -261,3 +318,20 @@ def test_push_refuses_garbage(gh, tmp_path):
     with pytest.raises(ValueError):
         run(gh, "push", "--dir", str(tmp_path))
     assert machine(gh).status()["state"] == ps.RESERVED
+
+
+@pytest.mark.parametrize("tail", [
+    "<!-- promotion-decisions:begin\n{}",
+    "<!-- promotion-decisions:begin\n\npromotion-decisions:end -->",
+    "<!-- promotion-decisions:begin\n{}\npromotion-decisions:end -->\nextra",
+])
+def test_corrupt_decisions_block_cannot_hide_a_latched_state(gh, tail):
+    m = machine(gh)
+    m.request(A, "2.7.759")
+    m.record_failure(A, "timeout", lane="linux")
+    n = next(k for k, i in gh.issues.items() if pg.GATEKEEPER_LABEL in i["labels"])
+    gh.issues[n]["body"] += "\n" + tail
+    before = gh.issues[n]["body"]
+    with pytest.raises(ps.StateError):
+        machine(gh).request(B, "2.7.760")
+    assert gh.issues[n]["body"] == before
