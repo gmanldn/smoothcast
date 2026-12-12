@@ -7,7 +7,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from store import promote_file
+from store import promote_file, quarantine
 
 SUFFIX = ".bak"
 
@@ -48,9 +48,8 @@ def restore_database(target: Path | str, backup_dir: Path | str, *,
             stamp = int(wall() * 1000)
             for suffix in ("", "-wal", "-shm"):
                 live = target.with_name(target.name + suffix)
-                if live.exists():
-                    aside = live.with_name(f"{live.name}.damaged-{stamp}")
-                    promote_file(live, aside)
+                if live.exists() and not quarantine(live, f".damaged-{stamp}"):
+                    raise OSError(f"could not set {live.name} aside")
             promote_file(staged, target, mode=0o600)
         except (sqlite3.Error, OSError):
             staged.unlink(missing_ok=True)
