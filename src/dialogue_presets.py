@@ -131,7 +131,7 @@ def load_book(path) -> dict:
     """Read the book; a missing, unreadable or corrupt file yields an empty book."""
     try:
         return sanitize_book(json.loads(Path(path).read_text(encoding="utf-8")))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return empty_book()
 
 
