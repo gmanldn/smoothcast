@@ -6,6 +6,7 @@ from pathlib import Path
 import socket
 import sys
 import threading
+import time
 
 import pytest
 
@@ -538,10 +539,15 @@ def test_body_read_error_closes_quietly_instead_of_raising(rpc, length):
     handler.headers = {"Content-Length": length}
 
     class Boom:
-        def read(self, _n):
+        def read1(self, _n):
             raise TimeoutError("slow sender")
 
+    class Conn:
+        def settimeout(self, _t):
+            pass
+
     handler.rfile = Boom()
+    handler.connection = Conn()
     handler.close_connection = False
     handler.do_POST()
     assert handler.close_connection is True and loop.callbacks == []
@@ -753,3 +759,36 @@ def test_close_fences_queued_overflow_notice(rpc, monkeypatch):
     transport.close()
     loop.drain()
     assert not seen
+
+
+def test_dripped_request_body_has_an_absolute_read_deadline(rpc, monkeypatch):
+    """A peer dripping a request body must be cut off by an absolute deadline (#1230)."""
+    transport, _loop = rpc
+    monkeypatch.setattr(mesh_http, "REQUEST_READ_DEADLINE_S", 0.6, raising=False)
+    calls = []
+    transport.set_handler(lambda *args: calls.append(args) or b"ok")
+    sock = socket.create_connection(("127.0.0.1", transport.port), timeout=5)
+    started = time.monotonic()
+    closed_after = None
+    try:
+        sock.sendall(b"POST " + mesh_http.PATH.encode() + b" HTTP/1.1\r\n"
+                     b"Content-Length: 100\r\n\r\n")
+        for _ in range(30):  # 30 x 0.2s = 6s of drip, each gap far below the socket timeout
+            time.sleep(0.2)
+            try:
+                sock.sendall(b"x")
+                sock.settimeout(0.01)
+                if sock.recv(1) == b"":
+                    closed_after = time.monotonic() - started
+                    break
+            except socket.timeout:
+                continue
+            except OSError:
+                closed_after = time.monotonic() - started
+                break
+            closed_after = time.monotonic() - started
+            break
+    finally:
+        sock.close()
+    assert closed_after is not None
+    assert not calls
