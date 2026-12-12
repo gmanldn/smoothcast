@@ -8,6 +8,10 @@ playback, the empty state, a 320 px phone layout with 44 px controls, and a
 """
 from __future__ import annotations
 
+import pathlib
+from types import SimpleNamespace
+from unittest import mock
+
 import pytest
 
 from browser_journeys import OPT_IN, SKIP_REASON, Guest, Room, chromium, shown, wait_until
@@ -390,6 +394,32 @@ def test_compact_queue_contribution_expanded_controls_remain_in_view():
             page.set_viewport_size({"width": 320, "height": 800})
             page.add_style_tag(content="html{font-size:200% !important}")
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            guest.assert_clean()
+    finally:
+        room.close()
+
+
+def test_a_queue_upload_reserves_host_storage_with_exactly_one_request():
+    """One chosen file is one reservation POST; a repeat is a second host reservation (#4405)."""
+    room = Room(TRACKS[:1])
+    audio = SimpleNamespace(has_video=False, audio_streams=[object()], is_audio_only=True, duration=1.0)
+    song = pathlib.Path(room.scratch) / "single-reservation.mp3"
+    song.write_bytes(b"abcdef" * 100)
+    try:
+        with chromium() as browser, mock.patch("streamer.ffprobe", return_value=audio):
+            guest = Guest(browser, room, "Reservation", (1280, 900))
+            page = guest.page
+            reservations = []
+            page.on("request", lambda req: reservations.append(req.url)
+                    if req.method == "POST" and req.url == room.origin + "/api/uploads" else None)
+            guest.open("queuePanel")
+            page.locator("#videoFile").set_input_files(str(song))
+            upload = page.locator("#uploadButton")
+            wait_until(upload.is_enabled, "Upload and add to enable", pump=page)
+            upload.click()
+            wait_until(lambda: len(room.app.queue) == 2,
+                       "the host to receive the upload in Up Next", timeout=20.0, pump=page)
+            assert len(reservations) == 1, reservations
             guest.assert_clean()
     finally:
         room.close()
