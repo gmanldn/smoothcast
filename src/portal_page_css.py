@@ -17,7 +17,7 @@ dialog#shortcutsHelp{background:var(--card);color:var(--text);border:1px solid v
 dialog#shortcutsHelp::backdrop{background:var(--scrim)}
 #shortcutsList{display:grid;gap:var(--sc-space-sm)}
 #shortcutsList li{display:flex;justify-content:space-between;gap:var(--sc-space-md);align-items:center}
-#shortcutsList kbd{border:1px solid var(--border);border-radius:6px;padding:var(--sc-space-xs) 7px;white-space:nowrap}
+#shortcutsList kbd{border:1px solid var(--border);border-radius:var(--sc-radius-sm);padding:var(--sc-space-xs) 7px;white-space:nowrap}
 button.secondary{background:var(--secondary);color:var(--on-secondary)}button:disabled,input:disabled{opacity:.55;cursor:default}.actions{display:flex;gap:var(--sc-space-sm);flex-wrap:wrap}
 .actions button{flex:1 1 120px}.actions input{flex:1 1 160px;min-width:0}.muted{color:var(--muted)}.big{font-size:1.35rem;font-weight:700}.row{display:flex;justify-content:space-between;gap:var(--sc-space-md)}
 progress{width:100%;height:10px}ul{padding-left:0;list-style:none}li{padding:var(--sc-space-xs) 0;overflow-wrap:anywhere}#error{color:var(--danger);min-height:1.4em}
@@ -193,7 +193,7 @@ main{max-width:none;padding:clamp(var(--sc-space-md),3vw,28px)}
 #uploadCard.drop-active{outline:3px dashed var(--focus);outline-offset:3px}
 #uploadCard .upload-view-queue{display:inline-flex;align-items:center;min-height:44px;padding:9px 10px;font-weight:650;color:var(--accent);text-decoration:underline;text-underline-offset:3px}
 #uploadCard .actions{align-items:center}
-#queuePanel .queue-position{display:inline-block;margin-right:var(--sc-space-sm);padding:2px 7px;border-radius:7px;background:var(--input);color:var(--muted);font-variant-numeric:tabular-nums}
+#queuePanel .queue-position{display:inline-block;margin-right:var(--sc-space-sm);padding:2px 7px;border-radius:var(--sc-radius-sm);background:var(--input);color:var(--muted);font-variant-numeric:tabular-nums}
 #queuePanel .queue-actions button[data-queue-action="play"]{background:var(--accent);color:var(--on-accent)}
 #queuePanel .queue-actions button[data-queue-action="remove"]{border:1px solid var(--line)}
 #queuePanel .queue-actions{justify-content:flex-start;row-gap:6px}
