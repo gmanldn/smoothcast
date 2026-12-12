@@ -633,6 +633,7 @@ py-modules = [
     "track_choices",
     "tracker_book",
     "transfer_gate",
+    "transfer_journal",
     "transfer_metrics",
     "transfer_progress",
     "transfer_session",
