@@ -246,3 +246,27 @@ def test_github_ancestor_requires_exact_merge_base(payload, accepted):
     with mock.patch.object(cleanup, "urlopen") as get:
         get.return_value.__enter__.return_value.read.return_value = json.dumps(payload).encode()
         assert cleanup.github_ancestor(SHA) is accepted
+
+
+def test_ticket_retention_cutoff_and_scope():
+    from datetime import datetime, timezone, timedelta
+    now = datetime(2026, 11, 20, 12, tzinfo=timezone.utc)
+    ticket = "sc/issue-123-exact"
+    assert cleanup.retention_elapsed(ticket, pr(), now)
+    assert not cleanup.retention_elapsed(ticket, pr(), now - timedelta(seconds=1))
+    for branch in ("develop", "main", "fix/example", "sc/issue-0-bad", "sc/issue-1-"):
+        assert not cleanup.retention_elapsed(branch, pr(), now)
+    for row in (pr(merged=False), pr(base="main"), dict(pr(), merged_at="bad"),
+                dict(pr(), merged_at="2026-11-19T12:00:00"), dict(pr(), merged=None)):
+        assert not cleanup.retention_elapsed(ticket, row, now)
+
+
+def test_apply_never_deletes_historical_ancestor_refs(monkeypatch):
+    monkeypatch.setattr(cleanup, "run_git", lambda *args: "https://github.com/gmanldn/smoothcast.git")
+    monkeypatch.setattr(cleanup, "github_open_pr_refs", lambda token: set())
+    monkeypatch.setattr(cleanup, "github_pr", lambda *args: pr())
+    monkeypatch.setattr(cleanup, "prune", lambda *args, **kw: pytest.fail("legacy branch deletion"))
+    observed = []
+    monkeypatch.setattr(cleanup, "prune_ancestor", lambda *args, **kw: observed.append(kw["apply"]) or "audit")
+    assert cleanup.main(["--event", "backfill", "--apply"]) == 0
+    assert observed and not any(observed)
