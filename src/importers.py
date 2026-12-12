@@ -340,10 +340,8 @@ def _save(config_file: Path, report: Report) -> int:
 
 
 def _library_folders(config_file: Path) -> list[Path]:
-    try:
-        raw = json.loads(config_file.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return []
+    import config_read
+    raw = config_read.read_config(config_file)
     folders = raw.get("library_folders") if isinstance(raw, dict) else None
     result = []
     for entry in folders if isinstance(folders, list) else []:
