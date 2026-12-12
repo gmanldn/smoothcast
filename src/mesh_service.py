@@ -87,7 +87,8 @@ def load_identity(path: Path) -> str:
     """Persistent node id (0600). Regenerated if missing or malformed."""
     try:
         value = json.loads(path.read_text()).get("node_id")
-        if isinstance(value, str) and len(value) == 32 and int(value, 16) >= 0:
+        if (isinstance(value, str) and len(value) == 32
+                and all(c in "0123456789abcdefABCDEF" for c in value)):
             return value.lower()
     except (OSError, ValueError, AttributeError):
         pass
