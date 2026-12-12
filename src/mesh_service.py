@@ -62,10 +62,8 @@ def config_path() -> Path:
 
 def load_settings(path: Path | None = None) -> dict[str, Any]:
     """Read mesh settings straight from config.json (no side effects, no GTK)."""
-    try:
-        raw = json.loads((path or config_path()).read_text())
-    except (OSError, ValueError, RuntimeError):
-        raw = {}
+    import config_read  # same BOM-tolerant, size-capped reader as the other policies
+    raw = config_read.read_config(path or config_path())
     raw = raw if isinstance(raw, dict) else {}
 
     def acquisition(key: str) -> bool:
