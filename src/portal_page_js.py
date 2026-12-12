@@ -1359,7 +1359,7 @@ function paintIncoming(){
     if(text.children[1].textContent!==detail)text.children[1].textContent=detail;
     appendQueueFacts(inspect,upload?queueTransferFacts(row,rate,label):[["Status",label],["Position",clock(row.pos)],["Length",row.dur>0?clock(row.dur):"Unknown"],["Route",row.note||"Not reported"]]);
     if(chip.textContent!==label)chip.textContent=label;
-    chip.title=upload?"Current transfer stage reported by the room. Percentages measure received bytes, not queue acceptance.":"Current receiver playback state reported by the room.";
+    chip.title=upload?"Current transfer stage reported by the room. Percentages measure received bytes, not queue acceptance.":"Current playback state reported by the room.";
     if(li.dataset.stage!==row.stage)li.dataset.stage=row.stage;
     li.setAttribute("aria-label",row.title+": "+label);
     // A progressive Play-now upload is the cast itself: no Cancel there, the host refuses it.
@@ -3243,7 +3243,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
         const d=await post("/api/action",{action:"play_key",cast_target:target,key:it.id,queue_revision:queueRevision,
           queue_command_id:"pk"+Date.now().toString(36)+"-"+(++queueCommandSeq).toString(36)});
         if(csrf!==session)return;
-        feedback.textContent=d.message||"Playback requested; waiting for the room receiver.";
+        feedback.textContent=d.message||"Playback requested; waiting for the TV or speaker.";
         void refresh();
       }catch(err){if(csrf===session){feedback.textContent=err.message||"Could not play media. Retry.";void refresh()}}
       finally{if(csrf===session&&(it.copies||[]).some(c=>c.online))play.disabled=false}

@@ -1750,3 +1750,15 @@ async function fetchSession(){
         "return {response:{ok:true,status:200},data:{ok:true,csrf:\"retained\",participant:{name:\"Gill\"},stream_epoch:\"bbbb\"}};",
         "return {response:{ok:false,status:401},data:{stream_epoch:\"bbbb\"}};")
     subprocess.run(["node", "-"], input=harness401 + fn + login_scenario, check=True, text=True, timeout=30)
+
+
+def test_guest_visible_script_copy_avoids_receiver_jargon():
+    """#599: copy built by the page script (not just the static HTML) is plain too."""
+    import portal_page_js
+
+    script = portal_page_js.JS
+    for literal in ('feedback.textContent=d.message||"Playback requested; waiting for the ',
+                    'chip.title=upload?'):
+        line = next(line for line in script.splitlines() if literal in line)
+        shown = line[line.index(literal):]
+        assert "receiver" not in shown.replace('"Current transfer stage', ""), literal
