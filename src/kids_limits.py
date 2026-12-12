@@ -15,6 +15,7 @@ ORDER = ("G", "PG", "12", "15", "18")
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 ALWAYS_OK = {"pause", "stop", "volume_down"}
 START_ACTIONS = {"play", "next", "previous", "queue_play", "play_now"}
+UNREADABLE = "This profile's limits could not be read, so playback can't start."
 
 
 def _rank(r: str | None) -> int | None:
@@ -38,10 +39,10 @@ def rating_allowed(item_ratings: list[str | None], limits: dict) -> tuple[bool, 
 
 def _minutes(hhmm: str) -> int:
     h, m = hhmm.split(":")
-    hours, minutes = int(h), int(m)
-    if not (0 <= minutes < 60 and (0 <= hours < 24 or (hours == 24 and minutes == 0))):
-        raise ValueError(f"time out of range: {hhmm!r}")
-    return hours * 60 + minutes
+    total = int(h) * 60 + int(m)
+    if not (0 <= int(m) < 60 and 0 <= total <= 24 * 60):
+        raise ValueError(hhmm)
+    return total
 
 
 def in_bedtime(limits: dict, local: datetime) -> bool:
@@ -60,25 +61,17 @@ def in_bedtime(limits: dict, local: datetime) -> bool:
     return False
 
 
-UNREADABLE = "This profile's limits could not be read, so playback can't start."
-
-
-def _real(value: object) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+def _real(v: object) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
 
 
 def _readable(limits: object, local: datetime, used_minutes: float) -> bool:
-    """False when a limit that is present cannot be evaluated; the gate then refuses starts."""
-    if not isinstance(limits, dict):
-        return False
-    budget = limits.get("budget_minutes")
-    if budget is not None and not (_real(budget) and budget >= 0 and _real(used_minutes)):
-        return False
     try:
-        in_bedtime(limits, local)
+        budget = limits.get("budget_minutes")  # type: ignore[attr-defined]
+        in_bedtime(limits, local)  # type: ignore[arg-type]
     except (ValueError, TypeError, AttributeError):
         return False
-    return True
+    return budget is None or (_real(budget) and budget >= 0 and _real(used_minutes))
 
 
 def decide(action: str, name: str, limits: dict, local: datetime, *, item_ratings: list | None = None,
@@ -91,8 +84,7 @@ def decide(action: str, name: str, limits: dict, local: datetime, *, item_rating
         return False, UNREADABLE                          # fail closed: never allow on a limit we cannot read
     if in_bedtime(limits, local):
         return False, f"It's past bedtime on {name}'s profile."
-    budget = limits.get("budget_minutes")
-    if budget is not None and used_minutes >= budget:
+    if (budget := limits.get("budget_minutes")) is not None and used_minutes >= budget:
         return False, f"{name}'s screen time for today is used up."
     if item_ratings is not None:
         ok, why = rating_allowed(item_ratings, limits)
