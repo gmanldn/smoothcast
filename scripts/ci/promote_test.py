@@ -716,6 +716,9 @@ def cmd_plan(args) -> int:
                 qualify, reason = False, why
     print(f"qualify={'true' if qualify else 'false'}")
     print(f"reason={reason}")
+    if not qualify:
+        # The run still ends green because every lane is skipped; say so explicitly.
+        print(f"summary=plan-only: {reason} (no lane ran; nothing was qualified)")
     # The range this run will test; promotion moves test, so record it first.
     print(f"previous_test={test}")
     return 0

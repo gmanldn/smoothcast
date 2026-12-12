@@ -874,3 +874,29 @@ def test_recovery_success_reports_the_blocker_ticket_to_resolve(tmp_path):
     args = _cycle_args(tmp_path, promotion_state=str(state_path))
     decision = pt.record_decision(args, fix, "v2.7.5", sha, "v2.7.4")
     assert pt.finish_cycle(args, decision, _Refs(test=fix)).resolved_ticket == 9
+
+
+def _plan_out(monkeypatch, capsys, *, qualify):
+    sha = "a" * 40
+    monkeypatch.setattr(pt, "remote_tip", lambda branch: sha if branch == pt.DEVELOP else "b" * 40)
+    monkeypatch.setattr(pt, "is_ancestor", lambda old, new: old != sha or new == sha)
+    monkeypatch.setattr(pt, "qualification_due",
+                        lambda repo, s, run_id, ev, now, get: (qualify, "cooldown"))
+    monkeypatch.setenv("GITHUB_RUN_ID", "99")
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "push")
+    monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
+    assert pt.main(["plan", "--sha", sha, "--cadence"]) == 0
+    return capsys.readouterr().out.splitlines()
+
+
+def test_plan_that_skips_every_lane_says_plan_only_with_reason(monkeypatch, capsys):
+    """A skipped snapshot ends green; the plan output must say nothing was qualified and why."""
+    lines = _plan_out(monkeypatch, capsys, qualify=False)
+    assert "qualify=false" in lines and "reason=cooldown" in lines
+    assert "summary=plan-only: cooldown (no lane ran; nothing was qualified)" in lines
+
+
+def test_plan_that_admits_a_snapshot_has_no_plan_only_summary(monkeypatch, capsys):
+    lines = _plan_out(monkeypatch, capsys, qualify=True)
+    assert "qualify=true" in lines
+    assert not any("plan-only" in line for line in lines)
