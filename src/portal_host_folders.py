@@ -254,8 +254,9 @@ def apply(w, payload: dict) -> dict:
                 if f != target]
             save_config(w.cfg)
         elif op == "subtitle_file":
+            picked = str(resolve_subtitle_file(payload.get("path")))  # validate before touching the config
             w.cfg["subs"] = "pick"
-            w.cfg["subs_path"] = str(resolve_subtitle_file(payload.get("path")))
+            w.cfg["subs_path"] = picked
             save_config(w.cfg)
         elif op == "subtitle_file_clear":
             w.cfg["subs"] = "auto"
