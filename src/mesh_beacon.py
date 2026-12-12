@@ -268,6 +268,7 @@ class BeaconStats:
     callback_errors: int = 0
     address_conflicts: int = 0
     unsolicited_welcomes: int = 0
+    send_errors: int = 0
 
 
 @dataclass
@@ -508,12 +509,18 @@ class Beacon:
 
     def _send_multicast(self, kind: str) -> None:
         self.stats.sent += 1
-        self._transport.send_multicast(self._message(kind))
+        try:
+            self._transport.send_multicast(self._message(kind))
+        except Exception:  # noqa: BLE001 - one failed send must not starve fan-out or shutdown; counted
+            self.stats.send_errors += 1
 
     def _send_unicast(self, address: str, kind: str, *, echo: str = "",
                       hints: bool = False) -> None:
         self.stats.sent += 1
-        self._transport.send_unicast(address, self._message(kind, echo=echo, hints=hints))
+        try:
+            self._transport.send_unicast(address, self._message(kind, echo=echo, hints=hints))
+        except Exception:  # noqa: BLE001 - one failed send must not starve fan-out or shutdown; counted
+            self.stats.send_errors += 1
 
     # -- receiving ----------------------------------------------------------
     def _allow(self, source: str) -> bool:
