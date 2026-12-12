@@ -45,7 +45,7 @@ _STDERR_TAIL_LINES = 20
 # are tiny, so these limits never split a real record in practice.
 _MAX_READ_BYTES = 64 * 1024
 _MAX_PENDING_BYTES = 256 * 1024
-_FRAME = re.compile(r"^frame:\d+\s+pts:\d+\s+pts_time:([0-9.]+)")
+_FRAME = re.compile(r"^frame:\d+\s+pts:-?\d+\s+pts_time:(-?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][-+]?[0-9]+)?)")
 # astats metadata keys we care about (per-channel index 1=Left, 2=Right).
 _KEYS = {
     "lavfi.astats.Overall.RMS_level": "rms",
@@ -145,7 +145,7 @@ class _Reader:
             if self._current is not None:
                 self.records.append(self._current)
             match = _FRAME.match(line)
-            self._current = {"pts": float(match.group(1)) if match else 0.0}
+            self._current = {"pts": float(match.group(1)) if match else 0.0}  # %g may print 1e-05
             return
         key, sep, raw = line.partition("=")
         field = _KEYS.get(key) if sep else None
