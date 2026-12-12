@@ -98,15 +98,16 @@ class _Reader:
         self.records: list[dict] = []
         self._current: dict | None = None
 
-    def poll(self) -> None:
+    def poll(self) -> bool:
+        """Read one bounded chunk; report whether any data was consumed."""
         if self._fh is None:
             try:
                 self._fh = open(self.path, "r")
             except OSError:
-                return
+                return False
         chunk = self._fh.read(_MAX_READ_BYTES)
         if not chunk:
-            return
+            return False
         self._pending += chunk
         lines = self._pending.split("\n")
         self._pending = lines.pop()  # trailing fragment may be incomplete
@@ -117,6 +118,7 @@ class _Reader:
             self._pending = self._pending[-_MAX_PENDING_BYTES:]
         for line in lines:
             self._consume(line)
+        return True
 
     def finish(self) -> None:
         if self._pending:
@@ -235,18 +237,18 @@ class AudioMonitor:
             while not scope.cancelled:
                 proc = self._proc
                 done = proc is not None and proc.poll() is not None
-                if self._rin is not None:
-                    self._rin.poll()
-                if self._rout is not None:
-                    self._rout.poll()
+                read_in = self._rin.poll() if self._rin is not None else False
+                read_out = self._rout.poll() if self._rout is not None else False
                 self._pair()
                 if done:
-                    # Drain anything buffered at the very end, then finish.
+                    # A fast decoder can exit with many chunks still unread.
+                    # Pair each bounded batch and check cancellation on every
+                    # iteration; only finalise records after both reach EOF.
+                    if read_in or read_out:
+                        continue
                     if self._rin is not None:
-                        self._rin.poll()
                         self._rin.finish()
                     if self._rout is not None:
-                        self._rout.poll()
                         self._rout.finish()
                     self._pair()
                     return
