@@ -382,12 +382,30 @@ def migrate(raw: dict) -> tuple[dict, int]:
 def _backup(path: Path, label: str) -> bool:
     """Keep one copy of the original; an existing backup is never replaced."""
     target = path.with_name(f"{path.name}.{label}.bak")
+    temporary = path.with_name(f".{target.name}.{os.getpid()}.tmp")
     try:
         if target.exists():
             return False
-        shutil.copy2(path, target)
+        # Copy beside the target and publish only a complete, synced file: a full
+        # disk must not leave a torn backup that blocks the real one forever.
+        shutil.copy2(path, temporary)
+        with open(temporary, "rb") as written:
+            os.fsync(written.fileno())
+        try:
+            os.link(temporary, target)   # exclusive: an existing backup is never replaced
+        except FileExistsError:
+            return False
+        except OSError:
+            if target.exists():
+                return False
+            store.promote_file(temporary, target)   # no hard links on this filesystem
     except OSError:
         return False
+    finally:
+        try:
+            temporary.unlink()
+        except OSError:
+            pass
     return True
 
 
