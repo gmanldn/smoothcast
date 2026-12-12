@@ -59,7 +59,7 @@ def _last_page_steps(build, tmp_path, origin, count):
     library, conn = build(tmp_path, count)
     cursor, seen, last = None, [], 0
     while True:
-        page, steps = _steps(conn, lambda: library.browse(origin, "Music", "", cursor, limit=100))
+        page, steps = _steps(conn, lambda cursor=cursor: library.browse(origin, "Music", "", cursor, limit=100))
         seen += [item["title"] for item in page["items"]]
         cursor, last = page["next"], steps
         if not cursor:
