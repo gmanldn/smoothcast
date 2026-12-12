@@ -390,7 +390,10 @@ class MediaKnowledge:
                 if not 0 <= now - stamp < TTL or raw in seen:
                     continue
                 seen.add(raw)
-                facts = json.loads(raw)
+                try:
+                    facts = json.loads(raw)
+                except ValueError:
+                    continue  # one unreadable row must not hide the others
                 if isinstance(facts, dict):
                     found.append(facts)
                 if len(found) == 8:
