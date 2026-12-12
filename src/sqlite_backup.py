@@ -48,8 +48,14 @@ def backup_database(source: Path | str, backup_dir: Path | str, *, keep: int = 3
             raise sqlite3.DatabaseError("backup failed integrity check")
         promote_file(partial, final, mode=0o600)
     except (sqlite3.Error, OSError):
-        partial.unlink(missing_ok=True)
+        try:
+            partial.unlink(missing_ok=True)
+        except OSError:
+            pass  # a leftover partial is harmless; report the backup failure, not the cleanup one
         return None
     for stale in list_backups(source, backup_dir)[:-max(1, keep)]:
-        stale.unlink(missing_ok=True)
+        try:
+            stale.unlink(missing_ok=True)
+        except OSError:
+            pass  # retention is best-effort; the new verified backup must still be reported
     return final
