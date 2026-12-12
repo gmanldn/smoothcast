@@ -81,3 +81,66 @@ def test_failed_apply_is_journaled_failed_not_confirmed(tmp_path):
     finally:
         d.close()
         j.close()
+
+
+def test_replay_after_restart_returns_original_revision_not_current(tmp_path):
+    path = str(tmp_path / "j.db")
+    calls = []
+
+    def apply(item):
+        calls.append(item.command_id)
+        return commands.CommandReceipt(item.command_id, "orig-session", 7, "done")
+
+    def build(fence):
+        j = CommandJournal(path)
+        return commands.CommandDispatcher(apply, fence=fence, ack=pa.PortalCommandAck(j)), j
+
+    d, j = build(commands.CommandFence(session_id=SESSION))
+    first = d.execute(_env(), participant_key="p")
+    assert first.revision == 7
+    d.close()
+    j.close()
+    fence = commands.CommandFence(session_id=SESSION)
+    fence.rotate()  # the new process fence is at a different revision
+    d2, j2 = build(fence)
+    try:
+        again = d2.execute(_env(), participant_key="p")
+        assert (again.revision, again.session_id, again.message) == (7, "orig-session", "done")
+        assert calls == ["c1"]
+    finally:
+        d2.close()
+        j2.close()
+
+
+def test_open_acker_resolves_pending_once_and_keeps_confirmed(tmp_path):
+    path = str(tmp_path / "j.db")
+    j = CommandJournal(path)
+    a = pa.PortalCommandAck(j)
+    a.begin("p", "c", "mid", "seek", "f")
+    a.begin("p", "c", "ok", "seek", "g")
+    a.commit("p", "c", "ok", "m", session_id="s", revision=3)
+    j.close()
+    ack = pa.open_acker(path)
+    rows = {r["command_id"]: r for r in ack._j.prefix()}
+    assert rows[pa.stable_id("p", "c", "mid")]["status"] == "uncertain"
+    assert pa.receipt_parts(rows[pa.stable_id("p", "c", "ok")]) == ("s", 3, "m")
+    assert ack._j.pending() == []
+    ack._j.close()
+
+
+def test_controller_command_ack_is_durable_and_built_once(tmp_path, monkeypatch):
+    import cast_portal
+    import paths
+    monkeypatch.setattr(paths, "state_dir", lambda *a, **k: tmp_path)
+    seed = CommandJournal(str(tmp_path / "command-journal.sqlite3"))
+    pa.PortalCommandAck(seed).begin("p", "c", "mid", "seek", "f")  # died before commit
+    seed.close()
+
+    class Win:
+        pass
+    ctl = cast_portal.PortalController(Win())
+    ack = ctl._command_ack()
+    assert ack is ctl._command_ack()  # an in-place portal restart must not re-run recovery
+    assert ack._j.pending() == []
+    assert ack._j.get(pa.stable_id("p", "c", "mid"))["status"] == "uncertain"
+    ack._j.close()
