@@ -24,10 +24,14 @@ class TransferJournal:
     def __init__(self, path: Path | str) -> None:
         self._lock = threading.Lock()
         self._db = sqlite_busy.connect_bounded(str(path), "background", check_same_thread=False)
-        self._db.execute("PRAGMA journal_mode=WAL")
-        self._db.execute("PRAGMA synchronous=FULL")
-        self._db.execute(_SCHEMA)
-        self._db.commit()
+        try:
+            self._db.execute("PRAGMA journal_mode=WAL")
+            self._db.execute("PRAGMA synchronous=FULL")
+            self._db.execute(_SCHEMA)
+            self._db.commit()
+        except BaseException:  # noqa: BLE001 - close the handle, then re-raise
+            self._db.close()
+            raise
 
     def begin(self, tid: str, *, owner: str, size: int, digest: str | None,
               meta: str | None = None) -> None:

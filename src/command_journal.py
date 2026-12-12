@@ -25,9 +25,13 @@ class CommandJournal:
     def __init__(self, path: str, max_rows: int = MAX_ROWS) -> None:
         self._db = connect_bounded(path, "background", isolation_level=None, check_same_thread=False)
         self._max = max_rows
-        self._db.execute("PRAGMA journal_mode=WAL")
-        self._db.execute("PRAGMA synchronous=FULL")
-        self._db.execute(_SCHEMA)
+        try:
+            self._db.execute("PRAGMA journal_mode=WAL")
+            self._db.execute("PRAGMA synchronous=FULL")
+            self._db.execute(_SCHEMA)
+        except BaseException:  # noqa: BLE001 - close the handle, then re-raise
+            self._db.close()
+            raise
 
     def close(self) -> None:
         self._db.close()
