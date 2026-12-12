@@ -133,6 +133,7 @@
               "cache_cap_mb",
               "check_release_updates",
               "color_scheme",
+              "compressor_preset",
               "density",
               "direct",
               "external_duration_lookup",

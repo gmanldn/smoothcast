@@ -246,6 +246,27 @@ def test_external_cast_shows_title_app_clock_and_permitted_transport(external_pa
     assert page.evaluate("document.getElementById('elapsed').textContent") == held, "paused clock moved"
 
 
+def _live_stack_geometry(page) -> str:
+    """Every visible block above the transport with its height and wrapped line count, so a
+    layout overrun names the element that grew under that machine's fonts (#6361)."""
+    rows = page.evaluate("""() => {
+        const stop = document.querySelector('#playback [data-action="play_pause"]');
+        const limit = stop ? stop.getBoundingClientRect().top : Infinity;
+        return [...document.querySelectorAll('#homePanel *, #playback *')].filter(el => {
+            const r = el.getBoundingClientRect();
+            const cs = getComputedStyle(el);
+            return r.height > 0 && r.bottom <= limit + 1 && cs.display !== 'inline';
+        }).map(el => {
+            const r = el.getBoundingClientRect();
+            const lh = parseFloat(getComputedStyle(el).lineHeight) || 0;
+            return [el.id || el.tagName.toLowerCase() + '.' + String(el.className).split(' ')[0],
+                    Math.round(r.top), Math.round(r.height), lh ? Math.round(r.height / lh) : 0,
+                    getComputedStyle(el).fontFamily.slice(0, 40)];
+        }).slice(0, 40);
+    }""")
+    return "\n" + "\n".join(" ".join(map(str, row)) for row in rows)
+
+
 def test_live_keeps_primary_actions_visible_and_discloses_fine_controls(external_page):
     page = external_page.page
     for width in (320, 390, 1280):
@@ -265,7 +286,8 @@ def test_live_keeps_primary_actions_visible_and_discloses_fine_controls(external
             assert min(card["width"] - 40, 240) <= preview["width"], (preview, card)
             assert preview["y"] + preview["height"] <= title["y"] + 1, (preview, title)
             assert abs((preview["x"] + preview["width"] / 2) - (card["x"] + card["width"] / 2)) <= 2
-        assert transport and transport["y"] + transport["height"] <= 850, transport
+        assert transport and transport["y"] + transport["height"] <= 850, (
+            width, transport, _live_stack_geometry(page))
         assert page.locator('#playback [data-action="play_pause"]').is_visible()
         assert page.locator("#volume").is_visible()
         assert page.locator("#uploadCastNow").is_visible()

@@ -22,6 +22,7 @@ from html import escape
 from typing import cast
 
 import settings_catalog
+import dialogue_compressor
 
 # Built on the SmoothCast computer; no browser control exists yet.
 NOT_YET = (
@@ -142,6 +143,11 @@ STYLE = r"""<style>
 #audioPanel .audio-dynamics-dial small{font-size:.68rem;color:var(--muted)}
 #audioPanel #audioDynStatus{grid-column:1/-1}
 @media(forced-colors:active){#audioPanel .audio-dynamics-track span{background:Highlight;mask-image:none}}
+#audioPanel #audioPresetDetails{grid-column:1/-1}
+#audioPanel .audio-preset-summary{padding:var(--sc-space-sm);border:1px solid var(--line);border-radius:var(--sc-radius-md);background:var(--input);font-size:.8rem}
+#audioPanel .audio-preset-summary dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(5rem,1fr));gap:var(--sc-space-sm);margin:var(--sc-space-sm) 0 0}
+#audioPanel .audio-preset-summary dt{color:var(--muted);font-size:.72rem}
+#audioPanel .audio-preset-summary dd{margin:0;font-weight:650;font-variant-numeric:tabular-nums}
 </style>"""
 
 # Cards, in reading order: (heading id, heading, one-line purpose, keys). A key the
@@ -149,8 +155,8 @@ STYLE = r"""<style>
 CARDS = (
     ("audioToneHeading", "Channel EQ", "Master tone — select Manual to apply these fixed gain bands to the next Cast encode. Not a measured frequency response.",
      ("strip_mode", "strip_bass", "strip_mid", "strip_top", "strip_trim")),
-    ("audioVoiceHeading", "Dialog Compressor", "Dialogue processing presets, dialogue boost and loudness. Detailed dynamics controls are not available yet.",
-     ("audio", "audio_gain", "audio_loudness", "music_autogain")),
+    ("audioVoiceHeading", "Dialog Compressor", "Select a Dialogue compressor preset, dialogue boost and loudness. Detailed custom dynamics controls are not available yet.",
+     ("audio", "compressor_preset", "audio_gain", "audio_loudness", "music_autogain")),
     ("audioLanguageHeading", "Audio Settings", "Which soundtrack and subtitles SmoothCast picks when a film has several.",
      ("preferred_audio_languages", "language_overrides")),
 )
@@ -262,6 +268,20 @@ def _dynamics_display() -> str:
         '<p id="audioDynStatus" class="audio-levels">No analysed input/output reading yet</p></div>')
 
 
+def _compressor_preset_readout() -> str:
+    rows = []
+    for name, (label, _values) in dialogue_compressor.PRESETS.items():
+        values = dialogue_compressor.settings_for(name)
+        stats = (("Threshold", f"{values['threshold_db']:g} dB"), ("Ratio", f"{values['ratio']:g}:1"),
+                 ("Attack", f"{values['attack_ms']:g} ms"), ("Release", f"{values['release_ms']:g} ms"),
+                 ("Knee", f"{values['knee_db']:g} dB"), ("Mix", f"{values['mix'] * 100:g}%"),
+                 ("Makeup", f"{values['makeup_db']:g} dB"))
+        cells = "".join(f'<div><dt>{escape(key)}</dt><dd>{escape(value)}</dd></div>' for key, value in stats)
+        rows.append(f'<div id="audioPreset-{escape(name)}" class="audio-preset-summary" hidden>'
+                    f'<strong>{escape(label)} · next encode</strong><dl>{cells}</dl></div>')
+    return '<div id="audioPresetDetails" hidden>' + "".join(rows) + '</div>'
+
+
 def _cards() -> str:
     keys = shaping_keys()
     placed = {key for _id, _title, _why, wanted in CARDS for key in wanted}
@@ -280,7 +300,7 @@ def _cards() -> str:
                      f'data-audio-reset="{" ".join("audioSetting-" + key for key in TONE_FADERS if key in keys)}" '
                      'title="Set bass, mid, top and trim back to 0 dB">Reset to 0</button>')
         graph = (_tone_graph() if heading == "audioToneHeading" else
-                 _dynamics_display() if heading == "audioVoiceHeading" else "")
+                 (_dynamics_display() + _compressor_preset_readout()) if heading == "audioVoiceHeading" else "")
         out.append(f'<section class="audio-card" aria-labelledby="{heading}"><h3 id="{heading}">'
                    f'<span>{escape(title)}</span>{extra}</h3><p>{escape(why)}</p>{graph}{rows}</section>')
     return "".join(out)
@@ -302,9 +322,9 @@ def panel_html() -> str:
         '<div class="audio-meter" id="audioMeter" role="group" aria-labelledby="audioMeterLabel">'
         '<div class="audio-meter-head"><span id="audioMeterLabel">Output level</span>'
         '<span class="audio-clip" id="audioClip" hidden>Clip</span></div>'
-        '<div class="audio-meter-ladder"><div class="audio-meter-row"><span aria-hidden="true">L</span><span class="audio-meter-track">'
+        '<div class="audio-meter-ladder"><div class="audio-meter-row"><span aria-hidden="true">L</span><span class="audio-meter-track" id="audioTrackL" role="meter" aria-label="Left channel output level" aria-valuemin="0" aria-valuemax="100">'
         '<span class="audio-meter-fill" id="audioMeterL"></span><span class="audio-meter-peak" id="audioMeterPeakL"></span></span></div>'
-        '<div class="audio-meter-row"><span aria-hidden="true">R</span><span class="audio-meter-track">'
+        '<div class="audio-meter-row"><span aria-hidden="true">R</span><span class="audio-meter-track" id="audioTrackR" role="meter" aria-label="Right channel output level" aria-valuemin="0" aria-valuemax="100">'
         '<span class="audio-meter-fill" id="audioMeterR"></span><span class="audio-meter-peak" id="audioMeterPeakR"></span></span></div>'
         '<div class="audio-meter-scale" aria-hidden="true"><span>0</span><span>−12</span><span>−24</span><span>−36</span><span>−48</span><span>−60</span></div></div>'
         '<p id="audioLevels" class="audio-levels" role="status" aria-live="off">No level reading yet</p></div>'
@@ -386,6 +406,12 @@ SCRIPT = r"""<script>
     const live=get("masterLevels"),reading=(get("levelsText")?.textContent||"").trim();
     const metered=!!live&&!live.hidden&&!!reading&&!!live.querySelector?.(".live");
     for(const [mine,theirs,name] of BARS)paint(get(mine),metered?get(theirs):null,name);
+    for(const side of ["L","R"]){
+      const bar=get("audioTrack"+side),pct=parseInt(get("audioMeter"+side)?.style.getPropertyValue("--level")||"",10);
+      if(!bar)continue;
+      if(metered&&Number.isFinite(pct)){bar.setAttribute("aria-valuenow",String(pct));bar.setAttribute("aria-valuetext",pct+" percent of the meter scale")}
+      else{bar.removeAttribute("aria-valuenow");bar.setAttribute("aria-valuetext","No level reading")}
+    }
     mark(meter,"live",metered);mark(meter,"clipping",metered&&!!live.classList?.contains("clipping"));
     flag(clip,"hidden",!(metered&&get("levelsClip")&&!get("levelsClip").hidden));
     text(levels,live&&!live.hidden&&reading?reading:"No level reading yet");
@@ -410,10 +436,20 @@ SCRIPT = r"""<script>
     }
     syncTone();
     syncDynamics();
+    syncPreset();
     for(const button of resets){
       const boxes=button.dataset.audioReset.split(" ").map(get).filter(Boolean);
       flag(button,"disabled",!open||!boxes.length||boxes.some(b=>b.disabled)||boxes.every(b=>Number(b.value)===0));
     }
+  }
+
+  function syncPreset(){
+    const details=get("audioPresetDetails"),preset=get("audioSetting-compressor_preset"),profile=get("audioSetting-audio");
+    if(!details)return;
+    const show=!!preset&&!preset.disabled&&profile?.value==="dialogue"&&!shaping.hidden;
+    const selected=show?get("audioPreset-"+preset.value):null;
+    flag(details,"hidden",!selected);
+    for(const row of details.querySelectorAll(".audio-preset-summary"))flag(row,"hidden",row!==selected);
   }
 
   // Fixed-band gain guide: no invented frequency response or spectrum.
