@@ -18,6 +18,7 @@ import time
 import threading
 
 import cache_privacy
+import sqlite_busy
 from media_identity import identity_key, programme_key  # noqa: F401 - identity_key is re-exported
 from store import is_sqlite_corruption
 from sqlite_observe import metrics as db_metrics
@@ -69,7 +70,7 @@ class MediaKnowledge:
             pass
         else:
             os.close(fd)
-        db = sqlite3.connect(self.path, timeout=0.15)
+        db = sqlite_busy.connect_bounded(self.path, "interactive")
         try:
             db.execute("""CREATE TABLE IF NOT EXISTS estimates_v1 (
                 identity TEXT PRIMARY KEY, seconds REAL NOT NULL,
@@ -94,8 +95,8 @@ class MediaKnowledge:
         """Open existing knowledge without creating files or executing schema DDL."""
         if self.path.is_symlink():
             raise ValueError("metadata database must not be a symlink")
-        return sqlite3.connect(self.path.absolute().as_uri() + "?mode=ro",
-                               uri=True, timeout=0.15)
+        return sqlite_busy.connect_bounded(
+            self.path.absolute().as_uri() + "?mode=ro", "interactive", uri=True)
 
     @staticmethod
     def _external_family(db, identity, now):
