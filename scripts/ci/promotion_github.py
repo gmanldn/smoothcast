@@ -252,18 +252,16 @@ def infra_lanes(jobs: list) -> set:
     return {lane for lane, infra in verdict.items() if infra}
 
 
-def failing_ids(junit_dir: str) -> dict:
-    """Failing test node IDs per lane from downloaded JUnit artifacts (#6861).
+def junit_cases(junit_dir: str):
+    """Yield (lane, test id, ok) for each testcase in downloaded JUnit artifacts (#6861).
 
-    Directory names select the lane; unreadable or oversized reports contribute
-    nothing, so a lane without parseable evidence keeps an empty list (and the
-    recovery policy then demands owner approval rather than guessing).
+    Directory names select the lane; unreadable, symlinked or oversized reports
+    contribute nothing. Skipped cases are neither failing nor proven passing.
     """
     import xml.etree.ElementTree as ET
-    found: dict = {}
     root = Path(junit_dir)
     if not root.is_dir():
-        return found
+        return
     for directory in sorted(d for d in root.iterdir() if d.is_dir() and not d.is_symlink()):
         lane = next((lane for prefix, lane in _LANE_PREFIX if directory.name.startswith(prefix)), None)
         if lane is None:
@@ -272,16 +270,24 @@ def failing_ids(junit_dir: str) -> dict:
             try:
                 if report.is_symlink() or report.stat().st_size > 32 * 1024 * 1024:
                     continue
-                cases = ET.parse(report).getroot().iter("testcase")
-                for case in cases:
-                    if case.find("failure") is None and case.find("error") is None:
-                        continue
-                    ident = f"{case.get('classname', '')}::{case.get('name', '')}".strip(":")
-                    ids = found.setdefault(lane, [])
-                    if ident and ident not in ids and len(ids) < _MAX_IDS:
-                        ids.append(ident)
+                cases = list(ET.parse(report).getroot().iter("testcase"))
             except (OSError, ET.ParseError):
                 continue
+            for case in cases:
+                ident = f"{case.get('classname', '')}::{case.get('name', '')}".strip(":")
+                if not ident or case.find("skipped") is not None:
+                    continue
+                yield lane, ident, case.find("failure") is None and case.find("error") is None
+
+
+def failing_ids(junit_dir: str) -> dict:
+    """Failing test node IDs per lane; a lane without parseable evidence stays
+    absent, so the recovery policy demands owner approval rather than guessing."""
+    found: dict = {}
+    for lane, ident, ok in junit_cases(junit_dir):
+        ids = found.setdefault(lane, []) if not ok else None
+        if ids is not None and ident not in ids and len(ids) < _MAX_IDS:
+            ids.append(ident)
     return found
 
 
