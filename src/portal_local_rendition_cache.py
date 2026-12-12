@@ -155,7 +155,7 @@ class RenditionCache:
             return {}
         try:
             record = json.loads(raw)
-        except ValueError:
+        except (ValueError, RecursionError):   # deep nesting fits the size cap
             return {}
         if not isinstance(record, dict) or record.get("version") != _MANIFEST_VERSION:
             return {}
