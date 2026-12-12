@@ -787,6 +787,25 @@ def test_safe_name_rejects_a_lone_surrogate_with_a_400():
     assert "Rename this file" in str(caught.value)
 
 
+@pytest.mark.parametrize("bidi", ["\u202e", "\u202a", "\u202b", "\u202c", "\u202d",
+                                  "\u2066", "\u2067", "\u2068", "\u2069", "\u200e", "\u200f", "\u061c"])
+def test_safe_name_rejects_bidi_controls_that_could_spoof_the_displayed_name(bidi):
+    # "holiday<RLO>4pm.mp3" displays as "holidaymp3.mp4"; peer names already strip these.
+    import portal_uploads
+
+    with pytest.raises(portal_uploads.UploadError) as caught:
+        portal_uploads._safe_name(f"holiday{bidi}4pm.mp3")
+    assert caught.value.status == 400
+    assert "Rename this file" in str(caught.value)
+
+
+def test_safe_name_keeps_joiners_that_real_scripts_need():
+    import portal_uploads
+
+    for name in ("\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645.mp3", "family\U0001f468\u200d\U0001f469.mp4"):
+        assert portal_uploads._safe_name(name)[0] == name
+
+
 def test_upload_with_a_lone_surrogate_filename_is_a_400_not_a_500(tmp_path):
     import portal_uploads
 
