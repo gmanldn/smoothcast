@@ -200,3 +200,46 @@ function check(expected){assert.equal(box.checked,expected);assert.equal(attrs.h
 '''.replace("__KEY__", portal_reduce_motion.PREFERENCE_KEY).replace("__ATTR__", portal_reduce_motion.ATTRIBUTE)
     subprocess.run(["node", "-"], input=harness + portal_reduce_motion.script() + scenario,
                    text=True, check=True, timeout=10)
+
+
+def _css_rules(css: str):
+    """Yield (selector, body) for flat top-level rules, skipping @media/@keyframes blocks."""
+    depth = 0
+    start = 0
+    sel = ""
+    for i, ch in enumerate(css):
+        if ch == "{":
+            if depth == 0:
+                sel = css[start:i].strip()
+                body_start = i + 1
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                if not sel.startswith("@"):
+                    yield sel, css[body_start:i]
+                start = i + 1
+
+
+def test_playhead_and_progress_motion_is_always_neutralised_for_reduced_motion():
+    """#4445: the playhead (#progress, #seek) must not animate, with or without the toggle.
+
+    Today no rule moves it, so the guard is the unconditional blanket reset. A future
+    transition on the playhead would otherwise be hidden by a passing blanket-rule test:
+    the reset must stay ``!important`` in both the media query and the attribute form, and
+    no playhead rule may declare motion that the reset could not beat.
+    """
+    css = portal_page_css.CSS
+    blanket = "animation:none!important;transition:none!important"
+    assert f"@media(prefers-reduced-motion:reduce){{*,*::before,*::after{{{blanket}" in css
+    assert f"html[{ATTR}] *,html[{ATTR}] *::before,html[{ATTR}] *::after{{{blanket}" in css
+    import portal_page_finish_css
+    import portal_page_live_css
+    import portal_page_responsive_css
+    for sheet in (portal_page_css.CSS, portal_page_finish_css.CSS, portal_page_live_css.LIVE_CSS,
+                  portal_page_responsive_css.CSS):
+        for selector, body in _css_rules(sheet):
+            if "progress" in selector or "#seek" in selector:
+                assert "!important" not in body or "none" in body, (selector, body)
+                assert not any(p in body for p in ("transition:", "animation:", "transition-")), \
+                    (selector, "playhead rules must not declare motion", body)
