@@ -178,7 +178,11 @@ def _has_fts(db):
 
 
 def _with_times(raw, observed_at, expires_at, metadata_revision=2):
-    record = clean_record(json.loads(raw))
+    try:
+        record = clean_record(json.loads(raw))
+    except (ValueError, TypeError, RecursionError):
+        # A damaged stored row is a cache miss, not a failure of the caller.
+        return None
     if record is None:
         return None
     record["observed_at"] = float(observed_at)
