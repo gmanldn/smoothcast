@@ -245,7 +245,7 @@ def test_membership_probes_have_reserved_capacity_under_replication_load(rpc):
         results.append(args)
 
     for _ in range(mesh_http.MAX_CLIENT_PENDING):
-        transport.request("127.0.0.1:8888", b'sync\n{}', callback)
+        transport.request("127.0.0.1:8888", b'acquisition_job\n{}', callback)
     transport.request("127.0.0.1:8888", b'push\n{}', callback)
     transport.request("127.0.0.1:8888", b'ping\n{}', callback)
     transport.request("127.0.0.1:8888", b'pingreq\n{}', callback)
@@ -440,15 +440,15 @@ def test_completed_ordinary_calls_hold_admission_until_delivery(rpc):
     transport, loop = rpc
     seen = []
     for _ in range(mesh_http.MAX_CLIENT_PENDING):
-        transport.request("127.0.0.1:8888", b"sync\n{}", lambda *args: seen.append(args))
+        transport.request("127.0.0.1:8888", b"acquisition_job\n{}", lambda *args: seen.append(args))
     for _work, future, _scope in transport._runtime.tasks["network"]:
         future.set_result((b"ok", None))
-    transport.request("127.0.0.1:8888", b"sync\n{}", lambda *args: seen.append(args))
+    transport.request("127.0.0.1:8888", b"acquisition_job\n{}", lambda *args: seen.append(args))
     assert len(transport._runtime.tasks["network"]) == mesh_http.MAX_CLIENT_PENDING
     loop.drain()
     assert seen.count((b"ok", None)) == mesh_http.MAX_CLIENT_PENDING
     assert seen[-1] == (None, "busy")
-    transport.request("127.0.0.1:8888", b"sync\n{}", lambda *args: seen.append(args))
+    transport.request("127.0.0.1:8888", b"acquisition_job\n{}", lambda *args: seen.append(args))
     assert len(transport._runtime.tasks["network"]) == mesh_http.MAX_CLIENT_PENDING + 1
 
 
@@ -625,7 +625,7 @@ def test_charged_rpc_receipts_survive_both_full_timer_and_urgent_lanes(rpc, monk
     seen = []
     monkeypatch.setattr(loop, "call_soon_threadsafe", lambda run: False)
     monkeypatch.setattr(loop, "call_soon_urgent", lambda run: False)
-    for lane, payload, count in (("network", b"sync\n{}", mesh_http.MAX_CLIENT_PENDING),
+    for lane, payload, count in (("network", b"acquisition_job\n{}", mesh_http.MAX_CLIENT_PENDING),
                                  ("network_probe", b"ping\n{}", mesh_http.MAX_PROBE_PENDING)):
         for _ in range(count):
             transport.request("127.0.0.1:8888", payload, lambda *args: seen.append(args))
@@ -710,7 +710,7 @@ def test_unadmitted_busy_notices_use_only_spare_completion_headroom(rpc, monkeyp
         return True
 
     monkeypatch.setattr(loop, "call_soon_completion", complete)
-    for lane, payload, count in (("network", b"sync\n{}", mesh_http.MAX_CLIENT_PENDING),
+    for lane, payload, count in (("network", b"acquisition_job\n{}", mesh_http.MAX_CLIENT_PENDING),
                                  ("network_probe", b"ping\n{}", mesh_http.MAX_PROBE_PENDING)):
         for _ in range(count):
             transport.request("127.0.0.1:8888", payload, lambda *args: seen.append(args))
@@ -818,3 +818,33 @@ def test_dripped_request_headers_have_an_absolute_read_deadline(rpc, monkeypatch
     finally:
         sock.close()
     assert closed
+
+
+def test_bulk_replication_cannot_queue_control_commands_out_of_the_client_lane(rpc):
+    """Control kinds keep reserved client admission while bulk sync/push is saturated (#1230)."""
+    transport, loop = rpc
+    results = []
+    def cb(*args):
+        results.append(args)
+
+    for kind in (b"sync", b"push"):
+        for _ in range(mesh_http.MAX_CLIENT_PENDING):
+            transport.request("127.0.0.1:8888", kind + b"\n{}", cb)
+    assert len(transport._runtime.tasks["network"]) == mesh_http.MAX_CLIENT_BULK_PENDING
+    loop.drain()
+    assert results == [(None, "busy")] * (2 * mesh_http.MAX_CLIENT_PENDING
+                                          - mesh_http.MAX_CLIENT_BULK_PENDING)
+    results.clear()
+    reserved = mesh_http.MAX_CLIENT_PENDING - mesh_http.MAX_CLIENT_BULK_PENDING
+    assert reserved > 0
+    for _ in range(reserved):
+        transport.request("127.0.0.1:8888", b"acquisition_job\n{}", cb)
+    loop.drain()
+    assert results == []  # every control command was admitted, none refused busy
+    assert len(transport._runtime.tasks["network"]) == mesh_http.MAX_CLIENT_PENDING
+    # Retiring a bulk request returns its bulk admission.
+    _work, future, _scope = transport._runtime.tasks["network"][0]
+    future.set_result((b"ok", None))
+    loop.drain()
+    transport.request("127.0.0.1:8888", b"sync\n{}", cb)
+    assert len(transport._runtime.tasks["network"]) == mesh_http.MAX_CLIENT_PENDING + 1
