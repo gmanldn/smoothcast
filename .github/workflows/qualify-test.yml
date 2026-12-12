@@ -141,7 +141,7 @@ jobs:
       always() && !cancelled() && needs.plan.outputs.qualify == 'true'
     continue-on-error: true
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 27
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -637,7 +637,7 @@ jobs:
     needs: [plan, regressions, verify, browser-journeys, strict-release, promote, report-incomplete]
     if: always() && !cancelled() && needs.plan.outputs.qualify == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 3
+    timeout-minutes: 4
     steps:
       - name: Record observed lane results and promotion receipt
         env:
@@ -714,7 +714,7 @@ jobs:
     needs: [plan, regressions, verify, browser-journeys, strict-release, close-tested, promote, report-incomplete, mark, record-outcome, gatekeeper]
     if: always() && !cancelled() && needs.plan.outputs.qualify == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 3
+    timeout-minutes: 4
     permissions:
       contents: read
       actions: write

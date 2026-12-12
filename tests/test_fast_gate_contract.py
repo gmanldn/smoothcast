@@ -17,6 +17,7 @@ import fast_gate  # noqa: E402
 import integration_queue as q  # noqa: E402
 import lane_deadlines as ld  # noqa: E402
 import promote_test  # noqa: E402
+import promotion_state  # noqa: E402
 import qualify_baseline as qb  # noqa: E402
 import ship_patch  # noqa: E402
 
@@ -77,11 +78,18 @@ def test_promotion_workflow_is_not_a_required_merge_check():
 
 # ---- the serial coordinator through its pure decision functions ---------------------------
 
-PROMOTION_STATES = {
-    "none": {},
-    "reserved": {"reserved_sha": "a" * 40, "version": "2.7.760"},
-    "ci_blocked": {"reserved_sha": "a" * 40, "ci_blocked": 6500, "hold": "indefinite"},
-}
+SHA = "a" * 40
+PROMOTION_STATES = ("none", "reserved", "ci_blocked")
+
+
+def real_state(kind, tmp_path):
+    """A genuine PromotionState driven into the named state through its public API."""
+    state = promotion_state.PromotionState(promotion_state.FileStore(tmp_path / "promotion.json"))
+    if kind != "none":
+        assert state.request(SHA, "2.7.760").admitted
+    if kind == "ci_blocked":
+        state.record_failure(SHA, "test_failure", "Browser shard", ["tests/test_x.py::test_y"])
+    return state
 
 
 @pytest.fixture
@@ -94,13 +102,16 @@ def calm_host(monkeypatch, tmp_path):
     return tmp_path
 
 
-@pytest.mark.parametrize("state", sorted(PROMOTION_STATES))
-def test_coordinator_keeps_merging_while_promotion_is_reserved_or_blocked(
-        state, calm_host, monkeypatch):
-    # Persist the promotion state where any hidden reader would look; the coordinator must ignore it.
-    monkeypatch.setenv("HOME", str(calm_host))
-    monkeypatch.setenv("SC_PROMOTION_STATE", json.dumps(PROMOTION_STATES[state]))
-    (calm_host / "promotion_state.json").write_text(json.dumps(PROMOTION_STATES[state]), encoding="utf-8")
+@pytest.mark.parametrize("kind", PROMOTION_STATES)
+def test_coordinator_keeps_merging_while_promotion_is_reserved_or_blocked(kind, calm_host, monkeypatch):
+    state = real_state(kind, calm_host)
+    expected = {"none": promotion_state.IDLE, "reserved": promotion_state.RESERVED, "ci_blocked": promotion_state.LATCHED}[kind]
+    assert state.status()["state"] == expected
+    # The coordinator must never consult promotion state: any read of it is a failure here.
+    def forbidden(*a, **k):
+        raise AssertionError("coordinator read promotion state")
+    monkeypatch.setattr(promotion_state.PromotionState, "_load", forbidden)
+    monkeypatch.setattr(promotion_state.FileStore, "read", forbidden)
     merged = []
     monkeypatch.setattr(q, "integrate_with_retry", lambda number, apply, holder=None, **kw: merged.append(number) or True)
     assert q.sweep(True, 5, "holder", rows=[101, 102, 103]) is True
@@ -127,11 +138,13 @@ def test_only_the_required_identity_check_decides_a_merge_not_promotion_lanes():
     assert qb.INCOMPLETE_JOB not in fast_gate.REQUIRED_HOSTED_CHECKS
 
 
-@pytest.mark.parametrize("state", sorted(PROMOTION_STATES))
-def test_patch_allocation_is_a_function_of_the_source_and_sha_only(state):
+@pytest.mark.parametrize("kind", PROMOTION_STATES)
+def test_patch_allocation_is_a_function_of_the_source_and_sha_only(kind, tmp_path, monkeypatch):
+    real_state(kind, tmp_path)
+    monkeypatch.setattr(promotion_state.FileStore, "read", lambda self: (_ for _ in ()).throw(AssertionError("read state")))
     source = "MAJOR = 2\nMINOR = 7\nPATCH = 759\n"
     out = ship_patch.shipment_source(source, "b" * 40)
-    assert ship_patch.parsed(out) == (2, 7, 760), PROMOTION_STATES[state]
+    assert ship_patch.parsed(out) == (2, 7, 760), kind
 
 
 def test_eligible_pr_passes_the_fast_gate_and_merges_during_a_reserved_cycle(calm_host, monkeypatch):
