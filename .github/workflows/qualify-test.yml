@@ -96,7 +96,7 @@ jobs:
       # reservation reads. A refusal fails this job, so the hold stays in place.
       - name: Admit an authorised recovery attempt
         id: recover
-        if: inputs.recovery_mode != 'none' && steps.plan.outputs.qualify == 'true'
+        if: (inputs.recovery_mode == 'fix' || inputs.recovery_mode == 'infra_retry') && steps.plan.outputs.qualify == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           MODE: ${{ inputs.recovery_mode }}
