@@ -18,18 +18,28 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 BASELINE = ROOT / "docs" / "ruff-baseline.json"
 TARGETS = ("src", "scripts", "tests", "setup")
+# A stale ``noqa`` can only be judged against the rules the project actually
+# enforces or baselines, so RUF100 runs with the project config plus the
+# baselined families rather than isolated (isolated would flag every tag).
+CONTEXT = {"RUF100": ("BLE001", "B023")}
 
 
 def counts(rule: str, root: Path = ROOT) -> dict[str, int]:
     """Per-file hit counts for one rule, ignoring the project's own select."""
+    if rule in CONTEXT:
+        scope = ["--extend-select", ",".join((rule, *CONTEXT[rule]))]
+    else:
+        scope = ["--isolated", "--select", rule]
     result = subprocess.run(
-        [sys.executable, "-m", "ruff", "check", "--isolated", "--select", rule,
+        [sys.executable, "-m", "ruff", "check", *scope,
          "--output-format", "json", "--no-cache", *TARGETS],
         cwd=root, capture_output=True, text=True, check=False)
     if result.returncode not in (0, 1):
         raise RuntimeError(result.stderr.strip() or "ruff failed")
     found: dict[str, int] = {}
     for item in json.loads(result.stdout or "[]"):
+        if item.get("code") != rule:
+            continue
         name = Path(item["filename"]).resolve().relative_to(root.resolve()).as_posix()
         found[name] = found.get(name, 0) + 1
     return dict(sorted(found.items()))
