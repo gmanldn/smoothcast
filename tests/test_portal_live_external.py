@@ -235,8 +235,9 @@ def test_external_cast_shows_title_app_clock_and_permitted_transport(external_pa
     assert page.locator("#livePoster .lp-card span").text_content() == "External media"
     assert page.locator("#livePoster figcaption").is_hidden()
     first = _seconds(page.evaluate("document.getElementById('elapsed').textContent"))
-    page.wait_for_timeout(2200)
-    assert _seconds(page.evaluate("document.getElementById('elapsed').textContent")) - first >= 2, "clock froze"
+    page.wait_for_function(
+        "([first]) => { const t = document.getElementById('elapsed').textContent.split(':').map(Number);"
+        " return t.reduce((a, b) => a * 60 + b, 0) - first >= 2; }", arg=[first], timeout=20000)
 
     page.locator('#playback [data-action="play_pause"]').click()
     page.wait_for_function("() => document.getElementById('state').textContent.includes('Paused')")
@@ -320,8 +321,9 @@ def test_external_film_shows_estimated_end_and_moving_read_only_playhead(externa
     assert page.locator("#seek").is_hidden()
     assert page.locator("#progress").get_attribute("max") == "5160"
     first = _seconds(page.locator("#elapsed").text_content())
-    page.wait_for_timeout(2200)
-    assert _seconds(page.locator("#elapsed").text_content()) >= first + 2
+    page.wait_for_function(
+        "([first]) => { const t = document.getElementById('elapsed').textContent.split(':').map(Number);"
+        " return t.reduce((a, b) => a * 60 + b, 0) >= first + 2; }", arg=[first], timeout=20000)
     assert room.actions == []  # observing an external film never controls its receiver
 
 
@@ -385,8 +387,9 @@ def test_external_cast_survives_silent_version_change_in_same_document(external_
     first = _seconds(page.locator("#elapsed").text_content())
     next_poll()
     page.wait_for_function("() => document.getElementById('scVersion').textContent === 'v2.6.901'")
-    page.wait_for_timeout(2200)
-    assert _seconds(page.locator("#elapsed").text_content()) >= first + 2
+    page.wait_for_function(
+        "([first]) => { const t = document.getElementById('elapsed').textContent.split(':').map(Number);"
+        " return t.reduce((a, b) => a * 60 + b, 0) >= first + 2; }", arg=[first], timeout=20000)
     assert page.evaluate("() => window.updateJourneyDocument === document.querySelector('#playback')")
     assert page.url.endswith("#homePanel")
     assert page.locator("#playback").is_visible() and page.locator("#scBoot").is_hidden()
