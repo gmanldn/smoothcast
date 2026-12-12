@@ -143,7 +143,7 @@ def save_book(path, book) -> None:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             json.dump(sanitize_book(book), handle, indent=1, sort_keys=True)
         os.replace(tmp, target)
-    except BaseException:
+    except BaseException:  # noqa: BLE001 - remove the temp file, then re-raise
         try:
             os.unlink(tmp)
         except OSError:
