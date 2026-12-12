@@ -161,6 +161,22 @@ class _Reader:
         self._fh = None
 
 
+def _filter_path(path) -> str:
+    """A file path as a filtergraph option value that ffmpeg parses back verbatim.
+
+    A Windows path such as ``C:\\Users\\x\\in.txt`` has a drive colon (the option
+    separator) and backslashes (the escape character). Backslashes become ``/``, then
+    the value is escaped for the option parser and again for the graph parser (ffmpeg
+    filtering syntax, "Notes on filtergraph escaping"). A plain POSIX path is unchanged.
+    """
+    text = str(path).replace("\\", "/")
+    for special in ("\\", "'", ":"):
+        text = text.replace(special, "\\" + special)
+    for special in ("\\", "'", "[", "]", ",", ";"):
+        text = text.replace(special, "\\" + special)
+    return text
+
+
 class AudioMonitor:
     """Measure source vs processed loudness for the live meters.
 
@@ -214,9 +230,9 @@ class AudioMonitor:
         filter_complex = (
             f"[0:a:{track}]aformat=sample_fmts=fltp:channel_layouts=stereo,asplit=2[a][b];"
             f"[a]asetnsamples={_WINDOW},astats=metadata=1:reset=1,"
-            f"ametadata=mode=print:file={in_path}:direct=1[o1];"
+            f"ametadata=mode=print:file={_filter_path(in_path)}:direct=1[o1];"
             f"[b]{chain_str},asetnsamples={_WINDOW},astats=metadata=1:reset=1,"
-            f"ametadata=mode=print:file={out_path}:direct=1[o2]"
+            f"ametadata=mode=print:file={_filter_path(out_path)}:direct=1[o2]"
         )
         args = [media_tools.resolve_media_tool("ffmpeg"), "-hide_banner", "-nostdin", "-loglevel", "error", "-vn"]
         if self._offset > 0:
