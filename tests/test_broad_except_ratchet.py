@@ -18,7 +18,9 @@ def _is_broad(node: ast.ExceptHandler) -> bool:
     if t is None:
         return True
     names = t.elts if isinstance(t, ast.Tuple) else [t]
-    return any(isinstance(n, ast.Name) and n.id in BROAD for n in names)
+    return any((isinstance(n, ast.Name) and n.id in BROAD)
+               or (isinstance(n, ast.Attribute) and n.attr in BROAD)  # builtins.Exception
+               for n in names)
 
 
 def counts() -> dict[str, list[int]]:
@@ -55,3 +57,5 @@ def test_ratchet_flags_untagged_reraising_handlers_and_accepts_tagged_ones(tmp_p
         "try:\n    pass\nexcept Exception:  # noqa: BLE001 - re-raised\n    raise\n", encoding="utf-8")
     monkeypatch.setitem(globals(), "ROOT", tmp_path)
     assert counts() == {"bad.py": [3]}
+    (src / "attr.py").write_text("import builtins\ntry:\n    pass\nexcept builtins.Exception:\n    raise\n", encoding="utf-8")
+    assert counts() == {"attr.py": [4], "bad.py": [3]}
