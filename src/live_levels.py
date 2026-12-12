@@ -30,6 +30,35 @@ def _clamp(value: object, floor: float) -> float:
     return max(floor, min(0.0, number))
 
 
+def compressor_stage(chain: object) -> dict | None:
+    """The static post-compressor gain of a compressor-only chain, else None.
+
+    Only a chain of exactly one ``acompressor`` plus plain ``volume=<dB>`` and
+    ``alimiter`` stages has a single declared makeup/output gain. Multiband
+    (``mcompand``) or EQ chains have none, so no reduction is claimed for them.
+    """
+    if not isinstance(chain, (list, tuple)):
+        return None
+    makeup, output, seen = 0.0, 0.0, 0
+    for part in chain:
+        name, _, args = str(part).partition("=")
+        if name == "acompressor":
+            seen += 1
+            options = dict(item.partition("=")[::2] for item in args.split(":"))
+            try:
+                makeup = 20.0 * math.log10(float(options.get("makeup", "1")))
+            except (ValueError, OverflowError):
+                return None
+        elif name == "volume" and args.endswith("dB"):
+            try:
+                output += float(args[:-2])
+            except ValueError:
+                return None
+        elif name != "alimiter":
+            return None
+    return {"makeup_db": makeup, "output_gain_db": output} if seen == 1 else None
+
+
 def _gain_reduction(net_db: float, stage: object) -> float | None:
     """Compressor-stage attenuation (dB, >= 0), separate from net gain and makeup.
 

@@ -283,3 +283,30 @@ def test_dynamics_carry_source_position_and_generation_fences():
     second = levels.payload(2, now=1)["dynamics"]
     assert second["generation"] == first["generation"] + 1 and second["source"] != first["source"]
     assert "gain_reduction_db" not in second           # new source declared no stage
+
+
+def test_stage_is_declared_only_for_compressor_only_chains():
+    stage = live_levels.compressor_stage(
+        ["acompressor=threshold=-24.0dB:ratio=3.00:makeup=2.000:mix=1.00", "volume=3.0dB",
+         "alimiter=limit=0.89:level=disabled"])
+    assert round(stage["makeup_db"], 1) == 6.0 and stage["output_gain_db"] == 3.0
+    assert live_levels.compressor_stage([]) is None
+    assert live_levels.compressor_stage("acompressor") is None
+    assert live_levels.compressor_stage(["acompressor=ratio=2", "equalizer=f=1000:g=3"]) is None
+    assert live_levels.compressor_stage(["mcompand='x'", "alimiter=limit=0.95"]) is None
+    assert live_levels.compressor_stage(["acompressor=ratio=2", "acompressor=ratio=2"]) is None
+    assert live_levels.compressor_stage(["acompressor=makeup=bad"]) is None
+
+
+def test_host_declares_the_stage_for_the_monitor_it_starts():
+    import cast_host
+
+    owner = next(cls for cls in vars(cast_host).values()
+                 if isinstance(cls, type) and "_start_monitor" in vars(cls))
+    host = SimpleNamespace(session=SimpleNamespace(state=SimpleNamespace(audio_track_index=0)),
+                           _live_levels=live_levels.Levels(monitor_factory=_FakeMonitor))
+    host._meter_track_index = owner._meter_track_index.__get__(host)
+    owner._start_monitor(host, "/m/a.mkv", 0.0, ["acompressor=makeup=2.0"])
+    assert round(host._live_levels._sampler.stage["makeup_db"], 1) == 6.0
+    owner._start_monitor(host, "/m/b.mkv", 0.0, ["mcompand='x'"])
+    assert host._live_levels._sampler.stage is None
