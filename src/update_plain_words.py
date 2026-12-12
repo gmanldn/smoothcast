@@ -55,7 +55,7 @@ def deferred(reason: object, *, casting: bool, needs_restart: bool) -> str:
     return WAITING.get(code, READY)
 
 
-def _chain(exc: BaseException):
+def _chain(exc: BaseException | None):
     seen = 0
     while exc is not None and seen < 8:
         yield exc

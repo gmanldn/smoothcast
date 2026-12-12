@@ -86,7 +86,7 @@ class RoomQueues:
 
     def _fold(self, room_id: str) -> dict:
         have = {i.get("content_key") for i in self.q[HOUSE]}
-        add = []
+        add: list[dict] = []
         for i in self.q.get(room_id, []):
             if i.get("content_key") not in have and len(self.q[HOUSE]) + len(add) < MAX_ITEMS:
                 have.add(i.get("content_key"))

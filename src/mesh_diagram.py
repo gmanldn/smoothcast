@@ -7,6 +7,7 @@ alone. All text is XML-escaped; the output has no scripts or external references
 from __future__ import annotations
 
 import math
+from typing import Any
 from xml.sax.saxutils import escape
 
 W, H = 640, 420
@@ -81,7 +82,7 @@ def render(profiles, *, max_orbit: int = 6) -> str:
     # Reachability is measured independently in each direction. A successful
     # observation must not hide a failed reverse path when records are reordered.
     names = {p.node_id: p.name for p in items}
-    observations = {}
+    observations: dict[tuple[str, ...], list[tuple[str, Any]]] = {}
     for p in items:
         for link in p.links:
             if link.peer_kind != "node" or link.peer not in pos or link.peer == p.node_id:
