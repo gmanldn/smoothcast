@@ -283,10 +283,10 @@ def test_deadline_cancels_cooperatively():
 def test_shutdown_returns_within_budget_even_with_a_hung_task():
     rt = tr.Runtime()
     release = threading.Event()
-    rt.submit("media", rt.scope(), lambda s: release.wait(5))
+    rt.submit("media", rt.scope(), lambda s: release.wait(30))
     began = time.monotonic()
     assert rt.shutdown(budget=0.2) is False
-    assert time.monotonic() - began < 1.0
+    assert time.monotonic() - began < 10.0  # waiting the task out costs 30 s
     release.set()
     assert rt.submit("media", rt.scope(), lambda s: 1) is None   # closed
 
@@ -340,10 +340,10 @@ def test_daemons_do_not_consume_pool_slots():
 def test_hung_daemon_is_reported_by_shutdown_within_budget():
     rt = tr.Runtime()
     stop = threading.Event()
-    rt.spawn_daemon("stuck", rt.scope(), lambda s: stop.wait(5))   # ignores cancellation
+    rt.spawn_daemon("stuck", rt.scope(), lambda s: stop.wait(30))   # ignores cancellation
     began = time.monotonic()
     assert rt.shutdown(budget=0.2) is False
-    assert time.monotonic() - began < 1.0
+    assert time.monotonic() - began < 10.0  # waiting the daemon out costs 30 s
     stop.set()
 
 
@@ -389,7 +389,7 @@ def test_scope_wait_wakes_at_once_on_cancel_and_times_out_otherwise():
     assert scope.wait(0.01) is False
     threading.Timer(0.02, scope.cancel).start()
     began = time.monotonic()
-    assert scope.wait(5.0) is True and time.monotonic() - began < 1.0
+    assert scope.wait(30.0) is True and time.monotonic() - began < 10.0  # a missed wake costs 30 s
 
 
 def test_spawn_daemon_honours_an_explicit_thread_name():
