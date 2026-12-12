@@ -167,3 +167,12 @@ def test_page_stylesheets_have_no_off_scale_control_radii():
                 if int(px) > 4 and int(px) not in allowed:
                     bad.append(f"{name}:{no} {px}px")
     assert not bad, bad
+
+
+def test_gtk_snapping_leaves_fractional_lengths_alone_and_snaps_every_radius_corner():
+    # "1.5px" must not have its fractional digits read as a whole "5px" and snapped to "1.4px".
+    assert ui_tokens.snap_gtk_spacing(b"a{padding: 1.5px 6px; margin-left: 5.5px}") == \
+        b"a{padding: 1.5px 4px; margin-left: 5.5px}".replace(b"4px", f"{ui_tokens.snap_space(6)}px".encode())
+    # A multi-corner radius is snapped on every corner, not only the first.
+    out = ui_tokens.snap_gtk_radii(b"a{border-radius: 5px 7px 30px 0px}")
+    assert out == f"a{{border-radius: {ui_tokens.snap(5)}px {ui_tokens.snap(7)}px {ui_tokens.snap(30)}px 0px}}".encode()

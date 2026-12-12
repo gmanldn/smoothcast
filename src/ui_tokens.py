@@ -156,9 +156,11 @@ def snap(px: int) -> int:
 
 def snap_gtk_radii(css: bytes) -> bytes:
     """Rewrite every ``border-radius: Npx`` in a GTK stylesheet onto the scale."""
-    def one(match: re.Match[bytes]) -> bytes:
-        return match.group(1) + str(snap(int(match.group(2)))).encode() + b"px"
-    return re.sub(rb"(border-radius:\s*)(\d+)px", one, css)
+    def declaration(match: re.Match[bytes]) -> bytes:
+        values = re.sub(rb"(?<![\d.])(\d+)px", lambda m: str(snap(int(m.group(1)))).encode() + b"px",
+                        match.group(2))
+        return match.group(1) + values
+    return re.sub(rb"(border-radius:\s*)([^;{}]+)", declaration, css)
 
 
 _SPACE_STEPS = sorted(SPACING.values())
@@ -174,7 +176,7 @@ def snap_space(px: int) -> int:
 def snap_gtk_spacing(css: bytes) -> bytes:
     """Rewrite every ``padding``/``margin`` pixel length in a GTK stylesheet onto the scale."""
     def declaration(match: re.Match[bytes]) -> bytes:
-        values = re.sub(rb"(\d+)px", lambda m: str(snap_space(int(m.group(1)))).encode() + b"px",
+        values = re.sub(rb"(?<![\d.])(\d+)px", lambda m: str(snap_space(int(m.group(1)))).encode() + b"px",
                         match.group(2))
         return match.group(1) + values
     return re.sub(rb"((?:padding|margin)(?:-[a-z]+)?:\s*)([^;{}]+)", declaration, css)
