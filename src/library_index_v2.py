@@ -184,6 +184,7 @@ class LibraryIndexer:
         self._lock = threading.RLock()
         self._conn = _open(self.db_path)
         self._folders: list[library_folders.LibraryFolder] = []
+        self._removed: set[str] = set()  # folder ids dropped while a scan may still hold them
         self._stop = threading.Event()
         self._wake = threading.Event()
         self._thread: threading.Thread | None = None
@@ -350,6 +351,7 @@ class LibraryIndexer:
             before = {f.id: f.shared for f in self._folders}
             self._folders = list(folders)
             new = {f.id for f in folders}
+            self._removed = (self._removed | (set(before) - new)) - new
             for gone in set(before) - new:
                 self._drop_folder(gone)
             for folder in folders:
@@ -428,6 +430,8 @@ class LibraryIndexer:
         root = Path(folder.path)
         now = self.clock()
         with self._lock:
+            if folder.id in self._removed:
+                return result
             if not root.is_dir():
                 row = self._conn.execute(
                     "SELECT missing_since FROM folder_state WHERE folder_id=?", (folder.id,)).fetchone()
@@ -483,6 +487,9 @@ class LibraryIndexer:
                     _log_scan_failure()
                 continue
             with self._lock:
+                if folder.id in self._removed:
+                    self._conn.commit()
+                    return result  # removed mid-scan: never resurrect its entries
                 if unchanged:
                     self._conn.execute("UPDATE entries SET technical_facts=? WHERE content_key=?",
                                        (entry["technical_facts"], key))
@@ -496,6 +503,8 @@ class LibraryIndexer:
             result["skipped" if unchanged else "added"] += 1
         if complete:
             with self._lock:
+                if folder.id in self._removed:
+                    return result
                 for rel, (_s, _m, _i, key, _harvested) in known.items():
                     if rel not in seen:
                         self._conn.execute("DELETE FROM entries WHERE content_key=?", (key,))
