@@ -217,7 +217,11 @@ def parse_renderer(xml: bytes, location: str, sender_host: str) -> Renderer:
         control = _child_text(service, "controlURL")
         if not control:
             continue
-        endpoint = urljoin(base, control)
+        try:
+            endpoint = urljoin(base, control)
+        except ValueError as exc:  # e.g. "http://[" in a hostile controlURL
+            raise errors.coded(DlnaError("Renderer URL is malformed"),
+                               "dlna.renderer_malformed") from exc
         _url(endpoint, expected_host=sender_host)
         if service_type.startswith(SERVICE_PREFIX + "AVTransport:"):
             transport = (endpoint, service_type)
