@@ -164,6 +164,11 @@ def test_qualification_never_blocks_develop_and_never_cancels_a_running_cycle():
     assert "  push:\n    branches: [develop]\n" in events
     assert "pull_request" not in events and "paths" not in events and "tags" not in events
     assert '--cadence' in text
+    # The workflow singleton is authoritative; the retired two-slot API guard
+    # must not make admission dependent on truncated Actions run history.
+    plan_job = text.split("\n  plan:\n", 1)[1].split("\n  # Close finished tickets", 1)[0]
+    assert '--guard-active' not in plan_job and '--recovery-from' not in plan_job
+    assert 'python3 scripts/ci/promote_test.py plan --sha "$GITHUB_SHA" --cadence |' in plan_job
     assert ("  group: smoothcast-qualify-test\n  cancel-in-progress: false\n"
             "  queue: max\n") in text
     assert "recovery-dispatch:" not in text

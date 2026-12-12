@@ -75,7 +75,8 @@ jobs:
           SC_QUALIFICATION_CONTINUATION: ${{ inputs.continuation }}
         run: |
           set -euo pipefail
-          python3 scripts/ci/promote_test.py plan --sha "$GITHUB_SHA" --cadence --guard-active | tee -a "$GITHUB_OUTPUT" >> "$GITHUB_STEP_SUMMARY"
+          # Workflow-level concurrency owns the singleton; do not infer locks from paged API history.
+          python3 scripts/ci/promote_test.py plan --sha "$GITHUB_SHA" --cadence | tee -a "$GITHUB_OUTPUT" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Load bounded historical browser timings (scheduling only)
         id: browser-history
