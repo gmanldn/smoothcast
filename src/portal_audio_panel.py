@@ -257,7 +257,7 @@ def _dynamics_display() -> str:
         '<line id="audioDynReductionNeedle" x1="120" y1="88" x2="120" y2="28" hidden/>'
         '<circle cx="120" cy="88" r="4" fill="currentColor"/></svg>'
         '<output id="audioDynReduction" aria-live="off">Unavailable</output>'
-        '<small>Compressor stage only. Shown when the host reports it for this source.</small></div>'
+        '<small>Compressor stage only. Only shown when available for this source.</small></div>'
         + bars("Out", "OUT") +
         '<p id="audioDynStatus" class="audio-levels">No analysed input/output reading yet</p></div>')
 
