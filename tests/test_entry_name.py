@@ -4,10 +4,13 @@ from __future__ import annotations
 from pathlib import Path
 from types import SimpleNamespace
 import sys
+import threading
+import time
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+import cast_mesh
 import entry_name
 import lan_guard
 import mesh_roles
@@ -293,3 +296,71 @@ def test_demote_after_failed_claim_cancels_discovery_retry(monkeypatch):
     retry(scope)
     assert attempts == [True]
     assert entry.url is None
+
+
+class SlowZeroconf(FakeZeroconf):
+    """A registration that takes as long as a bad network lets it."""
+    gate = None
+    entered = threading.Event()
+
+    def register_service(self, info):
+        SlowZeroconf.entered.set()
+        SlowZeroconf.gate.wait(timeout=5)
+        super().register_service(info)
+
+
+def _slow_entry():
+    SlowZeroconf.gate = threading.Event()
+    SlowZeroconf.entered = threading.Event()
+    return entry_name.EntryName("192.168.1.5", 8080, zeroconf_factory=SlowZeroconf, info_factory=Info)
+
+
+def _until(predicate, seconds=10.0):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        time.sleep(0.02)
+    return predicate()
+
+
+def test_mesh_primary_listener_does_not_wait_on_a_slow_mdns_registration():
+    """The listener runs on the mesh control loop: a slow claim must not stall it (#5117)."""
+    entry = _slow_entry()
+    window = SimpleNamespace()
+    service = SimpleNamespace(node_id="me")
+    window._mesh = service
+    listener = cast_mesh._follow_primary(window, service, entry)
+    started = time.monotonic()
+    listener(mesh_roles.PrimaryChanged(None, "me", "first"))
+    assert time.monotonic() - started < 1.0, "the control-loop callback waited for mDNS"
+    assert entry.name is None  # the claim is still in flight
+    SlowZeroconf.gate.set()
+    assert _until(lambda: entry.name is not None), "the claim never completed"
+    entry.close()
+
+
+def test_role_flips_during_a_slow_claim_end_in_the_latest_role():
+    entry = _slow_entry()
+    entry.follow(True)
+    assert SlowZeroconf.entered.wait(5)  # the claim is registering right now
+    started = time.monotonic()
+    entry.follow(False)           # lost the lease while the claim was still registering
+    assert time.monotonic() - started < 1.0, "a second request waited for the claim in flight"
+    SlowZeroconf.gate.set()
+    assert _until(lambda: entry._following is False)
+    assert entry.name is None and FakeZeroconf.registered == []
+    entry.follow(True)
+    assert _until(lambda: entry.name is not None)
+    entry.close()
+    assert entry.name is None and FakeZeroconf.registered == []
+
+
+def test_a_stale_listener_is_ignored_after_the_window_moved_on():
+    entry = _slow_entry()
+    SlowZeroconf.gate.set()
+    window = SimpleNamespace(_mesh=SimpleNamespace())
+    service = SimpleNamespace(node_id="me")
+    cast_mesh._follow_primary(window, service, entry)(mesh_roles.PrimaryChanged(None, "me", "x"))
+    time.sleep(0.2)
+    assert entry.name is None and entry._following is False

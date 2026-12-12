@@ -43,6 +43,9 @@ class EntryName:
         self._zc: object | None = None
         self._info: object | None = None
         self._lock = threading.Lock()
+        self._queue_lock = threading.Lock()   # never held across mDNS I/O, unlike _lock
+        self._wanted: bool | None = None      # latest role asked for by follow()
+        self._following = False               # a follow() worker owns the queue
         self.name: str | None = None          # the name currently held, if any
 
     # -- public -----------------------------------------------------------
@@ -60,7 +63,45 @@ class EntryName:
             else:
                 self._release()
 
+    def follow(self, is_primary: bool) -> None:
+        """Ask for the role without blocking: registration and release do network I/O.
+
+        A mesh control-loop callback must not wait on mDNS (seconds on a bad network),
+        so one ordered worker applies the latest request; intermediate flips collapse.
+        """
+        import task_runtime
+        with self._queue_lock:
+            self._wanted = is_primary
+            if self._following:
+                return
+            self._following = True
+        runtime = task_runtime.shared()
+
+        def drain(_scope) -> None:
+            while True:
+                with self._queue_lock:
+                    wanted, self._wanted = self._wanted, None
+                    if wanted is None:
+                        self._following = False
+                        return
+                self.apply(wanted)
+
+        try:
+            started = runtime.spawn_daemon("entry-follow", runtime.scope(), drain,
+                                           thread_name="smoothcast-entry-follow",
+                                           run_after_cancel=True)
+        except (OSError, RuntimeError):
+            started = None
+        if started is None:
+            with self._queue_lock:
+                wanted, self._wanted = self._wanted, None
+                self._following = False
+            if wanted is not None:
+                self.apply(wanted)
+
     def close(self) -> None:
+        with self._queue_lock:
+            self._wanted = None
         with self._lock:
             self._primary = False
             self._release()
