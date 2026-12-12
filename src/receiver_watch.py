@@ -218,6 +218,11 @@ class StatusFeed:
                 if castctl.player_state(info) != "OFFLINE":
                     break  # alive again (or settled): back to push
 
+    def alive(self) -> bool:
+        """The poll loop is running (a started feed whose loop died reports False)."""
+        thread = self._thread
+        return thread is not None and thread.is_alive()
+
     def close(self) -> None:
         scope, self._scope = self._scope, None
         if scope is not None:
@@ -238,6 +243,7 @@ class ReceiverStatus:
         self.watch = ReceiverWatch(on_event)
         self._feed_options = feed_options
         self._feed: StatusFeed | None = None
+        self._device: str | None = None
         self._lock = threading.Lock()
 
     def arm(self, item: str, *, generation: int | None = None) -> None:
@@ -255,8 +261,27 @@ class ReceiverStatus:
         first item's status (and a fast finish) is seen."""
         with self._lock:
             if self._feed is None:
+                self._device = device
                 self._feed = StatusFeed(self.watch, **self._feed_options)
                 self._feed.start(device)
+
+    def healthy(self) -> bool:
+        """True unless a started feed's loop has died (an unstarted status has nothing to lose)."""
+        with self._lock:
+            return self._feed is None or self._feed.alive()
+
+    def stop_feed(self) -> None:
+        """Close the feed only: the armed item survives so a restart resumes watching it."""
+        with self._lock:
+            feed, self._feed = self._feed, None
+        if feed is not None:
+            feed.close()
+
+    def restart(self) -> None:
+        """Replace a dead feed with a fresh one on the same receiver; the armed item stays."""
+        self.stop_feed()
+        if self._device is not None:
+            self.start(self._device)
 
     def close(self) -> None:
         self.watch.disarm()

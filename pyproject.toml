@@ -545,6 +545,7 @@ py-modules = [
     "receiver_ports",
     "receiver_profiles",
     "receiver_sessions",
+    "receiver_status_supervised",
     "receiver_watch",
     "recency_map",
     "recovery_view",
