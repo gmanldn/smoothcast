@@ -164,21 +164,25 @@ class MeshLibrary:
                limit: int = library_browse.PAGE) -> dict | None:
         """One level of a shared folder, or None if the origin/folder is unknown."""
         limit = max(1, min(int(limit), library_browse.PAGE))
-        offset = 0
+        position = None
         if cursor:
             try:
                 text = base64.urlsafe_b64decode(cursor.encode()).decode()
             except (ValueError, UnicodeError):
                 text = ""
-            # The cursor is client-controlled: plain ASCII digits within SQLite's range only.
-            if text.isascii() and text.isdigit() and len(text) <= 9:
-                offset = int(text)
+            # The cursor is client-controlled: "d<digits>" (directory offset, SQLite range)
+            # or "f<name>" (the last file served); anything else restarts at the top.
+            if text[:1] == "d" and text[1:].isascii() and text[1:].isdigit() and len(text) <= 10:
+                position = ("d", int(text[1:]))
+            elif text[:1] == "f" and len(text) <= library_browse.MAX_PATH + 1 and "\x00" not in text:
+                position = ("f", text[1:])
         if origin == "local":
             match = next((f for f in self.indexer._folders if f.shared and f.label == folder), None)
             if match is None:
                 return None
             conn, lock = self.indexer._conn, self.indexer._lock
             table, scope, args = "entries", "folder_id = ?", [match.id]
+            pinned = "+folder_id = ?"
             source = search_engine.LOCAL
             copies = [{"origin": "local", "origin_name": "This computer", "online": True}]
         else:
@@ -187,13 +191,15 @@ class MeshLibrary:
                 return None
             conn, lock = self.store.conn, self._lock
             table, scope, args = "rentries", "origin_id = ? AND folder_label = ?", [origin, folder]
+            pinned = "origin_id = ? AND +folder_label = ?"
             source = search_engine.REPLICA
             copies = [federated_search._copy(origin, info)]
         with lock:
-            dirs, keys, more = library_browse.listing(conn, table, scope, args, path, offset, limit)
-            rows = library_browse.rows_for(conn, source, scope, args, keys)
+            dirs, keys, more = library_browse.page(conn, table, scope, args, path, position, limit)
+            # Unary plus: fetch the page's keys by primary key, never by walking the folder.
+            rows = library_browse.rows_for(conn, source, pinned, args, keys)
         items = [search_engine._item({**row, "copies": copies}) for row in rows]
-        nxt = base64.urlsafe_b64encode(str(offset + limit).encode()).decode() if more else None
+        nxt = base64.urlsafe_b64encode(f"{more[0]}{more[1]}".encode()).decode() if more else None
         return {"origin": origin, "folder": folder, "path": library_browse.clean_path(path).rstrip("/"),
                 "dirs": dirs, "items": items, "next": nxt}
 
