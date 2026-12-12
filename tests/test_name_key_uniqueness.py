@@ -13,12 +13,12 @@ import speaker_presets
 from name_key import name_key
 
 LOOKALIKES = [
-    ("Café", "Café"),                  # composed vs decomposed accent
+    ("Café", "Cafe\u0301"),                  # composed vs decomposed accent
     ("Straße", "STRASSE"),                   # case folding beyond ASCII lower()
-    ("Kitchen", "Kitchen​"),            # zero-width space
-    ("Kitchen", "Kit⁠chen"),            # word joiner
+    ("Kitchen", "Kitchen\u200b"),            # zero-width space
+    ("Kitchen", "Kit\u2060chen"),            # word joiner
     ("Living Room", "Living   Room"),        # whitespace run
-    ("Living Room", "living room"),     # no-break space
+    ("Living Room", "living\u00a0room"),     # no-break space
     ("ΣΊΣΥΦΟΣ", "σίσυφος"),                  # final sigma
 ]
 
@@ -65,4 +65,4 @@ def test_a_preset_with_a_lookalike_name_is_refused(first, second):
 def test_a_room_is_still_renamed_to_its_own_lookalike():
     rooms = rooms_zones.Rooms()
     rid = rooms.add("Café", "tv", 1.0)
-    assert rooms.rename(rid, "Café", 2.0) is True
+    assert rooms.rename(rid, "Cafe\u0301", 2.0) is True
