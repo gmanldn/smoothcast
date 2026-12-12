@@ -60,7 +60,8 @@ def test_indexer_housekeep_writes_verified_backup(tmp_path):
 
 
 def test_many_backs_up_each_db_once_per_interval_and_isolates_failures(tmp_path):
-    a, b = _db(tmp_path / "d1" / "a.db") if (tmp_path / "d1").mkdir() is None else None, None
+    (tmp_path / "d1").mkdir()
+    a = _db(tmp_path / "d1" / "a.db")
     b = _db(tmp_path / "b.db")
     out = hk.housekeep_many([a, b, tmp_path / "missing.db"], wall=lambda: 1000.0)
     assert out[str(a)]["backup"] is not None and out[str(b)]["backup"] is not None
@@ -80,7 +81,8 @@ def test_many_defers_under_busy_and_survives_errors(tmp_path, monkeypatch):
 
 
 def test_indexer_upkeeps_extra_databases_with_fake_clock(tmp_path):
-    other = _db(tmp_path / "o" / "x.db") if (tmp_path / "o").mkdir() is None else None
+    (tmp_path / "o").mkdir()
+    other = _db(tmp_path / "o" / "x.db")
     ix = library_index_v2.LibraryIndexer(tmp_path / "ix.db", clock=lambda: 5000.0)
     ix.extra_databases = [other]
     ix.housekeep()
@@ -89,5 +91,6 @@ def test_indexer_upkeeps_extra_databases_with_fake_clock(tmp_path):
 
 
 def test_default_targets_are_install_and_replica_stores():
-    import install_store, replica_store
+    import install_store
+    import replica_store
     assert hk.default_targets() == [install_store.database_path(), Path(replica_store.DEFAULT_DB)]
