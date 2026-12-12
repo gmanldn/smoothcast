@@ -20,6 +20,7 @@ from __future__ import annotations
 import array
 import bisect
 import math
+import os
 import pathlib
 import re
 import shutil
@@ -36,6 +37,8 @@ FLOOR_DB = -60.0
 # 4096 samples per window ~= 93 ms at 44.1 kHz: responsive without exploding the
 # window count on multi-hour sources.
 _WINDOW = 4096
+_STDERR_TAIL_BYTES = 4096
+_STDERR_TAIL_LINES = 20
 # ``ametadata`` files can accumulate a multi-hour stream's records between
 # polls. Consume them in bounded chunks so a burst (or a slow reader) cannot
 # read an unbounded amount of text into memory at once. Normal astats records
@@ -176,6 +179,8 @@ class AudioMonitor:
         self._dir: pathlib.Path | None = None
         self._lock = threading.Lock()
         self._offset = 0.0
+        self._stderr_file: pathlib.Path | None = None
+        self._stderr_tail = ""
         # Parallel arrays indexed by window; absolute time in ``_times``.
         self._times: array.array = array.array("d")
         self._in_l: array.array = array.array("f")
@@ -221,11 +226,14 @@ class AudioMonitor:
             "-filter_complex", filter_complex,
             "-map", "[o1]", "-map", "[o2]", "-f", "null", "-",
         ]
+        self._stderr_tail = ""
+        self._stderr_file = directory / "err.txt"
         try:
-            self._proc = subprocess.Popen(
-                args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                env=process_identity.tagged_environment("monitor"),
-            )
+            with open(self._stderr_file, "wb") as err:
+                self._proc = subprocess.Popen(
+                    args, stdout=subprocess.DEVNULL, stderr=err,
+                    env=process_identity.tagged_environment("monitor"),
+                )
         except OSError:
             self._cleanup()
             return
@@ -365,7 +373,28 @@ class AudioMonitor:
             self._rout = None
         self._cleanup()
 
+    def stderr_tail(self) -> str:
+        """Last few lines of the analyser's stderr (diagnostics only; kept after stop)."""
+        self._capture_stderr()
+        return self._stderr_tail
+
+    def _capture_stderr(self) -> None:
+        path = self._stderr_file
+        if path is None:
+            return
+        try:
+            with open(path, "rb") as fh:
+                fh.seek(0, os.SEEK_END)
+                fh.seek(max(0, fh.tell() - _STDERR_TAIL_BYTES))
+                raw = fh.read()
+        except OSError:
+            return
+        lines = raw.decode("utf-8", "replace").splitlines()[-_STDERR_TAIL_LINES:]
+        self._stderr_tail = "\n".join(lines)
+
     def _cleanup(self) -> None:
+        self._capture_stderr()
+        self._stderr_file = None
         if self._dir is not None:
             shutil.rmtree(self._dir, ignore_errors=True)
             self._dir = None
