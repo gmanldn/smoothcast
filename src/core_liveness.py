@@ -68,7 +68,7 @@ def _resolve_path(path: object) -> Path | None:
 def _bounded(value: Any, limit: int = MAX_SEQ) -> int:
     try:
         number = int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return 0
     return max(0, min(number, limit))
 
