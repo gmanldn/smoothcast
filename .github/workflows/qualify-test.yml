@@ -58,8 +58,12 @@ jobs:
       (github.ref == 'refs/heads/develop' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      issues: write
     outputs:
-      qualify: ${{ steps.plan.outputs.qualify }}
+      qualify: ${{ steps.reserve.outputs.qualify }}
       previous_test: ${{ steps.plan.outputs.previous_test }}
       browser_weights: ${{ steps.browser-history.outputs.weights }}
     steps:
@@ -78,9 +82,35 @@ jobs:
           # Workflow-level concurrency owns the singleton; do not infer locks from paged API history.
           python3 scripts/ci/promote_test.py plan --sha "$GITHUB_SHA" --cadence | tee -a "$GITHUB_OUTPUT" >> "$GITHUB_STEP_SUMMARY"
 
+      # Reserve promotion capacity and publish the pinned SHA and version BEFORE any
+      # lane starts. While another cycle is reserved, or promotion is latched by
+      # CI_BLOCKED, the request is queued and this run does nothing further.
+      - name: Reserve promotion capacity and publish the status
+        id: reserve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLANNED: ${{ steps.plan.outputs.qualify }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          if [ "$PLANNED" != true ]; then
+            printf 'qualify=false\n' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          version="$(python3 -c 'from scripts.ci.release_qualification import canonical_version; print(canonical_version())')"
+          out="$(python3 scripts/ci/promotion_github.py --repo "$GITHUB_REPOSITORY" admit \
+            --sha "$GITHUB_SHA" --version "$version" --run-url "$RUN_URL")"
+          echo "$out" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$out" = admitted=true ]; then
+            printf 'qualify=true\n' >> "$GITHUB_OUTPUT"
+          else
+            echo "Promotion is reserved or latched; request queued. Fast checks and merges to develop remain open." >> "$GITHUB_STEP_SUMMARY"
+            printf 'qualify=false\n' >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Load bounded historical browser timings (scheduling only)
         id: browser-history
-        if: steps.plan.outputs.qualify == 'true'
+        if: steps.reserve.outputs.qualify == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -637,12 +667,50 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  # Latch or release the reservation from the observed outcomes. Runs on cancel
+  # too (an admitted run that is cancelled blocks promotion). The first non-success
+  # lane, a failed or skipped promoter, or a recorded red latches ONE CI_BLOCKED
+  # P0 ticket; nothing here retries on a timer or clears the hold when develop
+  # changes. Only a confirmed promotion releases the reservation.
+  gatekeeper:
+    name: Latch or release promotion reservation
+    needs: [plan, regressions, verify, browser-journeys, strict-release, promote, report-incomplete]
+    if: always() && needs.plan.outputs.qualify == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Conclude the admitted cycle
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REGRESSIONS: ${{ needs.regressions.result }}
+          VERIFY: ${{ needs.verify.result }}
+          BROWSER: ${{ needs.browser-journeys.result }}
+          STRICT_RELEASE: ${{ needs.strict-release.result }}
+          PROMOTION: ${{ needs.promote.result }}
+          RED_RECORDED: ${{ needs.promote.outputs.red_recorded }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          python3 scripts/ci/promotion_github.py --repo "$GITHUB_REPOSITORY" conclude \
+            --sha "$GITHUB_SHA" --run-url "$RUN_URL" \
+            --lane "regressions=$REGRESSIONS" --lane "verify=$VERIFY" \
+            --lane "browser=$BROWSER" --lane "strict-release=$STRICT_RELEASE" \
+            --promote "$PROMOTION" --red-recorded "${RED_RECORDED:-}" | tee -a "$GITHUB_STEP_SUMMARY"
+
   # A push may have arrived while tests were running. Queue a fresh immutable
   # event at the latest develop only after all work/evidence has finished.
   # The same concurrency group prevents this continuation from starting early.
   continue-qualification:
     name: Queue newest develop after qualification
-    needs: [plan, regressions, verify, browser-journeys, strict-release, close-tested, promote, report-incomplete, mark, record-outcome]
+    needs: [plan, regressions, verify, browser-journeys, strict-release, close-tested, promote, report-incomplete, mark, record-outcome, gatekeeper]
     if: always() && !cancelled() && needs.plan.outputs.qualify == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 3

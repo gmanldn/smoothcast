@@ -172,7 +172,10 @@ def test_qualification_never_blocks_develop_and_never_cancels_a_running_cycle():
     assert ("  group: smoothcast-qualify-test\n  cancel-in-progress: false\n"
             "  queue: max\n") in text
     assert "recovery-dispatch:" not in text
-    assert "needs: [plan, regressions, verify, browser-journeys, strict-release, close-tested, promote, report-incomplete, mark, record-outcome]" in text
+    continuation = text.split("  continue-qualification:")[1].split("    if:")[0]
+    for job in ("plan", "regressions", "verify", "browser-journeys", "strict-release", "close-tested",
+                "promote", "report-incomplete", "mark", "record-outcome", "gatekeeper"):
+        assert job in continuation.split("needs:")[1]
     assert "-f continuation=true" in text
     promotion_writers = queued_group_options(text, "smoothcast-test-promotion-writer")
     assert len(promotion_writers) >= 2
@@ -239,7 +242,9 @@ def test_job_token_is_read_only_and_main_is_never_touched():
     assert "permissions:\n  contents: read\n  actions: read\n" in text
     # Dispatch alone can request a workflow; no branch-write permissions.
     dispatch = text.split("  continue-qualification:\n", 1)[1]
-    assert "actions: write" in dispatch and text.count(": write") == 1
+    # Gatekeeper status/ticket bookkeeping (plan, gatekeeper) may write issues only.
+    assert "actions: write" in dispatch and text.count("actions: write") == 1
+    assert text.count("issues: write") == 2 and text.count(": write") == 3
     assert "contents: write" not in text and "SC_PATCH_TOKEN" not in dispatch
     # Only the owner token passes the test ruleset; no silent job-token fallback.
     assert "GH_TOKEN: ${{ secrets.SC_PATCH_TOKEN }}\n" in promote
