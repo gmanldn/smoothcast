@@ -120,6 +120,24 @@ See [release flow](../RELEASE_FLOW.md). Physical hardware is separate (#208).
 Portable CI is not native playback evidence; verify ownership, playlist,
 subtitles and errors. Retain failing logs, reproducible commands and untested conditions.
 
+## Focused contributor checks
+
+Run one to three focused test files through the bounded contributor command:
+
+```sh
+python3 scripts/agent_check.py tests/test_feature.py
+python3 scripts/agent_check.py tests/test_feature.py tests/test_related.py --timeout 180
+```
+
+Targets must be literal existing `tests/test_*.py` paths; the command accepts
+no pytest options or shell expressions. The default budget is 90 seconds, and
+`--timeout` accepts 5–600 seconds. Checks use the shared host permit.
+Contention or timeout returns nonzero with `UNVERIFIED`; pytest failures also
+return nonzero. Skips, warnings and unexpected output stay visible. Only a long,
+clean all-passed result is compacted, after its full output is saved in the
+private worktree log and the log path is printed. This convenience command is
+not a ship receipt or a qualification verdict.
+
 ## Host test permit (#3271)
 
 All pytest runs take a host-wide permit weighted by worker count; a wait timeout exits 3 UNVERIFIED. Never bypass it. See [TESTING.md](../TESTING.md#host-test-permits-3271-3444).
