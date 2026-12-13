@@ -736,6 +736,10 @@ ignore = [
     # script idiom; imports cannot precede it.
     "E402",
 ]
+# BLE001 is not selected here, but tests/test_broad_except_ratchet.py requires its tag on every
+# broad handler (re-raising ones included, which ruff never flags); keep RUF100 from calling those
+# tags unused.
+external = ["BLE001"]
 
 # Bidirectional/zero-width characters are the Trojan-source class (#5831). These files carry
 # them on purpose as hostile or locale test data; every other file is held to the rule.
