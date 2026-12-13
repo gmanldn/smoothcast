@@ -122,11 +122,16 @@ def test_coordinator_decisions_take_no_promotion_input():
     for fn in (q.sweep, q.integrate, q.pressure, q.hosted_identity_state, q.required_check_failures):
         names = set(fn.__code__.co_varnames[:fn.__code__.co_argcount])
         assert not {n for n in names if any(w in n for w in fast_gate._PROMOTION_WORDS)}, fn.__name__
+    # The coordinator's only promotion contact is the bounded idle-boundary handoff adapter (#7302).
+    # It may be imported, but no merge decision may reference it.
+    adapter = "promotion_boundary"
+    for fn in (q.sweep, q.integrate, q.pressure, q.hosted_identity_state, q.required_check_failures):
+        assert adapter not in fn.__code__.co_names, fn.__name__
     for module in (q, ship_patch):
         tree = ast.parse(Path(module.__file__).read_text(encoding="utf-8"))
         imported = {a.name for n in ast.walk(tree) if isinstance(n, (ast.Import, ast.ImportFrom))
                     for a in n.names} | {n.module or "" for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
-        assert not {m for m in imported if "promot" in m or "qualif" in m}, module.__name__
+        assert not {m for m in imported if ("promot" in m or "qualif" in m) and m != adapter}, module.__name__
 
 
 def test_only_the_required_identity_check_decides_a_merge_not_promotion_lanes():
