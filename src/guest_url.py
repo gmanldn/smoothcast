@@ -59,9 +59,10 @@ def validate(url: str) -> tuple[str | None, str]:
         host = (parts.hostname or "").rstrip(".").lower()
     except ValueError:
         return None, "That link is not valid."
-    host = _ascii_host(host)
-    if host is None:
+    ascii_host = _ascii_host(host)
+    if ascii_host is None:
         return None, "That link is not valid."
+    host = ascii_host
     if parts.scheme not in ("http", "https"):
         return None, "Only http and https links are supported."
     if parts.username or parts.password:
