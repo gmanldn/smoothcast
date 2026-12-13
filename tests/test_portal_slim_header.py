@@ -31,7 +31,8 @@ def test_left_rail_is_wide_only_and_additive():
     tail = css.CSS[css.CSS.rindex("@media(min-width:1100px)"):]
     assert "#dashboard>nav{position:fixed" in tail
     assert "width:136px" in tail
-    assert "padding-inline-start:calc(136px" in tail
+    assert "main:has(#dashboard:not([hidden])){padding-inline-start:calc(136px" in tail
+    assert "flex:1 0 44px" in tail
 
 
 def test_room_nav_keeps_every_link_with_icon_and_label():
