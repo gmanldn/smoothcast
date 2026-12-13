@@ -60,6 +60,8 @@ ROUTES: tuple[Route, ...] = (
     _get("/api/browser-source/", "browser_range_poll", prefix=True, throttle="upload"),
     _put("/api/browser-source/", "browser_range_reply", prefix=True, throttle="upload", body_schema="none"),
     _post("/api/login", "login", auth=False, csrf=False, body_schema="Login"),
+    # sendBeacon cannot set headers: the launcher-tab token in the body is the credential (#6920).
+    _post("/api/launch-tab/release", "launch_tab_release", auth=False, csrf=False, body_schema="LaunchRelease"),
     _post("/api/uploads/target", "upload_target", throttle="upload", body_schema="none"),
     _post("/api/uploads/announce", "upload_announce", throttle="upload", body_schema="UploadAnnounce"),
     _post("/api/uploads/probe", "upload_probe", throttle="upload", body_schema="UploadProbe"),

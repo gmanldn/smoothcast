@@ -62,6 +62,28 @@ def heartbeat(token: str, *, marker=None, clock=time.time) -> str | None:
     return request if record.update(renew) and isinstance(request, str) else None
 
 
+def release(token: object, *, marker=None) -> bool:
+    """A closing tab frees its own lease at once; only the matching token can.
+
+    The record keeps its token with ``at=0``: a launch sees an expired lease and
+    opens a fresh tab, while a reload (which also fires ``pagehide``) revives it
+    with its next heartbeat. A stale token never touches a newer lease.
+    """
+    if not _valid_token(token):
+        return False
+    record = store.Store(marker if marker is not None else marker_path(), schema=None)
+    freed = False
+
+    def free(data):
+        nonlocal freed
+        saved = data.get("token")
+        if _valid_token(saved) and hmac.compare_digest(saved, token):
+            data["at"] = 0.0
+            freed = True
+
+    return bool(record.update(free)) and freed
+
+
 def single_open(opener: Callable[[str], bool], *, marker=None, ttl: float = OPEN_TTL_S,
                 renewed_ttl: float = RENEWED_TTL_S,
                 clock: Callable[[], float] = time.time,

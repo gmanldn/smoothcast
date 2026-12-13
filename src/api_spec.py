@@ -43,6 +43,8 @@ PATHS: dict[str, dict] = {
     "/api/config": {"get": _op("Pre-login room settings (pin_required, name)", auth=False)},
     "/api/login": {"post": _op("Join the room; returns a session cookie and CSRF token",
                                auth=False, method_body="Login")},
+    "/api/launch-tab/release": {"post": _op("A closing launcher tab frees its browser-tab lease (host computer only)",
+                                            auth=False, method_body="LaunchRelease")},
     "/api/session": {"get": _op("Resume an existing session after a reload")},
     "/api/profile": {"post": _op("Rename yourself in the room", csrf=True, method_body="Profile")},
     "/api/room/rename": {"post": _op("Rename the shared room from its host computer",
@@ -228,6 +230,7 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str | None] = {
     ("/", "get"): None,
     ("/api/config", "get"): None,
     ("/api/login", "post"): None,
+    ("/api/launch-tab/release", "post"): None,
     ("/api/openapi.json", "get"): None,
     ("/silence.wav", "get"): None,
     ("/screen", "get"): None,
@@ -341,6 +344,8 @@ SCHEMAS = {
     "Error": {"type": "object", "properties": {"ok": {"const": False}, "error": {"type": "string"}}},
     "Login": {"type": "object", "properties": {
         "name": {"type": "string", "maxLength": 40}, "pin": {"type": "string", "pattern": "^[0-9]{6}$"}}},
+    "LaunchRelease": {"type": "object", "required": ["token"], "properties": {
+        "token": {"type": "string", "pattern": "^[0-9a-f]{32}$"}}},
     "UploadAnnounce": {"type": "object", "required": ["files"], "properties": {
         "files": {"type": "array", "items": {"type": "object", "properties": {
             "name": {"type": "string"}, "size": {"type": "integer", "minimum": 0},
