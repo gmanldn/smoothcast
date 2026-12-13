@@ -439,3 +439,45 @@ def test_cli_reopen_refuses_while_the_reservation_is_still_held(tmp_path, capsys
     code, out = _cli(capsys, "reopen", "--state", str(path), "--decision-store",
                      str(_decision_file(tmp_path)), "--sha", A, "--test-tip", A, "--develop", C)
     assert code == 3 and "reservation" in out["reason"]
+
+
+@pytest.mark.parametrize("observed", [None, C])
+def test_successful_create_response_is_not_candidate_readback(observed):
+    class LyingCreate(FakeRefs):
+        def create(self, name, sha):
+            self.log.append(("create", name, sha))
+            if observed is not None:
+                self.refs[name] = observed
+            return True
+
+    refs = LyingCreate(test=A)
+    released = []
+    out = pc.complete(pc.decide(A, "3.0.0", B, "2.9.9"), refs, released.append)
+    assert not out.confirmed and out.needs_recovery
+    assert released == []
+    assert refs.get("Candidate_3.0.0") == observed
+
+
+@pytest.mark.parametrize("version,previous", [("2.8.0", "2.7.9"), ("3.0.0", "2.9.9")])
+@pytest.mark.parametrize("tip", [None, B, C])
+def test_stale_or_missing_test_ref_cannot_finalize_or_release(version, previous, tip):
+    refs = FakeRefs(test=tip)
+    released = []
+    out = pc.complete(pc.decide(A, version, B, previous), refs, released.append)
+    assert not out.confirmed and out.needs_recovery
+    assert refs.log == [] and released == []
+
+
+def test_test_movement_during_candidate_creation_keeps_gate_closed():
+    class MovingTest(FakeRefs):
+        def create(self, name, sha):
+            created = super().create(name, sha)
+            self.refs["test"] = C
+            return created
+
+    refs = MovingTest(test=A)
+    released = []
+    out = pc.complete(pc.decide(A, "3.0.0", B, "2.9.9"), refs, released.append)
+    assert not out.confirmed and out.needs_recovery
+    assert refs.get("Candidate_3.0.0") == A
+    assert refs.get("test") == C and released == []
