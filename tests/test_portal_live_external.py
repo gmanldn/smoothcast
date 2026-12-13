@@ -761,36 +761,44 @@ def test_idle_preview_and_boot_splash_share_cinematic_brand_without_masking_medi
 def test_refined_cinematic_live_geometry_preserves_controls(external_page):
     page = external_page.page
     page.wait_for_function("() => !document.getElementById('dashboard').hidden")
-    geometry = page.evaluate("""() => {
-      const card=document.getElementById('playback');
-      const action=document.getElementById('uploadCastNow');
-      const nav=document.querySelector('#dashboard nav');
-      const css=el=>getComputedStyle(el);
-      const entries=[...card.querySelectorAll('#quickCastCard [data-entry-action]')];
-      const styles=entries.map(el=>({radius:parseFloat(css(el).borderTopLeftRadius),
-        borderWidth:css(el).borderTopWidth,borderColor:css(el).borderTopColor,
-        fill:css(el).backgroundImage,color:css(el).color,
-        glow:css(el).boxShadow,enabled:!el.disabled&&el.getAttribute('aria-disabled')!=='true'}));
-      return {cardRadius:parseFloat(css(card).borderTopLeftRadius),
-        entryRadius:parseFloat(css(action).getPropertyValue('--sc-radius-md')),
-        entries:styles,
-        navRadius:parseFloat(css(nav).borderTopLeftRadius),
-        shadow:css(card).boxShadow,
-        height:action.getBoundingClientRect().height,
-        sideways:document.documentElement.scrollWidth-document.documentElement.clientWidth};
-    }""")
-    assert geometry["cardRadius"] <= 8, geometry
-    # #5874 owner-approved invitation role supersedes the older 6px radius.
-    entries = geometry["entries"]
-    assert len(entries) >= 4 and geometry["entryRadius"] > 0, geometry
-    assert all(e["radius"] == geometry["entryRadius"] and e["borderWidth"] == "2px"
-               for e in entries), geometry
-    for key in ("radius", "borderColor", "fill", "color"):
-        assert len({e[key] for e in entries}) == 1, (key, geometry)
-    assert entries[0]["fill"].startswith("linear-gradient("), geometry
-    assert all(e["glow"] != "none" for e in entries if e["enabled"]), geometry
-    assert geometry["navRadius"] <= 8 and geometry["shadow"] == "none", geometry
-    assert geometry["height"] >= 44 and geometry["sideways"] <= 0, geometry
+    for scheme in ("dark", "light"):
+        page.emulate_media(color_scheme=scheme)
+        for width in (1024, 1280):
+            page.set_viewport_size({"width": width, "height": 800})
+            geometry = page.evaluate("""() => {
+              const card=document.getElementById('playback');
+              const quick=document.getElementById('quickCastCard');
+              const nav=document.querySelector('#dashboard nav');
+              const css=el=>getComputedStyle(el);
+              const ids=['uploadCastNow','openLocalNow','homeChooseScreen','homeAddToggle'];
+              const entries=ids.map(id=>document.getElementById(id));
+              const style=el=>({radius:parseFloat(css(el).borderTopLeftRadius),
+                borderWidth:css(el).borderTopWidth,borderColor:css(el).borderTopColor,
+                fill:css(el).backgroundImage,color:css(el).color,
+                glow:css(el).boxShadow,height:el.getBoundingClientRect().height});
+              return {cardRadius:parseFloat(css(card).borderTopLeftRadius),
+                entryRadius:parseFloat(css(entries[0]).getPropertyValue('--sc-radius-md')),
+                entries:entries.map(style),identify:style(document.getElementById('identifyExternal')),
+                quickHeight:quick.getBoundingClientRect().height,
+                navRadius:parseFloat(css(nav).borderTopLeftRadius),shadow:css(card).boxShadow,
+                sideways:document.documentElement.scrollWidth-document.documentElement.clientWidth};
+            }""")
+            assert geometry["cardRadius"] <= 8, (scheme, width, geometry)
+            # Four entry actions share the owner-approved green/blue design;
+            # identify is a separate neutral fifth action.
+            entries, identify = geometry["entries"], geometry["identify"]
+            assert len(entries) == 4 and geometry["entryRadius"] > 0, (scheme, width, geometry)
+            assert all(e["radius"] == geometry["entryRadius"] and e["borderWidth"] == "2px"
+                       and e["height"] >= 44 for e in entries), (scheme, width, geometry)
+            for key in ("radius", "borderColor", "fill", "color", "glow"):
+                assert len({e[key] for e in entries}) == 1, (scheme, width, key, geometry)
+            assert entries[0]["fill"].startswith("linear-gradient("), (scheme, width, geometry)
+            assert identify["height"] >= 44 and identify["fill"] == "none" \
+                and identify["glow"] == "none" and identify["borderColor"] != entries[0]["borderColor"], \
+                (scheme, width, geometry)
+            assert geometry["quickHeight"] <= 110, (scheme, width, geometry)
+            assert geometry["navRadius"] <= 8 and geometry["shadow"] == "none", (scheme, width, geometry)
+            assert geometry["sideways"] <= 0, (scheme, width, geometry)
     assert page.locator("#identifyExternal").is_visible()
     assert page.locator("#scBoot > .sc-cityscape").count() == 1
 
