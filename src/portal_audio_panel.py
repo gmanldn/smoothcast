@@ -156,7 +156,7 @@ CARDS = (
     ("audioToneHeading", "Channel EQ", "Master tone — select Manual to apply these fixed gain bands to the next Cast encode. Not a measured frequency response.",
      ("strip_mode", "strip_bass", "strip_mid", "strip_top", "strip_trim", "eq_preset", "eq_bypass")),
     ("audioVoiceHeading", "Dialog Compressor", "Select a Dialogue compressor preset, dialogue boost and loudness. Detailed custom dynamics controls are not available yet.",
-     ("audio", "compressor_preset", "audio_gain", "audio_loudness", "music_autogain")),
+     ("audio", "compressor_preset", "audio_gain", "audio_loudness", "music_autogain", "ducking_db")),
     ("audioLanguageHeading", "Audio Settings", "Which soundtrack and subtitles SmoothCast picks when a film has several.",
      ("preferred_audio_languages", "language_overrides")),
 )
@@ -187,6 +187,7 @@ def _mirror(key: str) -> str:
     usage = {
         "audio": "Choose Original for fidelity, Dialogue for unclear speech, or Night when loud peaks disturb others.",
         "compressor_preset": "Choose gentle compression for music and stronger compression for dialogue in noisy rooms.",
+        "ducking_db": "Try -12 dB for clear dialogue over music; 0 turns ducking off.",
         "strip_mode": "Choose Manual to enable individual tone controls; leave Autogain for unattended playback.",
         "strip_bass": "Reduce boom on small speakers or lift thin bass; large boosts reduce headroom.",
         "strip_mid": "Lift speech presence or reduce harsh midrange; start with small changes.",
