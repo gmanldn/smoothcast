@@ -316,7 +316,11 @@ def test_first_run_to_restart_as_a_web_only_user(journey):
     clip = e2e.tiny_wav(clip_dir / "Guest Clip.wav", 2.7)
     guest.locator("#videoFile").set_input_files(str(clip))
     guest.locator("#uploadButton").click()
-    received = until(lambda: "received by host" in guest.locator("#uploadStatus").inner_text(),
+    # "N% received by host" is a transient progress line a fast loopback transfer replaces within a
+    # poll; the page's final success text is "Added to shared Up Next." and the host queue is
+    # asserted below, so either proves the upload reached the host.
+    received = until(lambda: any(text in guest.locator("#uploadStatus").inner_text()
+                                 for text in ("received by host", "Added to shared Up Next")),
                      60, 1.0, pump=guest)
     assert received, (
         f"guest upload never reported received by host; status "
