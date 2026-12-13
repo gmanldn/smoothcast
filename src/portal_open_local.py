@@ -135,7 +135,23 @@ function showable(t){
   if(Number(t[2])>59||Number(t[3])>59||Number(t[6])>59||Number(t[7])>59)return false;
   return seconds(t[5],t[6],t[7],t[8])>seconds(t[1],t[2],t[3],t[4]);
 }
-function toVtt(text){
+// A local-only subtitle offset (seconds, positive = later). It is clamped, applied to the
+// cue times of one track at load, and never sent to the receiver. Cues that end at or
+// before 0 after a negative shift are dropped; a start before 0 is clamped to 0.
+const OFFSET_MAX=600;
+function clampOffset(value){
+  const n=Number(value);
+  return Number.isFinite(n)?Math.round(Math.max(-OFFSET_MAX,Math.min(OFFSET_MAX,n))*1000)/1000:0;
+}
+function shifted(h,m,s,ms,offsetMs){
+  return Math.max(0,Math.round(seconds(h,m,s,ms)*1000)+offsetMs);
+}
+function stampMs(total){
+  const h=Math.floor(total/3600000),m=Math.floor(total%3600000/60000),s=Math.floor(total%60000/1000);
+  return stamp(h,m,String(s).padStart(2,"0"),String(total%1000).padStart(3,"0"));
+}
+function toVtt(text,offset){
+  const offsetMs=Math.round(clampOffset(offset)*1000);
   const lines=String(text||"").replace(/^﻿/,"").replace(/\r\n?/g,"\n").split("\n");
   const out=["WEBVTT",""];
   let cues=0,inCue=false,start=0;
@@ -145,9 +161,12 @@ function toVtt(text){
     if(timing){
       if(!showable(timing)){if(inCue&&out[out.length-1]!=="")out.push("");inCue=false;continue}
       // VTT cue settings survive; SRT position tags ("X1:.. Y1:..") are dropped.
+      const from=shifted(timing[1],timing[2],timing[3],timing[4],offsetMs);
+      const to=shifted(timing[5],timing[6],timing[7],timing[8],offsetMs);
+      if(to<=from){if(inCue&&out[out.length-1]!=="")out.push("");inCue=false;continue}
       const settings=/\b(?:line|position|size|align|vertical|region):/.test(timing[9])?" "+timing[9].trim():"";
       if(out[out.length-1]!=="")out.push("");
-      out.push(stamp(timing[1],timing[2],timing[3],timing[4])+" --> "+stamp(timing[5],timing[6],timing[7],timing[8])+settings);
+      out.push(stampMs(from)+" --> "+stampMs(to)+settings);
       cues++;inCue=true;continue;
     }
     if(line.trim()===""){if(inCue){out.push("");inCue=false}continue}
@@ -191,7 +210,7 @@ function resumeAt(saved,duration){
   if(!Number.isFinite(saved)||!Number.isFinite(duration)||duration<60)return 0;
   return saved>=10&&saved<=duration-15?saved:0;
 }
-return {isMedia,isSubtitle,kindOf,sortFiles,languageOf,subtitleLabel,toVtt,decode,clock,spoken,
+return {isMedia,isSubtitle,kindOf,sortFiles,languageOf,subtitleLabel,toVtt,clampOffset,OFFSET_MAX,decode,clock,spoken,
         nextSubtitle,resumeKey,resumeAt,MAX_SUB_BYTES,MAX_SUBS};
 })();
 """
