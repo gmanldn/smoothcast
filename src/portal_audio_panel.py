@@ -109,7 +109,10 @@ STYLE = r"""<style>
 #audioPanel #audioToneCurve{stroke:currentColor;stroke-width:2;stroke-linejoin:round}
 #audioPanel #audioToneGraph circle{fill:var(--text);stroke:currentColor;stroke-width:2;vector-effect:non-scaling-stroke}
 #audioPanel #audioEqPlot{width:100%;height:clamp(8rem,15vw,12rem);background:var(--input);border:1px solid var(--line);border-radius:var(--sc-radius-md);color:var(--entry-outline);touch-action:none}
-#audioPanel .audio-eq-gesture-help{grid-column:2}
+#audioPanel .audio-eq-gesture-help,#audioPanel .audio-eq-view-controls{grid-column:2}
+#audioPanel .audio-eq-view-controls{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sc-space-xs)}
+#audioPanel .audio-eq-view-controls button,#audioPanel .audio-eq-view-controls select{min-height:44px}
+#audioPanel #audioEqPlot.eq-expanded{height:clamp(14rem,35vh,26rem)}
 #audioPanel #audioEqNodes{cursor:grab}
 #audioPanel #audioEqNodes circle{fill:var(--text);stroke:currentColor;stroke-width:2;vector-effect:non-scaling-stroke}
 #audioPanel #audioEqNodes text{fill:var(--input);font-size:8px;text-anchor:middle;dominant-baseline:central;pointer-events:none}
@@ -372,6 +375,16 @@ def _eq_plot() -> str:
     marks = "".join(f'<text x="{x:.1f}" y="118" text-anchor="{anchor}">{label}</text>'
                     for (x, label), anchor in zip(positions, ("start", "middle", "middle", "middle", "end")))
     grid = "M0 60H600 " + " ".join(f"M{x:.1f} 0V120" for x, _ in positions[1:-1])
+    zoom_axes = []
+    for name, low in (("low", 20), ("mid", 200), ("high", 2000)):
+        zoom_ticks = [(600 * math.log10(factor), low * factor) for factor in (1, 2, 5, 10)]
+        labels = "".join(f'<text x="{x:.1f}" y="118" text-anchor="{anchor}">'
+                         f'{freq / 1000:g}k</text>' if freq >= 1000 else
+                         f'<text x="{x:.1f}" y="118" text-anchor="{anchor}">{freq:g}</text>'
+                         for (x, freq), anchor in zip(zoom_ticks, ("start", "middle", "middle", "end")))
+        zoom_grid = "M0 60H600 " + " ".join(f"M{x:.1f} 0V120" for x, _ in zoom_ticks[1:-1])
+        zoom_axes.append(f'<g id="audioEqAxis-{name}" hidden><path class="audio-tone-grid" d="{zoom_grid}"/>'
+                         f'<g class="audio-dial-scale">{labels}</g></g>')
     nodes = "".join(
         f'<g id="audioEqNode{i}" hidden><circle r="6"/><text>{i + 1}</text></g>'
         for i in range(parametric_eq.MAX_BANDS))
@@ -380,13 +393,23 @@ def _eq_plot() -> str:
         '<span>+15 dB</span><span>0</span><span>−15 dB</span></div>'
         '<svg id="audioEqPlot" viewBox="0 0 600 120" preserveAspectRatio="none" role="img" '
         'aria-label="Calculated channel EQ response at 48 kHz, 20 hertz to 20 kilohertz, including headroom">'
-        f'<path class="audio-tone-grid" d="{grid}"/>'
+        f'<g id="audioEqAxis-full"><path class="audio-tone-grid" d="{grid}"/>'
+        f'<g class="audio-dial-scale">{marks}</g></g>{"".join(zoom_axes)}'
         f'<g id="audioEqCurves" fill="none" stroke="currentColor" stroke-width="2" vector-effect="non-scaling-stroke">{paths}'
         '<path id="audioEqCustomCurve" hidden/><path id="audioEqBypassCurve" d="M0 60H600" hidden/></g>'
-        f'<g class="audio-dial-scale">{marks}</g><g id="audioEqNodes" aria-hidden="true">{nodes}</g></svg>'
+        f'<g id="audioEqNodes" aria-hidden="true">{nodes}</g></svg>'
         '<div class="audio-tone-labels"><span>Hz</span><span id="audioEqReadout" role="status">Flat</span><span>48 kHz model · headroom included</span></div>'
+        '<div class="audio-eq-view-controls">'
+        '<label for="audioEqZoom">Frequency view</label><select id="audioEqZoom">'
+        '<option value="full">100% · 20 Hz–20 kHz</option><option value="low">300% · 20–200 Hz</option>'
+        '<option value="mid">300% · 200 Hz–2 kHz</option><option value="high">300% · 2–20 kHz</option></select>'
+        '<button id="audioEqFit" type="button" class="secondary" title="Fit the whole frequency range">Fit</button>'
+        '<button id="audioEqExpand" type="button" class="secondary" aria-pressed="false" title="Increase graph height">Expand</button>'
+        '<button id="audioEqQMode" type="button" class="secondary" aria-pressed="false" disabled '
+        'title="Drag vertically to adjust Q (bandwidth or resonance) instead of gain">Q drag</button></div>'
         '<small class="audio-eq-gesture-help">Drag an enabled numbered band: horizontal changes frequency, vertical changes gain. '
-        'Pass filters move horizontally only. Use the band fields for keyboard entry or Q.</small></div>')
+        'Pass filters move horizontally only in gain mode. Q drag changes bandwidth/resonance. '
+        'Use the band fields for keyboard entry or Q.</small></div>')
 
 
 def _dynamics_display() -> str:
@@ -695,7 +718,9 @@ SCRIPT = r"""<script>
   let eqResponseKey=null,eqResponseCache=null,eqDrag=null;
   const eqGraph=get("audioEqPlot");
   const eqClamp=(v,low,high)=>Math.max(low,Math.min(high,v));
-  const eqX=f=>600*Math.log10(f/20)/3;
+  const eqViews={full:[20,20000],low:[20,200],mid:[200,2000],high:[2000,20000]};
+  let eqView="full",eqExpanded=false,eqQMode=false;
+  const eqX=f=>600*Math.log10(f/eqViews[eqView][0])/Math.log10(eqViews[eqView][1]/eqViews[eqView][0]);
   const eqY=b=>60-4*(/pass$/.test(b[0])?0:b[2]);
   const eqSet=(node,key,value)=>{if(node&&node.getAttribute(key)!==String(value))node.setAttribute(key,String(value))};
   function eqDragAllowed(){
@@ -716,10 +741,14 @@ SCRIPT = r"""<script>
   }
   function paintEqNodes(rows,enabled){
     eqSet(eqGraph,"aria-disabled",!enabled);
+    const [low,high]=eqViews[eqView];
+    flag(get("audioEqQMode"),"disabled",!enabled);
+    eqSet(get("audioEqQMode"),"aria-pressed",eqQMode);
+    for(const name of Object.keys(eqViews))get("audioEqAxis-"+name)?.toggleAttribute("hidden",name!==eqView);
     for(let i=0;i<10;i++){
       const node=get("audioEqNode"+i),b=rows[i];
       if(!node)continue;
-      const visible=enabled&&!!b&&b[4]&&Number.isFinite(b[1])&&Number.isFinite(b[2]);
+      const visible=enabled&&!!b&&b[4]&&Number.isFinite(b[1])&&Number.isFinite(b[2])&&b[1]>=low&&b[1]<=high;
       node.toggleAttribute("hidden",!visible);
       if(visible)eqSet(node,"transform","translate("+eqClamp(eqX(b[1]),0,600)+" "+eqClamp(eqY(b),0,120)+")");
       mark(node,"eq-dragging",eqDrag?.index===i);
@@ -734,11 +763,13 @@ SCRIPT = r"""<script>
     const rows=eqDrag?eqDrag.rows:eqSource(),preview=!!eqDrag;
     paintEqNodes(rows,ready&&!bypass);
     let result=null;
-    if(ready&&!bypass&&(preview||pick.value==="custom")){
-      const key=JSON.stringify(rows);
+    const computed=preview||pick.value==="custom"||eqView!=="full";
+    if(ready&&!bypass&&computed){
+      const key=eqView+JSON.stringify(rows);
       if(key!==eqResponseKey){
         eqResponseKey=key;
-        const frequencies=Array.from({length:96},(_,i)=>Math.round(20*1000**(i/95)*1000)/1000);
+        const [low,high]=eqViews[eqView];
+        const frequencies=Array.from({length:96},(_,i)=>Math.round(low*(high/low)**(i/95)*1000)/1000);
         eqResponseCache=eqResponse(rows,frequencies);
         if(eqResponseCache&&custom){
           const d="M"+eqResponseCache.db.map((v,i)=>(i*600/95).toFixed(1)+" "+
@@ -749,13 +780,14 @@ SCRIPT = r"""<script>
       result=eqResponseCache;
     }
     for(const path of curves.children){
-      const visible=ready&&(bypass?path===flat:preview||pick.value==="custom"?path===custom&&!!result:path.dataset.eqPreset===pick.value);
+      const visible=ready&&(bypass?path===flat:computed?path===custom&&!!result:path.dataset.eqPreset===pick.value);
       path.toggleAttribute("hidden",!visible);
     }
     const label=!ready?"Waiting for saved EQ settings":bypass?"Bypassed (0 dB)":preview?
-      "Preview · band "+(eqDrag.index+1)+" · "+eqDrag.rows[eqDrag.index][1]+" Hz · "+eqDrag.rows[eqDrag.index][2]+" dB":
+      "Preview · band "+(eqDrag.index+1)+" · "+eqDrag.rows[eqDrag.index][1]+" Hz · "+eqDrag.rows[eqDrag.index][2]+" dB"+
+      (eqDrag.qMode?" · Q "+eqDrag.rows[eqDrag.index][3]:""):
       pick.value==="custom"?result?"Custom · preamp "+result.preamp.toFixed(1)+" dB":"Custom · response unavailable":
-      (pick.selectedOptions?.[0]?.textContent||pick.value);
+      computed&&!result?"Response unavailable":(pick.selectedOptions?.[0]?.textContent||pick.value);
     text(readout,label);
   }
   for(const id of ["audioSetting-eq_preset","audioSetting-eq_bypass"])get(id)?.addEventListener("change",syncEq);
@@ -914,10 +946,14 @@ SCRIPT = r"""<script>
     if(!eqDragValid()){cancelEqDrag();return}
     if(!Number.isFinite(event.clientX)||!Number.isFinite(event.clientY))return;
     const d=eqDrag,b=d.rows[d.index],dx=event.clientX-d.x,dy=event.clientY-d.y;
-    const frequency=eqClamp(d.original[1]*1000**(dx/d.width),20,20000);
+    const frequency=eqClamp(d.original[1]*d.span**(dx/d.width),d.low,d.high);
     b[1]=dx===0?d.original[1]:Math.round(frequency*10)/10;
-    b[2]=/pass$/.test(b[0])?0:dy===0?d.original[2]:
-      eqClamp(Math.round((d.original[2]-dy*30/d.height)*2)/2,-15,15);
+    if(d.qMode){
+      b[3]=dy===0?d.original[3]:eqClamp(Math.round(d.original[3]*10**(-dy/d.height)*100)/100,.1,10);
+    }else{
+      b[2]=/pass$/.test(b[0])?0:dy===0?d.original[2]:
+        eqClamp(Math.round((d.original[2]-dy*30/d.height)*2)/2,-15,15);
+    }
     request();
   }
   if(eqGraph){
@@ -925,12 +961,12 @@ SCRIPT = r"""<script>
       if(eqDrag||event.button!==0||!eqDragAllowed()||!Number.isFinite(event.clientX)||!Number.isFinite(event.clientY))return;
       const rect=eqGraph.getBoundingClientRect();
       if(rect.width<=0||rect.height<=0)return;
-      const rows=eqSource().map(b=>b.slice());
+      const rows=eqSource().map(b=>b.slice()),[low,high]=eqViews[eqView];
       if(rows.length<6||rows.length>10)return;
       // Choose the closest enabled handle within a 44px-diameter touch target.
       let index=-1,distance=22;
       for(let i=0;i<rows.length;i++){
-        const b=rows[i];if(!b[4])continue;
+        const b=rows[i];if(!b[4]||b[1]<low||b[1]>high)continue;
         const delta=Math.hypot(event.clientX-rect.left-eqX(b[1])*rect.width/600,
           event.clientY-rect.top-eqY(b)*rect.height/120);
         if(delta<distance){index=i;distance=delta}
@@ -939,16 +975,17 @@ SCRIPT = r"""<script>
       const realPreset=get("hostSetting-eq_preset"),realBands=get("hostSetting-eq_bands");
       if(realPreset.value!==get("audioSetting-eq_preset").value||realBands.value!==get("audioSetting-eq_bands").value)return;
       eqDrag={id:event.pointerId,index,rows,original:rows[index].slice(),hostKey:eqHostKey(),
-        x:event.clientX,y:event.clientY,width:rect.width,height:rect.height};
+        x:event.clientX,y:event.clientY,width:rect.width,height:rect.height,low,high,span:high/low,qMode:eqQMode};
       eqGraph.setPointerCapture(event.pointerId);event.preventDefault();request();
     });
     eqGraph.addEventListener("pointermove",eqPointerPreview);
     eqGraph.addEventListener("pointerup",event=>{
       if(!eqDrag||event.pointerId!==eqDrag.id)return;
+      if(!Number.isFinite(event.clientX)||!Number.isFinite(event.clientY)){cancelEqDrag();return}
       eqPointerPreview(event);
       if(!eqDragValid()){cancelEqDrag();return}
       const d=eqDrag,b=d.rows[d.index];cancelEqDrag();
-      if(b[1]===d.original[1]&&b[2]===d.original[2])return;
+      if(b[1]===d.original[1]&&b[2]===d.original[2]&&b[3]===d.original[3])return;
       const box=get("audioSetting-eq_bands");
       box.value=d.rows.map(r=>r[0]+" "+r[1]+" "+r[2]+" "+r[3]+" "+(r[4]?"on":"off")).join(" | ");
       fire(box,"change");request();
@@ -957,6 +994,22 @@ SCRIPT = r"""<script>
     eqGraph.addEventListener("pointercancel",cancel);
     eqGraph.addEventListener("lostpointercapture",cancel);
   }
+  function eqSelectView(view){
+    if(!shown()||!Object.prototype.hasOwnProperty.call(eqViews,view))return;
+    cancelEqDrag();eqView=view;flag(get("audioEqZoom"),"value",view);request();
+  }
+  get("audioEqZoom")?.addEventListener("change",()=>eqSelectView(get("audioEqZoom").value));
+  get("audioEqFit")?.addEventListener("click",()=>eqSelectView("full"));
+  get("audioEqExpand")?.addEventListener("click",()=>{
+    if(!shown())return;
+    cancelEqDrag();eqExpanded=!eqExpanded;mark(eqGraph,"eq-expanded",eqExpanded);
+    eqSet(get("audioEqExpand"),"aria-pressed",eqExpanded);
+    text(get("audioEqExpand"),eqExpanded?"Collapse":"Expand");request();
+  });
+  get("audioEqQMode")?.addEventListener("click",()=>{
+    if(!eqDragAllowed())return;
+    cancelEqDrag();eqQMode=!eqQMode;eqSet(get("audioEqQMode"),"aria-pressed",eqQMode);request();
+  });
   function syncPreset(){
     const details=get("audioPresetDetails"),preset=get("audioSetting-compressor_preset");
     const profile=get("hostSetting-audio"),saved=get("hostSetting-compressor_preset");
