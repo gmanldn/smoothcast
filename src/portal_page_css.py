@@ -320,10 +320,10 @@ body:has(#dashboard:not([hidden])) .invite{max-width:none}
 .invite #roomLinkStatus:empty{display:none}
 .invite #roomLinkHint{margin-bottom:0}
 .invite .room-link label{font-weight:600;color:var(--muted);font-size:.88rem}
-.invite-qr{margin:0;display:grid;justify-items:center}
+.invite-qr{margin:0;display:grid;place-items:center;width:144px;height:144px;min-width:0;overflow-wrap:anywhere}
 .invite-qr img{display:block;width:144px;height:144px;padding:var(--sc-space-sm);border-radius:var(--sc-radius-md);background:white;box-shadow:0 0 0 1px var(--line);image-rendering:pixelated}
 .invite-qr figcaption{max-width:12rem;font-size:.85rem;color:var(--muted);text-align:center}
-@media(max-width:560px){.invite{gap:var(--sc-space-md);padding:14px}.invite-qr img{width:112px;height:112px;padding:6px}.invite #roomLinkHint{display:none}.invite .room-link{grid-template-columns:minmax(0,1fr)}.invite .room-link button{width:100%}}
+@media(max-width:560px){.invite{gap:var(--sc-space-md);padding:14px}.invite-qr{width:112px;height:112px}.invite-qr img{width:112px;height:112px;padding:6px}.invite #roomLinkHint{display:none}.invite .room-link{grid-template-columns:minmax(0,1fr)}.invite .room-link button{width:100%}}
 @media(max-width:360px){.invite{grid-template-columns:minmax(0,1fr)}.invite-qr{justify-items:start}}
 @media(max-width:560px){:root{--bar-h:60px}header.app-bar{gap:var(--sc-space-sm)}.home-btn{padding:0 15px 0 11px}.brand{gap:7px;flex:1 1 auto;min-width:0}.brand h1{display:none}.sc-version{flex:0 1 auto;min-width:0;overflow-wrap:anywhere;text-align:left}.bar-now{max-width:none;padding:0 var(--sc-space-md)}.bar-now-label{display:none}}
 @media(max-width:340px){.brand .site-mark{display:none}}
@@ -484,9 +484,10 @@ body:has(#dashboard:not([hidden])[data-room-blade]:not([data-room-blade="homePan
 #homeInviteSlot .room-link label,#homeInviteSlot #roomLinkHint{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 #homeInviteSlot .room-link input{min-height:44px;font-size:.85rem}
 #homeInviteSlot .room-link button{width:auto;padding-inline:var(--sc-space-md);font-size:.85rem}
+#homeInviteSlot .invite-qr{width:88px;height:88px}
 #homeInviteSlot .invite-qr img{width:88px;height:88px;padding:6px;border-radius:var(--sc-radius-sm)}
 #homeInviteSlot .invite-qr figcaption{max-width:6rem;font-size:.75rem}
-@media(max-width:360px){#homeInviteSlot .invite{grid-template-columns:minmax(0,1fr) auto;gap:var(--sc-space-sm);padding:var(--sc-space-sm)}#homeInviteSlot .room-link{grid-template-columns:minmax(0,1fr)}#homeInviteSlot .room-link button{width:100%}#homeInviteSlot .invite-qr img{width:80px;height:80px}}
+@media(max-width:360px){#homeInviteSlot .invite{grid-template-columns:minmax(0,1fr) auto;gap:var(--sc-space-sm);padding:var(--sc-space-sm)}#homeInviteSlot .room-link{grid-template-columns:minmax(0,1fr)}#homeInviteSlot .room-link button{width:100%}#homeInviteSlot .invite-qr,#homeInviteSlot .invite-qr img{width:80px;height:80px}}
 @media(min-width:820px){#homePanel .glance{grid-template-columns:repeat(4,minmax(0,1fr))}
 }
 @media(max-width:360px){#homePanel .home-actions{grid-template-columns:minmax(0,1fr)}}

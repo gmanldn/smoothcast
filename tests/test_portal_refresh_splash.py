@@ -421,3 +421,64 @@ if __name__ == "__main__":
         test()
     print(f"Splash readiness: {len(tests)} regression checks passed")
 
+
+
+def test_saved_open_room_retries_transient_autojoin_without_revealing_join():
+    start = JS.index("let lastRestoreEpoch=")
+    end = JS.index("// An update restarts the portal", start)
+    source = JS[start:end]
+    harness = r"""
+const assert=require("node:assert/strict");
+let csrf="",stalePage=false,PIN_REQUIRED=false,rateDelayUntil=0,attempts=0,ready=0;
+let timer=null,probe=401,epoch="new",failure=503;
+const SESSION_RESTORE_RETRY_MS=[];
+const localStorage={getItem:()=>"George"},sessionStorage={getItem:()=>"old"};
+const document={hidden:false},login={hidden:true};
+const $=()=>login,window={scBootReady(){ready++}};
+function clearTimeout(){}
+function setTimeout(fn,ms){timer=fn;return 1}
+function AbortController(){this.signal={}}
+function matchingBuild(){return true}
+function reloadForChangedBuild(){return false}
+function enterRoom(d){csrf=d.csrf}
+function showError(){}
+async function fetch(path){
+  return {status:probe,ok:probe===200,json:async()=>probe===200?
+    {ok:true,csrf:"resumed",participant:{name:"George"}}:{stream_epoch:epoch}};
+}
+async function post(){attempts++;throw Object.assign(Error("join failed"),{status:failure})}
+"""
+    checks = r"""
+(async()=>{
+  await new Promise(setImmediate);
+  assert.equal(attempts,1);assert(login.hidden);assert.equal(ready,0);
+  probe=200;window.scRetrySession();await new Promise(setImmediate);
+  assert.equal(csrf,"resumed");assert.equal(attempts,1);assert(login.hidden);
+  csrf="";probe=401;failure=403;
+  window.scRetrySession();await new Promise(setImmediate);
+  assert.equal(attempts,2);assert.equal(login.hidden,false);assert.equal(ready,1);
+  login.hidden=true;epoch="old";failure=503;
+  window.scRetrySession();await new Promise(setImmediate);
+  assert.equal(attempts,2,"same-epoch revocation cannot autojoin");assert(!login.hidden);
+})().catch(e=>{console.error(e);process.exitCode=1});
+"""
+    subprocess.run(["node", "-"], input=harness + source + checks,
+                   text=True, check=True, timeout=10)
+
+
+def test_invite_reserves_qr_footprint_at_all_breakpoints():
+    css = (ROOT / "src/portal_page_css.py").read_text(encoding="utf-8")
+    for expected in (
+        "width:144px;height:144px;min-width:0",
+        ".invite-qr{width:112px;height:112px}",
+        "#homeInviteSlot .invite-qr{width:88px;height:88px}",
+        "#homeInviteSlot .invite-qr,#homeInviteSlot .invite-qr img{width:80px;height:80px}",
+    ):
+        assert expected in css
+
+
+def test_join_records_authoritative_epoch_before_first_status_snapshot():
+    enter = JS.split("function enterRoom(d){", 1)[1].split('$("loginForm")', 1)[0]
+    assert 'sessionStorage.setItem("sc_room_epoch",d.stream_epoch)' in enter
+    assert enter.index("roomSnapshotEpoch=d.stream_epoch") < enter.index("refresh();")
+    assert "roomSnapshotVersion=-1" in enter

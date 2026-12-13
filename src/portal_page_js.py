@@ -119,7 +119,7 @@ async function post(path,body){
     if(updating&&(updateSession!==csrf||stalePage))throw Error("Update response belongs to an earlier room session. Check current update status.");
     if(d.code==="client_reload_required"){showUpdateNotice();throw Error(d.error||STALE_PAGE_COPY)}
     if(r.status===429){const retryAfter=retryAfterSeconds(r);rateDelayUntil=Date.now()+retryAfter*1000;throw Object.assign(Error((path==="/api/action"?"Too many controls at once. ":"Too many requests at once. ")+waitCopy(retryAfter)),{status:429,retryAfter})}
-    if(!r.ok)throw Error(d.error||(path==="/api/update"&&typeof d.message==="string"&&d.message)||FAILED_REQUEST_COPY);
+    if(!r.ok)throw Object.assign(Error(d.error||(path==="/api/update"&&typeof d.message==="string"&&d.message)||FAILED_REQUEST_COPY),{status:r.status});
     return d;
   }catch(error){
     if(controller?.signal.aborted&&joining)throw Error("Joining timed out. Try again.");
@@ -189,6 +189,12 @@ function enterRoom(d){
   window.scSetLocalHostAccess?.(d.local_host===true);
   csrf=d.csrf;
   try{localStorage.setItem("sc_name",d.participant.name)}catch(_){}
+  // A successful session/login response proves the epoch even before the
+  // first status snapshot. Do not depend on the user waiting for that paint.
+  if(typeof d.stream_epoch==="string"&&d.stream_epoch&&d.stream_epoch.length<=64){
+    if(roomSnapshotEpoch!==d.stream_epoch){roomSnapshotEpoch=d.stream_epoch;roomSnapshotVersion=-1}
+    try{sessionStorage.setItem("sc_room_epoch",d.stream_epoch)}catch(_){}
+  }
   $("displayName").value=d.participant.name;
   showJoinedName(d.participant.name);
   $("login").hidden=true;
@@ -217,7 +223,7 @@ $("loginForm").addEventListener("submit",async e=>{
 // Only an authoritative 401 can resolve to Join Room. Offline, malformed
 // and transient HTTP responses keep the readiness barrier and retry.
 const SESSION_RESTORE_RETRY_MS=[500,1000,2000,3000];
-let lastRestoreEpoch="",restoreInFlight=false,restoreTimer=null;
+let lastRestoreEpoch="",restoreInFlight=false,restoreTimer=null,restoreLoginRetries=0;
 async function fetchSession(){
   const controller=new AbortController(),deadline=setTimeout(()=>controller.abort(),5000);
   try{
@@ -250,19 +256,35 @@ async function fetchSession(){
     if(document.hidden){restoreTimer=setTimeout(restore,4000);return}
     restoreInFlight=true;
     restoreSession().then(async restored=>{
-      if(restored===true)return;
+      if(restored===true){restoreLoginRetries=0;return}
       if(restored===null){restoreTimer=setTimeout(restore,4000);return}
       let saved="",epoch="";
       try{saved=localStorage.getItem("sc_name")||"";epoch=sessionStorage.getItem("sc_room_epoch")||""}catch(_){}
       // Preserve the existing open-room autojoin for older clients; a known
       // same-run expiry/revocation must never silently recreate access.
+      if(!PIN_REQUIRED&&saved&&epoch&&!lastRestoreEpoch){
+        restoreTimer=setTimeout(restore,4000);return;
+      }
       if(!PIN_REQUIRED&&saved&&(!epoch||(lastRestoreEpoch&&epoch!==lastRestoreEpoch))){
         try{
           const d=await post("/api/login",{pin:"",name:saved});
           if(matchingBuild(d))enterRoom(d);
+          restoreLoginRetries=0;
           return;
-        }catch(error){if(!stalePage)showError("error",error.message)}
+        }catch(error){
+          if(stalePage)return;
+          // A request may have succeeded despite a lost response. Re-probe
+          // the cookie before another attempt; never retry definite refusals.
+          const status=error.status;
+          if((!status||status===429||status>=500)&&restoreLoginRetries<2){
+            restoreLoginRetries++;
+            restoreTimer=setTimeout(restore,Math.max(1000*restoreLoginRetries,rateDelayUntil-Date.now()));
+            return;
+          }
+          showError("error",error.message);
+        }
       }
+      restoreLoginRetries=0;
       $("login").hidden=false;
       if(window.scBootReady)window.scBootReady();
     }).finally(()=>{restoreInFlight=false});
@@ -284,7 +306,7 @@ async function rejoinAfterRestart(saved){
     const {response:probe,data:info}=await fetchSession();
     if(reloadForChangedBuild(info))return true;
     if(probe.ok&&info?.ok&&info.csrf&&info.participant){enterRoom(info);return true}
-    if(probe.status!==401||typeof info?.stream_epoch!=="string"){csrf=held;return null}
+    if(probe.status!==401||typeof info?.stream_epoch!=="string"||!info.stream_epoch){csrf=held;return null}
     // A valid cookie can survive a control-plane transition even in a PIN room.
     // A new login, however, is only allowed by the existing open-room rule.
     if(PIN_REQUIRED||!saved||!roomSnapshotEpoch||info.stream_epoch===roomSnapshotEpoch){csrf=held;return false}
@@ -3774,10 +3796,12 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
 (()=>{
   const img=$("inviteQr"),fallback=$("inviteQrFallback"),link=$("roomLinkText"),copy=$("roomLinkCopy"),hint=$("roomLinkHint");
   if(!img||!fallback||!link||!copy||!hint||!img.addEventListener)return;
-  let requested="",loading=false;
+  let requested="",loading=false,confirmedUrl="";
+  function setHint(message){if(hint.textContent!==message)hint.textContent=message}
   function clearInvite(message){
-    requested="";img.hidden=true;img.removeAttribute("src");fallback.hidden=false;
-    link.value="";copy.disabled=true;hint.textContent=message;
+    requested="";confirmedUrl="";img.hidden=true;img.removeAttribute("src");fallback.hidden=false;
+    if(link.value!=="")link.value="";
+    copy.disabled=true;setHint(message);
   }
   img.addEventListener("load",()=>{if(requested){img.hidden=false;fallback.hidden=true}});
   img.addEventListener("error",()=>{requested="";img.hidden=true;img.removeAttribute("src");fallback.hidden=false});
@@ -3790,15 +3814,23 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       if(!r.ok)throw Error("Invitation unavailable");
       const d=await r.json();
       if(typeof d.url!=="string"||!d.url){clearInvite("No LAN invitation is available on this machine.");return}
-      link.value=d.url;copy.disabled=false;window.scNoteRecovery?.({direct_url:d.direct_url||null});
-      hint.textContent=d.direct_url&&d.direct_url!==d.url?
+      confirmedUrl=d.url;
+      if(link.value!==d.url)link.value=d.url;
+      if(copy.disabled)copy.disabled=false;
+      window.scNoteRecovery?.({direct_url:d.direct_url||null});
+      setHint(d.direct_url&&d.direct_url!==d.url?
         "If the name does not open, use "+d.direct_url+" — no PIN is in the link.":
-        "The link contains no PIN or account information.";
+        "The link contains no PIN or account information.");
       if(requested!==d.url){
         requested=d.url;img.hidden=true;fallback.hidden=false;
         img.src="/join-qr.png?url="+encodeURIComponent(d.url);
       }
-    }catch(_){clearInvite("Invitation unavailable. Reconnect to the room and try again.")}
+    }catch(_){
+      // A missed read is not an authoritative withdrawal. Keep the confirmed
+      // QR/link geometry while reconnecting, but disable copying stale data.
+      if(confirmedUrl){copy.disabled=true;setHint("Last confirmed room address. Reconnecting…")}
+      else clearInvite("Invitation unavailable. Reconnect to the room and try again.");
+    }
     finally{clearTimeout(deadline);loading=false}
   }
   clearInvite("Checking the current room address…");

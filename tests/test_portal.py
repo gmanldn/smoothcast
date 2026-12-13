@@ -721,18 +721,22 @@ def test_session_reload_recovers_same_participant_ten_times_and_login_reuses_it(
     assert status == 200
     participant_id = data["participant"]["id"]
     csrf = data["csrf"]
+    epoch = data["stream_epoch"]
+    assert epoch and epoch == rig.server.room_events.epoch
     for _ in range(10):
         status, body, _ = rig.request("GET", "/api/session", cookie=cookie)
         assert status == 200
         restored = decode(body)
         assert restored["csrf"] == csrf
         assert restored["participant"]["id"] == participant_id
+        assert restored["stream_epoch"] == epoch
     status, body, headers = rig.request(
         "POST", "/api/login", {"pin": "", "name": "Sam"}, cookie=cookie,
         origin=f"http://{rig.host}")
     assert status == 200
     assert headers["Set-Cookie"].split(";", 1)[0] == cookie
     assert decode(body)["participant"]["id"] == participant_id
+    assert decode(body)["stream_epoch"] == epoch
     assert len(rig.server.room.participants) == 1
 
 

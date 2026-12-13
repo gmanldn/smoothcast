@@ -196,3 +196,61 @@ def test_room_lock_first_load_backs_off_and_waits_while_hidden():
             ann.assert_clean()
     finally:
         room.close()
+
+
+@pytest.mark.parametrize("viewport", [(1280, 600), (390, 600)])
+def test_invite_scroll_geometry_survives_transient_poll_failure_and_tab_return(viewport):
+    """A temporary invitation failure cannot remove the QR or shift the scrolled card."""
+    room = Room([])
+    try:
+        with chromium() as browser:
+            context = browser.new_context(viewport={"width": viewport[0], "height": viewport[1]},
+                                          service_workers="block")
+            page = context.new_page()
+            errors = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            online = True
+            address = room.origin + "/"
+
+            def invitation(route):
+                if online:
+                    route.fulfill(json={"url": address, "direct_url": address})
+                else:
+                    route.fulfill(status=503, json={"error": "temporary outage"})
+
+            page.route("**/join-info.json", invitation)
+            # Synthetic QR image: layout test needs decoded image dimensions,
+            # not LAN interface discovery or the QR encoder's contents.
+            page.route("**/join-qr.png?*", lambda route: route.fulfill(
+                content_type="image/svg+xml",
+                body='<svg xmlns="http://www.w3.org/2000/svg" width="144" height="144"><rect width="144" height="144"/></svg>'))
+            page.goto(address, wait_until="domcontentloaded")
+            page.locator("#login").wait_for(state="visible")
+            page.locator("#inviteQr").wait_for(state="visible")
+            page.locator("#roomInvite").scroll_into_view_if_needed()
+            before = page.locator("#inviteQr").bounding_box()
+            assert before
+            online = False
+            page.evaluate("window.dispatchEvent(new Event('online'))")
+            page.wait_for_function("document.getElementById('roomLinkCopy').disabled")
+            assert page.locator("#roomLinkText").input_value() == address
+            assert page.locator("#inviteQr").is_visible()
+            after = page.locator("#inviteQr").bounding_box()
+            assert after and (after["width"], after["height"]) == (before["width"], before["height"])
+            online = True
+            page.evaluate("window.dispatchEvent(new Event('online'))")
+            page.wait_for_function("!document.getElementById('roomLinkCopy').disabled")
+            assert page.locator("#inviteQr").is_visible()
+            assert page.locator("#roomLinkText").input_value() == address
+
+            page.locator("#name").fill("Return regression")
+            page.locator("#loginForm button").click()
+            page.locator("#dashboard").wait_for(state="visible")
+            page.evaluate(HIDE)
+            page.evaluate(SHOW)
+            page.locator("#dashboard").wait_for(state="visible")
+            assert not page.locator("#login").is_visible()
+            assert not errors, errors
+            context.close()
+    finally:
+        room.close()
