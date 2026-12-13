@@ -227,8 +227,9 @@ def test_live_room_identity_snaps_to_visible_nav_and_wraps(rooms, scheme, width)
         for result in (short, long):
             assert result["prefix"] == "In Room:" and result["bold"] >= 850
             assert abs(result["prefixCenter"] - result["headingCenter"]) <= 1.5, result
-            assert result["edges"] and abs(result["left"] - result["first"]) <= 1.5, result
-            assert any(abs(result["right"] - edge) <= 1.5 for edge in result["edges"]), result
+            if width < 1100:  # from 1100px the links form a left rail (#6850), not a strip to snap to
+                assert result["edges"] and abs(result["left"] - result["first"]) <= 1.5, result
+                assert any(abs(result["right"] - edge) <= 1.5 for edge in result["edges"]), result
             assert result["shadow"] == "none", result
             assert result["fits"] and result["overflow"] <= 1, result
         assert short["name"] == "Widget" and long["name"] == "W" * 40
