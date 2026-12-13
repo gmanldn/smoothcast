@@ -156,6 +156,7 @@ class AudioSettings:
     gain: float = 6.0              # dB of make-up gain
     loudness: str = "off"          # EBU R128 mode (#139)
     music_autogain: bool = False
+    ducking_db: float = -12.0      # dB, -24..0; saved only until the encoder applies it (#6227)
     strip_mode: str = "autogain"   # Live master strip: autogain | manual (#5044)
     strip_bass: float = 0.0        # dB, -12..+12, 0 is neutral
     strip_mid: float = 0.0
@@ -194,6 +195,7 @@ class AudioSettings:
                    gain=_number(cfg, "audio_gain", 6.0, 0.0, 24.0),
                    loudness=mode if mode in LOUDNESS_MODES else "off",
                    music_autogain=_flag(cfg, "music_autogain", False),
+                   ducking_db=_number(cfg, "ducking_db", -12.0, -24.0, 0.0),
                    strip_mode=strip_mode if strip_mode in STRIP_MODES else "autogain",
                    strip_bass=_number(cfg, "strip_bass", 0.0, -STRIP_DB, STRIP_DB),
                    strip_mid=_number(cfg, "strip_mid", 0.0, -STRIP_DB, STRIP_DB),

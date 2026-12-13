@@ -144,6 +144,7 @@
               "compressor_threshold_db",
               "density",
               "direct",
+              "ducking_db",
               "eq_bypass",
               "eq_preset",
               "external_duration_lookup",

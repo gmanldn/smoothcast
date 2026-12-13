@@ -145,3 +145,14 @@ def test_positions_keep_only_finite_numeric_entries():
         assert st.HistorySettings.from_config({"positions": bad}).positions == {}
     raw = {"/a": 12, "/b": 1.5, "/c": True, "/d": "9", "/e": float("nan"), "/f": float("inf"), 7: 3}
     assert st.HistorySettings.from_config({"positions": raw}).positions == {"/a": 12.0, "/b": 1.5}
+
+
+def test_ducking_level_defaults_clamps_and_is_honestly_saved_only():
+    import settings_catalog
+    assert st.AudioSettings.from_config({}).ducking_db == -12.0
+    for raw, want in ((-6, -6.0), (-99, -24.0), (5, 0.0), ("loud", -12.0), (float("nan"), -12.0)):
+        assert st.AudioSettings.from_config({"ducking_db": raw}).ducking_db == want
+    item = settings_catalog.HOST_CONTROLS["ducking_db"]
+    assert item["group"] == "Audio" and "not yet applied" in item["apply_timing"]
+    import portal_audio_panel
+    assert "audioSetting-ducking_db" in portal_audio_panel.panel_html()

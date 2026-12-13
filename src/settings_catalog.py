@@ -206,6 +206,15 @@ HOST_CONTROLS: dict[str, HostControl] = {
         "kind": "choice", "default": "off",
         "apply_timing": "Applies to the next cast or encoder restart.",
     },
+    "ducking_db": {
+        "group": "Audio",
+        "title": "Ducking level",
+        "description": "Planned level in dB (-24 to 0) that music or "
+                       "background audio drops by while dialogue is speaking; 0 means no ducking.",
+        "kind": "number", "default": -12.0,
+        "min": -24.0, "max": 0.0, "step": 1.0, "unit": "dB",
+        "apply_timing": "Applies to a later cast once encoder support lands; saved only: not yet applied.",
+    },
     "music_autogain": {
         "group": "Audio",
         "title": "Music autogain",
