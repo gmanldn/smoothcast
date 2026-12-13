@@ -183,7 +183,7 @@ def test_first_run_to_restart_as_a_web_only_user(journey):
     play.click()
     loaded = until(lambda: j.receiver._content_id != FAKE_DEFAULT and j.receiver._content_id, LOAD_WAIT, 1.0)
     assert loaded and ".m3u8" in loaded, (
-        f"the fake TV never received a LOAD; dialogs {j.dialogs}; state "
+        f"the fake TV never received a LOAD; page said {host.locator('#errorDash').inner_text()!r}; dialogs {j.dialogs}; daemon log tail {j.err.read_text('utf-8', 'replace')[-1500:]!r}; state "
         f"{host.locator('#state').inner_text(timeout=2000)!r}; "
         f"home {host.locator('#homePanel').inner_text(timeout=2000)[:400]!r}; "
         f"problems {j.problems}")
