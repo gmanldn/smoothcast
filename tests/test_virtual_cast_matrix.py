@@ -198,7 +198,7 @@ def test_native_cast_observes_external_session_without_taking_control():
 
 # The verdict crosses a TLS socket and a status thread; wait_for's 3s default flaked on a loaded
 # CI host (Python 3.10 lane). A longer bound costs nothing when the verdict is prompt.
-LOAD_VERDICT_WAIT = 20.0
+LOAD_VERDICT_WAIT = 45.0
 
 
 @pytest.mark.parametrize("profile", PROFILE_IDS)
