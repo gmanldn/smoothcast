@@ -863,3 +863,13 @@ realBands.value=Array(10).fill("peak 1000 0.25 1 on").join(" | ");window.scAudio
 assert.match(nodes.audioEqReadout.textContent,/preamp -2.0 dB/);
 assert.equal(realBands.events.length,0);
 """)
+
+
+def test_meter_distinguishes_unavailable_silent_and_live_states():
+    """#6226: no reading, true silence and live signal are three states, never conflated."""
+    script = audio.SCRIPT
+    assert 'meter.dataset.state=!metered?"unavailable":silent?"silent":"live"' in script
+    assert 'silent?"Silence":reading' in script
+    assert '"No level reading yet"' in script
+    # Silence needs a real metered reading with both channels at the floor.
+    assert "const silent=metered&&levelsPct.every(" in script
