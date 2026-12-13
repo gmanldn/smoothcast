@@ -641,3 +641,19 @@ def linux_receipt_metadata(monkeypatch):
 
         monkeypatch.setattr(applied_identity, "os", LinuxReceiptOS())
     return set_mode
+
+
+@pytest.fixture(autouse=True)
+def _launcher_tip_never_outlives_its_test():
+    """The launcher publishes the develop tip through os.environ (setup/explicit_launch.py).
+
+    Whichever test drove it must not leak that into the next test on the same xdist worker;
+    which tests share a worker depends on scheduling, so this is cleaned for every test (#7163).
+    """
+    key = "SMOOTHCAST_LATEST_DEVELOP_TIP"
+    before = os.environ.get(key)
+    yield
+    if before is None:
+        os.environ.pop(key, None)
+    else:
+        os.environ[key] = before
