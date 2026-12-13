@@ -153,3 +153,12 @@ def verified_version() -> tuple[int, int] | None:
     it never spawns a process, so a diagnostics snapshot can use it freely.
     """
     return min(_verified.values()) if _verified else None
+
+
+def compensate_limiter_latency(filters: list[str], version: tuple[int, int] | None) -> list[str]:
+    """Enable native lookahead compensation only on a verified FFmpeg 5.1+ binary."""
+    if version is None or version < (5, 1):
+        return list(filters)
+    return [part + ":latency=1" if part.startswith("alimiter=")
+            and not any(option.startswith("latency=") for option in part.split(":"))
+            else part for part in filters]
