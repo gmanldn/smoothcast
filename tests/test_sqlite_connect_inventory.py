@@ -18,6 +18,7 @@ RAW_CONNECT_ALLOWED = {
     "install_store.py": 2,          # install journal owns its own busy budget
     "sqlite_backup.py": 2,          # online backup source (read-only) and staged copy
     "sqlite_backup_restore.py": 1,  # read-only verification of a backup
+    "replica_freshness.py": 1,      # read-only freshness probe: mode=ro, 0.05 s budget
     "sqlite_busy.py": 1,            # the bounded helper itself
 }
 
