@@ -399,12 +399,11 @@ def test_guest_upload_pause_then_resume_delivers_once(guest_room, monkeypatch, t
             page.locator('nav a[href="#queuePanel"]').first.click()
             expect(page.locator("#uploadButton")).to_contain_text("Resume")
             expect(page.locator("#uploadButton")).to_be_enabled()
-            details = page.locator("#queueTransferDiagnostics")
-            if not details.evaluate("el => el.open"):
-                details.locator("summary").first.click()
-            expect(page.locator("#transferJourney")).to_be_visible()
-            details.locator("summary").first.click()
-            expect(page.locator("#transferJourney")).to_be_hidden()
+            expect(page.locator("#queueTransferDiagnostics")).to_be_hidden()
+            row = page.locator("#queue li.incoming").first
+            expect(row).to_be_visible()
+            expect(row.locator(".queue-facts")).to_contain_text("Confirmed offset")
+            expect(row.locator(".queue-facts")).to_contain_text("Recent activity")
             page.locator("#uploadButton").click()
             expect(page.locator("#transferDelivery")).to_have_text("Added to Up Next", timeout=20000)
             expect(page.locator("#transferPercent")).to_have_text("100%")
