@@ -21,6 +21,7 @@ _GROUPS = {
              "mesh_library", "mesh_file"),
     "action": ("action", "room_rename", "room_access", "host_receivers", "link_jobs",
                "link_jobs_cancel", "link_jobs_retry", "pool", "pool_action", "network",
+               "share_create", "share_pull", "share_pull_status",
                "survey", "survey_prefs", "settings", "settings_update", "magnet_settings",
                "magnet_settings_update", "state_import", "export_bundle", "update_status",
                "update_apply", "screens", "screen_create", "screen", "screen_command",

@@ -53,7 +53,7 @@ MIN_CHUNK_SIZE = 1024 * 1024
 CHUNK_TARGET_SECONDS = 2.0
 CHECKPOINT_BYTES = 16 * 1024 * 1024
 CHECKPOINT_SECONDS = 5.0
-MAX_UPLOAD_BYTES = 1 << 40  # 1 TiB; available disk space is the practical limit.
+MAX_UPLOAD_BYTES = (1 << 53) - 1  # Match exact integer range of the browser File API.
 MAX_AUDIO_UPLOAD_BYTES = 512 * 1024 * 1024
 MAX_AUDIO_DURATION_SECONDS = 24 * 60 * 60
 MAX_ACTIVE_UPLOADS = 3
@@ -627,7 +627,7 @@ class UploadManager:
                         or not isinstance(data.get("owner"), str)
                         or not re.fullmatch(r"[0-9a-f]{64}", data["owner"])):
                     raise ValueError("invalid upload metadata identity")
-                name, suffix, audio_only = _safe_name(data.get("name"))
+                name, suffix, audio_only = _safe_name(data.get("name"), allow_other=storage_only)
                 size, committed = data.get("size"), data.get("committed")
                 created_at, last_at = data.get("created_at"), data.get("last_at")
                 if (type(created_at) not in (int, float) or type(last_at) not in (int, float)
@@ -1062,10 +1062,10 @@ class UploadManager:
                               or not re.fullmatch(r"[0-9a-f]{64}", expected_sha256))
                 or (not storage_only and expected_sha256 is not None)):
             raise UploadError(400, "Storage-only uploads require an exact SHA-256")
-        name, suffix, audio_only = _safe_name(name_value)
+        name, suffix, audio_only = _safe_name(name_value, allow_other=storage_only)
         if type(size_value) is not int or not 0 < size_value <= MAX_UPLOAD_BYTES:
             raise UploadError(413, "The selected file size is invalid or too large")
-        if audio_only and size_value > MAX_AUDIO_UPLOAD_BYTES:
+        if audio_only and not storage_only and size_value > MAX_AUDIO_UPLOAD_BYTES:
             raise UploadError(413, "Audio uploads are limited to 512 MiB")
         if not isinstance(owner, str) or not owner:
             raise UploadError(401, "Sign in to upload a file")
@@ -1296,6 +1296,28 @@ class UploadManager:
         if upload is None:
             return None
         return self._summary(upload, self._clock())
+
+    def verified_storage_file(self, upload_id: str) -> tuple[Path, str, int]:
+        """Resolve a committed storage-only file after rechecking its verified identity."""
+        with self._lock:
+            upload = self._uploads.get(upload_id)
+        if upload is None:
+            raise UploadError(404, "That shared file is no longer available.")
+        with upload.lock:
+            if (upload.cancelled or not upload.storage_only or not upload.receipt_saved
+                    or not upload.media_catalogued or not upload.directory_synced
+                    or upload.complete_path is None or upload.verified_stat is None
+                    or upload.media_digest is None):
+                raise UploadError(404, "That shared file is no longer available.")
+            try:
+                info = upload.complete_path.lstat()
+                current = _content_stat(upload.complete_path)
+            except OSError as exc:
+                raise UploadError(404, "That shared file is no longer available.") from exc
+            if (stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode)
+                    or info.st_size != upload.size or current != upload.verified_stat):
+                raise UploadError(409, "The shared source changed. Ask the sender to share it again.")
+            return upload.complete_path, upload.name, upload.size
 
     def snapshot(self) -> list[dict]:
         """Every tracked upload, newest last, for the desktop activity display."""
@@ -1545,7 +1567,10 @@ class UploadManager:
                 raise UploadError(404, "Upload not found. Choose the file again.", code="upload.not_found")
             if type(storage_only) is not bool or storage_only != upload.storage_only:
                 raise UploadError(409, "Upload delivery intent does not match its reservation")
-            intent = upload.queue_only or bool(queue_only)
+            # Storage-only copies include arbitrary documents. They must never
+            # enter the playback validation path, even though their recovery
+            # record reserves the upload as non-queueable.
+            intent = not upload.storage_only and (upload.queue_only or bool(queue_only))
             if intent and upload.early_cast in {"requested", "active"}:
                 # A progressive cast owns this source. Queue validation can
                 # discard unreadable media, so never change the action here.
@@ -1768,7 +1793,7 @@ class UploadManager:
         """Remove only room-owned, idle published bytes by server-resolved identity."""
         if not isinstance(upload_id, str) or not _UPLOAD_ID.fullmatch(upload_id):
             raise UploadError(404, "That file is not a managed room upload.")
-        _, suffix, _ = _safe_name(name)
+        _, suffix, _ = _safe_name(name, allow_other=True)
         with self._lock:
             upload = self._uploads.get(upload_id)
             if upload is not None and not upload.lock.acquire(blocking=False):

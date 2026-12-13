@@ -558,7 +558,7 @@ function validUploadChunkSize(size){
   return Number.isSafeInteger(size)&&size>0&&size<=MAX_UPLOAD_CHUNK_BYTES;
 }
 function validUploadProgress(value,size){
-  return Number.isSafeInteger(size)&&size>0&&size<=2**40
+  return Number.isSafeInteger(size)&&size>0&&size<=Number.MAX_SAFE_INTEGER
     &&Number.isSafeInteger(value)&&value>=0&&value<=size;
 }
 function validSavedUpload(record){

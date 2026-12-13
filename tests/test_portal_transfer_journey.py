@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import pytest
 import portal
+import portal_pool_panel
 
 
 class Elements(HTMLParser):
@@ -42,6 +43,19 @@ def test_upload_journey_and_queue_accessibility():
     assert 'body.queue_command_id=' in portal._HTML
     assert "Queue action was not applied:" in portal._HTML
     assert "Play requested; waiting for the TV or speaker to start." in portal._HTML
+
+
+def test_smart_share_is_separate_arbitrary_file_flow_with_reselect():
+    page = Elements()
+    page.feed(portal_pool_panel.panel_html())
+    assert "smartShareOpen" in page.ids and "smartShareResults" in page.ids
+    assert "smartShareLinks" in page.ids
+    script = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
+    assert 'files.removeAttribute("accept")' in script
+    assert 'request("POST","/api/share"' in script
+    assert "notLocalBody.reselect_id=pendingReselectShareId" in script
+    assert "shareBody.reselect_id=pendingReselectShareId" in script
+    assert "Not local · link can pull while this page keeps the source open" in script
 
 
 def test_real_browser_progress_code_reports_only_acknowledged_bytes():

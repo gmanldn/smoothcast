@@ -2997,10 +2997,20 @@ $("roomNameForm").addEventListener("submit",saveRoomName);
 $("recoverCast").addEventListener("click",()=>{const token=Number($("recoverCast").dataset.token);if(Number.isInteger(token)&&token>0)act("recover",undefined,{token})});
 $("musicAutogain").addEventListener("change",()=>act("music_autogain",$("musicAutogain").checked));
 """ + UPLOAD_JS + r"""// Smart Upload is storage-only; never fall through to the room uploader.
-let smartTransfer=null,smartRunning=false,smartPaused=false;
+let smartTransfer=null,smartRunning=false,smartPaused=false,smartShareMode=false,pendingReselectShareId=null;
+const smartShareSourceControllers=new Map();
+function retainSmartShareSource(file,sourceId,report=()=>{}){
+  if(!file||typeof sourceId!=="string"||!/^[A-Za-z0-9_-]{32}$/.test(sourceId)||typeof runBrowserRangeSource!=="function")return;
+  smartShareSourceControllers.get(sourceId)?.abort();
+  const controller=new AbortController();smartShareSourceControllers.set(sourceId,controller);
+  void runBrowserRangeSource(file,sourceId,controller.signal).catch(()=>{
+    if(!stalePage)report("The original file source paused. Keep this page open or reselect the file to resume sharing.");
+  }).finally(()=>{if(smartShareSourceControllers.get(sourceId)===controller)smartShareSourceControllers.delete(sourceId)});
+}
 function resetSmartUpload(){
-  smartTransfer=null;smartPaused=true;
+  smartTransfer=null;smartPaused=true;pendingReselectShareId=null;
   $("smartUploadFiles").value="";
+  if(smartShareMode){$("smartUploadFiles").setAttribute("accept",$("smartUploadFiles").dataset.mediaAccept||"");smartShareMode=false}
   $("smartUploadProgress").value=0;
   $("smartUploadStatus").textContent="Choose video or audio files to store without playing.";
   syncSmartUpload();
@@ -3009,9 +3019,17 @@ function syncSmartUpload(){
   const files=$("smartUploadFiles"),button=$("smartUploadStart");
   files.disabled=smartRunning||!!smartTransfer;
   button.disabled=smartRunning||(!smartTransfer&&!files.files.length);
-  button.textContent=smartTransfer?"Resume / retry":"Smart Upload";
+  button.textContent=smartTransfer?"Resume / retry":(smartTransfer?.shareMode||smartShareMode?"Share file(s)":"Smart Upload");
   $("smartUploadPause").hidden=!smartRunning;
   $("smartUploadForget").hidden=smartRunning||!smartTransfer;
+}
+function appendSmartShareResult(urlValue,qrValue,name){
+  const link=new URL(urlValue,location.href),qr=new URL(qrValue,location.href);
+  if(link.origin!==location.origin||qr.origin!==location.origin||!/^\/share\/[A-Za-z0-9_-]{43}$/.test(link.pathname)||!/^\/share\/[A-Za-z0-9_-]{43}\/qr\.png$/.test(qr.pathname))throw Error("Host returned an invalid share link");
+  const row=document.createElement("li"),anchor=document.createElement("a"),image=document.createElement("img");
+  anchor.href=link.href;anchor.textContent=name;anchor.rel="noreferrer";row.append(anchor);
+  image.src=qr.href;image.alt="QR code for "+name;image.width=88;image.height=88;image.loading="lazy";row.append(image);
+  $("smartShareLinks").append(row);$("smartShareResults").hidden=false;
 }
 async function smartUploadRun(){
   if(smartRunning||uploading||pendingUpload||batchFiles||!csrf||stalePage){
@@ -3020,10 +3038,10 @@ async function smartUploadRun(){
   const files=Array.from($("smartUploadFiles").files),session=csrf;
   if(!smartTransfer){
     if(!files.length)return;
-    if(files.some(f=>!validUploadProgress(0,f.size)||!/\.(mp4|m4v|mkv|mov|avi|webm|ts|mpeg|mpg|wmv|m2ts|mts|vob|flv|ogv|3gp|3g2|mp3|aac|m4a|flac|ogg|opus|wav|aiff|aif|wma|oga|mka)$/i.test(f.name))){
+    if(files.some(f=>!validUploadProgress(0,f.size)||(!smartShareMode&&!/\.(mp4|m4v|mkv|mov|avi|webm|ts|mpeg|mpg|wmv|m2ts|mts|vob|flv|ogv|3gp|3g2|mp3|aac|m4a|flac|ogg|opus|wav|aiff|aif|wma|oga|mka)$/i.test(f.name)))){
       showError("smartUploadStatus","Choose non-empty supported video or audio files.");return;
     }
-    smartTransfer={files,index:0,id:null,digest:null,session};
+    smartTransfer={files,index:0,id:null,digest:null,session,shareMode:smartShareMode};
   }
   const job=smartTransfer,json={"Content-Type":"application/json"};
   if(job.session!==session){resetSmartUpload();return}
@@ -3055,7 +3073,19 @@ async function smartUploadRun(){
       }
       let state;
       if(!job.id){
-        state=await request("POST","/api/uploads",JSON.stringify({name:file.name,size:file.size,storage_only:true,expected_sha256:job.digest}),json);
+        try{state=await request("POST","/api/uploads",JSON.stringify({name:file.name,size:file.size,storage_only:true,expected_sha256:job.digest}),json)}
+        catch(error){
+          if(job.shareMode&&error.status===507&&error.code==="upload.disk_full"){
+            const notLocalBody={not_local:true,name:file.name,size:file.size,expected_sha256:job.digest};
+            if(pendingReselectShareId)notLocalBody.reselect_id=pendingReselectShareId;
+            const notLocal=await request("POST","/api/share",JSON.stringify(notLocalBody),json);
+            appendSmartShareResult(notLocal.url,notLocal.qr_url,file.name);
+            if(notLocal.source_id)retainSmartShareSource(file,notLocal.source_id,say);
+            say(label+" · Not local · link can pull while this page keeps the source open; reselect to resume later");
+            pendingReselectShareId=null;job.index++;job.digest=null;continue;
+          }
+          throw error;
+        }
         if(state.storage_only!==true||typeof state.id!=="string"||!/^[A-Za-z0-9_-]{32}$/.test(state.id))
           throw Error("Host did not reserve storage-only media. Nothing will be queued or cast.");
         job.id=state.id;
@@ -3089,11 +3119,19 @@ async function smartUploadRun(){
         if(!stored(state))throw Error("Durable storage receipt not confirmed");
       }
       $("smartUploadProgress").value=100;
+      if(job.shareMode){
+        say(label+" · creating your LAN link…");
+        const shareBody={upload_id:job.id};if(pendingReselectShareId)shareBody.reselect_id=pendingReselectShareId;
+        const shared=await request("POST","/api/share",JSON.stringify(shareBody),json);
+        appendSmartShareResult(shared.url,shared.qr_url,file.name);
+        pendingReselectShareId=null;
+      }
       job.index++;job.id=null;job.digest=null;
       window.dispatchEvent(new Event("sc-smart-upload-stored"));
     }
-    say(job.files.length+" file(s) verified and stored on this SmoothCast computer. Queue and TV unchanged.");
+    say(job.shareMode?job.files.length+" file(s) stored and ready to share by LAN link or QR. Queue and TV unchanged.":job.files.length+" file(s) verified and stored on this SmoothCast computer. Queue and TV unchanged.");
     smartTransfer=null;$("smartUploadFiles").value="";
+    if(smartShareMode){$("smartUploadFiles").setAttribute("accept",$("smartUploadFiles").dataset.mediaAccept||"");smartShareMode=false}
   }catch(error){say((error.message||"Smart Upload interrupted")+" · Retry to check the saved position.")}
   finally{
     smartRunning=uploading=false;syncSmartUpload();
@@ -3101,7 +3139,46 @@ async function smartUploadRun(){
   }
 }
 $("smartUploadFiles").addEventListener("change",()=>{
-  $("smartUploadProgress").value=0;showError("smartUploadStatus",$("smartUploadFiles").files.length+" file(s) selected. Review, then Smart Upload.");syncSmartUpload();
+  if(!$("smartUploadFiles").dataset.mediaAccept)$("smartUploadFiles").dataset.mediaAccept=$("smartUploadFiles").getAttribute("accept")||"";
+  if(!$("smartUploadFiles").files.length&&smartShareMode){$("smartUploadFiles").setAttribute("accept",$("smartUploadFiles").dataset.mediaAccept);smartShareMode=false}
+  $("smartUploadProgress").value=0;showError("smartUploadStatus",$("smartUploadFiles").files.length+" file(s) selected. Review, then "+(smartShareMode?"Share file(s).":"Smart Upload."));syncSmartUpload();
+});
+$("smartUploadFiles").addEventListener("cancel",()=>{pendingReselectShareId=null;smartShareMode=false;syncSmartUpload()});
+$("smartShareOpen").addEventListener("click",()=>{
+  if(smartRunning||smartTransfer)return;
+  const files=$("smartUploadFiles");if(!files.dataset.mediaAccept)files.dataset.mediaAccept=files.getAttribute("accept")||"";
+  smartShareMode=true;$("smartShareLinks").replaceChildren();$("smartShareResults").hidden=true;
+  files.removeAttribute("accept");files.click();
+});
+let activeSmartSharePull=null;
+$("smartShareImport").addEventListener("click",async()=>{
+  const button=$("smartShareImport"),url=$("smartShareImportUrl").value.trim(),status=$("smartShareImportStatus");
+  if(button.disabled||!url)return;
+  button.disabled=true;
+  try{
+    const started=await uploadRequest("POST","/api/share/pull",JSON.stringify({share_url:url}),{"Content-Type":"application/json"});
+    if(!started.ok||!/^[0-9a-f]{24}$/.test(started.id))throw Error("The source did not accept this share.");
+    activeSmartSharePull={id:started.id,url};$("smartShareImportPause").hidden=false;
+    status.textContent=started.name+" · connecting to source";
+    while(true){
+      await new Promise(resolve=>setTimeout(resolve,700));
+      const progress=await uploadRequest("GET","/api/share/pull/"+started.id);
+      status.textContent=progress.name+" · "+fileUnits(progress.committed)+" of "+fileUnits(progress.size)+" durable · "+progress.note;
+      if(progress.state==="complete"){
+        status.textContent=progress.name+" · verified and added to this computer’s Media pool";
+        window.dispatchEvent(new Event("sc-smart-upload-stored"));break;
+      }
+      if(progress.state==="incomplete"){
+        status.textContent=(progress.note.includes("cancelled")?"Paused · ":"Source unavailable · ")+"Paste the same link and retry to resume from the last durable chunk.";break;
+      }
+    }
+  }catch(error){status.textContent=(error.message||"Share transfer failed")+" · Paste the same link to resume."}
+  finally{activeSmartSharePull=null;$("smartShareImportPause").hidden=true;button.disabled=false}
+});
+$("smartShareImportPause").addEventListener("click",async()=>{
+  const pull=activeSmartSharePull;if(!pull)return;
+  try{await uploadRequest("POST","/api/share/pull/"+pull.id+"/pause",null);$("smartShareImportStatus").textContent="Pausing after the current durable chunk…"}
+  catch(error){$("smartShareImportStatus").textContent=error.message||"Could not pause the transfer."}
 });
 $("smartUploadStart").addEventListener("click",()=>void smartUploadRun());
 $("smartUploadPause").addEventListener("click",()=>{smartPaused=true;activeUploadController?.abort()});

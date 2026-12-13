@@ -145,6 +145,20 @@ PATHS: dict[str, dict] = {
         csrf=True, tag="uploads")},
     "/api/uploads": {"post": _op("Start a resumable upload", csrf=True, method_body="UploadStart",
                                  tag="uploads")},
+    "/api/share": {"post": _op("Create a LAN link for a verified storage-only upload",
+                                  csrf=True, method_body="ShareCreate", tag="uploads")},
+    "/api/share/pull": {"post": _op("Pull a verified share directly from its source mesh node",
+                                       csrf=True, method_body="SharePull", tag="uploads")},
+    "/api/share/pull/{id}": {"get": _op("Read durable direct-share transfer progress",
+                                           params=[_p("id", "path")], tag="uploads")},
+    "/api/share/pull/{id}/pause": {"post": _op("Pause the direct share after its current durable chunk",
+                                                 params=[_p("id", "path")], csrf=True, tag="uploads")},
+    "/share/{token}": {"get": _op("Download the one file authorized by a Smart Share bearer link",
+                                   auth=False, params=[_p("token", "path")],
+                                   content="application/octet-stream", tag="uploads")},
+    "/share/{token}/qr.png": {"get": _op("QR image for the same Smart Share link", auth=False,
+                                          params=[_p("token", "path")], content="image/png",
+                                          tag="uploads")},
     "/api/uploads/target": {"post": _op("Pick the receiver an upload will cast to", csrf=True, tag="uploads")},
     "/api/uploads/probe": {"post": _op(
         "Ask whether a file is already in this computer's library, cache, the house or your earlier "
@@ -232,6 +246,8 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str | None] = {
     ("/api/login", "post"): None,
     ("/api/launch-tab/release", "post"): None,
     ("/api/openapi.json", "get"): None,
+    ("/share/{token}", "get"): None,
+    ("/share/{token}/qr.png", "get"): None,
     ("/silence.wav", "get"): None,
     ("/screen", "get"): None,
     ("/nodes", "get"): None,
@@ -281,6 +297,10 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str | None] = {
     ("/api/settings/magnets", "post"): "room:host",
     ("/api/action", "post"): "room:write",
     ("/api/pool", "post"): "room:write",
+    ("/api/share", "post"): "room:write",
+    ("/api/share/pull", "post"): "room:write",
+    ("/api/share/pull/{id}", "get"): "room:read",
+    ("/api/share/pull/{id}/pause", "post"): "room:write",
     ("/api/screens", "post"): "room:write",
     ("/api/screens/{id}", "delete"): "room:write",
     ("/api/screens/{id}/report", "post"): "room:write",
@@ -436,6 +456,33 @@ SCHEMAS = {
         # Seconds read by the browser from the media header: a provisional length
         # for Now Playing until the host's ffprobe confirms it (#4000).
         "duration": {"type": "number", "exclusiveMinimum": 0}}},
+    "ShareCreate": {"oneOf": [
+        {"type": "object", "required": ["upload_id"], "additionalProperties": False, "properties": {
+            "upload_id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{32}$"}}},
+        {"type": "object", "required": ["upload_id", "reselect_id"], "additionalProperties": False, "properties": {
+            "upload_id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{32}$"},
+            "reselect_id": {"type": "string", "pattern": "^[0-9a-f]{20}$"}}},
+        {"type": "object", "required": ["not_local", "name", "size", "expected_sha256"],
+         "additionalProperties": False,
+         "properties": {"not_local": {"const": True},
+                        "name": {"type": "string", "minLength": 1, "maxLength": 255},
+                        "size": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+                        "expected_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}}},
+        {"type": "object", "required": ["not_local", "name", "size", "expected_sha256", "reselect_id"],
+         "additionalProperties": False,
+         "properties": {"not_local": {"const": True},
+                        "name": {"type": "string", "minLength": 1, "maxLength": 255},
+                        "size": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+                        "expected_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+                        "reselect_id": {"type": "string", "pattern": "^[0-9a-f]{20}$"}}},
+    ]},
+    "SharePull": {"oneOf": [
+        {"type": "object", "required": ["share_url"], "additionalProperties": False,
+         "properties": {"share_url": {"type": "string", "minLength": 1, "maxLength": 2048}}},
+        {"type": "object", "required": ["source_node", "share_token"], "additionalProperties": False,
+         "properties": {"source_node": {"type": "string", "pattern": "^[0-9a-f]{32}$"},
+                        "share_token": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$"}}},
+    ]},
 }
 
 

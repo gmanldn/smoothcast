@@ -17,6 +17,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import threading
 import time
 from typing import Callable
@@ -28,7 +29,7 @@ MAX_ENTRIES = 500
 MAX_WANTS = 200
 MAX_NAME = 255
 MAX_PERSON = 48
-STATES = ("receiving", "complete", "incomplete")
+STATES = ("receiving", "complete", "incomplete", "not_local")
 FILE_NAME = ".share-ledger.json"
 
 
@@ -52,6 +53,7 @@ class ShareLedger:
         self._lock = threading.RLock()
         self._entries: dict[str, dict] = {}
         self._wants: dict[str, dict] = {}
+        self._share_tokens: dict[str, str] = {}
         self._load()
 
     # -- persistence ------------------------------------------------------
@@ -80,6 +82,8 @@ class ShareLedger:
             clean_want = self._clean_want(key, row)
             if clean_want is not None:
                 self._wants[key] = clean_want
+        import share_ledger_transfer
+        share_ledger_transfer.load_tokens(self, raw.get("shares"))
 
     @staticmethod
     def _clean_entry(row: object) -> dict | None:
@@ -93,9 +97,11 @@ class ShareLedger:
         def stamp(key: str) -> float:
             value = row.get(key)
             return float(value) if isinstance(value, (int, float)) and value >= 0 else 0.0
+        import share_ledger_transfer
         return {"upload_id": upload_id, "name": name, "size": size, "state": state,
                 "contributor": _text(row.get("contributor"), MAX_PERSON),
                 "participant": _text(row.get("participant"), 128),
+                **share_ledger_transfer.clean_fields(row, upload_id),
                 "started_at": stamp("started_at"), "updated_at": stamp("updated_at"),
                 "asked_by": _text(row.get("asked_by"), MAX_PERSON), "asked_at": stamp("asked_at")}
 
@@ -116,10 +122,15 @@ class ShareLedger:
         """Caller holds the lock. A failed write keeps the in-memory record."""
         entries = sorted(self._entries.values(), key=lambda e: e["updated_at"])[-MAX_ENTRIES:]
         self._entries = {e["upload_id"]: e for e in entries}
+        # Bearer links are useful only while their entry exists. Keep the token
+        # index bounded with the ledger and revoke links when old entries roll off.
+        import share_ledger_transfer
+        share_ledger_transfer.prune_tokens(self)
         if len(self._wants) > MAX_WANTS:
             keep = sorted(self._wants.items(), key=lambda kv: kv[1]["at"])[-MAX_WANTS:]
             self._wants = dict(keep)
-        raw = json.dumps({"version": VERSION, "entries": entries, "wants": self._wants},
+        raw = json.dumps({"version": VERSION, "entries": entries, "wants": self._wants,
+                          "shares": self._share_tokens},
                          separators=(",", ":")).encode("utf-8")
         try:
             store.replace_bytes(self.path, raw, durable=True)
@@ -136,7 +147,8 @@ class ShareLedger:
 
     # -- upload lifecycle ---------------------------------------------------
     def note_started(self, upload_id: str, name: object, size: object,
-                     contributor: object = "", participant: object = "") -> None:
+                     contributor: object = "", participant: object = "", *,
+                     storage_only: bool = False, source_digest: str = "") -> None:
         clean_name = _text(name, MAX_NAME)
         if not isinstance(upload_id, str) or not upload_id or not clean_name:
             return
@@ -147,6 +159,10 @@ class ShareLedger:
                 "size": size if type(size) is int and size >= 0 else 0,
                 "state": "receiving", "contributor": _text(contributor, MAX_PERSON),
                 "participant": _text(participant, 128),
+                "storage_only": bool(storage_only),
+                "source_digest": source_digest if re.fullmatch(r"[0-9a-f]{64}", source_digest or "") else "",
+                "storage_upload_id": upload_id if storage_only else "",
+                "peer_received": False, "verified_stat": None,
                 "started_at": now, "updated_at": now, "asked_by": "", "asked_at": 0.0}
             self._save()
 
@@ -168,6 +184,11 @@ class ShareLedger:
     def note_complete(self, upload_id: str) -> None:
         self._set_state(upload_id, "complete")
 
+    def note_peer_complete(self, upload_id: str, verified_stat: tuple[int, int, int]) -> None:
+        """Record a peer SHA-verified file and its cheap mutation identity."""
+        import share_ledger_transfer
+        share_ledger_transfer.note_peer_complete(self, upload_id, verified_stat)
+
     def note_stopped(self, upload_id: str) -> None:
         """Cancelled or abandoned before every byte arrived."""
         with self._lock:
@@ -176,7 +197,25 @@ class ShareLedger:
                 return
         self._set_state(upload_id, "incomplete")
 
-    # -- asks ---------------------------------------------------------------
+    def note_not_local(self, name: str, size: int, digest: str,
+                       contributor: object = "", participant: object = "") -> str:
+        """Persist a source identity without storing the file bytes."""
+        import share_ledger_transfer
+        return share_ledger_transfer.note_not_local(self, name, size, digest, contributor, participant)
+
+    def fulfill_not_local(self, public_id: str, storage_upload_id: str, name: str,
+                          size: int, digest: str, participant: str) -> str | None:
+        """Attach a reselected verified upload to its original share entry."""
+        import share_ledger_transfer
+        return share_ledger_transfer.fulfill_not_local(
+            self, public_id, storage_upload_id, name, size, digest, participant)
+
+    def update_not_local(self, public_id: str, name: str, size: int, digest: str,
+                         participant: str) -> str | None:
+        """Update the placeholder identity after its owner reselects the source."""
+        import share_ledger_transfer
+        return share_ledger_transfer.update_not_local(self, public_id, name, size, digest, participant)
+
     def ask(self, public_id: str, by: object) -> dict | None:
         """Record that ``by`` would like this file sent again. Returns the entry."""
         with self._lock:
@@ -209,12 +248,27 @@ class ShareLedger:
             if entry is None:
                 return False
             del self._entries[entry["upload_id"]]
+            removed = {token: upload for token, upload in self._share_tokens.items()
+                       if upload == entry["upload_id"]}
+            for token in removed:
+                del self._share_tokens[token]
             try:
                 self._save(strict=True)
             except OSError:
                 self._entries[entry["upload_id"]] = entry
+                self._share_tokens.update(removed)
                 raise
             return True
+
+    def share_token(self, upload_id: str) -> str:
+        """Return a durable, unguessable bearer token for one completed pool entry."""
+        import share_ledger_transfer
+        return share_ledger_transfer.share_token(self, upload_id)
+
+    def resolve_share(self, token: str) -> str | None:
+        """Resolve only an exact bearer token; public callers never see the upload id."""
+        import share_ledger_transfer
+        return share_ledger_transfer.resolve_share(self, token)
 
     def want(self, key: str, name: object, origin: object, origin_name: object, by: object) -> bool:
         clean = self._clean_want(key, {"name": name, "origin": origin, "origin_name": origin_name,

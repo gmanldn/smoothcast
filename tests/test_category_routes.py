@@ -16,6 +16,7 @@ ALLOW_PUBLIC = {
     "/screen": "cast screen page", "/companion": "companion download page",
     "/companion/smoothcast-companion.zip": "companion download",
     "/api/config": "pre-login client config", "/api/openapi.json": "published contract",
+    "/share/": "unguessable, revocable Smart Share bearer links on the home LAN",
     "/silence.wav": "static keep-alive audio", "/api/login": "obtains the session",
     "/api/launch-tab/release": "tab handoff before a session exists",
     "/mesh/library/": "peer replication, rate-limited per peer (#410)",
