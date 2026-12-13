@@ -172,7 +172,8 @@ def test_subtitle_boost_defaults_clamps_and_is_honestly_saved_only():
     assert config_control.sanitise_config({"subtitle_boost_db": 99}, DEFAULTS)["subtitle_boost_db"] == 0.0
 
 
-def test_audio_sync_defaults_clamps_and_is_wired_to_cast_delay():
+def test_audio_sync_defaults_clamps_and_is_honestly_saved_only():
+    """Historical test ID; delay is now applied by the Cast path."""
     import settings_catalog
     import portal_audio_panel
     import config_control
