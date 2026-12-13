@@ -266,6 +266,7 @@ class InstalledRunner:
         self.latest_revision: str | None = None
         self.target_version: str | None = None
         self.candidate_label: str | None = None
+        self.candidate_panes: dict | None = None
         self._outcome_path = Path(outcome_path) if outcome_path is not None else None
         self._last_attempt: str | None = None
         self._activation = activation
@@ -300,7 +301,7 @@ class InstalledRunner:
                 return False
             self.state, self.message, self.behind, self.tip = "current", "Update applied without restarting.", 0, None
             self.running_revision = tip
-            self.target_version = self.candidate_label = self._last_attempt = None
+            self.target_version = self.candidate_label = self._last_attempt = self.candidate_panes = None
             self._scope = None
             return True
 
@@ -318,6 +319,7 @@ class InstalledRunner:
         return {"state": self.state, "message": message, "behind": self.behind,
                 "channel": self.channel, "can_update": self.state == "available" and not self._discovery_failed,
                 "target_version": self.target_version, "candidate_label": self.candidate_label,
+                "candidate_panes": self.candidate_panes if self.state == "available" else None,
                 "running_revision": self.running_revision, "latest_revision": self.latest_revision,
                 "restart_scope": self._scope if self.state == "available" else None,
                 # ``behind`` is only a newer/not-newer flag here, never a count.
@@ -329,7 +331,7 @@ class InstalledRunner:
     def _set(self, state: str, message: str, behind: int | None = None, tip: str | None = None,
              target_version: str | None = None, candidate_label: str | None = None,
              restart_scope: str | None = None, *, step: str | None = None,
-             reason: str | None = None) -> None:
+             reason: str | None = None, panes: dict | None = None) -> None:
         with self._lock:
             self.state, self.message = state, message
             self._held = self._resume = self._held_tip = None
@@ -340,6 +342,7 @@ class InstalledRunner:
                     and state in ("available", "waiting")):
                 self.target_version = target_version
                 self.candidate_label = candidate_label
+                self.candidate_panes = panes
             if behind is not None:
                 self.behind = behind
             if tip is not None or state != "available":
@@ -354,12 +357,12 @@ class InstalledRunner:
                     "Installed updates on this channel use the release installer. "
                     "No develop update was downloaded.")
                 self.behind, self.tip, self.target_version = 0, None, None
-                self.running_revision = self.latest_revision = self.candidate_label = None
+                self.running_revision = self.latest_revision = self.candidate_label = self.candidate_panes = None
                 return self._snap()
             self._hold()
             self.state, self.message, self.behind, self.tip = "checking", "Checking for updates…", 0, None
             self._last_attempt = None
-            self.target_version = self.candidate_label = None
+            self.target_version = self.candidate_label = self.candidate_panes = None
             self.running_revision = self.latest_revision = None
         try:
             with self._transaction():
@@ -453,6 +456,10 @@ class InstalledRunner:
         except Exception:  # noqa: BLE001 - a label is display-only; never fail the check
             candidate_label = None
         try:
+            panes = update_facts.candidate_panes_for(self.stage_root, tip)
+        except Exception:  # noqa: BLE001 - display-only; never fail the check
+            panes = None
+        try:
             qualified = bool(self._qualified(tip))
         except Exception:  # noqa: BLE001 - an unavailable verdict must not advertise a ready update
             qualified = False
@@ -495,7 +502,7 @@ class InstalledRunner:
                                         "Advisory update scope classification failed; assuming restart may be needed.",
                                         code="app.update_scope_failed")
         self._set("available", "A newer build is downloaded and ready; installing takes a moment.",
-                  1, tip, target_version, candidate_label, restart_scope=scope)
+                  1, tip, target_version, candidate_label, restart_scope=scope, panes=panes)
         return self.snapshot()
 
     def _playback_safety(self) -> tuple[bool, bool] | None:
