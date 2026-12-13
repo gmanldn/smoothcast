@@ -162,7 +162,25 @@ def _thread_stacks(j, limit=3500):
         return f"stacks unavailable: {exc!r}"
     text = j.err.read_text("utf-8", "replace")
     at = text.rfind("Fatal Python error: Aborted")
-    return text[at:][:limit] if at >= 0 else f"no fault dump; daemon.err tail {text[-600:]!r}"
+    if at < 0:
+        return f"no fault dump; daemon.err tail {text[-600:]!r}"
+    return _src_frames(text[at:])[:limit]
+
+
+def _src_frames(dump: str) -> str:
+    """One line per thread, innermost first, keeping only SmoothCast frames (``src/x.py:N fn``).
+
+    A faulthandler dump is mostly stdlib wait frames; the thread that matters is the one parked
+    inside our code. Threads with no SmoothCast frame are counted, not listed."""
+    import re
+    lines, idle = [], 0
+    for block in re.split(r"\n\s*\n", dump):
+        frames = re.findall(r'File "[^"]*/src/([^"]+)", line (\d+) in (\w+)', block)
+        if frames:
+            lines.append(" < ".join(f"{name}:{no} {fn}" for name, no, fn in frames[:8]))
+        elif "Thread" in block:
+            idle += 1
+    return " | ".join(lines) + f" | +{idle} threads outside src"
 
 
 def _stream_records(root, limit=700):
@@ -310,3 +328,21 @@ def test_first_run_to_restart_as_a_web_only_user(journey):
         "the library did not survive the restart"
 
     assert not j.problems, j.problems
+
+
+def test_stack_dump_keeps_only_smoothcast_frames_per_thread():
+    """The failure message is bounded: stdlib wait frames are dropped, our frames stay."""
+    dump = (
+        'Fatal Python error: Aborted\n\n'
+        'Thread 0x1 (most recent call first):\n'
+        '  File "/py/threading.py", line 363 in wait\n'
+        '  File "/repo/src/headless_owner.py", line 300 in handle\n'
+        '  File "/repo/src/portal_dispatch.py", line 90 in _loop\n\n'
+        'Thread 0x2 (most recent call first):\n'
+        '  File "/py/threading.py", line 363 in wait\n\n'
+        'Current thread 0x3 (most recent call first):\n'
+        '  File "/repo/src/portal.py", line 458 in process_request_thread\n')
+    out = _src_frames(dump)
+    assert "headless_owner.py:300 handle < portal_dispatch.py:90 _loop" in out
+    assert "portal.py:458 process_request_thread" in out
+    assert "threading.py" not in out and out.endswith("+1 threads outside src")
