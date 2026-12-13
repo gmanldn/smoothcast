@@ -14,6 +14,13 @@ import subprocess
 import tempfile
 
 
+DESKTOP_ENTRY = (
+    "[Desktop Entry]\nType=Application\nName=SmoothCast\n"
+    "Comment=Play media on compatible TVs and room screens\n"
+    "Exec=/usr/bin/smoothcast\nTerminal=false\n"
+    "Categories=AudioVideo;Video;Audio;\nKeywords=cast;chromecast;stream;video;audio;\n")
+
+
 def _validate_payload(payload: Path) -> None:
     if payload.is_symlink() or not payload.is_dir():
         raise ValueError("payload must be a real directory")
@@ -90,6 +97,9 @@ def build(payload: Path, output: Path, *, version: str, dependencies: str,
         launcher.parent.mkdir(parents=True)
         launcher.write_text('#!/bin/sh\nexec /usr/lib/smoothcast/SmoothCast "$@"\n', encoding="utf-8")
         launcher.chmod(0o755)
+        applications = root / "usr/share/applications"
+        applications.mkdir(parents=True)
+        (applications / "smoothcast.desktop").write_text(DESKTOP_ENTRY, encoding="utf-8")
         docs = root / "usr/share/doc/smoothcast"
         docs.mkdir(parents=True)
         shutil.copyfile(copyright_notice, docs / "copyright")
