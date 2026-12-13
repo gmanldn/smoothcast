@@ -141,7 +141,11 @@ STYLE = r"""<style>
 #audioPanel .audio-dynamics-dial small{font-size:.68rem;color:var(--muted)}
 #audioPanel #audioDynStatus{grid-column:1/-1}
 @media(forced-colors:active){#audioPanel .audio-dynamics-track span{background:Highlight;mask-image:none}}
-#audioPanel #audioPresetDetails{grid-column:1/-1}
+#audioPanel #audioPresetDetails,#audioPanel .audio-custom-compressor{grid-column:1/-1}
+#audioPanel .audio-custom-compressor{min-width:0;border:1px solid var(--line);border-radius:var(--sc-radius-md);padding:var(--sc-space-sm)}
+#audioPanel .audio-custom-compressor summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:650}
+#audioPanel .audio-custom-compressor p{margin:var(--sc-space-xs) 0;font-size:.8rem;color:var(--muted)}
+#audioPanel .audio-custom-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr));gap:var(--sc-space-sm) var(--sc-space-md)}
 #audioPanel .audio-preset-nav{display:flex;flex-wrap:wrap;gap:var(--sc-space-sm);align-items:center;margin-bottom:var(--sc-space-sm)}
 #audioPanel .audio-preset-nav button{min-height:44px}
 #audioPanel .audio-preset-summary{padding:var(--sc-space-sm);border:1px solid var(--line);border-radius:var(--sc-radius-md);background:var(--input);font-size:.8rem}
@@ -158,11 +162,23 @@ STYLE = r"""<style>
 
 # Cards, in reading order: (heading id, heading, one-line purpose, keys). A key the
 # catalogue adds later and no card names still appears, under "More sound settings".
+COMPRESSOR_KEYS = tuple(dialogue_compressor.config_key(name) for name in dialogue_compressor.RANGES)
+COMPRESSOR_USAGE = {
+    "compressor_threshold_db": "Lower the threshold to compress quieter speech; higher values affect only louder peaks.",
+    "compressor_ratio": "Higher ratios reduce dynamics more strongly; 1:1 does not compress.",
+    "compressor_attack_ms": "Short attack catches transients; longer attack preserves the initial impact.",
+    "compressor_release_ms": "Short release recovers quickly but can pump; longer release smooths level changes.",
+    "compressor_knee_db": "A wider knee makes compression engage gradually around the threshold.",
+    "compressor_mix": "Blend dry and compressed signals: 0 is fully dry, 1 is fully wet.",
+    "compressor_makeup_db": "Restore level lost through compression; too much gain can trigger limiting.",
+    "compressor_output_gain_db": "Trim the final compressor output; reduce gain if peaks approach clipping.",
+}
+
 CARDS = (
     ("audioToneHeading", "Channel EQ", "Master tone — select Manual to apply these fixed gain bands to the next Cast encode. Not a measured frequency response.",
      ("strip_mode", "strip_bass", "strip_mid", "strip_top", "strip_trim", "eq_preset", "eq_bypass", "eq_bands")),
-    ("audioVoiceHeading", "Dialog Compressor", "Select a Dialogue compressor preset, dialogue boost and loudness. Detailed custom dynamics controls are not available yet.",
-     ("audio", "compressor_preset", "audio_gain", "audio_loudness", "music_autogain", "ducking_db", "subtitle_boost_db", "audio_sync_ms")),
+    ("audioVoiceHeading", "Dialog Compressor", "Choose a Dialogue compressor preset or edit your saved Custom dynamics; changes apply at the next Cast encode.",
+     ("audio", "compressor_preset", *COMPRESSOR_KEYS, "audio_gain", "audio_loudness", "music_autogain", "ducking_db", "subtitle_boost_db", "audio_sync_ms")),
     ("audioLanguageHeading", "Audio Settings", "Which soundtrack and subtitles SmoothCast picks when a film has several.",
      ("preferred_audio_languages", "language_overrides")),
 )
@@ -202,7 +218,7 @@ def _mirror(key: str) -> str:
         "strip_top": "Lift dull recordings or reduce hiss and sibilance; avoid large boosts.",
         "strip_trim": "Reduce overall level to preserve headroom after EQ boosts.",
         "preferred_audio_languages": "Set preferred spoken language order; blank respects the source default.",
-    }.get(key, "")
+    }.get(key, COMPRESSOR_USAGE.get(key, ""))
     default = item["default"]
     if item["kind"] == "choice":
         default = next(label for label, value in settings_catalog._choices_for(key, item) if value == default)
@@ -364,7 +380,7 @@ def _compressor_preset_readout() -> str:
         stats = (("Threshold", f"{values['threshold_db']:g} dB"), ("Ratio", f"{values['ratio']:g}:1"),
                  ("Attack", f"{values['attack_ms']:g} ms"), ("Release", f"{values['release_ms']:g} ms"),
                  ("Knee", f"{values['knee_db']:g} dB"), ("Mix", f"{values['mix'] * 100:g}%"),
-                 ("Makeup", f"{values['makeup_db']:g} dB"))
+                 ("Makeup", f"{values['makeup_db']:g} dB"), ("Output", f"{values['output_gain_db']:g} dB"))
         cells = "".join(f'<div><dt>{escape(key)}</dt><dd>{escape(value)}</dd></div>' for key, value in stats)
         rows.append(f'<div id="audioPreset-{escape(name)}" class="audio-preset-summary" hidden>'
                     f'<strong>{escape(label)} · next encode</strong><dl>{cells}</dl></div>')
@@ -374,8 +390,8 @@ def _compressor_preset_readout() -> str:
            + "".join(f'<button id="audioAb{s}Store" type="button" class="secondary">Store as {s}</button>'
                      f'<button id="audioAb{s}Load" type="button" class="secondary" disabled>{s}: empty</button>'
                      for s in ("A", "B")) +
-           '<small>Moves through the saved presets; A and B hold two presets for comparison. '
-           'Each change applies from the next cast.</small></div>')
+           '<small>Moves through the saved presets; A and B remember preset names, not parameter snapshots. '
+           'Custom uses the current saved Custom values. Each change applies from the next cast.</small></div>')
     return nav + '<div id="audioPresetDetails" hidden>' + "".join(rows) + '</div>'
 
 
@@ -390,7 +406,13 @@ def _cards(settings: bool = False) -> str:
     for heading, title, why, wanted in groups:
         if (heading not in ("audioToneHeading", "audioVoiceHeading")) != settings:
             continue
-        rows = "".join(_mirror(key) for key in wanted if key in keys)
+        rows = "".join(_mirror(key) for key in wanted if key in keys and key not in COMPRESSOR_KEYS)
+        if heading == "audioVoiceHeading":
+            custom = "".join(_mirror(key) for key in COMPRESSOR_KEYS if key in keys)
+            if custom:
+                rows += ('<details class="audio-custom-compressor"><summary>Custom compressor controls</summary>'
+                         '<p id="audioCustomCompressorStatus" role="status">Waiting for saved audio settings.</p>'
+                         '<div class="audio-custom-grid">' + custom + '</div></details>')
         if not rows:
             continue
         extra = ""
@@ -618,9 +640,15 @@ SCRIPT = r"""<script>
     get("audioEqNext")?.addEventListener("click",()=>eqStep(1));
   }
   function syncPreset(){
-    const details=get("audioPresetDetails"),preset=get("audioSetting-compressor_preset"),profile=get("audioSetting-audio");
+    const details=get("audioPresetDetails"),preset=get("audioSetting-compressor_preset");
+    const profile=get("hostSetting-audio"),saved=get("hostSetting-compressor_preset");
+    const show=!!preset&&!preset.disabled&&!!saved&&!saved.disabled&&profile?.value==="dialogue"&&!shaping.hidden;
+    text(get("audioCustomCompressorStatus"),shaping.hidden||!saved||saved.disabled||!profile||profile.disabled?
+      "Waiting for saved audio settings.":profile.value!=="dialogue"?
+      "You can edit the saved Custom values; they are inactive outside the Dialogue profile.":
+      saved.value!=="custom"?"You can edit the saved Custom values; select Custom to apply them on the next cast.":
+      "Custom selected. Edits apply on the next cast or encoder restart.");
     if(!details)return;
-    const show=!!preset&&!preset.disabled&&profile?.value==="dialogue"&&!shaping.hidden;
     const selected=show?get("audioPreset-"+preset.value):null;
     flag(details,"hidden",!selected);
     for(const row of details.querySelectorAll(".audio-preset-summary"))flag(row,"hidden",row!==selected);
@@ -628,15 +656,20 @@ SCRIPT = r"""<script>
     for(const slot of ["A","B"]){
       const held=slots[slot],option=held&&[...preset.options].find(o=>o.value===held);
       text(get("audioAb"+slot+"Load"),slot+": "+(option?option.textContent:"empty"));
-      flag(get("audioAb"+slot+"Load"),"disabled",!option);
+      flag(get("audioAb"+slot+"Load"),"disabled",!show||!option);
+      flag(get("audioAb"+slot+"Store"),"disabled",!show);
     }
   }
   // Preset navigation drives the real compressor_preset setting; A/B slots hold
   // preset names for this page only and nothing is saved until one is loaded.
   const slots={A:null,B:null};
+  function presetUsable(){
+    const host=get("hostSettingsControls"),profile=get("hostSetting-audio"),preset=get("hostSetting-compressor_preset");
+    return shown()&&!!host&&!host.hidden&&!!profile&&!profile.disabled&&profile.value==="dialogue"&&!!preset&&!preset.disabled;
+  }
   function choosePreset(value){
     const mine=get("audioSetting-compressor_preset"),real=mine&&get(mine.dataset.audioMirror);
-    if(!mine||mine.disabled||!real||real.disabled||mine.value===value)return;
+    if(!presetUsable()||!mine||mine.disabled||!real||real.disabled||mine.value===value)return;
     if(![...mine.options].some(o=>o.value===value))return;
     mine.value=value;fire(mine,"change");
   }
@@ -648,7 +681,7 @@ SCRIPT = r"""<script>
   get("audioPresetPrev")?.addEventListener("click",()=>stepPreset(-1));
   get("audioPresetNext")?.addEventListener("click",()=>stepPreset(1));
   for(const slot of ["A","B"]){
-    get("audioAb"+slot+"Store")?.addEventListener("click",()=>{slots[slot]=get("audioSetting-compressor_preset")?.value||null;request()});
+    get("audioAb"+slot+"Store")?.addEventListener("click",()=>{if(!presetUsable())return;slots[slot]=get("hostSetting-compressor_preset").value||null;request()});
     get("audioAb"+slot+"Load")?.addEventListener("click",()=>{if(slots[slot])choosePreset(slots[slot])});
   }
 
