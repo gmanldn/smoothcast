@@ -9,9 +9,10 @@ from __future__ import annotations
 
 from typing import Mapping
 
-# Maintained list: add a guard only when a static drift class reddened develop after
-# merge, and drop one when it stops being cheap. Each file is static (source text,
-# ASTs, lint baselines) and the whole set runs in seconds. agent.py ship runs exactly these.
+# Maintained list: add a guard when a drift or deterministic offline regression reddens
+# develop after merge, and drop one when it stops being cheap. Tests use source text,
+# ASTs, lint baselines, or synthetic inputs only; the whole set runs in seconds.
+# agent.py ship runs exactly these.
 EARLY_WARNING_TESTS = tuple("tests/" + name for name in (
     "test_sync_pyproject.py", "test_installed_artifact_contract.py", "test_openapi_contract.py",
     "test_raw_threads.py", "test_no_raw_replace.py", "test_store.py",
@@ -23,8 +24,10 @@ EARLY_WARNING_TESTS = tuple("tests/" + name for name in (
     # only after merge when it was left out (B023 hit, Windows-only breakage).
     "test_ruff_baselines.py", "test_windows_portability_lint.py",
     # #6365/#6368: a SQLite import cycle escaped to develop qualification.
-    "test_module_import_graph.py", "test_import_cycles.py", "test_sqlite_inventory.py"))
-MAX_EARLY_WARNING_TESTS = 19
+    "test_module_import_graph.py", "test_import_cycles.py", "test_sqlite_inventory.py",
+    # #7259/#7075: synthetic offline updater validation caught stale memoized ancestry.
+    "test_managed_fetch.py"))
+MAX_EARLY_WARNING_TESTS = 20
 REQUIRED_HOSTED_CHECKS = ("Fresh develop and release identity",)
 REQUIRED_CHECK_MAX_MINUTES = 5
 _PROMOTION_WORDS = ("qualify", "promot", "reserv", "ci_blocked")

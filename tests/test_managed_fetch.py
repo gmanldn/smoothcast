@@ -115,6 +115,7 @@ def test_tip_and_forward_ancestry_come_from_github():
 
 def test_installed_updater_works_with_no_git_and_no_checkout(tmp_path, monkeypatch):
     """Tip, stage and forward re-validation succeed with git absent from the machine."""
+    monkeypatch.setattr(A, "_FORWARD_PROVEN", set())
     net = Net()
     monkeypatch.setattr(mf, "default_open", net)
     assert A.latest_tip(run=no_git) == TIP
@@ -123,9 +124,12 @@ def test_installed_updater_works_with_no_git_and_no_checkout(tmp_path, monkeypat
     stage = A.stage_installed(tmp_path, TIP)
     assert (stage / "sc.py").is_file()
     assert A.validate_staged(stage, TIP, OLD)
-    # A proven pair is memoised (#6947); forget it so the changed history is judged afresh.
-    monkeypatch.setattr(A, "_FORWARD_PROVEN", set())
+    # Exact commit ancestry is immutable and the positive proof is memoised (#6947).
     net.status = "behind"
+    assert A.validate_staged(stage, TIP, OLD)
+    # Clear that proof to test a fresh, changed GitHub history without leaking
+    # the previous assertion's process-global cache into the next case (#7259).
+    monkeypatch.setattr(A, "_FORWARD_PROVEN", set())
     assert not A.validate_staged(stage, TIP, OLD)
 
 
