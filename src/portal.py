@@ -79,6 +79,7 @@ import portal_accents
 import portal_mesh_panel
 import portal_network_panel
 import portal_pool
+import portal_share_http
 import portal_survey
 import portal_survey_panel
 import portal_audio_panel
@@ -1791,6 +1792,8 @@ class _Handler(BaseHTTPRequestHandler):
         return self._send(200, {"ok": True, "files": files})
 
     _ROUTED_GET = {
+        "share_download": lambda self, path: portal_share_http.route(self, "GET", path),
+        "share_pull_status": lambda self, path: portal_share_http.pull_status(self, path),
         "export_bundle": lambda self, path: self._get_export(),
         "libraries": lambda self, path: portal_library_http.libraries(self),
         "search_stream": lambda self, path: self._search_stream(),
@@ -1906,6 +1909,18 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"ok": True, **target})
             except PortalRequestError as exc:
                 return self._exception_error(exc)
+        if handler_name == "share_create":
+            try:
+                return portal_share_http.create(self, self._body())
+            except PortalRequestError as exc:
+                return self._exception_error(exc)
+        if handler_name == "share_pull":
+            try:
+                return portal_share_http.pull_start(self, self._body())
+            except PortalRequestError as exc:
+                return self._exception_error(exc)
+        if handler_name == "share_pull_pause":
+            return portal_share_http.pull_pause(self, path)
         if handler_name == "upload_probe":
             try:
                 body = self._body()

@@ -21,7 +21,7 @@ def source_routes() -> set[str]:
     for name in SOURCES:
         text = (ROOT / "src" / name).read_text(encoding="utf-8")
         for match in re.finditer(
-                r'''["'`](\^?/(?:api|mesh)/[^"'`\s?\\)]*|/companion(?:/[\w.-]+)?|/screen|/nodes|/silence\.wav)''', text):
+            r'''["'`](\^?/(?:api|mesh|share)/[^"'`\s?\\)]*|/companion(?:/[\w.-]+)?|/screen|/nodes|/silence\.wav)''', text):
             found.add(re.split(r"\(", match.group(1).lstrip("^"))[0])
     return {route for route in found if "*" not in route}  # docstring wildcards are prose, not routes
 
@@ -229,6 +229,8 @@ def test_every_authenticated_dispatch_route_requires_a_capability():
               ("POST", "/api/uploads/"): "/api/uploads/id/complete",
               ("PUT", "/api/uploads/"): "/api/uploads/id",
               ("DELETE", "/api/uploads/"): "/api/uploads/id",
+              ("GET", "/api/share/pull/"): "/api/share/pull/" + "1" * 24,
+              ("POST", "/api/share/pull/"): "/api/share/pull/" + "1" * 24 + "/pause",
               ("GET", "/api/screens/"): "/api/screens/id",
               ("POST", "/api/screens/"): "/api/screens/id/command",
               ("DELETE", "/api/screens/"): "/api/screens/id",

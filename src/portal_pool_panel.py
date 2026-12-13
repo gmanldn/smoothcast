@@ -18,6 +18,12 @@ def panel_html() -> str:
 _PANEL = STYLE + r"""
 <section id="mediaPanel" aria-labelledby="mediaHeading"><div class="room-heading"><h2 id="mediaHeading" tabindex="-1">Media</h2><span id="mediaTotal" class="muted" title="Known media across the room; availability depends on the computers holding it."></span></div>
 <p class="section-desc">Shared libraries and upload history across your mesh. <a id="mediaBrowseFolders" href="#libraries" title="Open the shared library folder browser in Find.">Browse by folder</a></p>
+<button type="button" id="smartShareOpen" class="secondary" title="Choose any file to store and share by a LAN link or QR code.">Smart Share…</button>
+<div class="smart-share-import"><label for="smartShareImportUrl">Add a LAN share to this computer</label>
+<input id="smartShareImportUrl" type="url" inputmode="url" autocomplete="off" maxlength="2048" placeholder="Paste a SmoothCast share link">
+<button type="button" id="smartShareImport">Add to this Media pool</button>
+<button type="button" id="smartShareImportPause" class="secondary" hidden>Pause</button>
+<p id="smartShareImportStatus" class="field-hint" role="status" aria-live="polite">The source computer sends directly to this one. Progress is saved after each verified chunk.</p></div>
 <div id="smartUploadBox" role="region" aria-labelledby="smartUploadHeading"><h3 id="smartUploadHeading">Smart Upload</h3>
 <p class="field-hint">Select or drop video and audio files. Verify and store on this SmoothCast computer without changing the queue or TV.</p>
 <div class="smart-upload-actions"><input id="smartUploadFiles" type="file" multiple accept=".mp4,.m4v,.mkv,.mov,.avi,.webm,.ts,.mpeg,.mpg,.wmv,.mp3,.aac,.m4a,.flac,.ogg,.opus,.wav,.aiff,.aif,.m2ts,.mts,.vob,.flv,.ogv,.3gp,.3g2,.wma,.oga,.mka" aria-label="Choose media files for Smart Upload" title="Choose files for verified storage without playback.">
@@ -25,7 +31,8 @@ _PANEL = STYLE + r"""
 <button type="button" id="smartUploadPause" class="secondary" hidden title="Pause this transfer; resume from the saved position on the SmoothCast computer.">Pause</button>
 <button type="button" id="smartUploadForget" class="secondary" hidden title="Forget this selection; unfinished files on the SmoothCast computer may be kept temporarily.">Forget selection</button></div>
 <progress id="smartUploadProgress" max="100" value="0" aria-label="Smart Upload received percentage"></progress>
-<p id="smartUploadStatus" class="field-hint" role="status" aria-live="polite">Choose video or audio files to store without playing.</p></div>
+<p id="smartUploadStatus" class="field-hint" role="status" aria-live="polite">Choose video or audio files to store without playing.</p>
+<div id="smartShareResults" hidden><ul id="smartShareLinks" aria-label="Created Smart Share links"></ul></div></div>
 <div id="mediaAsks" aria-live="polite"></div>
 <div id="mediaNodes" class="media-nodes" role="list" aria-label="Computers sharing media"></div>
 <div class="media-bar"><div class="media-tabs" role="tablist" aria-label="Media type">
@@ -88,6 +95,18 @@ _PANEL = STYLE + r"""
   function action(item){
     const b=el("button","tiny secondary");b.type="button";
     if(item.source==="shared"){
+      if(item.storage_only){
+        if(item.state==="not_local"&&item.mine){
+          b.textContent="Reselect file";b.title="Choose the original file again; this item has no local bytes.";
+          b.addEventListener("click",()=>{pendingReselectShareId=item.id;$("smartShareOpen").click()});return b;
+        }
+        if(item.state==="ready"&&(item.kind==="video"||item.kind==="music")){
+          b.className="tiny";b.textContent="Add to Up Next";b.title="Add this verified shared media to the waiting queue without replacing current playback.";
+          b.setAttribute("aria-label","Add "+item.title+" to Up Next");
+          b.addEventListener("click",()=>act(b,{action:"play",id:item.id},()=>{b.textContent="Added"}));return b;
+        }
+        return null;
+      }
       if(item.state==="ready"){
         b.className="tiny";b.textContent="Add to Up Next";b.title="Add this available upload to the waiting queue without replacing current playback.";b.setAttribute("aria-label","Add "+item.title+" to Up Next");
         b.addEventListener("click",()=>act(b,{action:"play",id:item.id},()=>{b.textContent="Added"}));

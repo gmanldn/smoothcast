@@ -62,6 +62,11 @@ class RangeSession:
                 self._condition.wait(remaining)
             return not self._closed and time.monotonic() - self._last_poll <= within
 
+    def is_serving(self, within: float = SERVING_WINDOW) -> bool:
+        """Nonblocking heartbeat check for mesh/RPC callbacks."""
+        with self._condition:
+            return not self._closed and bool(self._last_poll) and time.monotonic() - self._last_poll <= within
+
     def read(self, pos: int, n: int, *, wait: float = 10.0, stall: float = 30.0) -> bytes:
         """``PartialFile.index`` adapter: one browser-served block at *pos*."""
         return self.source.read(pos, n, wait=wait, stall=stall)

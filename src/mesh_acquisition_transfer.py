@@ -53,7 +53,7 @@ class TransferServer:
             raise ValueError("bind_ip must be a private LAN IPv4 address")
         self._clock = clock
         self._lock = threading.Lock()
-        self._tickets: dict[str, tuple[str, Path, int, float]] = {}  # job -> (token, file, size, expiry)
+        self._tickets: dict[str, tuple[str, object, int, float, str | None]] = {}  # job -> (token, source, size, expiry, peer IP)
         self._slots = threading.BoundedSemaphore(MAX_CONCURRENT)
         self._active_transfers = 0
         self._bytes_sent = 0
@@ -84,10 +84,10 @@ class TransferServer:
                 if not mesh_model.is_lan_address(self.client_address[0]):
                     return self._fail(403)
                 match = _PATH.fullmatch(self.path)
-                entry = outer._lookup(match.group(1), match.group(2)) if match else None
+                entry = outer._lookup(match.group(1), match.group(2), self.client_address[0]) if match else None
                 if entry is None:
                     return self._fail(404)  # unknown job, wrong token and expiry are indistinguishable
-                path, size = entry
+                source, size = entry
                 job, token = match.group(1), match.group(2)
                 start = 0
                 requested = self.headers.get("Range")
@@ -101,20 +101,29 @@ class TransferServer:
                 with outer._lock:
                     outer._active_transfers += 1
                 try:
-                    with open(path, "rb") as stream:
+                    stream = open(source, "rb") if isinstance(source, Path) else None
+                    if stream is not None:
                         stream.seek(start)
-                        self.send_response(206 if requested else 200)
-                        self.send_header("Content-Type", "application/octet-stream")
-                        self.send_header("Content-Length", str(size - start))
-                        if requested:
-                            self.send_header("Content-Range", f"bytes {start}-{size - 1}/{size}")
-                        self.send_header("Cache-Control", "no-store")
-                        self.send_header("Connection", "close")
-                        self.end_headers()
-                        remaining = size - start
+                    self.send_response(206 if requested else 200)
+                    self.send_header("Content-Type", "application/octet-stream")
+                    self.send_header("Content-Length", str(size - start))
+                    if requested:
+                        self.send_header("Content-Range", f"bytes {start}-{size - 1}/{size}")
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    remaining, offset = size - start, start
+                    try:
                         while remaining > 0 and outer._ticket_current(job, token):
-                            chunk = stream.read(min(SEND_CHUNK, remaining))
-                            if not chunk or not outer._pacer.admit(len(chunk), outer._closing.wait):
+                            requested_size = min(SEND_CHUNK, remaining)
+                            try:
+                                chunk = (stream.read(requested_size) if stream is not None
+                                         else source.read(offset, requested_size))
+                            except Exception:  # noqa: BLE001 - unavailable live source ends this ticket
+                                break
+                            if (not isinstance(chunk, bytes) or not chunk
+                                    or len(chunk) > requested_size
+                                    or not outer._pacer.admit(len(chunk), outer._closing.wait)):
                                 break
                             if not outer._ticket_current(job, token):
                                 break
@@ -122,6 +131,10 @@ class TransferServer:
                             with outer._lock:
                                 outer._bytes_sent += len(chunk)
                             remaining -= len(chunk)
+                            offset += len(chunk)
+                    finally:
+                        if stream is not None:
+                            stream.close()
                 except OSError:
                     pass
                 finally:
@@ -156,11 +169,31 @@ class TransferServer:
         """Attach the current mesh owner's nonblocking observation reader."""
         self._control_pressure = read
 
-    def register(self, job: str, path: Path, size: int) -> str:
-        """Offer exactly this file for this job; returns the ticket token."""
+    def register(self, job: str, path: Path, size: int, *, recipient_ip: str | None = None) -> str:
+        """Offer exactly this file for one job, optionally scoped to its peer IP."""
+        if (not isinstance(job, str) or re.fullmatch(r"[A-Za-z0-9_-]{8,64}", job) is None
+                or type(size) is not int or size <= 0
+                or (recipient_ip is not None and not mesh_model.is_lan_address(recipient_ip))):
+            raise ValueError("invalid acquisition transfer ticket")
+        path = Path(path)
+        info = path.lstat()
+        if path.is_symlink() or not path.is_file() or info.st_size != size:
+            raise ValueError("source file does not match the offered size")
         token = secrets.token_urlsafe(24)
         with self._lock:
-            self._tickets[job] = (token, Path(path), size, self._clock() + TICKET_SECONDS)
+            self._tickets[job] = (token, path, size, self._clock() + TICKET_SECONDS, recipient_ip)
+        return token
+
+    def register_source(self, job: str, source, size: int, *, recipient_ip: str) -> str:
+        """Offer a bounded random-access source (for a live browser file) to one peer."""
+        if (not isinstance(job, str) or re.fullmatch(r"[A-Za-z0-9_-]{8,64}", job) is None
+                or type(size) is not int or size <= 0
+                or not callable(getattr(source, "read", None))
+                or not mesh_model.is_lan_address(recipient_ip)):
+            raise ValueError("invalid acquisition source ticket")
+        token = secrets.token_urlsafe(24)
+        with self._lock:
+            self._tickets[job] = (token, source, size, self._clock() + TICKET_SECONDS, recipient_ip)
         return token
 
     def revoke(self, job: str) -> None:
@@ -177,19 +210,23 @@ class TransferServer:
             entry = self._tickets.get(job)
             return entry is not None and hmac.compare_digest(entry[0], token)
 
-    def _lookup(self, job: str, token: str) -> tuple[Path, int] | None:
+    def _lookup(self, job: str, token: str, requester_ip: str | None = None) -> tuple[Path, int] | None:
         with self._lock:
             entry = self._tickets.get(job)
-        if entry is None or self._clock() > entry[3] or not hmac.compare_digest(entry[0], token):
+        if (entry is None or self._clock() > entry[3] or not hmac.compare_digest(entry[0], token)
+                or (entry[4] is not None and entry[4] != requester_ip)):
             return None
-        path, size = entry[1], entry[2]
-        try:
-            info = path.lstat()
-        except OSError:
+        source, size = entry[1], entry[2]
+        if isinstance(source, Path):
+            try:
+                info = source.lstat()
+            except OSError:
+                return None
+            if info.st_size != size or source.is_symlink() or not source.is_file():
+                return None
+        elif not callable(getattr(source, "read", None)):
             return None
-        if info.st_size != size or path.is_symlink():
-            return None
-        return path, size
+        return source, size
 
     def close(self) -> None:
         self._closing.set()
