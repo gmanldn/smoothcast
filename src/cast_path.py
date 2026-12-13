@@ -137,8 +137,9 @@ class CastPathMixin:
         audio_track = requested_audio if type(requested_audio) is int and requested_audio >= 0 else -1
         learned = receiver_memory.ReceiverMemory(CONFIG_DIR / receiver_memory.STATE_NAME)
         picture_config = picture_adjustments.for_path(cfg, path)
-        master_filters = (streamer.master_strip_filters(typed.audio)
-                          if typed.audio.strip_mode == "manual" else [])
+        master_filters = (streamer.eq_filters(typed.audio)  # a saved EQ needs the encoder too (#6224)
+                          + (streamer.master_strip_filters(typed.audio)
+                             if typed.audio.strip_mode == "manual" else []))
         use_direct = (
             not master_filters and bool(cfg["direct"]) and cfg["audio"] == "original"
             and speed == 1.0 and rotation == 0 and audio_track < 0 and not adelay
