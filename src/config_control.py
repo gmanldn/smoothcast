@@ -143,7 +143,7 @@ def sanitise_config(raw: object, defaults: dict) -> dict:
                                 and -subtitle_delay.LIMIT_MS <= selection <= subtitle_delay.LIMIT_MS):
                             clean[path] = selection
                     elif key == "audio_delay_by_file":
-                        if (type(selection) is int and selection != 0
+                        if (type(selection) is int
                                 and -audio_delay.LIMIT_MS <= selection <= audio_delay.LIMIT_MS):
                             clean[path] = selection
                     elif key == "picture_by_file":

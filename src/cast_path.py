@@ -127,7 +127,7 @@ class CastPathMixin:
             self._cast_preflight_failed(reason)
             return reason
         delay = subtitle_delay.get(cfg, path)
-        adelay = audio_delay.get(cfg, path)
+        adelay = audio_delay.get(cfg, path, typed.audio.audio_sync_ms)
         preset = subtitle_style.from_config(cfg)
         speed = typed.playback.speed
         rotation = streamer.normalize_rotation(cfg.get("rotation", 0))
