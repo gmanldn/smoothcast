@@ -26,10 +26,13 @@ import uuid
 import wave
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent / "ci"))
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+import paths  # noqa: E402
+
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import temp_base  # noqa: E402
 
-ROOT = Path(__file__).resolve().parents[1]
 PIN = "246810"
 BLOCKED_GI = 'raise ImportError("gi is blocked: the headless service must run without GTK")\n'
 
@@ -162,7 +165,7 @@ class Sandbox:
         # A private HLS port: the engine otherwise reuses a healthy streamer on the
         # shared default port (another checkout's daemon), which 404s our media.
         self.hls_port = free_port()
-        cfg = self.root / "config" / "cast-control"
+        cfg = self.root / "config" / paths.APP_DIR
         cfg.mkdir()
         config = {"hls_port": self.hls_port} if mesh else {
             "hls_port": self.hls_port, "mesh_enabled": False}
@@ -211,7 +214,7 @@ class Sandbox:
     @property
     def socket_path(self) -> Path:
         if sys.platform == "win32":
-            return self.root / "data" / "cast-control" / "runtime" / "core.sock"
+            return self.root / "data" / paths.APP_DIR / "runtime" / "core.sock"
         return self.root / "run" / "smoothcast" / "core.sock"
 
     def start_service(self, receiver_port: int) -> subprocess.Popen:
@@ -284,7 +287,7 @@ def describe_failure(sandbox: Sandbox, proc: subprocess.Popen, receiver) -> str:
                      + Path(err).read_text("utf-8", "replace")[-3000:])
     # Windows' HLS cache can live under the isolated home instead of XDG_CACHE_HOME.
     # The backend traceback is written to errors.log rather than stderr.
-    logs = [sandbox.root / "config" / "cast-control" / "errors.log"]
+    logs = [sandbox.root / "config" / paths.APP_DIR / "errors.log"]
     logs.extend(sorted(sandbox.root.rglob("server.log"))[:3])
     for log in logs:
         try:
