@@ -1,5 +1,7 @@
 """Final shared branding, queue workspace and update presentation layers."""
 
+from portal_pane_identity_css import CSS as PANE_IDENTITY_CSS
+
 # Owner queue and update refinement (#4167); preserve pinned transfer rows.
 CSS = """
 #queuePanel #queue{gap:var(--sc-space-xs);border:0;margin:var(--sc-space-sm) 0}
@@ -423,9 +425,8 @@ CSS += r"""
   padding:var(--sc-space-sm) 0;border:0;background:none;box-shadow:none
 }
 #dashboard #roomIdentityPrefix{flex:none;font-size:1rem;font-weight:400;color:var(--on-nav);white-space:nowrap}
-/* The room name itself carries the highlight: bold letters with a soft green glow, no box. */
-#dashboard #homePanel #homeHeading{margin:0;min-width:0;font-size:clamp(1.15rem,2.8vw,1.75rem);font-weight:850;line-height:1.2;overflow-wrap:anywhere;
-  color:var(--text);text-shadow:0 0 1px var(--room-glow),0 0 6px var(--room-glow),0 0 14px color-mix(in srgb,var(--room-glow) 55%,transparent)}
+/* Shared title typography is applied last, below. Keep the Live geometry. */
+#dashboard #homePanel #homeHeading{margin:0;min-width:0;line-height:1.2;overflow-wrap:anywhere}
 /* Keep screen-reader heading focus on join/navigation without painting a box around static text.
    The interactive rename link retains its own visible keyboard focus indicator. */
 #dashboard #homePanel #homeHeading:focus{outline:none}
@@ -466,3 +467,6 @@ CSS += r"""
  #dashboard>nav a{flex:1 0 44px;justify-content:flex-start;align-items:center;min-height:44px;padding:var(--sc-space-xs) var(--sc-space-sm);font-size:1rem;white-space:normal;overflow-wrap:anywhere}
 }
 """
+
+# Apply the same typography to every pane identity after rail/layout rules.
+CSS += PANE_IDENTITY_CSS
