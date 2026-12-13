@@ -343,12 +343,66 @@ def record_candidate_identity(stage_root: Path, sha: str, stage: Path) -> None:
     _write_stage_state(stage_root, state)
 
 
+PANES_TIMEOUT_S = 10.0
+PANES_MAX_BYTES = 4096
+_PANE_NAME = re.compile(r"[a-z0-9_]{1,32}")
+_PANE_BUILD = re.compile(r"[0-9a-f]{12}")
+
+
+def candidate_panes(stage: Path, *, run=subprocess.run) -> dict | None:
+    """Per-pane build ids of a staged tree for the silent-update splash, or None.
+
+    Advisory display data only: it never gates activation, and any failure
+    (timeout, non-zero exit, oversize or malformed output) means "show the splash".
+    """
+    import json
+    src = str(Path(stage) / "src")
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "PYTHON"))}
+    env["PYTHONPATH"] = src
+    try:
+        done = run([sys.executable, "-m", "portal_pane_builds"], cwd=src, env=env,
+                   capture_output=True, text=True, timeout=PANES_TIMEOUT_S, check=False,
+                   stdin=subprocess.DEVNULL)
+        text = done.stdout
+        if done.returncode != 0 or not isinstance(text, str) or len(text) > PANES_MAX_BYTES:
+            return None
+        data = json.loads(text)
+    except (OSError, ValueError, RecursionError, subprocess.SubprocessError):
+        return None
+    if not isinstance(data, dict) or set(data) != {"schema", "panes"}:
+        return None
+    schema, panes = data["schema"], data["panes"]
+    if (type(schema) is not int or not isinstance(panes, dict) or len(panes) > 6
+            or not all(isinstance(k, str) and _PANE_NAME.fullmatch(k) and isinstance(v, str)
+                       and _PANE_BUILD.fullmatch(v) for k, v in panes.items())):
+        return None
+    return {"schema": schema, "panes": dict(panes)}
+
+
+def record_candidate_panes(stage_root: Path, sha: str, stage: Path, *, run=subprocess.run) -> None:
+    """Store ``candidate_panes`` on the current stage state; omit it on any failure."""
+    state = _stage_state(stage_root)
+    if state.get("commit") != sha:
+        return
+    panes = candidate_panes(stage, run=run)
+    if panes is None:
+        if "candidate_panes" not in state:
+            return
+        state.pop("candidate_panes")
+    else:
+        state["candidate_panes"] = panes
+    _write_stage_state(stage_root, state)
+
+
 def _record_stage_scope(stage_root: Path, sha: str, stage: Path, installed: Path) -> None:
     """Compute and persist the scope and identity once per newly staged candidate."""
     record_candidate_identity(stage_root, sha, stage)
     state = _stage_state(stage_root)
     if state.get("commit") != sha:
         return
+    if "candidate_panes" not in state:
+        record_candidate_panes(stage_root, sha, stage)
+        state = _stage_state(stage_root)
     _, running_commit = _running_tree(Path(installed))
     existing = state.get("restart_scope")
     if (isinstance(existing, dict) and existing.get("scope_for") == sha
