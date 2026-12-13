@@ -345,7 +345,7 @@ def record_candidate_identity(stage_root: Path, sha: str, stage: Path) -> None:
 
 PANES_TIMEOUT_S = 10.0
 PANES_MAX_BYTES = 4096
-_PANE_NAME = re.compile(r"[a-z0-9_]{1,32}")
+_PANE_NAME = re.compile(r"\*|[A-Za-z0-9_]{1,32}")  # core "*" or a camelCase pane id
 _PANE_BUILD = re.compile(r"[0-9a-f]{12}")
 
 
