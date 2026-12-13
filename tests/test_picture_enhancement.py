@@ -124,3 +124,28 @@ def test_real_ffmpeg_gpu_probe_answers_without_raising():
     status = picture.gpu_enhancement_status(shutil.which("ffmpeg"))
     assert isinstance(status.available, bool)
     assert status.available or status.reason
+
+
+def test_enhancement_preset_is_typed_per_film_and_hostile_values_mean_off():
+    from src import picture_adjustments as pa
+    assert pa.enhancement_preset(None, "/a.mkv") == "off"
+    cfg = {"picture_enhancement": "denoise",
+           "picture_by_file": {"/b.mkv": {"picture_enhancement": "restore"},
+                               "/c.mkv": {"picture_enhancement": "bogus"},
+                               "/d.mkv": {"picture_enhancement": ["sharpen"]}}}
+    assert pa.enhancement_preset(cfg, "/a.mkv") == "denoise"
+    assert pa.enhancement_preset(cfg, "/b.mkv") == "restore"
+    assert pa.enhancement_preset(cfg, "/c.mkv") == "denoise"   # unknown preset never overrides
+    assert pa.enhancement_preset(cfg, "/d.mkv") == "denoise"
+    assert pa.enhancement_preset({"picture_enhancement": 3}, None) == "off"
+
+
+def test_direct_play_only_when_no_colour_or_enhancement_is_requested():
+    from src import picture_adjustments as pa
+    assert pa.direct_play_allowed(None, "/a.mkv")
+    assert pa.direct_play_allowed({"picture_enhancement": "off"}, "/a.mkv")
+    assert not pa.direct_play_allowed({"picture_enhancement": "sharpen"}, "/a.mkv")
+    assert not pa.direct_play_allowed({"picture_contrast": 1.2}, "/a.mkv")
+    cfg = {"picture_by_file": {"/b.mkv": {"picture_enhancement": "deband"}}}
+    assert pa.direct_play_allowed(cfg, "/a.mkv")
+    assert not pa.direct_play_allowed(cfg, "/b.mkv")
