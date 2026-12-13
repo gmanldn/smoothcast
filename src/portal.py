@@ -1885,6 +1885,31 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._exception_error(exc)
         return self._error(404, "Not found")
 
+    def _room_rename_reply(self, token, participant_id, name):
+        """Run the rename and return the reply to send; never sends while the save lock is held."""
+        try:
+            renamed = self.server.dispatch("room_rename", {
+                "name": name, "_portal_auth_key": self.server._session_key(token or ""),
+            })
+            if isinstance(renamed, dict):
+                saved_name = renamed.get("name")
+                confirm = self.server.confirm_room_name
+                if confirm is not None:
+                    # Wait here on the HTTP worker, never on the owner loop.
+                    if not isinstance(saved_name, str) or not confirm(saved_name):
+                        return lambda: self._error(503, "Room name save not confirmed. Retry before restarting.")
+                    # A concurrently superseded rename is not a success.
+                    if not self.server.session_is_host(token):
+                        return lambda: self._error(401, "Session expired")
+                self.server.room.set_name(saved_name)
+        except (PortalRequestError, portal_room.RoomError) as exc:
+            return lambda exc=exc: self._exception_error(exc)
+        except OSError:
+            return lambda: self._error(500, "Could not save the room name")
+        room = self.server.room.snapshot(participant_id)
+        room["can_rename"] = True
+        return lambda: self._send(200, {"ok": True, "room": room})
+
     def do_POST(self) -> None:  # noqa: N802
         # The companion extension has its own origin rule; see portal_sender_http.
         if portal_sender_http.route(self, "POST", self._path()):
@@ -2186,31 +2211,14 @@ class _Handler(BaseHTTPRequestHandler):
             # publish an earlier label over a newer one.
             if not self.server._room_rename_lock.acquire(blocking=False):
                 return self._error(409, "Another room name save is in progress. Retry shortly.")
+            # Decide under the lock, reply after releasing it: the client sees the
+            # response the moment it is sent, and an immediate retry must not find
+            # the lock still held by this handler (409).
             try:
-                try:
-                    renamed = self.server.dispatch("room_rename", {
-                        "name": name, "_portal_auth_key": self.server._session_key(token or ""),
-                    })
-                    if isinstance(renamed, dict):
-                        saved_name = renamed.get("name")
-                        confirm = self.server.confirm_room_name
-                        if confirm is not None:
-                            # Wait here on the HTTP worker, never on the owner loop.
-                            if not isinstance(saved_name, str) or not confirm(saved_name):
-                                return self._error(503, "Room name save not confirmed. Retry before restarting.")
-                            # A concurrently superseded rename is not a success.
-                            if not self.server.session_is_host(token):
-                                return self._error(401, "Session expired")
-                        self.server.room.set_name(saved_name)
-                except (PortalRequestError, portal_room.RoomError) as exc:
-                    return self._exception_error(exc)
-                except OSError:
-                    return self._error(500, "Could not save the room name")
-                room = self.server.room.snapshot(participant_id)
-                room["can_rename"] = True
-                return self._send(200, {"ok": True, "room": room})
+                reply = self._room_rename_reply(token, participant_id, name)
             finally:
                 self.server._room_rename_lock.release()
+            return reply()
         if handler_name == "host_receivers":
             return portal_host_receivers.respond(self, body)
         if handler_name == "room_access":
