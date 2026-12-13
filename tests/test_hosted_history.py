@@ -4,8 +4,8 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
-import hosted_history as hh  # noqa: E402
-import result_cache as rc  # noqa: E402
+import hosted_history as hh
+import result_cache as rc
 
 SHA = "a" * 40
 REPO = hh.REPOSITORY
