@@ -13,7 +13,6 @@ was away. Nothing here downloads, queues or plays media.
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -23,25 +22,13 @@ import time
 from typing import Callable
 
 import store
+from share_ledger_text import MAX_NAME, MAX_PERSON, _text, entry_id  # noqa: F401 (re-exported)
 
 VERSION = 1
 MAX_ENTRIES = 500
 MAX_WANTS = 200
-MAX_NAME = 255
-MAX_PERSON = 48
 STATES = ("receiving", "complete", "incomplete", "not_local")
 FILE_NAME = ".share-ledger.json"
-
-
-def entry_id(upload_id: str) -> str:
-    """Opaque public id; the upload handle itself is a bearer-style secret."""
-    return hashlib.sha256(f"share:{upload_id}".encode("utf-8")).hexdigest()[:20]
-
-
-def _text(value: object, limit: int) -> str:
-    if not isinstance(value, str):
-        return ""
-    return "".join(ch for ch in value if ord(ch) >= 32)[:limit].strip()
 
 
 class ShareLedger:

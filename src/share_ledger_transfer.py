@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 import secrets
 
-import share_ledger as ledger
+import share_ledger_text as ledger
 
 
 def clean_fields(row: dict, upload_id: str) -> dict:
