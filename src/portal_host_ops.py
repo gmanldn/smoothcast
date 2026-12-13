@@ -14,6 +14,7 @@ from typing import Callable, Protocol
 from portal_errors import PortalRequestError
 import settings_catalog
 import dialogue_compressor
+import parametric_eq
 
 HOST_ONLY_SETTINGS = "Only the host computer can change these settings"
 
@@ -76,9 +77,29 @@ def _restore_compressor(cfg: dict, snapshot: dict, *, save: Callable[[dict], obj
     return settings_catalog.host_setting_values(cfg)
 
 
+def _restore_eq(cfg: dict, snapshot: dict, *, save: Callable[[dict], object],
+                effects: HostSettingsEffects) -> dict[str, object]:
+    """Restore the complete EQ state in one save, or reject a stale snapshot."""
+    current = settings_catalog.host_setting_values(cfg)
+    expected = snapshot["expected"]
+    if (current["eq_preset"] != expected["preset"]
+            or current["eq_bands"] != parametric_eq.format_bands(expected["bands"])
+            or current["eq_bypass"] != expected["bypass"]):
+        raise PortalRequestError(409, "EQ settings changed; refresh them before restoring a snapshot")
+    state = snapshot["state"]
+    updates = {"eq_preset": state["preset"], "eq_bands": state["bands"], "eq_bypass": state["bypass"]}
+    candidate = {**cfg, **updates}
+    save(candidate)
+    cfg.update(updates)
+    for key, value in updates.items():
+        effects.widget(key, value)
+    effects.saved()
+    return settings_catalog.host_setting_values(cfg)
+
+
 def settings_update(cfg: dict, payload: dict, *, save: Callable[[dict], object],
                     effects: HostSettingsEffects = NO_EFFECTS) -> dict[str, object]:
-    """Validate and persist one allowlisted setting or a complete compressor snapshot."""
+    """Validate and persist an allowlisted setting or a complete audio snapshot."""
     try:
         key, value = settings_catalog.validate_host_setting(
             payload.get("key"), payload.get("value"))
@@ -86,6 +107,8 @@ def settings_update(cfg: dict, payload: dict, *, save: Callable[[dict], object],
         raise PortalRequestError(400, exc.message) from exc
     if key == "compressor_preset" and isinstance(value, dict):
         return _restore_compressor(cfg, value, save=save, effects=effects)
+    if key == "eq_preset" and isinstance(value, dict):
+        return _restore_eq(cfg, value, save=save, effects=effects)
     cfg[key] = value
     if key == "portal_port":
         cfg["portal_port_custom"] = value != 0

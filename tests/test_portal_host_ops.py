@@ -199,3 +199,115 @@ def test_failed_compressor_snapshot_save_does_not_publish_partial_settings():
     with pytest.raises(OSError):
         portal_host_ops.settings_update(cfg, _compressor_request(cfg), save=fail, effects=fx)
     assert cfg == before and fx.calls == []
+
+
+def _eq_request(cfg, preset="custom", bypass=True):
+    import parametric_eq as eq
+    import settings_catalog
+
+    current = settings_catalog.host_setting_values(cfg)
+    return {"key": "eq_preset", "value": {
+        "state": {"preset": preset, "bands": eq.format_bands(eq.bands_for("speech")), "bypass": bypass},
+        "expected": {"preset": current["eq_preset"], "bands": current["eq_bands"],
+                     "bypass": current["eq_bypass"]},
+    }}
+
+
+@pytest.mark.parametrize("preset,bypass", [("custom", True), ("speech", False), ("flat", True)])
+def test_eq_snapshot_preserves_preset_saved_custom_curve_and_bypass(preset, bypass):
+    import settings_catalog
+
+    cfg, saved, fx = _cfg(), [], _Recorder()
+    payload = _eq_request(cfg, preset, bypass)
+    key, value = settings_catalog.validate_host_setting(payload["key"], payload["value"])
+    assert settings_catalog.validate_host_setting(key, value) == (key, value)
+    result = portal_host_ops.settings_update(cfg, {"key": key, "value": value},
+                                             save=lambda c: saved.append(dict(c)), effects=fx)
+    assert saved == [cfg]
+    assert result["eq_preset"] == preset
+    assert result["eq_bands"] == payload["value"]["state"]["bands"]
+    assert result["eq_bypass"] is bypass
+    assert cfg["quality"] == "auto"
+    assert [c[:2] for c in fx.calls] == [
+        ("widget", "eq_preset"), ("widget", "eq_bands"), ("widget", "eq_bypass"), ("saved",)]
+    assert settings_catalog.host_setting_values({"eq_preset": value})["eq_preset"] == "flat"
+
+
+def test_eq_snapshot_roundtrip_to_empty_saved_custom_curve():
+    cfg, saved = _cfg(), []
+    first = _eq_request(cfg)
+    original = first["value"]["expected"]
+    result = portal_host_ops.settings_update(cfg, first, save=saved.append)
+    restore = {"key": "eq_preset", "value": {
+        "state": original,
+        "expected": {"preset": result["eq_preset"], "bands": result["eq_bands"], "bypass": result["eq_bypass"]},
+    }}
+    result = portal_host_ops.settings_update(cfg, restore, save=saved.append)
+    assert result["eq_preset"] == original["preset"]
+    assert result["eq_bands"] == original["bands"] == ""
+    assert result["eq_bypass"] == original["bypass"]
+    assert len(saved) == 2
+
+
+@pytest.mark.parametrize("fault", ["missing", "extra", "nested", "unknown", "bands", "bypass", "expected"])
+def test_invalid_eq_snapshot_never_mutates_or_saves(fault):
+    cfg, saved, fx = _cfg(), [], _Recorder()
+    before = dict(cfg)
+    payload = _eq_request(cfg)
+    state = payload["value"]["state"]
+    if fault == "missing":
+        state.pop("bands")
+    elif fault == "extra":
+        state["quality"] = "high"
+    elif fault == "nested":
+        state["preset"] = {"state": state.copy()}
+    elif fault == "unknown":
+        state["preset"] = "nonexistent"
+    elif fault == "bands":
+        state["bands"] = "peak 1000 200 1 on"
+    elif fault == "bypass":
+        state["bypass"] = "false"
+    else:
+        payload["value"]["expected"].pop("bypass")
+    with pytest.raises(PortalRequestError) as err:
+        portal_host_ops.settings_update(cfg, payload, save=saved.append, effects=fx)
+    assert err.value.status == 400
+    assert cfg == before and saved == [] and fx.calls == []
+
+
+@pytest.mark.parametrize("changed", ["preset", "bands", "bypass"])
+def test_stale_eq_snapshot_never_mutates_or_saves(changed):
+    import parametric_eq as eq
+
+    cfg, saved, fx = _cfg(), [], _Recorder()
+    payload = _eq_request(cfg)
+    cfg.update({"preset": {"eq_preset": "warm_vocal"},
+                "bands": {"eq_bands": eq.bands_for("warm_vocal")},
+                "bypass": {"eq_bypass": True}}[changed])
+    before = dict(cfg)
+    with pytest.raises(PortalRequestError) as err:
+        portal_host_ops.settings_update(cfg, payload, save=saved.append, effects=fx)
+    assert err.value.status == 409
+    assert cfg == before and saved == [] and fx.calls == []
+
+
+def test_failed_eq_snapshot_save_does_not_publish_partial_settings():
+    cfg, fx = _cfg(), _Recorder()
+    before = dict(cfg)
+
+    def fail(_candidate):
+        raise OSError("disk full")
+
+    with pytest.raises(OSError):
+        portal_host_ops.settings_update(cfg, _eq_request(cfg), save=fail, effects=fx)
+    assert cfg == before and fx.calls == []
+
+
+def test_ordinary_eq_band_update_still_selects_custom():
+    import parametric_eq as eq
+
+    cfg, saved = {"eq_preset": "speech"}, []
+    result = portal_host_ops.settings_update(cfg, {"key": "eq_bands", "value": eq.bands_for("flat")},
+                                             save=saved.append)
+    assert result["eq_preset"] == "custom"
+    assert len(saved) == 1
