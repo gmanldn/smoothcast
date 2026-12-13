@@ -685,6 +685,26 @@ def _compressor_snapshot(value: dict) -> dict:
                          "parameters": _compressor_snapshot_parameters(expected["parameters"])}}
 
 
+def _eq_snapshot_state(value: object) -> dict:
+    """Validate the complete EQ state; nested write envelopes are not states."""
+    if not isinstance(value, dict) or set(value) != {"preset", "bands", "bypass"}:
+        raise HostSettingError("An EQ snapshot needs a preset, bands and bypass state")
+    if not isinstance(value["preset"], str):
+        raise HostSettingError("Choose one of the listed EQ presets")
+    _, preset = validate_host_setting("eq_preset", value["preset"])
+    _, bands = validate_host_setting("eq_bands", value["bands"])
+    _, bypass = validate_host_setting("eq_bypass", value["bypass"])
+    return {"preset": preset, "bands": bands, "bypass": bypass}
+
+
+def _eq_snapshot(value: dict) -> dict:
+    """Validate both sides of an atomic EQ compare-and-set operation."""
+    if set(value) != {"state", "expected"}:
+        raise HostSettingError("An EQ snapshot needs state and expected settings")
+    return {"state": _eq_snapshot_state(value["state"]),
+            "expected": _eq_snapshot_state(value["expected"])}
+
+
 def validate_host_setting(key: object, value: object) -> tuple[str, object]:
     """Validate the host-authorized allowlist and exact value types."""
     if not isinstance(key, str) or key not in HOST_CONTROLS:
@@ -692,6 +712,8 @@ def validate_host_setting(key: object, value: object) -> tuple[str, object]:
     descriptor = HOST_CONTROLS[key]
     if key == "compressor_preset" and isinstance(value, dict):
         return key, _compressor_snapshot(value)
+    if key == "eq_preset" and isinstance(value, dict):
+        return key, _eq_snapshot(value)
     if descriptor["kind"] == "languages":
         if isinstance(value, str):
             value = [part for part in value.replace(";", ",").split(",")]
@@ -756,7 +778,7 @@ def host_setting_values(config: object) -> dict[str, object]:
             continue
         try:
             # A snapshot is a write envelope, never a persisted preset or a read value.
-            if key == "compressor_preset" and not isinstance(value, str):
+            if key in ("compressor_preset", "eq_preset") and not isinstance(value, str):
                 raise HostSettingError("Choose one of the listed presets")
             _key, safe = validate_host_setting(key, value)
         except ValueError:
