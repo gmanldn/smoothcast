@@ -15,6 +15,7 @@ from urllib.parse import urlsplit, urlunsplit
 BROWSER_FREE_ENV = "SMOOTHCAST_NO_BROWSER"
 MARKER_NAME = "browser-open.json"
 OPEN_TTL_S = 120.0
+RENEWED_TTL_S = 300.0  # established tab: tolerate browser throttling and update downtime
 _TOKEN = re.compile(r"[0-9a-f]{32}")
 
 
@@ -55,18 +56,20 @@ def heartbeat(token: str, *, marker=None, clock=time.time) -> str | None:
         saved = data.get("token")
         if _valid_token(saved) and hmac.compare_digest(saved, token):
             data["at"] = clock()
+            data["seen"] = True
             request = data.get("request", "")
 
     return request if record.update(renew) and isinstance(request, str) else None
 
 
 def single_open(opener: Callable[[str], bool], *, marker=None, ttl: float = OPEN_TTL_S,
+                renewed_ttl: float = RENEWED_TTL_S,
                 clock: Callable[[], float] = time.time,
                 env: Mapping[str, str] | None = None) -> Callable[[str], bool]:
     """Reserve before opening, renew from the actual tab, refresh on later launches.
 
-    A closed/unreachable tab expires after the lease interval. A browser refusing
-    the open releases its reservation. The token is only a tab-refresh capability.
+    Unconfirmed opens expire quickly; a tab that has proved possession gets a
+    bounded restart/throttling grace. A browser refusing the open releases its reservation. The token is only a tab-refresh capability.
     """
     environment = os.environ if env is None else env
 
@@ -82,7 +85,8 @@ def single_open(opener: Callable[[str], bool], *, marker=None, ttl: float = OPEN
             nonlocal reuse
             # A local owner launch must not refresh an old LAN/guest tab.
             local = urlsplit(url).hostname == "127.0.0.1"
-            if _live(data, now, ttl) and (not local or data.get("url") == url):
+            lease_ttl = max(ttl, renewed_ttl) if data.get("seen") is True else ttl
+            if _live(data, now, lease_ttl) and (not local or data.get("url") == url):
                 reuse = True
                 data["request"] = token
             else:
