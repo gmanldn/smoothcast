@@ -123,6 +123,7 @@
               "audio",
               "audio_gain",
               "audio_loudness",
+              "audio_sync_ms",
               "auto_crop",
               "auto_deinterlace",
               "auto_shutdown",

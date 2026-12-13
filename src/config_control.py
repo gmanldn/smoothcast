@@ -179,6 +179,7 @@ def sanitise_config(raw: object, defaults: dict) -> dict:
                 "ducking_db": (-24, 0),
                 "playback_speed": (0.5, 2),
                 "subtitle_boost_db": (0, 12),
+                "audio_sync_ms": (-5000, 5000),
                 "sleep_timer_deadline": (0, 1e12),
             }
             lo, hi = bounds.get(key, (-1e12, 1e12))
