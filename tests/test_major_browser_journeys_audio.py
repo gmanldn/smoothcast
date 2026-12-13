@@ -123,3 +123,20 @@ def test_host_gets_shaping_controls_and_an_edit_lands_in_the_host_store():
             host.assert_clean()
     finally:
         room.close()
+
+
+def test_unreported_receiver_volume_reads_unavailable_not_zero():
+    room = Room(SONGS)
+    try:
+        room.app.volume = None  # the receiver reports no volume
+        with chromium() as browser:
+            guest = Guest(browser, room, "Ann", (1280, 900))
+            guest.open("audioPanel")
+            page = guest.page
+            page.wait_for_function(
+                "() => document.getElementById('audioVolumeText').textContent.trim() === 'Volume unavailable'")
+            assert page.locator("#audioVolume").is_disabled()
+            assert "volume" not in room.app.actions
+            guest.assert_clean()
+    finally:
+        room.close()
