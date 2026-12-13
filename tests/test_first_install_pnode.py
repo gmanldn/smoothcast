@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "setup"))   # standalone runs have no earlier test to add it
 
-import first_install  # noqa: E402
+import first_install
 
 
 def test_decline_persists_and_does_not_enable(tmp_path):
