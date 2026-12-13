@@ -9,7 +9,18 @@ import threading
 
 import pytest
 
+import mesh_transport
 from mesh_transport import NativePeerConnection, PeerEndpoint, PeerProtocolError
+
+HANDSHAKE_BUDGET = 20.0
+
+
+@pytest.fixture(autouse=True)
+def loaded_host_handshake_budget(monkeypatch):
+    """A loaded hosted Windows runner took over the production 3 s to finish one loopback
+    handshake. Production keeps its bound; these tests give the handshake room, so a red here
+    means the identity check failed, not that the machine was busy."""
+    monkeypatch.setattr(mesh_transport, "_CONNECT_TIMEOUT", HANDSHAKE_BUDGET)
 
 
 @pytest.fixture
@@ -78,7 +89,7 @@ def serve(monkeypatch):
             def process_request_thread(self, request, client_address):
                 # Never negotiate TLS on the listener's accept loop. An idle TCP
                 # connection must not prevent another peer from authenticating.
-                request.settimeout(3)
+                request.settimeout(HANDSHAKE_BUDGET)
                 try:
                     phases.append((endpoint.address, "handshake"))
                     secured = context.wrap_socket(request, server_side=True)
