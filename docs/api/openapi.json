@@ -145,6 +145,7 @@
               "density",
               "direct",
               "ducking_db",
+              "eq_bands",
               "eq_bypass",
               "eq_preset",
               "external_duration_lookup",
