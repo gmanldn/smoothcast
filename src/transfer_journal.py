@@ -29,7 +29,7 @@ class TransferJournal:
             self._db.execute("PRAGMA synchronous=FULL")
             self._db.execute(_SCHEMA)
             self._db.commit()
-        except BaseException:
+        except BaseException:  # noqa: BLE001 - close the database then re-raise
             self._db.close()
             raise
 

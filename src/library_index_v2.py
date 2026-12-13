@@ -57,7 +57,7 @@ def _open(db: Path) -> sqlite3.Connection:
     connection = sqlite_busy.connect_bounded(db, "background", check_same_thread=False)
     try:
         _db_schema(connection, db)
-    except BaseException:
+    except BaseException:  # noqa: BLE001 - undo the partial work then re-raise
         connection.close()
         raise
     return connection
@@ -518,7 +518,7 @@ class LibraryIndexer:
     def _upsert(self, entry: dict, old_key: str | None, *, batched: bool = False) -> None:
         try:
             self._upsert_locked(entry, old_key, batched=batched)
-        except BaseException:
+        except BaseException:  # noqa: BLE001 - undo the partial work then re-raise
             self._conn.rollback()  # entry and changelog row commit together or not at all
             raise
 

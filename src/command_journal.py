@@ -36,7 +36,7 @@ class CommandJournal:
             self._db.execute("PRAGMA journal_mode=WAL")
             self._db.execute("PRAGMA synchronous=FULL")
             self._migrate()
-        except BaseException:
+        except BaseException:  # noqa: BLE001 - undo the partial open/transaction then re-raise
             self._db.close()
             raise
 
@@ -51,7 +51,7 @@ class CommandJournal:
             if version != SCHEMA_VERSION:
                 self._db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
             self._db.execute("COMMIT")
-        except BaseException:
+        except BaseException:  # noqa: BLE001 - undo the partial open/transaction then re-raise
             self._db.execute("ROLLBACK")
             raise
 
