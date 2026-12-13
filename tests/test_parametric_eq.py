@@ -40,11 +40,11 @@ def test_presets_have_at_least_six_bands_and_each_type_builds_its_filter():
     custom = [eq.band("highpass", 100), eq.band("lowpass", 8000), eq.band("lowshelf", 150, 4),
               eq.band("highshelf", 6000, -3), eq.band("peak", 1000, 6, 2), eq.band("peak", 3000, 0, 1, on=False)]
     args = eq.filter_args("custom", custom)
-    # Low shelf (+4) and the +6 bell overlap, so the bound is a hair past the old
-    # largest-boost -6.0 dB assumption (#6427).
-    assert args[0] == "volume=-6.1dB" and eq.headroom_db("custom", custom) == -6.1
-    kinds = [a.split("=")[0] for a in args[1:]]
-    assert kinds == ["highpass", "lowpass", "lowshelf", "highshelf", "equalizer"]
+    assert args[0] == "volume=-6.0dB" and eq.headroom_db("custom", custom) == -6.0
+    assert args[1:3] == ["highpass=f=100.0:p=1", "highpass=f=100.0:t=q:w=1.000"]
+    assert args[3:5] == ["lowpass=f=8000.0:p=1", "lowpass=f=8000.0:t=q:w=1.000"]
+    kinds = [a.split("=")[0] for a in args[5:]]
+    assert kinds == ["lowshelf", "highshelf", "equalizer"]
     assert eq.filter_args("custom", [dict(b, on=False) for b in custom]) == []
 
 
@@ -126,6 +126,27 @@ def test_modelled_response_matches_ffmpeg_for_every_band_type():
     args = eq.filter_args("custom", bands)
     for freq, expect in zip(SWEEP, eq.response_db(SWEEP, "custom", bands)):
         assert abs(_gain_db(args, freq) - expect) < 0.5, freq
+
+
+@pytest.mark.parametrize("kind", ["highpass", "lowpass"])
+def test_pass_filters_have_18_db_octave_slope_and_minus_three_db_corner(kind):
+    band = eq.band(kind, 1000)
+    args = eq.filter_args("custom", [band] + [eq.band()] * 5)
+    assert args == [f"{kind}=f=1000.0:p=1", f"{kind}=f=1000.0:t=q:w=1.000"]
+    corner = _gain_db(args, 1000)
+    one_octave = _gain_db(args, 500 if kind == "highpass" else 2000)
+    assert abs(corner + 3.0) < 0.7
+    assert one_octave < -18
+
+
+def test_pass_editor_exposes_the_fixed_slope_without_replacing_saved_q():
+    import portal_audio_panel as audio
+
+    html = audio.panel_html()
+    assert 'id="audioEqBand0-q-label"' in html
+    assert 'text(get("audioEqBand"+i+"-q-label"),pass?"dB/oct":"Q")' in audio.SCRIPT
+    assert 'f==="q"&&pass?18:b[at+1]' in audio.SCRIPT
+    assert 'EQ_FIELDS[at]==="q"&&/pass$/.test(kind))continue' in audio.SCRIPT
 
 
 @needs_ffmpeg
