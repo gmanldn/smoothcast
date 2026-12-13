@@ -131,6 +131,19 @@ def journey():
             sandbox.close()
 
 
+def _portal_probe(origin):
+    """Does the portal answer a brand-new connection? (diagnostics only; separates a wedged
+    server from requests that were accepted and are waiting on something)."""
+    import time
+    import urllib.request
+    started = time.monotonic()
+    try:
+        with urllib.request.urlopen(origin + "/", timeout=5) as reply:
+            return f"fresh GET / -> {reply.status} in {time.monotonic() - started:.2f}s"
+    except Exception as exc:  # noqa: BLE001 - diagnostics only
+        return f"fresh GET / failed after {time.monotonic() - started:.2f}s: {exc!r}"
+
+
 def _stream_records(root, limit=700):
     """Tail of every attempt record and encoder/server log under the sandbox (diagnostics only)."""
     out = []
@@ -210,7 +223,7 @@ def test_first_run_to_restart_as_a_web_only_user(journey):
     play.click()
     loaded = until(lambda: j.receiver._content_id != FAKE_DEFAULT and j.receiver._content_id, LOAD_WAIT, 1.0)
     assert loaded and ".m3u8" in loaded, (
-        f"stream records {_stream_records(j.sandbox.root)}; " +
+        f"portal {_portal_probe(j.origin)}; stream records {_stream_records(j.sandbox.root)}; " +
         f"the fake TV never received a LOAD; page said {host.locator('#errorDash').inner_text()!r}; dialogs {j.dialogs}; actions {j.actions[-3:]}; daemon log tail {j.err.read_text('utf-8', 'replace')[-1500:]!r}; state "
         f"{host.locator('#state').inner_text(timeout=2000)!r}; "
         f"home {host.locator('#homePanel').inner_text(timeout=2000)[:400]!r}; "
