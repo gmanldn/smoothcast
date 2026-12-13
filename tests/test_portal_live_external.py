@@ -674,6 +674,7 @@ def test_explicit_find_retains_all_three_source_stages(external_page, local_hit,
 
     page = external_page.page
     requests = []
+    submissions = []
     groups = [{"type": "films", "items": [{"id": "local-film", "title": "Sintel",
                "year": 2010, "copies": [{"online": True}]}]}] if local_hit else []
 
@@ -696,7 +697,12 @@ def test_explicit_find_retains_all_three_source_stages(external_page, local_hit,
     page.route("**/api/search/stream?*", local)
     page.route("**/api/search/youtube", youtube)
     page.route("**/api/search/magnets", magnets)
-    # Simulated qualified search worker; downloads still require explicit permission.
+    def submit(route):
+        submissions.append(route.request.post_data_json)
+        route.fulfill(status=202, json={"ok": True, "message": "Download accepted"})
+
+    page.route("**/api/link-jobs", submit)
+    # The controlled worker advertises search and download independently.
     page.evaluate("""() => {
       const original = renderLinkJobs;
       renderLinkJobs = state => original({...state, link_search_available:true,
@@ -716,8 +722,15 @@ def test_explicit_find_retains_all_three_source_stages(external_page, local_hit,
         expect(page.locator("#findResults")).to_contain_text("Sintel")
     if youtube_hit:
         expect(page.locator("#youtubeResults")).to_contain_text("Sintel trailer")
-    assert not page.locator("#magnetAuthorised").is_checked()
-    assert not page.locator("#youtubeAuthorised").is_checked()
+        page.locator("#youtubeResults").get_by_role("button", name="Add Sintel trailer to Up Next").click()
+        expect(page.locator("#youtubeSearchStatus")).to_contain_text("Download accepted")
+    assert page.locator("#magnetAuthorised").count() == 0
+    assert page.locator("#youtubeAuthorised").count() == 0
+    page.locator("#magnetResults").get_by_role("button", name="Add to queue").click()
+    expect(page.locator("#magnetSearchStatus")).to_contain_text("Download accepted")
+    expected = ["https://www.youtube.com/watch?v=abcdefghijk"] if youtube_hit else []
+    assert [body["url"] for body in submissions] == [*expected, "magnet:?xt=urn:btih:" + "a" * 40]
+    assert all(body["request_id"] and "authorised" not in body for body in submissions)
 
 
 def test_idle_preview_and_boot_splash_share_cinematic_brand_without_masking_media(external_page):

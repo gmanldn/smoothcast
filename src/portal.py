@@ -2228,8 +2228,6 @@ class _Handler(BaseHTTPRequestHandler):
                     job_id = jobs.retry(owner, body.get("id"))
                     return self._send(202, {"ok": True, "id": job_id,
                                             "message": "Retry accepted; Up Next updates when the media is ready"})
-                if body.get("authorised") is not True:
-                    return self._error(400, "Confirm that you are authorised to download this media")
                 job_id = jobs.submit(owner, body.get("url"), body.get("request_id"))
                 return self._send(202, {"ok": True, "id": job_id,
                                         "message": "Download accepted; Up Next updates when the media is ready"})
@@ -2905,16 +2903,16 @@ __SC_ROOM_GLANCE__
 <p id="linkAvailability" class="field-hint" role="status" aria-live="polite">Checking whether downloads are available…</p>
 <form id="linkForm">
 <label for="linkInput">YouTube video or magnet link</label>
-<input id="linkInput" type="text" inputmode="url" maxlength="1500" autocomplete="off" spellcheck="false" placeholder="https://youtu.be/… or magnet:…" aria-describedby="linkAvailability" required title="Paste a supported YouTube URL or magnet link for media you are authorised to download.">
-<label class="toggle" for="linkAuthorised"><input id="linkAuthorised" type="checkbox" required title="Confirm that you have permission to download this media before submitting it."><span>I have permission to download this media.</span></label>
-<button id="linkSubmit" type="submit" disabled title="Resolve the authorised link, check the downloaded media and request addition to Up Next.">Download and add to Up Next</button>
+<input id="linkInput" type="text" inputmode="url" maxlength="1500" autocomplete="off" spellcheck="false" placeholder="https://youtu.be/… or magnet:…" aria-describedby="linkAvailability" required title="Paste a supported YouTube URL or magnet link.">
+
+<button id="linkSubmit" type="submit" disabled title="Resolve the link, check the downloaded media and request addition to Up Next.">Download and add to Up Next</button>
 </form>
 <p id="linkFeedback" class="field-hint" role="status" aria-live="polite"></p>
 <section id="linkJobPanel" aria-labelledby="linkJobsHeading" hidden><h4 id="linkJobsHeading">Downloads</h4><ul id="linkJobs" aria-label="Room downloads"></ul></section>
 </details>
 <div class="queue-transfer-summary" aria-label="Room file transfers" hidden>
 <div><strong>File transfers</strong><p id="queueTransferSummary" class="field-hint" role="status" aria-live="polite">No active uploads</p></div><a href="#uploadCard" title="Inspect your own transfer, progress and pause or cancel controls.">Upload controls</a></div>
-<details id="queueHelp" class="help"><summary title="Upload, playback and shared queue guidance">Queue help</summary><div class="help-body"><p><strong>Add to Up Next:</strong> files join the waiting queue without interrupting playback. Untick for Play now: compatible video may start playing during transfer. Audio always goes into Up Next. Keep this page open to pause or resume your upload.</p><p><strong>Reorder:</strong> drag a title or use move buttons. Vote expresses preference; Next changes playback order. Remove and Clear Up Next edit waiting items without stopping the currently playing item.</p><p>Everyone in the room can edit waiting items. If the queue changes while you edit, refresh and retry. Link downloads require permission to download the media.</p></div></details>
+<details id="queueHelp" class="help"><summary title="Upload, playback and shared queue guidance">Queue help</summary><div class="help-body"><p><strong>Add to Up Next:</strong> files join the waiting queue without interrupting playback. Untick for Play now: compatible video may start playing during transfer. Audio always goes into Up Next. Keep this page open to pause or resume your upload.</p><p><strong>Reorder:</strong> drag a title or use move buttons. Vote expresses preference; Next changes playback order. Remove and Clear Up Next edit waiting items without stopping the currently playing item.</p><p>Everyone in the room can edit waiting items. If the queue changes while you edit, refresh and retry.</p></div></details>
 </div>
 <h2 id="queueHeading" tabindex="-1" class="sr-only" title="Shared playback order and active media transfers. Drag a numbered row or use its move buttons to change the order.">Queue</h2>
 <ul id="queue" aria-label="Playback queue" tabindex="-1"><li class="empty">Queue is empty. Add media above.</li></ul>
@@ -2949,9 +2947,9 @@ __SC_ROOM_GLANCE__
 <div class="find-results-head"><h3>Shared library results</h3><button id="findReset" class="tiny secondary" type="button" hidden>Reset filters</button></div>
 <p id="findStatus" class="muted" role="status" aria-live="polite"></p><div id="findEmpty"><div class="quick-links"><a href="#libraries" id="findBrowse">Browse shared libraries</a><a href="#uploadCard">Add your own files</a><a href="#linkAcquisition">Paste a video link</a></div></div><div id="findResults" aria-label="House search results"></div>
 <section id="youtubeResultsPanel" aria-labelledby="youtubeResultsHeading" hidden><h3 id="youtubeResultsHeading">YouTube results</h3>
-<p id="youtubeSearchStatus" role="status" aria-live="polite"></p><label class="toggle" for="youtubeAuthorised"><input id="youtubeAuthorised" type="checkbox"><span>I am authorised to download the selected media.</span></label>
+<p id="youtubeSearchStatus" role="status" aria-live="polite"></p>
 <ul id="youtubeResults" class="find-list" aria-label="YouTube videos"></ul></section>
-<section id="magnetResultsPanel" aria-labelledby="magnetResultsHeading" hidden><h3 id="magnetResultsHeading">Magnet search results</h3><p id="magnetSearchStatus" role="status" aria-live="polite"></p><label class="toggle"><input id="magnetAuthorised" type="checkbox"><span>I am authorised to download the selected media.</span></label><ul id="magnetResults" class="find-list" aria-label="Open torrent results"></ul></section>
+<section id="magnetResultsPanel" aria-labelledby="magnetResultsHeading" hidden><h3 id="magnetResultsHeading">Magnet search results</h3><p id="magnetSearchStatus" role="status" aria-live="polite"></p><ul id="magnetResults" class="find-list" aria-label="Open torrent results"></ul></section>
 <details id="libraries" class="help"><summary>Browse libraries on the network</summary><button id="libRefresh" type="button" class="tiny secondary">Refresh shared libraries</button><p id="libStatus" class="field-hint" role="status" aria-live="polite"></p><div id="libBody" class="muted">Loading libraries...</div></details>
 <details class="help"><summary>How search and availability work</summary><div class="help-body"><p>Search finds films and music on the SmoothCast computers in your home. <strong>Available now</strong> limits results to items that can currently be reached; a computer that is switched off may come back later.</p><p>Use a house result to add it to Up Next, or select <strong>YouTube</strong> to send your query only to YouTube. SmartFind also searches available open-media torrent providers. YouTube results are downloaded and checked before they enter Up Next. If you have a file on your own device, use <a href="#uploadCard">Add files in Queue</a> instead.</p></div></details>
 </section>

@@ -33,7 +33,7 @@ def test_source_readiness_distinguishes_disabled_owner_and_missing_worker():
                     page.index("function renderLinkJobs(")]
     harness = """
 const assert=require("node:assert/strict");
-const elements={linkInput:{value:"https://youtu.be/dQw4w9WgXcQ"},linkAuthorised:{checked:true}};const $=id=>elements[id]||= {};let linkCapabilities={},linkOwnerEnabled={youtube:false},linkStorageAvailable=null,linkPosting=false,youtubeSearchBusy=false;
+const elements={linkInput:{value:"https://youtu.be/dQw4w9WgXcQ"}};const $=id=>elements[id]||= {};let linkCapabilities={},linkOwnerEnabled={youtube:false},linkStorageAvailable=null,linkPosting=false,youtubeSearchBusy=false;
 """
     checks = """
 assert.equal(updateLinkControls(),false);assert($("linkAvailability").textContent.includes("enable guest downloads"));assert.equal($("linkInput").disabled,false);linkOwnerEnabled.youtube=true;updateLinkControls();assert($("linkAvailability").textContent.includes("check the acquisition worker"));linkCapabilities.youtube=true;assert.equal(updateLinkControls(),true);linkStorageAvailable=false;assert.equal(updateLinkControls(),false);
@@ -124,7 +124,7 @@ class Node {
   setAttribute(){}
   focus(){this.focused=true}
 }
-const elements=Object.fromEntries(["findInput","youtubeSearch","youtubeResultsPanel","youtubeSearchStatus","youtubeResults","youtubeAuthorised"].map(id=>[id,new Node()]));
+const elements=Object.fromEntries(["findInput","youtubeSearch","youtubeResultsPanel","youtubeSearchStatus","youtubeResults"].map(id=>[id,new Node()]));
 const $=id=>elements[id],document={createElement:()=>new Node()};
 let youtubeSearchBusy=false,linkCapabilities={youtube:true},linkStorageAvailable=true;
 let csrf="csrf-token";
@@ -141,7 +141,6 @@ const post=(url,body)=>{
   $("findInput").value="example";
   await $("youtubeSearch").listeners.click();
   const add=$("youtubeResults").children[0].children[1].children[0];
-  $("youtubeAuthorised").checked=true;
   linkStorageAvailable=false;
   const blocked=add.listeners.click();
   assert(requests.length===1,"unavailable storage must not submit");
@@ -160,7 +159,6 @@ const post=(url,body)=>{
   await $("youtubeSearch").listeners.click();
   const stale=$("youtubeResults").children[0].children[1].children[0];
   $("findInput").value="new query";$("findInput").listeners.input();
-  $("youtubeAuthorised").checked=true;
   const staleAttempt=stale.listeners.click();
   assert(requests.length===3,"stale result submitted");
   await staleAttempt;

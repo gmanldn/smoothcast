@@ -271,7 +271,7 @@ def test_queue_has_visible_order_and_compact_header(room, size):
         assert rows.first.locator('[data-queue-action="move-earlier"]').is_disabled()
         assert rows.last.locator('[data-queue-action="move-later"]').is_disabled()
         for ident in ("selectVisibleQueue", "clearQueue", "openUploadEntry", "openLinkAcquisition",
-                      "openFindEntry", "uploadQueue", "cancelUpload", "linkAuthorised"):
+                      "openFindEntry", "uploadQueue", "cancelUpload"):
             assert len(g.page.locator("#" + ident).get_attribute("title")) > 25
         assert rows.nth(1).locator('[data-queue-action="play"]').is_visible()
         assert rows.nth(1).locator('[data-queue-action="next"]').is_visible()

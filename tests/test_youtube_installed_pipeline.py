@@ -138,7 +138,7 @@ def test_installed_youtube_default_qualification_to_verified_room_queue(tmp_path
         assert rig.server.link_jobs is None
         _, joined, cookie = login(rig)
         auth = dict(cookie=cookie, csrf=joined["csrf"], origin="http://" + rig.host)
-        body = {"url": f"https://youtu.be/{GOOD}", "request_id": "first", "authorised": True}
+        body = {"url": f"https://youtu.be/{GOOD}", "request_id": "first"}
         assert rig.request("POST", "/api/link-jobs", body, **auth)[0] == 503
 
         # Complete the actual automatic background qualification, no setup click.
@@ -157,8 +157,6 @@ def test_installed_youtube_default_qualification_to_verified_room_queue(tmp_path
         assert decode(response)["results"] == [
             {"id": GOOD, "title": "Fixture video", "channel": "Local test", "duration": 90}]
         assert rig.request("POST", "/api/link-jobs", body, origin=auth["origin"])[0] == 403
-        assert rig.request("POST", "/api/link-jobs",
-                           {**body, "authorised": False}, **auth)[0] == 400
         status, response, _ = rig.request("POST", "/api/link-jobs", body, **auth)
         assert status == 202
         job_id = decode(response)["id"]
