@@ -215,3 +215,37 @@ def test_live_room_audio_settings_reach_each_new_headless_encoder(monkeypatch):
     assert captured[1]["master_strip"].strip_bass == -2
     assert captured[0]["master_strip"].strip_bass == 4
     assert log == [("start", "one"), ("stop", "one", False), ("start", "two")]
+
+
+def test_live_preset_reaches_the_decoded_headless_filter_chain(monkeypatch):
+    """#6326: the room's preset, read per LOAD, selects the real compressor; legacy keeps multiband."""
+    import streamer
+    from headless_owner import _load
+
+    captured = []
+    chains = {}
+    for preset in ("legacy", "broadcast", "warm", "bogus"):
+        port, _log = port_with(monkeypatch, [("one",)])
+        original = port._session_factory
+
+        def create(original=original):
+            session = original()
+            start = session.start_transcode
+
+            def record(*args, **kwargs):
+                captured.append(kwargs)
+                start(*args, **kwargs)
+
+            session.start_transcode = record
+            return session
+
+        port._session_factory = create
+        assert _load(port, "a.wav", 0, lambda p=preset: {"audio": "dialogue", "compressor_preset": p})
+        kw = captured[-1]
+        chains[preset] = streamer.audio_filters(
+            "dialogue", kw["audio_gain_db"], compressor=streamer.dialogue_preset(kw["master_strip"]))
+    assert chains["legacy"][0].startswith("mcompand")
+    assert chains["bogus"] == chains["legacy"]
+    for name in ("broadcast", "warm"):
+        assert chains[name][0].startswith("acompressor=") and chains[name][-1] == streamer.audio_chain.LIMITER
+    assert chains["broadcast"] != chains["warm"]
