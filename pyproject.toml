@@ -389,6 +389,7 @@ py-modules = [
     "operation_state",
     "owner_arbitration",
     "owner_loop",
+    "package_ownership",
     "parametric_eq",
     "participant_panel",
     "paths",
