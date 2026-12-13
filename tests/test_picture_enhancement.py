@@ -62,8 +62,17 @@ def test_real_ffmpeg_synthetic_graph_smoke(preset):
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
         pytest.skip("FFmpeg unavailable for optional synthetic graph smoke")
+    listing = subprocess.run([ffmpeg, "-hide_banner", "-filters"], capture_output=True,
+                             text=True, encoding="utf-8", errors="replace", timeout=5, check=True)
+    available = {parts[1] for line in listing.stdout.splitlines()
+                 if len(parts := line.split()) >= 3 and len(parts[0]) == 3}
+    required = {"testsrc2"} | {
+        picture._ENHANCEMENT_FILTERS[name].split("=")[0]
+        for name in picture.ENHANCEMENT_PRESETS[preset]
+    }
+    if not required.issubset(available):
+        pytest.skip("Optional FFmpeg filters absent: " + ", ".join(sorted(required - available)))
     plan = picture.enhancement_plan(preset, ffmpeg)
-    if not plan.filters:
-        pytest.skip(plan.reason)  # optional features may not be packaged on this platform
+    assert plan.filters, plan.reason
     assert not plan.reason
     assert len(plan.filters) == len(picture.ENHANCEMENT_PRESETS[preset])
