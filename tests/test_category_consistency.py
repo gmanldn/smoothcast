@@ -186,3 +186,21 @@ def test_token_scales_are_emitted_to_the_page():
     for name in ui_tokens.RADIUS:
         assert f"--sc-radius-{name}" in CSS, name
     assert "--sc-font-family" in CSS
+
+
+# --- colour tokens ---------------------------------------------------------------------------
+# Hard-coded hex colours outside custom-property definitions: ratchet, may only go down.
+HEX_COLOUR_BASELINE = 24
+
+
+def test_every_css_variable_in_use_is_defined_or_has_a_fallback():
+    defined = set(re.findall(r"(--[\w-]+)\s*:", CSS))
+    undefined = {name for name, fallback in re.findall(r"var\((--[\w-]+)(,[^)]*)?\)", CSS)
+                 if name not in defined and not fallback}
+    assert undefined == set(), f"var() with no definition: {sorted(undefined)}"
+
+
+def test_hard_coded_hex_colours_never_grow():
+    declarations = re.findall(r"(?<![\w-])([a-z-]+)\s*:\s*([^;{}]*#[0-9a-fA-F]{3,8}\b[^;{}]*)", CSS)
+    hexes = [d for d in declarations if not d[0].startswith("--")]
+    assert len(hexes) <= HEX_COLOUR_BASELINE, f"{len(hexes)} hex colours; use tokens: {hexes[-5:]}"
