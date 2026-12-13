@@ -533,3 +533,46 @@ realProfile.value="night";window.scAudioTabSync();flush();
 nodes.audioCompressorPaste.click();assert.equal(calls.length,2);
 })().catch(error=>{throw error})
 """)
+
+
+def test_compressor_snapshot_host_helper_serializes_and_confirms_one_transaction():
+    if not shutil.which("node"):
+        pytest.skip("node is not installed")
+    from portal_page_js import JS
+
+    start = JS.index("window.scRestoreCompressorSnapshot=async")
+    end = JS.index("\n};", start) + len("\n};")
+    scenario = r"""
+const assert=require("node:assert/strict");
+const values={threshold_db:-30,ratio:3,attack_ms:10,release_ms:120,knee_db:6,mix:1,makeup_db:4.5,output_gain_db:0};
+const nodes={hostSettingsControls:{hidden:false},hostSettingsStatus:{textContent:""}};
+const add=(k,v)=>nodes["hostSetting-"+k]={value:String(v),disabled:false,dataset:{bound:"1"}};
+add("audio","dialogue");add("compressor_preset","custom");
+for(const [k,v] of Object.entries(values))add("compressor_"+k,v);
+const $=id=>nodes[id],window={};
+let csrf="host",stalePage=false,hostSettingsLoaded=true,hostSettingsLoading=false,hostSettingsWrites=0,compressorRestorePending=false;
+let calls=[],resolvePost,rejectPost,reloads=0;
+const post=(url,body)=>{calls.push({url,body});return new Promise((resolve,reject)=>{resolvePost=resolve;rejectPost=reject})};
+const renderHostSettings=settings=>{for(const [k,v] of Object.entries(settings)){const n=$("hostSetting-"+k);if(n){n.value=String(v);n.disabled=false}}};
+const loadHostSettings=async()=>{reloads++;hostSettingsLoaded=true};
+HELPER
+(async()=>{
+const request={parameters:{...values,threshold_db:-18},expected:{preset:"custom",parameters:{...values}}};
+hostSettingsWrites=1;assert.equal(await window.scRestoreCompressorSnapshot(request),false);hostSettingsWrites=0;
+nodes.hostSettingsControls.hidden=true;assert.equal(await window.scRestoreCompressorSnapshot(request),false);nodes.hostSettingsControls.hidden=false;
+assert.equal(await window.scRestoreCompressorSnapshot({...request,expected:{...request.expected,parameters:{...values,ratio:9}}}),false);
+assert.equal(calls.length,0);
+const pending=window.scRestoreCompressorSnapshot(request);
+assert.equal(calls.length,1);assert.equal(calls[0].url,"/api/settings");assert.deepEqual(calls[0].body,{key:"compressor_preset",value:request});
+assert.equal(nodes["hostSetting-compressor_ratio"].disabled,true);
+assert.equal(await window.scRestoreCompressorSnapshot(request),false);
+const saved={compressor_preset:"custom",...Object.fromEntries(Object.entries(request.parameters).map(([k,v])=>["compressor_"+k,v]))};
+resolvePost({settings:saved});assert.equal(await pending,true);assert.equal(nodes["hostSetting-compressor_threshold_db"].value,"-18");assert.equal(nodes["hostSetting-compressor_ratio"].disabled,false);
+const next={parameters:values,expected:{preset:"custom",parameters:request.parameters}};
+const failure=window.scRestoreCompressorSnapshot(next);rejectPost(Error("Conflict"));assert.equal(await failure,false);assert.equal(reloads,1);assert.equal(nodes.hostSettingsStatus.textContent,"Conflict");
+const missing=window.scRestoreCompressorSnapshot(next);resolvePost({settings:{compressor_preset:"custom"}});assert.equal(await missing,false);assert.equal(reloads,2);
+})().catch(error=>{throw error})
+"""
+    result = subprocess.run(["node", "-"], input=scenario.replace("HELPER", JS[start:end]),
+                            capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
