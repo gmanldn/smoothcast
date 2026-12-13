@@ -52,6 +52,13 @@ def coarse_first(times: Iterable[float]) -> list[float]:
     return [seq[i] for i in order]
 
 
+def _step_or_default(step: object) -> float:
+    """A stored plan step if it is a real positive finite number, else the default."""
+    if isinstance(step, (int, float)) and not isinstance(step, bool) and math.isfinite(step) and step > 0:
+        return float(step)
+    return STEP_SECONDS
+
+
 def valid_jpeg(image: object) -> bool:
     return (isinstance(image, bytes) and 4 <= len(image) <= MAX_JPEG_BYTES
             and image.startswith(b"\xff\xd8") and image.endswith(b"\xff\xd9"))
@@ -126,7 +133,7 @@ class StillStore:
         if not stills:
             return None
         if tolerance is None:
-            tolerance = self.meta(key).get("step", STEP_SECONDS)
+            tolerance = _step_or_default(self.meta(key).get("step"))
         when, item = min(stills, key=lambda s: abs(s[0] - position))
         if abs(when - position) > tolerance:
             return None
@@ -142,7 +149,7 @@ class StillStore:
         try:
             data = json.loads((directory / "index.json").read_text("utf-8"))
             return data if isinstance(data, dict) else {}
-        except (OSError, ValueError, TypeError, AttributeError):
+        except (OSError, ValueError, TypeError, AttributeError, RecursionError):
             return {}
 
     def progress(self, key: str, duration: float) -> tuple[int, int]:
