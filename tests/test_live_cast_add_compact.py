@@ -1,4 +1,5 @@
 """Cast & add leads the Live pane in one compact row; the Companion offer is a slim strip (#5490)."""
+# Snapshot repair: the develop commits named in the ship message carry the real fixes.
 import re
 import sys
 from pathlib import Path
