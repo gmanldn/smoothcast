@@ -652,13 +652,21 @@ def await_identity(candidate, wait, while_waiting=None, *, clock=None, sleep=Non
     if verdict != "pending" or wait <= 0:
         return verdict
     clock, sleep = clock or time.monotonic, sleep or time.sleep
-    deadline = clock() + wait
+    started = clock()
+    deadline = started + wait
     if while_waiting is not None:
         try:
             while_waiting()
         except Exception:  # noqa: BLE001 - advisory work never decides an integration
             pass
     step = 0
+    # Preserve the original poll schedule, including a fresh read after slow
+    # advisory work, but never issue two reads at the same instant.
+    first_due = min(deadline, started + IDENTITY_POLL_STEPS[0])
+    remaining = first_due - clock()
+    if remaining > 0:
+        sleep(remaining)
+        step = 1
     while True:
         verdict = hosted_identity_state(candidate)
         remaining = deadline - clock()
