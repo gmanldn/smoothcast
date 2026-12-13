@@ -88,3 +88,31 @@ def test_storage_only_rejects_mismatched_bytes(room):
     status, raw, _ = rig.request("GET", path, cookie=auth["cookie"])
     assert status == 200 and decode(raw)["receipt_saved"] is False
     assert not any(action in {"queue_add", "cast_upload"} for action, _ in rig.calls)
+
+
+def test_smart_upload_resumes_owned_partial_then_reuses_verified_bytes(room):
+    rig, login = room
+    auth, other = login("Sender"), login("Other")
+    status, created = request_start(rig, auth)
+    assert status == 201
+    path = "/api/uploads/" + created["id"]
+    assert rig.request("PUT", path, b"a", **auth, content_type="application/octet-stream",
+                       extra_headers={"Content-Range": "bytes 0-0/3"})[0] == 200
+
+    status, resumed = request_start(rig, auth)
+    assert status == 200 and resumed["resumed"] is True and resumed["id"] == created["id"]
+    status, raw, _ = rig.request("GET", path, cookie=auth["cookie"])
+    assert status == 200 and decode(raw)["received"] == 1
+    assert rig.request("PUT", path, b"bc", **auth, content_type="application/octet-stream",
+                       extra_headers={"Content-Range": "bytes 1-2/3"})[0] == 200
+    assert rig.request("POST", path + "/complete", {"storage_only": True}, **auth)[0] == 202
+
+    status, reused = request_start(rig, auth, name="renamed.mkv")
+    assert status == 200 and reused["reused"] is True and reused["id"] == created["id"]
+    assert reused["name"] == "fixture.mkv" and reused["dispatch_state"] == "stored"
+    assert reused["committed"] == 3 and reused["receipt_saved"] is True
+    assert "path" not in reused
+    assert rig.server.share_ledger.entries()[0]["state"] == "complete"
+    status, separate = request_start(rig, other)
+    assert status == 201 and separate["id"] != reused["id"]
+    assert not any(action in {"queue_add", "cast_upload", "upload_target"} for action, _ in rig.calls)

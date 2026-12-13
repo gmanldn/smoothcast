@@ -905,7 +905,8 @@ class UploadManager:
                     "audio_only": upload.audio_only}
         return None
 
-    def find_existing_by_digest(self, owner: str, size: object, sha256: object) -> dict | None:
+    def find_existing_by_digest(self, owner: str, size: object, sha256: object, *,
+                                storage_only: bool = False) -> dict | None:
         """Find an owned, durably published exact-byte copy, without room actions.
 
         The caller must compute the incoming file's full SHA-256, not a
@@ -920,7 +921,9 @@ class UploadManager:
         owner_key = hashlib.sha256(owner.encode("utf-8")).hexdigest()
         with self._lock:
             candidates = [row for row in self._uploads.values()
-                          if row.size == size and hmac.compare_digest(row.owner, owner_key)]
+                          if row.size == size and row.complete_path is not None and row.receipt_saved
+                          and hmac.compare_digest(row.owner, owner_key)
+                          and (not storage_only or row.storage_only)]
         for upload in candidates:
             with upload.lock:
                 if (upload.cancelled or upload.complete_path is None
@@ -1066,8 +1069,26 @@ class UploadManager:
             raise UploadError(413, "Audio uploads are limited to 512 MiB")
         if not isinstance(owner, str) or not owner:
             raise UploadError(401, "Sign in to upload a file")
+        owner_key = hashlib.sha256(owner.encode("utf-8")).hexdigest()
+        if storage_only:
+            stored = self.find_existing_by_digest(owner, size_value, expected_sha256, storage_only=True)
+            if stored is not None:
+                return {**self.status(owner, stored["id"]), "reused": True}
         with self._lock:
             self._expire_uploads()
+            if storage_only:
+                for partial in self._uploads.values():
+                    if (partial.storage_only and not partial.cancelled and not partial.verify_failed
+                            and partial.complete_path is None and partial.received < partial.size
+                            and partial.name == name and partial.size == size_value
+                            and partial.expected_sha256 == expected_sha256
+                            and hmac.compare_digest(partial.owner, owner_key)):
+                        # The browser reads the live offset before sending any bytes.
+                        # Avoid entering the upload lock while holding the manager lock.
+                        return {"id": partial.upload_id, "room_transfer_id": _room_transfer_id(partial.upload_id),
+                                "name": partial.name, "size": partial.size, "received": partial.committed,
+                                "chunk_size": CHUNK_SIZE, "queue_only": True, "queue_reason": "",
+                                "storage_only": True, "resumed": True}
             # Keep the receiver lane exclusive. A newly confirmed request may
             # replace only an older, as-yet unsubmitted same-target reservation.
             now = self._clock()
@@ -1117,7 +1138,6 @@ class UploadManager:
                         queue_only = False
                     else:
                         candidate.lock.release()
-            owner_key = hashlib.sha256(owner.encode("utf-8")).hexdigest()
             now = self._clock()
             upload = _Upload(upload_id, owner_key, name, suffix, size_value, partial,
                              client=str(client or "")[:64], created_at=now, last_at=now,

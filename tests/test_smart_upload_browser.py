@@ -49,7 +49,8 @@ function rig(mode){
     nodes[id]={files:[],value:0,hidden:false,textContent:"",addEventListener(){}};
   const bytes=Buffer.alloc(1024*1024+17,0x42),file=new Blob([bytes]);
   file.name="film.mkv";nodes.smartUploadFiles.files=[file];
-  const calls=[];let offset=0,stored=false,fail=true;
+  const calls=[];let offset=mode==="reuse"?file.size:mode==="resume"?1024*1024:0;
+  let stored=mode==="reuse",fail=true;
   const c={Uint8Array,Uint32Array,performance,Event,setTimeout,window:{dispatchEvent(){}},
     $:id=>nodes[id],showError:(id,text)=>nodes[id].textContent=text,csrf:"auth",
     stalePage:false,uploading:false,pendingUpload:null,batchFiles:null,activeUploadController:null,
@@ -84,7 +85,7 @@ function rig(mode){
   return {c,nodes,calls,run:()=>vm.runInContext("smartUploadRun()",c)};
 }
 (async()=>{
-  for(const mode of ["success","old","legacy","lost","receipt","session","busy"]){
+  for(const mode of ["success","old","legacy","lost","receipt","session","busy","resume","reuse"]){
     const r=rig(mode);if(mode==="busy")r.c.uploading=true;
     await r.run();
     if(mode==="lost"){
@@ -98,6 +99,11 @@ function rig(mode){
       assert.equal(writes[1][3]["Content-Range"],"bytes 1048576-1048592/1048593");
       assert.match(r.nodes.smartUploadStatus.textContent,/verified and stored/);
       assert.equal(r.calls.filter(x=>x[1]==="/api/uploads").length,1);
+    }else if(mode==="resume"||mode==="reuse"){
+      assert.equal(writes.length,mode==="reuse"?0:1);
+      if(mode==="resume")assert.equal(writes[0][3]["Content-Range"],"bytes 1048576-1048592/1048593");
+      assert.match(r.nodes.smartUploadStatus.textContent,/verified and stored/);
+      if(mode==="reuse")assert.equal(r.calls.filter(x=>x[1].endsWith("/complete")).length,0);
     }else{
       assert.doesNotMatch(r.nodes.smartUploadStatus.textContent,/verified and stored/);
       if(mode!=="receipt")assert.equal(writes.length,0);
