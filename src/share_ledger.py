@@ -22,7 +22,7 @@ import time
 from typing import Callable
 
 import store
-from share_ledger_text import MAX_NAME, MAX_PERSON, _text, entry_id  # noqa: F401 (re-exported)
+from share_ledger_text import MAX_NAME, MAX_PERSON, _text, entry_id
 
 VERSION = 1
 MAX_ENTRIES = 500
