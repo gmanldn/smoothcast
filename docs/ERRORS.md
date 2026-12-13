@@ -275,6 +275,15 @@ Codes are never translated. See [UX copy](UX_COPY.md) for the voice.
   1. Reinstall SmoothCast with its installer.
   2. Restart SmoothCast.
 
+<a id="errors-ffmpeg-enhancement-unavailable"></a>
+## `ffmpeg.enhancement_unavailable`
+
+- Severity: warning; retryable: no
+- Message: This picture enhancement is unavailable with the current FFmpeg filters.
+- Try:
+  1. Choose a different picture enhancement or turn it off.
+  2. Update FFmpeg if you need this enhancement.
+
 <a id="errors-ffmpeg-decoder-failed"></a>
 ## `ffmpeg.decoder_failed`
 

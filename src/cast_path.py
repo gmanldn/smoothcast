@@ -166,7 +166,7 @@ class CastPathMixin:
                 if plan.reason:
                     raise streamer.StreamPreparationError(
                         f"{plan.reason} Keep the current playback unchanged, or choose Off.",
-                        code="picture.enhancement_unavailable",
+                        code="ffmpeg.enhancement_unavailable",
                     )
                 enhancement_filters = plan.filters
             # These bounded, read-only checks do not depend on one another.
