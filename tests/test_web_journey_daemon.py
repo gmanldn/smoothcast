@@ -304,8 +304,16 @@ def test_first_run_to_restart_as_a_web_only_user(journey):
     clip = e2e.tiny_wav(j.sandbox.media / "Guest Clip.wav", 1.3)
     guest.locator("#videoFile").set_input_files(str(clip))
     guest.locator("#uploadButton").click()
-    assert until(lambda: "received by host" in guest.locator("#uploadStatus").inner_text(), 60, 1.0)
-    assert until(lambda: "Guest Clip" in host.locator("#queuePanel").inner_text(), 30, 1.0)
+    received = until(lambda: "received by host" in guest.locator("#uploadStatus").inner_text(),
+                     60, 1.0, pump=guest)
+    assert received, (
+        f"guest upload never reported received by host; status "
+        f"{guest.locator('#uploadStatus').inner_text(timeout=2000)!r}; "
+        f"dialogs {j.dialogs}; actions {j.actions[-4:]}; problems {j.problems}; "
+        f"daemon log tail {j.err.read_text('utf-8', 'replace')[-1200:]!r}")
+    assert until(lambda: "Guest Clip" in host.locator("#queuePanel").inner_text(), 30, 1.0,
+                 pump=host), (
+        f"host queue never listed Guest Clip: {host.locator('#queuePanel').inner_text()[:400]!r}")
 
     assert not j.problems, j.problems
     # 7. The host signs everyone out: the guest and the host leave, the PIN changes.
