@@ -1260,9 +1260,19 @@ def preview_chain(numbers):
         return  # A preview is never an admission or publication decision.
 
 
+def promotion_base():
+    base = remote_base()
+    if os.environ.get("SC_INTEGRATION_SERVICE_REFRESH") == "1":
+        if git("rev-parse", "origin/develop") != base:
+            if refresh() != base:
+                raise StaleBase("develop advanced during promotion admission")
+        require_current_runtime(base)
+    return base
+
+
 def promotion_poll(boundary, holder):
     return boundary.poll(holder, acquire=lease_acquire, transfer=lease_transfer,
-                         read_lease=lease_read, read_base=remote_base)
+                         read_lease=lease_read, read_base=promotion_base)
 
 
 def sweep(apply, limit, holder=None, rows=None, *, wait=0.0, boundary=None):
