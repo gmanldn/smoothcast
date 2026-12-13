@@ -1000,6 +1000,56 @@ def lease_release(holder, now=None):
             pass
 
 
+def lease_transfer(holder, recipient, expected_base, *, now=None):
+    """Voluntarily hand the existing lease to one named recipient via CAS.
+
+    Call only at a confirmed idle mutation boundary, with no outstanding remote
+    operation. This is not publication authority: the recipient must separately
+    verify its live lease and the exact develop base before every mutation.
+    Never revoke, renew or guess ownership after an ambiguous transfer.
+    """
+    identity(expected_base)
+    if (not isinstance(holder, str) or not isinstance(recipient, str)
+            or not holder.strip() or not recipient.strip() or holder == recipient
+            or len(holder) > 256 or len(recipient) > 256
+            or any(ord(ch) < 33 or ord(ch) > 126 for ch in holder + recipient)):
+        raise Refused("invalid lease transfer identities")
+    live_clock = now is None
+    old, data = lease_read()
+    stamp = time.time() if live_clock else now
+    if (not old or not data or data["holder"] != holder
+            or data["expires"] - stamp < LEASE_REUSE_MARGIN):
+        raise LeaseLost("transfer requires the current holder and sufficient live lease")
+    if remote_base() != expected_base:
+        raise StaleBase("develop advanced before lease transfer")
+    # Never extend the original holder's authority when handing over. The
+    # recipient can request its own ordinary renewal after verified ownership.
+    expires = min(data["expires"], int(stamp + LEASE_TTL))
+    if expires - (time.time() if live_clock else stamp) < LEASE_REUSE_MARGIN:
+        raise LeaseLost("transfer lease budget exhausted")
+    new = _lease_commit(recipient, expires)
+    if expires - (time.time() if live_clock else stamp) < LEASE_REUSE_MARGIN:
+        raise LeaseLost("transfer lease budget exhausted before CAS")
+    try:
+        git("push", "--quiet", f"--force-with-lease={LEASE_REF}:{old}",
+            "origin", f"{new}:{LEASE_REF}")
+    except (Refused, OSError, subprocess.SubprocessError) as exc:
+        raise MutationUncertain("lease transfer unconfirmed; stop and reobserve") from exc
+    try:
+        seen, record = lease_read()
+        if seen != new or record != {"holder": recipient, "expires": expires}:
+            raise MutationUncertain("lease transfer readback differs; stop and reobserve")
+        if remote_base() != expected_base:
+            raise MutationUncertain("develop moved during transfer; no publication authority")
+        if expires - (time.time() if live_clock else stamp) < 45:
+            raise MutationUncertain("transferred lease has insufficient mutation budget")
+    except MutationUncertain:
+        raise
+    except (Refused, OSError, subprocess.SubprocessError) as exc:
+        raise MutationUncertain("lease transfer readback unavailable; stop and reobserve") from exc
+    return new
+
+
 def holder_name():
     return f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex}"
 
