@@ -345,6 +345,10 @@ def _active_hls_upload(data_path: Path, clients: int, seed: int, *,
     serve_thread = None
     producer = None
     producer_stop = Event()
+    # The producer's per-segment delay is measured from the player's start, never from thread
+    # start: on a loaded host the player can begin late, and a producer that already ran ahead
+    # would make the injected stall vanish (stalls == 0).
+    player_started_gate = Event()
     original_root = hls_server.ROOT
     with tempfile.TemporaryDirectory(prefix="smoothcast-active-hls-") as directory:
         root = Path(directory)
@@ -358,6 +362,8 @@ def _active_hls_upload(data_path: Path, clients: int, seed: int, *,
             segment_names = [f"segment-{token}-{index:05d}.ts"
                              for index in range(HLS_SEGMENT_COUNT)]
             def produce() -> None:
+                if inject_slow_producer_ms and not player_started_gate.wait(30):
+                    return
                 for index, name in enumerate(segment_names):
                     if inject_slow_producer_ms and index and producer_stop.wait(
                             inject_slow_producer_ms / 1000):
@@ -400,6 +406,7 @@ def _active_hls_upload(data_path: Path, clients: int, seed: int, *,
                     futures = [pool.submit(upload, owner, upload_id)
                                for owner, upload_id in reservations]
                     player_started = time.perf_counter()
+                    player_started_gate.set()
                     with urllib.request.urlopen(base_url + f"/movie-{token}.m3u8",
                                                 timeout=15) as response:
                         playlist_text = response.read().decode("utf-8")
@@ -447,6 +454,7 @@ def _active_hls_upload(data_path: Path, clients: int, seed: int, *,
                         upload_latencies.extend(samples)
         finally:
             producer_stop.set()
+            player_started_gate.set()
             if producer is not None:
                 producer.join(timeout=5)
             if instance is not None:

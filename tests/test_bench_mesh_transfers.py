@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import time
 
 from scripts.ci import bench_mesh_transfers as bench
 
@@ -137,6 +138,44 @@ def test_active_hls_upload_detects_a_stalled_producer(tmp_path):
     assert result["summary"]["corrupt_bytes"] == 0
     assert result["measurements"]["files_after_cleanup"] == 0
     assert any("active playback stalled" in item for item in result["invariants"])
+
+
+def test_slow_producer_clock_starts_with_the_player_not_the_thread(tmp_path, monkeypatch):
+    """A player that starts late on a loaded host must still see the injected stall.
+
+    Only the first segment may exist before the player's first request; every later one is
+    published on the producer's own 40 ms cadence measured from the player's start.
+    """
+    import server as hls_server  # the module the benchmark imports lazily
+
+    real_server, real_publish = hls_server.ThreadingHTTPServer, bench._publish_benchmark_segment
+    real_urlopen = bench.urllib.request.urlopen
+    published, requested = [], []
+
+    def late_server(*args, **kwargs):  # after the producer thread started, before the player
+        time.sleep(bench.HLS_SEGMENT_COUNT * 0.040 + 0.5)
+        return real_server(*args, **kwargs)
+
+    def publish(path, payload):
+        published.append(time.perf_counter())
+        return real_publish(path, payload)
+
+    def urlopen(*args, **kwargs):
+        requested.append(time.perf_counter())
+        return real_urlopen(*args, **kwargs)
+
+    monkeypatch.setattr(hls_server, "ThreadingHTTPServer", late_server)
+    monkeypatch.setattr(bench, "_publish_benchmark_segment", publish)
+    monkeypatch.setattr(bench.urllib.request, "urlopen", urlopen)
+    source = tmp_path / "seeded.bin"
+    bench.generate_payload(source, 64 * 1024, 575)
+    result = bench.run_scenario(
+        "active-hls-upload", source, 1, 0, 0, False, tmp_path / "work", 575,
+        player_buffer_s=0.01, inject_slow_producer_ms=40)
+
+    assert len(published) == bench.HLS_SEGMENT_COUNT and requested
+    assert all(at > requested[0] for at in published[1:]), "producer ran ahead of the player"
+    assert result["summary"]["stalls"] > 0
 
 
 def test_explain_is_read_only_and_redacted(tmp_path):
