@@ -287,7 +287,7 @@ def test_no_isolation_launcher_means_no_external_worker(monkeypatch):
     assert provider.capabilities() == {"youtube": False, "magnet": False}
 
 
-def test_room_http_submission_requires_auth_and_csrf_and_publishes_progress(tmp_path):
+def test_room_http_submission_requires_auth_csrf_and_consent_and_publishes_progress(tmp_path):
     from test_portal import PortalRig, login, decode
 
     rig = PortalRig()
