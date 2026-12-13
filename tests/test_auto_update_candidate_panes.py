@@ -55,3 +55,11 @@ def test_record_publishes_only_for_the_matching_candidate_and_omits_on_failure(t
     A._write_stage_state(tmp_path, {"commit": "b" * 40})
     A.record_candidate_panes(tmp_path, SHA, tmp_path / "s", run=fake(json.dumps(GOOD)))
     assert "candidate_panes" not in A._stage_state(tmp_path)
+
+
+def test_real_pane_names_are_accepted():
+    """portal_pane_builds emits camelCase pane ids and the core key "*" (#6995)."""
+    real = {"schema": 1, "panes": {"*": "0" * 12, "audioPanel": "a" * 12, "screensPanel": "b" * 12}}
+    assert A.candidate_panes(Path("."), run=fake(json.dumps(real))) == real
+    assert A.candidate_panes(Path("."), run=fake(json.dumps({"schema": 1, "panes": {"a b": "0" * 12}}))) is None
+    assert A.candidate_panes(Path("."), run=fake(json.dumps({"schema": 1, "panes": {"**": "0" * 12}}))) is None
