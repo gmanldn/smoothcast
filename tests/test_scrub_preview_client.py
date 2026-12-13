@@ -127,3 +127,26 @@ els.scrubPreview.open=true;document.hidden=true;scrubAt(9);await fire();
 document.hidden=false;stalePage=true;scrubAt(9);await fire();
 assert.equal(sent.length,before);
 """)
+
+
+def test_cached_frame_paint_latency_p95_is_under_bound():
+    """Server-cached frames are fake instant replies; the client's own
+    reply-to-paint path must stay far below the 100 ms LAN target (#2071)."""
+    _run("""
+syncScrubPreview({can_preview:true,preview_id:"p".repeat(32),position:1});
+await fire();
+const lat=[];
+for(let i=0;i<60;i++){
+  const t0=process.hrtime.bigint();
+  const before=draws.length;
+  pending.shift()(reply(2000,String(1+i)));
+  for(let k=0;k<50&&draws.length===before;k++)await tick();
+  assert.ok(draws.length>before,"no paint at "+i+" sent="+sent.length+" pending="+pending.length);
+  lat.push(Number(process.hrtime.bigint()-t0)/1e6);
+  scrubAt(2+i);await fire();
+}
+assert.equal(lat.length,60);
+lat.sort((a,b)=>a-b);
+const p95=lat[Math.ceil(lat.length*0.95)-1];
+assert.ok(p95<100,"cached scrub paint p95 "+p95+" ms");
+""")
