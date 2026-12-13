@@ -481,3 +481,30 @@ def test_test_movement_during_candidate_creation_keeps_gate_closed():
     assert not out.confirmed and out.needs_recovery
     assert refs.get("Candidate_3.0.0") == A
     assert refs.get("test") == C and released == []
+
+
+def test_cli_recover_reclaims_a_slot_held_by_a_run_that_already_ended(tmp_path, capsys):
+    """A cancelled run never reports; the next owner dispatch must not be refused for it."""
+    import promotion_state as ps
+    path = _state_file(tmp_path)
+    D = "d" * 40  # the next fix snapshot, after the cancelled attempt on C
+    old = "https://github.com/o/r/actions/runs/111"
+    new = "https://github.com/o/r/actions/runs/222"
+    ps.PromotionState(ps.FileStore(path)).begin_recovery(C, "2.7.5", "owner", "fix", old)
+    argv = ["recover", "--state", str(path), "--mode", "fix", "--sha", D, "--version", "2.7.6",
+            "--authorised-by", "owner", "--develop", D, "--run-url", new]
+    live = pc.main(argv, ancestor=lambda o, n: True, run_ended=lambda url: False)
+    capsys.readouterr()
+    assert live == 3  # a live attempt keeps its slot
+    code = pc.main(argv, ancestor=lambda o, n: True, run_ended=lambda url: url == old)
+    out = capsys.readouterr().out
+    assert code == 0 and '"admitted": true' in out
+    status = ps.PromotionState(ps.FileStore(path)).status()
+    assert status["recovery"]["run_url"] == new
+    assert status["blocker"]["attempts"] >= 2
+
+
+def test_run_ended_never_guesses(monkeypatch):
+    monkeypatch.delenv("GITHUB_REPOSITORY", raising=False)
+    assert pc._run_ended("https://github.com/o/r/actions/runs/1") is False
+    assert pc._run_ended("") is False
