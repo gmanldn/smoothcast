@@ -1,5 +1,7 @@
 # Promotion shield (design, #3697)
 
+> **Canonical system (#7065):** release candidates come from the runner snapshot cycle and only its `promote.py` cuts MINOR releases; the latch/`test` flow below is a supporting signal. See [canonical test system](CANONICAL_TEST_SYSTEM.md).
+
 **Problem.** `develop` takes dozens of commits an hour and is often red, because the
 cheap repository ratchets are not gated at merge. Qualification pins an immutable SHA,
 but it pins the develop *tip*, so a single red ratchet anywhere in the range fails the
