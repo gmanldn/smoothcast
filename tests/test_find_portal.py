@@ -169,7 +169,7 @@ def test_find_has_explicit_sources_and_recovery_controls():
 
 def test_find_open_torrents_are_explicit_and_use_existing_acquisition():
     html = page()
-    for ident in ("magnetSearch", "magnetResultsPanel", "magnetAuthorised"):
+    for ident in ("magnetSearch", "magnetResultsPanel"):
         assert html.count(f'id="{ident}"') == 1
     assert 'id="magnetAuto"' not in html
     assert 'sc_magnet_fallback' not in html

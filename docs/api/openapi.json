@@ -237,9 +237,6 @@
       },
       "LinkStart": {
         "properties": {
-          "authorised": {
-            "const": true
-          },
           "request_id": {
             "maxLength": 80,
             "type": "string"
@@ -251,8 +248,7 @@
         },
         "required": [
           "url",
-          "request_id",
-          "authorised"
+          "request_id"
         ],
         "type": "object"
       },
@@ -1299,7 +1295,7 @@
             "csrf": []
           }
         ],
-        "summary": "Acquire an authorised YouTube video or magnet into Up Next",
+        "summary": "Acquire a YouTube video or magnet into Up Next",
         "tags": [
           "acquisition"
         ]
