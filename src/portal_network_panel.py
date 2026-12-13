@@ -33,6 +33,7 @@ _PANEL = r"""
 #netMap .link.quiet{stroke:var(--dim);stroke-dasharray:3 6;opacity:.6}
 #netMap .orbit{stroke:var(--line);stroke-width:1;fill:none}
 #netMap .node{fill:var(--card);stroke:var(--accent);stroke-width:2}
+#netMap .node[aria-pressed="true"]{stroke:var(--on-accent);stroke-width:4}
 #netMap .node.self{fill:var(--accent)}
 #netMap .node.outside{stroke:var(--dim);stroke-dasharray:4 4}
 #netMap .halo{fill:var(--accent);opacity:.14}
@@ -345,8 +346,17 @@ _PANEL = r"""
         parts.push(svg("line",{x1:cx,y1:cy,x2:x,y2:y,class:"link"+(n.link.healthy?"":" quiet")}));
         if(n.link.text)parts.push(label((cx+x)/2,(cy+y)/2-6,short(n.link.text,18),"sub"));
       }
-      const dot=svg("circle",{cx:x,cy:y,r:17,class:"node"+(n.joined?"":" outside")});
+      const selected=n.joined&&n.id===selectedNodeId;
+      const dot=svg("circle",{cx:x,cy:y,r:17,class:"node"+(n.joined?"":" outside"),
+        ...(n.joined&&n.id?{"data-node-id":n.id,tabindex:"0",role:"button","aria-pressed":String(selected),
+          "aria-label":n.name+" · "+(n.role||"Mesh computer")+" · select details"}:{})});
       dot.append(svg("title",{},n.name+(n.joined?" — in the mesh":" — found, not joined")));
+      if(n.joined&&n.id){
+        dot.addEventListener("click",()=>selectMapNode(n.id));
+        dot.addEventListener("keydown",event=>{
+          if(event.key==="Enter"||event.key===" "){event.preventDefault();selectMapNode(n.id)}
+        });
+      }
       parts.push(dot);
       const side=x<cx-40?"end":x>cx+40?"start":"middle",lx=side==="end"?x-24:side==="start"?x+24:x,ly=side==="middle"?y-26:y-2;
       parts.push(label(lx,ly,short(n.name,22),"",side),label(lx,ly+13,n.joined?short(plural(n.targets.length,"target")+" · "+plural(n.clients,"client"),26):"Not joined","sub",side));
@@ -476,6 +486,11 @@ _PANEL = r"""
       return row;
     }));
   }
+  function selectMapNode(id){
+    if(!Array.isArray(profiles)||!profiles.some(profile=>profile&&profile.node_id===id))return;
+    selectedNodeId=id;
+    draw();
+  }
   function drawBackground(){
     const b=net&&net.background_transfer;
     const count=b&&b.active_transfers,bytes=b&&b.bytes_sent,ceiling=b&&b.rate_bytes_s,wait=b&&b.pacing_wait_s;
@@ -511,7 +526,10 @@ _PANEL = r"""
     syncPortalSession(session);
     if(netSession!==null&&(typeof csrf==="undefined"||netSession!==csrf)){net=null;netAt=null;netSession=null}
     observeRoomTransfers(room);observeAcquisitions(room);observeLinkHealth(profiles);
-    const m=model(),signature=JSON.stringify([m.roomName,m.people,m.receivers,m.others,m.casting,m.mine&&m.mine.headline,net&&net.link&&[net.link.interface,net.link.address,net.link.kind]]);
+    const m=model();
+    if(!selectedNodeId&&m.mine)selectedNodeId=m.mine.node_id;
+    const signature=JSON.stringify([m.roomName,m.people,m.receivers,m.others,m.casting,selectedNodeId,m.mine&&m.mine.headline,
+      net&&net.link&&[net.link.interface,net.link.address,net.link.kind]]);
     if(signature!==drawn){drawn=signature;drawMap(m);drawMachines(m)}
     drawNodeInspector();
     put("netLiveText",m.meshRunning?"Live · mesh running":"Live · mesh service off, showing this room and discovery");
