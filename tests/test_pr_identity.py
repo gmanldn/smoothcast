@@ -38,6 +38,74 @@ class PRIdentityTests(unittest.TestCase):
         self.git("commit", "-qm", message)
         return self.git("rev-parse", "HEAD")
 
+    def _retention_fixture(self):
+        Path("tests").mkdir()
+        for name in ("test_one.py", "test two_test.py"):
+            Path("tests", name).write_text("def test_kept():\n    assert True\n")
+        return self.commit("initial tests")
+
+    def test_retention_batches_modified_test_objects(self):
+        base = self._retention_fixture()
+        for name in ("test_one.py", "test two_test.py"):
+            Path("tests", name).write_text("def test_kept():\n    assert 2 == 2\n")
+        head = self.commit("change tests")
+        with patch.object(guard.subprocess, "run", wraps=subprocess.run) as calls:
+            guard.preserve_tests(base, head)
+        self.assertEqual([call.args[0][1] for call in calls.call_args_list],
+                         ["diff", "cat-file", "cat-file"])
+
+    def test_retention_rejects_removed_scope(self):
+        base = self._retention_fixture()
+        Path("tests/test_one.py").write_text("def test_new():\n    assert True\n")
+        with self.assertRaisesRegex(guard.TestRemoval, "test_kept"):
+            guard.preserve_tests(base, self.commit("replace existing test"))
+
+    def test_retention_rejects_deleted_module(self):
+        base = self._retention_fixture()
+        Path("tests/test_one.py").unlink()
+        with self.assertRaisesRegex(guard.TestRemoval, "removed or changed type"):
+            guard.preserve_tests(base, self.commit("delete test module"))
+
+    def test_retention_rejects_type_change(self):
+        base = self._retention_fixture()
+        path = Path("tests/test_one.py")
+        path.unlink()
+        path.symlink_to("test two_test.py")
+        with self.assertRaisesRegex(guard.TestRemoval, "removed or changed type"):
+            guard.preserve_tests(base, self.commit("replace module with link"))
+
+    def test_retention_rejects_oversize_before_reading_payload(self):
+        base = self._retention_fixture()
+        Path("tests/test_one.py").write_text("#" + "x" * (2 * 1024 * 1024))
+        head = self.commit("oversized test")
+        with patch.object(guard.subprocess, "run", wraps=subprocess.run) as calls:
+            with self.assertRaisesRegex(guard.VersionHistoryError, "size budget"):
+                guard.preserve_tests(base, head)
+        self.assertEqual([call.args[0][1] for call in calls.call_args_list],
+                         ["diff", "cat-file"])
+
+    def test_retention_refuses_truncated_or_wrong_identity_batch(self):
+        base = self._retention_fixture()
+        Path("tests/test_one.py").write_text("def test_kept():\n    assert 2 == 2\n")
+        head = self.commit("change tests")
+        real = subprocess.run
+        for mode in ("metadata", "payload", "wrong_identity"):
+            with self.subTest(mode=mode):
+                def corrupt(args, **kwargs):
+                    result = real(args, **kwargs)
+                    if mode == "metadata" and "--batch-check" in args:
+                        result.stdout = result.stdout.splitlines()[0] + b"\n"
+                    elif "--batch" in args:
+                        if mode == "payload":
+                            result.stdout = result.stdout[:-1]
+                        elif mode == "wrong_identity":
+                            result.stdout = b"0" * 40 + result.stdout[40:]
+                    return result
+
+                with patch.object(guard.subprocess, "run", side_effect=corrupt):
+                    with self.assertRaises(guard.VersionHistoryError):
+                        guard.preserve_tests(base, head)
+
     def test_ticket_on_current_base(self):
         Path("feature").write_text("code")
         source = self.commit("ticket")
