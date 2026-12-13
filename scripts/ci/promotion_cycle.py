@@ -311,14 +311,47 @@ def _git_ancestor(old: str, new: str) -> bool:
     return code == 0
 
 
+def _run_ended(run_url: str) -> bool:
+    """True only when GitHub says the workflow run behind ``run_url`` has completed.
+
+    Any doubt (no id, no token, API error) reads as "still live": the slot is
+    never reclaimed on a guess.
+    """
+    import subprocess
+    match = re.search(r"/actions/runs/(\d+)", run_url or "")
+    repo = os.environ.get("GITHUB_REPOSITORY")
+    if not match or not repo:
+        return False
+    try:
+        got = subprocess.run(["gh", "api", f"repos/{repo}/actions/runs/{match.group(1)}",
+                              "--jq", ".status"], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return got.returncode == 0 and got.stdout.strip() == "completed"
+
+
+def _reclaim_dead_attempt(state, ended: Callable[[str], bool], current_run: Optional[str]) -> None:
+    """Return a recovery slot held by a run that already ended to the hold.
+
+    A cancelled run never reports its own failure, so its slot would block every
+    later attempt. It is recorded as a ``cancelled`` failure of that attempt.
+    """
+    held = state.status().get("recovery")
+    url = held and held.get("run_url")
+    if not url or url == current_run or not ended(url):
+        return
+    state.record_failure(held["sha"], "cancelled", "qualify", run_url=url)
+
+
 def _emit(payload: dict, code: int) -> int:
     print(json.dumps(payload, sort_keys=True))
     return code
 
 
-def _cmd_recover(args, ancestor: Ancestor) -> int:
+def _cmd_recover(args, ancestor: Ancestor, ended: Callable[[str], bool] = None) -> int:
     import promotion_state as ps
     state = ps.PromotionState(ps.FileStore(args.state))
+    _reclaim_dead_attempt(state, ended or _run_ended, args.run_url)
     latch = latch_from_status(state.status())
     if latch is None:
         return _emit({"admitted": False, "reason": "no latched hold to recover from"}, NOT_LATCHED)
@@ -354,7 +387,8 @@ def _cmd_reopen(args, ancestor: Ancestor) -> int:
                  0 if plan.admit else WAIT)
 
 
-def main(argv: Optional[list] = None, ancestor: Optional[Ancestor] = None) -> int:
+def main(argv: Optional[list] = None, ancestor: Optional[Ancestor] = None,
+         run_ended: Optional[Callable[[str], bool]] = None) -> int:
     import argparse
     import sys
     sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -379,7 +413,9 @@ def main(argv: Optional[list] = None, ancestor: Optional[Ancestor] = None) -> in
     reo.add_argument("--resolved-ticket", type=int)
     args = parser.parse_args(argv)
     check = ancestor or _git_ancestor
-    return (_cmd_recover if args.cmd == "recover" else _cmd_reopen)(args, check)
+    if args.cmd == "recover":
+        return _cmd_recover(args, check, run_ended)
+    return _cmd_reopen(args, check)
 
 
 if __name__ == "__main__":
