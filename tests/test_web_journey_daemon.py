@@ -46,13 +46,19 @@ EXPECTED_HTTP = {"GET /api/session -> 401", "GET /api/mesh -> 503"}
 TRACKS = ("Alpha Song", "Beta Tune", "Gamma Beat", "Delta Hum")
 
 
-def until(check, timeout: float, step: float = 0.5):
+def until(check, timeout: float, step: float = 0.5, pump=None):
+    """Poll ``check``. ``pump`` is a page: sync Playwright delivers dialog, request and response
+    events only inside a Playwright call, so a bare sleep leaves a raised confirm unanswered and
+    its replies unrecorded (#6099, #7143)."""
     deadline = time.monotonic() + timeout
     while True:
         value = check()
         if value or time.monotonic() >= deadline:
             return value
-        time.sleep(step)
+        if pump is not None:
+            pump.wait_for_timeout(step * 1000)
+        else:
+            time.sleep(step)
 
 
 @pytest.fixture
@@ -260,7 +266,9 @@ def test_first_run_to_restart_as_a_web_only_user(journey):
     assert until(lambda: host.evaluate("() => !!(shortcutState && shortcutState.receiver)"), 60, 0.5), \
         "the page never learned which TV to play to; " + host.locator("#homePanel").inner_text()[:300]
     play.click()
-    loaded = until(lambda: j.receiver._content_id != FAKE_DEFAULT and j.receiver._content_id, LOAD_WAIT, 1.0)
+    loaded = until(lambda: j.receiver._content_id != FAKE_DEFAULT and j.receiver._content_id, LOAD_WAIT, 1.0, pump=host)
+    if not loaded:
+        host.wait_for_timeout(500)  # deliver any queued reply so ``actions`` is current
     assert loaded and ".m3u8" in loaded, (
         f"portal {_portal_probe(j.origin)}; stacks {_thread_stacks(j)!r}; stream records {_stream_records(j.sandbox.root)}; " +
         f"the fake TV never received a LOAD; page said {host.locator('#errorDash').inner_text()!r}; dialogs {j.dialogs}; actions {j.actions[-3:]}; daemon log tail {j.err.read_text('utf-8', 'replace')[-1500:]!r}; state "
@@ -346,3 +354,18 @@ def test_stack_dump_keeps_only_smoothcast_frames_per_thread():
     assert "headless_owner.py:300 handle < portal_dispatch.py:90 _loop" in out
     assert "portal.py:458 process_request_thread" in out
     assert "threading.py" not in out and out.endswith("+1 threads outside src")
+
+
+def test_until_pumps_the_page_instead_of_sleeping_when_given_one():
+    """A page given to ``until`` is serviced between polls; without one it just sleeps."""
+    class Page:
+        waits: list = []
+
+        def wait_for_timeout(self, ms):
+            self.waits.append(ms)
+
+    page = Page()
+    calls = iter([False, False, True])
+    assert until(lambda: next(calls), 5, 0.25, pump=page) is True
+    assert page.waits == [250.0, 250.0]
+    assert until(lambda: True, 1) is True
