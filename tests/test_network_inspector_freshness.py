@@ -24,6 +24,47 @@ def test_network_map_scroll_region_is_keyboard_accessible_and_motion_safe():
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="Node.js unavailable")
+def test_network_map_draws_only_observed_local_peer_links():
+    script = panel_html().split("<script>", 1)[1].split("</script>", 1)[0]
+    harness = r"""
+const assert=require("node:assert/strict");
+let csrf="room",blade="meshPanel";
+class Element {
+  constructor(tag="div"){this.tagName=tag;this.children=[];this.attrs={};this.dataset={};this.style={};this.listeners={};this.namespaceURI=tag==="svg"?"svg":null;this.hidden=false;this.value="";this.scrollWidth=0;this.clientWidth=0}
+  set textContent(value){this.children=[];this.text=String(value)}
+  get textContent(){return this.text||this.children.map(child=>child.textContent||"").join("")}
+  append(...items){this.children.push(...items)}
+  replaceChildren(...items){this.children=items}
+  setAttribute(name,value){this.attrs[name]=String(value)}
+  getAttribute(name){return name==="data-room-blade"?blade:this.attrs[name]||null}
+  addEventListener(name,fn){this.listeners[name]=fn}
+}
+const elements={};
+const document={hidden:false,getElementById:id=>elements[id]||(elements[id]=new Element(id==="netMap"?"svg":"div")),createElement:tag=>new Element(tag),createElementNS:(_ns,tag)=>new Element(tag)};
+const window={};
+class MutationObserver{constructor(fn){this.fn=fn}observe(){}}
+const setInterval=()=>1,clearInterval=()=>{},setTimeout=()=>1,clearTimeout=()=>{};
+const fetch=()=>new Promise(()=>{});
+__SCRIPT__
+const local={node_id:"local",name:"This room",role:"This device",platform:"Linux",version:"2.8.0",headline:"local",
+  targets:[],clients:[],links:[{peer:"Joined computer",peer_kind:"target",healthy:true,text:"12 ms"}]};
+const joined={node_id:"joined",name:"Joined computer",role:"Node",platform:"Linux",version:"2.8.0",headline:"joined",
+  targets:[],clients:[],links:[]};
+window.scRenderMeshProfiles([local,joined]);
+window.scRenderNetwork({peers:[{id:"candidate",name:"Found candidate",joined:false,compatible:true}]});
+const lines=()=>elements.netMap.children.filter(item=>item.tagName==="line");
+assert.equal(lines().length,0,"discovery and target-name collisions do not imply a peer edge");
+local.links=[{peer:"joined",peer_kind:"node",healthy:true,text:"12 ms"}];
+window.scRenderMeshProfiles([local,joined]);
+assert.equal(lines().length,1,"the measured local-to-peer edge is shown");
+assert.equal(lines()[0].attrs.x1,"360");assert.equal(lines()[0].attrs.y1,"200");
+assert.notEqual(lines()[0].attrs.x2,"360");
+assert.match(elements.netMap.textContent,/Found candidate/);
+""".replace("__SCRIPT__", script)
+    subprocess.run(["node", "-e", harness], check=True, timeout=15)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node.js unavailable")
 def test_network_measurement_freshness_and_delayed_session_fence():
     script = panel_html().split("<script>", 1)[1].split("</script>", 1)[0]
     harness = r"""
