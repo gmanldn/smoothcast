@@ -22,7 +22,7 @@ DEFAULTS: dict = {
     "audio_loudness": "off",  # EBU R128 programme/album (#139)
     "music_autogain": False,
     "subtitle_boost_db": 0.0,  # saved only; encoder wiring pending (#6227)
-    "audio_sync_ms": 0.0,  # saved only; default lip-sync offset, encoder wiring pending (#6227)
+    "audio_sync_ms": 0.0,  # default lip-sync offset; per-film saved delay takes precedence (#6227)
     "ducking_db": -12.0,  # saved only; encoder wiring pending (#6227)
     # Live master strip (#5044): Top/Mid/Bass tone plus Trim, dB, 0 is neutral.
     # Autogain is the default; the first manual change switches the strip to manual.
