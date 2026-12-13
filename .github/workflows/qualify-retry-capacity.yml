@@ -1,8 +1,7 @@
-name: Retry qualification once on runner capacity cancellation
+name: Diagnose qualification runner capacity cancellation
 
-# Owner review wanted (#6133). Runs after the qualification workflow ends and
-# re-runs its failed jobs a single time, and only when every cancelled job never
-# started a step. It never retries a real failure, a later attempt or a green run.
+# Read-only diagnostic after qualification. #6461 supersedes independent retries:
+# all recovery must enter the durable promotion admission path.
 on:
   workflow_run:
     workflows: ["Qualify develop and promote test"]
@@ -10,11 +9,11 @@ on:
 
 permissions:
   contents: read
-  actions: write
+  actions: read
 
 jobs:
   retry:
-    name: Retry never-acquired jobs once
+    name: Observe never-acquired jobs
     if: >-
       github.repository == 'gmanldn/smoothcast'
       && github.event.workflow_run.conclusion == 'failure'
@@ -26,7 +25,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Re-run failed jobs when one was never acquired
+      - name: Report capacity cancellation for explicit recovery
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ github.event.workflow_run.id }}
