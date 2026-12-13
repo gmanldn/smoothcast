@@ -141,6 +141,31 @@ def promote_branch(sha: str) -> str:
     return f"promote/test-{sha[:12]}"
 
 
+def passes_branch(version: str) -> str:
+    """``x.y.z_PASSES_TESTS``: the marker for a snapshot that fully qualified (#3697)."""
+    bare = version[1:] if version.startswith("v") else version
+    if not re.fullmatch(r"\d+\.\d+\.\d+", bare):
+        raise PromoteError(f"not a x.y.z version: {version!r}")
+    return f"{bare}_PASSES_TESTS"
+
+
+def mark_passed(repo: str, version: str, sha: str, call=None) -> str:
+    """Create the marker branch at the qualified commit. Create-only; never moves.
+
+    Returns "created" or "exists". An existing marker at a different commit is an
+    error: a version names exactly one qualified snapshot.
+    """
+    call = call or api
+    name = passes_branch(version)
+    if call(f"repos/{repo}/git/refs", "POST", {"ref": f"refs/heads/{name}", "sha": sha},
+            ok_missing=True) is not None:
+        return "created"
+    existing = call(f"repos/{repo}/git/ref/heads/{name}")
+    if existing["object"]["sha"] != sha:
+        raise PromoteError(f"{name} already marks a different commit")
+    return "exists"
+
+
 def pr_title(version: str, sha: str) -> str:
     return f"Promote {version} ({sha[:8]}) to test"
 
@@ -966,6 +991,10 @@ def cmd_promote(args) -> int:
         raise PromoteError("test does not name the tested commit after the update")
     print(f"test fast-forwarded {test[:12]} -> {sha[:12]} ({version}); PR #{number}")
     set_output(promoted=True, known_red=known_red)
+    try:  # a marker failure never undoes a promotion that already happened
+        print(f"{passes_branch(version)}: {mark_passed(repo, version, sha)}")
+    except (PromoteError, KeyError) as exc:
+        print(f"::warning::promotion succeeded but the passes marker was not created: {exc}")
     finish_cycle(args, decision)
     if args.baseline_out:
         # The shrunken baseline for the next cycle: exactly this snapshot's failing set.
