@@ -140,8 +140,9 @@ class CastPathMixin:
         master_filters = (streamer.eq_filters(typed.audio)  # a saved EQ needs the encoder too (#6224)
                           + (streamer.master_strip_filters(typed.audio)
                              if typed.audio.strip_mode == "manual" else []))
+        master_active = streamer.master_audio_active(typed.audio)  # EQ, manual strip or compressor (#7033)
         use_direct = (
-            not master_filters and bool(cfg["direct"]) and cfg["audio"] == "original"
+            not master_active and bool(cfg["direct"]) and cfg["audio"] == "original"
             and speed == 1.0 and rotation == 0 and audio_track < 0 and not adelay
             and not picture_adjustments.active(picture_config)
             and not getattr(self, "_portal_early", False)
@@ -432,7 +433,7 @@ class CastPathMixin:
                         audio_delay_ms=adelay,
                         music_autogain=music_enabled,
                         picture_config=picture_config,
-                        **({"master_strip": typed.audio} if master_filters else {}),
+                        **({"master_strip": typed.audio} if master_active else {}),
                         cancel=cancel,
                     )
                 except streamer.StreamError as exc:

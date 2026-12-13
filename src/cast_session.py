@@ -1001,11 +1001,14 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
             if session.mode == "transcode":
                 chain, hint = streamer.monitor_summary(
                     state.audio, gain, streamer.state_loudness(state))
-                master_filters = (streamer.master_strip_filters(streamer.state_master_strip(state))
-                                  if getattr(state, "strip_mode", "autogain") == "manual" else [])
+                saved_audio = streamer.state_master_strip(state)
+                master_filters = (streamer.eq_filters(saved_audio)
+                                  + (streamer.master_strip_filters(saved_audio)
+                                     if getattr(state, "strip_mode", "autogain") == "manual" else []))
                 if master_filters:
                     chain += master_filters
-                    hint += " · Manual master EQ"
+                    hint += (" · Manual master EQ" if getattr(state, "strip_mode", "autogain") == "manual"
+                             else " · Saved EQ")
             else:
                 chain = []
                 hint = "Original audio (direct play)"
