@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -70,7 +71,7 @@ def journey():
 
     def start():
         state["proc"] = subprocess.Popen(
-            [sys.executable, str(DAEMON)], cwd=sandbox.root, env=sandbox.service_env(receiver.port),
+            [sys.executable, str(DAEMON)], cwd=sandbox.root, env={**sandbox.service_env(receiver.port), "PYTHONFAULTHANDLER": "1"},
             stdout=subprocess.DEVNULL, stderr=err.open("ab"), start_new_session=True)
         assert e2e.wait_for_socket(sandbox, state["proc"], 60), err.read_text("utf-8", "replace")[-2000:]
 
@@ -116,6 +117,7 @@ def journey():
         rig.sandbox, rig.receiver, rig.origin, rig.browser, rig.err = sandbox, receiver, origin, browser, err
         rig.open_page, rig.problems, rig.restart = open_page, problems, None
         rig.dialogs = seen_dialogs
+        rig.proc = lambda: state["proc"]
         rig.actions = actions
 
         def restart():
@@ -142,6 +144,25 @@ def _portal_probe(origin):
             return f"fresh GET / -> {reply.status} in {time.monotonic() - started:.2f}s"
     except Exception as exc:  # noqa: BLE001 - diagnostics only
         return f"fresh GET / failed after {time.monotonic() - started:.2f}s: {exc!r}"
+
+
+def _thread_stacks(j, limit=3500):
+    """Every daemon thread's Python stack (diagnostics only, call once, last).
+
+    SIGABRT makes faulthandler (PYTHONFAULTHANDLER=1 in the daemon's env) dump all threads to
+    daemon.err before the process dies; a failing journey has nothing left to lose. This shows
+    which thread the stuck play is parked on. POSIX only; elsewhere it says so."""
+    proc = j.proc()
+    if os.name != "posix" or proc is None:
+        return "stacks unavailable here"
+    try:
+        proc.send_signal(signal.SIGABRT)
+        proc.wait(timeout=10)
+    except Exception as exc:  # noqa: BLE001 - diagnostics only
+        return f"stacks unavailable: {exc!r}"
+    text = j.err.read_text("utf-8", "replace")
+    at = text.rfind("Fatal Python error: Aborted")
+    return text[at:][:limit] if at >= 0 else f"no fault dump; daemon.err tail {text[-600:]!r}"
 
 
 def _stream_records(root, limit=700):
@@ -223,7 +244,7 @@ def test_first_run_to_restart_as_a_web_only_user(journey):
     play.click()
     loaded = until(lambda: j.receiver._content_id != FAKE_DEFAULT and j.receiver._content_id, LOAD_WAIT, 1.0)
     assert loaded and ".m3u8" in loaded, (
-        f"portal {_portal_probe(j.origin)}; stream records {_stream_records(j.sandbox.root)}; " +
+        f"portal {_portal_probe(j.origin)}; stacks {_thread_stacks(j)!r}; stream records {_stream_records(j.sandbox.root)}; " +
         f"the fake TV never received a LOAD; page said {host.locator('#errorDash').inner_text()!r}; dialogs {j.dialogs}; actions {j.actions[-3:]}; daemon log tail {j.err.read_text('utf-8', 'replace')[-1500:]!r}; state "
         f"{host.locator('#state').inner_text(timeout=2000)!r}; "
         f"home {host.locator('#homePanel').inner_text(timeout=2000)[:400]!r}; "
