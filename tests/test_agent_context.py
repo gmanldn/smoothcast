@@ -115,6 +115,15 @@ class AgentContextTests(unittest.TestCase):
         for relative, _ in router.SKILLS.values():
             self.assertIn(relative, hint)
 
+    def test_symbols_cli_preserves_renderer_byte_budget(self):
+        rendered = "x" * 199 + "\n"
+        stdout = io.StringIO()
+        with mock.patch.object(router, "symbols_report", return_value=rendered):
+            with contextlib.redirect_stdout(stdout):
+                self.assertEqual(router.main(["symbols", "queue", "--max-bytes", "200"]), 0)
+        self.assertEqual(stdout.getvalue(), rendered)
+        self.assertEqual(len(stdout.getvalue().encode("utf-8")), 200)
+
     def test_skills_command_lists_the_bundle_without_reading_it(self):
         stdout, stderr = io.StringIO(), io.StringIO()
         with mock.patch.object(Path, "read_text",
