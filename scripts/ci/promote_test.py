@@ -618,7 +618,8 @@ def cmd_early_rejection(args) -> int:
     baseline = qb.parse_baseline(read_at(test, qb.BASELINE_PATH))
     if baseline is None and test == _BOOTSTRAP_TEST:
         baseline = qb.parse_baseline(read_at(_BOOTSTRAP_BASELINE, qb.BASELINE_PATH))
-    strict = args.strict or version_label(git("show", f"{sha}:src/version.py")).startswith("v2.7.")
+    strict = args.strict or version_label(git("show", f"{sha}:src/version.py")).startswith(
+        ("v2.6.", "v2.7.", "v2.8."))
     jobs = run_jobs(args.repo, args.run_id)
     reasons = definitive_rejection(jobs, load_junit(jobs, sha, args.evidence_dir), baseline, strict=strict)
     set_output(rejected=bool(reasons))
