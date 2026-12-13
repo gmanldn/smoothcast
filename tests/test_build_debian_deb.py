@@ -114,3 +114,17 @@ def test_package_modes_are_independent_of_builder_permissions(inputs, tmp_path, 
     assert stat.S_IMODE((payload / "SmoothCast").stat().st_mode) == 0o777
     listing = subprocess.check_output(["dpkg-deb", "--contents", str(result)], text=True)
     assert all(row.split()[1] == "root/root" for row in listing.splitlines())
+
+
+def test_package_ships_a_branded_desktop_entry_for_the_native_launcher(inputs, tmp_path):
+    result = assemble(inputs)
+    extracted = tmp_path / "extracted-desktop"
+    subprocess.run(["dpkg-deb", "-x", str(result), str(extracted)], check=True)
+    entry = extracted / "usr/share/applications/smoothcast.desktop"
+    text = entry.read_text(encoding="utf-8")
+    assert entry.stat().st_mode & 0o777 == 0o644
+    assert text.startswith("[Desktop Entry]\n") and "Name=SmoothCast\n" in text
+    assert "Exec=/usr/bin/smoothcast\n" in text and "Terminal=false\n" in text
+    assert "flatpak" not in text.lower() and "Icon=" not in text   # no icon asset is packaged yet
+    if shutil.which("desktop-file-validate"):
+        subprocess.run(["desktop-file-validate", str(entry)], check=True)
