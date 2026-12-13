@@ -309,6 +309,16 @@ def master_strip_filters(audio: settings.AudioSettings | None) -> list[str]:
     return parts
 
 
+def master_audio_active(audio: settings.AudioSettings | None) -> bool:
+    """True when a saved EQ, manual strip or Custom compressor must reach the encoder.
+
+    Shared by the first cast and every restart so a seek/speed/track change keeps the
+    sound the user chose (#7033).
+    """
+    return bool(eq_filters(audio) or master_strip_filters(audio)
+                or (audio is not None and audio.compressor_values()))
+
+
 def _audio_snapshot(audio: settings.AudioSettings) -> dict:
     """Scalar Custom compressor and EQ values for the session snapshot."""
     values = {dialogue_compressor.config_key(name): float(value)
