@@ -12,3 +12,5 @@ Live: `tests/test_category_consistency.py` — panes (contract, essentials, head
 buttons (accessible name, explicit type, unique ids), fonts (token families, tiny-text ratchet).
 Also live: `tests/test_category_audio_settings.py` (every compressor setting: range-safe, on the page, helped, reaches FFmpeg; every preset and profile).
 Next: API route contracts, backend parity, test-tier assignment.
+
+- `tests/test_category_routes.py`: members from `portal_routing.ROUTES`. Public routes, CSRF-exempt mutators and schema debt are allowlisted or ratcheted.
