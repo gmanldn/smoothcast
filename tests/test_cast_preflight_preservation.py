@@ -30,6 +30,14 @@ import watch_history
 # Reads only surviving engine modules: verified under SMOOTHCAST_GUI_ABSENT=doomed.
 pytestmark = requires_gui_modules()
 
+def _inline_run(work, *, done, failed, domain):
+    """Synchronous stand-in for Async.run: report any failure through ``failed``."""
+    try:
+        done(work())
+    except Exception as exc:
+        failed(str(exc))
+
+
 
 def window(*, device="TV", subs="auto", active=True, owner=None, dependencies=None):
     names = ("_cast_path", "_cast_preflight_failed", "stop_stream")
@@ -148,14 +156,9 @@ def test_independent_cast_preflight_checks_run_in_parallel(monkeypatch):
         rendezvous.wait(timeout=2)
         reached.append(label)
 
-    def run(work, *, done, failed, domain):
-        try:
-            done(work())
-        except Exception as exc:
-            failed(str(exc))
 
     w, _previous = window(subs="auto", dependencies={
-        "Async": SimpleNamespace(run=run), "streamer": streamer,
+        "Async": SimpleNamespace(run=_inline_run), "streamer": streamer,
         "audio_delay": audio_delay, "subtitle_delay": subtitle_delay,
         "subtitle_style": subtitle_style,
     })
@@ -204,7 +207,7 @@ def test_incompatible_dlna_formats_preserve_previous_cast(monkeypatch):
 
     w, previous = window(device="DLNA · Living Room · 192.168.1.41", subs="off",
                          dependencies={
-                             "Async": SimpleNamespace(run=run), "dlna": dlna,
+                             "Async": SimpleNamespace(run=_inline_run), "dlna": dlna,
                              "UserFacingError": UserFacingError,
                              "streamer": streamer, "subtitle_style": subtitle_style,
                              "audio_delay": audio_delay, "subtitle_delay": subtitle_delay,
@@ -249,7 +252,7 @@ def test_manual_master_eq_on_dlna_is_refused_before_handoff(monkeypatch, overrid
 
     w, previous = window(device="DLNA · Living Room · 192.168.1.41", subs="off",
                          dependencies={
-                             "Async": SimpleNamespace(run=run), "dlna": dlna,
+                             "Async": SimpleNamespace(run=_inline_run), "dlna": dlna,
                              "UserFacingError": UserFacingError,
                              "streamer": streamer, "subtitle_style": subtitle_style,
                              "audio_delay": audio_delay, "subtitle_delay": subtitle_delay,
@@ -278,15 +281,10 @@ def test_stop_cancels_cast_during_probe_before_stopping_previous_session(monkeyp
     import audio_delay
     import subtitle_delay
 
-    def run(work, *, done, failed, domain):
-        try:
-            done(work())
-        except Exception as exc:
-            failed(str(exc))
 
     w, previous = window(device="DLNA · Living Room · 192.168.1.41", subs="off",
                          dependencies={
-                             "Async": SimpleNamespace(run=run), "dlna": dlna,
+                             "Async": SimpleNamespace(run=_inline_run), "dlna": dlna,
                              "streamer": streamer, "subtitle_style": subtitle_style,
                              "audio_delay": audio_delay, "subtitle_delay": subtitle_delay,
                          })
@@ -319,16 +317,11 @@ def test_stop_during_old_session_stop_aborts_new_receiver_handoff(monkeypatch):
     import audio_delay
     import subtitle_delay
 
-    def run(work, *, done, failed, domain):
-        try:
-            done(work())
-        except Exception as exc:
-            failed(str(exc))
 
     w, previous = window(
         device="DLNA · Living Room · 192.168.1.41", subs="off",
         dependencies={
-            "Async": SimpleNamespace(run=run), "dlna": dlna,
+            "Async": SimpleNamespace(run=_inline_run), "dlna": dlna,
             "streamer": streamer, "audio_delay": audio_delay,
             "subtitle_delay": subtitle_delay, "subtitle_style": subtitle_style,
         },
@@ -367,16 +360,11 @@ def test_stop_during_new_session_start_stops_owned_receiver(monkeypatch):
     import audio_delay
     import subtitle_delay
 
-    def run(work, *, done, failed, domain):
-        try:
-            done(work())
-        except Exception as exc:
-            failed(str(exc))
 
     w, previous = window(
         device="TV", subs="off",
         dependencies={
-            "Async": SimpleNamespace(run=run), "dlna": dlna,
+            "Async": SimpleNamespace(run=_inline_run), "dlna": dlna,
             "streamer": streamer, "audio_delay": audio_delay,
             "subtitle_delay": subtitle_delay, "subtitle_style": subtitle_style,
             "playback_state": SimpleNamespace(
@@ -558,16 +546,11 @@ def test_first_cast_passes_saved_compressor_or_eq_to_the_encoder(monkeypatch, ov
     import audio_delay
     import subtitle_delay
 
-    def run(work, *, done, failed, domain):
-        try:
-            done(work())
-        except Exception as exc:
-            failed(str(exc))
 
     w, previous = window(
         device="TV", subs="off",
         dependencies={
-            "Async": SimpleNamespace(run=run), "dlna": dlna,
+            "Async": SimpleNamespace(run=_inline_run), "dlna": dlna,
             "streamer": streamer, "audio_delay": audio_delay,
             "subtitle_delay": subtitle_delay, "subtitle_style": subtitle_style,
             "playback_state": SimpleNamespace(

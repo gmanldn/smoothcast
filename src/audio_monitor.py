@@ -254,7 +254,7 @@ class AudioMonitor:
             except (OSError, ValueError):  # ValueError: a path Popen refuses (embedded NUL)
                 self._cleanup()
                 return
-        except BaseException:  # noqa: BLE001 - never leak the scratch folder, then re-raise unchanged
+        except BaseException:
             self._cleanup()
             raise
         self._rin = _Reader(in_path)

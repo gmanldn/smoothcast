@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-import update_facts as uf  # noqa: E402
+import update_facts as uf
 
 COMMIT = "c" * 40
 GOOD = {"commit": COMMIT, "qualified": True, "candidate_identity": "v2.8.0+gcccccccccccc"}

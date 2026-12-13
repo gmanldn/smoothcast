@@ -8,7 +8,7 @@ import sys
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-import media_identity as mi  # noqa: E402
+import media_identity as mi
 
 
 def test_a_youtube_id_wins_and_must_be_exactly_eleven_safe_characters():

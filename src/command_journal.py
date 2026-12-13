@@ -36,7 +36,7 @@ class CommandJournal:
             self._db.execute("PRAGMA journal_mode=WAL")
             self._db.execute("PRAGMA synchronous=FULL")
             self._migrate()
-        except BaseException:  # noqa: BLE001 - close the handle, then re-raise
+        except BaseException:
             self._db.close()
             raise
 
@@ -51,7 +51,7 @@ class CommandJournal:
             if version != SCHEMA_VERSION:
                 self._db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
             self._db.execute("COMMIT")
-        except BaseException:  # noqa: BLE001 - roll back, then re-raise
+        except BaseException:
             self._db.execute("ROLLBACK")
             raise
 

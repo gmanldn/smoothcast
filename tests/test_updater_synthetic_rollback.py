@@ -7,8 +7,8 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "setup"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import managed_fetch as mf  # noqa: E402
-from synthetic_release_server import SyntheticReleaseServer  # noqa: E402
+import managed_fetch as mf
+from synthetic_release_server import SyntheticReleaseServer
 
 A, B, C = "a" * 40, "b" * 40, "c" * 40
 PAGE = "/repos/gmanldn/smoothcast/commits?sha={tip}&per_page=100&page=1"

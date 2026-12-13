@@ -1,7 +1,10 @@
 """Guards for the shared keyboard-shortcut table (src/shortcut_map.py)."""
 from __future__ import annotations
 
+import dataclasses
 import json
+
+import pytest
 
 import shortcut_map
 
@@ -12,12 +15,8 @@ ACTIONS = ["play_pause", "seek_back", "seek_forward", "volume_up", "volume_down"
 def test_table_has_the_nine_actions_in_order_and_is_immutable():
     assert [s.action for s in shortcut_map.SHARED] == ACTIONS
     assert isinstance(shortcut_map.SHARED, tuple)
-    try:
+    with pytest.raises(dataclasses.FrozenInstanceError):
         shortcut_map.SHARED[0].action = "x"
-    except Exception as exc:
-        assert type(exc).__name__ == "FrozenInstanceError"
-    else:
-        raise AssertionError("Shortcut must be frozen")
 
 
 def test_bindings_are_unique_per_frontend():

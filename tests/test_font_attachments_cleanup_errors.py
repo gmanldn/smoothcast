@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-import font_attachments as fa  # noqa: E402
+import font_attachments as fa
 
 ATT = fa.FontAttachment(3, 0, "f.ttf", "font/ttf", ".ttf")
 

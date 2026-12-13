@@ -8,7 +8,7 @@ import sys
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-import fingerprint as fp  # noqa: E402
+import fingerprint as fp
 
 MIB = 1024 * 1024
 

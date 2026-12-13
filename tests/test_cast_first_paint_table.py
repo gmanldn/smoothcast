@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-import cast_first_paint as fp  # noqa: E402
+import cast_first_paint as fp
 
 DAY = 24 * 3600.0
 
