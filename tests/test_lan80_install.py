@@ -1,10 +1,13 @@
 """Consent and provisioning fences; never invoke a real privilege command."""
+import sys
 from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
 
-import lan80_install as install
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "setup"))   # standalone runs have no earlier test to add it
+
+import lan80_install as install  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
