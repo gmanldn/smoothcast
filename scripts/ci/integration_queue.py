@@ -19,6 +19,7 @@ import time
 import uuid
 
 import conflict_resolver
+import promotion_boundary
 from check_pr_identity import TestRemoval, validate
 from check_version_history import RECOVERY_SUBJECT, recovery_version, validate_recovery, VersionHistoryError
 from tmp_clean import disk_hint
@@ -1259,7 +1260,22 @@ def preview_chain(numbers):
         return  # A preview is never an admission or publication decision.
 
 
-def sweep(apply, limit, holder=None, rows=None, *, wait=0.0):
+def promotion_base():
+    base = remote_base()
+    if os.environ.get("SC_INTEGRATION_SERVICE_REFRESH") == "1":
+        if git("rev-parse", "origin/develop") != base:
+            if refresh() != base:
+                raise StaleBase("develop advanced during promotion admission")
+        require_current_runtime(base)
+    return base
+
+
+def promotion_poll(boundary, holder):
+    return boundary.poll(holder, acquire=lease_acquire, transfer=lease_transfer,
+                         read_lease=lease_read, read_base=promotion_base)
+
+
+def sweep(apply, limit, holder=None, rows=None, *, wait=0.0, boundary=None):
     rows = queued_numbers() if rows is None else rows
     memo = conflicts_load()
     if any(key not in {str(n) for n in rows} for key in memo):
@@ -1269,6 +1285,8 @@ def sweep(apply, limit, holder=None, rows=None, *, wait=0.0):
     for index, number in enumerate(rows):
         if admitted >= limit:
             break
+        if apply and index and boundary is not None and promotion_poll(boundary, holder):
+            return True  # the next ticket must not start after a handoff
         reason = pressure()
         if reason:
             print(f"standing down between tickets: {reason}", flush=True)
@@ -1284,6 +1302,8 @@ def sweep(apply, limit, holder=None, rows=None, *, wait=0.0):
         except (LeaseLost, RuntimeReload):
             raise  # stop publishing after losing ownership or observing new helper code
         except MutationUncertain as exc:
+            if boundary is not None:
+                boundary.inhibit()
             print(f"PR #{number}: {exc}; pausing integration sweep", flush=True)
             return True
         except HandoffRefused as exc:
@@ -1313,7 +1333,8 @@ REFRESH_INTERVAL = 120.0
 RUNTIME_HELPERS = tuple("scripts/ci/" + name for name in (
     "integration_queue.py", "check_pr_identity.py", "check_version_history.py",
     "ship_patch.py", "tmp_clean.py", "temp_base.py",
-    "review_handoff.py", "review_tripwires.py", "test_impact_gate.py"))
+    "review_handoff.py", "review_tripwires.py", "test_impact_gate.py",
+    "promotion_boundary.py", "promotion_mailbox.py", "promotion_handoff.py"))
 
 
 def require_current_runtime(base):
@@ -1404,6 +1425,12 @@ def main():
         except OSError:
             pass
     holder = holder_name()
+    boundary = None
+    if args.apply and args.watch and os.environ.get(promotion_boundary.ENV):
+        try:
+            boundary = promotion_boundary.configured()
+        except (OSError, ValueError, RuntimeError) as exc:
+            print(f"promotion mailbox disabled: {type(exc).__name__}", flush=True)
     resolve_state_path()
     idle = BUSY_POLL
     # Advertise enrollment once even on an initially empty repository. After
@@ -1418,6 +1445,9 @@ def main():
         try:
             while True:
                 mark_progress()
+                if boundary is not None and promotion_poll(boundary, holder):
+                    time.sleep(BUSY_POLL)
+                    continue
                 reason = pressure()
                 if reason:
                     print(f"standing down: {reason}", flush=True)
@@ -1435,7 +1465,8 @@ def main():
                             # before every mutation. No redundant outer renewal.
                             # Only the long-running service waits in place (#5536).
                             worked = sweep(True, args.limit, holder, rows=rows,
-                                           wait=IDENTITY_WAIT if args.watch else 0.0)
+                                           wait=IDENTITY_WAIT if args.watch else 0.0,
+                                           **({"boundary": boundary} if boundary is not None else {}))
                             advertised = True
                         else:
                             worked = sweep(args.apply, args.limit, holder, rows=rows)

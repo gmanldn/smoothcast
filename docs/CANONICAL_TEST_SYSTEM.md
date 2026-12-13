@@ -34,6 +34,27 @@ moves develop to 2.8.1, so tickets newer than the release continue as the next P
 is never pushed directly (ruleset) and the version guard accepts the range. After the PR lands the
 runner closes the released tickets (`Refs #N` since the previous release).
 
+## Opt-in coordinator promotion handoff (CI2)
+
+The serial coordinator can poll an owner-provisioned same-host mailbox before each sweep
+and between completed ticket operations. Default is **disabled**. Set the service environment
+`SC_PROMOTION_MAILBOX` to an absolute, owner-controlled POSIX directory (0700) containing
+a 32-byte random regular file named `secret` (0600). Never commit or print the secret.
+The runner and service must use the same trusted account and directory; key access is authority
+to request a handoff, not release certification. Do not enable until the owner-side exact
+candidate preparation, acknowledgement verification and protected merge fences are wired.
+
+A single fresh authenticated request can transfer the existing lease; the coordinator stops
+new admissions immediately, observes the exact granted lease and resumes after verified
+release or expiry. Invalid, expired, multiple or moved-base requests leave normal integration
+running. A lost grant acknowledgement causes bounded local standby; a lost ticket mutation
+acknowledgement inhibits further handoffs for that process (operator must reconcile before
+restart). Uncertain claims are not retried. Preserve claim files through the replay window;
+the owner must archive expired records before the 512-entry scan budget is exceeded.
+No extra scheduler, release tag writer or bypass of protected develop is introduced.
+This is not yet a complete atomic release transaction; cross-host adoption, owner-side
+execution and live rehearsals are still required.
+
 ## What agents must do
 - Never tag `vX.Y.0`, bump MINOR or MAJOR, or promote; those belong to the runner and the owner.
   `scripts/ci/check_release_authority.py` rejects a MINOR/MAJOR bump unless the PR branch is `release/vX.Y.0`.
