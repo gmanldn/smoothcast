@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
-import selective_mutation as sm  # noqa: E402
+import selective_mutation as sm
 
 
 def test_baseline_passes_and_every_mutant_is_killed():
