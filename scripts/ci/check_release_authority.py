@@ -7,7 +7,9 @@ Pure decision, stdlib only. Wire it into a pull_request workflow with ``--head-r
 from __future__ import annotations
 
 import argparse
+import ast
 import re
+import subprocess
 import sys
 
 RELEASE_BRANCH = re.compile(r"release/v\d+\.\d+\.0")
@@ -28,13 +30,61 @@ def _parse(text: str) -> tuple[int, int, int]:
     return major, minor, patch
 
 
+def _version_at(revision: str) -> str:
+    """Read the canonical MAJOR/MINOR/PATCH constants from a Git revision."""
+    try:
+        source = subprocess.run(
+            ["git", "show", f"{revision}:src/version.py"],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+    except (OSError, subprocess.CalledProcessError) as exc:
+        raise ValueError(f"cannot read src/version.py at {revision!r}") from exc
+
+    values: dict[str, int] = {}
+    try:
+        tree = ast.parse(source, filename=f"{revision}:src/version.py")
+    except SyntaxError as exc:
+        raise ValueError(f"cannot parse src/version.py at {revision!r}") from exc
+    for node in ast.walk(tree):
+        if (isinstance(node, ast.Assign) and len(node.targets) == 1
+                and isinstance(node.targets[0], ast.Name)
+                and node.targets[0].id in {"MAJOR", "MINOR", "PATCH"}
+                and isinstance(node.value, ast.Constant)
+                and isinstance(node.value.value, int)):
+            values[node.targets[0].id] = node.value.value
+    if set(values) != {"MAJOR", "MINOR", "PATCH"}:
+        raise ValueError(f"src/version.py at {revision!r} lacks integer MAJOR/MINOR/PATCH constants")
+    return ".".join(str(values[name]) for name in ("MAJOR", "MINOR", "PATCH"))
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    p.add_argument("--before", required=True, help="MAJOR.MINOR.PATCH on the base")
-    p.add_argument("--after", required=True, help="MAJOR.MINOR.PATCH on the PR head")
+    p.add_argument("--before", help="MAJOR.MINOR.PATCH on the base")
+    p.add_argument("--after", help="MAJOR.MINOR.PATCH on the PR head")
+    p.add_argument("--base-sha", help="read the base version from this Git revision")
+    p.add_argument("--head-sha", help="read the PR version from this Git revision")
     p.add_argument("--head-ref", default="")
     args = p.parse_args(argv)
-    error = authority_error(_parse(args.before), _parse(args.after), args.head_ref)
+    if args.base_sha or args.head_sha:
+        if not args.base_sha or not args.head_sha or args.before or args.after:
+            p.error("provide both --base-sha and --head-sha, or both --before and --after")
+        try:
+            before, after = _version_at(args.base_sha), _version_at(args.head_sha)
+        except ValueError as exc:
+            print(f"RELEASE AUTHORITY: {exc}", file=sys.stderr)
+            return 2
+    else:
+        if not args.before or not args.after:
+            p.error("provide both --base-sha and --head-sha, or both --before and --after")
+        before, after = args.before, args.after
+    try:
+        before_version, after_version = _parse(before), _parse(after)
+    except ValueError:
+        print("RELEASE AUTHORITY: version must be MAJOR.MINOR.PATCH", file=sys.stderr)
+        return 2
+    error = authority_error(before_version, after_version, args.head_ref)
     if error:
         print(f"RELEASE AUTHORITY: {error}", file=sys.stderr)
         return 1

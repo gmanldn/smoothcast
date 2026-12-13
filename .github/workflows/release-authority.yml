@@ -1,0 +1,35 @@
+name: Release authority
+
+# A version-only identity bump is valid only on the runner's release PR.
+on:
+  pull_request:
+    branches: [develop]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-authority-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  authority:
+    name: Release authority
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Reject unauthorized MINOR or MAJOR bumps
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        run: >-
+          python3 scripts/ci/check_release_authority.py
+          --base-sha "$BASE_SHA"
+          --head-sha "$HEAD_SHA"
+          --head-ref "$HEAD_REF"
