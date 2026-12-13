@@ -166,6 +166,12 @@ const eqGraph=add("audioEqPlot",{getBoundingClientRect:()=>({left:0,top:0,width:
   setPointerCapture:()=>{},setAttribute(k,v){this.attrs=this.attrs||{};this.attrs[k]=v}});
 for(let i=0;i<10;i++){const node=add("audioEqNode"+i,{hidden:true});node.toggleAttribute=(k,v)=>{node.hidden=v};node.setAttribute=(k,v)=>{node.attrs=node.attrs||{};node.attrs[k]=v}}
 const eqPointer=(type,x,y,id=1)=>{for(const fn of eqGraph.listeners[type]||[])fn({type,clientX:x,clientY:y,pointerId:id,button:0,preventDefault(){}})};
+for(const id of ["audioEqZoom","audioEqFit","audioEqExpand","audioEqQMode"]){
+  const el=add(id);el.setAttribute=(k,v)=>{el.attrs=el.attrs||{};el.attrs[k]=v}
+}
+for(const name of ["full","low","mid","high"]){
+  const el=add("audioEqAxis-"+name);el.toggleAttribute=(k,v)=>{el.hidden=v}
+}
 eqEditor.dataset.presets=JSON.stringify({flat:[["highpass",20,0,0.7,true],["peak",1000,0,1,true]],
   speech:[["highpass",80,0,0.7,true],["peak",2500,3,1.2,true]],warm_vocal:[["peak",250,1.5,1,true]]});
 eqEditor.dataset.types=JSON.stringify({highpass:"High-pass",lowpass:"Low-pass",peak:"Bell",lowshelf:"Low shelf",highshelf:"High shelf"});
@@ -798,3 +804,43 @@ assert.equal(await missing,false);assert.equal(reloads,2);assert.deepEqual(windo
     result = subprocess.run(["node", "-"], input=scenario.replace("HELPER", JS[start:end]),
                             capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stderr
+
+
+def test_eq_zoom_fit_expand_and_q_drag_use_correct_coordinates_without_extra_writes():
+    _node(r"""
+const realPreset=add("hostSetting-eq_preset",{value:"custom"}),realBypass=add("hostSetting-eq_bypass",{type:"checkbox",checked:false});
+const saved="peak 1000 3 1 on | highpass 100 0 0.7 on | peak 2000 0 1 off | peak 3000 0 1 off | peak 4000 0 1 off | peak 5000 0 1 off";
+const realBands=add("hostSetting-eq_bands",{value:saved});
+const curve=id=>{const el=add(id);el.setAttribute=(k,v)=>{el.attrs=el.attrs||{};el.attrs[k]=v};el.toggleAttribute=(k,v)=>{el.hidden=v};return el};
+const custom=curve("audioEqCustomCurve"),flat=curve("audioEqBypassCurve");add("audioEqCurves",{children:[custom,flat]});add("audioEqReadout");
+host.hidden=false;window.scAudioTabSync();flush();
+const full=custom.getAttribute("d"),zoom=nodes.audioEqZoom;
+zoom.value="mid";zoom.emit("change");flush();
+assert.equal(nodes["audioEqAxis-mid"].hidden,false);assert.equal(nodes["audioEqAxis-full"].hidden,true);
+assert.equal(nodes.audioEqNode1.hidden,true);assert.equal(nodes.audioEqNode0.hidden,false);
+assert.notEqual(custom.getAttribute("d"),full);assert.equal(realBands.events.length,0);
+const x=600*Math.log10(1000/200),y=48;
+nodes.audioEqQMode.click();flush();assert.equal(nodes.audioEqQMode.getAttribute("aria-pressed"),"true");
+eqPointer("pointerdown",x,y);eqPointer("pointermove",x,y-60);flush();
+assert.match(nodes.audioEqReadout.textContent,/Q 3.16/);assert.equal(realBands.events.length,0);
+eqPointer("pointerup",x,y-60);flush();
+assert.match(realBands.value,/^peak 1000 3 3.16 on/);assert.equal(realBands.events.length,1);
+nodes.audioEqQMode.click();flush();eqPointer("pointerdown",x,y);eqPointer("pointerup",x+60,y);flush();
+assert.match(realBands.value,/^peak 1258.9 3 3.16 on/);assert.equal(realBands.events.length,2);
+nodes.audioEqExpand.click();flush();assert.equal(eqGraph.classList.contains("eq-expanded"),true);
+nodes.audioEqExpand.click();flush();assert.equal(eqGraph.classList.contains("eq-expanded"),false);
+nodes.audioEqFit.click();flush();assert.equal(zoom.value,"full");assert.equal(nodes.audioEqNode1.hidden,false);
+assert.equal(nodes["audioEqAxis-mid"].hidden,true);assert.equal(realBands.events.length,2);
+const xx=600*Math.log10(1258.9/20)/3;eqPointer("pointerdown",xx,y);eqPointer("pointermove",xx+20,y);
+zoom.value="high";zoom.emit("change");flush();eqPointer("pointerup",xx+20,y);assert.equal(realBands.events.length,2);
+realBypass.checked=true;window.scAudioTabSync();flush();assert.equal(nodes.audioEqQMode.disabled,true);
+""")
+
+
+def test_eq_graph_view_controls_have_keyboard_labels_and_all_decade_axes():
+    plot = audio._eq_plot()
+    assert 'for="audioEqZoom"' in plot
+    for name in ("full", "low", "mid", "high"):
+        assert f'id="audioEqAxis-{name}"' in plot
+    for ident in ("audioEqFit", "audioEqExpand", "audioEqQMode"):
+        assert f'id="{ident}" type="button"' in plot
