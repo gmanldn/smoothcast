@@ -329,7 +329,7 @@ def test_every_static_find_and_link_button_has_a_type_and_an_accessible_name():
 
 def test_every_dynamic_add_button_sets_type_button_and_an_accessible_name():
     """The result rows are built in JS: each button must opt out of form submission and be nameable."""
-    from portal_page_js import JS as js  # noqa: PLC0415
+    from portal_page_js import JS as js
     for match in re.finditer(r'const (\w+)=document\.createElement\("button"\);([^\n]{0,260})', js):
         name, rest = match.groups()
         if "queueAction" in js[match.end():match.end() + 120]:  # queue-row actions live in a list, never inside a form
