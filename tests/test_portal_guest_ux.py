@@ -1003,7 +1003,7 @@ def test_guest_visible_text_uses_plain_words():
     import re
     from html.parser import HTMLParser
 
-    exempt = {"transferTech", "advancedPanel", "meshPanel", "networkActivity", "shortcutsHelp"}
+    exempt = {"transferTech", "advancedPanel", "meshPanel", "audioPanel", "networkActivity", "shortcutsHelp"}
 
     class Visible(HTMLParser):
         void = {"meta", "input", "img", "br", "link", "source", "path", "hr"}

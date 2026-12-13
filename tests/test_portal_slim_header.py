@@ -28,7 +28,7 @@ def test_slim_mark_fits_inside_bar():
 
 
 def test_left_rail_is_wide_only_and_additive():
-    tail = css.CSS[css.CSS.rindex("#dashboard>nav{position:fixed") - 40:]
+    tail = css.CSS[css.CSS.rindex("@media(min-width:1100px)", 0, css.CSS.rindex("#dashboard>nav{position:fixed")):]
     assert "#dashboard>nav{position:fixed" in tail
     assert "width:136px" in tail
     assert "main:has(#dashboard:not([hidden])){padding-inline-start:calc(136px" in tail
