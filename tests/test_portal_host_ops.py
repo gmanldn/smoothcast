@@ -120,3 +120,82 @@ def test_manual_receiver_needs_device_info():
     with pytest.raises(PortalRequestError):
         _target(cfg, has_info=False)
     assert _target(cfg, has_info=True)["receiver"] == "Den TV"
+
+
+def _compressor_request(cfg):
+    import dialogue_compressor as dc
+    import settings_catalog
+
+    current = settings_catalog.host_setting_values(cfg)
+    return {"key": "compressor_preset", "value": {
+        "parameters": dc.settings_for("broadcast"),
+        "expected": {"preset": current["compressor_preset"],
+                     "parameters": {name: current[dc.config_key(name)] for name in dc.RANGES}},
+    }}
+
+
+def test_compressor_snapshot_is_validated_twice_and_saved_as_one_complete_state():
+    import dialogue_compressor as dc
+    import settings_catalog
+
+    cfg, saved, fx = {**_cfg(), "audio": "dialogue"}, [], _Recorder()
+    payload = _compressor_request(cfg)
+    key, value = settings_catalog.validate_host_setting(payload["key"], payload["value"])
+    assert settings_catalog.validate_host_setting(key, value) == (key, value)
+    result = portal_host_ops.settings_update(cfg, {"key": key, "value": value},
+                                             save=lambda c: saved.append(dict(c)), effects=fx)
+    assert saved == [cfg]
+    assert result["compressor_preset"] == cfg["compressor_preset"] == "custom"
+    assert all(result[dc.config_key(k)] == v for k, v in dc.settings_for("broadcast").items())
+    assert cfg["quality"] == "auto"
+    assert len(fx.calls) == 10 and fx.calls[-1] == ("saved",)
+    assert settings_catalog.host_setting_values({"compressor_preset": value})["compressor_preset"] == "legacy"
+
+
+@pytest.mark.parametrize("fault", ["missing", "extra", "bool", "infinite", "range", "expected", "nested"])
+def test_invalid_compressor_snapshot_never_mutates_or_saves(fault):
+    cfg, saved, fx = {**_cfg(), "audio": "dialogue"}, [], _Recorder()
+    before = dict(cfg)
+    payload = _compressor_request(cfg)
+    value = payload["value"]
+    if fault == "missing":
+        value["parameters"].pop("ratio")
+    elif fault == "extra":
+        value["parameters"]["density"] = "compact"
+    elif fault == "bool":
+        value["parameters"]["ratio"] = True
+    elif fault == "infinite":
+        value["parameters"]["ratio"] = float("inf")
+    elif fault == "range":
+        value["parameters"]["ratio"] = 100
+    elif fault == "expected":
+        value["expected"]["parameters"].pop("mix")
+    else:
+        value["expected"]["preset"] = {"parameters": {}}
+    with pytest.raises(PortalRequestError) as err:
+        portal_host_ops.settings_update(cfg, payload, save=saved.append, effects=fx)
+    assert err.value.status == 400
+    assert cfg == before and saved == [] and fx.calls == []
+
+
+@pytest.mark.parametrize("changed", [{"compressor_ratio": 7}, {"compressor_preset": "warm"}, {"audio": "night"}])
+def test_stale_or_inactive_compressor_snapshot_never_mutates_or_saves(changed):
+    cfg, saved = {**_cfg(), "audio": "dialogue"}, []
+    payload = _compressor_request(cfg)
+    cfg.update(changed)
+    before = dict(cfg)
+    with pytest.raises(PortalRequestError) as err:
+        portal_host_ops.settings_update(cfg, payload, save=saved.append)
+    assert err.value.status == 409 and cfg == before and saved == []
+
+
+def test_failed_compressor_snapshot_save_does_not_publish_partial_settings():
+    cfg, fx = {**_cfg(), "audio": "dialogue"}, _Recorder()
+    before = dict(cfg)
+
+    def fail(_candidate):
+        raise OSError("disk full")
+
+    with pytest.raises(OSError):
+        portal_host_ops.settings_update(cfg, _compressor_request(cfg), save=fail, effects=fx)
+    assert cfg == before and fx.calls == []

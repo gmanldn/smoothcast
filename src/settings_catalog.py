@@ -656,11 +656,42 @@ def _format_overrides(value: object) -> str:
     return " | ".join(lines)
 
 
+def _compressor_snapshot_parameters(value: object) -> dict[str, object]:
+    """Require exactly the eight scalar compressor parameters, without partial updates."""
+    if not isinstance(value, dict) or set(value) != set(dialogue_compressor.RANGES):
+        raise HostSettingError("A compressor snapshot needs all eight parameters")
+    return {name: validate_host_setting(dialogue_compressor.config_key(name), value[name])[1]
+            for name in dialogue_compressor.RANGES}
+
+
+def _compressor_snapshot(value: dict) -> dict:
+    """Validated compare-and-set envelope for restoring a saved Custom compressor.
+
+    POST the existing compressor_preset key with an object containing parameters
+    and expected (preset and parameters observed before the restore). Ordinary
+    string preset selections keep their existing semantics. The HTTP and owner
+    boundaries both validate this envelope; normalization is idempotent.
+    """
+    if set(value) != {"parameters", "expected"}:
+        raise HostSettingError("A compressor snapshot needs parameters and expected settings")
+    expected = value["expected"]
+    if not isinstance(expected, dict) or set(expected) != {"preset", "parameters"}:
+        raise HostSettingError("A compressor snapshot needs the previous preset and parameters")
+    if not isinstance(expected["preset"], str):
+        raise HostSettingError("Choose one of the listed presets")
+    _, preset = validate_host_setting("compressor_preset", expected["preset"])
+    return {"parameters": _compressor_snapshot_parameters(value["parameters"]),
+            "expected": {"preset": preset,
+                         "parameters": _compressor_snapshot_parameters(expected["parameters"])}}
+
+
 def validate_host_setting(key: object, value: object) -> tuple[str, object]:
     """Validate the host-authorized allowlist and exact value types."""
     if not isinstance(key, str) or key not in HOST_CONTROLS:
         raise HostSettingError("That host setting cannot be changed from the web room")
     descriptor = HOST_CONTROLS[key]
+    if key == "compressor_preset" and isinstance(value, dict):
+        return key, _compressor_snapshot(value)
     if descriptor["kind"] == "languages":
         if isinstance(value, str):
             value = [part for part in value.replace(";", ",").split(",")]
@@ -724,6 +755,9 @@ def host_setting_values(config: object) -> dict[str, object]:
             result[key] = parametric_eq.format_bands(value)
             continue
         try:
+            # A snapshot is a write envelope, never a persisted preset or a read value.
+            if key == "compressor_preset" and not isinstance(value, str):
+                raise HostSettingError("Choose one of the listed presets")
             _key, safe = validate_host_setting(key, value)
         except ValueError:
             safe = descriptor["default"]
