@@ -314,7 +314,7 @@ def _eq_editor() -> str:
                       for kind in parametric_eq.TYPES)
     for i in range(parametric_eq.MAX_BANDS):
         cells = "".join(
-            f'<label>{labels[f]}<input id="audioEqBand{i}-{f}" data-eq-field="{f}" type="number" inputmode="decimal" '
+            f'<label><span id="audioEqBand{i}-{f}-label">{labels[f]}</span><input id="audioEqBand{i}-{f}" data-eq-field="{f}" type="number" inputmode="decimal" '
             f'min="{lo:g}" max="{hi:g}" step="{step}" aria-label="Band {i + 1} {labels[f]}" disabled></label>'
             for f, (lo, hi, step) in bounds.items())
         rows.append(f'<div class="audio-eq-band" id="audioEqBand{i}" hidden><span class="audio-eq-band-label">{i + 1}</span>'
@@ -687,18 +687,25 @@ SCRIPT = r"""<script>
       !(k==="highpass"&&f<=lo)&&!(k==="lowpass"&&f>=hi)))
       .map(([k,f,g,q,on])=>[k,emitted(f,1),gained(k)?emitted(g,1):0,emitted(q,3),on]);
     if(!bands.length)return {db:freqs.map(()=>0),preamp:0};
-    const sections=bands.map(([k,f,g,q])=>{
+    const sections=bands.flatMap(([k,f,g,q])=>{
       const w=2*Math.PI*Math.min(f,rate*.499)/rate,c=Math.cos(w),alpha=Math.sin(w)/(2*q);
       const a=10**(g/40),beta=2*Math.sqrt(a)*alpha;
-      if(k==="peak")return [1+alpha*a,-2*c,1-alpha*a,1+alpha/a,-2*c,1-alpha/a];
-      if(k==="lowshelf")return [
+      if(k==="peak")return [[1+alpha*a,-2*c,1-alpha*a,1+alpha/a,-2*c,1-alpha/a]];
+      if(k==="lowshelf")return [[
         a*((a+1)-(a-1)*c+beta),2*a*((a-1)-(a+1)*c),a*((a+1)-(a-1)*c-beta),
-        (a+1)+(a-1)*c+beta,-2*((a-1)+(a+1)*c),(a+1)+(a-1)*c-beta];
-      if(k==="highshelf")return [
+        (a+1)+(a-1)*c+beta,-2*((a-1)+(a+1)*c),(a+1)+(a-1)*c-beta]];
+      if(k==="highshelf")return [[
         a*((a+1)+(a-1)*c+beta),-2*a*((a-1)+(a+1)*c),a*((a+1)+(a-1)*c-beta),
-        (a+1)-(a-1)*c+beta,2*((a-1)-(a+1)*c),(a+1)-(a-1)*c-beta];
-      if(k==="highpass")return [(1+c)/2,-(1+c),(1+c)/2,1+alpha,-2*c,1-alpha];
-      return [(1-c)/2,1-c,(1-c)/2,1+alpha,-2*c,1-alpha];
+        (a+1)-(a-1)*c+beta,2*((a-1)-(a+1)*c),(a+1)-(a-1)*c-beta]];
+      if(k==="highpass"||k==="lowpass"){
+        const pole=Math.exp(-2*Math.PI*Math.min(f,rate*.499)/rate);
+        const first=k==="highpass"?[(1+pole)/2,-(1+pole)/2,0,1,-pole,0]:
+          [1-pole,0,0,1,-pole,0];
+        const second=k==="highpass"?[(1+c)/2,-(1+c),(1+c)/2,1+Math.sin(w)/2,-2*c,1-Math.sin(w)/2]:
+          [(1-c)/2,1-c,(1-c)/2,1+Math.sin(w)/2,-2*c,1-Math.sin(w)/2];
+        return [first,second];
+      }
+      return [[1,0,0,1,0,0]];
     });
     function sectionDb(f){
       const w=2*Math.PI*Math.max(1,Math.min(rate/2-1,f))/rate;
@@ -840,8 +847,10 @@ SCRIPT = r"""<script>
       if(type){if(document.activeElement!==type)flag(type,"value",b[0]);flag(type,"disabled",!usable)}
       EQ_FIELDS.forEach((f,at)=>{
         const input=eqInput(i,f);if(!input)return;
-        if(document.activeElement!==input&&input.value!==String(b[at+1]))input.value=String(b[at+1]);
-        flag(input,"disabled",!usable||(f==="gain"&&/pass$/.test(b[0])));
+        const pass=/pass$/.test(b[0]);
+        if(document.activeElement!==input&&input.value!==String(f==="q"&&pass?18:b[at+1]))input.value=String(f==="q"&&pass?18:b[at+1]);
+        if(f==="q")text(get("audioEqBand"+i+"-q-label"),pass?"dB/oct":"Q");
+        flag(input,"disabled",!usable||(f==="gain"&&pass)||(f==="q"&&pass));
       });
       const on=get("audioEqBand"+i+"-on");if(on){flag(on,"checked",b[4]);flag(on,"disabled",!usable)}
     }
@@ -859,6 +868,7 @@ SCRIPT = r"""<script>
       for(let at=0;at<3;at++){
         const input=eqInput(i,EQ_FIELDS[at]),n=Number(input.value);
         if(EQ_FIELDS[at]==="gain"&&/pass$/.test(kind)){rows[i][at+1]=0;continue}
+        if(EQ_FIELDS[at]==="q"&&/pass$/.test(kind))continue;
         if(input.value===""||!Number.isFinite(n)||n<Number(input.min)||n>Number(input.max)){
           const names={freq:"frequency",gain:"gain",q:"Q"};
           text(error,"Band "+(i+1)+" "+names[EQ_FIELDS[at]]+" must be from "+input.min+" to "+input.max+".");

@@ -205,6 +205,26 @@ def _biquad(b, rate):
     return ((1 - cos) / 2, 1 - cos, (1 - cos) / 2, 1 + alpha, -2 * cos, 1 - alpha)
 
 
+def _band_sections(b, rate):
+    """Biquad sections emitted for one band; pass filters are fixed 18 dB/oct.
+
+    FFmpeg's biquad high/low-pass filter is one or two poles (6 dB/oct per pole).
+    A first-order section plus a second-order Q=1 section gives a third-order
+    Butterworth response: -3 dB at the corner and an 18 dB/oct asymptote.
+    """
+    if b["type"] not in ("highpass", "lowpass"):
+        return [_biquad(b, rate)]
+    w0 = 2.0 * math.pi * min(b["freq"], rate * 0.499) / rate
+    pole = math.exp(-w0)
+    if b["type"] == "highpass":
+        first_gain = (1.0 + pole) / 2.0
+        first = (first_gain, -first_gain, 0.0, 1.0, -pole, 0.0)
+    else:
+        first = (1.0 - pole, 0.0, 0.0, 1.0, -pole, 0.0)
+    second = _biquad(dict(b, q=1.0), rate)
+    return [first, second]
+
+
 def _emitted_bands(name, custom) -> list[dict]:
     """Resolve active bands at the precision actually emitted to FFmpeg.
 
@@ -259,7 +279,7 @@ def _preamp_db(bands, rate=_HEADROOM_RATE) -> float:
     band's own centre is evaluated; disjoint boosts keep the old largest-boost offset."""
     boost = max([0.0] + [b["gain"] for b in bands if b["type"] in _GAINED])
     if bands:
-        sections = [_biquad(b, rate) for b in bands]
+        sections = [section for b in bands for section in _band_sections(b, rate)]
         boost = max(boost, _cascade_peak_db(sections, tuple(b["freq"] for b in bands), rate))
     return -round(boost, 1) if boost >= 0.05 else 0.0  # within 0.05 dB: emitted at 0.1 dB steps
 
@@ -278,7 +298,7 @@ def response_db(freqs, name=DEFAULT, custom=None, bypass=False, rate=48000) -> l
     emitted = [] if bypass else _emitted_bands(name, custom)
     if not emitted:
         return [0.0 for _ in freqs]
-    sections = [_biquad(b, rate) for b in emitted]
+    sections = [section for b in emitted for section in _band_sections(b, rate)]
     preamp = _preamp_db(emitted)
     out = []
     for freq in freqs:
@@ -300,6 +320,11 @@ def filter_args(name=DEFAULT, custom=None, bypass=False) -> list[str]:
             chain.append(f"equalizer=f={f}:t=q:w={q}:g={b['gain']:.1f}")
         elif b["type"] in ("lowshelf", "highshelf"):
             chain.append(f"{b['type']}=f={f}:t=q:w={q}:g={b['gain']:.1f}")
+        elif b["type"] in ("highpass", "lowpass"):
+            # A first-order plus Q=1 second-order cascade gives a real 18 dB/octave slope.
+            # The saved Q remains intact for backwards compatibility, but pass Q is fixed.
+            chain.append(f"{b['type']}=f={f}:p=1")
+            chain.append(f"{b['type']}=f={f}:t=q:w=1.000")
         else:
-            chain.append(f"{b['type']}=f={f}:t=q:w={q}")
+            raise ValueError(f"unsupported EQ filter type: {b['type']}")
     return chain
