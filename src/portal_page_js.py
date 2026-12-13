@@ -60,13 +60,29 @@ function aheadUnchanged(status){
 let silentRoll=false;
 function rollSilently(){
   if(silentRoll)return;silentRoll=true;
+  let rolled=false;
   const tryRoll=()=>{
     if(reloadBlocked())return false;
+    rolled=true;
     window.scSaveDrafts?.();
     try{sessionStorage.setItem("sc_silent_roll","1")}catch(_){}
     location.reload();return true;
   };
-  if(!tryRoll()){const watch=setInterval(()=>{if(tryRoll())clearInterval(watch)},1000)}
+  if(!tryRoll()){
+    const watch=setInterval(()=>{if(tryRoll())clearInterval(watch)},1000);
+    // A roll held up by casting, an upload or drafts must never leave an out-of-date tab
+    // unsignalled: the fingerprints ignore scripts and styles, so most audio-pane changes
+    // arrive here. Offer the reload without freezing the controls (not ``stalePage``).
+    setTimeout(()=>{if(!rolled)showReloadPrompt()},SILENT_ROLL_PROMPT_MS);
+  }
+}
+const SILENT_ROLL_PROMPT_MS=10000;
+function showReloadPrompt(){
+  const notice=document.getElementById("updateNotice");
+  if(!notice)return;
+  const line=notice.querySelector?.("p");
+  if(line)line.textContent="This page is out of date. It reloads by itself when playback, uploads or unsaved changes finish, or reload now.";
+  notice.hidden=false;
 }
 function reloadForChangedBuild(data){
   // Error responses without build metadata (including older hosts) are not

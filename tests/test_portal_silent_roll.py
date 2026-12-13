@@ -54,10 +54,13 @@ const assert = require("node:assert/strict");
 const PAGE_BUILD="old",CLIENT_SCHEMA=1;
 const PAGE_PANES={"*":"c1",audioPanel:"a1",videoPanel:"v1"};
 let stalePage=false,uploading=false,casting=false,reloads=0,notices=0,saves=0,splashes=0,flag=null;
+const timers=[],setTimeout=(fn,ms)=>{timers.push([fn,ms]);return timers.length};
 const watches=[],setInterval=fn=>{watches.push(fn);return watches.length},clearInterval=()=>{};
 let blade="";
 const elements=new Map();
+const noticeLine={textContent:""};
 const document={getElementById(id){
+  if(id==="updateNotice"&&!elements.has(id))elements.set(id,{hidden:true,files:[],focus(){},addEventListener(){},querySelector:()=>noticeLine});
   if(id==="dashboard")return {getAttribute:()=>blade||null};
   if(!elements.has(id))elements.set(id,{hidden:false,files:[],focus(){},addEventListener(){}});
   return elements.get(id);
@@ -86,7 +89,7 @@ const data={build:"new",client_schema:1,pane_builds:{"*":"c1",audioPanel:"CHANGE
 assert.equal(reloadForChangedBuild(data),true);
 assert.equal(reloads,1);assert.equal(saves,1);assert.equal(flag,"sc_silent_roll=1");
 assert.equal(splashes,0);assert.equal(stalePage,false);
-assert.equal(document.getElementById("updateNotice").hidden,false); // untouched default element
+assert.equal(document.getElementById("updateNotice").hidden,true);
 assert.equal(reloadForChangedBuild(data),true);assert.equal(reloads,1); // once
 """)
 
@@ -130,6 +133,28 @@ reloadForChangedBuild({build:"new",client_schema:1,pane_builds:{"*":"c1",videoPa
 assert.equal(reloads,0);assert.equal(stalePage,false);assert.equal(watches.length,1);
 uploading=false;watches[0]();
 assert.equal(reloads,1);assert.equal(flag,"sc_silent_roll=1");
+""")
+
+
+def test_blocked_silent_roll_shows_a_reload_prompt_without_freezing_controls():
+    _run(r"""
+blade="audioPanel";
+// Audio pane markup unchanged (only scripts changed) while a cast is running.
+casting=true;
+reloadForChangedBuild({build:"new",client_schema:1,pane_builds:{"*":"c1",audioPanel:"a1"}});
+const notice=document.getElementById("updateNotice");
+assert.equal(reloads,0);assert.equal(notice.hidden,true);assert.equal(timers.length,1);
+assert.ok(timers[0][1]>=5000&&timers[0][1]<=30000);
+timers[0][0]();
+assert.equal(notice.hidden,false);assert.match(noticeLine.textContent,/out of date/);
+assert.equal(stalePage,false); // controls keep working while the prompt is up
+""")
+    _run(r"""
+blade="audioPanel";casting=true;
+reloadForChangedBuild({build:"new",client_schema:1,pane_builds:{"*":"c1",audioPanel:"a1"}});
+casting=false;watches[0]();assert.equal(reloads,1);
+timers[0][0](); // the page is already reloading: no late prompt
+assert.equal(document.getElementById("updateNotice").hidden,true);
 """)
 
 
