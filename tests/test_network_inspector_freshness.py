@@ -60,6 +60,18 @@ assert.equal(lines().length,1,"the measured local-to-peer edge is shown");
 assert.equal(lines()[0].attrs.x1,"360");assert.equal(lines()[0].attrs.y1,"200");
 assert.notEqual(lines()[0].attrs.x2,"360");
 assert.match(elements.netMap.textContent,/Found candidate/);
+const peer=()=>elements.netMap.children.find(item=>item.attrs["data-node-id"]==="joined");
+assert.equal(peer().attrs.role,"button");assert.equal(peer().attrs.tabindex,"0");
+assert.equal(peer().attrs["aria-pressed"],"false");
+const select=elements.netNodeSelect;select.value="local";select.listeners.change();
+assert.equal(elements.netNodeName.textContent,"This room");
+let prevented=false;
+peer().listeners.keydown({key:"Enter",preventDefault(){prevented=true}});
+assert.ok(prevented);assert.equal(elements.netNodeName.textContent,"Joined computer");
+assert.equal(peer().attrs["aria-pressed"],"true");
+select.value="local";select.listeners.change();
+peer().listeners.click();
+assert.equal(elements.netNodeName.textContent,"Joined computer","pointer selection opens the same safe inspector");
 """.replace("__SCRIPT__", script)
     subprocess.run(["node", "-e", harness], check=True, timeout=15)
 
