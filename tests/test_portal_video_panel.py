@@ -99,6 +99,13 @@ for(const name of ["Brightness","Contrast","Saturation","Hue"]){
  el("videoLocal"+name+"Value");
 }
 const mono=el("mono",{dataset:{videoLook:"mono"}});looks.push(mono);
+for(const [mine,src] of [["videoLocalReset","localPictureReset"],["videoLocalBack","localPreviewBack"],
+ ["videoLocalFramePrev","localPreviewFramePrev"],["videoLocalFrameNext","localPreviewFrameNext"],["videoLocalForward","localPreviewForward"]]){
+ el(mine,{disabled:true});el(src,{click(){this.events.push("click")}});
+}
+const option=value=>({value,disabled:false,cloneNode(){return {...this}}});
+const realRate=el("localPreviewRate",{value:"1",options:["0.5","1","1.5"].map(option)});
+const localRate=el("videoLocalRate",{disabled:true,replaceChildren(...options){this.options=options}});
 const document={getElementById:id=>nodes[id]||null,activeElement:null};
 class MutationObserver{constructor(fn){this.fn=fn}observe(){}}
 class Event{constructor(type){this.type=type}}
@@ -322,4 +329,57 @@ for(const key of ["buffered","seekable","getVideoPlaybackQuality"]){
 }
 video.listeners.progress();video.listeners.timeupdate();video.listeners.stalled();flush();
 assert.equal(frames.length,0);
+""")
+
+
+def test_local_tools_delegate_to_existing_player_without_cast_writes():
+    _node(r"""
+const pairs=[["videoLocalReset","localPictureReset"],["videoLocalBack","localPreviewBack"],
+ ["videoLocalFramePrev","localPreviewFramePrev"],["videoLocalFrameNext","localPreviewFrameNext"],["videoLocalForward","localPreviewForward"]];
+for(const [mine,src] of pairs){
+ assert.equal(nodes[mine].disabled,true);nodes[mine].listeners.click();assert.deepEqual(nodes[src].events,[]);
+}
+video.hidden=false;picture.hidden=false;window.scVideoTabSync();flush();
+for(const [mine,src] of pairs){
+ assert.equal(nodes[mine].disabled,false);nodes[mine].listeners.click();flush();
+ assert.deepEqual(nodes[src].events,["click"]);
+}
+nodes.localPreviewFrameNext.disabled=true;nodes.videoLocalFrameNext.listeners.click();
+assert.deepEqual(nodes.localPreviewFrameNext.events,["click"]);
+window.scVideoTabSync();flush();assert.equal(nodes.videoLocalFrameNext.disabled,true);
+video.error={code:4};nodes.videoLocalReset.listeners.click();
+assert.deepEqual(nodes.localPictureReset.events,["click"]);
+assert.deepEqual(real.events,[]);
+""")
+
+
+def test_local_speed_uses_live_options_and_rejects_invalid_or_hidden_actions():
+    _node(r"""
+assert.deepEqual(localRate.options.map(o=>o.value),["0.5","1","1.5"]);
+localRate.value="0.5";localRate.listeners.change();assert.deepEqual(realRate.events,[]);
+video.hidden=false;picture.hidden=false;window.scVideoTabSync();flush();
+assert.equal(localRate.disabled,false);assert.equal(localRate.value,"1");
+localRate.value="1.5";localRate.listeners.change();flush();
+assert.equal(realRate.value,"1.5");assert.deepEqual(realRate.events,["change"]);
+localRate.value="7";localRate.listeners.change();assert.equal(realRate.value,"1.5");
+realRate.value="0.5";video.listeners.ratechange();flush();assert.equal(localRate.value,"0.5");
+dash.attrs["data-room-blade"]="audioPanel";
+localRate.value="1";localRate.listeners.change();nodes.videoLocalBack.listeners.click();
+assert.equal(realRate.value,"0.5");assert.deepEqual(nodes.localPreviewBack.events,[]);
+assert.deepEqual(real.events,[]);
+""")
+
+
+def test_local_colour_preset_targets_named_controls_not_dom_order():
+    _node(r"""
+video.hidden=false;picture.hidden=false;local.reverse();
+const extra=el("videoLocalFuture",{type:"range",value:"2",dataset:{videoLocal:"localPictureFuture"}});
+const future=el("localPictureFuture",{value:"2"});local.push(extra);
+window.scVideoTabSync();flush();mono.listeners.click();flush();
+assert.equal(nodes.localPictureSaturation.value,"0");
+assert.equal(nodes.localPictureContrast.value,"1");
+assert.equal(nodes.localPictureBrightness.value,"0");
+assert.equal(nodes.localPictureHue.value,"0");
+assert.equal(future.value,"2");assert.deepEqual(future.events,[]);
+assert.deepEqual(real.events,[]);
 """)
