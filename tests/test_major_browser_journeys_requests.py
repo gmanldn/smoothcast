@@ -201,6 +201,8 @@ def test_room_lock_first_load_backs_off_and_waits_while_hidden():
 @pytest.mark.parametrize("viewport", [(1280, 600), (390, 600)])
 def test_invite_scroll_geometry_survives_transient_poll_failure_and_tab_return(viewport):
     """A temporary invitation failure cannot remove the QR or shift the scrolled card."""
+    from playwright.sync_api import expect  # opt-in dependency: import only when the journey runs
+
     room = Room([])
     try:
         with chromium() as browser:
@@ -232,14 +234,14 @@ def test_invite_scroll_geometry_survives_transient_poll_failure_and_tab_return(v
             assert before
             online = False
             page.evaluate("window.dispatchEvent(new Event('online'))")
-            page.wait_for_function("document.getElementById('roomLinkCopy').disabled")
+            expect(page.locator("#roomLinkCopy")).to_be_disabled()
             assert page.locator("#roomLinkText").input_value() == address
             assert page.locator("#inviteQr").is_visible()
             after = page.locator("#inviteQr").bounding_box()
             assert after and (after["width"], after["height"]) == (before["width"], before["height"])
             online = True
             page.evaluate("window.dispatchEvent(new Event('online'))")
-            page.wait_for_function("!document.getElementById('roomLinkCopy').disabled")
+            expect(page.locator("#roomLinkCopy")).to_be_enabled()
             assert page.locator("#inviteQr").is_visible()
             assert page.locator("#roomLinkText").input_value() == address
 
