@@ -29,7 +29,7 @@ CORE = [
 ]
 
 
-def _imports(path: Path) -> set[str]:
+def _imports_from_tree(tree: ast.Module) -> set[str]:
     found: set[str] = set()
 
     def visit(body):
@@ -43,8 +43,12 @@ def _imports(path: Path) -> set[str]:
                 visit(node.orelse)
                 for handler in getattr(node, "handlers", []):
                     visit(handler.body)
-    visit(ast.parse(path.read_text(encoding="utf-8")).body)
+    visit(tree.body)
     return found
+
+
+def _imports(path: Path) -> set[str]:
+    return _imports_from_tree(ast.parse(path.read_text(encoding="utf-8")))
 
 
 def test_core_modules_import_no_gtk_process_or_network():
