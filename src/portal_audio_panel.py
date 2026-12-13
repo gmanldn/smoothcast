@@ -390,6 +390,9 @@ def _dynamics_display() -> str:
 
 
 def _compressor_preset_readout() -> str:
+    import json
+
+    presets = {name: dialogue_compressor.settings_for(name) for name in dialogue_compressor.PRESETS}
     rows = []
     for name, (label, _values) in dialogue_compressor.PRESETS.items():
         values = dialogue_compressor.settings_for(name)
@@ -400,14 +403,19 @@ def _compressor_preset_readout() -> str:
         cells = "".join(f'<div><dt>{escape(key)}</dt><dd>{escape(value)}</dd></div>' for key, value in stats)
         rows.append(f'<div id="audioPreset-{escape(name)}" class="audio-preset-summary" hidden>'
                     f'<strong>{escape(label)} · next encode</strong><dl>{cells}</dl></div>')
-    nav = ('<div id="audioPresetNav" class="audio-preset-nav" role="group" aria-label="Compressor preset navigation" hidden>'
+    nav = (f'<div id="audioPresetNav" class="audio-preset-nav" role="group" aria-label="Compressor preset navigation" '
+           f'data-parameters="{escape(json.dumps(list(dialogue_compressor.RANGES)), quote=True)}" '
+           f'data-presets="{escape(json.dumps(presets), quote=True)}" hidden>'
            '<button id="audioPresetPrev" type="button" class="secondary">Previous</button>'
            '<button id="audioPresetNext" type="button" class="secondary">Next</button>'
            + "".join(f'<button id="audioAb{s}Store" type="button" class="secondary">Store as {s}</button>'
                      f'<button id="audioAb{s}Load" type="button" class="secondary" disabled>{s}: empty</button>'
                      for s in ("A", "B")) +
-           '<small>Moves through the saved presets; A and B remember preset names, not parameter snapshots. '
-           'Custom uses the current saved Custom values. Each change applies from the next cast.</small></div>')
+           '<button id="audioCompressorCopy" type="button" class="secondary" disabled>Copy settings</button>'
+           '<button id="audioCompressorPaste" type="button" class="secondary" disabled>Paste as Custom</button>'
+           '<small>A/B remembers Custom parameter snapshots or fixed factory presets. Copy and paste uses this page only. '
+           'Changes apply from the next cast.</small></div>'
+           '<p id="audioCompressorSnapshotStatus" role="status" class="field-hint" hidden></p>')
     return nav + '<div id="audioPresetDetails" hidden>' + "".join(rows) + '</div>'
 
 
@@ -662,7 +670,9 @@ SCRIPT = r"""<script>
   function syncPreset(){
     const details=get("audioPresetDetails"),preset=get("audioSetting-compressor_preset");
     const profile=get("hostSetting-audio"),saved=get("hostSetting-compressor_preset");
-    const show=!!preset&&!preset.disabled&&!!saved&&!saved.disabled&&profile?.value==="dialogue"&&!shaping.hidden;
+    const show=!!preset&&!!saved&&profile?.value==="dialogue"&&!shaping.hidden;
+    const ready=show&&presetUsable()&&!snapshotBusy;
+    const current=ready?snapshotCurrent():null;
     text(get("audioCustomCompressorStatus"),shaping.hidden||!saved||saved.disabled||!profile||profile.disabled?
       "Waiting for saved audio settings.":profile.value!=="dialogue"?
       "You can edit the saved Custom values; they are inactive outside the Dialogue profile.":
@@ -673,23 +683,53 @@ SCRIPT = r"""<script>
     flag(details,"hidden",!selected);
     for(const row of details.querySelectorAll(".audio-preset-summary"))flag(row,"hidden",row!==selected);
     flag(get("audioPresetNav"),"hidden",!show);
+    for(const id of ["audioPresetPrev","audioPresetNext"])flag(get(id),"disabled",!ready);
     for(const slot of ["A","B"]){
-      const held=slots[slot],option=held&&[...preset.options].find(o=>o.value===held);
+      const held=slots[slot],option=held&&[...preset.options].find(o=>o.value===held.preset);
       text(get("audioAb"+slot+"Load"),slot+": "+(option?option.textContent:"empty"));
-      flag(get("audioAb"+slot+"Load"),"disabled",!show||!option);
-      flag(get("audioAb"+slot+"Store"),"disabled",!show);
+      flag(get("audioAb"+slot+"Load"),"disabled",!ready||!option||
+        (held?.preset==="custom"&&(!current||!snapshotSupported())));
+      flag(get("audioAb"+slot+"Store"),"disabled",!current);
     }
+    flag(get("audioCompressorCopy"),"disabled",!current?.parameters);
+    flag(get("audioCompressorPaste"),"disabled",!current||!copiedParameters||!snapshotSupported());
+    flag(get("audioCompressorSnapshotStatus"),"hidden",!show||!snapshotMessage);
+    text(get("audioCompressorSnapshotStatus"),snapshotMessage);
   }
-  // Preset navigation drives the real compressor_preset setting; A/B slots hold
-  // preset names for this page only and nothing is saved until one is loaded.
-  const slots={A:null,B:null};
+  // Immutable snapshots are page-local; all persisted values remain owned by the host.
+  const nav=get("audioPresetNav"),slots={A:null,B:null};
+  const compressorNames=nav?JSON.parse(nav.dataset.parameters||"[]"):[];
+  const factory=nav?JSON.parse(nav.dataset.presets||"{}"):{};
+  let copiedParameters=null,snapshotBusy=false,snapshotMessage="";
+  const snapshotSupported=()=>typeof window.scRestoreCompressorSnapshot==="function";
+  function snapshotCurrent(){
+    if(!presetUsable()||compressorNames.length!==8)return null;
+    const preset=get("hostSetting-compressor_preset").value,parameters={};
+    for(const name of compressorNames){
+      const input=get("hostSetting-compressor_"+name);
+      if(!input||input.disabled||input.value===""||!Number.isFinite(Number(input.value)))return null;
+      parameters[name]=Number(input.value);
+    }
+    return {preset,expected:{preset,parameters},parameters:preset==="custom"?{...parameters}:
+      Object.prototype.hasOwnProperty.call(factory,preset)?{...factory[preset]}:null};
+  }
+  async function restoreSnapshot(parameters){
+    const current=snapshotCurrent();
+    if(snapshotBusy||!current||!parameters||!snapshotSupported())return;
+    snapshotBusy=true;snapshotMessage="Restoring compressor settings…";request();
+    try{
+      const ok=await window.scRestoreCompressorSnapshot({parameters:{...parameters},expected:current.expected});
+      snapshotMessage=ok?"Compressor snapshot saved for the next cast.":"Restore not confirmed. Check host settings before retrying.";
+    }catch(_){snapshotMessage="Restore not confirmed. Check host settings before retrying."}
+    finally{snapshotBusy=false;request()}
+  }
   function presetUsable(){
     const host=get("hostSettingsControls"),profile=get("hostSetting-audio"),preset=get("hostSetting-compressor_preset");
     return shown()&&!!host&&!host.hidden&&!!profile&&!profile.disabled&&profile.value==="dialogue"&&!!preset&&!preset.disabled;
   }
   function choosePreset(value){
     const mine=get("audioSetting-compressor_preset"),real=mine&&get(mine.dataset.audioMirror);
-    if(!presetUsable()||!mine||mine.disabled||!real||real.disabled||mine.value===value)return;
+    if(snapshotBusy||!presetUsable()||!mine||mine.disabled||!real||real.disabled||mine.value===value)return;
     if(![...mine.options].some(o=>o.value===value))return;
     mine.value=value;fire(mine,"change");
   }
@@ -701,9 +741,21 @@ SCRIPT = r"""<script>
   get("audioPresetPrev")?.addEventListener("click",()=>stepPreset(-1));
   get("audioPresetNext")?.addEventListener("click",()=>stepPreset(1));
   for(const slot of ["A","B"]){
-    get("audioAb"+slot+"Store")?.addEventListener("click",()=>{if(!presetUsable())return;slots[slot]=get("hostSetting-compressor_preset").value||null;request()});
-    get("audioAb"+slot+"Load")?.addEventListener("click",()=>{if(slots[slot])choosePreset(slots[slot])});
+    get("audioAb"+slot+"Store")?.addEventListener("click",()=>{
+      if(snapshotBusy)return;const current=snapshotCurrent();if(!current)return;
+      slots[slot]=current;snapshotMessage="Stored compressor slot "+slot+" on this page.";request();
+    });
+    get("audioAb"+slot+"Load")?.addEventListener("click",()=>{
+      const held=slots[slot];if(!held||snapshotBusy||!presetUsable())return;
+      if(held.preset==="custom")void restoreSnapshot(held.parameters);
+      else choosePreset(held.preset);
+    });
   }
+  get("audioCompressorCopy")?.addEventListener("click",()=>{
+    if(snapshotBusy)return;const current=snapshotCurrent();if(!current?.parameters)return;
+    copiedParameters={...current.parameters};snapshotMessage="Copied compressor settings on this page.";request();
+  });
+  get("audioCompressorPaste")?.addEventListener("click",()=>{if(copiedParameters)void restoreSnapshot(copiedParameters)});
 
   // Fixed-band gain guide: no invented frequency response or spectrum.
   const graph=get("audioToneGraph"),toneKeys=["strip_bass","strip_mid","strip_top"];

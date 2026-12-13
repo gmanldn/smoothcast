@@ -24,6 +24,14 @@ FILL = """() => {
     n.disabled = false; if (n.type === 'checkbox') n.checked = !!value; else n.value = value; };
   set('strip_mode', 'manual'); set('strip_bass', '3'); set('strip_mid', '0'); set('strip_top', '-1.5'); set('strip_trim', '0');
   set('audio', 'dialogue'); set('compressor_preset', 'legacy'); set('audio_gain', '6'); set('audio_loudness', 'off'); set('music_autogain', true);
+  for(const [name,value] of Object.entries({threshold_db:-30,ratio:3,attack_ms:10,release_ms:120,knee_db:6,mix:1,makeup_db:4.5,output_gain_db:0}))set('compressor_'+name,String(value));
+  window.audioRestored=[];
+  window.scRestoreCompressorSnapshot=async snapshot=>{
+    window.audioRestored.push(snapshot);
+    for(const [name,value] of Object.entries(snapshot.parameters))set('compressor_'+name,String(value));
+    set('compressor_preset','custom');window.audioSaved.push(['compressor_preset','custom']);
+    window.scAudioTabSync();return true;
+  };
   set('preferred_audio_languages', 'en, ja'); set('language_overrides', '');
   document.getElementById('hostSettingsStatus').textContent = 'Saved on this computer.';
 }"""
@@ -326,10 +334,14 @@ def test_preset_navigation_and_ab_drive_the_real_setting(tab):
     assert page.locator("#audioAbALoad").is_disabled()
     assert "empty" in page.locator("#audioAbALoad").inner_text()
     page.locator("#audioAbAStore").click()
+    page.locator("#hostSetting-compressor_threshold_db").evaluate("(n) => {n.value = '-12'}")
     selector.select_option("late_night")
     page.locator("#audioAbBStore").click()
     page.locator("#audioAbALoad").click()
-    assert selector.input_value() == "custom"
+    page.wait_for_function("() => document.getElementById('audioSetting-compressor_preset').value === 'custom'")
+    restored = page.evaluate("window.audioRestored")
+    assert len(restored) == 1 and restored[0]["parameters"]["threshold_db"] == -30
+    assert restored[0]["expected"]["parameters"]["threshold_db"] == -12
     page.locator("#audioAbBLoad").click()
     assert selector.input_value() == "late_night"
     saved = [value for key, value in page.evaluate("window.audioSaved") if key == "compressor_preset"]
