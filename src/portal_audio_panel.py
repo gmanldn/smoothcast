@@ -98,6 +98,7 @@ STYLE = r"""<style>
 #audioPanel .audio-card[aria-labelledby=audioToneHeading]{grid-area:tone}
 #audioPanel .audio-card[aria-labelledby=audioVoiceHeading]{grid-area:voice}
 #audioPanel .audio-card{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr));gap:var(--sc-space-sm) var(--sc-space-md);align-content:start}
+#audioPanel .audio-card[aria-labelledby=audioToneHeading]>.audio-row:has(#audioEqEditor){grid-column:1/-1}
 #audioPanel .audio-card>h3,#audioPanel .audio-card>p,#audioPanel .audio-tone-display{grid-column:1/-1}
 #audioPanel .audio-card>p{margin:0}
 #audioPanel .audio-row,#audioPanel .audio-row:last-child,#audioPanel .audio-row:last-of-type{margin:0;padding:0;border:0;min-width:0}
