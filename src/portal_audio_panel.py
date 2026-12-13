@@ -621,8 +621,11 @@ SCRIPT = r"""<script>
       else{bar.removeAttribute("aria-valuenow");bar.setAttribute("aria-valuetext","No level reading")}
     }
     mark(meter,"live",metered);mark(meter,"clipping",metered&&!!live.classList?.contains("clipping"));
+    const levelsPct=["L","R"].map(side=>parseInt(get("audioMeter"+side)?.style.getPropertyValue("--level")||"",10));
+    const silent=metered&&levelsPct.every(v=>Number.isFinite(v)&&v<=0);
+    meter.dataset.state=!metered?"unavailable":silent?"silent":"live";
     flag(clip,"hidden",!(metered&&get("levelsClip")&&!get("levelsClip").hidden));
-    text(levels,live&&!live.hidden&&reading?reading:"No level reading yet");
+    text(levels,live&&!live.hidden&&reading?(silent?"Silence":reading):"No level reading yet");
     const host=get("hostSettingsControls"),open=!!host&&!host.hidden;
     flag(shaping,"hidden",!open);flag(get("audioShapingRest"),"hidden",!open);flag(guest,"hidden",open);
     if(open){
