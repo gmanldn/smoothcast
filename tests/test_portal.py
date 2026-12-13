@@ -381,6 +381,7 @@ removeSelectedQueueItems().then(()=>{
 @pytest.mark.skipif(not shutil.which("node"), reason="requires Node.js")
 def test_browser_status_poll_handles_timeout_visibility_and_expired_session():
     script = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
+    script = script.replace("__SC_PANES__", "{}")  # the page build injects the pane map
     harness = """
 const assert = require("node:assert/strict");
 const listeners = new Map(), timers = new Map();
