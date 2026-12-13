@@ -118,7 +118,9 @@ def test_pasted_link_http_becomes_authoritative_queue_row_only_when_ready():
         while time.monotonic() < deadline and not room.app.queue:
             time.sleep(0.01)
         job_id = decode(response)["id"]
-        assert room.app.queue == [str(upload_root / "link_jobs" / job_id / "pasted.mp4")]
+        import os
+        assert [os.path.realpath(row) for row in room.app.queue] == [
+            os.path.realpath(upload_root / "link_jobs" / job_id / "pasted.mp4")]
         assert room.app.now_playing is None, "queue-only link addition leaves playback alone"
         assert room.app.actions[-1] == "queue_add", "the real queue authority accepted the media"
     finally:

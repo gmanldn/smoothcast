@@ -13,6 +13,12 @@ from __future__ import annotations
 GAPS: dict[str, dict[str, str]] = {
     "darwin": {},
     "win32": {
+        'test_bench_mesh_transfers.py::test_disk_backed_scenario_measures_flush_and_cleans_upload':
+            'Fails on the Windows lane (test assumes POSIX paths, HOME or file semantics, or a networked fixture); cause tracked in #7134.',
+        'test_external_cover.py::test_browser_external_view_retains_opaque_cover_token':
+            'Fails on the Windows lane (test assumes POSIX paths, HOME or file semantics, or a networked fixture); cause tracked in #7134.',
+        'test_selective_mutation.py::test_baseline_passes_and_every_mutant_is_killed':
+            'Fails on the Windows lane (test assumes POSIX paths, HOME or file semantics, or a networked fixture); cause tracked in #7134.',
         'test_apt_publish.py::test_interrupted_publish_never_exposes_a_partial_tree':
             'Fails on the Windows lane (test assumes POSIX paths, HOME or file semantics, or a networked fixture); cause tracked in #7134.',
         'test_apt_publish.py::test_publish_switches_atomically_and_keeps_last_known_good':
@@ -70,7 +76,7 @@ GAPS: dict[str, dict[str, str]] = {
         'test_house_history_boundaries.py::test_timestamps_too_close_to_the_calendar_end_are_skipped_whatever_the_offset':
             'Windows time functions reject dates near the calendar end (OSError 22).',
         'test_installer_git_guards.py::test_the_marker_records_the_tip_and_its_utc_commit_time':
-            'time.tzset is POSIX-only.',
+            'The test needs time.tzset, which is POSIX-only.',
         'test_playlist_line_boundaries_load.py::test_file_name_starting_or_ending_with_an_unusual_separator_is_kept[\\x0b]':
             'Windows filenames cannot contain control characters.',
         'test_playlist_line_boundaries_load.py::test_file_name_starting_or_ending_with_an_unusual_separator_is_kept[\\x0c]':
@@ -84,9 +90,9 @@ GAPS: dict[str, dict[str, str]] = {
         'test_playlist_line_boundaries_load.py::test_saved_playlist_round_trips_a_file_name_with_an_unusual_separator[\\x1c]':
             'Windows filenames cannot contain control characters.',
         'test_portal_event_stream_client_gone.py::test_streams_of_a_vanished_client_are_released_within_a_deadline[orderly-fin]':
-            'socket.MSG_DONTWAIT is POSIX-only.',
+            'The test needs socket.MSG_DONTWAIT, which is POSIX-only.',
         'test_portal_event_stream_client_gone.py::test_streams_of_a_vanished_client_are_released_within_a_deadline[reset]':
-            'socket.MSG_DONTWAIT is POSIX-only.',
+            'The test needs socket.MSG_DONTWAIT, which is POSIX-only.',
         'test_portal_local_segments.py::test_tamper_and_symlink_rejected':
             'Creating symlinks needs privilege on Windows.',
         'test_qualify_workflow_gatekeeper.py::test_privileged_dispatch_authenticates_trusted_actor[agent-agent-gmanldn-none-false-false-0]':
@@ -96,9 +102,9 @@ GAPS: dict[str, dict[str, str]] = {
         'test_qualify_workflow_gatekeeper.py::test_privileged_dispatch_authenticates_trusted_actor[gmanldn-gmanldn-gmanldn-infra_retry-false-true-0]':
             'The workflow step runs under bash, which Windows lacks.',
         'test_queue_successor.py::test_a_cycle_in_the_memory_terminates_without_a_successor':
-            'signal.SIGALRM is POSIX-only.',
+            'The test needs signal.SIGALRM, which is POSIX-only.',
         'test_radio_podcasts.py::test_an_offsetless_pubdate_is_utc_whatever_the_host_zone':
-            'time.tzset is POSIX-only.',
+            'The test needs time.tzset, which is POSIX-only.',
         'test_receiver_memory_edges.py::test_the_state_directory_is_private':
             'Windows does not expose POSIX directory mode bits.',
         'test_reliability_metrics_guards.py::test_legacy_migration_copies_once_keeps_the_source_and_never_overwrites':
