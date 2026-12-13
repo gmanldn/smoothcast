@@ -725,18 +725,25 @@ def integrate(number, apply, holder=None, *, wait=0.0, while_waiting=None):
             print(f"PR #{number}: Granite review {base[:12]}..{candidate[:12]} "
                   f"INCOMPLETE ({type(exc).__name__})", flush=True)
 
-    def waiting_work():
-        try:
+    # These audits read immutable objects only. Keep lookahead (which fetches
+    # into local refs) on the coordinator thread and run one audit worker while
+    # waiting for the hosted verdict. Never let it survive the mutation boundary.
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        review_future = None
+
+        def waiting_work():
+            nonlocal review_future
+            review_future = pool.submit(run_advisory_reviews)
             if while_waiting is not None:
                 while_waiting()
-        finally:
-            # Use the existing hosted-check wait for these independent
-            # advisory scans; its deadline starts before any waiting work.
-            run_advisory_reviews()
 
-    verdict = await_identity(candidate, wait, waiting_work)
-    # Terminal or zero-budget observations skip the wait callback. Keep the
-    # audits before any merge/refusal while preserving once-per-attempt runs.
+        verdict = await_identity(candidate, wait, waiting_work)
+        if review_future is not None:
+            review_future.result()
+    # Immediate verdict/one-shot observations skip the wait callback. The
+    # executor also joins on exceptional exits; no worker survives this scope.
     run_advisory_reviews()
     started = _stage_elapsed(number, candidate, "identity", started, verdict)
     if verdict == "fail":
