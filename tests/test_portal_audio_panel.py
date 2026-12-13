@@ -886,3 +886,33 @@ def test_meter_scale_is_calibrated_to_the_monitor_floor_with_no_positive_headroo
     assert ticks[-1] == int(audio_monitor.FLOOR_DB), "scale must end at the metering floor"
     steps = {a - b for a, b in zip(ticks, ticks[1:])}
     assert len(steps) == 1, f"uneven tick spacing {ticks}: bars map dB to height linearly"
+
+
+def test_dynamics_meters_for_a_only_silence_overload_and_disconnected_fixtures():
+    """#6226: one source of truth maps each fixture to honest bars, never a fake reading."""
+    _node(r"""
+for(const id of ["InL","InR","OutL","OutR"])add("audioDyn"+id);
+for(const id of ["audioDynNeedle","audioDynReductionNeedle","audioDynReduction","audioDynGain","audioDynStatus"])add(id);
+nodes.audioDynNeedle.toggleAttribute=(k,v)=>{nodes.audioDynNeedle.hidden=v};
+nodes.audioDynReductionNeedle.toggleAttribute=(k,v)=>{nodes.audioDynReductionNeedle.hidden=v};
+nodes.audioDynNeedle.setAttribute=(k,v)=>{nodes.audioDynNeedle.attrs={...nodes.audioDynNeedle.attrs,[k]:v}};
+nodes.audioDynReductionNeedle.setAttribute=(k,v)=>{nodes.audioDynReductionNeedle.attrs={...nodes.audioDynReductionNeedle.attrs,[k]:v}};
+const lvl=id=>nodes["audioDyn"+id].style.getPropertyValue("--level");
+const paint=sample=>{window.scAudioDynamics(sample,-60);flush()};
+const base={in_l:-60,in_r:-60,out_l:-60,out_r:-60,net_gain_db:0};
+paint({...base,in_l:-30,out_l:-30});                                   // A only: right side silent
+assert.equal(lvl("InL"),"50%");assert.equal(lvl("InR"),"0%");assert.equal(lvl("OutL"),"50%");assert.equal(lvl("OutR"),"0%");
+paint({...base,in_l:-45,in_r:-15,out_l:-45,out_r:-15});                 // asymmetric
+assert.equal(lvl("InL"),"25%");assert.equal(lvl("InR"),"75%");
+paint(base);                                                            // silence: floor, not stuck or negative
+for(const id of ["InL","InR","OutL","OutR"])assert.equal(lvl(id),"0%");
+paint({...base,in_l:6,in_r:6,out_l:9,out_r:9});                         // overload clamps to the scale
+for(const id of ["InL","InR","OutL","OutR"])assert.equal(lvl(id),"100%");
+paint({...base,in_l:-30,out_l:-30});
+assert.equal(nodes.audioDynNeedle.hidden,false);
+paint(null);                                                            // disconnected: needle and bars honest
+assert.equal(nodes.audioDynNeedle.hidden,true);assert.equal(nodes.audioDynGain.textContent,"Unavailable");
+for(const id of ["InL","InR","OutL","OutR"])assert.equal(lvl(id),"0%");
+paint({...base,in_l:NaN});                                              // a bad field is unavailable, not a number
+assert.equal(nodes.audioDynNeedle.hidden,true);
+""")
