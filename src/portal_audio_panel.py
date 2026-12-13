@@ -320,6 +320,16 @@ def _eq_editor() -> str:
             f'data-types="{escape(json.dumps(_EQ_TYPE_LABELS), quote=True)}">'
             '<div class="audio-eq-nav"><button id="audioEqPrev" type="button" class="secondary" disabled>Previous preset</button>'
             '<button id="audioEqNext" type="button" class="secondary" disabled>Next preset</button></div>'
+            '<div class="audio-eq-nav" aria-label="EQ comparison and history">'
+            '<button id="audioEqStoreA" type="button" class="secondary" title="Store the complete saved EQ in slot A on this page" disabled>Store A</button>'
+            '<button id="audioEqLoadA" type="button" class="secondary" title="Restore slot A on the host for the next cast" disabled>A: empty</button>'
+            '<button id="audioEqStoreB" type="button" class="secondary" title="Store the complete saved EQ in slot B on this page" disabled>Store B</button>'
+            '<button id="audioEqLoadB" type="button" class="secondary" title="Restore slot B on the host for the next cast" disabled>B: empty</button>'
+            '<button id="audioEqCopy" type="button" class="secondary" title="Copy the full EQ state to this page’s clipboard" disabled>Copy</button>'
+            '<button id="audioEqPaste" type="button" class="secondary" title="Restore the copied EQ state on the host" disabled>Paste</button>'
+            '<button id="audioEqUndo" type="button" class="secondary" title="Undo the last confirmed EQ edit on this page" disabled>Undo</button>'
+            '<button id="audioEqRedo" type="button" class="secondary" title="Redo the last undone EQ edit on this page" disabled>Redo</button></div>'
+            '<small id="audioEqSnapshotStatus" role="status" hidden></small>'
             '<small id="audioEqBandCount" role="status">No saved curve loaded</small>'
             + "".join(rows) +
             '<p id="audioEqError" class="field-hint" role="alert" hidden></p></div>')
@@ -615,6 +625,7 @@ SCRIPT = r"""<script>
     syncTone();
     syncEq();
     syncEqEditor();
+    syncEqSnapshots();
     syncDynamics();
     syncPreset();
     for(const button of resets){
@@ -762,7 +773,7 @@ SCRIPT = r"""<script>
   function eqEditable(){
     const host=get("hostSettingsControls"),realPreset=get("hostSetting-eq_preset"),realBands=get("hostSetting-eq_bands");
     const pick=get("audioSetting-eq_preset"),box=get("audioSetting-eq_bands");
-    return shown()&&!!host&&!host.hidden&&!!realPreset&&!realPreset.disabled&&!!realBands&&!realBands.disabled&&
+    return shown()&&!eqSnapshotBusy&&!!host&&!host.hidden&&!!realPreset&&!realPreset.disabled&&!!realBands&&!realBands.disabled&&
       !!pick&&!pick.disabled&&!!box&&!box.disabled&&!shaping.hidden;
   }
   function syncEqEditor(){
@@ -829,6 +840,73 @@ SCRIPT = r"""<script>
     get("audioEqPrev")?.addEventListener("click",()=>eqStep(-1));
     get("audioEqNext")?.addEventListener("click",()=>eqStep(1));
   }
+  // Page-local, bounded history; only confirmed host responses become entries.
+  const eqSlots={A:null,B:null},eqUndo=[],eqRedo=[];
+  let eqCopied=null,eqAnchor=null,eqSnapshotBusy=false,eqSnapshotMessage="";
+  const eqSame=(a,b)=>!!a&&!!b&&a.preset===b.preset&&a.bands===b.bands&&a.bypass===b.bypass;
+  const eqRemember=(stack,state)=>{stack.push({...state});if(stack.length>32)stack.shift()};
+  const eqCurrent=()=>shown()&&!shaping.hidden&&!eqDrag&&!eqSnapshotBusy?window.scReadEqSnapshot?.()||null:null;
+  function eqResetHistory(state){
+    eqUndo.length=0;eqRedo.length=0;eqAnchor=state?{...state}:null;
+  }
+  function eqReconcile(state){
+    if(!state)return;
+    if(eqAnchor&&!eqSame(eqAnchor,state)){eqResetHistory(state);eqSnapshotMessage="EQ changed elsewhere; editing history reset."}
+    else if(!eqAnchor)eqAnchor={...state};
+  }
+  window.scAudioEqSaved=(before,after)=>{
+    if(!shown()||shaping.hidden||eqSnapshotBusy||!before||!after)return;
+    if(eqSame(before,after))return;
+    if(!eqSame(eqAnchor,before))eqResetHistory(before);
+    eqRemember(eqUndo,before);eqRedo.length=0;eqAnchor={...after};request();
+  };
+  function syncEqSnapshots(){
+    const current=eqCurrent();eqReconcile(current);
+    const ready=!!current&&typeof window.scRestoreEqSnapshot==="function";
+    for(const slot of ["A","B"]){
+      const state=eqSlots[slot];
+      text(get("audioEqLoad"+slot),slot+": "+(state?state.preset+(state.bypass?" (bypassed)":""):"empty"));
+      flag(get("audioEqStore"+slot),"disabled",!current);
+      flag(get("audioEqLoad"+slot),"disabled",!ready||!state||eqSame(current,state));
+    }
+    flag(get("audioEqCopy"),"disabled",!current);
+    flag(get("audioEqPaste"),"disabled",!ready||!eqCopied||eqSame(current,eqCopied));
+    flag(get("audioEqUndo"),"disabled",!ready||!eqUndo.length);
+    flag(get("audioEqRedo"),"disabled",!ready||!eqRedo.length);
+    text(get("audioEqSnapshotStatus"),eqSnapshotMessage);
+    flag(get("audioEqSnapshotStatus"),"hidden",!eqSnapshotMessage||shaping.hidden);
+  }
+  async function eqRestoreState(state,mode){
+    const current=eqCurrent();if(!current||!state||eqSame(current,state)||typeof window.scRestoreEqSnapshot!=="function")return;
+    eqReconcile(current);
+    // Reconciliation may have invalidated the requested history entry.
+    if(mode==="undo"&&!eqSame(eqUndo[eqUndo.length-1],state))return;
+    if(mode==="redo"&&!eqSame(eqRedo[eqRedo.length-1],state))return;
+    eqSnapshotBusy=true;eqSnapshotMessage="Restoring EQ settings…";request();
+    try{
+      const ok=await window.scRestoreEqSnapshot({state:{...state},expected:{...current}});
+      if(!ok){eqResetHistory(null);eqSnapshotMessage="Restore not confirmed; editing history cleared.";return}
+      if(mode==="undo"){eqUndo.pop();eqRemember(eqRedo,current)}
+      else if(mode==="redo"){eqRedo.pop();eqRemember(eqUndo,current)}
+      else{eqRemember(eqUndo,current);eqRedo.length=0}
+      eqAnchor={...state};eqSnapshotMessage="EQ snapshot saved for the next cast.";
+    }catch(_){eqResetHistory(null);eqSnapshotMessage="Restore not confirmed; editing history cleared."}
+    finally{eqSnapshotBusy=false;request()}
+  }
+  for(const slot of ["A","B"]){
+    get("audioEqStore"+slot)?.addEventListener("click",()=>{
+      const state=eqCurrent();if(!state)return;
+      eqSlots[slot]={...state};eqSnapshotMessage="Stored EQ slot "+slot+" on this page.";request();
+    });
+    get("audioEqLoad"+slot)?.addEventListener("click",()=>{void eqRestoreState(eqSlots[slot],"compare")});
+  }
+  get("audioEqCopy")?.addEventListener("click",()=>{
+    const state=eqCurrent();if(!state)return;
+    eqCopied={...state};eqSnapshotMessage="Copied EQ settings on this page.";request();
+  });
+  get("audioEqPaste")?.addEventListener("click",()=>{void eqRestoreState(eqCopied,"paste")});
+  get("audioEqUndo")?.addEventListener("click",()=>{void eqRestoreState(eqUndo[eqUndo.length-1],"undo")});
+  get("audioEqRedo")?.addEventListener("click",()=>{void eqRestoreState(eqRedo[eqRedo.length-1],"redo")});
   // Pointer editing uses the existing whole-curve mirror. Numeric fields remain
   // the keyboard equivalent and continue to show saved values during preview.
   function eqPointerPreview(event){
