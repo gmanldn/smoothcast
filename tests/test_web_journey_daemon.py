@@ -46,6 +46,13 @@ EXPECTED_HTTP = {"GET /api/session -> 401", "GET /api/mesh -> 503"}
 TRACKS = ("Alpha Song", "Beta Tune", "Gamma Beat", "Delta Hum")
 
 
+def _service(page, seconds):
+    """Let ``page`` deliver its queued events for ``seconds``. Sync Playwright services events
+    only inside a call, and this waits in the page, so it is a condition-free pump rather than
+    a fixed ``wait_for_timeout`` (#6099, #7143)."""
+    page.evaluate("ms => new Promise(done => setTimeout(done, ms))", int(seconds * 1000))
+
+
 def until(check, timeout: float, step: float = 0.5, pump=None):
     """Poll ``check``. ``pump`` is a page: sync Playwright delivers dialog, request and response
     events only inside a Playwright call, so a bare sleep leaves a raised confirm unanswered and
@@ -56,7 +63,7 @@ def until(check, timeout: float, step: float = 0.5, pump=None):
         if value or time.monotonic() >= deadline:
             return value
         if pump is not None:
-            pump.wait_for_timeout(step * 1000)
+            _service(pump, step)
         else:
             time.sleep(step)
 
@@ -268,7 +275,7 @@ def test_first_run_to_restart_as_a_web_only_user(journey):
     play.click()
     loaded = until(lambda: j.receiver._content_id != FAKE_DEFAULT and j.receiver._content_id, LOAD_WAIT, 1.0, pump=host)
     if not loaded:
-        host.wait_for_timeout(500)  # deliver any queued reply so ``actions`` is current
+        _service(host, 0.5)  # deliver any queued reply so ``actions`` is current
     assert loaded and ".m3u8" in loaded, (
         f"portal {_portal_probe(j.origin)}; stacks {_thread_stacks(j)!r}; stream records {_stream_records(j.sandbox.root)}; " +
         f"the fake TV never received a LOAD; page said {host.locator('#errorDash').inner_text()!r}; dialogs {j.dialogs}; actions {j.actions[-3:]}; daemon log tail {j.err.read_text('utf-8', 'replace')[-1500:]!r}; state "
@@ -374,11 +381,11 @@ def test_until_pumps_the_page_instead_of_sleeping_when_given_one():
     class Page:
         waits: list = []
 
-        def wait_for_timeout(self, ms):
+        def evaluate(self, script, ms):
             self.waits.append(ms)
 
     page = Page()
     calls = iter([False, False, True])
     assert until(lambda: next(calls), 5, 0.25, pump=page) is True
-    assert page.waits == [250.0, 250.0]
+    assert page.waits == [250, 250]
     assert until(lambda: True, 1) is True
