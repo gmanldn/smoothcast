@@ -236,7 +236,7 @@ def test_queue_workspace_consolidates_controls_without_losing_routes():
     ids = list(page.ids)
     assert ids.index("queueAddToolbar") < ids.index("queueContribution") < ids.index("queue") < ids.index("queueManagement")
     assert ids.index("queueManagement") < ids.index("queueMeshLink") < ids.index("queueFeedback")
-    assert ids.index("queueAddToolbar") < ids.index("openUploadEntry") < ids.index("queueHeading") < ids.index("queue")
+    assert ids.index("queueHeading") < ids.index("queueAddToolbar") < ids.index("openUploadEntry") < ids.index("queue")
     assert ids.index("queueContribution") < ids.index("uploadCard")
     assert ids.index("uploadCard") < ids.index("linkAcquisition") < ids.index("queueTransferSummary") < ids.index("queueHelp") < ids.index("queue")
     assert "open" not in page.ids["queueHelp"]
@@ -277,7 +277,7 @@ def test_queue_adaptive_detail_has_all_contribution_routes():
                           ("queueShareFolder", "#hostFolders")):
         assert page.ids[ident]["href"] == target
     assert "hidden" in page.ids["queueShareFolder"]
-    assert "open" not in page.ids["queueTransferDiagnostics"]
+    assert "hidden" in page.ids["queueTransferDiagnostics"]
 
 
 def test_idle_queue_review_is_hidden_until_media_selection():
