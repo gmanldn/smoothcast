@@ -42,6 +42,7 @@ STYLE = r"""<style>
 #audioPanel .audio-volume output{font-size:1.5rem;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.1}
 #audioPanel .audio-volume input[type=range]{width:100%;min-height:44px;margin:0;accent-color:var(--accent)}
 #audioPanel .audio-volume button{min-width:6.5rem;min-height:44px;margin:0}
+#audioPanel #audioEqFit{min-width:44px;min-height:44px;margin:0}
 #audioPanel .audio-meter{display:grid;gap:var(--sc-space-xs);min-width:0}
 #audioPanel .audio-meter-head{display:flex;justify-content:space-between;align-items:center;gap:var(--sc-space-sm);font-weight:650}
 #audioPanel .audio-meter-row{display:grid;grid-template-columns:1.1rem minmax(0,1fr);gap:var(--sc-space-sm);align-items:center;font-size:.78rem;color:var(--muted)}
