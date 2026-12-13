@@ -46,6 +46,12 @@ def test_doctor_runtime_imports_are_one_way():
     list(TopologicalSorter(graph).static_order())
 
 
+def test_portal_pane_builds_do_not_import_the_portal_owner():
+    # pane_builds is called while portal is initializing; importing portal back
+    # from its builder creates the portal -> portal_pane_builds -> portal cycle.
+    assert "portal" not in _runtime_imports(SRC / "portal_pane_builds.py")
+
+
 def test_source_runtime_imports_including_lazy_ones_are_acyclic():
     # The import-time test above ignores imports inside function bodies, which is
     # where the historic ffmpeg_compat/media_tools and cast_mesh/mesh_ui cycles
