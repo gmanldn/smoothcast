@@ -443,7 +443,7 @@ SCRIPT = r"""<script>
     for(const side of ["L","R"]){
       const bar=get("audioTrack"+side),pct=parseInt(get("audioMeter"+side)?.style.getPropertyValue("--level")||"",10);
       if(!bar)continue;
-      if(metered&&Number.isFinite(pct)){bar.setAttribute("aria-valuenow",String(pct));bar.setAttribute("aria-valuetext",pct+" percent of the meter scale")}
+      if(metered&&Number.isFinite(pct)){bar.setAttribute("aria-valuenow",String(pct));const said=new RegExp(side==="L"?"left ([^,\u00b7]+)":"right ([^,\u00b7]+)","i").exec(reading);bar.setAttribute("aria-valuetext",(side==="L"?"Left ":"Right ")+(said?said[1].trim():pct+" percent of the meter scale"))}
       else{bar.removeAttribute("aria-valuenow");bar.setAttribute("aria-valuetext","No level reading")}
     }
     mark(meter,"live",metered);mark(meter,"clipping",metered&&!!live.classList?.contains("clipping"));

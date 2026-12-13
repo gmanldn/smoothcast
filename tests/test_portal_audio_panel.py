@@ -328,3 +328,11 @@ def test_master_a_is_labelled_and_bus_b_is_honestly_unavailable_not_a_copy():
     # The script never paints bus B, so a duplicated stream can not appear there.
     script = audio.SCRIPT
     assert "audioMeterB" not in script and "audioLevelsB" not in script
+
+
+def test_master_a_channels_speak_their_own_decibel_reading():
+    """#6223: each L/R role=meter reads its own channel level, not a bare percentage."""
+    script = audio.SCRIPT
+    assert 'side==="L"?"left ' in script and '"right ' in script
+    assert script.count('role="meter"') == 0
+    assert PANEL.count('role="meter"') == 4 and 'id="audioTrackL" role="meter"' in PANEL and 'id="audioTrackR" role="meter"' in PANEL
