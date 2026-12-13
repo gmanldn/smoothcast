@@ -72,6 +72,21 @@ assert.equal(peer().attrs["aria-pressed"],"true");
 select.value="local";select.listeners.change();
 peer().listeners.click();
 assert.equal(elements.netNodeName.textContent,"Joined computer","pointer selection opens the same safe inspector");
+const many=Array.from({length:20},(_,index)=>({node_id:"peer-"+index,name:"Mesh peer "+index,role:"Node",platform:"Linux",version:"2.8.0",
+  headline:"peer",targets:[],clients:[],links:[]}));
+const positions=()=>new Map(elements.netMap.children.filter(item=>item.attrs["data-node-id"])
+  .map(item=>[item.attrs["data-node-id"],[item.attrs.cx,item.attrs.cy]]));
+window.scRenderMeshProfiles([local,...many]);
+window.scRenderNetwork({peers:[{id:"potential",name:"Potential peer",joined:false,compatible:true}]});
+assert.equal(elements.netMap.attrs.viewBox,"0 0 2400 620");
+assert.equal(positions().size,20,"the dense map includes every peer in a 20-node mesh");
+const candidate=elements.netMap.children.find(item=>item.attrs["data-candidate-id"]==="potential");
+assert.ok(candidate,"potential peers appear in the dense map");
+const outerRadius=((Number(candidate.attrs.cx)-1200)/930)**2+((Number(candidate.attrs.cy)-310)/250)**2;
+assert.ok(Math.abs(outerRadius-1)<1e-9,"potential peers use the outer orbit");
+const first=positions();
+window.scRenderMeshProfiles([local,...many.slice().reverse()]);
+assert.deepEqual(positions(),first,"peer positions follow stable identities rather than feed order");
 """.replace("__SCRIPT__", script)
     subprocess.run(["node", "-e", harness], check=True, timeout=15)
 
