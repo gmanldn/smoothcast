@@ -138,3 +138,28 @@ def test_boot_script_hides_the_splash_for_a_silent_roll_but_not_a_slow_load():
     assert 'sessionStorage.getItem("sc_silent_roll")==="1"' in page
     assert "splash.hidden=quiet" in page and "scBootQuiet" in page
     assert "quiet=false;\n      const hint=node(\"scBootHint\")" in page
+
+
+def test_candidate_fingerprints_announced_ahead_decide_the_not_joined_splash():
+    # Before the host flips, the old host may publish the staged build's
+    # fingerprints. Not joined = no pane viewed, so only the shared page counts.
+    _run(r"""
+const ok={schema:1,panes:{"*":"c1",audioPanel:"CHANGED"}};
+assert.equal(aheadUnchanged({candidate_panes:ok}),true);
+for(const bad of [undefined,{},{candidate_panes:null},{candidate_panes:{schema:2,panes:{"*":"c1"}}},
+    {candidate_panes:{schema:1,panes:{"*":"c2"}}},{candidate_panes:{schema:1}},{candidate_panes:{panes:{"*":"c1"}}}])
+  assert.equal(aheadUnchanged(bad),false);
+blade="audioPanel"; // a viewed, changed pane is never announced away
+assert.equal(aheadUnchanged({candidate_panes:ok}),false);
+""")
+
+
+def test_module_entry_prints_schema_and_panes_json():
+    import os
+    import sys
+    from pathlib import Path
+    src = str(Path(portal_pane_builds.__file__).parent)
+    out = subprocess.run([sys.executable, "-m", "portal_pane_builds"], capture_output=True, text=True,
+                         timeout=60, cwd=src, env={**os.environ, "PYTHONPATH": src})
+    assert out.returncode == 0
+    assert json.loads(out.stdout) == {"schema": portal.CLIENT_SCHEMA, "panes": portal_pane_builds.pane_builds()}
