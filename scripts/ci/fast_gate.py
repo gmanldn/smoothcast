@@ -26,8 +26,10 @@ EARLY_WARNING_TESTS = tuple("tests/" + name for name in (
     # #6365/#6368: a SQLite import cycle escaped to develop qualification.
     "test_module_import_graph.py", "test_import_cycles.py", "test_sqlite_inventory.py",
     # #7259/#7075: synthetic offline updater validation caught stale memoized ancestry.
-    "test_managed_fetch.py"))
-MAX_EARLY_WARNING_TESTS = 20
+    "test_managed_fetch.py",
+    # #701: keep user-state app-directory literals inside paths.py.
+    "test_no_hardcoded_paths.py"))
+MAX_EARLY_WARNING_TESTS = 21
 REQUIRED_HOSTED_CHECKS = ("Fresh develop and release identity",)
 REQUIRED_CHECK_MAX_MINUTES = 5
 _PROMOTION_WORDS = ("qualify", "promot", "reserv", "ci_blocked")
