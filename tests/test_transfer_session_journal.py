@@ -49,6 +49,39 @@ def test_bytes_received_but_never_confirmed_durable_are_not_restored(tmp_path):
     assert view["durable_bytes"] == 0 and view["state"] == "negotiating"
 
 
+def test_durable_offset_is_not_acknowledged_without_an_active_journal_row(tmp_path):
+    s = session(tmp_path / "j.db")
+    _, view = s.create("o", body(size=10), PEERS)
+    tid = view["id"]
+    assert s.put_chunk("o", tid, 0, 10)[0] == 200
+    s.journal.forget(tid)
+
+    assert s.mark_durable(tid, 10) is False
+    assert s.get("o", tid)[1]["durable_bytes"] == 0
+
+
+def test_finalise_waits_for_journal_completion_before_reporting_ready(tmp_path, monkeypatch):
+    s = session(tmp_path / "j.db")
+    _, view = s.create("o", body(size=10), PEERS)
+    tid = view["id"]
+    assert s.put_chunk("o", tid, 0, 10)[0] == 200
+    assert s.mark_durable(tid, 10)
+    complete = s.journal.complete
+    monkeypatch.setattr(s.journal, "complete", lambda *_args: False)
+
+    status, pending = s.finalise("o", tid)
+    assert status == 503 and pending["error"] == "journal_unavailable"
+    status, pending = s.get("o", tid)
+    assert status == 200
+    assert pending["state"] == "buffering" and pending["durable_bytes"] == 10
+    assert s.journal.restore()[tid]["done"] is False
+
+    monkeypatch.setattr(s.journal, "complete", complete)
+    status, ready = s.finalise("o", tid)
+    assert status == 200 and ready["state"] == "ready"
+    assert s.journal.restore()[tid]["done"] is True
+
+
 def test_finished_and_cancelled_transfers_are_not_restored(tmp_path):
     path = tmp_path / "j.db"
     s = session(path)
