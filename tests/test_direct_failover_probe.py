@@ -123,6 +123,7 @@ def cast_worker(status="rejected", *, path="/film.mp4", cfg_extra=None, offset=0
         CAST_SUBTITLE_EXTS=streamer.CAST_SUBTITLE_EXTS,
         require_compatible_ffmpeg=mock.Mock(return_value=(7, 0)),
         normalize_rotation=streamer.normalize_rotation,
+        eq_filters=streamer.eq_filters,
         master_strip_filters=streamer.master_strip_filters,
         schedule_music_analysis=lambda *_args: False,
         music_hint_not_applied=lambda hint, *_args: hint,

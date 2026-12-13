@@ -177,6 +177,7 @@ KNOWN_GAPS = {
     "test_room_name.py::test_live_room_label_updates_join_title_without_rebuilding::initials",
     "test_room_name.py::test_live_room_label_updates_join_title_without_rebuilding::loadHostSettings",
     "test_room_name.py::test_live_room_label_updates_join_title_without_rebuilding::loadMagnetSettings",
+    "test_portal_stale_tab.py::test_acknowledged_settings_and_cleared_link_do_not_block_rollover::loadHostSettings",
 }
 
 

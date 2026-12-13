@@ -52,7 +52,7 @@ def test_blade_rail_fills_height_without_covering_tagline():
             links.last.scroll_into_view_if_needed()
             last = links.last.bounding_box()
             assert last["height"] >= 44
-            assert last["y"] + last["height"] <= 362
+            assert last["y"] + last["height"] <= 362  # layout-limit: 360px viewport plus 2px sub-pixel slack for the last 44px link
 
             # Narrow layout must remain a horizontal strip, not a fixed left overlay.
             page.set_viewport_size({"width": 390, "height": 800})
