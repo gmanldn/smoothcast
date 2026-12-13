@@ -51,7 +51,7 @@ jobs:
     # Explicit owner/manual or release request may pin a branch or tag.
     # Legacy continuation dispatches must never admit another snapshot.
     if: >-
-      github.repository == 'gmanldn/smoothcast' &&
+      github.run_attempt == 1 && github.repository == 'gmanldn/smoothcast' &&
       github.event_name == 'workflow_dispatch' && inputs.continuation != true
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -65,6 +65,22 @@ jobs:
       browser_weights: ${{ steps.browser-history.outputs.weights }}
       reason: ${{ steps.plan.outputs.reason }}
     steps:
+      - name: Authenticate privileged dispatch
+        env:
+          ACTOR: ${{ github.actor }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+          OWNER: ${{ github.repository_owner }}
+          RECOVERY_MODE: ${{ inputs.recovery_mode }}
+          SEED_BASELINE: ${{ inputs.seed_baseline }}
+          CONFIRMED_INFRASTRUCTURE: ${{ inputs.confirmed_infrastructure }}
+        run: |
+          set -euo pipefail
+          if [ "$RECOVERY_MODE" != none ] || [ "$SEED_BASELINE" = true ] || [ "$CONFIRMED_INFRASTRUCTURE" = true ]; then
+            if [ -z "$OWNER" ] || [ "$ACTOR" != "$OWNER" ] || [ "$TRIGGERING_ACTOR" != "$OWNER" ]; then
+              echo "::error::Privileged qualification inputs require authenticated repository owner"
+              exit 1
+            fi
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -158,7 +174,7 @@ jobs:
     name: Close verified tickets (advisory)
     needs: [plan, regressions, verify, browser-journeys]
     if: >-
-      always() && !cancelled() && needs.plan.outputs.qualify == 'true'
+      github.run_attempt == 1 && always() && !cancelled() && needs.plan.outputs.qualify == 'true'
     continue-on-error: true
     runs-on: ubuntu-24.04
     timeout-minutes: 27
@@ -212,7 +228,7 @@ jobs:
   browser-shards:
     name: Browser shard (${{ matrix.shard }})
     needs: plan
-    if: needs.plan.outputs.qualify == 'true'
+    if: github.run_attempt == 1 && needs.plan.outputs.qualify == 'true'
     runs-on: ubuntu-24.04
     # Separate hosted machines, isolated profiles; retain evidence from every sibling.
     # A stuck test must fail with diagnostics before the job's outer watchdog.
@@ -301,7 +317,7 @@ jobs:
   browser-journeys:
     name: Browser journeys (release evidence)
     needs: [plan, browser-shards]
-    if: always() && !cancelled() && needs.plan.outputs.qualify == 'true'
+    if: github.run_attempt == 1 && always() && !cancelled() && needs.plan.outputs.qualify == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -370,7 +386,7 @@ jobs:
   regressions:
     name: Regressions
     needs: plan
-    if: needs.plan.outputs.qualify == 'true'
+    if: github.run_attempt == 1 && needs.plan.outputs.qualify == 'true'
     uses: ./.github/workflows/develop-regressions.yml
     with:
       full: true
@@ -381,7 +397,7 @@ jobs:
   verify:
     name: Verify
     needs: plan
-    if: needs.plan.outputs.qualify == 'true'
+    if: github.run_attempt == 1 && needs.plan.outputs.qualify == 'true'
     uses: ./.github/workflows/verify.yml
     with:
       lane: full
@@ -392,7 +408,7 @@ jobs:
   strict-release:
     name: Strict release qualification verdict
     needs: [plan, regressions, verify, browser-journeys]
-    if: always() && needs.plan.outputs.qualify == 'true'
+    if: github.run_attempt == 1 && always() && needs.plan.outputs.qualify == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -490,7 +506,7 @@ jobs:
     needs: [plan, regressions, verify, browser-journeys, strict-release]
     # Cancelled or skipped lanes prove nothing: neither promote nor report.
     if: >-
-      always() && needs.plan.outputs.qualify == 'true' &&
+      github.run_attempt == 1 && always() && needs.plan.outputs.qualify == 'true' &&
       !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped')
     concurrency:
       group: smoothcast-test-promotion-writer
@@ -628,7 +644,7 @@ jobs:
     name: Record incomplete qualification (no promotion)
     needs: [plan, regressions, verify, browser-journeys, strict-release, promote]
     if: >-
-      always() && !cancelled() && needs.plan.outputs.qualify == 'true' &&
+      github.run_attempt == 1 && always() && !cancelled() && needs.plan.outputs.qualify == 'true' &&
       (needs.promote.result == 'skipped' ||
        (needs.promote.result == 'failure' && needs.promote.outputs.red_recorded != 'true'))
     concurrency:
@@ -673,7 +689,7 @@ jobs:
     # Delivery notice only. Red-cycle certification is exclusively the positive
     # named-test receipt sweep above, not absence of an attributed failure.
     if: >-
-      always() && needs.plan.outputs.qualify == 'true' && needs.promote.result == 'success' &&
+      github.run_attempt == 1 && always() && needs.plan.outputs.qualify == 'true' && needs.promote.result == 'success' &&
       needs.promote.outputs.promoted == 'true' && !contains(needs.*.result, 'cancelled')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -705,7 +721,7 @@ jobs:
   record-outcome:
     name: Record qualification outcome
     needs: [plan, regressions, verify, browser-journeys, strict-release, promote, report-incomplete]
-    if: always() && !cancelled() && needs.plan.outputs.qualify == 'true'
+    if: github.run_attempt == 1 && always() && !cancelled() && needs.plan.outputs.qualify == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 4
     steps:
@@ -746,7 +762,7 @@ jobs:
   gatekeeper:
     name: Latch or release promotion reservation
     needs: [plan, regressions, verify, browser-journeys, strict-release, promote, report-incomplete]
-    if: always() && needs.plan.outputs.qualify == 'true'
+    if: github.run_attempt == 1 && always() && needs.plan.outputs.qualify == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -795,7 +811,7 @@ jobs:
   plan-only:
     name: Declare plan-only run
     needs: plan
-    if: always() && needs.plan.outputs.qualify != 'true'
+    if: github.run_attempt == 1 && always() && needs.plan.outputs.qualify != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:

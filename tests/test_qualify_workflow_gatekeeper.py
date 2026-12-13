@@ -3,6 +3,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import subprocess
+import os
+
 import pytest
 import yaml
 
@@ -142,7 +145,7 @@ def test_recovery_step_never_runs_without_an_owner_selected_mode():
 def test_admission_condition_rejects_automatic_events_and_retired_continuations(
         event, continuation, expected):
     condition = JOBS["plan"]["if"]
-    expression = (condition.replace("github.repository", repr("gmanldn/smoothcast"))
+    expression = (condition.replace("github.run_attempt", "1").replace("github.repository", repr("gmanldn/smoothcast"))
                   .replace("github.event_name", repr(event))
                   .replace("inputs.continuation", repr(continuation))
                   .replace("!= true", "!= True").replace("&&", " and ").replace("||", " or "))
@@ -158,3 +161,37 @@ def test_explicit_dispatch_preserves_all_qualification_lanes():
     assert DOC["concurrency"]["queue"] == "max"
     assert {"regressions", "verify", "browser-journeys", "strict-release", "promote"} <= set(
         JOBS["gatekeeper"]["needs"])
+
+
+def test_every_qualification_job_rejects_replayed_admission():
+    # A failed-job rerun can reuse a successful plan's output. Guard each job,
+    # not merely the plan; no prior admission may start another attempt.
+    for name, job in JOBS.items():
+        assert job["if"].startswith("github.run_attempt == 1 &&"), name
+
+
+@pytest.mark.parametrize("actor,trigger,owner,mode,seed,confirmed,expected", [
+    ("gmanldn", "gmanldn", "gmanldn", "fix", "false", "false", 0),
+    ("gmanldn", "gmanldn", "gmanldn", "infra_retry", "false", "true", 0),
+    ("agent", "agent", "gmanldn", "fix", "false", "false", 1),
+    ("gmanldn", "agent", "gmanldn", "fix", "false", "false", 1),
+    ("agent", "agent", "gmanldn", "none", "true", "false", 1),
+    ("agent", "agent", "gmanldn", "none", "false", "true", 1),
+    ("agent", "agent", "gmanldn", "none", "false", "false", 0),
+    ("", "", "", "fix", "false", "false", 1),
+    ("ci-evidence", "ci-evidence", "gmanldn", "fix", "false", "false", 1),
+])
+def test_privileged_dispatch_authenticates_trusted_actor(
+        actor, trigger, owner, mode, seed, confirmed, expected):
+    plan = steps("plan")
+    auth = next(s for s in plan if s.get("name") == "Authenticate privileged dispatch")
+    assert plan.index(auth) < next(i for i, s in enumerate(plan) if "uses" in s)
+    assert plan.index(auth) < next(i for i, s in enumerate(plan) if s.get("id") == "recover")
+    assert auth["env"]["ACTOR"] == "${{ github.actor }}"
+    assert auth["env"]["TRIGGERING_ACTOR"] == "${{ github.triggering_actor }}"
+    assert auth["env"]["OWNER"] == "${{ github.repository_owner }}"
+    env = dict(os.environ, ACTOR=actor, TRIGGERING_ACTOR=trigger, OWNER=owner,
+               RECOVERY_MODE=mode, SEED_BASELINE=seed, CONFIRMED_INFRASTRUCTURE=confirmed)
+    result = subprocess.run(["bash", "-c", auth["run"]], env=env, capture_output=True,
+                            text=True, timeout=5, check=False)
+    assert result.returncode == expected
