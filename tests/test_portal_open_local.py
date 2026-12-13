@@ -228,3 +228,18 @@ def test_queue_and_media_entry_actions_opt_in_without_promoting_transfer_control
                   "smartUploadForget"):
         tag = re.search(r'<button\b[^>]*\bid="' + ident + r'"[^>]*>', html).group(0)
         assert "data-entry-action" not in tag, ident
+
+
+def test_cues_a_browser_would_drop_are_not_accepted():
+    srt = ("1\n00:00:01,000 --> 00:00:02,000\nkept\n\n"
+           "2\n00:75:00,000 --> 00:76:00,000\nminutes past 59\n\n"
+           "3\n00:00:61,000 --> 00:00:62,000\nseconds past 59\n\n"
+           "4\n00:00:05,000 --> 00:00:04,000\nends before start\n\n"
+           "5\n00:00:06,000 --> 00:00:06,000\nzero length\n\n"
+           "6\n00:00:07,000 --> 00:00:08,000\nalso kept\n")
+    assert _node("H.toVtt(%s)" % json.dumps(srt)) == (
+        "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nkept\n\n00:00:07.000 --> 00:00:08.000\nalso kept\n")
+
+
+def test_a_file_whose_every_cue_is_unshowable_is_refused():
+    assert _node("H.toVtt(%s)" % json.dumps("1\n00:00:05,000 --> 00:00:04,000\nbackwards\n")) is None
