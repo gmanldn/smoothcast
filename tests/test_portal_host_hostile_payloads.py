@@ -44,7 +44,7 @@ def host(tmp_path, monkeypatch):
     return _window(base)
 
 
-def _assert_safe(call, cfg):
+def _assert_safe(call, cfg):  # call takes no arguments; callers bind loop variables as defaults
     before = copy.deepcopy(cfg)
     try:
         call()
@@ -66,7 +66,7 @@ PLAYBACK_FIELDS = ("speed", "minutes", "items", "folder", "name", "index", "posi
 def test_folder_handlers_survive_hostile_fields(host, op, value):
     for field in FOLDER_FIELDS:
         payload = {"_portal_auth_key": "k", "op": op, field: value}
-        _assert_safe(lambda: hf.apply(host, dict(payload)), host.cfg)
+        _assert_safe(lambda payload=payload: hf.apply(host, dict(payload)), host.cfg)
 
 
 @pytest.mark.parametrize("value", HOSTILE, ids=repr)
@@ -75,16 +75,16 @@ def test_playback_handlers_survive_hostile_fields(host, op, value):
     for field in PLAYBACK_FIELDS:
         payload = {"_portal_auth_key": "k", "op": op, "digest": "a" * 64, "path": "/f.mkv",
                    "name": "n", "position": 1.0, field: value}
-        _assert_safe(lambda: hp.apply(host, dict(payload)), host.cfg)
+        _assert_safe(lambda payload=payload: hp.apply(host, dict(payload)), host.cfg)
 
 
 @pytest.mark.parametrize("value", HOSTILE, ids=repr)
 def test_receiver_ops_and_host_settings_survive_hostile_fields(host, value):
     for op in ("add", "scan", "list", "select"):
         payload = {"_portal_auth_key": "k", "op": op, "address": value, "id": value}
-        _assert_safe(lambda: hr.apply(host, dict(payload)), host.cfg)
+        _assert_safe(lambda payload=payload: hr.apply(host, dict(payload)), host.cfg)
     for key in settings_catalog.HOST_CONTROLS:
-        _assert_safe(lambda: ops.settings_update(host.cfg, {"key": key, "value": value}, save=lambda c: None),
+        _assert_safe(lambda key=key: ops.settings_update(host.cfg, {"key": key, "value": value}, save=lambda c: None),
                      host.cfg)
         # Reading back whatever a stored config holds must not raise either.
         settings_catalog.host_setting_values({key: value})

@@ -5,7 +5,7 @@ import sys
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts" / "ci"))
-import promote_test as pt  # noqa: E402
+import promote_test as pt
 
 SHA = "a" * 40
 

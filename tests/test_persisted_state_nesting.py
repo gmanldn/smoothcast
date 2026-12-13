@@ -8,8 +8,8 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-import loudness  # noqa: E402
-import share_ledger as sl  # noqa: E402
+import loudness
+import share_ledger as sl
 
 DEEP = ["[" * 30_000, '{"a":' * 20_000, "[" * 100_000]
 ANALYSIS = loudness.Analysis(**{name: 0.0 for name in loudness.Analysis.__dataclass_fields__})

@@ -3,8 +3,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-import legacy_migrate  # noqa: E402
-import store  # noqa: E402
+import legacy_migrate
+import store
 
 
 def _tree(tmp_path):

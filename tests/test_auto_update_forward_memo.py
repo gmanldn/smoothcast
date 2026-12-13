@@ -4,8 +4,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "setup"))
-import auto_update as A  # noqa: E402
-import managed_fetch  # noqa: E402
+import auto_update as A
+import managed_fetch
 
 OLD, NEW = "a" * 40, "b" * 40
 

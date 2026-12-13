@@ -10,8 +10,8 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-import sender_companion_files as scf  # noqa: E402
-import thumb_strip  # noqa: E402
+import sender_companion_files as scf
+import thumb_strip
 
 
 def test_companion_write_scratch_names_are_not_shared(tmp_path, monkeypatch):
