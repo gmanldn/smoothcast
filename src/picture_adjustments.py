@@ -110,6 +110,33 @@ ENHANCEMENT_PRESETS = {
 }
 
 
+ENHANCEMENT_KEY = "picture_enhancement"
+
+
+def _preset(value: object) -> str | None:
+    return value if isinstance(value, str) and value in ENHANCEMENT_PRESETS else None
+
+
+def enhancement_preset(config: Mapping[str, object] | None, path: object | None = None) -> str:
+    """Effective preset for one film: per-film override, else global, else ``off``.
+
+    Unknown or non-string values never override a valid outer choice.
+    """
+    if not isinstance(config, Mapping):
+        return "off"
+    chosen = _preset(config.get(ENHANCEMENT_KEY)) or "off"
+    presets = config.get(CONFIG_KEY)
+    preset = presets.get(str(path)) if path is not None and isinstance(presets, Mapping) else None
+    if isinstance(preset, Mapping):
+        chosen = _preset(preset.get(ENHANCEMENT_KEY)) or chosen
+    return chosen
+
+
+def direct_play_allowed(config: Mapping[str, object] | None, path: object | None = None) -> bool:
+    """True when the file can be sent untouched: no colour change, no enhancement."""
+    return enhancement_preset(config, path) == "off" and not active(for_path(config, path))
+
+
 @dataclass(frozen=True)
 class EnhancementPlan:
     """A CPU graph that passed a synthetic smoke check, or explicit bypass."""
