@@ -13,6 +13,7 @@ from typing import Callable, Protocol
 
 from portal_errors import PortalRequestError
 import settings_catalog
+import dialogue_compressor
 
 HOST_ONLY_SETTINGS = "Only the host computer can change these settings"
 
@@ -53,14 +54,38 @@ def settings_read(cfg: dict) -> dict[str, object]:
     return settings_catalog.host_setting_values(cfg)
 
 
+def _restore_compressor(cfg: dict, snapshot: dict, *, save: Callable[[dict], object],
+                        effects: HostSettingsEffects) -> dict[str, object]:
+    """One validated snapshot, one save; reject a stale restore without mutation."""
+    current = settings_catalog.host_setting_values(cfg)
+    expected = snapshot["expected"]
+    keys = {name: dialogue_compressor.config_key(name) for name in dialogue_compressor.RANGES}
+    if (current["compressor_preset"] != expected["preset"]
+            or any(current[key] != expected["parameters"][name] for name, key in keys.items())):
+        raise PortalRequestError(409, "Compressor settings changed; refresh them before restoring a snapshot")
+    if current["audio"] != "dialogue":
+        raise PortalRequestError(409, "Select the Dialogue profile before restoring a compressor snapshot")
+    updates = {key: snapshot["parameters"][name] for name, key in keys.items()}
+    updates["compressor_preset"] = dialogue_compressor.CUSTOM
+    candidate = {**cfg, **updates}
+    save(candidate)
+    cfg.update(updates)
+    for key, value in updates.items():
+        effects.widget(key, value)
+    effects.saved()
+    return settings_catalog.host_setting_values(cfg)
+
+
 def settings_update(cfg: dict, payload: dict, *, save: Callable[[dict], object],
                     effects: HostSettingsEffects = NO_EFFECTS) -> dict[str, object]:
-    """Validate, apply, persist and echo one allowlisted host setting."""
+    """Validate and persist one allowlisted setting or a complete compressor snapshot."""
     try:
         key, value = settings_catalog.validate_host_setting(
             payload.get("key"), payload.get("value"))
     except settings_catalog.HostSettingError as exc:
         raise PortalRequestError(400, exc.message) from exc
+    if key == "compressor_preset" and isinstance(value, dict):
+        return _restore_compressor(cfg, value, save=save, effects=effects)
     cfg[key] = value
     if key == "portal_port":
         cfg["portal_port_custom"] = value != 0
