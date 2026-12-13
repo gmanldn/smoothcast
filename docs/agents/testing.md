@@ -15,31 +15,16 @@ mutation/smoke dispositions per affected component. Reuse dependency-keyed
 positive evidence only as allowed; never stale/negative results as passes.
 The object-only validator and the coordinator's declaration audit are non-gating: they report structure and self-reported evidence, not qualification. The [review tripwires](../TEST_IMPACT.md#review-tripwires) audit also runs there; answer findings with evidence.
 
-**Owner policy (28 Nov 2026):** lazy scheduling, not coverage/evidence.
-Link behaviour to regressions (ideally red then green); run headless or record
-UNVERIFIED. PR integration is not qualification. One source-bound PATCH per
-ticket; on-demand changelog. MINOR/MAJOR need full regression cumulatively
-since last qualified ancestor, even after superseding PATCHes. Proven baseline
-red stays recorded; new/unclassified and mandatory failures block checked shipments.
+**Owner policy (28 Nov 2026):** lazy scheduling. Link behaviour to regressions; run headless or record UNVERIFIED. PR integration is not qualification. MINOR/MAJOR need full regression since the last qualified ancestor. Proven baseline red stays recorded; new failures block checked shipments.
 
 **Clean-install (#4595):** [owner contract](preferences.md#clean-install-and-restart-contract) for launcher/setup/update: verified fresh source, quiesce before locks,
 fresh same-SHA runtime, failure recovery, exact live SHA, restore scheduler.
 Isolated Linux/macOS/Windows fixtures only; never clean the user's install.
 Mocks are not native proof.
 
-**Setup import boundary (#690):**
-`python3 -m pytest -q tests/test_no_sys_path_hacks.py tests/test_auto_update.py`
-after bootstrap/installed-service import changes. Keep install-root
-`WorkingDirectory` and relative `PYTHONPATH=setup:src` in the auto-update
-systemd unit generator; no `sys.path` mutations in setup modules.
+**Setup import boundary (#690):** after bootstrap/installed-service import changes run `python3 -m pytest -q tests/test_no_sys_path_hacks.py tests/test_auto_update.py`; no `sys.path` mutation in setup modules.
 
-`develop-regressions.yml` classifies cumulative unqualified version history;
-superseded or skipped runs cannot qualify a SHA or hide transitions. Routine
-PATCH identity checks and scheduled strict qualification follow [release flow](../RELEASE_FLOW.md).
-MINOR/MAJOR require exact-SHA regression and native package evidence. Installed
-updates independently follow official develop with local integrity, ancestry,
-health, consent and rollback gates. Hosted portable tests run without PyGObject;
-GTK-dependent skips need reasons. Physical receivers and main integration are separate.
+Cumulative history, PATCH identity checks and strict qualification follow [release flow](../RELEASE_FLOW.md): superseded or skipped runs never qualify a SHA; MINOR/MAJOR need exact-SHA regression and native package evidence. Hosted portable tests run without PyGObject; GTK-dependent skips need reasons.
 
 [Lazy closure](workflow.md#lazy-test-to-close-reconciliation):
 `reconcile --check-tests` checks named cases in exact-run JUnit. Link issue,
@@ -129,14 +114,10 @@ python3 scripts/agent_check.py tests/test_feature.py
 python3 scripts/agent_check.py tests/test_feature.py tests/test_related.py --timeout 180
 ```
 
-Targets must be literal existing `tests/test_*.py` paths; the command accepts
-no pytest options or shell expressions. The default budget is 90 seconds, and
-`--timeout` accepts 5–600 seconds. Checks use the shared host permit.
-Contention or timeout returns nonzero with `UNVERIFIED`; pytest failures also
-return nonzero. Skips, warnings and unexpected output stay visible. Only a long,
-clean all-passed result is compacted, after its full output is saved in the
-private worktree log and the log path is printed. This convenience command is
-not a ship receipt or a qualification verdict.
+Targets are literal `tests/test_*.py` paths (no pytest options); budget 90 s,
+`--timeout` 5–600. It uses the host permit; contention or timeout exits nonzero
+`UNVERIFIED`. Full output is kept in the private worktree log. Not a ship receipt
+or qualification verdict.
 
 ## Host test permit (#3271)
 
