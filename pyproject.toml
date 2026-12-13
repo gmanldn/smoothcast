@@ -362,6 +362,7 @@ py-modules = [
     "mesh_vote_protocol",
     "mini_player",
     "mix_branding",
+    "mix_export",
     "mix_history",
     "mix_projects",
     "mix_sharing",
