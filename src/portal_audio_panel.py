@@ -146,6 +146,14 @@ STYLE = r"""<style>
 #audioPanel .audio-custom-compressor summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:650}
 #audioPanel .audio-custom-compressor p{margin:var(--sc-space-xs) 0;font-size:.8rem;color:var(--muted)}
 #audioPanel .audio-custom-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr));gap:var(--sc-space-sm) var(--sc-space-md)}
+#audioPanel .audio-knob{display:block;width:3rem;height:3rem;justify-self:center;touch-action:none;cursor:ns-resize;color:var(--entry-outline)}
+#audioPanel .audio-knob[data-disabled="true"]{opacity:.45;cursor:default}
+#audioPanel .audio-knob-face{fill:var(--input);stroke:var(--line);stroke-width:2}
+#audioPanel .audio-knob-track{fill:none;stroke:var(--border);stroke-width:3;stroke-linecap:round}
+#audioPanel .audio-knob-pointer{transform:rotate(var(--knob-angle,-135deg));transform-origin:24px 24px;stroke:currentColor;stroke-width:3;stroke-linecap:round}
+#audioPanel .audio-fader.audio-rotary{grid-template-columns:minmax(0,1fr) minmax(3.5rem,5rem)}
+#audioPanel .audio-rotary .audio-knob{grid-column:1/-1}
+@media(forced-colors:active){#audioPanel .audio-knob-pointer{stroke:Highlight}#audioPanel .audio-knob-face{stroke:CanvasText}}
 #audioPanel .audio-preset-nav{display:flex;flex-wrap:wrap;gap:var(--sc-space-sm);align-items:center;margin-bottom:var(--sc-space-sm)}
 #audioPanel .audio-preset-nav button{min-height:44px}
 #audioPanel .audio-preset-summary{padding:var(--sc-space-sm);border:1px solid var(--line);border-radius:var(--sc-radius-md);background:var(--input);font-size:.8rem}
@@ -248,7 +256,15 @@ def _mirror(key: str) -> str:
             title += f" ({escape(unit)})"
         # The slider is a second handle on the same mirror, not a second control with its own value.
         centre = " centre" if low < 0 < high else ""
-        control = (f'<div class="audio-fader{centre}">'
+        knob = ""
+        if key in COMPRESSOR_KEYS:
+            centre += " audio-rotary"
+            knob = (f'<svg id="{ident}-knob" class="audio-knob" viewBox="0 0 48 48" aria-hidden="true" '
+                    'data-disabled="true"><title>Drag vertically to adjust; use slider or number for keyboard entry.</title>'
+                    '<path class="audio-knob-track" d="M8 40 A22.6 22.6 0 1 1 40 40"/>'
+                    '<circle class="audio-knob-face" cx="24" cy="24" r="16"/>'
+                    '<path class="audio-knob-pointer" d="M24 24V12"/></svg>')
+        control = (f'<div class="audio-fader{centre}">{knob}'
                    f'<input type="range" data-audio-range="{ident}" {bounds} value="{max(low, min(high, 0.0)):g}" '
                    f'aria-label="{title} slider" aria-describedby="{hint}" title="{help_text}" disabled>'
                    f'<input {common} type="number" inputmode="decimal" {bounds}></div>')
@@ -555,9 +571,13 @@ SCRIPT = r"""<script>
     }else text(status,"");
     for(const range of ranges){
       const box=get(range.dataset.audioRange);if(!box)continue;
-      // An empty box means the setting has not loaded: the slider rests at neutral, disabled.
-      if(document.activeElement!==range&&box.value!==""&&range.value!==box.value)range.value=box.value;
+      const rotary=rotaries.get(range);
+      // Do not overwrite an in-flight preview, but invalidate it if authority or the saved value changes.
+      if(rotary?.drag&&!rotary.valid())rotary.cancel();
+      if(rotary?.drag)box.value=range.value;
+      else if(document.activeElement!==range&&box.value!==""&&range.value!==box.value)range.value=box.value;
       flag(range,"disabled",box.disabled||!open);
+      if(rotary)rotary.paint();
     }
     syncTone();
     syncEq();
@@ -807,11 +827,59 @@ SCRIPT = r"""<script>
   mute.addEventListener("click",()=>{const real=get("toggleMute");if(usable(real))real.click()});
   track.addEventListener("change",()=>{const real=get("audioTrackJump");if(!usable(real))return;real.value=track.value;fire(real,"change")});
   for(const button of presses)button.addEventListener("click",()=>{const real=get(button.dataset.audioPress);if(usable(real))real.click()});
+  const rotaries=new Map();
   for(const range of ranges){
-    const box=()=>get(range.dataset.audioRange);
+    const box=()=>get(range.dataset.audioRange),knob=get(range.dataset.audioRange+"-knob");
+    const real=()=>get(box()?.dataset.audioMirror);
+    const authorized=()=>shown()&&!!get("hostSettingsControls")&&!get("hostSettingsControls").hidden&&
+      !!box()&&!box().disabled&&!!real()&&!real().disabled;
     // Dragging previews the number; only letting go saves, so one drag is one write.
-    range.addEventListener("input",()=>{const b=box();if(b&&!b.disabled)b.value=range.value});
-    range.addEventListener("change",()=>{const b=box();if(!b||b.disabled)return;b.value=range.value;fire(b,"change")});
+    range.addEventListener("input",()=>{const b=box();if(b&&!b.disabled)b.value=range.value;rotaries.get(range)?.paint()});
+    range.addEventListener("change",()=>{const b=box();if(!b||b.disabled)return;b.value=range.value;fire(b,"change");rotaries.get(range)?.paint()});
+    if(!knob)continue;
+    const low=Number(range.min),high=Number(range.max),step=Number(range.step);
+    const clamp=n=>Math.min(high,Math.max(low,n));
+    const rotary={
+      drag:null,
+      paint(){
+        const n=Number(range.value),ready=authorized()&&box().value!==""&&Number.isFinite(n);
+        const angle=ready?-135+270*(clamp(n)-low)/(high-low):-135;
+        knob.style.setProperty("--knob-angle",angle.toFixed(2)+"deg");
+        knob.dataset.disabled=String(!ready);
+      },
+      valid(){return !!this.drag&&authorized()&&real().value===this.drag.saved},
+      cancel(){
+        this.drag=null;
+        const value=real()?.value;
+        if(value!==undefined){box().value=value;if(value!=="")range.value=value}
+        this.paint();
+      }
+    };
+    rotaries.set(range,rotary);
+    knob.addEventListener("pointerdown",event=>{
+      if(rotary.drag||event.button!==0||!authorized()||box().value===""||!Number.isFinite(Number(real().value)))return;
+      if(!Number.isFinite(low)||!Number.isFinite(high)||high<=low||!(step>0))return;
+      rotary.drag={id:event.pointerId,y:event.clientY,start:Number(real().value),saved:real().value};
+      range.value=real().value;box().value=range.value;
+      knob.setPointerCapture(event.pointerId);event.preventDefault();
+    });
+    knob.addEventListener("pointermove",event=>{
+      const d=rotary.drag;if(!d||event.pointerId!==d.id)return;
+      if(!rotary.valid()){rotary.cancel();return}
+      const raw=d.start+(d.y-event.clientY)*(high-low)/180;
+      const value=clamp(low+Math.round((raw-low)/step)*step);
+      range.value=String(Number(value.toFixed(8)));fire(range,"input");
+    });
+    knob.addEventListener("pointerup",event=>{
+      const d=rotary.drag;if(!d||event.pointerId!==d.id)return;
+      if(!rotary.valid()){rotary.cancel();return}
+      rotary.drag=null;
+      if(Number(range.value)!==d.start)fire(range,"change");
+      rotary.paint();request();
+    });
+    const cancel=event=>{if(rotary.drag?.id===event.pointerId)rotary.cancel()};
+    knob.addEventListener("pointercancel",cancel);
+    knob.addEventListener("lostpointercapture",cancel);
   }
   for(const button of resets)button.addEventListener("click",()=>{
     for(const b of button.dataset.audioReset.split(" ").map(get)){
