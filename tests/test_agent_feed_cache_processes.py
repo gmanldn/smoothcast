@@ -25,6 +25,7 @@ mode, feed_file, scans = sys.argv[2], sys.argv[3], int(sys.argv[4])
 NOW = datetime(2026, 12, 11, 12, 0, tzinfo=timezone.utc)
 agent.utcnow = lambda: NOW
 agent.FEED_MEMO_S = 0
+agent.FEED_SHARED_TTL_S = 0   # no time-based reuse: every scan must read, whatever the wall clock says
 rows = json.load(open(feed_file))
 
 def fake(*args):
@@ -128,6 +129,18 @@ def test_a_writer_killed_before_publishing_leaves_the_old_cache_and_the_next_sca
     assert code == 0, err
     assert scans == [world["ids"] + [900]]
     assert 900 in cache_ids_of(path)                           # the recovered cache includes the new comment
+
+
+def test_child_pins_every_time_based_reuse_window():
+    """Fast gate (#7055): a new FEED_*_MEMO_S/_TTL_S reuse window must be pinned by the child scripts.
+
+    A window left unpinned makes these process tests depend on how quickly the machine runs them.
+    """
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import agent
+    windows = [n for n in dir(agent) if n.startswith("FEED_") and (n.endswith("_MEMO_S") or n.endswith("_TTL_S"))]
+    assert windows, "expected reuse windows to check"
+    assert [n for n in windows if f"agent.{n} = 0" not in CHILD] == []
 
 
 def cache_ids_of(path):
