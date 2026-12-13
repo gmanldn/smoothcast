@@ -139,7 +139,11 @@ def test_pasted_link_http_becomes_authoritative_queue_row_only_when_ready(url):
 
 @pytest.mark.skipif(__import__("browser_journeys").OPT_IN is False,
                     reason=__import__("browser_journeys").SKIP_REASON)
-def test_pasted_link_pending_row_is_visible_then_becomes_committed_up_next():
+@pytest.mark.parametrize("url,source_label", [
+    ("https://youtu.be/dQw4w9WgXcQ", "YouTube"),
+    ("magnet:?xt=urn:btih:" + "a" * 40, "BitTorrent"),
+], ids=["youtube", "magnet"])
+def test_pasted_link_pending_row_is_visible_then_becomes_committed_up_next(url, source_label):
     from browser_journeys import Guest, Room, chromium, wait_until
 
     room = Room([])
@@ -161,15 +165,15 @@ def test_pasted_link_pending_row_is_visible_then_becomes_committed_up_next():
             guest.open("queuePanel")
             page = guest.page
             page.locator("#linkAcquisition > summary").click()
-            page.locator("#linkInput").fill("https://youtu.be/dQw4w9WgXcQ")
+            page.locator("#linkInput").fill(url)
             add = page.locator("#linkSubmit")
             assert add.is_enabled()
             add.click()
             assert provider.started.wait(2)
             pending = page.locator("#queue li.incoming")
             pending.wait_for(state="visible")
-            assert "YouTube" in pending.inner_text()
-            assert "Downloading" in pending.inner_text() or "Resolving video" in pending.inner_text()
+            assert source_label in pending.inner_text()
+            assert any(label in pending.inner_text() for label in ("Downloading", "Resolving video", "Resolving torrent"))
             assert room.app.queue == [] and room.app.now_playing is None
             provider.resume.set()
             wait_until(lambda: bool(room.app.queue), "the host to commit the link into Up Next", pump=page)
@@ -185,7 +189,9 @@ def test_pasted_link_pending_row_is_visible_then_becomes_committed_up_next():
         room.close()
 
 
-def test_pasted_link_expiring_session_cannot_commit_download_to_queue():
+@pytest.mark.parametrize("url", ["https://youtu.be/dQw4w9WgXcQ", "magnet:?xt=urn:btih:" + "a" * 40],
+                         ids=["youtube", "magnet"])
+def test_pasted_link_expiring_session_cannot_commit_download_to_queue(url):
     from browser_journeys import Room
     from test_portal import login
 
@@ -203,7 +209,7 @@ def test_pasted_link_expiring_session_cannot_commit_download_to_queue():
         _, joined, cookie = login(room, name="Expiring link")
         status, _, _ = room.request(
             "POST", "/api/link-jobs",
-            {"url": "https://youtu.be/dQw4w9WgXcQ", "request_id": "paste-expiry-1"},
+            {"url": url, "request_id": "paste-expiry-1"},
             cookie=cookie, csrf=joined["csrf"], origin="http://" + room.host)
         assert status == 202 and provider.started.wait(2)
         owner = room.server._session_key(cookie.split("=", 1)[1])
@@ -214,6 +220,115 @@ def test_pasted_link_expiring_session_cannot_commit_download_to_queue():
             time.sleep(0.01)
         assert jobs.snapshot()[0]["stage"] == "cancelled"
         assert room.app.queue == [] and "queue_add" not in room.app.actions
+    finally:
+        provider.resume.set()
+        jobs.close()
+        room.close()
+
+
+class _MagnetFindProvider(_PastedLinkProvider):
+    def __init__(self):
+        super().__init__()
+        self.queries = []
+        self.sources = []
+
+    def magnet_search_available(self):
+        return True
+
+    def search_magnets(self, query, cancelled):
+        assert not cancelled()
+        self.queries.append(query)
+        return [{"id": "a" * 40, "title": "Open fixture film", "kind": "film",
+                 "source": "Fixture catalogue", "size": 14}]
+
+    def acquire(self, source, root, stage, progress, cancelled):
+        self.sources.append(source)
+        return super().acquire(source, root, stage, progress, cancelled)
+
+
+def test_magnet_find_http_result_delivers_one_authoritative_queue_item():
+    from browser_journeys import Room
+    from test_portal import decode, login
+
+    room = Room([])
+    provider = _MagnetFindProvider()
+    jobs = link_acquisition.LinkJobs(
+        Path(room.server.uploads.root) / "link_jobs", provider,
+        lambda owner, path: room.app.dispatch("queue_add", {
+            "path": str(path), "name": path.name,
+            "_portal_source": "link", "_portal_auth_key": owner,
+        }), room.server.session_key_active)
+    room.server.link_jobs = jobs
+    try:
+        _, joined, cookie = login(room, name="Magnet finder")
+        origin = "http://" + room.host
+        query = {"q": "Open fixture film"}
+        route = "/api/search/magnets"
+        assert room.request("POST", route, query, cookie=cookie, origin=origin)[0] == 403
+        auth = {"cookie": cookie, "csrf": joined["csrf"], "origin": origin}
+        status, response, _ = room.request("POST", route, query, **auth)
+        assert status == 200
+        result = decode(response)["results"][0]
+        assert result["id"] == "a" * 40
+        assert provider.queries == [query["q"]] and provider.sources == []
+        assert room.app.queue == []
+        url = "magnet:?xt=urn:btih:" + result["id"]
+        body = {"url": url, "request_id": "magnet-find-1"}
+        status, response, _ = room.request("POST", "/api/link-jobs", body, **auth)
+        assert status == 202 and provider.started.wait(2)
+        ident = decode(response)["id"]
+        status, response, _ = room.request("POST", "/api/link-jobs", body, **auth)
+        assert status == 202 and decode(response)["id"] == ident
+        assert room.app.queue == []
+        provider.resume.set()
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and not room.app.queue:
+            time.sleep(0.01)
+        assert len(room.app.queue) == 1
+        assert provider.sources == [link_acquisition.parse_link(url)]
+        assert room.app.actions.count("queue_add") == 1
+        assert room.app.now_playing is None
+    finally:
+        provider.resume.set()
+        jobs.close()
+        room.close()
+
+
+@pytest.mark.skipif(__import__("browser_journeys").OPT_IN is False,
+                    reason=__import__("browser_journeys").SKIP_REASON)
+def test_magnet_find_browser_result_adds_one_queue_row():
+    from browser_journeys import Guest, Room, chromium, wait_until
+
+    room = Room([])
+    provider = _MagnetFindProvider()
+    jobs = link_acquisition.LinkJobs(
+        Path(room.server.uploads.root) / "link_jobs", provider,
+        lambda owner, path: room.app.dispatch("queue_add", {
+            "path": str(path), "name": path.name,
+            "_portal_source": "link", "_portal_auth_key": owner,
+        }), room.server.session_key_active)
+    room.server.link_jobs = jobs
+    try:
+        with chromium() as browser:
+            guest = Guest(browser, room, "Magnet finder", (390, 844))
+            guest.open("findPanel")
+            page = guest.page
+            page.locator("#findInput").fill("Open fixture film")
+            page.locator("#magnetSearch").click()
+            result = page.locator("#magnetResults .queue-item").filter(has_text="Open fixture film")
+            result.wait_for(state="visible")
+            result.get_by_role("button", name="Add to queue").click()
+            assert provider.started.wait(2)
+            assert room.app.queue == []
+            guest.open("queuePanel")
+            page.locator("#queue li.incoming").wait_for(state="visible")
+            provider.resume.set()
+            wait_until(lambda: bool(room.app.queue), "magnet queue commit", pump=page)
+            page.locator("#queue li.incoming").wait_for(state="detached")
+            assert page.locator("#queue .queue-item:not(.pinned)").count() == 1
+            assert room.app.now_playing is None
+            assert provider.sources == [link_acquisition.parse_link("magnet:?xt=urn:btih:" + "a" * 40)]
+            guest.assert_clean()
     finally:
         provider.resume.set()
         jobs.close()
