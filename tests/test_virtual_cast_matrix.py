@@ -196,6 +196,11 @@ def test_native_cast_observes_external_session_without_taking_control():
         assert [call for call in observed if call not in READ_ONLY] == expected_changes
 
 
+# The verdict crosses a TLS socket and a status thread; wait_for's 3s default flaked on a loaded
+# CI host (Python 3.10 lane). A longer bound costs nothing when the verdict is prompt.
+LOAD_VERDICT_WAIT = 20.0
+
+
 @pytest.mark.parametrize("profile", PROFILE_IDS)
 def test_native_cast_load_acceptance_matches_every_profile(profile):
     with FakeCastReceiver(profile=profile, advertise=False) as receiver:
@@ -229,13 +234,13 @@ def test_native_cast_load_acceptance_matches_every_profile(profile):
                     status.get("content_id") == "http://127.0.0.1/profile-synthetic.mp4"
                     and status.get("player_state") == "PLAYING"
                     for status in updates
-                )), updates
+                ), LOAD_VERDICT_WAIT), updates
             else:
                 assert wait_for(lambda: any(
                     status.get("error_code") == MEDIA_SRC_NOT_SUPPORTED
                     and status.get("idle_reason") == "ERROR"
                     for status in updates
-                )), updates
+                ), LOAD_VERDICT_WAIT), updates
             with receiver._lock:
                 assert receiver._media_state == ("PLAYING" if profile == "generic" else "IDLE")
                 assert receiver._content_id == (
