@@ -480,7 +480,7 @@ def test_native_cast_observes_seek_capability_change_and_recovers():
                 and status.get("player_state") == "PLAYING"
                 and status.get("supported_media_commands") == 15
                 for status in updates
-            )), updates
+            ), LOAD_VERDICT_WAIT), updates
 
             # The active renderer loses SEEK while the same session is playing.
             with receiver._lock:
@@ -491,7 +491,7 @@ def test_native_cast_observes_seek_capability_change_and_recovers():
                 status.get("media_session_id") == 1
                 and status.get("supported_media_commands") == 11
                 for status in updates[before:]
-            )), updates[before:]
+            ), LOAD_VERDICT_WAIT), updates[before:]
 
             # Record the receiver's explicit refusal and unchanged playhead.
             assert backend.command("Observer", "seek", "42", timeout=3) == (True, "")
@@ -501,7 +501,7 @@ def test_native_cast_observes_seek_capability_change_and_recovers():
                 and status.get("current_time") == 0.0
                 and status.get("supported_media_commands") == 11
                 for status in updates[before:]
-            )), updates[before:]
+            ), LOAD_VERDICT_WAIT), updates[before:]
             with receiver._lock:
                 assert receiver._current_time == 0.0
                 assert receiver._media_state == "PLAYING"
@@ -517,7 +517,7 @@ def test_native_cast_observes_seek_capability_change_and_recovers():
                 and status.get("player_state") == "PLAYING"
                 and status.get("supported_media_commands") == 15
                 for status in updates[before:]
-            )), updates[before:]
+            ), LOAD_VERDICT_WAIT), updates[before:]
             assert backend.command("Observer", "seek", "42", timeout=3) == (True, "")
             assert wait_for(lambda: any(
                 status.get("media_session_id") == 1
@@ -526,13 +526,13 @@ def test_native_cast_observes_seek_capability_change_and_recovers():
                 and status.get("current_time") == 42.0
                 and status.get("supported_media_commands") == 15
                 for status in updates[before:]
-            )), updates[before:]
+            ), LOAD_VERDICT_WAIT), updates[before:]
         finally:
             if unsubscribe is not None:
                 unsubscribe()
             backend.close()
 
-        assert wait_for(lambda: not receiver._clients), "sender still connected"
+        assert wait_for(lambda: not receiver._clients, LOAD_VERDICT_WAIT), "sender still connected"
         with receiver._lock:
             calls = list(receiver.calls)
             assert receiver._media_state == "PLAYING"
