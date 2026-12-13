@@ -164,11 +164,11 @@ const eqBands=mirror("eq_bands");
 const eqEditor=add("audioEqEditor");
 eqEditor.dataset.presets=JSON.stringify({flat:[["highpass",20,0,0.7,true],["peak",1000,0,1,true]],
   speech:[["highpass",80,0,0.7,true],["peak",2500,3,1.2,true]],warm_vocal:[["peak",250,1.5,1,true]]});
-eqEditor.dataset.types=JSON.stringify({highpass:"High-pass",peak:"Bell"});
+eqEditor.dataset.types=JSON.stringify({highpass:"High-pass",lowpass:"Low-pass",peak:"Bell",lowshelf:"Low shelf",highshelf:"High shelf"});
 const eqBounds={freq:[20,20000],gain:[-15,15],q:[0.1,10]};
 for(let i=0;i<10;i++){add("audioEqBand"+i,{hidden:true});add("audioEqBand"+i+"-type");add("audioEqBand"+i+"-on",{type:"checkbox"});
   for(const f of ["freq","gain","q"])add("audioEqBand"+i+"-"+f,{type:"number",min:String(eqBounds[f][0]),max:String(eqBounds[f][1])})}
-for(const id of ["audioEqPrev","audioEqNext"])add(id,{disabled:true});add("audioEqError",{hidden:true});
+for(const id of ["audioEqPrev","audioEqNext"])add(id,{disabled:true});add("audioEqError",{hidden:true});add("audioEqBandCount");
 const playback=add("playback"),host=add("hostSettingsControls",{hidden:true});
 const observed=[];
 class MutationObserver{constructor(fn){this.fn=fn}observe(node){observed.push(node.id)}}
@@ -378,6 +378,8 @@ def test_eq_editor_is_a_fixed_numeric_form_with_bounds_matching_the_model():
     assert html.count('id="audioEqEditor"') == 1 and html.count('data-audio-mirror="hostSetting-eq_bands"') == 1
     assert html.count('id="audioEqPrev"') == 1 and html.count('id="audioEqNext"') == 1
     for i in range(eq.MAX_BANDS):
+        selector = re.search(rf'<select id="audioEqBand{i}-type"[^>]*>(.*?)</select>', html).group(1)
+        assert re.findall(r'<option value="([^"]+)"', selector) == list(eq.TYPES)
         for field, low, high in (("freq", eq.FREQ_MIN, eq.FREQ_MAX), ("gain", -eq.GAIN_MAX_DB, eq.GAIN_MAX_DB),
                                  ("q", eq.Q_MIN, eq.Q_MAX)):
             tag = re.search(rf'<input id="audioEqBand{i}-{field}"[^>]*>', html).group(0)
@@ -394,7 +396,7 @@ add("hostSettingsStatus",{textContent:""});host.hidden=false;window.scAudioTabSy
 assert.equal(nodes.audioEqBand0.hidden,false);assert.equal(nodes.audioEqBand2.hidden,true);
 assert.equal(nodes["audioEqBand1-freq"].value,"2500");assert.equal(nodes["audioEqBand1-gain"].value,"3");
 assert.equal(nodes["audioEqBand0-gain"].disabled,true,"a high-pass has no gain");
-assert.equal(nodes["audioEqBand1-type"].textContent,"Bell");assert.equal(nodes.audioEqPrev.disabled,false);
+assert.equal(nodes["audioEqBand1-type"].value,"peak");assert.equal(nodes.audioEqPrev.disabled,false);
 nodes["audioEqBand1-gain"].value="4.5";nodes["audioEqBand1-gain"].emit("change");
 assert.equal(eqBands.value,"highpass 80 0 0.7 on | peak 2500 4.5 1.2 on");
 assert.deepEqual(realBands.events,["change"],"the existing save path is the only writer");
@@ -576,3 +578,37 @@ const missing=window.scRestoreCompressorSnapshot(next);resolvePost({settings:{co
     result = subprocess.run(["node", "-"], input=scenario.replace("HELPER", JS[start:end]),
                             capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stderr
+
+
+def test_eq_filter_type_changes_normalize_pass_gain_and_respect_authority():
+    _node(r"""
+const realPreset=add("hostSetting-eq_preset",{value:"speech"}),realBands=add("hostSetting-eq_bands",{value:""});
+const type=nodes["audioEqBand1-type"],gain=nodes["audioEqBand1-gain"];
+host.hidden=false;window.scAudioTabSync();flush();
+assert.equal(nodes.audioEqBandCount.textContent,"2 bands · 2 enabled");
+assert.equal(type.disabled,false);assert.equal(type.value,"peak");
+type.value="lowpass";type.emit("change");
+assert.equal(realBands.value,"highpass 80 0 0.7 on | lowpass 2500 0 1.2 on");
+assert.equal(gain.value,"0");assert.equal(gain.disabled,true);
+type.value="highshelf";type.emit("change");
+assert.equal(gain.disabled,false);
+gain.value="2";gain.emit("change");
+assert.equal(realBands.value,"highpass 80 0 0.7 on | highshelf 2500 2 1.2 on");
+type.value="unsupported";type.emit("change");
+assert.match(nodes.audioEqError.textContent,/supported filter type/);
+assert.equal(realBands.events.length,3);
+type.value="peak";realBands.disabled=true;type.emit("change");
+nodes.audioEqNext.click();assert.equal(realBands.events.length,3);assert.deepEqual(realPreset.events,[]);
+realBands.disabled=false;dash.attrs["data-room-blade"]="videoPanel";
+type.emit("change");nodes.audioEqNext.click();assert.equal(realBands.events.length,3);assert.deepEqual(realPreset.events,[]);
+dash.attrs["data-room-blade"]="audioPanel";host.hidden=true;
+type.emit("change");assert.equal(realBands.events.length,3);
+""")
+
+
+def test_eq_log_axis_matches_the_preset_response_sampling():
+    plot = audio._eq_plot()
+    for x, label in (("0.0", "20"), ("139.8", "100"), ("339.8", "1k"),
+                     ("539.8", "10k"), ("600.0", "20k")):
+        assert re.search(rf'<text x="{x}"[^>]*>{label}</text>', plot)
+    assert "Custom · response plot not yet available" in audio.SCRIPT
