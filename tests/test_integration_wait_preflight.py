@@ -204,10 +204,8 @@ def test_preflight_issues_only_read_commands_and_private_ref_fetches(monkeypatch
         if verb == "ls-remote":
             return f"{base}\trefs/heads/develop"
         if verb == "rev-parse":
-            ref = args[2]
-            if ref == "origin/develop":
-                return base
-            return heads[int(open_refs[-1])]
+            assert args[2:] == ["refs/sc-integration/candidate", "refs/remotes/origin/develop"]
+            return f"{heads[int(open_refs[-1])]}\n{base}"
         if verb == "merge-tree":
             tree = "c" * 40
             return (0, tree) if codes else tree
