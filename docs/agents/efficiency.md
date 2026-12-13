@@ -44,17 +44,16 @@ telemetry. Do not install those from this repository.
 1. **Scope before reading.** Restate goal, affected files, constraints,
    acceptance checks. Find symbols and immediate callers, then read relevant
    file ranges. Batch independent reads and searches; skip unchanged files.
-   Avoid large recursive scans or opening full directories.
+   Avoid recursive scans and full-directory reads.
 2. **Progressive disclosure.** Load root `AGENTS.md` (always), **one** topic
    document (when relevant), then specific sources; open
    [archived notes](../AGENT_REFERENCE.md) only for historical edge cases.
    Do not add more long global agent instructions.
 3. **Limit noisy command output.** Prefer focused tests for changed behavior;
-   patches take the fast lane and `pytest -q -n auto` runs only for MINOR/MAJOR
-   bumps. Prefer bounded `git log`, `git diff --stat`, `rg -n` and
+   ship checks statics and new/edited tests; all others remain owed to batch
+   or manual full certification. Prefer bounded `git log`, `git diff --stat`, `rg -n` and
    `git show --stat`; never repeat a shown log, cite its path or command.
-   Keep complete errors and logs accessible; never discard exact stderr,
-   source or security checks. Ticket comment history is the largest remaining
+   Preserve full errors, stderr, source and security checks; reuse exact-SHA evidence. Ticket comment history is the largest remaining
    cold-start read: use `python3 scripts/ticket_digest.py --show N --history 6`
    (newest durable records, byte-capped, with kept/omitted counts).
    `gh issue view --comments` and `--comments` are diagnostic-only and
@@ -68,7 +67,7 @@ telemetry. Do not install those from this repository.
    protocol ownership and safety.
 6. **Manage conversation context.** Start fresh for an unrelated task, compact
    long sessions and avoid repeated model swaps when prompt caching matters.
-   These are client behaviours, not runtime operations.
+   Client behaviour only.
 
 ## Keep implementation and verification separate
 
