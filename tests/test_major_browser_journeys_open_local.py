@@ -8,6 +8,7 @@ Run through ``scripts/ci/major_browser_smoke.py``.
 """
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
 import wave
@@ -24,6 +25,9 @@ QUEUED = "/media/Queued.Film.2020.mkv"
 LENGTH = 60
 # The page's own background presence beat; anything else from a local play is a leak.
 BACKGROUND = ("/api/room/access",)
+# This loopback browser is the host, so its panels poll POST /api/update on their own; none of
+# these is a room command, and none is caused by playing a local file.
+HOST_POLLS = ("threads", "store_notice", "failures")
 SRT = ("1\n00:00:00,000 --> 00:00:59,000\nHello from the English file\n")
 VTT = ("WEBVTT\n\n00:00.000 --> 00:59.000\nBonjour du fichier français\n")
 
@@ -93,8 +97,7 @@ class Journey:
         self.sent: list[str] = []
         self.guest = Guest(browser, self.room, "Ann", viewport)
         self.page = self.guest.page
-        self.page.on("request", lambda request: self.sent.append(f"{request.method} {request.url}")
-                     if request.method != "GET" else None)
+        self.page.on("request", self._record)
         self.guest.open("homePanel")
         self.before = (self.room.app.now_playing, self.room.app.state, len(self.room.app.queue))
         self.sent.clear()
@@ -119,6 +122,17 @@ class Journey:
         if self.state()["paused"]:
             self.page.locator("#openLocalToggle").click()
         return self.wait("!s.paused && s.time > 0.2", "the film never started playing")
+
+    def _record(self, request) -> None:
+        if request.method == "GET":
+            return
+        if request.url.split("?", 1)[0].endswith("/api/update"):
+            try:
+                if json.loads(request.post_data or "{}").get("action") in HOST_POLLS:
+                    return
+            except (ValueError, AttributeError):
+                pass
+        self.sent.append(f"{request.method} {request.url}")
 
     def scrub(self, seconds: float) -> None:
         self.page.eval_on_selector("#openLocalSeek", """(el, value) => {
