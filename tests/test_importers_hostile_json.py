@@ -7,7 +7,7 @@ import sys
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-import importers  # noqa: E402
+import importers
 
 DEEP_ARRAY = b"[" * 100000 + b"]" * 100000
 DEEP_OBJECT = b'{"Items":' + b'{"a":' * 50000 + b"1" + b"}" * 50000 + b"}"

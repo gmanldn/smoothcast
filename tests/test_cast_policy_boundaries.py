@@ -11,8 +11,8 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from cast_reconnect_backoff import Backoff  # noqa: E402
-from early_cast_policy import CAP_BYTES, FLOOR_BYTES, MIB, decide  # noqa: E402
+from cast_reconnect_backoff import Backoff
+from early_cast_policy import CAP_BYTES, FLOOR_BYTES, MIB, decide
 
 
 class Zero:

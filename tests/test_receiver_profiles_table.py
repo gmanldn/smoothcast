@@ -9,8 +9,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from capability_plan import CAST_BASELINE  # noqa: E402
-from receiver_profiles import profile_for_cast_model as profile  # noqa: E402
+from capability_plan import CAST_BASELINE
+from receiver_profiles import profile_for_cast_model as profile
 
 UHD = "uhd"
 AUDIO = "audio"

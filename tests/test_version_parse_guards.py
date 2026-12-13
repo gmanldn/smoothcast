@@ -7,7 +7,7 @@ import sys
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from version_parse import parse_version_text as parse  # noqa: E402
+from version_parse import parse_version_text as parse
 
 OK = "MAJOR = 2\nMINOR = 8\nPATCH = 1\n"
 

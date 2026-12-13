@@ -9,7 +9,7 @@ import threading
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-import media_probe_runner as mpr  # noqa: E402
+import media_probe_runner as mpr
 
 
 class Proc:

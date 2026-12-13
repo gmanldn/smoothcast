@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "setup"))
-import shortcuts  # noqa: E402
+import shortcuts
 
 QUOTES = "'\u2018\u2019\u201a\u201b"
 

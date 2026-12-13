@@ -8,7 +8,7 @@ import sys
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-import reliability_metrics as m  # noqa: E402
+import reliability_metrics as m
 
 NOW = 1_700_000_000.0
 STARTED = "2023-11-14T22:13:20+00:00"

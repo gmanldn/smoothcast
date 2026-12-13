@@ -5,9 +5,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-import cast_failure_code as cfc  # noqa: E402
-import errors  # noqa: E402
-from async_jobs import UserFacingError  # noqa: E402
+import cast_failure_code as cfc
+import errors
+from async_jobs import UserFacingError
 
 
 def test_note_returns_and_records_the_catalogue_code_for_the_text():

@@ -7,7 +7,7 @@ import struct
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-import local_api_guard as g  # noqa: E402
+import local_api_guard as g
 
 
 class Conn:
