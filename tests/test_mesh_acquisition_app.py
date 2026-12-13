@@ -430,3 +430,41 @@ def test_queue_row_title_uses_the_adopted_name(tmp_path):
     finally:
         jobs.close()
         srv.close()
+
+
+
+def test_mesh_reuses_room_provider_during_background_qualification(tmp_path):
+    provider = NS(kinds=frozenset(("youtube", "magnet")), ready=False)
+    provider.capabilities = lambda: {"youtube": provider.ready, "magnet": False}
+    provider.search_available = lambda: provider.ready
+    portal = NS(server=_Server(), uploads=NS(root=tmp_path))
+    portal.server.link_readiness_provider = provider
+    jobs = app.ensure_jobs(portal, {"portal_link_youtube": True, "portal_link_magnet": True})
+    try:
+        assert jobs.provider is provider
+        assert not jobs.capabilities()["youtube"]
+        provider.ready = True
+        assert jobs.capabilities()["youtube"]
+        assert jobs.search_available()
+    finally:
+        jobs.close()
+
+
+def test_mesh_does_not_replace_room_provider_with_different_permissions(tmp_path):
+    portal = NS(server=_Server(), uploads=NS(root=tmp_path))
+    portal.server.link_readiness_provider = NS(kinds=frozenset(("youtube",)))
+    assert app.ensure_jobs(portal, {"portal_link_youtube": True, "portal_link_magnet": True}) is None
+    assert portal.server.link_jobs is None
+
+
+def test_composite_uses_local_qualified_search_without_download_worker():
+    calls = []
+    local = NS(capabilities=lambda: {"youtube": False}, search_available=lambda: True,
+               search_youtube=lambda q, cancelled: calls.append(q) or [{"id": VIDEO}])
+    remote = NS(search_offers=lambda: False)
+    composite = app.CompositeProvider(local, remote)
+    assert composite.search_available()
+    assert composite.search_youtube("fixture", lambda: False) == [{"id": VIDEO}]
+    assert calls == ["fixture"]
+    local.search_available = lambda: False
+    assert not composite.search_available()

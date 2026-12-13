@@ -61,6 +61,12 @@ async function post(path,body){calls.push({path,body});if(fail){fail=false;throw
   linkCapabilities={youtube:false,magnet:true};input.value="https://youtu.be/dQw4w9WgXcQ";
   assert.equal(updateLinkControls(),false,"unavailable source cannot submit");
   assert.equal(button.disabled,true);assert.match($("linkAvailability").textContent,/unavailable in this room/);
+  input.value="magnet:?xt=urn:btih:"+"a".repeat(40);
+  assert.equal(updateLinkControls(),true);assert.equal(button.textContent,"Add torrent media to Up Next");
+  await linkForm.listeners.submit(event);
+  assert.equal(calls.length,3);assert.equal(calls[2].body.url,"magnet:?xt=urn:btih:"+"a".repeat(40));
+  assert.notEqual(calls[2].body.request_id,calls[0].body.request_id);
+  assert.equal(input.value,"");assert.equal(refreshes,2);
 })().catch(error=>{console.error(error);process.exitCode=1});
 """
     subprocess.run(["node", "-"], input=harness + controls + submitter + checks,
@@ -87,7 +93,9 @@ class _PastedLinkProvider:
         return path
 
 
-def test_pasted_link_http_becomes_authoritative_queue_row_only_when_ready():
+@pytest.mark.parametrize("url", ["https://youtu.be/dQw4w9WgXcQ", "magnet:?xt=urn:btih:" + "a" * 40],
+                         ids=["youtube", "magnet"])
+def test_pasted_link_http_becomes_authoritative_queue_row_only_when_ready(url):
     from browser_journeys import Room
     from test_portal import decode, login
 
@@ -106,7 +114,7 @@ def test_pasted_link_http_becomes_authoritative_queue_row_only_when_ready():
     room.server.link_jobs = jobs
     try:
         _, joined, cookie = login(room, name="Pasted link")
-        body = {"url": "https://youtu.be/dQw4w9WgXcQ", "request_id": "paste-browser-1"}
+        body = {"url": url, "request_id": "paste-browser-1"}
         origin = "http://" + room.host
         status, response, _ = room.request("POST", "/api/link-jobs", body, cookie=cookie,
                                            csrf=joined["csrf"], origin=origin)
