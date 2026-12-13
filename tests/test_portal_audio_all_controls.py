@@ -37,7 +37,23 @@ def _show_custom_compressor(page):
     _frames(page)
 
 
+def _eventually(page, check, what, seconds=5.0):
+    """Poll `check` so a loaded host's late echo is not read as a wiring failure."""
+    waited = 0.0
+    while True:
+        try:
+            if check():
+                return
+        except Exception:  # noqa: BLE001 - a detached/re-rendered node is retried
+            pass
+        if waited >= seconds:
+            raise AssertionError(what)
+        page.wait_for_timeout(50)
+        waited += 0.05
+
+
 def _saved(page, key, value):
+    _eventually(page, lambda: page.evaluate("window.audioSaved") == [[key, value]], key)
     assert page.evaluate("window.audioSaved") == [[key, value]], key
     actual = page.locator("#hostSetting-" + key)
     if isinstance(value, bool):
@@ -97,6 +113,7 @@ def test_every_numeric_slider_has_preview_bounds_step_and_single_commit(tab):  #
         _clear(page)
         slider.focus()
         slider.press("ArrowRight")
+        _eventually(page, lambda: abs(float(box.input_value()) - (low + 2 * step)) < 1e-4, key)
         assert float(box.input_value()) == pytest.approx(low + 2 * step), key
         _saved(page, key, slider.input_value())
         # Typed number entry uses the very same host authority.
