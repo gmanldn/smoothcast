@@ -134,7 +134,7 @@ CSS += r"""
 
 # Adaptive detailed queue: one main transfer surface, no extra polling.
 CSS += r"""
-#queuePanel #queue>.queue-item{min-width:0;border:var(--hair);border-radius:var(--sc-radius-sm);background:var(--input)}
+#queuePanel #queue>.queue-item{min-width:0;margin:2px;border:var(--hair);border-radius:var(--sc-radius-sm);background:var(--input)}
 #queuePanel #queue>.queue-item[data-expanded="true"]{border-left:3px solid var(--accent);background:color-mix(in srgb,var(--accent) 5%,var(--input))}
 #queuePanel #queue>.queue-item>.queue-row-inspect{grid-column:1/-1;min-width:0;display:grid;grid-template-rows:0fr;opacity:0;visibility:hidden;transition:grid-template-rows .18s ease,opacity .18s ease,visibility 0s linear .18s}
 #queuePanel #queue>.queue-item[data-expanded="true"]>.queue-row-inspect,#queuePanel #queue:not([data-dragging="true"])>.queue-item:hover>.queue-row-inspect,#queuePanel #queue:not([data-dragging="true"])>.queue-item:focus-within>.queue-row-inspect{grid-template-rows:1fr;opacity:1;visibility:visible;transition-delay:0s}
