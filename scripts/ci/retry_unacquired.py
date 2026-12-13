@@ -1,7 +1,7 @@
-"""Re-run a qualification run once when a job was cancelled before it ever started (#6133).
+"""Observe qualification capacity cancellations without admitting another run.
 
-A hosted-runner capacity cancellation leaves a job cancelled with no steps. A real
-test failure, a timeout after steps ran, or any run already retried is left alone.
+The former #6133 retry is superseded by #6461 and durable promotion recovery.
+A capacity observation is not authorisation, including when mixed with red tests.
 """
 from __future__ import annotations
 
@@ -17,7 +17,10 @@ def never_acquired(job: dict) -> bool:
 
 
 def should_retry(jobs: list[dict], *, run_attempt: int) -> bool:
-    """Retry once, and only when every cancelled job was a never-acquired one."""
+    """Classify first-attempt capacity evidence; never authorise a retry.
+
+    The historical function name is retained for existing callers and tests.
+    """
     if run_attempt != 1:
         return False
     cancelled = [job for job in jobs if job.get("conclusion") == "cancelled"]
@@ -32,10 +35,12 @@ def main() -> int:
          "--jq", ".jobs[]"], capture_output=True, text=True, timeout=60, check=True).stdout
     jobs = [json.loads(line) for line in listing.splitlines() if line.strip()]
     if not should_retry(jobs, run_attempt=attempt):
-        print("no capacity cancellation to retry")
+        print("no first-attempt capacity cancellation to report")
         return 0
-    subprocess.run(["gh", "run", "rerun", run_id, "--failed", "--repo", repo], timeout=60, check=True)
-    print(f"re-ran failed jobs of run {run_id} once")
+    mixed = any(job.get("conclusion") not in ("success", "skipped", "neutral", "cancelled")
+                for job in jobs)
+    detail = "mixed failure evidence" if mixed else "capacity evidence only"
+    print(f"capacity cancellation in run {run_id}: {detail}; explicit promotion recovery required")
     return 0
 
 
