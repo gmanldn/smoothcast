@@ -160,7 +160,7 @@ const slider=add("range-strip_bass",{disabled:true,value:"0"});slider.dataset.au
 const reset=add("audioToneReset",{disabled:true});reset.dataset.audioReset="audioSetting-strip_bass audioSetting-strip_top";resets.push(reset);
 const earlier=press("audioDelayEarlier");
 const eqPreset=mirror("eq_preset");eqPreset.options=["flat","speech","warm_vocal","custom"].map(value=>({value}));
-const eqBands=mirror("eq_bands");
+const eqBands=mirror("eq_bands"),eqBypass=mirror("eq_bypass",{type:"checkbox"});
 const eqEditor=add("audioEqEditor");
 eqEditor.dataset.presets=JSON.stringify({flat:[["highpass",20,0,0.7,true],["peak",1000,0,1,true]],
   speech:[["highpass",80,0,0.7,true],["peak",2500,3,1.2,true]],warm_vocal:[["peak",250,1.5,1,true]]});
@@ -611,4 +611,62 @@ def test_eq_log_axis_matches_the_preset_response_sampling():
     for x, label in (("0.0", "20"), ("139.8", "100"), ("339.8", "1k"),
                      ("539.8", "10k"), ("600.0", "20k")):
         assert re.search(rf'<text x="{x}"[^>]*>{label}</text>', plot)
-    assert "Custom · response plot not yet available" in audio.SCRIPT
+    assert 'id="audioEqCustomCurve"' in plot
+    assert 'id="audioEqBypassCurve"' in plot
+    assert "48 kHz model" in plot
+
+
+def test_custom_eq_model_matches_python_at_all_filter_types_and_stacked_boosts():
+    import json
+    import parametric_eq as eq
+
+    if not shutil.which("node"):
+        pytest.skip("node is not installed")
+    script = audio.SCRIPT.split("// EQ_RESPONSE_BEGIN", 1)[1].split("// EQ_RESPONSE_END", 1)[0]
+    freqs = [20, 40, 80, 100, 250, 999, 1000, 1020, 2500, 8000, 12000, 18000, 20000]
+    cases = [eq.flat(), *(eq.bands_for(name) for name in eq.PRESETS)]
+    for kind in eq.TYPES:
+        for q in (0.1, 0.707, 10.0):
+            for gain in (-15.0, 0.0, 15.0):
+                cases.append([eq.band(kind, 1000, gain, q)] + [eq.band(on=False)] * 5)
+    cases.extend([
+        [eq.band("peak", 1000, 15, 10)] * 10,
+        [eq.band("lowshelf", 80, 15, 10), eq.band("highshelf", 8000, 15, 10)] + [eq.band(on=False)] * 4,
+        [eq.band("highpass", 80, 0, 10), eq.band("lowpass", 8000, 0, 10)] + [eq.band(on=False)] * 4,
+        [eq.band("peak", 1000, 0.25, 1)] + [eq.band(on=False)] * 5,
+    ])
+    rows = [[[b["type"], b["freq"], b["gain"], b["q"], b["on"]] for b in bands] for bands in cases]
+    payload = json.dumps({"rows": rows, "freqs": freqs})
+    runner = script + "\nconst p=JSON.parse(require('fs').readFileSync(0,'utf8'));console.log(JSON.stringify(p.rows.map(r=>eqResponse(r,p.freqs))));"
+    result = subprocess.run(["node", "-e", runner], input=payload, capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+    outputs = json.loads(result.stdout)
+    assert len(outputs) == len(cases)
+    for bands, actual in zip(cases, outputs):
+        assert actual["preamp"] == pytest.approx(eq.headroom_db("custom", bands), abs=0.11), bands
+        assert actual["db"] == pytest.approx(eq.response_db(freqs, "custom", bands), abs=0.11), bands
+
+
+def test_custom_eq_curve_repaints_only_when_parameters_change_and_bypass_is_flat():
+    _node(r"""
+const realPreset=add("hostSetting-eq_preset",{value:"custom"});
+const realBands=add("hostSetting-eq_bands",{value:"peak 1000 6 1 on | peak 1000 0 1 off | peak 2000 0 1 off | peak 3000 0 1 off | peak 4000 0 1 off | peak 5000 0 1 off"});
+const realBypass=add("hostSetting-eq_bypass",{type:"checkbox",checked:false});
+const curve=(id,extra={})=>{const el=add(id,extra);el.writes=0;el.setAttribute=(k,v)=>{el.attrs=el.attrs||{};el.attrs[k]=v;el.writes++};el.toggleAttribute=(k,v)=>{el.hidden=v};return el};
+const custom=curve("audioEqCustomCurve"),flat=curve("audioEqBypassCurve"),factory=curve("factory",{dataset:{eqPreset:"speech"}});
+add("audioEqCurves",{children:[factory,custom,flat]});const readout=add("audioEqReadout");
+host.hidden=false;window.scAudioTabSync();flush();
+assert.equal(custom.hidden,false,"custom shown");assert.equal(flat.hidden,true);assert.equal(factory.hidden,true);
+assert.match(readout.textContent,/Custom · preamp -6.0 dB/);
+assert.match(custom.getAttribute("d"),/^M0.0 /);assert.equal(custom.writes,1);
+window.scAudioTabSync();flush();assert.equal(custom.writes,1);
+realBands.value=realBands.value.replace("1000 6","1000 -6");window.scAudioTabSync();flush();
+assert.equal(custom.writes,2);assert.match(readout.textContent,/preamp 0.0 dB/);
+realBypass.checked=true;window.scAudioTabSync();flush();
+assert.equal(flat.hidden,false,"bypass shown");assert.equal(custom.hidden,true);
+assert.equal(readout.textContent,"Bypassed (0 dB)");assert.equal(custom.writes,2);
+realBypass.checked=false;realPreset.value="speech";window.scAudioTabSync();flush();
+assert.equal(factory.hidden,false,"factory shown");assert.equal(custom.hidden,true);
+host.hidden=true;window.scAudioTabSync();flush();assert.equal(factory.hidden,true);
+assert.match(readout.textContent,/Waiting/);
+""")
