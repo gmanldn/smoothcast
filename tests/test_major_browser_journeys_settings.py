@@ -218,7 +218,9 @@ def test_guest_never_sees_host_settings_and_every_host_route_refuses_them():
 
 def test_every_settings_write_is_a_csrf_checked_route_and_the_page_always_sends_the_token():
     unchecked = [r.path for r in portal_routing.ROUTES
-                 if r.method != "GET" and not r.csrf and r.path != "/api/login"]
+                 if r.method != "GET" and not r.csrf
+                 # sendBeacon cannot set headers: the lease token in the body is the proof.
+                 and r.path not in {"/api/login", "/api/launch-tab/release"}]
     assert not unchecked, f"state-changing routes without CSRF: {unchecked}"
     room = Room([])
     try:
