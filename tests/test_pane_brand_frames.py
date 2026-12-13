@@ -319,3 +319,14 @@ def test_pane_menu_and_titles_match_widget_and_keep_interaction_states(rooms, sc
         assert page.locator("#dashboard>nav>a").first.evaluate("e=>getComputedStyle(e).outlineStyle") == "solid"
     finally:
         page.close()
+
+
+def test_media_navigation_focuses_its_own_heading(rooms):
+    page = rooms("dark")
+    try:
+        _show(page, "homePanel")
+        page.locator('#dashboard>nav>a[href="#mediaPanel"]').click()
+        page.wait_for_function("document.activeElement.id === 'mediaHeading'")
+        assert page.locator("#mediaHeading").evaluate("e=>getComputedStyle(e).outlineStyle") == "none"
+    finally:
+        page.close()
