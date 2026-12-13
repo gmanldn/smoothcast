@@ -57,6 +57,9 @@ def _open(browser, stream_body, prepare_status=422):
         if url == ORIGIN + "/":
             return r.fulfill(status=200, content_type="text/html",
                              body="<!doctype html><title>t</title>" + portal_local_preview.panel_html())
+        if url == ORIGIN + "/sub.vtt":
+            return r.fulfill(status=200, content_type="text/vtt",
+                             body="WEBVTT\n\n00:00:00.600 --> 00:00:01.400\nHello preview\n")
         if "/api/media/q1" not in url:
             return r.fulfill(status=404, body="")
         if "prepare=1" in url:
@@ -132,6 +135,39 @@ def test_paused_scrub_is_local_and_never_commands_the_room(browser, film):
         page.wait_for_function("document.getElementById('localPreviewVideo').currentTime >= 1.5", timeout=15000)
         page.click("#localPreviewBack")
         page.wait_for_function("document.getElementById('localPreviewVideo').currentTime < 1.0", timeout=15000)
+        assert not any("/api/action" in url for url in seen)
+    finally:
+        page.close()
+
+
+def test_loaded_subtitle_track_shows_cues_at_the_right_time(browser, film):
+    page, seen = _open(browser, film)
+    try:
+        page.click("#localPreviewPlay")
+        page.wait_for_function("document.getElementById('localPreviewVideo').dataset.firstFrameMs !== undefined",
+                               timeout=15000)
+        page.evaluate("document.getElementById('localPreviewVideo').pause()")
+        page.evaluate("""() => {
+            const t = document.createElement('track');
+            t.kind = 'subtitles'; t.srclang = 'en'; t.label = 'English'; t.src = '/sub.vtt'; t.default = true;
+            document.getElementById('localPreviewVideo').append(t);
+        }""")
+        page.wait_for_function("(() => { const t = document.getElementById('localPreviewVideo').textTracks[0];"
+                               " return t && t.cues && t.cues.length === 1 })()", timeout=15000)
+        page.evaluate("document.getElementById('localPreviewVideo').textTracks[0].mode = 'showing'")
+        assert page.evaluate("document.getElementById('localPreviewVideo').textTracks[0].mode") == "showing"
+
+        def active_at(seconds):
+            page.evaluate("s => { document.getElementById('localPreviewVideo').currentTime = s }", seconds)
+            page.wait_for_function("(s => { const v = document.getElementById('localPreviewVideo');"
+                                   " return !v.seeking && Math.abs(v.currentTime - s) < 0.1 })(%r)" % seconds,
+                                   timeout=15000)
+            return page.evaluate("Array.from(document.getElementById('localPreviewVideo').textTracks[0]"
+                                 ".activeCues || []).map(c => c.text)")
+
+        assert active_at(0.2) == []
+        assert active_at(1.0) == ["Hello preview"]
+        assert active_at(1.7) == []
         assert not any("/api/action" in url for url in seen)
     finally:
         page.close()
