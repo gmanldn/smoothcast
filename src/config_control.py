@@ -19,6 +19,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 import aspect_override
+import parametric_eq
 import picture_adjustments
 import store
 import task_runtime
@@ -120,6 +121,11 @@ def sanitise_config(raw: object, defaults: dict) -> dict:
                 ][:limit]
         elif key in {"preferred_audio_languages", "preferred_subtitle_languages"}:
             cfg[key] = language_prefs.clean_languages(value)
+        elif key == "eq_bands":
+            try:
+                cfg[key] = parametric_eq.parse_bands(value) if value else []
+            except ValueError:
+                pass  # a damaged curve reverts to none; the preset still applies
         elif key == "language_overrides":
             cfg[key] = language_prefs.clean_overrides(value)
         elif key in _LIMITED_MAPS:

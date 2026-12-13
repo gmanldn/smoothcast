@@ -74,6 +74,8 @@ def settings_update(cfg: dict, payload: dict, *, save: Callable[[dict], object],
         effects.accent(value)
     elif key == "density":
         effects.density(value)
+    if key == "eq_bands" and value:
+        cfg["eq_preset"] = "custom"  # edited bands are the custom curve
     if key == "quality":
         cfg["quality_auto"] = False  # a chosen quality ends automatic selection
     effects.widget(key, value)
