@@ -9,6 +9,7 @@ import threading
 
 import delivery_path
 import guest_messages
+import portal_local_progressive
 import portal_media
 import portal_screens
 
@@ -54,6 +55,30 @@ class Renditions:
             service.close()
 
 
+class Progressive:
+    """Server-owned map of source generation to ``(Publication, SegmentStore)``.
+
+    The trusted publisher registers; requests only look up by a generation the
+    caller has already re-verified against the live source (#5032).
+    """
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._entries = {}
+
+    def register(self, publication, store):
+        with self._lock:
+            self._entries[publication.generation] = (publication, store)
+
+    def get(self, generation):
+        with self._lock:
+            return self._entries.get(generation)
+
+    def discard(self, generation):
+        with self._lock:
+            return self._entries.pop(generation, None)
+
+
 def _generation(path):
     handle, size = portal_media.open_regular(path)
     with handle:
@@ -63,7 +88,9 @@ def _generation(path):
 
 
 MAX_TRACK_INDEX = 65535
-_ALLOWED_KEYS = {"preview", "generation", "prepare", "rendition", "retry", "tracks", "audio"}
+_ALLOWED_KEYS = {"preview", "generation", "prepare", "rendition", "retry", "tracks", "audio",
+                 "progressive"}
+_PROGRESSIVE_NAME = re.compile(r"playlist\.m3u8|init\.mp4|(?:0|[1-9][0-9]{0,4})\.m4s")
 
 
 def _valid(query):
@@ -71,6 +98,12 @@ def _valid(query):
         return False
     if query.get("preview") != ["1"]:
         return False
+    if "progressive" in query:
+        return (set(query) == {"preview", "generation", "progressive"}
+                and len(query["progressive"]) == 1
+                and _PROGRESSIVE_NAME.fullmatch(query["progressive"][0]) is not None
+                and len(query["generation"]) == 1
+                and re.fullmatch(r"[0-9a-f]{64}", query["generation"][0]) is not None)
     for key in ("generation", "rendition"):
         if key in query and (len(query[key]) != 1
                 or not re.fullmatch(r"[0-9a-f]{64}", query[key][0])):
@@ -194,6 +227,57 @@ def _tracks(handler, path, kind, query, *, head):
                                   "Local soundtrack information is unavailable")
 
 
+def _progressive(handler, path, query, *, head, write_headers):
+    """Playlist, init and fragments of the bounded prepared alternative (#5032).
+
+    Source authority is re-checked now (the caller resolved the queue item and
+    ACL; the live generation must still match). Names are matched against the
+    ledger and bytes come from the store only after size and digest verify, so
+    no request input ever becomes a filesystem path.
+    """
+    generation = _generation(path)
+    if query["generation"] != [generation]:
+        raise portal_media.MediaError(409, "Local preview source changed")
+    registry = getattr(handler.server, "local_progressive", None)
+    entry = None if registry is None else registry.get(generation)
+    snapshot = None if entry is None else entry[0].snapshot(generation)
+    if snapshot is None:
+        raise portal_media.MediaError(409, "Prepared local media is unavailable")
+    name = query["progressive"][0]
+    if name == "playlist.m3u8":
+        text = portal_local_progressive.playlist(snapshot, generation[:32])
+        if text is None:
+            raise portal_media.MediaError(409, "Prepared local media is still preparing")
+        data, mime = text.encode("ascii"), "application/vnd.apple.mpegurl"
+    else:
+        found = portal_local_progressive.resolve(snapshot, name)
+        if found is None:
+            raise portal_media.MediaError(404, "Prepared fragment is not available")
+        kind, size, digest, _start, _end = found
+        key = "init" if kind == "init" else int(name[:-4])
+        data = entry[1].read(key, size, digest)
+        if data is None:
+            raise portal_media.MediaError(409, "Prepared local media changed or expired")
+        mime = "video/mp4"
+    try:
+        span = portal_media.parse_range(handler.headers.get("Range"), len(data))
+    except portal_media.MediaError as exc:
+        write_headers(exc.status, {"Content-Range": f"bytes */{len(data)}",
+                                   "Content-Length": "0"})
+        return
+    first, last = (0, len(data) - 1) if span is None else span
+    headers = {"Content-Type": mime, "Content-Length": str(last - first + 1),
+               "Accept-Ranges": "bytes"}
+    if span is not None:
+        headers["Content-Range"] = f"bytes {first}-{last}/{len(data)}"
+    write_headers(200 if span is None else 206, headers)
+    if not head:
+        try:
+            handler.wfile.write(data[first:last + 1])
+        except OSError:
+            return
+
+
 def serve(handler, info, query, *, head, write_headers):
     """Fresh queue resolution by the caller; no client path or digest trust."""
     if not _valid(query):
@@ -202,6 +286,8 @@ def serve(handler, info, query, *, head, write_headers):
     kind = portal_screens.media_kind(path.suffix)
     if not path.is_absolute() or kind is None:
         raise portal_media.MediaError(415, "This file needs a compatible local preview format")
+    if "progressive" in query:
+        return _progressive(handler, path, query, head=head, write_headers=write_headers)
     if "tracks" in query:
         return _tracks(handler, path, kind, query, head=head)
     if "prepare" in query or "rendition" in query:

@@ -62,6 +62,7 @@ def attach(server) -> None:
         clock=server.clock, can_transcode=portal_media.can_transcode)
     server.media_paths = _PathCache(clock=server.clock)
     server.local_renditions = portal_local_preview_http.Renditions()
+    server.local_progressive = portal_local_preview_http.Progressive()
 
 
 def _room_url(server) -> str:
