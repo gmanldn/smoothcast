@@ -60,16 +60,16 @@ def test_without_a_budget_the_single_observation_is_unchanged(monkeypatch):
 
 
 def test_pending_is_polled_until_the_check_passes(monkeypatch):
-    seen, clock = verdicts(monkeypatch, "pending", "pending", "pending", "pass"), Clock()
+    seen, clock = verdicts(monkeypatch, "pending", "pass"), Clock()
     side = []
     assert q.await_identity(CANDIDATE, 90, lambda: side.append(1), clock=clock, sleep=clock.sleep) == "pass"
     assert side == [1], "advisory work runs once, in the dead time"
     assert clock.slept == [q.IDENTITY_POLL, q.IDENTITY_POLL]
-    assert len(seen) == 4
+    assert len(seen) == 3
 
 
 def test_a_failure_seen_while_waiting_ends_the_wait(monkeypatch):
-    verdicts(monkeypatch, "pending", "pending", "fail")
+    verdicts(monkeypatch, "pending", "fail")
     clock = Clock()
     assert q.await_identity(CANDIDATE, 90, clock=clock, sleep=clock.sleep) == "fail"
     assert clock.slept == [q.IDENTITY_POLL]
@@ -79,7 +79,7 @@ def test_the_wait_is_bounded_and_then_reports_pending(monkeypatch):
     seen, clock = verdicts(monkeypatch, "pending"), Clock()
     assert q.await_identity(CANDIDATE, 10, clock=clock, sleep=clock.sleep) == "pending"
     assert sum(clock.slept) == pytest.approx(10) and max(clock.slept) <= max(q.IDENTITY_POLL_STEPS)
-    assert len(seen) <= 2 + len(clock.slept)
+    assert len(seen) == 1 + len(clock.slept)
 
 
 def _calls_until(monkeypatch, steps, ready_at, steps_cfg):
@@ -112,7 +112,7 @@ def test_backoff_cuts_calls_per_integrated_pr_for_a_small_added_delay(monkeypatc
 
 
 def test_backoff_never_changes_what_counts_as_a_pass(monkeypatch):
-    verdicts(monkeypatch, "pending", "pending", "pending", "pending", "pending", "fail")
+    verdicts(monkeypatch, "pending", "pending", "pending", "pending", "fail")
     clock = Clock()
     assert q.await_identity(CANDIDATE, 90, clock=clock, sleep=clock.sleep) == "fail"
     assert clock.slept == list(q.IDENTITY_POLL_STEPS[:4])
@@ -128,6 +128,33 @@ def test_slow_or_broken_advisory_work_cannot_decide_or_extend_the_wait(monkeypat
 
     assert q.await_identity(CANDIDATE, 90, slow, clock=clock, sleep=clock.sleep) == "pending"
     assert clock.slept == [], "the budget started before the side work"
+
+
+@pytest.mark.parametrize("advisory_elapsed,expected", [(0, [0, 2]), (1, [0, 2]), (3, [0, 3])])
+def test_pending_reads_are_coalesced_without_delaying_the_first_due_poll(
+        monkeypatch, advisory_elapsed, expected):
+    clock = Clock()
+    reads = []
+
+    def state(sha):
+        assert sha == CANDIDATE
+        reads.append(clock())
+        return "pending" if len(reads) == 1 else "pass"
+
+    monkeypatch.setattr(q, "hosted_identity_state", state)
+
+    def advisory():
+        clock.now += advisory_elapsed
+
+    assert q.await_identity(CANDIDATE, 90, advisory, clock=clock, sleep=clock.sleep) == "pass"
+    assert reads == expected
+
+
+def test_short_budget_observes_once_at_deadline_without_duplicate_read(monkeypatch):
+    clock = Clock()
+    seen = verdicts(monkeypatch, "pending")
+    assert q.await_identity(CANDIDATE, 0.25, clock=clock, sleep=clock.sleep) == "pending"
+    assert len(seen) == 2 and clock.slept == [0.25]
 
 
 # -- integrate ---------------------------------------------------------------------------
@@ -149,7 +176,7 @@ def lane(monkeypatch):
 
 
 def test_service_mode_merges_in_the_same_pass_once_the_check_passes(monkeypatch, lane):
-    verdicts(monkeypatch, "pending", "pending", "pass")
+    verdicts(monkeypatch, "pending", "pass")
     monkeypatch.setattr(q, "gh", lambda *args: lane.append(args[:2] + args[-2:]))
     side = []
     assert q.integrate(7, True, "holder", wait=90, while_waiting=lambda: side.append(1)) is True
@@ -312,7 +339,7 @@ def test_one_shot_callers_still_hand_a_pending_head_to_the_next_sweep(monkeypatc
 
 
 def test_a_failed_identity_seen_while_waiting_never_merges(monkeypatch, lane):
-    verdicts(monkeypatch, "pending", "pending", "fail")
+    verdicts(monkeypatch, "pending", "fail")
     monkeypatch.setattr(q, "gh", lambda *args: pytest.fail("unexpected merge attempt"))
     with pytest.raises(q.Refused, match="hosted identity"):
         q.integrate(7, True, "holder", wait=90)
@@ -327,7 +354,7 @@ def test_develop_advancing_during_the_wait_is_still_a_stale_base(monkeypatch, la
 
 
 def test_a_lease_lost_during_the_wait_stops_before_the_merge(monkeypatch, lane):
-    verdicts(monkeypatch, "pending", "pending", "pass")
+    verdicts(monkeypatch, "pending", "pass")
     state = {"waited": False}
 
     def lease(holder):
