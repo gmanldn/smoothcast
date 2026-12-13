@@ -85,7 +85,7 @@ class Boundary:
                 sha, data = read_lease()
                 if not sha or not data or sha == self.grant_sha:
                     return True
-            except Exception:
+            except Exception:  # noqa: BLE001 - unreadable lease is not a live grant; fail open to normal admission
                 return True
             self.until = 0
             self.grant_sha = None
@@ -99,7 +99,7 @@ class Boundary:
             if not acquire(holder):
                 return False
             handoff._check_request(request, self.clock())
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - any doubt defers admission (fail closed)
             log(f"promotion admission deferred: {type(exc).__name__}")
             return False
         # Set the conservative deadline before calling the potentially mutating
@@ -112,6 +112,6 @@ class Boundary:
             self.grant_sha = ack["lease_sha"]
             self.until = ack["lease_expires"] + handoff.CLOCK_SKEW
             log("promotion handoff granted; coordinator standing by")
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - a lost acknowledgement is not proof; stand by (fail closed)
             log(f"promotion handoff uncertain; coordinator standing by: {type(exc).__name__}")
         return True

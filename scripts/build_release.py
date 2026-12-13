@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SPEC = ROOT / "packaging" / "SmoothCast.spec"
 ICONS = ROOT / "build" / "pyinstaller" / "icons"
 sys.path.insert(0, str(ROOT / "src"))
-from version import __version__ as CANONICAL_VERSION  # noqa: E402
+from version import __version__ as CANONICAL_VERSION
 
 
 class BuildError(RuntimeError):
