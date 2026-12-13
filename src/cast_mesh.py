@@ -12,6 +12,7 @@ from __future__ import annotations
 import entry_name
 import mesh_acquisition_app
 import mesh_discovery
+import mesh_share_app
 import mesh_service
 import task_runtime
 from version import __version__
@@ -43,6 +44,12 @@ def start(window: object, address: str) -> None:
         remote = None
         if settings.get("remote_acquisition") or settings.get("accept_acquisition"):
             remote = _remote_acquisition(settings, address, jobs)
+        share_node = None
+        if portal is not None and getattr(getattr(portal, "server", None), "uploads", None) is not None:
+            try:
+                share_node = mesh_share_app.ShareNode(portal.server, address)
+            except (OSError, ValueError):
+                share_node = None
         config = mesh_service.MeshConfig(
             bind_ip=address, name=getattr(portal, "name", "") or "SmoothCast",
             version=__version__, room_port=getattr(portal, "port", None),
@@ -53,6 +60,8 @@ def start(window: object, address: str) -> None:
             acquisition_worker=getattr(remote, "worker", None),
             acquisition_accept=lambda: bool(mesh_service.load_settings()["accept_acquisition"]),
             acquisition_attach=remote.attach if remote is not None else None,
+            share_worker=getattr(share_node, "worker", None),
+            share_attach=share_node.attach if share_node is not None else None,
             background_diagnostics=getattr(getattr(remote, "server", None), "diagnostics", None))
         adapter = mesh_discovery.DiscoveryAdapter()
         config.discovery = adapter.snapshot
@@ -64,6 +73,7 @@ def start(window: object, address: str) -> None:
         if sender is not None:
             sender.set_control_pressure(service.control_pressure)
         window._mesh_remote = remote                 # type: ignore[attr-defined]
+        window._mesh_share = share_node             # type: ignore[attr-defined]
         if remote is not None and jobs is not None and settings.get("remote_acquisition"):
             # Mesh workers become one more provider for the room's own LinkJobs.
             remote.original_provider = jobs.provider
@@ -207,6 +217,8 @@ def stop(window: object, *, graceful: bool | None = None) -> None:
         window._mesh = None                          # type: ignore[attr-defined]
         remote = getattr(window, "_mesh_remote", None)
         window._mesh_remote = None                   # type: ignore[attr-defined]
+        share_node = getattr(window, "_mesh_share", None)
+        window._mesh_share = None                    # type: ignore[attr-defined]
         if remote is not None:
             if getattr(remote, "jobs", None) is not None and getattr(remote, "original_provider", None):
                 remote.jobs.provider = remote.original_provider
@@ -218,8 +230,8 @@ def stop(window: object, *, graceful: bool | None = None) -> None:
             # survives mesh restarts and is closed by the portal.
             window._entry_name = None                # type: ignore[attr-defined]
         if service is None:
-            if remote is not None or (owned and entry is not None):
-                _submit_mesh_cleanup(window, remote, entry if owned else None, None, graceful)
+            if remote is not None or share_node is not None or (owned and entry is not None):
+                _submit_mesh_cleanup(window, remote, share_node, entry if owned else None, None, graceful)
             return
         portal = getattr(window, "_portal", None)
         if portal is not None:
@@ -227,12 +239,12 @@ def stop(window: object, *, graceful: bool | None = None) -> None:
             portal.server.mesh_heartbeat = None
             portal.server.mesh_acquisition_activity = None
             portal.server.mesh_background_snapshot = None
-        _submit_mesh_cleanup(window, remote, entry if owned else None, service, graceful)
+        _submit_mesh_cleanup(window, remote, share_node, entry if owned else None, service, graceful)
     except Exception:  # noqa: BLE001 - mesh stop must never break the app
         return
 
 
-def _submit_mesh_cleanup(window: object, remote: object, entry: object,
+def _submit_mesh_cleanup(window: object, remote: object, share_node: object, entry: object,
                          service: object, graceful: bool) -> None:
     """Run independent cleanup even if ordinary network workers are saturated."""
     import supervisor
@@ -242,6 +254,8 @@ def _submit_mesh_cleanup(window: object, remote: object, entry: object,
     steps = []
     if remote is not None:
         steps.append(("mesh-acquisition-stop", remote.close))
+    if share_node is not None:
+        steps.append(("mesh-share-stop", share_node.close))
     if entry is not None:
         steps.append(("mesh-entry-stop", entry.close))
     if service is not None:

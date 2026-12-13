@@ -66,6 +66,10 @@ ROUTES: tuple[Route, ...] = (
     _post("/api/uploads/announce", "upload_announce", throttle="upload", body_schema="UploadAnnounce"),
     _post("/api/uploads/probe", "upload_probe", throttle="upload", body_schema="UploadProbe"),
     _post("/api/uploads", "upload", throttle="upload", body_schema="UploadStart"),
+    _post("/api/share", "share_create", throttle="mutation", body_schema="ShareCreate"),
+    _post("/api/share/pull", "share_pull", throttle="mutation", body_schema="SharePull"),
+    _post("/api/share/pull/", "share_pull_pause", prefix=True, throttle="mutation", body_schema="none"),
+    _get("/api/share/pull/", "share_pull_status", prefix=True, throttle="read"),
     _post("/api/search/magnets", "search_magnets", throttle="mutation", body_schema="MagnetSearch"),
     _post("/api/search/youtube", "search_youtube", throttle="mutation", body_schema="YouTubeSearch"),
     _post("/api/profile", "profile", throttle="mutation", body_schema="Profile"),
@@ -106,6 +110,7 @@ ROUTES: tuple[Route, ...] = (
     _get("/api/survey", "survey", throttle="read"),
     _post("/api/survey", "survey_prefs", throttle="mutation", body_schema="SurveyPrefs"),
     _get("/screen", "screen_page", auth=False),
+    _get("/share/", "share_download", prefix=True, auth=False),
     # Companion extension (#4241): session cookie checked by portal_sender_http, which
     # also admits a browser-extension Origin; the CSRF token is still required.
     _get("/companion", "companion_page", auth=False),

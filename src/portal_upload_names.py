@@ -5,6 +5,7 @@ Split from ``portal_uploads`` (#5527). Pure: no I/O.
 from __future__ import annotations
 
 from pathlib import Path
+import re
 import unicodedata
 
 VIDEO_SUFFIXES = frozenset({
@@ -32,7 +33,7 @@ class UploadError(ValueError):
         self.code = code
 
 
-def _safe_name(value: object) -> tuple[str, str, bool]:
+def _safe_name(value: object, *, allow_other: bool = False) -> tuple[str, str, bool]:
     if not isinstance(value, str):
         raise UploadError(400, "Choose an audio or video file to upload")
     name = unicodedata.normalize("NFC", value.strip()).replace("\\", "/").rsplit("/", 1)[-1]
@@ -44,6 +45,10 @@ def _safe_name(value: object) -> tuple[str, str, bool]:
             or any(ord(char) < 32 or ord(char) == 127 or char in _BIDI for char in name)):
         raise UploadError(400, "Rename this file and try uploading it again.")
     suffix = Path(name).suffix.lower()
-    if suffix not in VIDEO_SUFFIXES | AUDIO_SUFFIXES:
+    if suffix not in VIDEO_SUFFIXES | AUDIO_SUFFIXES and not allow_other:
         raise UploadError(422, "Choose a supported audio or video file")
+    if allow_other and suffix and not re.fullmatch(r"\.[A-Za-z0-9]{1,16}", suffix):
+        raise UploadError(422, "Rename this file and try sharing it again.")
+    if allow_other and not suffix:
+        suffix = ".bin"
     return name, suffix, suffix in AUDIO_SUFFIXES

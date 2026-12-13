@@ -32,6 +32,7 @@ import error_log
 import mesh_beacon as mb
 import mesh_acquisition_activity
 import mesh_acquisition_bridge
+import mesh_share_bridge
 import mesh_cache
 import mesh_clients
 import mesh_heartbeat
@@ -126,6 +127,8 @@ class MeshConfig:
     acquisition_accept: Callable[[], bool] = lambda: False
     acquisition_attach: Callable[[object], None] | None = None
     background_diagnostics: Callable[[], dict] | None = None
+    share_worker: object | None = None
+    share_attach: Callable[[object], None] | None = None
 
 
 class MeshService:
@@ -226,7 +229,9 @@ class MeshService:
                                             if cfg.acquisition_worker is not None and cfg.acquisition_accept()
                                             and "youtube" in cfg.link_acquisition_sources else ()), *(
                                 "acquire-" + kind + "-local" for kind in ("youtube", "magnet")
-                                if kind in cfg.link_acquisition_sources)),
+                                if kind in cfg.link_acquisition_sources),
+                                          *((mesh_share_bridge.HINT,)
+                                            if cfg.share_worker is not None or cfg.share_attach is not None else ())),
                             addresses=(cfg.bind_ip,))
         self.beacon = mb.Beacon(clock=loop, transport=self._transport, rng=rng, local=local,
                                 on_event=self._on_beacon,
@@ -260,6 +265,17 @@ class MeshService:
                 accept=cfg.acquisition_accept, worker=cfg.acquisition_worker)  # type: ignore[arg-type]
             if cfg.acquisition_attach is not None:
                 cfg.acquisition_attach(self.acquisition_bridge)
+        self.share_bridge = None
+        if cfg.share_worker is not None or cfg.share_attach is not None:
+            loop_thread = lambda: threading.current_thread() is getattr(loop, "_thread", None)  # noqa: E731
+            self.share_bridge = mesh_share_bridge.ShareBridge(
+                clock=loop, rpc=self.rpc, members=self.membership.members,
+                record=self.mesh_state.get, own=lambda: self.mesh_state.own,
+                version=own.version, call_soon=loop.call_soon_threadsafe, on_loop=loop_thread,
+                disabled=lambda node: self.replicator.config.disabled_caps_by_peer.get(node, frozenset()),
+                worker=cfg.share_worker)  # type: ignore[arg-type]
+            if cfg.share_attach is not None:
+                cfg.share_attach(self.share_bridge)
         self.roles = mesh_roles.PrimaryTracker(
             clock=loop, own_id=self.node_id, own_epoch=epoch,
             members=lambda: [(m.node_id, m.boot_id, m.boot_epoch, m.status == mem.SUSPECT)
@@ -364,6 +380,8 @@ class MeshService:
                 close_steps = [self.heartbeat.stop, self.acquisition_activity.close]
                 if self.acquisition_bridge is not None:
                     close_steps.append(self.acquisition_bridge.close)
+                if self.share_bridge is not None:
+                    close_steps.append(self.share_bridge.close)
                 close_steps.extend((self.observer.close, self.roles.close,
                                     self.replicator.close, self.membership.close))
                 if self.feed is not None:

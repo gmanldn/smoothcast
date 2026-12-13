@@ -195,6 +195,57 @@ def test_entries_capped_keeping_most_recent(tmp_path, monkeypatch):
     assert len(json.loads(led.path.read_text())["entries"]) == 3
 
 
+def test_share_tokens_survive_restart_and_revoke_with_entry(ledger, tmp_path):
+    ledger.note_started("upload", "archive.tar", 10, storage_only=True)
+    ledger.note_complete("upload")
+    token = ledger.share_token("upload")
+    assert len(token) == 43
+    assert ledger.share_token("upload") == token
+
+    restored = ShareLedger(tmp_path, clock=Clock())
+    assert restored.resolve_share(token) == "upload"
+    assert restored.remove(entry_id("upload")) is True
+    assert restored.resolve_share(token) is None
+
+
+def test_not_local_share_keeps_only_identity_and_link_across_restart(ledger, tmp_path):
+    digest = "a" * 64
+    upload_id = ledger.note_not_local("large.bin", 987654321, digest, "Ann", "p1")
+    token = ledger.share_token(upload_id)
+    restored = ShareLedger(tmp_path, clock=Clock())
+    entry = restored.entries()[0]
+    assert entry["state"] == "not_local" and entry["size"] == 987654321
+    assert entry["source_digest"] == digest and entry["storage_only"] is True
+    assert restored.resolve_share(token) == upload_id
+    assert not (tmp_path / f"{upload_id}.bin").exists()
+
+
+def test_reselect_fulfills_same_not_local_entry_and_keeps_link(ledger):
+    old_digest, new_digest = "a" * 64, "b" * 64
+    placeholder = ledger.note_not_local("large.bin", 20, old_digest, "Ann", "p1")
+    token = ledger.share_token(placeholder)
+    public_id = entry_id(placeholder)
+    assert ledger.fulfill_not_local(public_id, "verified-upload", "large.bin", 20,
+                                    new_digest, "other") is None
+    assert ledger.fulfill_not_local(public_id, "verified-upload", "large.bin", 20,
+                                    new_digest, "p1") == placeholder
+    row = ledger.entries()[0]
+    assert (row["upload_id"], row["storage_upload_id"], row["state"],
+            row["source_digest"]) == (placeholder, "verified-upload", "complete", new_digest)
+    assert ledger.resolve_share(token) == placeholder
+
+
+def test_reselect_that_still_does_not_fit_updates_original_placeholder(ledger):
+    placeholder = ledger.note_not_local("old.bin", 10, "a" * 64, "Ann", "p1")
+    token = ledger.share_token(placeholder)
+    assert ledger.update_not_local(entry_id(placeholder), "new.tar", 15,
+                                   "c" * 64, "p1") == placeholder
+    row = ledger.entries()[0]
+    assert (row["upload_id"], row["name"], row["size"], row["source_digest"], row["state"]) == (
+        placeholder, "new.tar", 15, "c" * 64, "not_local")
+    assert ledger.resolve_share(token) == placeholder
+
+
 def test_wants_capped_keeping_most_recent(tmp_path, monkeypatch):
     monkeypatch.setattr(sl, "MAX_WANTS", 2)
     led = ShareLedger(tmp_path, clock=Clock())

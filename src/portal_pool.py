@@ -49,7 +49,8 @@ def note_started(server, upload_id: object, token: str) -> None:
         key = server._session_key(token)
         ledger.note_started(upload_id, summary.get("name"), summary.get("size"),
                             server.session_display_name(key) or "",
-                            server.session_participant(token) or "")
+                            server.session_participant(token) or "",
+                            storage_only=summary.get("storage_only") is True)
     except Exception:  # noqa: BLE001 - history is a convenience beside the transfer
         pass
 
@@ -66,10 +67,12 @@ def note_finished(server, upload_id: object, *, complete: bool) -> None:
 
 def _stored_path(server, entry: dict) -> Path | None:
     try:
-        _name, suffix, _audio = portal_uploads._safe_name(entry["name"])
+        _name, suffix, _audio = portal_uploads._safe_name(
+            entry["name"], allow_other=entry.get("storage_only") is True)
     except portal_uploads.UploadError:
         return None
-    path = Path(server.uploads.root) / f"{entry['upload_id']}{suffix}"
+    storage_id = entry.get("storage_upload_id") or entry["upload_id"]
+    path = Path(server.uploads.root) / f"{storage_id}{suffix}"
     return path if path.is_file() else None
 
 
@@ -86,7 +89,8 @@ def _shared_rows(server, me: str) -> tuple[list[dict], list[dict]]:
     rows, asks = [], []
     for entry in ledger.entries():
         try:
-            _name, suffix, audio = portal_uploads._safe_name(entry["name"])
+            _name, suffix, audio = portal_uploads._safe_name(
+                entry["name"], allow_other=entry.get("storage_only") is True)
         except portal_uploads.UploadError:
             continue
         public_id = share_ledger.entry_id(entry["upload_id"])
@@ -98,7 +102,9 @@ def _shared_rows(server, me: str) -> tuple[list[dict], list[dict]]:
             state, note = "receiving", "Arriving now"
         elif entry["state"] == "incomplete":
             state, note = "incomplete", "Never finished arriving"
-        elif (root / f"{entry['upload_id']}{suffix}").is_file():
+        elif entry["state"] == "not_local":
+            state, note = "not_local", "Not stored on this computer · reselect the file when its source returns"
+        elif (root / f"{entry.get('storage_upload_id') or entry['upload_id']}{suffix}").is_file():
             state, note = "ready", "Uploaded to this computer"
             extra = mesh_upload_cache.row_note(server, entry["upload_id"])
             if extra:
@@ -106,12 +112,18 @@ def _shared_rows(server, me: str) -> tuple[list[dict], list[dict]]:
         else:
             state, note = "gone", "No longer stored on this computer"
         person = people.get(entry["participant"])
+        if state == "not_local" and person and person.get("online"):
+            note = "Not stored on this computer · original source is online"
+        kind = ("other" if entry.get("storage_only") and suffix not in
+                portal_uploads.AUDIO_SUFFIXES | portal_uploads.VIDEO_SUFFIXES else
+                "music" if audio else "video")
         rows.append({
-            "id": public_id, "source": "shared", "kind": "music" if audio else "video",
+            "id": public_id, "source": "shared", "kind": kind,
             "title": entry["name"], "size": entry["size"], "state": state, "note": note,
             "from": entry["contributor"] or "Someone",
             "from_here": bool(person and person.get("online")),
             "mine": bool(me) and entry["participant"] == me,
+            "storage_only": entry.get("storage_only") is True,
             "asked_by": entry["asked_by"] if state in ("incomplete", "gone") else "",
             "at": entry["updated_at"],
         })
@@ -266,7 +278,12 @@ def post(handler, body: dict) -> None:
         try:
             stored = _stored_path(server, entry)
             key = mesh_upload_cache.key_of(stored) if stored is not None else None
-            server.uploads.remove_room_media(entry["upload_id"], entry["name"])
+            storage_id = entry.get("storage_upload_id") or entry["upload_id"]
+            if entry.get("peer_received") is True:
+                if stored is not None:
+                    stored.unlink(missing_ok=True)
+            else:
+                server.uploads.remove_room_media(storage_id, entry["name"])
             mesh_upload_cache.forget(server, key)  # the cached mesh copy goes with it
             ledger.remove(item_id)
         except portal_uploads.UploadError as exc:
@@ -277,9 +294,12 @@ def post(handler, body: dict) -> None:
     if entry is None or entry["state"] != "complete" or _stored_path(server, entry) is None:
         return handler._error(404, "That file is not available to play.")
     try:
+        # Storage-only documents stay out of playback; verified audio/video
+        # can be explicitly added once its bytes are present in the local pool.
         _name, suffix, _audio = portal_uploads._safe_name(entry["name"])
+        storage_id = entry.get("storage_upload_id") or entry["upload_id"]
         message = server.dispatch("queue_add", {
-            "path": f"{entry['upload_id']}{suffix}", "name": entry["name"],
+            "path": f"{storage_id}{suffix}", "name": entry["name"],
             "_portal_auth_key": key})
     except (PortalRequestError, portal_uploads.UploadError) as exc:
         return handler._exception_error(exc)

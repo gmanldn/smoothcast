@@ -868,6 +868,59 @@ def test_storage_only_intent_survives_restart_and_never_dispatches(tmp_path, mon
         restarted.close()
 
 
+@pytest.mark.parametrize("name,stored_suffix", [("archive.tar.gz", ".gz"), ("README", ".bin")])
+def test_storage_only_arbitrary_files_are_verified_isolated_and_recoverable(tmp_path, name, stored_suffix):
+    data = b"arbitrary non-media payload"
+    digest = hashlib.sha256(data).hexdigest()
+    manager = portal_uploads.UploadManager(tmp_path)
+    try:
+        reservation = manager.create("owner", name, len(data), storage_only=True,
+                                     expected_sha256=digest)
+        upload_id = reservation["id"]
+        manager.append("owner", upload_id, f"bytes 0-{len(data)-1}/{len(data)}",
+                       len(data), BytesIO(data))
+        path, returned_name, dispatch = manager.finalize("owner", upload_id, storage_only=True)
+        assert path.name == upload_id + stored_suffix
+        assert returned_name == name and dispatch is False
+        shared_path, shared_name, size = manager.verified_storage_file(upload_id)
+        assert (shared_path, shared_name, size) == (path, name, len(data))
+        assert not manager.completed_media()  # non-media bytes never enter queue candidates
+        path.write_bytes(b"changed payload with same rough size")
+        with pytest.raises(portal_uploads.UploadError, match="source changed"):
+            manager.verified_storage_file(upload_id)
+    finally:
+        manager.close()
+
+
+def test_storage_only_audio_exceeds_playback_cap_but_regular_upload_does_not(tmp_path):
+    size = portal_uploads.MAX_AUDIO_UPLOAD_BYTES + 1
+    manager = portal_uploads.UploadManager(
+        tmp_path, disk_usage=lambda _root: SimpleNamespace(
+            free=size + portal_uploads.MIN_FREE_BYTES + 1))
+    try:
+        stored = manager.create("owner", "archive.mp3", size, storage_only=True,
+                                expected_sha256="a" * 64)
+        assert stored["storage_only"] is True and stored["size"] == size
+        with pytest.raises(portal_uploads.UploadError) as too_large:
+            manager.create("owner", "archive.mp3", size)
+        assert too_large.value.status == 413
+    finally:
+        manager.close()
+
+
+def test_storage_only_reservation_accepts_file_above_one_tibibyte(tmp_path):
+    size = (1 << 40) + 1
+    manager = portal_uploads.UploadManager(
+        tmp_path, disk_usage=lambda _root: SimpleNamespace(
+            free=size + portal_uploads.MIN_FREE_BYTES + 1))
+    try:
+        stored = manager.create("owner", "archive.tar", size, storage_only=True,
+                                expected_sha256="b" * 64)
+        assert stored["storage_only"] is True and stored["size"] == size
+    finally:
+        manager.close()
+
+
 def test_storage_only_receipt_failure_remains_retryable(upload, monkeypatch):
     import streamer
 
