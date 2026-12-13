@@ -206,8 +206,14 @@ def _biquad(b, rate):
 
 
 def _emitted_bands(name, custom) -> list[dict]:
-    """Resolve once and omit disabled, neutral and untouched edge filters."""
-    return [b for b in bands_for(name, custom) if _active(b)
+    """Resolve active bands at the precision actually emitted to FFmpeg.
+
+    Select active bands before quantisation to preserve the established bypass
+    and edge semantics. Compute headroom and response from the same rounded
+    frequency, gain and Q as the filter string, not the unrounded editor values.
+    """
+    return [dict(b, freq=float(f"{b['freq']:.1f}"), gain=float(f"{b['gain']:.1f}"),
+                 q=float(f"{b['q']:.3f}")) for b in bands_for(name, custom) if _active(b)
             and not (b["type"] == "highpass" and b["freq"] <= FREQ_MIN)
             and not (b["type"] == "lowpass" and b["freq"] >= FREQ_MAX)]
 

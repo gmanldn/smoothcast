@@ -667,8 +667,20 @@ SCRIPT = r"""<script>
       Number.isFinite(b[1])&&b[1]>=lo&&b[1]<=hi&&Number.isFinite(b[2])&&Math.abs(b[2])<=15&&
       Number.isFinite(b[3])&&b[3]>=.1&&b[3]<=10&&typeof b[4]==="boolean"))return null;
     const gained=k=>k==="peak"||k==="lowshelf"||k==="highshelf";
+    // Use the same precision as the emitted FFmpeg graph, after active-band selection.
+    // Decimal ties must follow Python's nearest-even formatting, including exact
+    // binary ties (e.g. 0.25), not JavaScript's away-from-zero toFixed ties.
+    function emitted(value,digits){
+      const factor=10**digits,scaled=Math.abs(value)*factor;
+      const lower=Math.floor(scaled);
+      // Only exactly representable ties qualify: the decimal halfway value
+      // must be binary-exact. Other apparent ties are resolved by toFixed.
+      const exactHalf=(2*lower+1)%5**digits===0&&scaled===lower+.5;
+      return exactHalf?Math.sign(value)*(lower+lower%2)/factor:Number(value.toFixed(digits));
+    }
     const bands=rows.filter(([k,f,g,q,on])=>on&&(gained(k)?Math.abs(g)>=.05:
-      !(k==="highpass"&&f<=lo)&&!(k==="lowpass"&&f>=hi)));
+      !(k==="highpass"&&f<=lo)&&!(k==="lowpass"&&f>=hi)))
+      .map(([k,f,g,q,on])=>[k,emitted(f,1),gained(k)?emitted(g,1):0,emitted(q,3),on]);
     if(!bands.length)return {db:freqs.map(()=>0),preamp:0};
     const sections=bands.map(([k,f,g,q])=>{
       const w=2*Math.PI*Math.min(f,rate*.499)/rate,c=Math.cos(w),alpha=Math.sin(w)/(2*q);
