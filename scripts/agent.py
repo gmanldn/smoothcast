@@ -366,10 +366,27 @@ def tests_for(changed: list[str], tests: dict[str, str]) -> list[str]:
 
 
 # ------------------------------------------------------------------- plumbing
+def _mark_feed_stale() -> None:
+    """After a write, no worker may reuse a scan that began before it (#6931)."""
+    directory = _feed_cache_dir()
+    if directory is None:
+        return
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / FEED_STALE_MARK).write_text(repr(time.time()))   # content, not mtime: mtime lags the clock
+    except OSError:
+        pass
+
+
 def gh(*args: str) -> object:
-    if _FEED_WRITE_FLAGS.intersection(args):
+    writing = bool(_FEED_WRITE_FLAGS.intersection(args))
+    if writing:
         _feed_memo.clear()      # a write may change the claim feed: the next read must be fresh
-    out = td._run_gh(["api", *args])
+    try:
+        out = td._run_gh(["api", *args])
+    finally:
+        if writing:
+            _mark_feed_stale()  # also on failure: the write may have landed
     return json.loads(out) if out.strip() else None
 
 
@@ -424,6 +441,8 @@ FEED_RECHECK_S = 600      # re-read this much recent history on every scan: it c
 FEED_OVERLAP_S = 120      # re-read slack before the newest cached update, for clock and ordering skew
 FEED_FULL_REFRESH_S = 1800  # a full read at least this often bounds any deletion the recheck window missed
 FEED_MEMO_S = 15          # same-process reuse; any write through gh() clears it
+FEED_SHARED_TTL_S = 8     # another worker's scan this fresh is reused; any write by any worker voids it (#6931)
+FEED_STALE_MARK = "sc-feed-stale"
 _FEED_WRITE_FLAGS = {"-X", "--method", "-f", "-F", "--field", "--raw-field", "--input"}
 _feed_memo: dict = {}
 _feed_dir_cache: list = []
@@ -478,13 +497,15 @@ def _read_feed_cache(path: Path) -> dict:
                 or any(type(c) is not dict or type(c.get("id")) is not int for c in rows)):
             raise ValueError("unusable cache")
         return {"hours": float(data["hours"]), "full_at": float(data["full_at"]),
+                "scanned_at": float(data.get("scanned_at") or 0.0),
                 "comments": {c["id"]: c for c in rows}}
     except (OSError, ValueError, KeyError, TypeError):
-        return {"hours": 0.0, "full_at": 0.0, "comments": {}}   # corrupt means a full read, never an empty feed
+        return {"hours": 0.0, "full_at": 0.0, "scanned_at": 0.0, "comments": {}}   # corrupt means a full read, never an empty feed
 
 
 def _write_feed_cache(path: Path, state: dict) -> None:
     body = json.dumps({"repo": ISSUE_REPO, "hours": state["hours"], "full_at": state["full_at"],
+                       "scanned_at": state.get("scanned_at", 0.0),
                        "comments": list(state["comments"].values())}, separators=(",", ":"))
     tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
     try:
@@ -572,6 +593,18 @@ def _locked_feed_cache(directory: Path):
     return lock()
 
 
+def _shared_scan_fresh(directory: Path, state: dict, now: float) -> bool:
+    age = now - state.get("scanned_at", 0.0)
+    if not 0 <= age < FEED_SHARED_TTL_S:
+        return False
+    try:
+        return float((directory / FEED_STALE_MARK).read_text()) < state["scanned_at"]
+    except FileNotFoundError:
+        return True
+    except (OSError, ValueError):
+        return False
+
+
 def recent_comments(hours: float = TTL_MAX / 60 + 0.5, pages: int = 12) -> list[dict]:
     """Comments updated in the last *hours*, the same answer as a full read of the feed.
 
@@ -597,13 +630,17 @@ def recent_comments(hours: float = TTL_MAX / 60 + 0.5, pages: int = 12) -> list[
         _sweep_feed_tmp(directory)
         state = _read_feed_cache(path)
         comments = state["comments"]
+        scan_began = time.time()
         full = (state["hours"] < hours or time.time() - state["full_at"] > FEED_FULL_REFRESH_S
                 or time.time() < state["full_at"])
         if full:
             fetched = _fetch_feed(window_start, pages)
             comments = {c["id"]: c for c in fetched if type(c.get("id")) is int}
-            state = {"hours": hours, "full_at": time.time(), "comments": comments}
+            state = {"hours": hours, "full_at": time.time(), "scanned_at": scan_began, "comments": comments}
+        elif _shared_scan_fresh(directory, state, scan_began):
+            pass                    # another worker read the feed moments ago and nobody has written since
         else:
+            state["scanned_at"] = scan_began
             newest = max((_stamp(c) for c in comments.values()), default="")
             horizon = _iso(now - timedelta(seconds=FEED_RECHECK_S))
             if newest:

@@ -51,6 +51,7 @@ def cache(tmp_path, monkeypatch):
     agent._feed_memo.clear()
     agent._feed_dir_cache.clear()
     monkeypatch.setattr(agent, "FEED_MEMO_S", 0)      # each test decides when the memo applies
+    monkeypatch.setattr(agent, "FEED_SHARED_TTL_S", 0)  # ... and when other processes' scans are reused
     return tmp_path / "cache"
 
 
@@ -291,3 +292,49 @@ def test_the_cache_lock_works_through_msvcrt_when_fcntl_is_missing(cache, monkey
     fake.calls.clear()
     assert ids(agent.recent_comments()) == [1] and len(fake.calls) == 1     # the incremental cache engaged
     assert calls.count(2) == 2 and calls.count(0) == 2                      # every lock was released
+
+
+def test_a_fresh_scan_by_another_process_is_reused_without_a_read(cache, monkeypatch):
+    """Forty worker slots share one claim-feed read per few seconds (#6931)."""
+    monkeypatch.setattr(agent, "FEED_SHARED_TTL_S", 8)
+    fake = serve(monkeypatch, [make(1, 5), make(2, 3)])
+    assert ids(agent.recent_comments()) == [1, 2] and len(fake.calls) == 1
+    agent._feed_memo.clear()                      # a different process has no memo of its own
+    assert ids(agent.recent_comments()) == [1, 2] and len(fake.calls) == 1
+
+
+def test_an_expired_shared_scan_reads_again(cache, monkeypatch):
+    monkeypatch.setattr(agent, "FEED_SHARED_TTL_S", 8)
+    fake = serve(monkeypatch, [make(1, 5)])
+    agent.recent_comments()
+    state = json.loads((cache / "sc-feed-cache.json").read_text())
+    state["scanned_at"] -= 9
+    (cache / "sc-feed-cache.json").write_text(json.dumps(state))
+    agent._feed_memo.clear()
+    agent.recent_comments()
+    assert len(fake.calls) == 2
+
+
+def test_a_write_by_any_process_makes_the_shared_scan_stale(cache, monkeypatch):
+    """A claim just posted must be seen by the very next read: live fences stay live."""
+    monkeypatch.setattr(agent, "FEED_SHARED_TTL_S", 8)
+    real_gh = agent.gh
+    fake = serve(monkeypatch, [make(1, 5)])
+    agent.recent_comments()
+    monkeypatch.setattr(agent.td, "_run_gh", lambda argv: "{}")
+    real_gh("repos/x/y/issues/1/comments", "-f", "body=claim")
+    agent._feed_memo.clear()
+    agent.recent_comments()
+    assert len(fake.calls) == 2
+
+
+def test_a_cache_without_a_scan_stamp_is_read_not_trusted(cache, monkeypatch):
+    monkeypatch.setattr(agent, "FEED_SHARED_TTL_S", 8)
+    fake = serve(monkeypatch, [make(1, 5)])
+    agent.recent_comments()
+    state = json.loads((cache / "sc-feed-cache.json").read_text())
+    state.pop("scanned_at")
+    (cache / "sc-feed-cache.json").write_text(json.dumps(state))
+    agent._feed_memo.clear()
+    agent.recent_comments()
+    assert len(fake.calls) == 2
