@@ -134,7 +134,8 @@ def journey():
 def _portal_probe(origin):
     """Does the portal answer a brand-new connection? (diagnostics only; separates a wedged
     server from requests that were accepted and are waiting on something)."""
-    import time, urllib.request
+    import time
+    import urllib.request
     started = time.monotonic()
     try:
         with urllib.request.urlopen(origin + "/", timeout=5) as reply:
