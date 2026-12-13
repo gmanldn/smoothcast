@@ -34,6 +34,12 @@ SCRIPT = r"""
       window.scSaveDrafts?.();window.scBootShow?.();location.reload();
     }catch(_){}finally{clearTimeout(deadline);pending=false}
   }
+  // A closed tab frees its lease at once. Reload and navigation also fire pagehide; the
+  // lease is revived by this tab's next pulse, and a bfcache stay (persisted) is not a close.
+  window.addEventListener("pagehide",event=>{
+    if(event.persisted||typeof navigator.sendBeacon!=="function")return;
+    try{navigator.sendBeacon("/api/launch-tab/release",new Blob([JSON.stringify({token})],{type:"application/json"}))}catch(_){}
+  });
   void pulse();
   setInterval(pulse,10000);
   function resume(){missing=0;void pulse()}

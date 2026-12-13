@@ -171,3 +171,57 @@ def test_default_web_launcher_shares_the_tab_lease(tmp_path, monkeypatch):
     assert web_launch.open_web_ui(URL)
     assert web_launch.open_web_ui(URL)
     assert len(opened) == 1
+
+
+def test_closed_tab_releases_its_lease_so_a_reopen_is_immediate(tmp_path):
+    from browser_single_open import heartbeat, release
+    clock = Clock()
+    guard, opened = _guard(tmp_path, clock=clock)
+    marker = tmp_path / "state" / "m.json"
+    guard(URL)
+    token = opened[0].split("#sc-launch=")[1]
+    heartbeat(token, marker=marker, clock=clock)
+    assert release(token, marker=marker) is True
+    assert release(token, marker=marker) is True  # idempotent
+    assert guard(URL) and len(opened) == 2  # no TTL wait after a real close
+
+
+def test_stale_or_invalid_token_never_releases_a_newer_lease(tmp_path):
+    from browser_single_open import heartbeat, release
+    clock = Clock()
+    guard, opened = _guard(tmp_path, clock=clock)
+    marker = tmp_path / "state" / "m.json"
+    guard(URL)
+    old = opened[0].split("#sc-launch=")[1]
+    assert release(old, marker=marker) is True
+    guard(URL)
+    new = opened[1].split("#sc-launch=")[1]
+    heartbeat(new, marker=marker, clock=clock)
+    for bad in (old, "f" * 32, "", "zz", None, 5):
+        assert release(bad, marker=marker) is False
+    assert guard(URL) and len(opened) == 2  # newer lease still owns the tab
+
+
+def test_a_reloading_tab_revives_its_released_lease_on_its_next_pulse(tmp_path):
+    from browser_single_open import heartbeat, release
+    clock = Clock()
+    guard, opened = _guard(tmp_path, clock=clock)
+    marker = tmp_path / "state" / "m.json"
+    guard(URL)
+    token = opened[0].split("#sc-launch=")[1]
+    heartbeat(token, marker=marker, clock=clock)
+    release(token, marker=marker)  # pagehide fires on reload too
+    assert heartbeat(token, marker=marker, clock=clock) == ""
+    assert guard(URL) and len(opened) == 1  # refresh requested, no duplicate
+
+
+def test_release_route_is_declared_documented_and_beaconed_on_pagehide():
+    import api_spec
+    import portal_launcher_tab
+    import portal_routing
+    route = portal_routing.match("POST", "/api/launch-tab/release")
+    assert route and route.handler == "launch_tab_release" and not route.auth and not route.csrf
+    assert "/api/launch-tab/release" in api_spec.PATHS
+    script = portal_launcher_tab.SCRIPT
+    assert 'addEventListener("pagehide"' in script and "navigator.sendBeacon" in script
+    assert "persisted" in script

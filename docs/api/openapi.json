@@ -201,6 +201,18 @@
         ],
         "type": "object"
       },
+      "LaunchRelease": {
+        "properties": {
+          "token": {
+            "pattern": "^[0-9a-f]{32}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token"
+        ],
+        "type": "object"
+      },
       "LinkCancel": {
         "properties": {
           "id": {
@@ -1107,6 +1119,45 @@
         "summary": "Dry-run or apply a Jellyfin, Plex or Kodi watched-state export (host only)",
         "tags": [
           "settings"
+        ]
+      }
+    },
+    "/api/launch-tab/release": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LaunchRelease"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {}
+        ],
+        "summary": "A closing launcher tab frees its browser-tab lease (host computer only)",
+        "tags": [
+          "room"
         ]
       }
     },
