@@ -1488,7 +1488,8 @@ class LinkJobs:
         return self.provider.capabilities()
 
     def search_available(self) -> bool:
-        if self._journal_error or self._closed:
+        # Read-only discovery has no dependency on the download journal.
+        if self._closed:
             return False
         available = getattr(self.provider, "search_available", None)
         return bool(available()) if callable(available) else bool(
@@ -1512,8 +1513,7 @@ class LinkJobs:
 
     def magnet_search_available(self) -> bool:
         available = getattr(self.provider, "magnet_search_available", None)
-        return bool(not self._journal_error and not self._closed
-                    and callable(available) and available())
+        return bool(not self._closed and callable(available) and available())
 
     def search_magnets(self, owner: str, value: object) -> list[dict]:
         search = getattr(self.provider, "search_magnets", None)

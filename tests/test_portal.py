@@ -2755,7 +2755,8 @@ def test_magnet_settings_are_host_only_csrf_validated_and_persistent(rig, tmp_pa
     assert status == 200 and decode(body)["policy"] == full
 
 
-def test_qualified_discovery_without_download_jobs(rig):
+@pytest.mark.parametrize("broken_journal", [False, True])
+def test_qualified_discovery_without_download_jobs(rig, tmp_path, monkeypatch, broken_journal):
     class Discovery:
         kinds = {"youtube", "magnet"}
         tools = {}
@@ -2773,7 +2774,20 @@ def test_qualified_discovery_without_download_jobs(rig):
             return [{"id": "abcdefghijk", "title": query}]
 
     rig.server.link_readiness_provider = Discovery()
-    assert rig.server.link_jobs is None
+    if broken_journal:
+        import link_acquisition
+
+        def unavailable(_root):
+            raise OSError("fixture journal unavailable")
+
+        monkeypatch.setattr(link_acquisition, "_JobJournal", unavailable)
+        rig.server.link_jobs = link_acquisition.LinkJobs(
+            tmp_path / "links", rig.server.link_readiness_provider,
+            lambda *_: pytest.fail("metadata search must not deliver media"),
+            rig.server.session_key_active)
+        assert not rig.server.link_jobs.storage_available()
+    else:
+        assert rig.server.link_jobs is None
     token, csrf, _ = rig.server.login("127.0.0.2", PIN, "Guest")
     cookie = f"sc_portal_session={token}"
     origin = f"http://{rig.host}"
@@ -2781,6 +2795,12 @@ def test_qualified_discovery_without_download_jobs(rig):
     state = decode(body)["state"]
     assert status == 200 and state["magnet_search_available"] and state["link_search_available"]
     assert state["link_capabilities"] == {"youtube": False, "magnet": False}
+    if broken_journal:
+        assert state["link_storage_available"] is False
+        status, _, _ = rig.request("POST", "/api/link-jobs",
+            {"url": "https://youtu.be/abcdefghijk", "request_id": "blocked"},
+            cookie=cookie, csrf=csrf, origin=origin)
+        assert status == 503
     for path in ("/api/search/magnets", "/api/search/youtube"):
         status, _, _ = rig.request("POST", path, {"q": "Open film"}, cookie=cookie, origin=origin)
         assert status == 403
