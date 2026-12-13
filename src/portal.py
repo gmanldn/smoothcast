@@ -2933,7 +2933,7 @@ __SC_ROOM_GLANCE__
 <p id="uploadStatus" role="status" aria-live="polite"></p>
 <div class="actions"><button id="uploadButton" type="button" title="Transfer the selected files to the room" aria-describedby="uploadSelectionHint" disabled>Upload and add</button><button id="pauseUpload" class="secondary" type="button" hidden title="Pause sending bytes while retaining the current resumable transfer.">Pause transfer</button><button id="cancelUpload" class="secondary" type="button" hidden title="Cancel your current upload or remaining batch; already accepted media is not removed here.">Cancel upload</button></div>
 
-<details id="queueTransferDiagnostics" class="help"><summary title="Inspect local upload diagnostics and event history when troubleshooting.">Local transfer diagnostics</summary><div id="transferJourney" class="transfer-journey" aria-label="File transfer stages">
+<details id="queueTransferDiagnostics" class="help" hidden aria-hidden="true"><summary>Internal transfer monitor</summary><div id="transferJourney" class="transfer-journey" aria-label="File transfer stages">
 <ol id="transferSteps" class="transfer-steps" aria-label="Transfer stages">
 <li data-stage="choose" class="done"><span class="stage-dot">1</span><span>Choose file</span></li>
 <li data-stage="prepare"><span class="stage-dot">2</span><span>Prepare</span></li>
@@ -2962,7 +2962,7 @@ __SC_ROOM_GLANCE__
 <p id="transferExplanation" class="field-hint">A percentage measures bytes received by this host. Bytes sent by the browser are not yet confirmed on disk. Media checks and queue or playback confirmation follow afterwards. Cross-node routing will appear only when a mesh transfer session confirms it.</p></details>
 </div></details>
 </section>
-<details id="linkAcquisition" title="Expand or collapse the link form without cancelling a running download."><summary id="linkHeading">Link downloads</summary>
+<details id="linkAcquisition" title="Expand or collapse the link form without cancelling a running download."><summary id="linkHeading">Paste a link</summary>
 <p id="linkAvailability" class="field-hint" role="status" aria-live="polite">Checking whether downloads are available…</p>
 <form id="linkForm">
 <label for="linkInput">YouTube video or magnet link</label>
@@ -2971,10 +2971,8 @@ __SC_ROOM_GLANCE__
 <button id="linkSubmit" type="submit" disabled title="Resolve the link, check the downloaded media and request addition to Up Next.">Download and add to Up Next</button>
 </form>
 <p id="linkFeedback" class="field-hint" role="status" aria-live="polite"></p>
-<section id="linkJobPanel" aria-labelledby="linkJobsHeading" hidden><h4 id="linkJobsHeading">Downloads</h4><ul id="linkJobs" aria-label="Room downloads"></ul></section>
 </details>
-<div class="queue-transfer-summary" aria-label="Room file transfers" hidden>
-<div><strong>File transfers</strong><p id="queueTransferSummary" class="field-hint" role="status" aria-live="polite">No active uploads</p></div><a href="#uploadCard" title="Inspect your own transfer, progress and pause or cancel controls.">Upload controls</a></div>
+<p id="queueTransferSummary" class="sr-only" role="status" aria-live="polite">No pending items</p>
 <details id="queueHelp" class="help"><summary title="Upload, playback and shared queue guidance">Queue help</summary><div class="help-body"><p><strong>Add to Up Next:</strong> files join the waiting queue without interrupting playback. Untick for Play now: compatible video may start playing during transfer. Audio always goes into Up Next. Keep this page open to pause or resume your upload.</p><p><strong>Reorder:</strong> drag a title or use move buttons. Vote expresses preference; Next changes playback order. Remove and Clear Up Next edit waiting items without stopping the currently playing item.</p><p>Everyone in the room can edit waiting items. If the queue changes while you edit, refresh and retry.</p></div></details>
 </div>
 <ul id="queue" aria-label="Playback queue" tabindex="-1"><li class="empty">Queue is empty. Add media above.</li></ul>
