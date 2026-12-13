@@ -1943,7 +1943,8 @@ def wait_for_ship_leases(task: dict, files) -> bool:
 
     queue = ship_queue()
     ok = agent_leases.wait_for_leases(blockers, budget=budget, files=paths, agent=me,
-                                      issue=number, queue=queue)
+                                      issue=number, queue=queue,
+                                      max_poll=agent_leases.SHIP_WAIT_POLL_MAX)
     if queue is not None:
         import atexit
         atexit.register(queue.leave, me)  # a refused or crashed ship never holds its place

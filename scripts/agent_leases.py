@@ -372,6 +372,7 @@ class ShipLease:
 SHIP_WAIT_DEFAULT = 600.0   # seconds; SC_SHIP_LEASE_WAIT overrides, 0 restores the immediate exit
 SHIP_WAIT_MAX = 3600.0
 SHIP_WAIT_POLL = 20.0
+SHIP_WAIT_POLL_MAX = 60.0  # unchanged blockers back off to this; each poll is a claim-feed read (#6931)
 QUEUE_STALE = 2 * 3600      # an entry older than this is dropped even if its pid looks alive
 
 
@@ -473,7 +474,7 @@ class ShipQueue:
 
 def wait_for_leases(blockers, *, budget: float, files, agent: str = "", issue: int = 0,
                     queue: ShipQueue | None = None, poll: float = SHIP_WAIT_POLL,
-                    sleep=time.sleep, clock=time.monotonic, say=print) -> bool:
+                    max_poll: float | None = None, sleep=time.sleep, clock=time.monotonic, say=print) -> bool:
     """Bounded FIFO wait until ``blockers()`` is empty and no earlier local waiter overlaps.
 
     ``blockers()`` returns one line per foreign lease still held on these files
@@ -486,6 +487,7 @@ def wait_for_leases(blockers, *, budget: float, files, agent: str = "", issue: i
     start = clock()
     joined = False
     last: tuple = ()
+    delay = poll
     while True:
         held = list(blockers())
         ahead = queue.ahead(agent, files) if queue is not None else []
@@ -509,4 +511,7 @@ def wait_for_leases(blockers, *, budget: float, files, agent: str = "", issue: i
             for line in waiting_on:
                 say(f"  {line}")
             last = tuple(waiting_on)
-        sleep(min(poll, remaining))
+            delay = poll
+        sleep(min(delay, remaining))
+        if max_poll is not None:
+            delay = min(delay * 1.5, max_poll)

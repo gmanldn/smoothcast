@@ -200,3 +200,36 @@ def test_ship_wiring_waits_on_other_tickets_only_and_reads_without_writing(monke
     monkeypatch.setenv("SC_SHIP_LEASE_WAIT", "0")
     feeds[:] = [[claim(1, 7, "agent-x", ["src/a.py"], "ship", 8)]]
     assert agent.wait_for_ship_leases({"issue": 5}, {"src/a.py"})  # 0 restores the immediate claim check
+
+
+def test_unchanged_blockers_back_off_to_the_cap_and_a_change_resets_it():
+    """Every poll is a claim-feed read from the shared 5,000/hr pool (#6931)."""
+    clock, sleeps = FakeClock(), []
+
+    def sleep(seconds):
+        sleeps.append(seconds)
+        clock.sleep(seconds)
+
+    held = ["#7 (agent-x) holds src/a.py; frees in at most ~9 min"]
+    other = ["#8 (agent-y) holds src/a.py; frees in at most ~9 min"]
+    polls = []
+
+    def blockers():
+        polls.append(clock.now)
+        return other if len(polls) == 7 else held
+
+    ok = L.wait_for_leases(blockers, budget=600, files={"src/a.py"}, poll=20, max_poll=60,
+                           sleep=sleep, clock=clock, say=lambda *_: None)
+    assert not ok
+    assert sleeps[:2] == [20, 30] and max(sleeps) == 60 and sleeps[2] == 45
+    assert sleeps[6] == 20  # a different blocker set is news: poll promptly again
+    assert len(polls) < 600 / 20  # fewer reads than the fixed 20 s cadence
+    assert sum(sleeps) == 600  # still bounded by the budget; nothing is taken over
+
+
+def test_default_cadence_is_unchanged_without_max_poll():
+    clock, sleeps = FakeClock(), []
+    L.wait_for_leases(lambda: ["#7 (agent-x) holds src/a.py; frees in at most ~9 min"], budget=100,
+                      files={"src/a.py"}, poll=20, sleep=lambda s: (sleeps.append(s), clock.sleep(s)),
+                      clock=clock, say=lambda *_: None)
+    assert sleeps == [20] * 5
