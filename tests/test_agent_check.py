@@ -30,12 +30,18 @@ def test_targets_reject_options_globs_missing_duplicate_and_escape(workspace, tm
                   ["tests/test_missing.py"], ["tests/test_good.py"] * 2):
         with pytest.raises(ValueError):
             check.targets(paths, root)
+    assert check.targets(["tests/test_good.py"], root) == ["tests/test_good.py"]
+
+
+def test_symlink_outside_checkout_is_rejected(workspace, tmp_path):
     outside = tmp_path.parent / "test_outside.py"
     outside.write_text("def test_outside(): pass\n")
-    (root / "tests/test_link.py").symlink_to(outside)
+    try:
+        (workspace.parent / "tests/test_link.py").symlink_to(outside)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks unavailable on this platform")
     with pytest.raises(ValueError):
-        check.targets(["tests/test_link.py"], root)
-    assert check.targets(["tests/test_good.py"], root) == ["tests/test_good.py"]
+        check.targets(["tests/test_link.py"], workspace.parent)
 
 
 def test_plain_success_only():
