@@ -45,6 +45,10 @@ ALLOWED = {
     # Digest of the rendition cache's own entry or a host-fetched output being adopted;
     # the hardened opener, never a path from request or peer data (peers send digests only).
     ("portal_local_rendition_cache.py", "open_regular"): 1,
+    # The segment cache's own slot file: O_NOFOLLOW, name derived from a 64-hex digest
+    # (_slot), size and digest re-verified; never a client path. Writes go via store.
+    ("portal_local_segments.py", "open"): 1,
+    ("portal_local_segments.py", "fdopen"): 1,
     ("portal_uploads.py", "open"): 7,
     ("portal_uploads.py", "read_text"): 1,
 }
