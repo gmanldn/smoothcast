@@ -135,8 +135,16 @@ def retire_generations(root: Path, *, keep: int = DEFAULT_KEEP, live: set[str] |
     if releases.is_symlink() or root.is_symlink():
         return []  # never delete through a redirected releases directory
     try:
-        live = live_generations(root) if live is None else live
+        if live is None:
+            # Liveness only ever protects more. With nothing retirable even assuming no
+            # live process, the per-cycle /proc scan cannot change the outcome (#6964).
+            if not retirement_candidates(root, live=set(), keep=keep, now=(clock or time.time)()):
+                live = set()
+            else:
+                live = live_generations(root)
     except OSError:
+        return []
+    except ma.ActivationError:
         return []
     if live is None:
         return []
