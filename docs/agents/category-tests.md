@@ -10,4 +10,5 @@ watching the test fail.
 
 Live: `tests/test_category_consistency.py` — panes (contract, essentials, heading, nav),
 buttons (accessible name, explicit type, unique ids), fonts (token families, tiny-text ratchet).
-Next: settings reach the DSP chain, API route contracts, backend parity, test-tier assignment.
+Also live: `tests/test_category_audio_settings.py` (every compressor setting: range-safe, on the page, helped, reaches FFmpeg; every preset and profile).
+Next: API route contracts, backend parity, test-tier assignment.
