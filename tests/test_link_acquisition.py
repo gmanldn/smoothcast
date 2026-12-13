@@ -737,8 +737,18 @@ def test_youtube_search_http_to_verified_queue(tmp_path):
     rig = PortalRig()
     provider = SearchProvider()
     deliveries = []
-    jobs = acquisition.LinkJobs(tmp_path, provider, lambda *args: deliveries.append(args),
-                                rig.server.session_key_active)
+    queued = []
+
+    def deliver(owner, path):
+        payload = {"path": str(path), "name": path.name,
+                   "_portal_source": "link", "_portal_auth_key": owner}
+        assert rig.server.dispatch("queue_add", payload) == "accepted"
+        deliveries.append((owner, path))
+        queued[:] = [{"id": "queued-youtube-1", "title": path.name, "name": path.name,
+                      "path": str(path)}]
+        rig.queue[:] = queued
+
+    jobs = acquisition.LinkJobs(tmp_path, provider, deliver, rig.server.session_key_active)
     rig.server.link_jobs = jobs
     try:
         origin = "http://" + rig.host
@@ -757,9 +767,24 @@ def test_youtube_search_http_to_verified_queue(tmp_path):
         assert rig.request("POST", "/api/link-jobs", receipt, cookie=cookie,
                            csrf=csrf, origin=origin)[0] == 202
         assert provider.started.wait(2) and not deliveries
+        status, response, _ = rig.request("GET", "/api/status", cookie=cookie, origin=origin)
+        assert status == 200
+        state = decode(response)["state"]
+        incoming = next(job for job in state["link_jobs"] if job["kind"] == "youtube")
+        assert incoming["stage"] in {"resolving", "downloading"}
+        assert state["queue"] == [], "accepted download is visible as pending, not falsely marked committed"
         provider.resume.set()
         _wait_for(lambda: jobs.snapshot()[0]["stage"] == "ready")
         assert len(deliveries) == 1 and provider.calls == [acquisition.parse_link(YOUTUBE)]
+        assert queued[0]["path"] == deliveries[0][1].as_posix()
+        assert rig.calls[-1][0] == "queue_add" and rig.calls[-1][1]["_portal_auth_key"]
+        status, response, _ = rig.request("GET", "/api/status", cookie=cookie, origin=origin)
+        assert decode(response)["state"]["queue"][0]["title"] == deliveries[0][1].name
+        # A retry after a lost acknowledgement replays the same job and cannot add a second queue row.
+        status, response, _ = rig.request("POST", "/api/link-jobs", receipt, cookie=cookie,
+                                          csrf=csrf, origin=origin)
+        assert status == 202 and decode(response)["id"] == incoming["id"]
+        assert len(deliveries) == 1 and len(queued) == len(rig.queue) == 1
     finally:
         provider.resume.set()
         rig.close()
