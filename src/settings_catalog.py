@@ -257,7 +257,7 @@ HOST_CONTROLS: dict[str, HostControl] = {
     "eq_preset": {
         "group": "Audio",
         "title": "Channel EQ preset",
-        "description": "Saved parametric EQ curve (flat, speech, warm vocal and others). The plot shows the exact filter response including headroom. Saved only: not yet applied to Cast encodes.",
+        "description": "Saved parametric EQ curve (flat, speech, warm vocal and others). The plot shows the exact filter response including headroom. Applied to Cast encodes.",
         "kind": "choice", "default": parametric_eq.DEFAULT, "web_only": True,
         "choices": tuple((label, name) for name, (label, _bands) in parametric_eq.PRESETS.items()),
         "apply_timing": "Applies to the next cast once the encoder uses it; saved now.",
@@ -265,7 +265,7 @@ HOST_CONTROLS: dict[str, HostControl] = {
     "eq_bypass": {
         "group": "Audio",
         "title": "Bypass channel EQ",
-        "description": "Switch the channel EQ off without losing its preset. Saved only: not yet applied to Cast encodes.",
+        "description": "Switch the channel EQ off without losing its preset. Applied to Cast encodes.",
         "kind": "boolean", "default": False, "web_only": True,
         "apply_timing": "Applies to the next cast once the encoder uses it; saved now.",
     },

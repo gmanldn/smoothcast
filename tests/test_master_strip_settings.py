@@ -170,3 +170,53 @@ def test_eq_settings_defaults_are_neutral_and_validated():
     assert got.eq_curve()[0]["freq"] == eq.FREQ_MAX and got.eq_curve()[0]["gain"] == eq.GAIN_MAX_DB
     assert eq.filter_args(got.eq_preset, got.eq_curve(), got.eq_bypass) == []
     assert settings.AudioSettings.from_config({"eq_preset": "speech"}).eq_preset == "speech"
+
+
+def _custom_eq_audio():
+    import parametric_eq
+    import settings
+    bands = parametric_eq.flat()
+    bands[3]["gain"] = 5.0
+    return settings.AudioSettings.from_config({
+        "compressor_preset": "custom", "compressor_ratio": 4, "compressor_threshold_db": -30,
+        "eq_preset": "custom", "eq_bands": bands})
+
+
+def test_custom_compressor_reaches_the_dialogue_chain():
+    import streamer
+    values = streamer.dialogue_preset(_custom_eq_audio())
+    assert values["ratio"] == 4.0 and values["threshold_db"] == -30.0
+    chain = streamer.audio_filters("dialogue", 0.0, "off", values)
+    assert chain.count(tone_knobs.LIMITER) == 1 and chain[-1] == tone_knobs.LIMITER
+    assert streamer.dialogue_preset(None) is None
+    import settings
+    assert streamer.dialogue_preset(settings.AudioSettings()) is None
+
+
+def test_eq_filters_flat_bypass_and_none_are_empty_and_eq_adds_no_limiter():
+    import settings
+    import streamer
+    assert streamer.eq_filters(None) == [] and streamer.eq_filters(settings.AudioSettings()) == []
+    audio = _custom_eq_audio()
+    eq = streamer.eq_filters(audio)
+    assert eq and tone_knobs.LIMITER not in eq
+    import dataclasses
+    assert streamer.eq_filters(dataclasses.replace(audio, eq_bypass=True)) == []
+
+
+def test_custom_compressor_and_eq_survive_the_session_snapshot():
+    import dataclasses
+    import streamer
+    audio = _custom_eq_audio()
+    raw = dict(file="film.mkv", mode="transcode", offset=0.0, duration=120.0, device="TV",
+               title="Film", **streamer._audio_snapshot(audio))
+    saved = streamer._checked_state(dataclasses.asdict(streamer._checked_state(raw)))
+    restored = streamer.state_master_strip(saved)
+    assert streamer.eq_filters(restored) == streamer.eq_filters(audio)
+    assert streamer.dialogue_preset(restored) == streamer.dialogue_preset(audio)
+    old = streamer._checked_state({k: v for k, v in raw.items()
+                                   if not k.startswith(("eq_", "compressor_"))})
+    neutral = streamer.state_master_strip(old)
+    assert streamer.eq_filters(neutral) == [] and streamer.dialogue_preset(neutral) is None
+    damaged = streamer._checked_state({**raw, "eq_bands": "volume=100dB;[", "eq_preset": "x"})
+    assert streamer.eq_filters(streamer.state_master_strip(damaged)) == []
