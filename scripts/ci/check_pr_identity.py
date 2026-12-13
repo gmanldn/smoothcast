@@ -102,12 +102,12 @@ def preserve_tests(base: str, head: str) -> None:
         name = PurePosixPath(path).name
         if not name.endswith(".py") or not (name.startswith("test_") or name.endswith("_test.py")):
             continue
-        fields = metadata.split()
-        if len(fields) != 5 or not fields[0].startswith(b":"):
+        parts = metadata.split()
+        if len(parts) != 5 or not parts[0].startswith(b":"):
             raise VersionHistoryError("invalid test retention diff metadata")
-        if fields[4] != b"M":
+        if parts[4] != b"M":
             raise TestRemoval(f"test module removed or changed type: {path}")
-        pair = [field.decode("ascii") for field in fields[2:4]]
+        pair = [field.decode("ascii") for field in parts[2:4]]
         if any(not SHA.fullmatch(oid) for oid in pair):
             raise VersionHistoryError("invalid test blob identity")
         paths.append(path)
@@ -115,6 +115,8 @@ def preserve_tests(base: str, head: str) -> None:
 
     blobs = _test_blob_batch(read, objects)
     for index, path in enumerate(paths):
+        if time.monotonic() >= deadline:
+            raise VersionHistoryError("test retention audit exceeded time budget")
         try:
             before, after = (_test_nodes(ast.parse(blob, filename=path))
                              for blob in blobs[2 * index:2 * index + 2])
