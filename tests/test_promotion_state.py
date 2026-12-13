@@ -339,3 +339,55 @@ def test_same_version_different_sha_does_not_corrupt_pending_snapshot(path):
     with pytest.raises(ps.StateError):
         m.request(C, "2.7.760")
     assert m.status() == before
+
+
+@pytest.mark.parametrize("other", [None, "", "https://x/run/2"])
+def test_same_sha_different_workflow_cannot_inherit_reservation(path, other):
+    machine(path).request(A, "2.7.759", run_url="https://x/run/1")
+    before = path.read_bytes()
+    fresh = machine(path)
+    with pytest.raises(ps.StateError, match="another workflow run"):
+        fresh.request(A, "2.7.759", run_url=other)
+    assert path.read_bytes() == before
+    assert fresh.request(A, "2.7.759", run_url="https://x/run/1").admitted
+
+
+@pytest.mark.parametrize("mode", ["fix", "infra_retry"])
+@pytest.mark.parametrize("other", [None, "https://x/run/3"])
+def test_recovery_run_identity_cannot_be_inherited(path, mode, other):
+    m = machine(path)
+    m.request(A, "2.7.759", run_url="https://x/run/1")
+    m.record_failure(A, "timeout", "verify", run_url="https://x/run/1")
+    sha, version = (B, "2.7.760") if mode == "fix" else (A, "2.7.759")
+    m.begin_recovery(sha, version, "owner", mode, run_url="https://x/run/2")
+    before = path.read_bytes()
+    fresh = machine(path)
+    with pytest.raises(ps.StateError, match="another workflow run"):
+        fresh.request(sha, version, run_url=other)
+    with pytest.raises(ps.StateError, match="another version"):
+        fresh.request(sha, "2.7.999", run_url="https://x/run/2")
+    assert path.read_bytes() == before
+    assert fresh.request(sha, version, run_url="https://x/run/2").admitted
+
+
+def test_anonymous_reservation_cannot_be_claimed_by_a_dispatch(path):
+    m = machine(path)
+    m.request(A, "2.7.759")
+    before = path.read_bytes()
+    with pytest.raises(ps.StateError, match="another workflow run"):
+        m.request(A, "2.7.759", run_url="https://x/run/1")
+    assert path.read_bytes() == before
+    # The trusted set_run transition may attach an identity once.
+    m.set_run("https://x/run/1")
+    assert machine(path).request(A, "2.7.759", run_url="https://x/run/1").admitted
+
+
+def test_set_run_cannot_replace_or_remove_a_pinned_identity(path):
+    m = machine(path)
+    m.request(A, "2.7.759", run_url="https://x/run/1")
+    before = path.read_bytes()
+    m.set_run("https://x/run/1")
+    for other in ("https://x/run/2", "", None):
+        with pytest.raises(ps.StateError):
+            m.set_run(other)
+    assert path.read_bytes() == before
