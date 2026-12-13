@@ -19,6 +19,9 @@ ALLOWED = {
     # write goes through (#2142); 2 = the quarantine renames in replace_bytes and
     # Store._load, the audited primitive for exact-byte records (#2163).
     "store.py": 3,
+    # 1 = the prepared-segment store's atomic publish of one verified binary segment
+    #     into its own directory (#5032); not a JSON record, so Store does not apply.
+    "portal_local_segments.py": 1,
     # 1 = the frozen-worker snapshot publish: an atomic directory rename (staging
     #     dir of copied modules -> generation dir); a directory move, which
     #     promote_file does not do. Losing the race is harmless (#2819).

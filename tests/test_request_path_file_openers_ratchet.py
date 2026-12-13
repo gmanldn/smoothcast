@@ -45,6 +45,10 @@ ALLOWED = {
     # Digest of the rendition cache's own entry or a host-fetched output being adopted;
     # the hardened opener, never a path from request or peer data (peers send digests only).
     ("portal_local_rendition_cache.py", "open_regular"): 1,
+    # Prepared-segment store (#5032): reads are O_NOFOLLOW on files in the store's own
+    # directory; writes are owner-only temp files renamed into it. Names are store-generated.
+    ("portal_local_segments.py", "open"): 2,
+    ("portal_local_segments.py", "fdopen"): 2,
     ("portal_uploads.py", "open"): 7,
     ("portal_uploads.py", "read_text"): 1,
 }

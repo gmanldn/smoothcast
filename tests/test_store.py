@@ -163,6 +163,7 @@ def test_durable_json_writers_are_on_store_or_explicitly_exempt():
         "dlna.py",                # media cache rename
         "hls_cache_migration.py", # marker written O_EXCL inside a staging dir renamed whole
         "portal_uploads.py",      # upload partial -> final rename
+        "portal_local_segments.py",  # verified binary segment temp -> final rename (#5032)
     }
     pattern = re.compile(r"json\.dump\(|os\.replace\(")
     found = {p.name for p in (Path(__file__).resolve().parents[1] / "src").glob("*.py")

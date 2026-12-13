@@ -360,6 +360,7 @@ py-modules = [
     "mesh_visibility",
     "mesh_vote_protocol",
     "mini_player",
+    "mix_projects",
     "movie_poll",
     "mp4_index",
     "mpris_host_adapter",
