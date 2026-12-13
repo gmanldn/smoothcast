@@ -145,3 +145,37 @@ def enhancement_plan(preset: object, ffmpeg: str | None) -> EnhancementPlan:
     if result.returncode:
         return EnhancementPlan(reason="Enhancement graph unsupported; bypassed")
     return EnhancementPlan(filters=chain)
+
+
+@dataclass(frozen=True)
+class GpuStatus:
+    """Whether this FFmpeg can initialise a Vulkan libplacebo graph; CPU is the fallback."""
+
+    available: bool = False
+    reason: str = ""
+
+
+def gpu_enhancement_status(ffmpeg: str | None) -> GpuStatus:
+    """Initialise one bounded Vulkan libplacebo graph on a synthetic source (#6380).
+
+    Optional and never a dependency: a build without libplacebo or a usable Vulkan
+    device reports unavailable and callers keep the CPU graph. Off-thread only; never
+    opens user media or a receiver, and never downloads anything.
+    """
+    if not ffmpeg:
+        return GpuStatus(reason="FFmpeg unavailable; using CPU enhancement")
+    try:
+        result = subprocess.run(
+            [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error",
+             "-init_hw_device", "vulkan=gpu", "-filter_hw_device", "gpu",
+             "-f", "lavfi", "-i", "testsrc2=size=128x96:rate=24", "-frames:v", "2",
+             "-vf", "format=yuv420p,hwupload,libplacebo=w=160:h=120,hwdownload,format=yuv420p",
+             "-an", "-f", "null", "-"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            timeout=8, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return GpuStatus(reason="GPU capability check failed; using CPU enhancement")
+    if result.returncode:
+        return GpuStatus(reason="GPU enhancement unavailable; using CPU enhancement")
+    return GpuStatus(available=True)

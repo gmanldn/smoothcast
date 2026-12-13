@@ -76,3 +76,51 @@ def test_real_ffmpeg_synthetic_graph_smoke(preset):
     assert plan.filters, plan.reason
     assert not plan.reason
     assert len(plan.filters) == len(picture.ENHANCEMENT_PRESETS[preset])
+
+
+# GPU (libplacebo) capability: optional, never a dependency, CPU graph stays the fallback (#6380).
+def test_gpu_probe_without_binary_never_spawns():
+    with patch.object(picture.subprocess, "run") as run:
+        status = picture.gpu_enhancement_status(None)
+    assert not status.available and status.reason
+    run.assert_not_called()
+
+
+def test_gpu_probe_initialises_exactly_one_bounded_vulkan_libplacebo_graph():
+    with patch.object(picture.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run:
+        status = picture.gpu_enhancement_status("/selected/ffmpeg")
+    assert status.available and not status.reason
+    args, kwargs = run.call_args
+    command = args[0]
+    assert command[0] == "/selected/ffmpeg"
+    assert "vulkan" in command[command.index("-init_hw_device") + 1]
+    assert "libplacebo" in command[command.index("-vf") + 1]
+    assert command[command.index("-frames:v") + 1] == "2"
+    assert command[command.index("-i") + 1] == "testsrc2=size=128x96:rate=24"
+    assert kwargs["timeout"] == 8 and not kwargs.get("shell")
+    assert "-f" in command and command[-3:] == ["-f", "null", "-"]
+
+
+@pytest.mark.parametrize("outcome", [
+    subprocess.CompletedProcess([], 1), OSError(), ValueError(),
+    subprocess.TimeoutExpired("ffmpeg", 8)])
+def test_gpu_probe_failure_reports_unavailable_and_never_raises(outcome):
+    kwargs = ({"side_effect": outcome} if isinstance(outcome, Exception)
+              else {"return_value": outcome})
+    with patch.object(picture.subprocess, "run", **kwargs):
+        status = picture.gpu_enhancement_status("ffmpeg")
+    assert not status.available and "CPU" in status.reason
+
+
+def test_gpu_probe_is_independent_of_the_cpu_plan():
+    with patch.object(picture.subprocess, "run", return_value=subprocess.CompletedProcess([], 1)):
+        assert not picture.gpu_enhancement_status("ffmpeg").available
+    with patch.object(picture.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)):
+        assert picture.enhancement_plan("restore", "ffmpeg").filters
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg not installed")
+def test_real_ffmpeg_gpu_probe_answers_without_raising():
+    status = picture.gpu_enhancement_status(shutil.which("ffmpeg"))
+    assert isinstance(status.available, bool)
+    assert status.available or status.reason
