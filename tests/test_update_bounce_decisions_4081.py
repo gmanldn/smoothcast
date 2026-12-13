@@ -371,6 +371,8 @@ def test_archive_stage_is_decided_by_the_forward_walk_not_the_cache(official_his
     answer(True)      # a walk that proves ancestry is final: no mirror is refreshed
     assert updater.official_ancestor(tmp_path, stage, chain[0], chain[5]) is True
     assert walk == [(chain[0], chain[5])] and mirrors == []
+    # Exact-commit ancestry is memoised once proven (#6947); forget it to test the refusal.
+    monkeypatch.setattr(updater, "_FORWARD_PROVEN", set())
     # An inconclusive walk may only be recovered once from the private official
     # mirror; here it holds no objects at all, so the refusal still stands.
     answer(False)

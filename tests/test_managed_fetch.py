@@ -123,6 +123,8 @@ def test_installed_updater_works_with_no_git_and_no_checkout(tmp_path, monkeypat
     stage = A.stage_installed(tmp_path, TIP)
     assert (stage / "sc.py").is_file()
     assert A.validate_staged(stage, TIP, OLD)
+    # A proven pair is memoised (#6947); forget it so the changed history is judged afresh.
+    monkeypatch.setattr(A, "_FORWARD_PROVEN", set())
     net.status = "behind"
     assert not A.validate_staged(stage, TIP, OLD)
 
