@@ -1709,6 +1709,7 @@ class _Handler(BaseHTTPRequestHandler):
                      "can_rename": self.server.session_is_host(self._cookie_token())},
             "local_host": self.server.is_host_client(self.client_address[0]),
             "build": page_build(), "client_schema": CLIENT_SCHEMA,
+            "stream_epoch": self.server.room_events.epoch,
         })
 
     def _get_status(self) -> None:
@@ -2120,6 +2121,8 @@ class _Handler(BaseHTTPRequestHandler):
                          "can_rename": self.server.session_is_host(token)},
                 "build": page_build(), "client_schema": CLIENT_SCHEMA,
                 "pane_builds": portal_pane_builds.pane_builds(),
+                "stream_epoch": self.server.room_events.epoch,
+                "local_host": self.server.session_is_host(token),
             }, cookie=cookie)
         if handler_name == "room_rename":
             name = body.get("name")
