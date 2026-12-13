@@ -399,6 +399,7 @@ py-modules = [
     "person_resume",
     "photo_slideshow",
     "picture_adjustments",
+    "picture_probe",
     "pid_probe",
     "pip_support",
     "play_from_search",

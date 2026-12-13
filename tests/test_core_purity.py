@@ -12,7 +12,7 @@ SRC = Path(__file__).resolve().parents[1] / "src"
 BANNED = {"gi", "subprocess", "socket", "socketserver", "http", "urllib", "asyncio", "ssl"}
 CORE = [
     "action_state", "api_spec", "audio_delay", "core_liveness", "hw_encoder_state", "paths",
-    "picture_adjustments",
+    "picture_adjustments", "parametric_eq",
     "external_identity", "playback_state", "room_layout", "sqlite_busy", "store", "settings", "stream_health", "subtitle_style",
     "ui_tokens", "shutdown_plan", "errors", "settings_catalog",
     "capability_plan", "cast_recovery", "dialogue_compressor", "ffmpeg_version", "mesh_ports",
