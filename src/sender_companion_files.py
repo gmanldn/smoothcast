@@ -556,7 +556,7 @@ def write(folder: Path) -> Path:
         try:
             scratch.write_bytes(data)
             scratch.replace(target)
-        except BaseException:
+        except BaseException:  # noqa: BLE001 - remove the scratch file then re-raise
             scratch.unlink(missing_ok=True)
             raise
     return folder

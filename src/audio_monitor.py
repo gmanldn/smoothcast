@@ -254,7 +254,7 @@ class AudioMonitor:
             except (OSError, ValueError):  # ValueError: a path Popen refuses (embedded NUL)
                 self._cleanup()
                 return
-        except BaseException:
+        except BaseException:  # noqa: BLE001 - release the partial monitor then re-raise
             self._cleanup()
             raise
         self._rin = _Reader(in_path)
