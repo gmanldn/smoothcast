@@ -28,8 +28,10 @@ EARLY_WARNING_TESTS = tuple("tests/" + name for name in (
     # #7259/#7075: synthetic offline updater validation caught stale memoized ancestry.
     "test_managed_fetch.py",
     # #701: keep user-state app-directory literals inside paths.py.
-    "test_no_hardcoded_paths.py"))
-MAX_EARLY_WARNING_TESTS = 21
+    "test_no_hardcoded_paths.py",
+    # #703: platform encoder ports stay explicit and fake-testable.
+    "test_hw_port.py"))
+MAX_EARLY_WARNING_TESTS = 22
 REQUIRED_HOSTED_CHECKS = ("Fresh develop and release identity",)
 REQUIRED_CHECK_MAX_MINUTES = 5
 _PROMOTION_WORDS = ("qualify", "promot", "reserv", "ci_blocked")
