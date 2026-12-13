@@ -61,3 +61,70 @@ def test_chained_candidate_takes_next_patch_and_validates(fixture):
     assert _git(".", "show", f"{cand_b}:a.py") == "a = 1"
     assert _git(".", "show", f"{cand_b}:b.py") == "b = 1"
     assert _git(".", "merge-base", "--is-ancestor", cand_a, cand_b) == ""
+
+
+def test_source_merge_base_batches_checks(fixture, monkeypatch):
+    base, head, _ = fixture
+    calls = []
+    real_git = q.git
+
+    def git(*args, **kwargs):
+        calls.append(args)
+        return real_git(*args, **kwargs)
+
+    monkeypatch.setattr(q, "git", git)
+    assert q.source_merge_base(base, head) == base
+    assert [args[0] for args in calls] == ["merge-base", "log", "diff"]
+    assert calls[1][-2:] == (VERSION, "CHANGELOG.md")
+    assert calls[2][-2:] == (VERSION, "CHANGELOG.md")
+
+
+@pytest.mark.parametrize("path", [VERSION, "CHANGELOG.md"])
+@pytest.mark.parametrize("revert", [False, True])
+def test_source_merge_base_rejects_metadata_history(fixture, path, revert):
+    base, head, _ = fixture
+    _git(".", "checkout", "-q", "--detach", head)
+    p = Path(path)
+    p.write_text("forbidden metadata edit\n", encoding="utf-8")
+    _git(".", "add", path)
+    _git(".", "commit", "-qm", "metadata edit")
+    if revert:
+        _git(".", "revert", "--no-edit", "HEAD")
+    with pytest.raises(q.Refused, match="source history changes generated metadata"):
+        q.source_merge_base(base, _git(".", "rev-parse", "HEAD"))
+
+
+@pytest.mark.parametrize("path", [VERSION, "CHANGELOG.md"])
+def test_source_merge_base_rejects_merge_only_metadata_edit(fixture, path):
+    base, head_a, head_b = fixture
+    _git(".", "checkout", "-q", "--detach", head_a)
+    _git(".", "merge", "--no-ff", "--no-commit", head_b)
+    Path(path).write_text("forbidden merge-only edit\n", encoding="utf-8")
+    _git(".", "add", path)
+    _git(".", "commit", "-qm", "merge-only edit")
+    with pytest.raises(q.Refused, match="source tree changes generated metadata"):
+        q.source_merge_base(base, _git(".", "rev-parse", "HEAD"))
+
+
+def test_source_merge_base_refuses_integrated_source(fixture):
+    base, head, _ = fixture
+    with pytest.raises(q.Refused, match="already integrated"):
+        q.source_merge_base(head, base)
+    with pytest.raises(q.Refused, match="already integrated"):
+        q.source_merge_base(base, base)
+
+
+def test_source_merge_base_preserves_divergent_common_ancestor(fixture):
+    base, head_a, head_b = fixture
+    assert q.source_merge_base(head_a, head_b) == base
+
+
+@pytest.mark.parametrize("raw", ["", "invalid", "a" * 40 + "\n" + "b" * 40])
+def test_source_merge_base_refuses_malformed_identity(monkeypatch, raw):
+    def git(*args):
+        assert args[0] == "merge-base"
+        return raw
+
+    monkeypatch.setattr(q, "git", git)
+    with pytest.raises(q.Refused, match="immutable SHA"):
+        q.source_merge_base("a" * 40, "b" * 40)

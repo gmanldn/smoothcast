@@ -259,6 +259,24 @@ def commit_tree(tree, parents, message):
     return identity(git(*args, "-m", message, env=env))
 
 
+def source_merge_base(base, source):
+    """Resolve ancestry and reject generated metadata in one walk per check."""
+    common = identity(git("merge-base", base, source))
+    # If either input is an ancestor of the other, it is the unique best
+    # merge base. This avoids two additional merge-base --is-ancestor calls.
+    if common == source:
+        raise Refused("source is already integrated; no duplicate PATCH")
+    paths = (VERSION_PATH, "CHANGELOG.md")
+    # Full history is essential: a subsequent revert must not hide an edit.
+    if git("log", "--full-history", "--no-merges", "--format=%H",
+           f"{base}..{source}", "--", *paths):
+        raise Refused("source history changes generated metadata: version or changelog")
+    # Also catch metadata introduced solely through a merge commit.
+    if git("diff", "--name-only", common, source, "--", *paths):
+        raise Refused("source tree changes generated metadata: version or changelog")
+    return common
+
+
 def prepare(base, head, branch):
     """Return a validated candidate; preserve source commits, not stale metadata."""
     identity(base)
@@ -278,16 +296,8 @@ def prepare(base, head, branch):
                 or git("show", f"{head}:{VERSION_PATH}") !=
                 shipment_source(git("show", f"{source}:{VERSION_PATH}"), source).strip()):
             raise Refused("not an exact generated allocation")
-    if ancestor(source, base):
-        raise Refused("source is already integrated; no duplicate PATCH")
-    common = git("merge-base", base, source)
-    for path in (VERSION_PATH, "CHANGELOG.md"):
-        if git("log", "--full-history", "--no-merges", "--format=%H",
-               f"{base}..{source}", "--", path):
-            raise Refused(f"source history changes generated metadata: {path}")
-        if git("diff", "--name-only", common, source, "--", path):
-            raise Refused(f"source tree changes generated metadata: {path}")
-    if ancestor(base, source):
+    common = source_merge_base(base, source)
+    if common == base:
         rebased = source
     else:
         # Object-only merge preserves source ancestry and never checks out
