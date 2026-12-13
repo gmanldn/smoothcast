@@ -3177,7 +3177,7 @@ $("smartShareImport").addEventListener("click",async()=>{
 });
 $("smartShareImportPause").addEventListener("click",async()=>{
   const pull=activeSmartSharePull;if(!pull)return;
-  try{await uploadRequest("POST","/api/share/pull/"+pull.id+"/pause",null);$("smartShareImportStatus").textContent="Pausing after the current durable chunk…"}
+  try{await uploadRequest("POST","/api/share/pull/"+pull.id+"/pause",null);$("smartShareImportStatus").textContent="Pausing; progress is saved so it can resume…"}
   catch(error){$("smartShareImportStatus").textContent=error.message||"Could not pause the transfer."}
 });
 $("smartUploadStart").addEventListener("click",()=>void smartUploadRun());

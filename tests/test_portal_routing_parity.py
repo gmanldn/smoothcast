@@ -61,6 +61,7 @@ NO_BODY_DECLARED = {
     "DELETE /api/uploads/{id}": "none",
     "PUT /api/browser-source/{id}/{request}": "none",  # exact binary range, no JSON body
     "POST /api/uploads/{id}/complete": "none",
+    "POST /api/share/pull/{id}/pause": "none",
     "DELETE /api/screens/{id}": "none",
     "POST /api/screens": "debt",
     "POST /api/screens/{id}/report": "debt",

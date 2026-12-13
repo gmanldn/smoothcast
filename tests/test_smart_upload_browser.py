@@ -45,8 +45,8 @@ const assert=require("node:assert/strict"),crypto=require("node:crypto"),vm=requ
 const script=SOURCE;
 function rig(mode){
   const nodes={};
-  for(const id of ["smartUploadFiles","smartUploadStart","smartUploadStatus","smartUploadProgress","smartUploadPause","smartUploadForget","smartUploadBox"])
-    nodes[id]={files:[],value:0,hidden:false,textContent:"",addEventListener(){}};
+  for(const id of ["smartUploadFiles","smartUploadStart","smartUploadStatus","smartUploadProgress","smartUploadPause","smartUploadForget","smartUploadBox","smartShareOpen","smartShareImport","smartShareImportPause","smartShareImportUrl","smartShareImportStatus"])
+    nodes[id]={files:[],dataset:{},setAttribute(){},value:0,hidden:false,textContent:"",addEventListener(){}};
   const bytes=Buffer.alloc(1024*1024+17,0x42),file=new Blob([bytes]);
   file.name="film.mkv";nodes.smartUploadFiles.files=[file];
   const calls=[];let offset=mode==="reuse"?file.size:mode==="resume"?1024*1024:0;

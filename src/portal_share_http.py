@@ -116,10 +116,11 @@ def pull_start(handler, body: dict) -> None:
 
 
 def pull_status(handler, path: str) -> bool:
+    if not handler._authorized(path, "GET") or handler._throttle("read"):
+        return True
     match = re.fullmatch(r"/api/share/pull/([0-9a-f]{24})", path)
     if match is None:
-        return False
-    if not handler._authorized(path, "GET") or handler._throttle("read"):
+        handler._error(404, "That peer transfer is no longer available.")
         return True
     service = getattr(handler.server, "mesh_share_node", None)
     result = service.pull_status(match.group(1)) if service is not None else None
@@ -131,9 +132,12 @@ def pull_status(handler, path: str) -> bool:
 
 
 def pull_pause(handler, path: str) -> bool:
+    if not handler._authorized(path, "POST") or handler._throttle("mutation"):
+        return True
     match = re.fullmatch(r"/api/share/pull/([0-9a-f]{24})/pause", path)
     if match is None:
-        return False
+        handler._error(404, "That peer transfer is no longer available.")
+        return True
     service = getattr(handler.server, "mesh_share_node", None)
     paused = service.pause_pull(match.group(1)) if service is not None else False
     if not paused:

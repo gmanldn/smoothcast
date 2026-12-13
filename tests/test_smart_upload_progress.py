@@ -21,7 +21,7 @@ const files=[new Blob([Buffer.alloc(100)])];files[0].name="first.mp4";
 if(mode==="batch"){const b=new Blob([Buffer.alloc(100)]);b.name="second.mp4";files.push(b)}
 const nodes={smartUploadFiles:{files,value:""},smartUploadProgress:{value:mode==="batch"?0:17},smartUploadStatus:{textContent:"previous status"}};
 const $=key=>nodes[key],showError=(key,text)=>nodes[key].textContent=text;
-let csrf=session,stalePage=false,smartRunning=false,uploading=false,smartPaused=false,pendingUpload=null,batchFiles=null;
+let csrf=session,stalePage=false,smartRunning=false,uploading=false,smartPaused=false,smartShareMode=false,pendingUpload=null,batchFiles=null;
 let smartTransfer=mode==="batch"?null:{files,index:0,id,digest:"b".repeat(64),session};
 function syncSmartUpload(){}function updateUploadControls(){}function resetSmartUpload(){smartTransfer=null}
 const loginButton={},window={dispatchEvent(){}};
