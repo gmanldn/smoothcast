@@ -1170,7 +1170,7 @@ function renderLinkJobs(state){
   const signature=JSON.stringify(jobs);
   if(signature===linkSignature)return;linkSignature=signature;
   // The queue is the only presentation of acquisition jobs; never open the entry form.
-  queueLinkJobs=jobs.filter(job=>!job.superseded&&job.stage!=="ready"&&(job.stage!=="cancelled"||job.can_retry));
+  queueLinkJobs=jobs.filter(job=>!job.superseded&&job.stage!=="ready"&&(job.stage!=="cancelled"||(job.interrupted&&job.can_retry)));
   paintIncomingSoon();
 }
 if(linkForm&&typeof linkForm.addEventListener==="function"){
@@ -1310,7 +1310,7 @@ function paintIncoming(){
     const type=job.kind==="youtube"?"YouTube":job.kind==="magnet"?"BitTorrent":"Link";
     const verb=job.can_retry?"retry":job.can_cancel?"cancel":null;
     rows.push({id:"j"+job.id,cls:"incoming",title:job.title||type+" download",stage:job.stage,
-      status:job.stage==="resolving"?(job.kind==="magnet"?"Finding torrent peers":"Resolving video"):null,
+      status:job.interrupted?"Interrupted":job.stage==="resolving"?(job.kind==="magnet"?"Finding torrent peers":"Resolving video"):null,
       received:Number.isSafeInteger(job.received)?job.received:null,size:Number.isSafeInteger(job.total)?job.total:0,
       rate:job.rate,elapsed:job.elapsed,kind:job.kind,source:job.executor||"Room host",
       note:job.error?type+" · "+job.error:type+" download",
