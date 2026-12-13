@@ -257,11 +257,15 @@ def test_restart_applies_current_master_strip_and_monitor_uses_emitted_chain():
     assert w._start_monitor.call_args.args[2] == session.audio_chain
 
 
-@pytest.mark.parametrize("overrides", [
-    {"eq_preset": "bass_boost", "strip_mode": "autogain"},
-    {"compressor_preset": "cinema", "strip_mode": "autogain"},
+@pytest.mark.parametrize("overrides,has_eq,dialogue", [
+    ({"eq_preset": "bass_boost", "strip_mode": "autogain"}, True, None),
+    ({"compressor_preset": "cinema", "strip_mode": "autogain"}, False, None),
+    ({"compressor_preset": "custom", "compressor_ratio": 4,
+      "compressor_threshold_db": -30, "strip_mode": "autogain"},
+     False, {"ratio": 4.0, "threshold_db": -30.0}),
 ])
-def test_restart_keeps_saved_eq_and_custom_compressor_in_every_strip_mode(overrides):
+def test_restart_keeps_saved_eq_and_custom_compressor_in_every_strip_mode(
+        overrides, has_eq, dialogue):
     """#7033: a restart must not drop the EQ or Custom compressor the first cast applied."""
     w, jobs, _ = window("_restart_at")
     w.jobs = jobs
@@ -272,4 +276,7 @@ def test_restart_keeps_saved_eq_and_custom_compressor_in_every_strip_mode(overri
     session.mode = "transcode"
     session.state = state()
     run_restart(w, session, paused=False)
-    assert "master_strip" in session.start_transcode.call_args.kwargs
+    master = session.start_transcode.call_args.kwargs["master_strip"]
+    assert master == typed_audio
+    assert bool(streamer.eq_filters(master)) is has_eq
+    assert streamer.dialogue_preset(master) == dialogue
