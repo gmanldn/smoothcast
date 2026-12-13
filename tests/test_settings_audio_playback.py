@@ -173,7 +173,9 @@ def test_subtitle_boost_defaults_clamps_and_is_honestly_saved_only():
 
 
 def test_audio_sync_defaults_clamps_and_is_honestly_saved_only():
-    import settings_catalog, portal_audio_panel, config_control
+    import settings_catalog
+    import portal_audio_panel
+    import config_control
     from config_defaults import DEFAULTS
     assert st.AudioSettings.from_config({}).audio_sync_ms == 0.0
     for raw, want in ((120, 120.0), (-9999, -5000.0), (9999, 5000.0), ("late", 0.0), (float("nan"), 0.0)):
