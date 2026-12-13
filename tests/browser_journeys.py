@@ -84,6 +84,10 @@ class RoomHost(PortalQueueMixin):
         self.state = "STOPPED"
         self.position = 0.0
         self.volume = 40
+        self.muted = False
+        self.audio_tracks: list[dict] = []
+        self.selected_audio_track = "off"
+        self.can_select_audio_track = False
         self.receiver = "Living room TV (test)"
         self.settings = portal.settings_catalog.host_setting_values({})
         self.actions: list[str] = []
@@ -172,7 +176,8 @@ class RoomHost(PortalQueueMixin):
             return result
 
     def _transport(self, action: str, payload: dict) -> str | None:
-        if action not in {"play_pause", "stop", "seek", "seek_back", "seek_forward", "volume"}:
+        if action not in {"play_pause", "stop", "seek", "seek_back", "seek_forward",
+                          "volume", "mute", "audio_track"}:
             return None
         # Receiver volume is online-and-controllable, not playback-gated (action_state.can_volume).
         if self.now_playing is None and action != "volume":
@@ -183,6 +188,16 @@ class RoomHost(PortalQueueMixin):
             self.now_playing, self.state, self.position = None, "STOPPED", 0.0
         elif action == "volume":
             self.volume = max(0, min(100, int(payload.get("value"))))
+        elif action == "mute":
+            self.muted = not self.muted
+        elif action == "audio_track":
+            track_id = payload.get("track_id")
+            if (not self.can_select_audio_track
+                    or (track_id != "off" and not any(
+                        track.get("id") == track_id and track.get("available")
+                        for track in self.audio_tracks))):
+                raise PortalRequestError(409, "Audio-track selection is unavailable")
+            self.selected_audio_track = track_id
         else:
             delta = {"seek_back": -10.0, "seek_forward": 10.0}.get(action)
             target = self.position + delta if delta is not None else float(payload.get("value"))
@@ -198,6 +213,9 @@ class RoomHost(PortalQueueMixin):
             "state": self.state, "state_label": self.state.title(), "active": active,
             "receiver": self.receiver if active else "", "duration": DURATION if active else 0,
             "position": self.position, "can_seek": active, "volume": self.volume,
+            "muted": self.muted, "audio_tracks": self.audio_tracks,
+            "selected_audio_track": self.selected_audio_track,
+            "can_select_audio_track": active and self.can_select_audio_track,
             "queue": self._portal_queue_status(), "queue_total": len(self.queue),
             "queue_revision": self._portal_observe_queue(),
             "queue_playing_id": playing_queue_id(self.queue, self.now_playing),
