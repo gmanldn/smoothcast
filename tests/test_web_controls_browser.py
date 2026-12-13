@@ -253,7 +253,8 @@ def test_queue_has_visible_order_and_compact_header(room, size):
         assert rows.nth(1).get_attribute("aria-posinset") == "2"
         assert g.page.locator("#queueHeading").text_content() == "Queue"
         assert g.page.locator("#queueHeading").evaluate(
-            "(el) => el.offsetHeight > 1 && getComputedStyle(el).visibility === 'visible'"
+            "(el) => el.classList.contains('pane-title') && el.offsetHeight > 14 && "
+            "getComputedStyle(el).visibility === 'visible'"
         )
         assert g.page.locator("#queueAddToolbar #queueCount").count() == 1
         assert g.page.locator("#queue").evaluate(
