@@ -65,7 +65,15 @@ def _open(browser, stream_body, prepare_status=422):
         if "generation=" not in url:
             return r.fulfill(status=200, content_type="application/json",
                              body='{"ok":true,"mime":"video/webm","generation":"%s"}' % GENERATION)
-        r.fulfill(status=200, content_type="video/webm", body=stream_body)
+        rng = r.request.headers.get("range", "")
+        if rng.startswith("bytes="):  # seekable like the real range-capable media route
+            start, _, end = rng[6:].partition("-")
+            first = int(start or 0)
+            last = min(int(end) if end else len(stream_body) - 1, len(stream_body) - 1)
+            return r.fulfill(status=206, content_type="video/webm", body=stream_body[first:last + 1],
+                             headers={"Accept-Ranges": "bytes",
+                                      "Content-Range": "bytes %d-%d/%d" % (first, last, len(stream_body))})
+        r.fulfill(status=200, content_type="video/webm", body=stream_body, headers={"Accept-Ranges": "bytes"})
 
     page.route("**/*", route)
     page.goto(ORIGIN + "/", wait_until="load")
@@ -98,6 +106,32 @@ def test_undecodable_media_recovers_without_stuck_player_or_room_commands(browse
         assert page.evaluate("document.getElementById('localPreviewVideo').hasAttribute('src')") is False
         assert page.evaluate("document.getElementById('localPreviewStatus').textContent").strip()
         assert not page.evaluate("document.getElementById('localPreviewPlay').disabled")
+        assert not any("/api/action" in url for url in seen)
+    finally:
+        page.close()
+
+
+def test_paused_scrub_is_local_and_never_commands_the_room(browser, film):
+    page, seen = _open(browser, film)
+    try:
+        page.click("#localPreviewPlay")
+        page.wait_for_function("document.getElementById('localPreviewVideo').dataset.firstFrameMs !== undefined",
+                               timeout=15000)
+        page.wait_for_function("!document.getElementById('localPreviewForward').disabled", timeout=15000)
+        page.evaluate("document.getElementById('localPreviewVideo').pause()")
+        page.evaluate("document.getElementById('localPreviewVideo').currentTime = 0.5")
+        page.wait_for_function("document.getElementById('localPreviewVideo').currentTime >= 0.4"
+                               " && !document.getElementById('localPreviewVideo').seeking", timeout=15000)
+        before = page.evaluate("document.getElementById('localPreviewVideo').currentTime")
+        page.wait_for_function("!document.getElementById('localPreviewFrameNext').disabled", timeout=15000)
+        page.click("#localPreviewFrameNext")
+        page.wait_for_function("document.getElementById('localPreviewVideo').currentTime > %r"
+                               " && !document.getElementById('localPreviewVideo').seeking" % before, timeout=15000)
+        assert page.evaluate("document.getElementById('localPreviewVideo').paused")
+        page.click("#localPreviewForward")
+        page.wait_for_function("document.getElementById('localPreviewVideo').currentTime >= 1.5", timeout=15000)
+        page.click("#localPreviewBack")
+        page.wait_for_function("document.getElementById('localPreviewVideo').currentTime < 1.0", timeout=15000)
         assert not any("/api/action" in url for url in seen)
     finally:
         page.close()
