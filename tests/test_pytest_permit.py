@@ -35,6 +35,39 @@ def test_wait_seconds_rejects_bad_values():
         assert plugin.wait_seconds({plugin.WAIT: bad}) == plugin.DEFAULT_WAIT
 
 
+def test_an_agent_session_fails_fast_unless_told_otherwise():
+    assert plugin.wait_seconds({"CLAUDECODE": "1"}) == plugin.AGENT_WAIT
+    assert plugin.wait_seconds({"CLAUDECODE": "1", plugin.WAIT: "300"}) == 300
+    assert plugin.wait_seconds({"CLAUDECODE": "1", plugin.WAIT: "nan"}) == plugin.AGENT_WAIT
+    assert plugin.wait_seconds({"CLAUDECODE": "0"}) == plugin.DEFAULT_WAIT
+    assert plugin.wait_seconds({}) == plugin.DEFAULT_WAIT
+
+
+def test_busy_report_names_the_oldest_pytest_controllers_and_skips_workers(tmp_path):
+    def fake(pid, cmd):
+        d = tmp_path / str(pid)
+        d.mkdir()
+        (d / "cmdline").write_bytes("\0".join(cmd).encode())
+    fake(11, ["python3", "-m", "pytest", "-q", "-n", "3", "tests"])
+    fake(12, ["[pytest-xdist running] tests/test_x.py"])
+    fake(13, ["bash", "-c", "python3 -m pytest tests"])
+    fake(14, ["timeout", "580", "python3", "-m", "pytest", "tests/a.py"])
+    (tmp_path / "self").mkdir()
+    report = plugin.busy_report(proc=str(tmp_path))
+    assert "pid 11" in report and "-m pytest -q -n 3" in report
+    assert "pid 12" not in report and "pid 13" not in report and "pid 14" not in report
+
+
+def test_busy_report_is_empty_where_proc_is_missing(tmp_path):
+    assert plugin.busy_report(proc=str(tmp_path / "absent")) == ""
+
+
+def test_unverified_message_is_actionable_and_never_a_pass():
+    msg = plugin.unverified_message(90, "no 1 free permit(s)", "58m pid 1: python3 -m pytest -n 3 tests")
+    assert msg.startswith("UNVERIFIED:") and "Held by: 58m pid 1" in msg and "ship the change" in msg
+    assert "Held by" not in plugin.unverified_message(90, "x", "")
+
+
 def session(**option):
     return SimpleNamespace(config=SimpleNamespace(option=SimpleNamespace(**option)))
 
