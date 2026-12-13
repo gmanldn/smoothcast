@@ -679,6 +679,7 @@ py-modules = [
     "version_parse",
     "video_policy",
     "video_settings",
+    "video_signal",
     "visual_diff",
     "volume_ceiling",
     "wake_on_lan",
