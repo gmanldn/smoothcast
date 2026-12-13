@@ -361,6 +361,8 @@ py-modules = [
     "mesh_visibility",
     "mesh_vote_protocol",
     "mini_player",
+    "mix_branding",
+    "mix_history",
     "mix_projects",
     "movie_poll",
     "mp4_index",
