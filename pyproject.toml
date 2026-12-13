@@ -615,6 +615,7 @@ py-modules = [
     "settings",
     "settings_catalog",
     "share_ledger",
+    "share_ledger_transfer",
     "share_target",
     "shortcut_map",
     "shutdown_plan",
