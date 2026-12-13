@@ -2921,6 +2921,32 @@ def test_room_rename_requires_persistence_confirmation(rig, monkeypatch):
     assert status == 200 and decode(body)["room"]["name"] == "Widget"
 
 
+def test_room_rename_releases_its_save_lock_before_replying(rig, monkeypatch):
+    """The client sees a reply the instant it is sent: an immediate retry must not meet a held lock."""
+    status, data, cookie = login(rig, name="Owner")
+    assert status == 200
+    held_at_reply = []
+    real_error, real_send = portal._Handler._error, portal._Handler._send
+
+    def error(self, *args, **kwargs):
+        held_at_reply.append(rig.server._room_rename_lock.locked())
+        return real_error(self, *args, **kwargs)
+
+    def send(self, *args, **kwargs):
+        held_at_reply.append(rig.server._room_rename_lock.locked())
+        return real_send(self, *args, **kwargs)
+
+    monkeypatch.setattr(portal._Handler, "_error", error)
+    monkeypatch.setattr(portal._Handler, "_send", send)
+    for confirms, expected in ((False, 503), (True, 200)):
+        held_at_reply.clear()
+        monkeypatch.setattr(rig.server, "confirm_room_name", lambda name, ok=confirms: ok)
+        status, _, _ = rig.request("POST", "/api/room/rename", {"name": "Widget"},
+                                   cookie=cookie, csrf=data["csrf"], origin=f"http://{rig.host}")
+        assert status == expected
+        assert held_at_reply and not any(held_at_reply), (expected, held_at_reply)
+
+
 def test_room_rename_refuses_concurrent_save_without_dispatch(rig):
     status, data, cookie = login(rig, name="Owner")
     assert status == 200
