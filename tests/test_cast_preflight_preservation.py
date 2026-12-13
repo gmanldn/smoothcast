@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import pathlib
 
+import pytest
+
 from async_jobs import UserFacingError
 import textwrap
 import threading
@@ -226,7 +228,11 @@ def test_incompatible_dlna_formats_preserve_previous_cast(monkeypatch):
     assert "no supported MP4 or MPEG-TS" in w.toast.call_args.args[0]
 
 
-def test_manual_master_eq_on_dlna_is_refused_before_handoff(monkeypatch):
+@pytest.mark.parametrize("overrides", [
+    {"strip_mode": "manual", "strip_bass": 4.0},
+    {"eq_preset": "speech"},  # saved EQ alone also needs the encoder (#6224)
+])
+def test_manual_master_eq_on_dlna_is_refused_before_handoff(monkeypatch, overrides):
     """#6264: manual tone/trim needs the Cast encoder; DLNA must not silently ignore it."""
     import audio_delay
     import subtitle_delay
@@ -252,7 +258,7 @@ def test_manual_master_eq_on_dlna_is_refused_before_handoff(monkeypatch):
     w._dlna_renderer = mock.Mock(return_value=renderer)
     w.np_meta = mock.Mock()
     w._closing = False
-    w.cfg.update(direct=True, audio="original", strip_mode="manual", strip_bass=4.0)
+    w.cfg.update(direct=True, audio="original", **overrides)
     previous.stop = mock.Mock()
     monkeypatch.setattr(streamer, "ffprobe", lambda path, **_kwargs: object())
     monkeypatch.setattr(streamer, "require_compatible_ffmpeg", lambda: None)
