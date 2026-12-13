@@ -1,12 +1,15 @@
 """Bounded colour adjustments for encoded video (SC-103).
 
-Pure functions: do not import GTK, start an encoder or read user media.
+Colour helpers are pure; the explicit enhancement capability check runs only
+synthetic frames. No GTK or user-media access.
 All four controls are neutral by default, so existing pictures stay unchanged.
 """
 from __future__ import annotations
 
 import math
+import subprocess
 from collections.abc import Mapping
+from dataclasses import dataclass
 
 CONFIG_KEY = "picture_by_file"
 
@@ -90,3 +93,55 @@ def filters(config: Mapping[str, object] | None) -> list[str]:
     if hue != 0.0:
         chain.append(f"hue=h={hue:g}")
     return chain
+
+
+# Fixed, conservative CPU graphs. Denoise before deband and sharpen last.
+_ENHANCEMENT_FILTERS = {
+    "sharpen": "unsharp=5:5:0.35:5:5:0",
+    "denoise": "hqdn3d=1.5:1.0:2.0:1.5",
+    "deband": "deband=1thr=0.012:2thr=0.012:3thr=0.012:4thr=0.012:range=8:direction=0",
+}
+ENHANCEMENT_PRESETS = {
+    "off": (),
+    "sharpen": ("sharpen",),
+    "denoise": ("denoise",),
+    "deband": ("deband",),
+    "restore": ("denoise", "deband", "sharpen"),
+}
+
+
+@dataclass(frozen=True)
+class EnhancementPlan:
+    """A CPU graph that passed a synthetic smoke check, or explicit bypass."""
+
+    filters: tuple[str, ...] = ()
+    reason: str = ""
+
+
+def enhancement_plan(preset: object, ffmpeg: str | None) -> EnhancementPlan:
+    """Probe the exact selected graph off-thread, before committing to conversion.
+
+    Never opens user media, starts a receiver or treats a listed filter as proof.
+    A smoke pass is not a guarantee for arbitrary pixel formats or hardware.
+    Call only for an explicit requested preset, not for UI polling.
+    """
+    if not isinstance(preset, str) or preset not in ENHANCEMENT_PRESETS:
+        return EnhancementPlan(reason="Unknown picture enhancement preset")
+    if preset == "off":
+        return EnhancementPlan()
+    if not ffmpeg:
+        return EnhancementPlan(reason="FFmpeg unavailable; enhancement bypassed")
+    chain = tuple(_ENHANCEMENT_FILTERS[name] for name in ENHANCEMENT_PRESETS[preset])
+    try:
+        result = subprocess.run(
+            [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-filter_threads", "1",
+             "-f", "lavfi", "-i", "testsrc2=size=128x96:rate=24", "-frames:v", "4",
+             "-vf", ",".join(chain), "-an", "-f", "null", "-"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            timeout=5, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return EnhancementPlan(reason="Enhancement capability check failed; bypassed")
+    if result.returncode:
+        return EnhancementPlan(reason="Enhancement graph unsupported; bypassed")
+    return EnhancementPlan(filters=chain)
