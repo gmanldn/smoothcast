@@ -334,6 +334,9 @@ def test_diagnostics_preview_is_host_only_bounded_and_redacted(monkeypatch, tmp_
     guest = _Handler(host=False)
     hm.diagnostics_preview_response(guest)
     assert guest.errors == [(403, "Only the host computer can use this")] and not guest.sent
+    # The bundle size depends on the machine (a Windows runner's environment alone can pass the
+    # default cap), so "not truncated" is asserted against a cap no bundle reaches.
+    monkeypatch.setattr(diagnostics_preview, "PREVIEW_MAX_CHARS", 10_000_000)
     host = _Handler()
     hm.diagnostics_preview_response(host)
     (status, body), = host.sent
