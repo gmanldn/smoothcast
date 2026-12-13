@@ -375,3 +375,30 @@ def test_eq_bands_survive_config_sanitising_and_damage_is_dropped():
     good = parametric_eq.clamp(parametric_eq.PRESETS["speech"][1])
     assert config_control.sanitise_config({"eq_bands": good}, config_defaults.DEFAULTS)["eq_bands"] == good
     assert config_control.sanitise_config({"eq_bands": [{"freq": 1}]}, config_defaults.DEFAULTS)["eq_bands"] == []
+
+
+@pytest.mark.parametrize("gain,expected", [(0.06, -1.0), (0.14, -1.0), (0.16, -2.0), (0.25, -2.0)])
+def test_headroom_uses_emitted_gain_precision_for_stacked_fractional_bands(gain, expected):
+    bands = [eq.band("peak", 1000, gain, 1)] * 10
+    assert eq.headroom_db("custom", bands) == expected
+    assert eq.filter_args("custom", bands)[0] == f"volume={expected:.1f}dB"
+    assert abs(eq.response_db([1000], "custom", bands)[0]) < 0.001
+    assert bands[0]["gain"] == gain  # editor/persistence retain the requested value
+
+
+def test_response_matches_exact_quantised_frequency_gain_and_q():
+    raw = [eq.band("peak", 1000.049, 3.249, 9.9994), eq.band("highpass", 71.249, 0, 0.70749)]
+    raw += [eq.band(on=False)] * 4
+    emitted = [eq.band("peak", 1000.0, 3.2, 9.999), eq.band("highpass", 71.2, 0, 0.707)]
+    emitted += [eq.band(on=False)] * 4
+    assert eq.filter_args("custom", raw) == eq.filter_args("custom", emitted)
+    assert eq.response_db(SWEEP, "custom", raw) == eq.response_db(SWEEP, "custom", emitted)
+
+
+@needs_ffmpeg
+def test_fractional_stacked_boost_is_compensated_in_real_decoded_audio():
+    bands = [eq.band("peak", 1000, 0.06, 1)] * 10
+    chain = eq.filter_args("custom", bands)
+    assert abs(_gain_db(chain, 1000)) < 0.05
+    # Mutation control: previous preamp used raw gains, leaving +0.4 dB.
+    assert _gain_db(["volume=-0.6dB", *chain[1:]], 1000) > 0.3
