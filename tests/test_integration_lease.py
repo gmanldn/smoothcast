@@ -517,10 +517,8 @@ def test_ticket_fetch_batches_refs_and_rejects_moved_head(monkeypatch):
 
     def git(*args):
         calls.append(args)
-        if args == ("rev-parse", "refs/sc-integration/candidate"):
-            return head
-        if args == ("rev-parse", "origin/develop"):
-            return base
+        if args == ("rev-parse", "refs/sc-integration/candidate", "refs/remotes/origin/develop"):
+            return f"{head}\n{base}"
         assert args[:4] == ("fetch", "--atomic", "--no-tags", "origin")
         assert args[4:] == ("+refs/heads/develop:refs/remotes/origin/develop",
                             f"+refs/heads/{branch}:refs/sc-integration/candidate")
@@ -528,7 +526,7 @@ def test_ticket_fetch_batches_refs_and_rejects_moved_head(monkeypatch):
 
     monkeypatch.setattr(q, "git", git)
     assert q.refresh_ticket(branch, head) == base
-    assert sum(args[0] == "fetch" for args in calls) == 1
+    assert [args[0] for args in calls] == ["fetch", "rev-parse"]
     with pytest.raises(q.Refused, match="head changed"):
         q.refresh_ticket(branch, "c" * 40)
     with pytest.raises(q.Refused, match="managed ticket"):
@@ -1190,3 +1188,67 @@ def test_lease_remote_deletion_never_reuses_local_commit(clones, monkeypatch):
     assert q.lease_acquire("host-b:2", now=1001)
     new, data = q.lease_read()
     assert new != old and data["holder"] == "host-b:2"
+
+
+@pytest.mark.parametrize("result", ["", "a" * 40, "b" * 40 + "\ninvalid",
+                                   "\n".join(["b" * 40, "a" * 40, "c" * 40])])
+def test_batched_ticket_readback_refuses_bad_output(monkeypatch, result):
+    monkeypatch.setattr(q, "git", lambda *args: "" if args[0] == "fetch" else result)
+    with pytest.raises(q.Refused):
+        q.refresh_ticket("sc/issue-42-work", "b" * 40)
+
+
+def test_commit_tree_batches_parent_dates(monkeypatch):
+    parents = ["a" * 40, "b" * 40]
+    calls = []
+
+    def git(*args, **kwargs):
+        calls.append(args)
+        if args[0] == "show":
+            assert args == ("show", "-s", "--format=%ct", "--no-walk=unsorted", *parents)
+            return "120\n100"
+        assert args == ("commit-tree", "c" * 40, "-p", parents[0],
+                        "-p", parents[1], "-m", "fixture")
+        assert kwargs["env"]["GIT_COMMITTER_DATE"] == "@120 +0000"
+        assert kwargs["env"]["GIT_AUTHOR_DATE"] == "@120 +0000"
+        return "d" * 40
+
+    monkeypatch.setattr(q, "git", git)
+    assert q.commit_tree("c" * 40, parents, "fixture") == "d" * 40
+    assert [args[0] for args in calls] == ["show", "commit-tree"]
+
+
+@pytest.mark.parametrize("result", ["", "120", "120\ninvalid", "120\n100\n90"])
+def test_commit_tree_refuses_incomplete_parent_dates(monkeypatch, result):
+    def git(*args, **kwargs):
+        assert args[0] == "show"
+        return result
+
+    monkeypatch.setattr(q, "git", git)
+    with pytest.raises(q.Refused):
+        q.commit_tree("c" * 40, ["a" * 40, "b" * 40], "fixture")
+
+
+@pytest.mark.parametrize("trees,valid", [("e" * 40 + "\n" + "e" * 40, True),
+                                        ("e" * 40 + "\n" + "f" * 40, False),
+                                        ("e" * 40, False), ("invalid\ninvalid", False),
+                                        ("\n".join(["e" * 40] * 3), False)])
+def test_exact_readback_batches_tree_lookup(monkeypatch, trees, valid):
+    base, candidate, merged = "a" * 40, "b" * 40, "c" * 40
+    calls = []
+
+    def git(*args):
+        calls.append(args)
+        if args[0] == "rev-list":
+            return f"{merged} {base} {candidate}"
+        assert args == ("rev-parse", merged + "^{tree}", candidate + "^{tree}")
+        return trees
+
+    monkeypatch.setattr(q, "ancestor", lambda *args: True)
+    monkeypatch.setattr(q, "git", git)
+    if valid:
+        assert q.exact_merge_readback(base, candidate, merged)
+    else:
+        with pytest.raises(q.MutationUncertain):
+            q.exact_merge_readback(base, candidate, merged)
+    assert [args[0] for args in calls] == ["rev-list", "rev-parse"]
