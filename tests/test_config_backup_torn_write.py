@@ -28,6 +28,7 @@ def test_enospc_mid_backup_leaves_no_torn_backup_and_a_retry_succeeds(tmp_path, 
     cfg = tmp_path / "config.json"
     cfg.write_bytes(ORIGINAL)
     monkeypatch.setattr(shutil, "_USE_CP_SENDFILE", False, raising=False)  # force the copyfileobj path
+    monkeypatch.setattr(shutil, "_HAS_FCOPYFILE", False, raising=False)  # macOS: skip the fcopyfile fast path too
     monkeypatch.setattr(shutil, "copyfileobj", enospc_after_half(shutil.copyfileobj))
     assert config_control._backup(cfg, "schema1") is False
     target = tmp_path / "config.json.schema1.bak"
