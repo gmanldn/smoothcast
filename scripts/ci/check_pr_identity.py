@@ -35,44 +35,92 @@ class TestRemoval(VersionHistoryError):
     """Deterministic rejection, unlike timeouts or incomplete object reads."""
 
 
+def _test_blob_batch(read, objects):
+    """Read exact immutable test blobs within the existing aggregate byte budget."""
+    sizes = []
+    total = 0
+    for offset in range(0, len(objects), 128):
+        batch = objects[offset:offset + 128]
+        data = ("\n".join(batch) + "\n").encode("ascii")
+        rows = read("cat-file", "--batch-check", data=data).splitlines()
+        if len(rows) != len(batch):
+            raise VersionHistoryError("incomplete test blob metadata")
+        for oid, row in zip(batch, rows):
+            fields = row.split()
+            if (len(fields) != 3 or fields[0] != oid.encode("ascii")
+                    or fields[1] != b"blob" or not fields[2].isdigit()):
+                raise VersionHistoryError("invalid test blob metadata")
+            size = int(fields[2])
+            total += size
+            if size > 2 * 1024 * 1024 or total > 8 * 1024 * 1024:
+                raise VersionHistoryError("test retention audit exceeded size budget")
+            sizes.append(size)
+
+    blobs = []
+    for offset in range(0, len(objects), 128):
+        batch = objects[offset:offset + 128]
+        data = ("\n".join(batch) + "\n").encode("ascii")
+        raw = read("cat-file", "--batch", data=data)
+        cursor = 0
+        for oid, size in zip(batch, sizes[offset:offset + len(batch)]):
+            header = f"{oid} blob {size}\n".encode("ascii")
+            if raw[cursor:cursor + len(header)] != header:
+                raise VersionHistoryError("invalid test blob header")
+            cursor += len(header)
+            stop = cursor + size
+            if raw[stop:stop + 1] != b"\n":
+                raise VersionHistoryError("incomplete test blob payload")
+            blobs.append(raw[cursor:stop])
+            cursor = stop + 1
+        if cursor != len(raw):
+            raise VersionHistoryError("unexpected test blob payload")
+    return blobs
+
+
 def preserve_tests(base: str, head: str) -> None:
     """Bounded immutable-object retention check; no checkout or test execution."""
     deadline = time.monotonic() + 5
 
-    def read(*args):
+    def read(*args, data=None):
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise VersionHistoryError("test retention audit exceeded time budget")
         try:
-            return subprocess.run(["git", *args], capture_output=True, check=True,
-                                  timeout=remaining).stdout
+            return subprocess.run(["git", *args], input=data, capture_output=True,
+                                  check=True, timeout=remaining).stdout
         except (OSError, subprocess.SubprocessError) as exc:
             raise VersionHistoryError("test retention audit incomplete") from exc
 
-    fields = read("diff", "--name-status", "-z", "--no-renames", "--diff-filter=DMT",
+    fields = read("diff", "--raw", "--no-abbrev", "-z", "--no-renames", "--diff-filter=DMT",
                   base, head, "--", "tests/").split(b"\0")
     if fields.pop() != b"" or len(fields) % 2:
         raise VersionHistoryError("invalid test retention diff")
-    total = 0
-    for status, raw in zip(fields[::2], fields[1::2]):
+    paths = []
+    objects = []
+    for metadata, raw in zip(fields[::2], fields[1::2]):
         path = raw.decode("utf-8")
         name = PurePosixPath(path).name
         if not name.endswith(".py") or not (name.startswith("test_") or name.endswith("_test.py")):
             continue
-        if status != b"M":
+        fields = metadata.split()
+        if len(fields) != 5 or not fields[0].startswith(b":"):
+            raise VersionHistoryError("invalid test retention diff metadata")
+        if fields[4] != b"M":
             raise TestRemoval(f"test module removed or changed type: {path}")
-        trees = []
-        for sha in (base, head):
-            obj = f"{sha}:{path}"
-            size = int(read("cat-file", "-s", obj))
-            total += size
-            if size > 2 * 1024 * 1024 or total > 8 * 1024 * 1024:
-                raise VersionHistoryError("test retention audit exceeded size budget")
-            try:
-                trees.append(_test_nodes(ast.parse(read("show", obj), filename=path)))
-            except (SyntaxError, ValueError) as exc:
-                raise VersionHistoryError(f"invalid test source: {path}") from exc
-        lost = trees[0] - trees[1]
+        pair = [field.decode("ascii") for field in fields[2:4]]
+        if any(not SHA.fullmatch(oid) for oid in pair):
+            raise VersionHistoryError("invalid test blob identity")
+        paths.append(path)
+        objects.extend(pair)
+
+    blobs = _test_blob_batch(read, objects)
+    for index, path in enumerate(paths):
+        try:
+            before, after = (_test_nodes(ast.parse(blob, filename=path))
+                             for blob in blobs[2 * index:2 * index + 2])
+        except (SyntaxError, ValueError) as exc:
+            raise VersionHistoryError(f"invalid test source: {path}") from exc
+        lost = before - after
         if lost:
             raise TestRemoval(f"test scopes removed: {path}: {', '.join(sorted(lost))}")
 
