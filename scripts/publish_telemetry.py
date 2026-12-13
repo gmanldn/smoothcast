@@ -322,6 +322,50 @@ def reserve_attempt(state_path, *, now=None, interval=MIN_INTERVAL):
     return allowed
 
 
+STANDARD_ROOT_NAMES = ("smoothcast", "SmoothCast")  # canonical first, retired legacy second
+
+
+def resolve_install_root(explicit=None, *, home=None):
+    """Resolve the installed tree each cycle; legacy unit roots migrate, custom roots do not."""
+    base = Path(home) if home is not None else Path.home()
+    opt = base / ".local" / "opt"
+    candidates = [opt / name for name in STANDARD_ROOT_NAMES]
+    if explicit is not None:
+        explicit = Path(explicit)
+        if (explicit / "sc.py").is_file():
+            return explicit
+        if explicit not in candidates:
+            raise ValueError("explicit installation root is not a SmoothCast tree")
+    for root in candidates:
+        if (root / "sc.py").is_file():
+            return root
+    raise ValueError("no standard SmoothCast installation found")
+
+
+UNIT_TEMPLATE = """[Unit]
+Description=SmoothCast enrolled runner telemetry
+StartLimitIntervalSec=600
+StartLimitBurst=10
+
+[Service]
+Type=simple
+ExecStart="{python}" "{script}" --publish --standard-root --interval 60
+Restart=on-failure
+RestartSec=60
+WatchdogSec=900
+
+[Install]
+WantedBy=default.target
+"""
+
+
+def render_unit(python, script):
+    """User unit that re-resolves the install root every run; no secrets or home paths."""
+    if any(c in f"{python}{script}" for c in '"\\\n\r%$'):
+        raise ValueError("unsafe unit path")
+    return UNIT_TEMPLATE.format(python=python, script=script)
+
+
 def selected_database(db=None, install_root=None):
     if install_root is not None:
         root = Path(install_root).resolve()
@@ -396,12 +440,18 @@ def main():
     target = parser.add_mutually_exclusive_group()
     target.add_argument("--db", type=Path)
     target.add_argument("--install-root", type=Path, help="stable installed root, not publisher checkout")
+    target.add_argument("--standard-root", action="store_true",
+                        help="resolve ~/.local/opt/smoothcast (legacy SmoothCast fallback) each run")
     parser.add_argument("--interval", type=int, default=MIN_INTERVAL,
                         help="publish interval in seconds; 60..900, shorter only for enrolled explicit target")
     parser.add_argument("--log", type=Path)
     parser.add_argument("--state", type=Path, help="override private attempt state path")
     args = parser.parse_args()
     try:
+        if args.standard_root:
+            args.install_root = resolve_install_root()
+        elif args.install_root is not None:
+            args.install_root = resolve_install_root(args.install_root)
         explicit = args.db is not None or args.install_root is not None
         db = selected_database(args.db, args.install_root)
         if args.enroll:

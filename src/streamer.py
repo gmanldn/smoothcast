@@ -35,6 +35,7 @@ from media_probe_runner import (
 
 import audio_chain
 import dialogue_compressor
+import parametric_eq
 import audio_copy
 import audio_downmix
 import cache_policy
@@ -283,8 +284,14 @@ def audio_filters(profile: str, gain_db: float = 0.0,
 
 def dialogue_preset(audio: settings.AudioSettings | None) -> dict | None:
     """Resolve an explicit preset; None retains the original multiband chain."""
-    name = audio.compressor_preset if audio is not None else "legacy"
-    return dialogue_compressor.settings_for(name) if name in dialogue_compressor.PRESETS else None
+    return audio.compressor_values() if audio is not None else None  # preset or Custom (#6225)
+
+
+def eq_filters(audio: settings.AudioSettings | None) -> list[str]:
+    """Saved parametric EQ; empty for flat, bypassed or absent settings (#6224)."""
+    if audio is None:
+        return []
+    return parametric_eq.filter_args(audio.eq_preset, audio.eq_curve(), audio.eq_bypass)
 
 
 def master_strip_filters(audio: settings.AudioSettings | None) -> list[str]:
@@ -302,13 +309,32 @@ def master_strip_filters(audio: settings.AudioSettings | None) -> list[str]:
     return parts
 
 
+def _audio_snapshot(audio: settings.AudioSettings) -> dict:
+    """Scalar Custom compressor and EQ values for the session snapshot."""
+    values = {dialogue_compressor.config_key(name): float(value)
+              for name, value in audio.compressor_custom}
+    values.update(compressor_preset=audio.compressor_preset, eq_preset=audio.eq_preset, eq_bypass=audio.eq_bypass,
+                  eq_bands=json.dumps(audio.eq_curve(), separators=(",", ":")))
+    return {key: value for key, value in values.items() if key in SessionState.__dataclass_fields__}
+
+
+def _saved_eq_bands(state) -> list | None:
+    try:
+        bands = json.loads(getattr(state, "eq_bands", "") or "null")
+    except ValueError:
+        return None
+    return bands if isinstance(bands, list) else None
+
+
 def state_master_strip(state) -> settings.AudioSettings:
     """Revalidate the saved scalar snapshot; never execute stored filter text."""
     return settings.AudioSettings.from_config({
         key: getattr(state, key, default) for key, default in (
             ("strip_mode", "autogain"), ("strip_bass", 0.0), ("strip_mid", 0.0),
-            ("strip_top", 0.0), ("strip_trim", 0.0), ("compressor_preset", "legacy"))
-    })
+            ("strip_top", 0.0), ("strip_trim", 0.0), ("compressor_preset", "legacy"),
+            *((dialogue_compressor.config_key(name), None) for name in dialogue_compressor.RANGES),
+            ("eq_preset", "flat"), ("eq_bypass", False))
+    } | {"eq_bands": _saved_eq_bands(state)})
 
 
 def state_loudness(state) -> str:
@@ -1621,6 +1647,17 @@ class SessionState:
     strip_top: float = 0.0
     strip_trim: float = 0.0
     compressor_preset: str = "legacy"
+    compressor_threshold_db: float = 0.0  # Custom compressor values (#6225); read only for "custom"
+    compressor_ratio: float = 1.0
+    compressor_attack_ms: float = 20.0
+    compressor_release_ms: float = 250.0
+    compressor_knee_db: float = 0.0
+    compressor_mix: float = 1.0
+    compressor_makeup_db: float = 0.0
+    compressor_output_gain_db: float = 0.0
+    eq_preset: str = "flat"
+    eq_bypass: bool = False
+    eq_bands: str = ""  # JSON text of the custom curve; revalidated, never executed
 
 
 def load_session() -> SessionState | None:
@@ -1759,7 +1796,7 @@ class Session:
         saved_audio = state_master_strip(state)
         self.audio_chain = (audio_filters(state.audio, state.audio_gain_db, state.audio_loudness,
                                           dialogue_preset(saved_audio))
-                            + master_strip_filters(saved_audio))
+                            + eq_filters(saved_audio) + master_strip_filters(saved_audio))
         def recovered(pid: int, role: str, created_at: float):
             if (type(created_at) not in (int, float)
                     or not math.isfinite(created_at) or created_at <= 0
@@ -2387,7 +2424,7 @@ class Session:
     ) -> None:
         self.cancelled_load_stopped = False
         strip = master_strip or settings.AudioSettings()
-        master_filters = master_strip_filters(strip)
+        master_filters = eq_filters(strip) + master_strip_filters(strip)  # EQ before the strip limiter
         if not device.strip():
             raise StreamError(castctl.NO_DEVICE_MESSAGE)
         if cancel is not None and cancel.is_set():
@@ -2754,7 +2791,7 @@ class Session:
             music_autogain_measured=music_analysis is not None,
             strip_mode=strip.strip_mode, strip_bass=strip.strip_bass,
             strip_mid=strip.strip_mid, strip_top=strip.strip_top, strip_trim=strip.strip_trim,
-            compressor_preset=strip.compressor_preset,
+            **_audio_snapshot(strip),
             audio_track_index=audio_track_index,
             subs=str(subs_file or ""), burn_subs=burn_subs,
             embedded_subtitle_index=(embedded_subtitle_index if embedded_subtitle_index is not None else -1),

@@ -185,7 +185,23 @@ def _local_console() -> str:
         '<label for="videoLocalAspect">Viewport<select id="videoLocalAspect" data-video-local="localPictureAspect" disabled '
         'title="Changes the local frame shape, useful for classic or cinema footage.">'
         '<option value="16:9">16:9</option><option value="4:3">4:3</option>'
-        '<option value="21:9">21:9</option></select></label></div></section>'
+        '<option value="21:9">21:9</option></select></label></div>'
+        '<div class="video-tools" aria-label="Local picture reset">'
+        '<button id="videoLocalReset" type="button" class="secondary" disabled '
+        'title="Restore local colour, image fit and viewport; the TV is unchanged.">Reset local picture</button></div>'
+        '<h4>Local playback inspection</h4>'
+        '<div class="video-tools" aria-label="Local playback inspection">'
+        '<button id="videoLocalBack" type="button" class="secondary" disabled '
+        'title="Seek back 10 seconds on this device only.">−10 s</button>'
+        '<button id="videoLocalFramePrev" type="button" class="secondary" disabled '
+        'title="Pause and seek back 33 milliseconds; not an exact source frame.">−33 ms</button>'
+        '<button id="videoLocalFrameNext" type="button" class="secondary" disabled '
+        'title="Pause and seek forward 33 milliseconds; not an exact source frame.">+33 ms</button>'
+        '<button id="videoLocalForward" type="button" class="secondary" disabled '
+        'title="Seek forward 10 seconds on this device only.">+10 s</button></div>'
+        '<div class="video-local-grid"><label for="videoLocalRate">Playback speed'
+        '<select id="videoLocalRate" disabled title="Change local playback speed only; slower speeds help inspect motion.">'
+        '</select></label></div></section>'
     )
 
 
@@ -221,13 +237,23 @@ SCRIPT = r"""<script>
   const looks=[...panel.querySelectorAll("[data-video-look]")];
   const status=get("videoSettingsStatus"),reset=get("videoReset"),host=get("hostSettingsControls");
   const video=get("localPreviewVideo"),picture=get("localPicture");
+  const actions=[
+    ["videoLocalReset","localPictureReset"],["videoLocalBack","localPreviewBack"],
+    ["videoLocalFramePrev","localPreviewFramePrev"],["videoLocalFrameNext","localPreviewFrameNext"],
+    ["videoLocalForward","localPreviewForward"]
+  ].map(([mine,real])=>[get(mine),get(real)]);
+  const rate=get("videoLocalRate"),realRate=get("localPreviewRate");
+  if(rate&&realRate)rate.replaceChildren(...Array.from(realRate.options,o=>o.cloneNode(true)));
+  const colourNames=["Brightness","Contrast","Saturation","Hue"];
+  const presets={neutral:[0,1,1,0],cinema:[0,1.1,0.9,0],vivid:[0.05,1.1,1.2,0],night:[-0.1,0.9,0.9,0],mono:[0,1,0,0]};
   const text=(node,value)=>{if(node&&node.textContent!==value)node.textContent=value};
   const flag=(node,name,value)=>{if(node&&node[name]!==value)node[name]=value};
   const fire=(node,type)=>node.dispatchEvent(new Event(type,{bubbles:true}));
   const source=mine=>get(mine.dataset.videoMirror);
   const authorized=real=>!!host&&!host.hidden&&!!real&&!real.disabled&&!!real.dataset.bound;
   const localActive=()=>!!video&&!video.hidden;
-  const localReady=()=>localActive()&&!!picture&&!picture.hidden&&video.videoWidth>0;
+  const localReady=()=>localActive()&&!!picture&&!picture.hidden&&video.videoWidth>0&&!video.error;
+  const actionReady=real=>localReady()&&!!real&&!real.disabled;
   const seconds=value=>Number.isFinite(value)&&value>=0?value.toFixed(1)+" s":"Unavailable";
   function mediaRange(key,position){
     if(!Number.isFinite(position)||position<0)return null;
@@ -282,6 +308,9 @@ SCRIPT = r"""<script>
       text(get(mine.id+"Value"),ready&&real?real.value:"—");
     }
     for(const button of looks)flag(button,"disabled",!ready);
+    for(const [mine,real] of actions)flag(mine,"disabled",!actionReady(real));
+    flag(rate,"disabled",!actionReady(realRate));
+    if(rate&&realRate&&document.activeElement!==rate)flag(rate,"value",realRate.value);
     const active=localActive(),metadata=active&&video.readyState>=1&&!video.error;
     const quality=ready&&!video.error?frameQuality():null;
     let stats="Start Play Locally in Live to enable picture controls.";
@@ -334,15 +363,26 @@ SCRIPT = r"""<script>
     real.value=mine.value;fire(real,mine.type==="range"?"input":"change");request();
   }
   for(const mine of local)mine.addEventListener(mine.type==="range"?"input":"change",()=>changeLocal(mine));
-  const presets={neutral:[0,1,1,0],cinema:[0,1.1,0.9,0],vivid:[0.05,1.1,1.2,0],night:[-0.1,0.9,0.9,0],mono:[0,1,0,0]};
   for(const button of looks)button.addEventListener("click",()=>{
     if(!localReady()||button.disabled)return;
     const values=presets[button.dataset.videoLook];
     if(!values)return;
-    local.filter(m=>m.type==="range").forEach((m,i)=>{m.value=String(values[i]);changeLocal(m)});
+    colourNames.forEach((name,i)=>{
+      const mine=local.find(m=>m.dataset.videoLocal==="localPicture"+name);
+      if(mine){mine.value=String(values[i]);changeLocal(mine)}
+    });
+  });
+  for(const [mine,real] of actions)mine?.addEventListener("click",()=>{
+    if(!shown()||mine.disabled||!actionReady(real))return;
+    real.click();request();
+  });
+  rate?.addEventListener("change",()=>{
+    if(!shown()||rate.disabled||!actionReady(realRate)||
+        !Array.from(realRate.options).some(o=>o.value===rate.value&&!o.disabled))return;
+    realRate.value=rate.value;fire(realRate,"change");request();
   });
   const watch=new MutationObserver(request);
-  for(const node of [host,picture,video])if(node)watch.observe(node,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:["hidden","disabled"]});
+  for(const node of [host,picture,video,realRate,...actions.map(([,real])=>real)])if(node)watch.observe(node,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:["hidden","disabled"]});
   if(host){host.addEventListener("input",request,true);host.addEventListener("change",request,true)}
   if(picture){picture.addEventListener("input",request,true);picture.addEventListener("change",request,true)}
   if(video)for(const event of ["loadstart","loadedmetadata","loadeddata","canplay","emptied","timeupdate","ratechange","resize","progress","waiting","stalled","playing","pause","seeking","seeked","ended","durationchange","error"])video.addEventListener(event,request);

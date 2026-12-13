@@ -23,6 +23,7 @@ from typing import cast
 
 import settings_catalog
 import dialogue_compressor
+import parametric_eq
 
 # Built on the SmoothCast computer; no browser control exists yet.
 NOT_YET = (
@@ -91,7 +92,7 @@ STYLE = r"""<style>
 #audioPanel .audio-workspace{display:grid;grid-template-columns:minmax(0,1203fr) minmax(12rem,289fr);grid-template-areas:"tone master" "voice master" "settings settings";gap:var(--sc-space-md);align-items:stretch;margin:var(--sc-space-md) 0 0}
 #audioPanel #audioShaping:not([hidden]),#audioPanel #audioShapingRest:not([hidden]){display:contents}
 #audioPanel .audio-settings{grid-area:settings;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,20rem),1fr));gap:var(--sc-space-md);align-items:stretch;min-width:0}
-#audioPanel .audio-console,#audioPanel .audio-card{margin:0;min-width:0;border-color:var(--entry-outline);box-shadow:0 0 .6rem color-mix(in srgb,var(--entry-outline) 18%,transparent);background:linear-gradient(145deg,color-mix(in srgb,var(--entry-outline) 7%,var(--card)),var(--card) 60%)}
+#audioPanel .audio-console,#audioPanel .audio-card{margin:0;min-width:0;border:1px solid var(--line);border-radius:var(--sc-radius-md);box-shadow:none;background:var(--card)}
 #audioPanel .audio-console{grid-area:master;display:flex;flex-direction:column;align-items:stretch;justify-content:space-between}
 #audioPanel .audio-card[aria-labelledby=audioToneHeading]{grid-area:tone}
 #audioPanel .audio-card[aria-labelledby=audioVoiceHeading]{grid-area:voice}
@@ -122,7 +123,7 @@ STYLE = r"""<style>
 #audioPanel .audio-meter-peak{inset:auto 0 calc(var(--peak,0%) - 2px);height:2px;width:100%;background:var(--text)}
 #audioPanel .audio-meter.clipping .audio-meter-fill{background:linear-gradient(to top,var(--ok) 0 72%,var(--warn) 72% 92%,var(--danger) 92% 100%) bottom/100% var(--meter-height)}
 #audioPanel .audio-workspace:has(>#audioShaping[hidden]){grid-template-columns:minmax(0,1fr);grid-template-areas:"master" "settings"}
-@media(max-width:760px){#audioPanel .audio-workspace{grid-template-columns:minmax(0,1fr);grid-template-areas:"tone" "voice" "master" "settings"}#audioPanel .audio-meter{--meter-height:12rem}}
+@media(max-width:760px){#audioPanel .audio-card>h3 :is(span,strong),#audioPanel .audio-row-head strong,#audioPanel .audio-row-head label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#audioPanel .audio-workspace{grid-template-columns:minmax(0,1fr);grid-template-areas:"tone" "voice" "master" "settings"}#audioPanel .audio-meter{--meter-height:12rem}}
 @media(prefers-reduced-motion:reduce){#audioPanel .audio-meter-fill{transition:none}}
 @media(forced-colors:active){#audioPanel .audio-meter-fill{background:Highlight;mask-image:none}#audioPanel .audio-tone-grid{stroke:CanvasText}#audioPanel #audioToneGraph{color:Highlight}}
 
@@ -153,7 +154,7 @@ STYLE = r"""<style>
 # catalogue adds later and no card names still appears, under "More sound settings".
 CARDS = (
     ("audioToneHeading", "Channel EQ", "Master tone — select Manual to apply these fixed gain bands to the next Cast encode. Not a measured frequency response.",
-     ("strip_mode", "strip_bass", "strip_mid", "strip_top", "strip_trim")),
+     ("strip_mode", "strip_bass", "strip_mid", "strip_top", "strip_trim", "eq_preset", "eq_bypass")),
     ("audioVoiceHeading", "Dialog Compressor", "Select a Dialogue compressor preset, dialogue boost and loudness. Detailed custom dynamics controls are not available yet.",
      ("audio", "compressor_preset", "audio_gain", "audio_loudness", "music_autogain", "ducking_db")),
     ("audioLanguageHeading", "Audio Settings", "Which soundtrack and subtitles SmoothCast picks when a film has several.",
@@ -162,7 +163,7 @@ CARDS = (
 TONE_FADERS = ("strip_bass", "strip_mid", "strip_top", "strip_trim")
 # Everyday names inside the Tone card; Settings keeps the catalogue's fuller titles.
 PLAIN_TITLES = {"strip_mode": "Tone mode", "strip_bass": "Bass", "strip_mid": "Mid",
-                "strip_top": "Top (treble)", "strip_trim": "Trim (overall level)"}
+                "strip_top": "Top (treble)", "strip_trim": "Trim (overall level)", "eq_preset": "EQ preset", "eq_bypass": "Bypass EQ"}
 
 
 def shaping_keys() -> tuple[str, ...]:
@@ -255,6 +256,34 @@ def _tone_graph() -> str:
         '<div class="audio-tone-labels"><span>Bass</span><span>Mid</span><span>Treble</span></div></div>')
 
 
+_EQ_POINTS = tuple(round(20 * 1000 ** (i / 95), 3) for i in range(96))  # 20 Hz..20 kHz, log-spaced
+
+
+def _eq_paths() -> dict[str, str]:
+    """Per-preset SVG path of the real FFmpeg-equivalent response (headroom included)."""
+    paths = {}
+    for name in parametric_eq.PRESETS:
+        db = parametric_eq.response_db(_EQ_POINTS, name)
+        paths[name] = "M" + "L".join(
+            f"{i * 600 / 95:.1f} {60 - max(-15.0, min(15.0, v)) * 4:.1f}" for i, v in enumerate(db))
+    return paths
+
+
+def _eq_plot() -> str:
+    paths = "".join(f'<path data-eq-preset="{escape(name)}" d="{d}" hidden/>' for name, d in _eq_paths().items())
+    marks = "".join(f'<text x="{x}" y="118">{t}</text>' for x, t in
+                    ((0, "20"), (156, "100"), (300, "1k"), (444, "10k"), (586, "20k")))
+    return (
+        '<div class="audio-tone-display"><div class="audio-tone-axis" aria-hidden="true">'
+        '<span>+15 dB</span><span>0</span><span>−15 dB</span></div>'
+        '<svg id="audioEqPlot" viewBox="0 0 600 120" preserveAspectRatio="none" role="img" '
+        'aria-label="Channel EQ response, 20 hertz to 20 kilohertz, computed from the saved preset">'
+        '<path class="audio-tone-grid" d="M0 60H600 M156 0V120 M300 0V120 M444 0V120"/>'
+        f'<g id="audioEqCurves" fill="none" stroke="currentColor" stroke-width="2" vector-effect="non-scaling-stroke">{paths}</g>'
+        f'<g class="audio-dial-scale">{marks}</g></svg>'
+        '<div class="audio-tone-labels"><span>Hz</span><span id="audioEqReadout" role="status">Flat</span><span>Response with headroom</span></div></div>')
+
+
 def _dynamics_display() -> str:
     def bars(prefix, label):
         return (f'<div class="audio-dynamics-bank"><strong>{label}</strong>'
@@ -330,7 +359,7 @@ def _cards(settings: bool = False) -> str:
             extra = (f'<button id="audioToneReset" type="button" class="secondary" disabled '
                      f'data-audio-reset="{" ".join("audioSetting-" + key for key in TONE_FADERS if key in keys)}" '
                      'title="Set bass, mid, top and trim back to 0 dB">Reset to 0</button>')
-        graph = (_tone_graph() if heading == "audioToneHeading" else
+        graph = ((_tone_graph() + _eq_plot()) if heading == "audioToneHeading" else
                  (_dynamics_display() + _compressor_preset_readout()) if heading == "audioVoiceHeading" else "")
         out.append(f'<section class="audio-card" aria-labelledby="{heading}"><h3 id="{heading}">'
                    f'<span>{escape(title)}</span>{extra}</h3><p>{escape(why)}</p>{graph}{rows}</section>')
@@ -470,6 +499,7 @@ SCRIPT = r"""<script>
       flag(range,"disabled",box.disabled||!open);
     }
     syncTone();
+    syncEq();
     syncDynamics();
     syncPreset();
     for(const button of resets){
@@ -478,6 +508,15 @@ SCRIPT = r"""<script>
     }
   }
 
+  // Channel EQ: show the precomputed response of the saved preset; nothing is requested while choosing.
+  function syncEq(){
+    const pick=get("audioSetting-eq_preset"),off=get("audioSetting-eq_bypass"),readout=get("audioEqReadout");
+    if(!pick||!get("audioEqCurves"))return;
+    const bypass=!!off&&off.checked;
+    for(const path of get("audioEqCurves").children)path.toggleAttribute("hidden",bypass||path.dataset.eqPreset!==pick.value);
+    if(readout)text(readout,bypass?"Bypassed (0 dB)":(pick.selectedOptions[0]?.textContent||""));
+  }
+  for(const id of ["audioSetting-eq_preset","audioSetting-eq_bypass"])get(id)?.addEventListener("change",syncEq);
   function syncPreset(){
     const details=get("audioPresetDetails"),preset=get("audioSetting-compressor_preset"),profile=get("audioSetting-audio");
     if(!details)return;

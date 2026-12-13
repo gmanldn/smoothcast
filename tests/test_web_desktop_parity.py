@@ -233,6 +233,29 @@ def test_stream_health_is_wired_to_the_primary_player():
         assert f'monitorText("{ident}",' in script
 
 
+def test_unified_live_console_controls_are_named_and_contained():
+    """#4351: every static control in the single Live console has a name or hint."""
+    import re
+
+    page = PORTAL.read_text(encoding="utf-8")
+    start = page.index('<section id="playback"')
+    player = page[start:page.index("</section>", start)]
+    # recoverCast is filled by the status renderer; every other control is static.
+    dynamic = {"recoverCast"}
+    unnamed = []
+    for m in re.finditer(r"<(button|input|select)\b([^>]*)>", player):
+        attrs = m.group(2)
+        ident = re.search(r'id="(\w+)"', attrs)
+        if 'type="hidden"' in attrs or (ident and ident.group(1) in dynamic):
+            continue
+        if not re.search(r"\b(title|aria-label|aria-labelledby)=", attrs):
+            unnamed.append(ident.group(1) if ident else attrs[:40])
+    assert not unnamed, unnamed
+    for ident in ("uploadCastNow", "homeAddToggle", "identifyExternal", "seek", "volume",
+                  "toggleMute", "subtitlesOpen", "pictureOpen"):
+        assert f'id="{ident}"' in player, ident
+
+
 def test_stream_health_browser_renderer_clears_missing_measurements():
     import shutil
     import subprocess

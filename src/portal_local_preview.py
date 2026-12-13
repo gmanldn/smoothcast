@@ -432,10 +432,12 @@ function failLocal(err,token){
   if(token!==epoch)return;
   clear();note(err.name==="AbortError"?"Local playback request timed out. Retry.":err.message||"Local playback failed.");
 }
+let firstFrameStart=0;
 async function attachMedia(url,position,token){
   if(token!==epoch)return;
   startAt=position;metadataReady=false;
   video.preload=wantsPlayback?"auto":"metadata";
+  firstFrameStart=performance.now();delete video.dataset.firstFrameMs;
   video.hidden=false;video.src=url;syncControls();
   note("Loading on this device…");
   if(!wantsPlayback)return;
@@ -583,6 +585,9 @@ video.addEventListener("ended",()=>endDialogue());
 video.textTracks?.addEventListener("change",()=>{if(dialogue&&!dialogueModes(dialogue))endDialogue()});
 video.textTracks?.addEventListener("addtrack",()=>endDialogue());
 video.textTracks?.addEventListener("removetrack",()=>endDialogue());
+video.addEventListener("loadeddata",()=>{
+  if(firstFrameStart>0){video.dataset.firstFrameMs=String(Math.round(performance.now()-firstFrameStart));firstFrameStart=0}
+});
 video.addEventListener("playing",()=>{
   if(localTransportLive()&&!video.paused&&!video.seeking)note("Playing here · TV unchanged");
 });

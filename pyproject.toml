@@ -449,6 +449,7 @@ py-modules = [
     "portal_local_rendition_admission",
     "portal_local_rendition_cache",
     "portal_local_route",
+    "portal_local_segments",
     "portal_local_tracks",
     "portal_loopback",
     "portal_media",
