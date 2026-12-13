@@ -45,3 +45,13 @@ def test_release_authority_guard_allows_only_release_branch_minor_bumps():
     assert guard.authority_error((2, 7, 10), (3, 0, 0), "release/v2.8.0") is None   # naming is the runner's job
     assert guard.main(["--before", "2.7.1", "--after", "2.8.0", "--head-ref", "sc/x"]) == 1
     assert guard.main(["--before", "2.7.1", "--after", "2.7.2"]) == 0
+
+
+def test_release_authority_guard_runs_on_develop_pull_requests():
+    workflow = (ROOT / ".github/workflows/release-authority.yml").read_text()
+    assert "pull_request:" in workflow
+    assert "branches: [develop]" in workflow
+    assert "scripts/ci/check_release_authority.py" in workflow
+    assert "--base-sha \"$BASE_SHA\"" in workflow
+    assert "--head-sha \"$HEAD_SHA\"" in workflow
+    assert "--head-ref \"$HEAD_REF\"" in workflow
