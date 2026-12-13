@@ -5,6 +5,7 @@ copyright notice and maintainer identity. This does not qualify the payload or p
 """
 from __future__ import annotations
 
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -56,8 +57,20 @@ def _normalise_modes(root: Path) -> None:
             raise ValueError(f"unsafe staged entry: {entry.name}")
 
 
+def _write_md5sums(root: Path) -> None:
+    """Inventory every regular installed file so dpkg --verify can detect drift."""
+    lines = []
+    for path in sorted(root.rglob("*")):
+        relative = path.relative_to(root)
+        if relative.parts[0] == "DEBIAN" or path.is_symlink() or not path.is_file():
+            continue
+        digest = hashlib.md5(path.read_bytes(), usedforsecurity=False).hexdigest()
+        lines.append(f"{digest}  {relative.as_posix()}\n")
+    (root / "DEBIAN" / "md5sums").write_text("".join(lines), encoding="utf-8")
+
+
 def build(payload: Path, output: Path, *, version: str, dependencies: str,
-          copyright_notice: Path, maintainer: str) -> Path:
+          copyright_notice: Path, maintainer: str, source_sha: str | None = None) -> Path:
     """Stage a native amd64 package without installing or modifying the source."""
     if not re.fullmatch(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)", version):
         raise ValueError("expected canonical three-part version")
@@ -65,6 +78,8 @@ def build(payload: Path, output: Path, *, version: str, dependencies: str,
         raise ValueError("expected audited single-line Debian dependencies")
     if not re.fullmatch(r"[^<>\r\n]+ <[^<>\s@]+@[^<>\s@]+>", maintainer):
         raise ValueError("expected reviewed maintainer name and email")
+    if source_sha is not None and not re.fullmatch(r"[0-9a-f]{40}", source_sha):
+        raise ValueError("expected a full lowercase Git commit SHA")
     if not copyright_notice.is_file() or not copyright_notice.stat().st_size:
         raise ValueError("reviewed copyright notice is required")
     if subprocess.check_output(["dpkg", "--print-architecture"], text=True).strip() != "amd64":
@@ -89,7 +104,8 @@ def build(payload: Path, output: Path, *, version: str, dependencies: str,
         (control / "control").write_text(
             f"Package: smoothcast\nVersion: {version}\nArchitecture: amd64\n"
             f"Section: video\nPriority: optional\nMaintainer: {maintainer}\n"
-            f"Depends: {dependencies}\nDescription: SmoothCast media player and mesh\n",
+            f"Depends: {dependencies}\nDescription: SmoothCast media player and mesh\n"
+            + (f"Source-Sha: {source_sha}\n" if source_sha else ""),
             encoding="utf-8",
         )
         shutil.copytree(payload, root / "usr/lib/smoothcast", symlinks=True)
@@ -104,6 +120,7 @@ def build(payload: Path, output: Path, *, version: str, dependencies: str,
         docs.mkdir(parents=True)
         shutil.copyfile(copyright_notice, docs / "copyright")
         _normalise_modes(root)
+        _write_md5sums(root)
         candidate = work / destination.name
         subprocess.run(["dpkg-deb", "--root-owner-group", "--build", str(root), str(candidate)],
                        check=True, capture_output=True, text=True, timeout=300)

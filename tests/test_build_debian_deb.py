@@ -128,3 +128,31 @@ def test_package_ships_a_branded_desktop_entry_for_the_native_launcher(inputs, t
     assert "flatpak" not in text.lower() and "Icon=" not in text   # no icon asset is packaged yet
     if shutil.which("desktop-file-validate"):
         subprocess.run(["desktop-file-validate", str(entry)], check=True)
+
+
+def test_package_inventories_every_regular_file_with_md5sums_and_records_the_source_sha(inputs, tmp_path):
+    import hashlib
+    sha = "0123456789abcdef0123456789abcdef01234567"
+    result = assemble(inputs, source_sha=sha)
+    control = tmp_path / "control"
+    subprocess.run(["dpkg-deb", "-e", str(result), str(control)], check=True)
+    lines = (control / "md5sums").read_text(encoding="utf-8").splitlines()
+    extracted = tmp_path / "extracted-md5"
+    subprocess.run(["dpkg-deb", "-x", str(result), str(extracted)], check=True)
+    listed = {}
+    for line in lines:
+        digest, path = line.split("  ", 1)
+        listed[path] = digest
+    regular = sorted(str(p.relative_to(extracted)) for p in extracted.rglob("*")
+                     if p.is_file() and not p.is_symlink())
+    assert sorted(listed) == regular and "usr/lib/smoothcast/alias" not in listed
+    for path, digest in listed.items():
+        assert hashlib.md5((extracted / path).read_bytes()).hexdigest() == digest
+    assert subprocess.check_output(["dpkg-deb", "-f", str(result), "Source-Sha"],
+                                   text=True).strip() == sha
+    subprocess.run(["dpkg-deb", "-I", str(result)], check=True, capture_output=True)
+
+
+def test_refuses_a_malformed_source_sha(inputs):
+    with pytest.raises(ValueError):
+        assemble(inputs, source_sha="not-a-sha")
