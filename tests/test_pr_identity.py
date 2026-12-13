@@ -68,11 +68,12 @@ class PRIdentityTests(unittest.TestCase):
 
     def test_retention_rejects_type_change(self):
         base = self._retention_fixture()
-        path = Path("tests/test_one.py")
-        path.unlink()
-        path.symlink_to("test two_test.py")
+        # Change the Git tree mode without relying on OS symlink permissions.
+        blob = self.git("rev-parse", "HEAD:tests/test_one.py")
+        self.git("update-index", "--cacheinfo", f"120000,{blob},tests/test_one.py")
+        self.git("commit", "-qm", "replace module with link")
         with self.assertRaisesRegex(guard.TestRemoval, "removed or changed type"):
-            guard.preserve_tests(base, self.commit("replace module with link"))
+            guard.preserve_tests(base, self.git("rev-parse", "HEAD"))
 
     def test_retention_rejects_oversize_before_reading_payload(self):
         base = self._retention_fixture()
