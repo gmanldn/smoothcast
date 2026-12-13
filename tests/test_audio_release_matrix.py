@@ -105,12 +105,29 @@ def test_parametric_peak_boost_is_measured_relative_to_the_headroom_preamp():
 
 @needs_ffmpeg
 @pytest.mark.parametrize("kind,freq,probe,expect", [
-    ("highpass", 1000, 250, -24.0), ("lowpass", 1000, 4000, -24.0)])
+    ("highpass", 1000, 250, -36.0), ("lowpass", 1000, 4000, -36.0)])
 def test_parametric_pass_filters_attenuate_two_octaves_out(kind, freq, probe, expect):
+    """The 2.8 three-pole pass filter must not regress to the old 12 dB/oct response."""
     chain = parametric_eq.filter_args("custom", [parametric_eq.band(kind, freq, 0, 0.707)]
                                       + [parametric_eq.band("peak", 3000, 0)] * 5)
-    assert _gain_db(probe, chain) == pytest.approx(expect, abs=4.0)
-    assert _gain_db(freq, chain) == pytest.approx(-3.0, abs=1.0)
+    stop = _gain_db(probe, chain)
+    octave = _gain_db((probe * freq) ** 0.5, chain)
+    assert stop == pytest.approx(expect, abs=1.5)
+    assert octave == pytest.approx(-18.0, abs=1.5)
+    assert stop - octave == pytest.approx(-18.0, abs=1.5)
+    assert _gain_db(freq, chain) == pytest.approx(-3.0, abs=0.5)
+    # Check the other side as well: a blanket attenuation must not pass.
+    assert _gain_db(freq * freq / probe, chain) == pytest.approx(0.0, abs=0.5)
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("kind,probe", [("highpass", 250), ("lowpass", 4000)])
+def test_pass_slope_release_probe_rejects_the_old_two_pole_graph(kind, probe):
+    """Positive mutation control: the former second-order chain misses the new bound."""
+    old = [f"{kind}=f=1000:t=q:w=0.707"]
+    measured = _gain_db(probe, old)
+    assert measured == pytest.approx(-24.0, abs=1.5)
+    assert abs(measured - (-36.0)) > 1.5
 
 
 @needs_ffmpeg
