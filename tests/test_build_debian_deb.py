@@ -44,6 +44,10 @@ def assemble(inputs, **overrides):
 def test_native_package_metadata_and_layout(inputs, tmp_path):
     result = assemble(inputs)
     assert result.name == "smoothcast_2.8.0_amd64.deb"
+    import hashlib
+    checksum = result.with_suffix(result.suffix + ".sha256")
+    expected = hashlib.sha256(result.read_bytes()).hexdigest()
+    assert checksum.read_text(encoding="ascii") == f"{expected}  {result.name}\n"
     for field, expected in (("Package", "smoothcast"), ("Version", "2.8.0"),
                             ("Architecture", "amd64"), ("Depends", "ffmpeg, libc6")):
         actual = subprocess.check_output(["dpkg-deb", "-f", str(result), field], text=True)
@@ -55,6 +59,16 @@ def test_native_package_metadata_and_layout(inputs, tmp_path):
     assert (extracted / "usr/share/doc/smoothcast/copyright").read_bytes() == inputs[2].read_bytes()
     with pytest.raises(FileExistsError):
         assemble(inputs)
+
+
+def test_refuses_a_preexisting_checksum_sidecar(inputs):
+    inputs[1].mkdir()
+    sidecar = inputs[1] / "smoothcast_2.8.0_amd64.deb.sha256"
+    sidecar.write_text("preserve me\n", encoding="ascii")
+    with pytest.raises(FileExistsError):
+        assemble(inputs)
+    assert sidecar.read_text(encoding="ascii") == "preserve me\n"
+    assert not (inputs[1] / "smoothcast_2.8.0_amd64.deb").exists()
 
 
 @pytest.mark.parametrize("overrides", [dict(version="../2.8.0"), dict(version="02.8.0"),

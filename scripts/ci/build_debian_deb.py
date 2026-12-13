@@ -94,7 +94,9 @@ def build(payload: Path, output: Path, *, version: str, dependencies: str,
         raise ValueError("output must be outside payload")
     output.mkdir(parents=True, exist_ok=True)
     destination = output / f"smoothcast_{version}_amd64.deb"
-    if destination.exists() or destination.is_symlink():
+    checksum_destination = destination.with_suffix(destination.suffix + ".sha256")
+    if (destination.exists() or destination.is_symlink()
+            or checksum_destination.exists() or checksum_destination.is_symlink()):
         raise FileExistsError(destination)
     with tempfile.TemporaryDirectory(prefix="sc-deb-", dir=output) as temp:
         work = Path(temp)
@@ -124,6 +126,20 @@ def build(payload: Path, output: Path, *, version: str, dependencies: str,
         candidate = work / destination.name
         subprocess.run(["dpkg-deb", "--root-owner-group", "--build", str(root), str(candidate)],
                        check=True, capture_output=True, text=True, timeout=300)
-        # Atomic no-clobber publication; a concurrent builder cannot replace a candidate.
+        digest = hashlib.sha256()
+        with candidate.open("rb") as package:
+            for chunk in iter(lambda: package.read(1024 * 1024), b""):
+                digest.update(chunk)
+        checksum_candidate = work / checksum_destination.name
+        checksum_candidate.write_text(
+            f"{digest.hexdigest()}  {destination.name}\n", encoding="ascii")
+        # Atomic no-clobber publication; a concurrent builder cannot replace either file.
         os.link(candidate, destination)
+        try:
+            os.link(checksum_candidate, checksum_destination)
+        except BaseException:
+            # Roll back only our package link if sidecar publication fails.
+            if destination.samefile(candidate):
+                destination.unlink()
+            raise
     return destination
