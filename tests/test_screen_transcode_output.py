@@ -20,6 +20,7 @@ import portal_media
     (1281, 721, 1280, 720),
     (1279, 719, 1278, 718),
     (1440, 810, 1280, 720),
+    (3840, 2160, 1280, 720),
 ])
 def test_fragmented_mp4_decodes_odd_and_even_sources(tmp_path, width, height,
                                                        expected_width, expected_height):
