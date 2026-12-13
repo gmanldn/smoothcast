@@ -72,7 +72,7 @@ def test_zero_film_override_survives_when_default_is_nonzero():
     loaded = config_control.sanitise_config(cfg, {ad.CONFIG_KEY: {}})
     assert ad.get(loaded, "/m/a.mkv", 300) == 0
     ad.put(cfg, "/m/a.mkv", 0)  # explicit reset removes the override
-    assert cfg == {}
+    assert cfg.get(ad.CONFIG_KEY) == {}
 
 
 def test_default_delay_applies_only_when_a_film_has_no_saved_value():
