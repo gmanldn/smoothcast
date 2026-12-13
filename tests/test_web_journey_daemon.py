@@ -78,6 +78,7 @@ def journey():
     origin = f"http://127.0.0.1:{sandbox.portal_port}"
     problems: list[str] = []
     seen_dialogs: list[str] = []
+    actions: list[str] = []
     with pw_api.sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True, args=["--disable-background-networking"])
 
@@ -97,6 +98,17 @@ def journey():
                 if reply.status >= 400 and line not in EXPECTED_HTTP:
                     problems.append(f"{who} {line}")
             page.on("response", response)
+
+            def action_reply(reply):
+                if reply.request.method != "GET" and "/api/" in reply.url:
+                    try:
+                        text = reply.text()[:110]
+                    except Exception as exc:  # noqa: BLE001 - diagnostics only
+                        text = f"unreadable: {exc}"
+                    actions.append(f"{reply.url[len(origin):]} {(reply.request.post_data or '')[:40]} {reply.status} {text[:60]}")
+            page.on("response", action_reply)
+            page.on("request", lambda req: actions.append(f"REQ {req.method} {req.url[len(origin):][:30]} {(req.post_data or '')[:50]}")
+                    if req.method != "GET" and "/api/" in req.url else None)
             page.route(lambda url: not url.startswith(origin + "/"), lambda route: route.abort())
             return page
 
@@ -104,6 +116,7 @@ def journey():
         rig.sandbox, rig.receiver, rig.origin, rig.browser, rig.err = sandbox, receiver, origin, browser, err
         rig.open_page, rig.problems, rig.restart = open_page, problems, None
         rig.dialogs = seen_dialogs
+        rig.actions = actions
 
         def restart():
             e2e.stop_process(state["proc"])
@@ -183,7 +196,7 @@ def test_first_run_to_restart_as_a_web_only_user(journey):
     play.click()
     loaded = until(lambda: j.receiver._content_id != FAKE_DEFAULT and j.receiver._content_id, LOAD_WAIT, 1.0)
     assert loaded and ".m3u8" in loaded, (
-        f"the fake TV never received a LOAD; page said {host.locator('#errorDash').inner_text()!r}; dialogs {j.dialogs}; daemon log tail {j.err.read_text('utf-8', 'replace')[-1500:]!r}; state "
+        f"the fake TV never received a LOAD; page said {host.locator('#errorDash').inner_text()!r}; dialogs {j.dialogs}; actions {j.actions[-3:]}; daemon log tail {j.err.read_text('utf-8', 'replace')[-1500:]!r}; state "
         f"{host.locator('#state').inner_text(timeout=2000)!r}; "
         f"home {host.locator('#homePanel').inner_text(timeout=2000)[:400]!r}; "
         f"problems {j.problems}")
