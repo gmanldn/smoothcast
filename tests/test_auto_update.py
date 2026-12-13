@@ -2701,6 +2701,50 @@ def test_restore_install_refuses_fifo_marker(tmp_path, monkeypatch):
             os.close(fd)
 
 
+def _snapshot_with_digest(tmp_path):
+    root = tmp_path / "snapshot"
+    source = root / "src"
+    source.mkdir(parents=True)
+    (source / ".smoothcast-build").write_text("a" * 40 + "\n", encoding="ascii")
+    (source / "app.py").write_text("snapshot\n", encoding="utf-8")
+    digest = A._snapshot_digest(root)
+    assert digest is not None
+    marker = root / A.SNAPSHOT_DIGEST
+    marker.write_text(digest + "\n", encoding="ascii")
+    return root, marker
+
+
+def test_snapshot_digest_accepts_a_valid_marker(tmp_path):
+    root, _marker = _snapshot_with_digest(tmp_path)
+    assert A._snapshot_intact(root, "a" * 40)
+
+
+@pytest.mark.parametrize("kind", ["fifo", "zero", "huge", "nonascii", "dir"])
+def test_snapshot_digest_hostile_reads_are_untrusted(tmp_path, monkeypatch, kind):
+    root, marker = _snapshot_with_digest(tmp_path)
+    handles = ()
+    if kind == "fifo":
+        marker.unlink()
+        handles = _hostile_pipe_marker(marker, monkeypatch)
+    elif kind == "zero":
+        if not Path("/dev/zero").exists():
+            pytest.skip("no /dev/zero")
+        marker.unlink()
+        marker.symlink_to("/dev/zero")
+    elif kind == "huge":
+        marker.write_bytes(b"a" * (A.MAX_SNAPSHOT_DIGEST_BYTES + 1))
+    elif kind == "nonascii":
+        marker.write_bytes(b"\xff" * 64)
+    else:
+        marker.unlink()
+        marker.mkdir()
+    try:
+        assert not A._snapshot_intact(root, "a" * 40)
+    finally:
+        for fd in handles:
+            os.close(fd)
+
+
 
 @pytest.mark.skipif(os.name == "nt", reason="managed-generation updater is a POSIX/systemd flow")
 def test_prepare_generation_stages_a_https_archive_stage_without_git(tmp_path):
