@@ -82,6 +82,7 @@ import portal_pool
 import portal_survey
 import portal_survey_panel
 import portal_audio_panel
+import portal_page_template
 import portal_pane_builds
 import portal_video_panel
 import portal_pool_panel
@@ -3034,6 +3035,8 @@ def _page_template() -> str:
                          .replace("__SC_HEADER_BRAND__", smoothcast_assets.brand_svg()))
                 _HTML_BUILT = template
     return _HTML_BUILT
+
+portal_page_template.register(_page_template)
 
 
 def __getattr__(name: str):
