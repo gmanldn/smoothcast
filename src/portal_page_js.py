@@ -1538,6 +1538,9 @@ function renderLevels(levels){
   meterPaint("levelsL",left);meterPaint("levelsR",right);
   meterPaint("levelsPeakL",peakLeft);meterPaint("levelsPeakR",peakRight);
   const clip=$("levelsClip");if(clip)clip.hidden=!(l&&l.clip);
+  // Per-channel latch; a host that predates clip_l/clip_r falls back to the overall flag for both.
+  const side=name=>!!(l&&(typeof l[name]==="boolean"?l[name]:l.clip));
+  $("levelsL")?.classList.toggle("clipping",side("clip_l"));$("levelsR")?.classList.toggle("clipping",side("clip_r"));
   box.classList.toggle("clipping",!!(l&&l.clip));
   const db=v=>typeof v==="number"&&Number.isFinite(v)?(v<=floor?"silent":v.toFixed(0)+" dB"):"unavailable";
   monitorText("levelsText",l?"Left "+db(l.l)+", right "+db(l.r)+((l.clip)?" · clipping":""):"Metering unavailable");

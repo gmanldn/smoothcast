@@ -50,7 +50,7 @@ STYLE = r"""<style>
 #audioPanel .audio-meter-peak{position:absolute;inset-block:0;left:calc(var(--peak,0%) - 2px);width:2px;background:var(--text);opacity:0}
 #audioPanel .audio-meter.live .audio-meter-peak{opacity:.85}
 #audioPanel .audio-meter:not(.live) .audio-meter-fill{background:var(--line)}
-#audioPanel .audio-meter.clipping .audio-meter-fill{background:var(--danger)}
+#audioPanel .audio-meter-fill.clipping{background:var(--danger)}
 #audioPanel .audio-meter-scale{display:flex;justify-content:space-between;margin:0 0 0 calc(1.1rem + var(--sc-space-sm));font-size:.68rem;color:var(--muted);font-variant-numeric:tabular-nums}
 #audioPanel .audio-clip{font-size:.72rem;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--danger)}
 #audioPanel .audio-levels{margin:0;font-size:.78rem;color:var(--muted);font-variant-numeric:tabular-nums}
@@ -121,7 +121,7 @@ STYLE = r"""<style>
 #audioPanel .audio-meter-fill{position:absolute;bottom:0;left:0;width:100%;height:var(--level,0%);border-radius:0;background:linear-gradient(to top,var(--ok) 0 72%,var(--warn) 72% 92%,var(--danger) 92% 100%) bottom/100% var(--meter-height);mask-image:repeating-linear-gradient(to top,black 0 7px,transparent 7px 10px);transition:height 120ms linear}
 #audioPanel .audio-meter:not(.live) .audio-meter-fill{height:0;background:transparent}
 #audioPanel .audio-meter-peak{inset:auto 0 calc(var(--peak,0%) - 2px);height:2px;width:100%;background:var(--text)}
-#audioPanel .audio-meter.clipping .audio-meter-fill{background:linear-gradient(to top,var(--ok) 0 72%,var(--warn) 72% 92%,var(--danger) 92% 100%) bottom/100% var(--meter-height)}
+#audioPanel .audio-meter-fill.clipping{background:linear-gradient(to top,var(--ok) 0 72%,var(--warn) 72% 92%,var(--danger) 92% 100%) bottom/100% var(--meter-height)}
 #audioPanel .audio-workspace:has(>#audioShaping[hidden]){grid-template-columns:minmax(0,1fr);grid-template-areas:"master" "settings"}
 @media(max-width:760px){#audioPanel .audio-card>h3 :is(span,strong),#audioPanel .audio-row-head strong,#audioPanel .audio-row-head label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#audioPanel .audio-workspace{grid-template-columns:minmax(0,1fr);grid-template-areas:"tone" "voice" "master" "settings"}#audioPanel .audio-meter{--meter-height:12rem}}
 @media(prefers-reduced-motion:reduce){#audioPanel .audio-meter-fill{transition:none}}
@@ -555,6 +555,7 @@ SCRIPT = r"""<script>
     const live=get("masterLevels"),reading=(get("levelsText")?.textContent||"").trim();
     const metered=!!live&&!live.hidden&&!!reading&&!!live.querySelector?.(".live");
     for(const [mine,theirs,name] of BARS)paint(get(mine),metered?get(theirs):null,name);
+    for(const side of ["L","R"])mark(get("audioMeter"+side),"clipping",metered&&!!get("levels"+side)?.classList.contains("clipping"));
     for(const side of ["L","R"]){
       const bar=get("audioTrack"+side),pct=parseInt(get("audioMeter"+side)?.style.getPropertyValue("--level")||"",10);
       if(!bar)continue;
