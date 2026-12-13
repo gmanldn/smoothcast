@@ -186,7 +186,9 @@ def test_wide_live_pane_shows_cast_and_add_in_one_row_above_the_title(browser, m
     assert len(actions) == 5 and len({round(a["top"]) for a in actions}) == 1  # one row
     assert m["heading"]["bottom"] <= actions[0]["top"] + 1
     assert abs(card["left"] - actions[0]["left"]) <= 1 and abs(card["right"] - actions[-1]["right"]) <= 1
-    assert all(abs(a["h"] - m["nav"]["h"]) <= 1 for a in actions), (actions, m["nav"])
+    # The wide nav is a rail whose items are taller than a button: the five actions only
+    # match each other, and keep the 44 px touch target (asserted below).
+    assert max(a["h"] for a in actions) - min(a["h"] for a in actions) <= 1, actions
     assert max(a["w"] for a in actions) - min(a["w"] for a in actions) < 2
     gaps = [b["left"] - a["right"] for a, b in zip(actions, actions[1:])]
     assert min(gaps) > 0 and max(gaps) - min(gaps) <= 1

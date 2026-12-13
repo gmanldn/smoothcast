@@ -226,9 +226,10 @@ def test_bold_room_masthead_preserves_visible_controls_at_phone_and_desktop_widt
                                 bodyWidth:document.documentElement.clientWidth};
                     }""")
                     assert result["weight"] >= 800
-                    assert result["mark"]["width"] >= 44
-                    assert result["emblem"]["width"] >= (46 if width > 760 else 34)
-                    assert result["font"] >= (26 if width > 760 else 18)
+                    # Desktop is the slim 55 px bar (#6850); narrow widths keep the touch layout.
+                    assert result["mark"]["width"] >= (40 if width > 760 else 44)
+                    assert result["emblem"]["width"] >= (32 if width > 760 else 34)
+                    assert result["font"] >= (20 if width > 760 else 18)
                     assert "homeButton" in result["visible"] and "scVersion" in result["visible"]
                     assert ("updateBtn" in result["visible"]) == update
                     assert ("barTransfers" in result["visible"]) == transfer
