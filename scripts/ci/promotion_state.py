@@ -233,6 +233,8 @@ class PromotionState:
             if snap["sha"] == sha:
                 if snap["version"] != version:
                     raise StateError("admitted sha already pinned to another version")
+                if snap.get("run_url") != run_url:
+                    raise StateError("reservation belongs to another workflow run")
                 return Admission(True, False, RESERVED)
         elif data["state"] == IDLE:
             data["state"] = RESERVED
@@ -244,6 +246,11 @@ class PromotionState:
             return Admission(True, False, RESERVED)
         if data["state"] == LATCHED and data["recovery"] \
                 and data["recovery"]["sha"] == sha:
+            recovery = data["recovery"]
+            if recovery["version"] != version:
+                raise StateError("recovery sha already pinned to another version")
+            if recovery.get("run_url") != run_url:
+                raise StateError("recovery belongs to another workflow run")
             return Admission(True, False, LATCHED)
         self._queue_promotion(data, sha, version)
         self._save(data)
@@ -254,6 +261,10 @@ class PromotionState:
         target = data["recovery"] or (data["snapshot"] if data["state"] == RESERVED else None)
         if target is None:
             raise StateError("no admitted run")
+        if not isinstance(run_url, str) or not run_url.strip():
+            raise StateError("run identity must be nonempty")
+        if target.get("run_url") not in (None, run_url):
+            raise StateError("cannot replace an admitted workflow run")
         if target.get("run_url") != run_url:
             target["run_url"] = run_url
             self._save(data)
