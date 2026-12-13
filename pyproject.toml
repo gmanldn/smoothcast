@@ -364,6 +364,7 @@ py-modules = [
     "mix_branding",
     "mix_history",
     "mix_projects",
+    "mix_publish",
     "movie_poll",
     "mp4_index",
     "mpris_host_adapter",
