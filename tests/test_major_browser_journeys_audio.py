@@ -160,6 +160,9 @@ def test_mute_and_soundtrack_choices_reach_the_receiving_room_without_errors():
 
             page.locator("#audioMute").click()
             wait_until(lambda: room.app.muted, "mute reaches the receiving room", pump=page)
+            # The page drops a second command while the first is in flight (busy); a person
+            # picks the soundtrack after the mute settles, so the journey does too.
+            page.wait_for_function("() => !busy")
             page.locator("#audioTrack").select_option("tabcdef123456")
             wait_until(lambda: room.app.selected_audio_track == "tabcdef123456",
                        "soundtrack choice reaches the receiving room", pump=page)
