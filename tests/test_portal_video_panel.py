@@ -383,3 +383,10 @@ assert.equal(nodes.localPictureHue.value,"0");
 assert.equal(future.value,"2");assert.deepEqual(future.events,[]);
 assert.deepEqual(real.events,[]);
 """)
+
+
+def test_a_typed_picture_value_is_echoed_by_the_write_path_itself():
+    """The displayed value follows the typed number at once, not at the next sync (#7204)."""
+    script = video.SCRIPT
+    write = script[script.index("function write(mine)"):script.index("mirrors.forEach")]
+    assert 'get("videoValue-"+mine.dataset.videoKey)' in write

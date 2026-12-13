@@ -339,7 +339,12 @@ SCRIPT = r"""<script>
     const real=source(mine);
     if(resetting||!authorized(real)||!mine.checkValidity())return;
     resetError="";
-    if(mine.type==="checkbox")real.checked=mine.checked;else real.value=mine.value;
+    if(mine.type==="checkbox")real.checked=mine.checked;
+    else{
+      real.value=mine.value;
+      const output=get("videoValue-"+mine.dataset.videoKey);  // show the typed value now, not at the next sync
+      if(output)text(output,mine.value+(mine.dataset.videoKey==="picture_hue"?"°":""));
+    }
     fire(real,"change");request();
   }
   mirrors.forEach(mine=>mine.addEventListener("change",()=>write(mine)));
