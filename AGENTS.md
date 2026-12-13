@@ -59,7 +59,7 @@ protect correctness and efficiency with tests.
 Small PRs; skipped checks UNVERIFIED. `worddone` means integrated, not
 CI/hardware passed. Record baseline red; new regressions block checked
 shipments; MINOR/MAJOR need full regression. Lease/branch/version guards apply. **Never launch the real GUI or control real
-receivers in tests.** Use `scripts/test_gui_isolated.py`; full suite
+receivers in tests.** Use `scripts/test_gui_isolated.py`; run
 `python3 -m pytest -q tests`. [Granite 1](docs/GRANITE_1.md) · [Testing](docs/agents/testing.md) ·
 [Canonical](docs/CANONICAL_TEST_SYSTEM.md).
 Follow [Ponytail](.kilo/skills/ponytail/SKILL.md) and
