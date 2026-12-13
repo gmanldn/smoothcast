@@ -48,6 +48,7 @@ environment, never the CI service account or root.
 python3 scripts/publish_telemetry.py --install-root "$HOME/.local/opt/smoothcast" --doctor
 python3 scripts/publish_telemetry.py --install-root "$HOME/.local/opt/smoothcast" --enroll
 python3 scripts/publish_telemetry.py --install-root "$HOME/.local/opt/smoothcast" --publish --interval 60
+# Scheduled units should use --standard-root: it resolves smoothcast, then legacy SmoothCast, each run.
 ```
 
 Enrollment is explicit, requires an existing database, and is revocable by

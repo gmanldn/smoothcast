@@ -513,3 +513,40 @@ def test_invalid_timer_admission_never_exported(tmp_path, admission):
     telemetry.store.Store(tmp_path / "control-timing.json").write(sample)
     assert telemetry._control_timing(db, observed_at=1000) is None
     assert not telemetry.valid_snapshot(dict(entry(1000), control_timing=sample))
+
+
+def _tree(home, name):
+    root = home / ".local" / "opt" / name
+    root.mkdir(parents=True)
+    (root / "sc.py").write_text("")
+    return root
+
+
+def test_standard_root_prefers_lowercase_and_falls_back_to_legacy(tmp_path):
+    legacy = _tree(tmp_path, "SmoothCast")
+    assert telemetry.resolve_install_root(home=tmp_path) == legacy
+    lower = tmp_path / ".local" / "opt" / "smoothcast"
+    if not lower.exists():  # case-insensitive filesystems alias both names
+        lower = _tree(tmp_path, "smoothcast")
+        assert telemetry.resolve_install_root(home=tmp_path).name == "smoothcast"
+
+
+def test_standard_root_missing_is_an_error(tmp_path):
+    with pytest.raises(ValueError):
+        telemetry.resolve_install_root(home=tmp_path)
+
+
+def test_vanished_legacy_unit_root_migrates_but_custom_root_does_not(tmp_path):
+    lower = _tree(tmp_path, "smoothcast")
+    legacy = tmp_path / ".local" / "opt" / "SmoothCast"
+    if not legacy.exists():
+        assert telemetry.resolve_install_root(legacy, home=tmp_path) == lower
+    with pytest.raises(ValueError):
+        telemetry.resolve_install_root(tmp_path / "custom", home=tmp_path)
+
+
+def test_unit_uses_standard_root_without_private_paths_or_secrets():
+    unit = telemetry.render_unit("/usr/bin/python3", "/opt/x/scripts/publish_telemetry.py")
+    assert "--standard-root" in unit and "opt/SmoothCast" not in unit
+    assert "Restart=on-failure" in unit and "RestartSec=" in unit
+    assert "TOKEN" not in unit.upper() and "/home/" not in unit
