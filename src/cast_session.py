@@ -39,6 +39,7 @@ import stream_watchdog
 
 import hls_pause_recovery
 import picture_adjustments
+import picture_probe
 
 import reliability_metrics
 import session_plan
@@ -518,6 +519,7 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
         cfg = dict(self.cfg)  # frozen before background restart
         typed = settings.Settings.from_config(cfg)
         picture_config = picture_adjustments.for_path(cfg, file_path)
+        enhancement = picture_adjustments.enhancement_preset(cfg, file_path)
         audio = self.cfg["audio"]
         speed = (
             float(speed_override) if speed_override is not None
@@ -546,6 +548,16 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
             captions = subtitle_restart.validate_restart(
                 state, media, delay, embedded_subtitle_override)
             streamer.require_compatible_ffmpeg()
+            enhancement_filters: tuple[str, ...] = ()
+            if enhancement != "off":
+                plan = picture_probe.enhancement_plan(
+                    enhancement, streamer.media_tools.resolve_media_tool("ffmpeg"))
+                if plan.reason:
+                    raise streamer.StreamPreparationError(
+                        f"{plan.reason} Keep the current playback unchanged, or choose Off.",
+                        code="picture.enhancement_unavailable",
+                    )
+                enhancement_filters = plan.filters
             if not restart_is_current():
                 return None
             session.stop(device, send_stop=False)
@@ -570,6 +582,7 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
                     audio_delay_ms=audio_delay.get(self.cfg, file_path),
                     music_autogain=settings.AudioSettings.from_config(self.cfg).music_autogain,
                     picture_config=picture_config,
+                    picture_enhancement_filters=enhancement_filters,
                     **({"master_strip": typed.audio} if streamer.master_audio_active(typed.audio) else {}),
                 )
             except Exception:  # noqa: BLE001 - preserve the primary restart-startup failure after best-effort teardown
