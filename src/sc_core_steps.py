@@ -10,6 +10,7 @@ from __future__ import annotations
 import sys
 from typing import Any
 
+import app_supervisor
 import command_trace
 import daemon_launch
 import headless_lifecycle
@@ -64,14 +65,30 @@ def make_handler(core: sc_core.ScCore, owner: headless_owner.HeadlessOwner | Non
 def make_owner() -> headless_owner.HeadlessOwner:
     """The room owner; ``claim_profile`` attaches the receiver once the profile is ours.
     It watches the receiver's status (finish, failure, loss: #3369); ``bind_settings``
-    gives it the portal's live config for auto-advance."""
-    return headless_owner.HeadlessOwner(spawn=headless_owner.run_in_thread,
-                                        status=_receiver_status)
+    gives it the portal's live config for auto-advance. The status feed is a supervised
+    service (#692): a dead feed loop is restarted; ``shutdown`` stops the supervision."""
+    supervision = app_supervisor.AppSupervision()
+    owner = headless_owner.HeadlessOwner(
+        spawn=headless_owner.run_in_thread,
+        status=lambda on_event: _receiver_status(on_event, supervision))
+    owner.supervision = supervision
+    return owner
 
 
-def _receiver_status(on_event):
+def _receiver_status(on_event, supervision: app_supervisor.AppSupervision | None = None):
     import receiver_watch  # engine imports stay out of a receiver-less daemon
-    return receiver_watch.ReceiverStatus(on_event)
+    import receiver_status_supervised
+    status = receiver_watch.ReceiverStatus(on_event)
+    if supervision is not None:
+        service = receiver_status_supervised.ReceiverStatusSupervised(status)
+        supervision.adopt("receiver_status", service, restart=service.start)
+    return status
+
+
+def shutdown_supervision(owner) -> None:
+    supervision = getattr(owner, "supervision", None)
+    if supervision is not None:
+        supervision.shutdown()
 
 
 def bind_settings(owner: headless_owner.HeadlessOwner, portal_host) -> None:
@@ -223,6 +240,7 @@ def wait_for_stop(stop, hosted, owner, owns_profile: bool, env) -> None:
 def shutdown(owner, hosted, server, core, checkpoint) -> None:
     """Signal exit: stop a live cast and save the queue, then drop the endpoint and stop
     MPRIS, portals, receiver, API and core."""
+    shutdown_supervision(owner)  # no restart of the status feed while the room tears down
     # lifecycle_core's ordered exit with reason='signal' (owner ruling: SIGTERM/SIGINT stop a
     # live cast cleanly without asking). It saves the queue while the portal (its upload
     # pins) is still up.
