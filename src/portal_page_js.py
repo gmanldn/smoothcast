@@ -51,6 +51,12 @@ function paneUnchanged(data){
   const pane=document.getElementById("dashboard")?.getAttribute("data-room-blade")||"homePanel";
   return !(pane in now)||(typeof next[pane]==="string"&&next[pane]===now[pane]);
 }
+// The old host may announce the staged build's fingerprints before it restarts
+// (status field ``candidate_panes``: {schema, panes}); same rules as paneUnchanged.
+function aheadUnchanged(status){
+  const c=status?.candidate_panes;
+  return !!c&&typeof c==="object"&&paneUnchanged({pane_builds:c.panes,client_schema:c.schema});
+}
 let silentRoll=false;
 function rollSilently(){
   if(silentRoll)return;silentRoll=true;

@@ -7,13 +7,15 @@ JS = r"""(function(){
   // Keep the joined page intact; only actual build replacement owns reload.
   let rolling=false,rolloverAttempted=false;
   const sessionCurrent=session=>session===csrf&&!stalePage;
-  function rollOver(){
+  function rollOver(d){
     if(rolling||rolloverAttempted)return;rolling=true;rolloverAttempted=true;
     const joined=!!csrf&&document.getElementById("dashboard")?.hidden===false;
+    // #6927: a not-joined page views no pane, so it is announced only if the shared page changes.
+    const splash=!joined&&!(typeof aheadUnchanged==="function"&&aheadUnchanged(d));
     window.scSaveDrafts?.();
-    if(!joined){window.scBootShow?.();window.scBootUpdate?.()}
+    if(splash){window.scBootShow?.();window.scBootUpdate?.()}
     const back=()=>{rolling=false;busy=false;
-      if(!joined)window.scBootReady?.();
+      if(splash)window.scBootReady?.();
       // The recovery strip owns connectivity errors; the header owns update
       // status. Same-build recovery is not itself a global error.
       void load()};
@@ -95,7 +97,7 @@ JS = r"""(function(){
     }
     else if(d.state==="deferred"&&d.can_start&&d.needs_restart===true&&d.casting===true){btn.hidden=false;btn.disabled=busy;btn.dataset.updateReady="cast";name("Update ready",d.message||"Applies automatically when the room is ready")}
     else if(d.state==="deferred"&&d.can_start){btn.hidden=false;btn.disabled=busy;btn.dataset.updateReady="ready";name(d.needs_restart===false?"Applying update":"Update ready",d.message||"Applies automatically when the room is ready")}
-    else if(d.state==="updating"||d.state==="restarting"){btn.hidden=false;btn.disabled=true;name(d.state==="updating"?"Updating…":rolloverAttempted&&!rolling?"Restart not verified":"Restarting…","Update in progress");if(d.state==="restarting")rollOver()}
+    else if(d.state==="updating"||d.state==="restarting"){btn.hidden=false;btn.disabled=true;name(d.state==="updating"?"Updating…":rolloverAttempted&&!rolling?"Restart not verified":"Restarting…","Update in progress");if(d.state==="restarting")rollOver(d)}
     else if(d.state==="blocked"&&d.can_start&&d.can_stash){btn.hidden=false;btn.disabled=busy;btn.textContent="Stash my changes and update";btn.dataset.stash="1"}
     else if(d.state==="blocked"&&d.can_start){btn.hidden=false;btn.disabled=true;btn.textContent="Update unavailable"}
     else if(d.can_start&&d.state==="checking"){

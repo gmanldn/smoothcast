@@ -297,18 +297,19 @@ def test_update_asset_is_included_in_the_room_script():
 
 
 def test_roll_over_marks_the_splash_as_an_update_restart_and_recovers_state():
-    roll = UPDATE_JS.split("function rollOver(){", 1)[1].split("function name", 1)[0]
+    roll = UPDATE_JS.split("function rollOver(d){", 1)[1].split("function name", 1)[0]
     assert 'const joined=!!csrf&&document.getElementById("dashboard")?.hidden===false;' in roll
-    assert "if(!joined){window.scBootShow?.();window.scBootUpdate?.()}" in roll
+    assert "if(splash){window.scBootShow?.();window.scBootUpdate?.()}" in roll
+    assert "const splash=!joined&&!(typeof aheadUnchanged===\"function\"&&aheadUnchanged(d));" in roll
     assert 'showError("errorDash"' not in roll
     assert "scReloadWhenBack(back)" in roll
     assert "rolling=false;busy=false;" in roll
-    assert "if(!joined)window.scBootReady?.();" in roll
+    assert "if(splash)window.scBootReady?.();" in roll
     if not shutil.which("node"):
         raise unittest.SkipTest("requires Node.js; mandatory browser lane also exercises update recovery")
     harness = r"""
 const assert=require("node:assert/strict");
-let busy=true,rolling=false,callback=null,loads=0,joined=false;
+let busy=true,rolling=false,callback=null,loads=0,joined=false,splash=true;
 const calls=[];
 const window={scSaveDrafts(){calls.push("drafts")},scBootShow(){calls.push("show")},
  scBootUpdate(){calls.push("update")},scBootReady(){calls.push("ready")}};
