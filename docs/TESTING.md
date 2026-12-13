@@ -1,5 +1,7 @@
 # Testing SmoothCast
 
+> **Canonical system (#7065):** release candidates come from the runner snapshot cycle and only its `promote.py` cuts MINOR releases; the latch/`test` flow below is a supporting signal. See [canonical test system](CANONICAL_TEST_SYSTEM.md).
+
 ## Current workflow
 
 Ticket source is submitted in a private `sc/issue-N-*` branch and PR to
