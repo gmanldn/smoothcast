@@ -2298,7 +2298,7 @@ class Session:
                 .replace(",", "\\,").replace(";", "\\;")
                 .replace("[", "\\[").replace("]", "\\]"))
 
-    def _filter_args(self, burn_subs: bool, staged: pathlib.Path | None, software: bool, speed: float, rotation: int = 0, *, aspect_mode: str = "original", embedded_subtitle_index: int | None = None, embedded_source: pathlib.Path | None = None, embedded_bitmap: bool = False, video_stream_index: int = 0, video_size: tuple[int, int] | None = None, subtitle_offset: float = 0.0, subtitle_delay_ms: int = 0, video_plan: video_policy.Plan | None = None, subtitle_force_style: str = "", fonts_dir: pathlib.Path | None = None, hdr_filter: str | None = None, quality: str = "balanced", source_fps: float = 0.0, picture_config: dict | None = None, ten_bit: bool = False) -> list[str]:
+    def _filter_args(self, burn_subs: bool, staged: pathlib.Path | None, software: bool, speed: float, rotation: int = 0, *, aspect_mode: str = "original", embedded_subtitle_index: int | None = None, embedded_source: pathlib.Path | None = None, embedded_bitmap: bool = False, video_stream_index: int = 0, video_size: tuple[int, int] | None = None, subtitle_offset: float = 0.0, subtitle_delay_ms: int = 0, video_plan: video_policy.Plan | None = None, subtitle_force_style: str = "", fonts_dir: pathlib.Path | None = None, hdr_filter: str | None = None, quality: str = "balanced", source_fps: float = 0.0, picture_config: dict | None = None, picture_enhancement_filters: tuple[str, ...] = (), ten_bit: bool = False) -> list[str]:
         chain: list[str] = []
         # H.264 High@4.1 is the conservative 1080p30 Cast baseline. Scale
         # alone does not make 1080p60/4K60 compatible with older receivers.
@@ -2315,6 +2315,7 @@ class Session:
         # Colour adjustments affect source pixels, not overlaid subtitle glyphs.
         # Include them in the hardware fallback decision below.
         plan_filters.extend(picture_adjustments.filters(picture_config))
+        plan_filters.extend(picture_adjustment for picture_adjustment in picture_enhancement_filters)
         if plan_filters and video_size and video_plan is not None:
             video_size = video_plan.output_size(*video_size)
         chain.extend(plan_filters)
@@ -2429,10 +2430,18 @@ class Session:
         audio_delay_ms: int = 0,
         music_autogain: bool = False,
         picture_config: dict | None = None,
+        picture_enhancement_filters: tuple[str, ...] = (),
         master_strip: settings.AudioSettings | None = None,
         cancel: threading.Event | None = None,
     ) -> None:
         self.cancelled_load_stopped = False
+        allowed_picture_filters = set(picture_adjustments._ENHANCEMENT_FILTERS.values())
+        if (type(picture_enhancement_filters) is not tuple
+                or len(picture_enhancement_filters) > len(allowed_picture_filters)
+                or any(type(item) is not str or item not in allowed_picture_filters
+                       for item in picture_enhancement_filters)):
+            raise StreamPreparationError("The selected picture enhancement plan is invalid",
+                                         code="picture.enhancement_unavailable")
         strip = master_strip or settings.AudioSettings()
         master_filters = eq_filters(strip) + master_strip_filters(strip)  # EQ before the strip limiter
         if not device.strip():
@@ -2445,6 +2454,7 @@ class Session:
         if media.browser_source is not None:
             if (subs_file is not None or burn_subs or embedded_subtitle_index is not None
                     or music_autogain or AUDIO_FILTERS.get(audio_profile) or master_filters
+                    or picture_enhancement_filters
                     or any(video_policy.load_flags())):
                 raise StreamPreparationError(
                     "These playback settings require a completed upload", code="media.probe_failed")
@@ -2529,7 +2539,7 @@ class Session:
             if (out_w > 1920 or out_h > 1080 or hdr_tonemap.filter_for(media)
                     or (media.pix_fmt and media.pix_fmt not in VAAPI_PIX_FMTS)):
                 self.used_software_fallback = True
-        if bitmap_track is not None or picture_adjustments.active(picture_config):
+        if bitmap_track is not None or picture_adjustments.active(picture_config) or picture_enhancement_filters:
             self.used_software_fallback = True
         hardware = None
         fallback_reason = ""
@@ -2551,8 +2561,11 @@ class Session:
             not audio_only and os.environ.get("SMOOTHCAST_HLS_COPY") == "1"
             and browser_input is None and not burn_subs and not _may_still_be_arriving(media.path)
             and (video_plan is None or video_plan.empty)
+            and not picture_enhancement_filters
             and not hls_copy_plan.video_copy_reason(
-                media, speed=speed, rotation=rotation, offset_seconds=offset, picture_adjusted=picture_adjustments.active(picture_config),
+                media, speed=speed, rotation=rotation, offset_seconds=offset,
+                picture_adjusted=(picture_adjustments.active(picture_config)
+                                  or bool(picture_enhancement_filters)),
                 hdr=bool(hdr_tonemap.filter_for(media)), aspect_changed=aspect_mode != "original"))
         self.video_copied = copy_video
         args = [
@@ -2608,6 +2621,7 @@ class Session:
             video_plan=video_plan,
             hdr_filter=hdr_tonemap.filter_for(media),
             picture_config=picture_config,
+            picture_enhancement_filters=picture_enhancement_filters,
             subtitle_force_style=subtitle_style.force_style(
                 subtitle_preset, codec=embedded_codec, path=staged) or "",
             fonts_dir=self._fonts_dir,
@@ -2744,6 +2758,7 @@ class Session:
                     audio_delay_ms=audio_delay_ms,
                     music_autogain=music_autogain,
                     master_strip=master_strip,
+                    picture_enhancement_filters=picture_enhancement_filters,
                     cancel=cancel,
                 )
                 return

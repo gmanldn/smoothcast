@@ -9,6 +9,11 @@ import pytest
 
 import picture_adjustments as picture
 import picture_probe as probe
+import config_control
+import config_defaults
+import settings_catalog
+import streamer
+import portal_video_panel
 
 
 @pytest.mark.parametrize("preset", ["off", None, True, [], "sharpen;evil"])
@@ -150,3 +155,59 @@ def test_direct_play_only_when_no_colour_or_enhancement_is_requested():
     cfg = {"picture_by_file": {"/b.mkv": {"picture_enhancement": "deband"}}}
     assert pa.direct_play_allowed(cfg, "/a.mkv")
     assert not pa.direct_play_allowed(cfg, "/b.mkv")
+
+
+def test_cast_enhancement_is_a_validated_video_setting_and_neutral_by_default():
+    assert config_defaults.DEFAULTS["picture_enhancement"] == "off"
+    for choice in picture.ENHANCEMENT_PRESETS:
+        assert settings_catalog.validate_host_setting("picture_enhancement", choice) == (
+            "picture_enhancement", choice)
+    with pytest.raises(settings_catalog.HostSettingError):
+        settings_catalog.validate_host_setting("picture_enhancement", "unsharp=100")
+    assert config_control.sanitise_config(
+        {"picture_enhancement": "restore"}, config_defaults.DEFAULTS
+    )["picture_enhancement"] == "restore"
+    by_file = config_control.sanitise_config(
+        {"picture_by_file": {"/film.mkv": {"picture_enhancement": "deband"}}},
+        config_defaults.DEFAULTS,
+    )
+    assert picture.enhancement_preset(by_file, "/film.mkv") == "deband"
+    assert 'id="videoSetting-picture_enhancement"' in portal_video_panel.panel_html()
+    assert 'data-video-mirror="hostSetting-picture_enhancement"' in portal_video_panel.panel_html()
+    assert "local preview" in settings_catalog.HOST_CONTROLS["picture_enhancement"]["description"]
+
+
+def test_enhancement_filters_join_the_real_cast_filter_chain():
+    session = object.__new__(streamer.Session)
+    filters = tuple(picture._ENHANCEMENT_FILTERS[key]
+                    for key in picture.ENHANCEMENT_PRESETS["restore"])
+    args = session._filter_args(False, None, True, 1.0, picture_enhancement_filters=filters)
+    chain = args[args.index("-vf") + 1]
+    assert chain == ",".join(filters)
+    assert all(name in chain for name in ("hqdn3d", "deband", "unsharp"))
+
+
+def test_transcoder_rejects_untrusted_filter_text_before_touching_a_session():
+    session = object.__new__(streamer.Session)
+    with pytest.raises(streamer.StreamPreparationError, match="plan is invalid"):
+        session.start_transcode(
+            None, 0, device="receiver", quality="balanced", audio_profile="original",
+            subs_file=None, burn_subs=False, title="film",
+            picture_enhancement_filters=("unsharp=5:5:9;format=yuv444p",),
+        )
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="FFmpeg not installed")
+def test_cast_filter_chain_runs_real_ffmpeg_synthetic_frames():
+    ffmpeg = shutil.which("ffmpeg")
+    assert ffmpeg
+    session = object.__new__(streamer.Session)
+    filters = tuple(picture._ENHANCEMENT_FILTERS[key]
+                    for key in picture.ENHANCEMENT_PRESETS["restore"])
+    args = session._filter_args(False, None, True, 1.0, picture_enhancement_filters=filters)
+    subprocess.run([ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error",
+                    "-filter_threads", "1", "-f", "lavfi", "-i",
+                    "testsrc2=size=128x96:rate=24", *args, "-frames:v", "4",
+                    "-an", "-f", "null", "-"],
+                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                   stderr=subprocess.PIPE, timeout=8, check=True)

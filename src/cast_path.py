@@ -29,6 +29,7 @@ import fingerprint
 import hdr_tonemap
 import low_end_policy
 import picture_adjustments
+import picture_probe
 import playback_state
 import preflight
 import queue_metadata
@@ -137,6 +138,7 @@ class CastPathMixin:
         audio_track = requested_audio if type(requested_audio) is int and requested_audio >= 0 else -1
         learned = receiver_memory.ReceiverMemory(CONFIG_DIR / receiver_memory.STATE_NAME)
         picture_config = picture_adjustments.for_path(cfg, path)
+        enhancement = picture_adjustments.enhancement_preset(cfg, path)
         master_filters = (streamer.eq_filters(typed.audio)  # a saved EQ needs the encoder too (#6224)
                           + (streamer.master_strip_filters(typed.audio)
                              if typed.audio.strip_mode == "manual" else []))
@@ -144,7 +146,7 @@ class CastPathMixin:
         use_direct = (
             not master_active and bool(cfg["direct"]) and cfg["audio"] == "original"
             and speed == 1.0 and rotation == 0 and audio_track < 0 and not adelay
-            and not picture_adjustments.active(picture_config)
+            and picture_adjustments.direct_play_allowed(cfg, path)
             and not getattr(self, "_portal_early", False)
             and not getattr(self, "_force_transcode_once", False)
         )
@@ -157,6 +159,16 @@ class CastPathMixin:
             nonlocal resolved_subs
             if cancel.is_set():
                 raise streamer.StreamError("Cast cancelled before handoff to the TV or speaker")
+            enhancement_filters: tuple[str, ...] = ()
+            if enhancement != "off":
+                plan = picture_probe.enhancement_plan(
+                    enhancement, streamer.media_tools.resolve_media_tool("ffmpeg"))
+                if plan.reason:
+                    raise streamer.StreamPreparationError(
+                        f"{plan.reason} Keep the current playback unchanged, or choose Off.",
+                        code="picture.enhancement_unavailable",
+                    )
+                enhancement_filters = plan.filters
             # These bounded, read-only checks do not depend on one another.
             # Collect in their former order so simultaneous failures keep a
             # predictable user-facing cause.
@@ -433,6 +445,7 @@ class CastPathMixin:
                         audio_delay_ms=adelay,
                         music_autogain=music_enabled,
                         picture_config=picture_config,
+                        picture_enhancement_filters=enhancement_filters,
                         **({"master_strip": typed.audio} if master_active else {}),
                         cancel=cancel,
                     )

@@ -83,6 +83,16 @@ HOST_CONTROLS: dict[str, HostControl] = {
         "kind": "choice", "default": "balanced",
         "apply_timing": "Applies to the next cast or transcode restart.",
     },
+    "picture_enhancement": {
+        "group": "Picture and delivery",
+        "title": "Cast enhancement",
+        "description": "Optional CPU sharpening, denoise and deband filters. A selected filter requires video conversion; it does not change local preview or claim hardware acceleration.",
+        "kind": "choice", "default": "off", "web_only": True,
+        "choices": (("Off (preserve source)", "off"), ("Sharpen", "sharpen"),
+                    ("Denoise", "denoise"), ("Deband", "deband"),
+                    ("Restore (denoise, deband, sharpen)", "restore")),
+        "apply_timing": "Applies to the next Cast or transcode restart; the current direct Cast is not changed.",
+    },
     "quality_auto": {
         "group": "Picture and delivery",
         "title": "Automatically choose video quality",

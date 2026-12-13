@@ -85,6 +85,7 @@ DEFAULTS: dict = {
     "picture_contrast": 1.0,
     "picture_saturation": 1.0,
     "picture_hue": 0.0,
+    "picture_enhancement": "off",  # Optional, CPU-bounded Cast filters; local preview is unchanged (#6380).
     "picture_by_file": {},  # per-film colour preset; global controls are the fallback (#112)
     "sleep_timer_minutes": 0,
     "sleep_timer_deadline": 0.0,
