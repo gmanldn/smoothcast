@@ -18,6 +18,7 @@ import castctl
 import direct_probe
 import idle_slate
 import playback_state
+import picture_probe
 import queue_metadata
 import reliability_metrics
 import streamer
@@ -126,6 +127,7 @@ def cast_worker(status="rejected", *, path="/film.mp4", cfg_extra=None, offset=0
         eq_filters=streamer.eq_filters,
         master_strip_filters=streamer.master_strip_filters,
         master_audio_active=streamer.master_audio_active,
+        media_tools=SimpleNamespace(resolve_media_tool=lambda _name: "ffmpeg"),
         schedule_music_analysis=lambda *_args: False,
         music_hint_not_applied=lambda hint, *_args: hint,
         ffprobe=mock.Mock(
@@ -161,6 +163,7 @@ def cast_worker(status="rejected", *, path="/film.mp4", cfg_extra=None, offset=0
         ),
     }
     namespace.update(handler_globals())
+    namespace["picture_probe"] = picture_probe
     exec(compile(code, "<direct-handoff>", "exec"), namespace)
 
     class Window(namespace["Handlers"]):
@@ -437,3 +440,32 @@ def test_manual_master_eq_requires_encoder_instead_of_silent_direct_bypass():
     first.start_transcode.assert_called_once()
     assert first.start_transcode.call_args.kwargs["master_strip"].strip_bass == 4
     second.start_transcode.assert_not_called()
+
+
+def test_selected_picture_enhancement_probes_then_reaches_software_cast_encoder():
+    filters = ("hqdn3d=1.5:1.0:2.0:1.5",)
+    plan = picture_probe.EnhancementPlan(filters=filters)
+    work, first, second, probe, _fake = cast_worker(
+        cfg_extra={"picture_enhancement": "denoise"})
+    with mock.patch.object(picture_probe, "enhancement_plan", return_value=plan) as check:
+        selected, _media = work()
+    assert selected is first
+    check.assert_called_once_with("denoise", "ffmpeg")
+    first.start_direct.assert_not_called()
+    first.start_transcode.assert_called_once()
+    assert first.start_transcode.call_args.kwargs["picture_enhancement_filters"] == filters
+    probe.assert_not_called()
+
+
+def test_unsupported_picture_enhancement_leaves_receiver_playback_untouched():
+    work, first, second, probe, _fake = cast_worker(
+        cfg_extra={"picture_enhancement": "sharpen"})
+    plan = picture_probe.EnhancementPlan(reason="Enhancement graph unsupported; bypassed")
+    with mock.patch.object(picture_probe, "enhancement_plan", return_value=plan):
+        with pytest.raises(streamer.StreamPreparationError, match="choose Off"):
+            work()
+    first.start_direct.assert_not_called()
+    first.start_transcode.assert_not_called()
+    first.stop.assert_not_called()
+    second.start_transcode.assert_not_called()
+    probe.assert_not_called()

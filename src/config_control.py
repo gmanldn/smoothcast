@@ -42,6 +42,7 @@ import watch_history
 
 _OPTIONS = {
     "quality": frozenset({"high", "balanced", "saver"}),
+    "picture_enhancement": frozenset(picture_adjustments.ENHANCEMENT_PRESETS),
     "audio": frozenset({"original", "dialogue", "night"}),
     "audio_loudness": frozenset(loudness.TARGETS),
     "subs": frozenset({"off", "auto", "pick", "embedded"}),
@@ -152,6 +153,10 @@ def sanitise_config(raw: object, defaults: dict) -> dict:
                                 for name, item in selection.items()
                                 if name in picture_adjustments.DEFAULTS
                             }
+                            enhancement = picture_adjustments._preset(
+                                selection.get(picture_adjustments.ENHANCEMENT_KEY))
+                            if enhancement is not None:
+                                preset[picture_adjustments.ENHANCEMENT_KEY] = enhancement
                             if preset:
                                 clean[path] = preset
                     elif type(selection) is int and -1 <= selection <= 1024:

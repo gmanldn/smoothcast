@@ -13,7 +13,7 @@ import settings_catalog
 ADJUSTMENT_KEYS = ("picture_brightness", "picture_contrast", "picture_saturation", "picture_hue")
 AUTO_KEYS = ("auto_crop", "auto_deinterlace")
 VIDEO_GROUPS = (
-    ("Picture quality", ("quality_auto", "quality")),
+    ("Picture quality", ("quality_auto", "quality", "picture_enhancement")),
     ("Picture geometry", ("rotation", "aspect_override")),
     ("Playback and compatibility", ("direct", "keep_streaming")),
     ("Encoder and streaming resources", ("lower_ffmpeg_priority", "cache_cap_mb", "hls_port")),
