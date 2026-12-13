@@ -668,9 +668,13 @@ def test_panes_are_isolated_at_every_width_and_nested_anchors_clear_navigation(w
                 page.locator('nav a[href="#queuePanel"]').click()
                 page.locator("#queuePanel").wait_for()
                 page.evaluate("location.hash = '#linkAcquisition'")
-                page.wait_for_function("""() => location.hash === '#linkAcquisition' &&
-                  document.getElementById('linkAcquisition').getBoundingClientRect().top >=
-                  document.querySelector('#dashboard nav').getBoundingClientRect().bottom - 1""")
+                # From 1100 px the nav is a fixed left rail (#6850): it never covers content from above.
+                page.wait_for_function("""() => {
+                  const nav = document.querySelector('#dashboard nav'), box = nav.getBoundingClientRect();
+                  const rail = getComputedStyle(nav).position === 'fixed' && box.width < innerWidth / 2;
+                  return location.hash === '#linkAcquisition' && (rail ||
+                    document.getElementById('linkAcquisition').getBoundingClientRect().top >= box.bottom - 1);
+                }""")
             finally:
                 context.close()
                 browser.close()
