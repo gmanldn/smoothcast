@@ -3,7 +3,7 @@
 CSS = r"""
 /* Widget is the source of truth: glow the letters, not another title box. */
 #dashboard :is(#homePanel #homeHeading,#queueHeading,#mediaHeading,#audioHeading,#videoHeading,#peopleHeading,#findHeading,#meshTitle,#roomSettingsHeading,#screensPanelHeading,#dashboard>nav>a){
-  font-weight:850;color:var(--text);
+  font-weight:850;letter-spacing:-.04em;color:var(--text);
   text-shadow:0 0 1px var(--room-glow),0 0 6px var(--room-glow),0 0 14px color-mix(in srgb,var(--room-glow) 55%,transparent)
 }
 #dashboard :is(#homePanel #homeHeading,#mediaHeading,#audioHeading,#videoHeading,#peopleHeading,#findHeading,#meshTitle,#roomSettingsHeading,#screensPanelHeading){
@@ -17,6 +17,6 @@ CSS = r"""
  #dashboard :is(#homePanel #homeHeading,#mediaHeading,#audioHeading,#videoHeading,#peopleHeading,#findHeading,#meshTitle,#roomSettingsHeading,#screensPanelHeading),#dashboard>nav>a[aria-current="page"]{text-decoration:underline;text-underline-offset:.2em}
 }
 @media(forced-colors:active){
- #dashboard :is(#dashboard>nav>a){color:ButtonText}
+ #dashboard :is(#homePanel #homeHeading,#dashboard>nav>a):where(a){color:ButtonText}
 }
 """
