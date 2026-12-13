@@ -243,3 +243,16 @@ def test_cues_a_browser_would_drop_are_not_accepted():
 
 def test_a_file_whose_every_cue_is_unshowable_is_refused():
     assert _node("H.toVtt(%s)" % json.dumps("1\n00:00:05,000 --> 00:00:04,000\nbackwards\n")) is None
+
+
+def test_local_subtitle_offset_shifts_clamps_and_drops_cues_before_zero():
+    srt = "1\n00:00:01,000 --> 00:00:02,000\nA\n\n2\n00:00:10,500 --> 00:00:12,000\nB\n"
+    assert _node("H.toVtt(%s, 2.5)" % json.dumps(srt)) == (
+        "WEBVTT\n\n00:00:03.500 --> 00:00:04.500\nA\n\n00:00:13.000 --> 00:00:14.500\nB\n"
+    )
+    # Negative shift: first cue ends before 0 and is dropped; the other moves earlier.
+    assert _node("H.toVtt(%s, -5)" % json.dumps(srt)) == (
+        "WEBVTT\n\n00:00:05.500 --> 00:00:07.000\nB\n"
+    )
+    assert _node("H.toVtt(%s, 0)" % json.dumps(srt)) == _node("H.toVtt(%s)" % json.dumps(srt))
+    assert _node("[H.clampOffset(99999), H.clampOffset(-99999), H.clampOffset('x'), H.clampOffset(1.2345)]") == [600, -600, 0, 1.235]
