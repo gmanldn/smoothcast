@@ -41,8 +41,10 @@ DAEMON = ROOT / "src" / "sc_core_daemon.py"
 FAKE_DEFAULT = "http://127.0.0.1/fake.mp4"  # FakeCastReceiver's content before any LOAD
 LOAD_WAIT = 90.0  # first LOAD: ffprobe, HLS transcode and verification on a busy host
 # Declared states of a loopback room, not failures: the pre-join session probe and no
-# house mesh on loopback. Anything else >= 400 fails the journey.
-EXPECTED_HTTP = {"GET /api/session -> 401", "GET /api/mesh -> 503"}
+# house mesh on loopback, and "this clip has no embedded cover art" (the live poster asks
+# per track and 404 is the documented answer, src/portal_cover_route.py).
+# Anything else >= 400 fails the journey.
+EXPECTED_HTTP = {"GET /api/session -> 401", "GET /api/mesh -> 503", "POST /api/cover -> 404"}
 TRACKS = ("Alpha Song", "Beta Tune", "Gamma Beat", "Delta Hum")
 
 
