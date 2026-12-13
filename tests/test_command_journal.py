@@ -100,3 +100,28 @@ def test_row_fields_are_bounded_so_one_phone_command_cannot_bloat_the_journal(tm
             j.append(cid, action)
     assert [r["command_id"] for r in j.prefix()] == ["c1"]
     j.close()
+
+
+def test_open_stamps_schema_version_and_adopts_an_unstamped_journal(tmp_path):
+    p = str(tmp_path / "j.db")
+    db = sqlite3.connect(p)  # a journal written before versioning: table present, user_version 0
+    db.execute(cj._SCHEMA)
+    db.execute("INSERT INTO command_journal (command_id, action, status) VALUES ('old','play','accepted')")
+    db.commit()
+    db.close()
+    j = cj.CommandJournal(p)
+    assert j.get("old")["seq"] == 1
+    j.close()
+    assert sqlite3.connect(p).execute("PRAGMA user_version").fetchone()[0] == cj.SCHEMA_VERSION
+
+
+def test_newer_schema_is_refused_without_touching_it(tmp_path):
+    p = str(tmp_path / "j.db")
+    cj.CommandJournal(p).close()
+    db = sqlite3.connect(p)
+    db.execute(f"PRAGMA user_version={cj.SCHEMA_VERSION + 1}")
+    db.commit()
+    db.close()
+    with pytest.raises(cj.JournalVersionError):
+        cj.CommandJournal(p)
+    assert sqlite3.connect(p).execute("PRAGMA user_version").fetchone()[0] == cj.SCHEMA_VERSION + 1
