@@ -11,11 +11,48 @@ import streamer
 SETTINGS = {"threshold_db": -24, "ratio": 3, "makeup_db": 4}
 
 
-def test_no_setting_or_neutral_setting_keeps_the_existing_multiband_chain():
+def test_no_setting_keeps_the_existing_multiband_chain_but_neutral_custom_bypasses():
     default = streamer.audio_filters("dialogue")
     assert streamer.audio_filters("dialogue", compressor=None) == default
-    assert streamer.audio_filters("dialogue", compressor={"ratio": 1}) == default
     assert default[0].startswith("mcompand")
+    assert streamer.audio_filters("dialogue", compressor={"ratio": 1}) == []
+
+
+@pytest.mark.parametrize("parameters", [
+    {"threshold_db": -24, "ratio": 1},
+    {"threshold_db": -24, "ratio": 4, "mix": 0},
+    {"threshold_db": 0, "ratio": 4},
+    {},
+])
+def test_explicit_neutral_compressor_has_no_hidden_gain_or_legacy_processing(parameters):
+    import loudness
+
+    assert streamer.audio_filters("dialogue", 6.0, compressor=parameters) == []
+    assert streamer.audio_filters("dialogue", -6.0, compressor=parameters) == []
+    assert streamer.monitor_summary("dialogue", 0.0, compressor=parameters)[0] == []
+    assert streamer.audio_filters("dialogue", 6.0, "programme", compressor=parameters) == loudness.filter_args("programme")
+
+
+def test_bypassed_compressor_preserves_explicit_output_trim():
+    chain = streamer.audio_filters("dialogue", compressor={"ratio": 1, "output_gain_db": -3})
+    assert chain == ["volume=-3.0dB", audio_chain.LIMITER]
+
+
+@pytest.mark.parametrize("level", [-40.0, -12.0])
+def test_decoded_custom_dry_mix_is_transparent_instead_of_legacy_compression(level):
+    chain = streamer.audio_filters("dialogue", 6.0, compressor={"threshold_db": -24, "ratio": 4, "mix": 0})
+    assert chain == []
+    assert _tone_gain_db(chain, level) == pytest.approx(0.0, abs=0.05)
+
+
+def test_saved_neutral_custom_preset_bypasses_after_config_roundtrip():
+    import settings
+
+    audio = settings.AudioSettings.from_config({"compressor_preset": "custom", "compressor_ratio": 1})
+    compressor = streamer.dialogue_preset(audio)
+    assert compressor is not None
+    assert streamer.audio_filters("dialogue", compressor=compressor) == []
+    assert streamer.audio_filters("dialogue", compressor=streamer.dialogue_preset(settings.AudioSettings()))
 
 
 def test_supplied_setting_replaces_the_compressor_with_the_limiter_last():
