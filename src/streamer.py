@@ -1773,9 +1773,9 @@ class Session:
         self.server = None
         self.caster = None
         self.cancelled_load_stopped = False
-        # VAAPI requires Linux's /dev/dri. Windows/macOS use libx264 from
-        # the first frame rather than stalling for 15 s on impossible VAAPI.
-        self.used_software_fallback = platform.system() != "Linux"
+        # Let the HardwareEncoder port report platform/device availability;
+        # bypassing it here hid the reason in software-encode diagnostics.
+        self.used_software_fallback = False
         self._vaapi_stalled = False  # set only while retrying on software
         self.audio_chain: list = []
         # Progress and segment counts are read by background sampling so GTK
