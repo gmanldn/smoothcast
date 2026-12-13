@@ -178,11 +178,13 @@ def _wait_for(predicate, timeout=30):
     assert predicate()
 
 
-def test_cancel_mid_transfer_is_idempotent_cleans_partial_and_never_delivers(tmp_path):
+@pytest.mark.parametrize("url", [YOUTUBE, "magnet:?xt=urn:btih:" + "a" * 40],
+                         ids=["youtube", "magnet"])
+def test_cancel_mid_transfer_is_idempotent_cleans_partial_and_never_delivers(tmp_path, url):
     provider, deliveries = _Blocking(), []
     jobs = la.LinkJobs(tmp_path, provider, lambda *a: deliveries.append(a), lambda owner: True)
     try:
-        job_id = jobs.submit("owner", YOUTUBE, "request-1")
+        job_id = jobs.submit("owner", url, "request-1")
         assert provider.started.wait(5)
         jobs.cancel("owner", job_id)
         jobs.cancel("owner", job_id)  # double click before the worker noticed

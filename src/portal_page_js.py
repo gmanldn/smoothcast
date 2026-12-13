@@ -1166,72 +1166,12 @@ function renderLinkJobs(state){
   linkLocalPrerequisites=state.link_local_prerequisites||null;
   linkStorageAvailable=state.link_storage_available;
   updateLinkControls();
-  const list=$("linkJobs");if(!list||typeof list.replaceChildren!=="function")return;
   const jobs=Array.isArray(state.link_jobs)?state.link_jobs.slice(-24):[];
-  const panel=$("linkJobPanel");if(panel)panel.hidden=!jobs.some(job=>!["pending","resolving","downloading","verifying","queueing"].includes(job.stage));
   const signature=JSON.stringify(jobs);
   if(signature===linkSignature)return;linkSignature=signature;
-  queueLinkJobs=jobs.filter(job=>!job.superseded&&job.stage!=="ready"&&job.stage!=="cancelled");paintIncomingSoon();
-  const stages={pending:"Waiting to start",resolving:"Resolving source / torrent metadata",downloading:"Downloading",verifying:"Checking completed media",queueing:"Submitting to Up Next",ready:"Added to Up Next",failed:"Failed",cancelled:"Cancelled",delivery_uncertain:"Queue acceptance uncertain — check Up Next"};
-  // Progress-only snapshots must not destroy a focused or pending action.
-  const previous=new Map(Array.from(list.children,row=>[row.dataset.linkJobId,row]));
-  // Open for a newly active job, not every progress snapshot. Respect a
-  // guest who closes the disclosure while a download continues.
-  const active=stage=>["pending","resolving","downloading","verifying","queueing"].includes(stage);
-  if(jobs.some(job=>active(job.stage)&&!active(previous.get(String(job.id))?.dataset.linkJobStage)))openLinkAcquisition();
-  jobs.slice().reverse().forEach((job,index)=>{
-    const id=String(job.id);
-    let row=previous.get(id);
-    if(!row){
-      row=document.createElement("li");row.dataset.linkJobId=id;
-      const heading=document.createElement("strong"),detail=document.createElement("p");
-      detail.className="muted";
-      const meter=document.createElement("progress"),stats=document.createElement("p"),error=document.createElement("p");
-      meter.setAttribute("aria-label","Download progress");
-      stats.className=error.className="field-hint";
-      const action=(verb,success)=>{
-        const button=document.createElement("button");
-        button.type="button";button.className="secondary tiny";button.textContent=verb==="cancel"?"Cancel download":"Retry download";
-        button.addEventListener("click",async()=>{
-          if(button.disabled||button.hidden)return;
-          button.disabled=true;
-          try{const reply=await post("/api/link-jobs/"+verb,{id});showError("linkFeedback",reply.message||success);void refresh()}
-          catch(error){showError("linkFeedback",error.message);button.disabled=false}
-        });
-        return button;
-      };
-      row.append(heading,detail,meter,stats,error,action("cancel","Cancellation requested"),action("retry","Retry accepted"));
-    }
-    previous.delete(id);
-    row.dataset.linkJobStage=job.stage;
-    const [heading,detail,meter,stats,error,cancel,retry]=row.children;
-    const setText=(node,value)=>{if(node.textContent!==value)node.textContent=value};
-    setText(heading,job.title||"Download");
-    const sourceLabel=job.kind==="youtube"?"YouTube":job.kind==="magnet"?"BitTorrent magnet":"Link";
-    setText(detail,sourceLabel+" · "+(job.interrupted?"Interrupted":stages[job.stage]||"State unavailable")+" · "+(job.executor||"Executor unknown"));
-    const received=Number.isSafeInteger(job.received)&&job.received>=0?job.received:null;
-    const total=Number.isSafeInteger(job.total)&&job.total>0?job.total:null;
-    const progressing=job.stage==="downloading"||job.stage==="resolving";
-    meter.hidden=!progressing;stats.hidden=!active(job.stage);
-    if(progressing){
-      if(received!==null&&total!==null&&received<=total){
-        if(meter.max!==total)meter.max=total;
-        if(!meter.hasAttribute("value")||meter.value!==received)meter.value=received;
-      }else if(meter.hasAttribute("value"))meter.removeAttribute("value");
-    }
-    if(active(job.stage))setText(stats,progressing?transferLine(received,total,job.rate,job.elapsed)
-      :Number.isFinite(job.elapsed)?clock(job.elapsed)+" elapsed":"");
-    error.hidden=!job.error;setText(error,job.error||"");
-    for(const [button,allowed,verb] of [[cancel,job.can_cancel,"Cancel"],[retry,job.can_retry,"Retry"]]){
-      button.hidden=!allowed;
-      if(!allowed)button.disabled=false;
-      const label=verb+" "+(job.title||"acquisition");
-      if(button.getAttribute("aria-label")!==label)button.setAttribute("aria-label",label);
-    }
-    const current=list.children[index]||null;
-    if(current!==row)list.insertBefore(row,current);
-  });
-  for(const row of previous.values())row.remove();
+  // The queue is the only presentation of acquisition jobs; never open the entry form.
+  queueLinkJobs=jobs.filter(job=>!job.superseded&&job.stage!=="ready"&&(job.stage!=="cancelled"||job.can_retry));
+  paintIncomingSoon();
 }
 if(linkForm&&typeof linkForm.addEventListener==="function"){
   $("linkInput").addEventListener("input",updateLinkControls);
@@ -1268,7 +1208,7 @@ function renderLibraryCopies(state){
 let queueLinkJobs=[],queueLibraryCopies=[];const linkCancelling=new Set(),linkRetrying=new Set();
 // Declared before paintIncoming() prunes it: a later top-level const would be in its TDZ if a paint ran during load.
 const transferMeters=new Map();
-// Use the same owner-checked actions as the Downloads panel.
+// Queue rows are the sole presentation of these owner-checked actions.
 async function actOnQueueLink(job){
   const {id,verb}=job,pending=verb==="retry"?linkRetrying:linkCancelling;
   const say=text=>{showError("linkFeedback",text);const f=$("queueFeedback");if(f)f.textContent=text};
@@ -1280,7 +1220,7 @@ async function actOnQueueLink(job){
   paintIncomingSoon();void refresh();
 }
 let roomTransferSignature=null,serverTransfers=[],localUploads=[],localUploadIndex=0,nowRow=null,incomingPaint=0;
-const INCOMING_CHIPS={copying:"Copying from peer",pending:"Waiting to download",resolving:"Finding source",downloading:"Downloading",queueing:"Adding to Up Next",failed:"Failed",delivery_uncertain:"Queue status uncertain",uncertain:"Queue status uncertain",waiting:"Waiting",paused:"Paused — resume available",retry:"Delivery needs retry",receiving:"Uploading",buffering:"Starting playback",verifying:"Checking",submitting:"Requesting delivery",awaiting_acceptance:"Awaiting host",receipt_pending:"Media saved · receipt pending"};
+const INCOMING_CHIPS={copying:"Copying from peer",pending:"Waiting to download",resolving:"Finding source",downloading:"Downloading",queueing:"Adding to Up Next",failed:"Failed",delivery_uncertain:"Queue status uncertain",uncertain:"Queue status uncertain",waiting:"Waiting",paused:"Paused — resume available",cancelled:"Cancelled",retry:"Delivery needs retry",receiving:"Uploading",buffering:"Starting playback",verifying:"Checking",submitting:"Requesting delivery",awaiting_acceptance:"Awaiting host",receipt_pending:"Media saved · receipt pending"};
 const INCOMING_ATTENTION=new Set(["paused","retry","receipt_pending","failed","delivery_uncertain","uncertain"]);
 const NOW_CHIPS={PLAYING:"Playing",PAUSED:"Paused",BUFFERING:"Buffering",IDLE:"Preparing"};
 function renderRoomTransfers(state){
@@ -1329,7 +1269,8 @@ function queueTransferFacts(row,rate,label){
     ["Rate",speed?(rate/1000000).toFixed(2)+" MB/s":"—"],["Time left",speed&&known&&row.received<row.size?clock((row.size-row.received)/rate):"—"],
     ["Type",mediaKindLabel(row.kind)||({youtube:"YouTube",magnet:"BitTorrent"}[row.kind])||"Unknown"],["Status",label],["Mesh / route",row.source||"Not reported"],
     ["Durable bytes",Number.isFinite(row.committed)?fileUnits(row.committed):"Not reported"]];
-  if(row.local)for(const [name,id] of [["Operation","transferOperation"],["Elapsed","transferElapsed"],["In flight","transferInFlight"],["Host response","transferResponse"],["Delivery","transferDelivery"],["Confirmed offset","transferAck"]])facts.push([name,$(id)?.textContent||"—"]);
+  if(row.local)for(const [name,id] of [["Operation","transferOperation"],["Elapsed","transferElapsed"],["In flight","transferInFlight"],["Host response","transferResponse"],["Delivery","transferDelivery"],["Confirmed offset","transferAck"],["Room receiver","transferRoomState"],["Route destination","transferDestination"],["Current stage","transferStage"],["Recent activity","transferEvents"]])facts.push([name,$(id)?.textContent||"—"]);
+  else if(Number.isFinite(row.elapsed))facts.push(["Elapsed",clock(row.elapsed)]);
   return facts;
 }
 function appendQueueFacts(node,facts){
@@ -1358,7 +1299,7 @@ function paintIncoming(){
     const own=byId.get(r.id);
     const stage=r.stage!=="receipt_pending"&&own&&["paused","retry"].includes(own.stage)?own.stage:r.stage;
     rows.push({id:"s"+r.id,cls:"incoming",title:r.title||"Incoming media",stage,
-      received:Number(r.received)||0,size:Number(r.size)||0,kind:r.media_kind,source:own?"This device → room":"Guest → room",local:!!own&&stage!=="waiting",
+      received:Number(r.received)||0,size:Number(r.size)||0,kind:r.media_kind,source:own?"This device → room":"Guest → room",local:!!own&&own===localUploads[localUploadIndex]&&stage!=="waiting",
       committed:Number.isSafeInteger(r.committed)&&r.committed>=0&&r.committed<=r.received?r.committed:null,
       note:[own?"From this device":"",r.batch_total>1?"File "+r.batch_index+" of "+r.batch_total:"",r.intent==="queue"?"Up Next":"Play now"].filter(Boolean).join(" · "),
       cancel:own?{kind:"upload"}:null});
@@ -1469,7 +1410,7 @@ function paintIncoming(){
   for(const li of old.values())li.remove();
   for(const id of Array.from(transferMeters.keys()))if(!rows.some(r=>r.id===id||r.id+"|"+(r.source||"")===id))transferMeters.delete(id);
   // A pending cancel lives only while the job can still be cancelled; a retried job (same id) must not stay 'Cancelling…'.
-  for(const pending of [linkCancelling,linkRetrying])for(const id of pending)if(!queueLinkJobs.some(j=>String(j.id)===id))pending.delete(id);
+  for(const [pending,allowed] of [[linkCancelling,"can_cancel"],[linkRetrying,"can_retry"]])for(const id of pending)if(!queueLinkJobs.some(j=>String(j.id)===id&&j[allowed]))pending.delete(id);
 }
 function playbackFeedback(state){
   const feedback=state.cast_feedback;

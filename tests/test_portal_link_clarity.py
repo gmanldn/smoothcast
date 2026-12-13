@@ -10,8 +10,7 @@ from test_portal_pane_contract import _tree
 def test_idle_transfer_panels_start_hidden_and_link_disclosure_is_present():
     page = portal._HTML
     tree = _tree()
-    for panel, heading in (("libraryCopiesPanel", "libraryCopiesHeading"),
-                           ("linkJobPanel", "linkJobsHeading")):
+    for panel, heading in (("libraryCopiesPanel", "libraryCopiesHeading"),):
         assert "hidden" in tree.attrs[panel]
         assert tree.attrs[panel]["aria-labelledby"] == heading
         assert "queuePanel" in tree.ancestors[panel]
@@ -22,8 +21,9 @@ def test_idle_transfer_panels_start_hidden_and_link_disclosure_is_present():
     assert tree.parent["linkHeading"] == "linkAcquisition"
     assert tree.attrs["linkInput"]["aria-describedby"] == "linkAvailability"
     assert 'panel.hidden=!rows?.some(row=>row.stage!=="copying"&&row.stage!=="ready")' in page
-    assert ('panel.hidden=!jobs.some(job=>!["pending","resolving","downloading",'
-            '"verifying","queueing"].includes(job.stage))') in page
+    assert "linkJobPanel" not in tree.attrs
+    assert "linkJobs" not in tree.attrs
+    assert "hidden" in tree.attrs["queueTransferDiagnostics"]
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="requires Node.js")
@@ -44,73 +44,45 @@ assert.equal(updateLinkControls(),false);assert($("linkAvailability").textConten
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="requires Node.js")
 def test_download_progress_preserves_pending_cancel_control():
+    from test_queue_cancel_transferring import DOM, _script
+
     page = portal._HTML
-    render = page[page.index("function transferLine("):page.index("// Client-side meter")] + page[page.index("function renderLinkJobs("):
+    render = page[page.index("function renderLinkJobs("):
                   page.index("if(linkForm&&", page.index("function renderLinkJobs("))]
     harness = r"""
-class Node{
-  constructor(){this.children=[];this.dataset={};this.attrs={};this.listeners={};this.textContent="";this.hidden=false;this.disabled=false}
-  append(...items){for(const item of items)this.insertBefore(item,null)}
-  insertBefore(item,before){if(item.parent)item.remove();const i=before?this.children.indexOf(before):this.children.length;this.children.splice(i,0,item);item.parent=this}
-  remove(){if(this.parent){const p=this.parent;p.children.splice(p.children.indexOf(this),1);this.parent=null}}
-  replaceChildren(...items){for(const item of [...this.children])item.remove();this.append(...items)}
-  addEventListener(name,fn){this.listeners[name]=fn}
-  setAttribute(k,v){this.attrs[k]=String(v)}
-  getAttribute(k){return this.attrs[k]??null}
-  hasAttribute(k){return k in this.attrs}
-  removeAttribute(k){delete this.attrs[k]}
-  set value(v){this.setAttribute("value",v)}
-  get value(){return Number(this.attrs.value||0)}
-}
-const elements={linkJobs:new Node(),linkJobPanel:new Node()};
-const $=id=>elements[id];
-const document={createElement:()=>new Node()};
 let linkCapabilities={},linkOwnerEnabled=null,linkLocalPrerequisites=null,linkStorageAvailable=null,linkSignature="";
-let disclosureOpens=0;
-let queueLinkJobs=[];
-const paintIncomingSoon=()=>{},updateLinkControls=()=>{},openLinkAcquisition=()=>{disclosureOpens++},showError=()=>{},refresh=()=>{};
-const fileUnits=String,clock=String;
-let requests=[],resolvePost;
-const post=(url,body)=>{requests.push([url,body]);return new Promise(resolve=>{resolvePost=resolve})};
+const updateLinkControls=()=>{};
+const openLinkAcquisition=()=>{throw Error("download opened the entry form")};
 """
     checks = r"""
 (async()=>{
-const assert=(ok,message)=>{if(!ok)throw Error(message)};
-const job={id:"a",kind:"youtube",title:"Film",stage:"downloading",received:10,total:100,can_cancel:true};
-const render=()=>renderLinkJobs({link_jobs:[job]});
-render();
-assert(disclosureOpens===1,"new download should open disclosure");
-render();assert(disclosureOpens===1,"identical snapshot reopened disclosure");
-const row=$("linkJobs").children[0];
-const cancel=row.children.find(n=>n.textContent==="Cancel download");
-assert(cancel,"cancel missing");
-const pending=cancel.listeners.click();
-job.received=20;render();
-assert(disclosureOpens===1,"progress reopened a manually closed disclosure");
-assert($("linkJobs").children[0]===row,"progress replaced row");
-assert(row.children.find(n=>n.textContent==="Cancel download")===cancel,"progress replaced cancel");
-assert(cancel.disabled,"pending cancel was re-enabled");
-await cancel.listeners.click();
-assert(requests.length===1,"duplicate cancel posted");
-assert(row.children[2].value===20,"progress did not update");
-job.total=null;render();
-assert(!row.children[2].hasAttribute("value"),"unknown total must be indeterminate");
-resolvePost({message:"Cancellation requested"});await pending;
-job.stage="failed";job.error="Download unavailable";job.can_cancel=false;job.can_retry=true;render();
-assert(queueLinkJobs[0]===job,"failed download vanished from Up Next");
-job.superseded=true;render();
-assert(queueLinkJobs.length===0,"retried failure remains as a duplicate in Up Next");
-job.superseded=false;job.stage="cancelled";render();
-assert(cancel.hidden&&!cancel.disabled,"cancel must be unavailable after cancellation");
-const retry=row.children.find(n=>n.textContent==="Retry download");
-assert(retry&&!retry.hidden,"retry missing");
-job.stage="pending";job.can_retry=false;render();
-assert(disclosureOpens===2,"retry should open the disclosure again");
-job.stage="resolving";render();assert(disclosureOpens===2,"active stage transition reopened disclosure");
-renderLinkJobs({link_jobs:[]});assert($("linkJobs").children.length===0,"stale row remains");
+  for(const kind of ["youtube","magnet"]){
+    const job={id:kind,kind,title:"Film",stage:"downloading",received:10,total:100,can_cancel:true};
+    const render=()=>renderLinkJobs({link_jobs:[job]});
+    render();
+    const row=queue.children[0], cancel=row.children[1].children[1];
+    let resolvePost;
+    postImpl=()=>new Promise(resolve=>{resolvePost=resolve});
+    const before=posts.length,pending=cancel.click();
+    job.received=20;render();
+    assert.equal(queue.children[0],row);
+    assert.equal(row.children[1].children[1],cancel);
+    assert.equal(cancel.disabled,true);
+    cancel.click();assert.equal(posts.length,before+1);
+    assert.equal(row.children[2].value,20);
+    job.total=null;render();assert(!row.children[2].hasAttribute("value"));
+    resolvePost({message:"Cancellation requested"});await pending;
+    job.stage="failed";job.error="Download unavailable";job.can_cancel=false;job.can_retry=true;render();
+    assert.equal(queue.children[0],row);assert.equal(cancel.textContent,"Retry");
+    job.superseded=true;render();assert.equal(queue.children.length,0);
+    job.superseded=false;job.stage="cancelled";render();
+    assert.equal(queue.children[0].children[1].children[1].textContent,"Retry");
+    job.stage="pending";job.can_retry=false;job.can_cancel=true;render();
+    renderLinkJobs({link_jobs:[]});assert.equal(queue.children.length,0);
+  }
 })().catch(error=>{console.error(error);process.exitCode=1});
 """
-    subprocess.run(["node", "-"], input=harness + render + checks,
+    subprocess.run(["node", "-"], input=DOM + _script() + harness + render + checks,
                    text=True, check=True, timeout=30)
 
 
