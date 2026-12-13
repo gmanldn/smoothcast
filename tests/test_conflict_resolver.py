@@ -9,8 +9,8 @@ import sys
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
-import conflict_resolver as cr  # noqa: E402
-import integration_queue as q  # noqa: E402
+import conflict_resolver as cr
+import integration_queue as q
 
 
 def dump(data, indent=2):
