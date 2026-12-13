@@ -1854,7 +1854,9 @@ class LinkJobs:
         # Checked outside _lock: the session authority has its own lock.
         adopter = isinstance(owner, str) and bool(owner) and bool(self.owner_active(owner))
         with self._lock:
+            latest_by_source = {j.source: j.id for j in self._jobs.values()}
             return [{"id": j.id, "kind": j.source.kind, "title": j.title, "stage": j.stage,
+                     "superseded": j.stage == "failed" and latest_by_source[j.source] != j.id,
                      "received": j.received, "total": j.total, "rate": j.rate, "error": j.error,
                      "elapsed": (None if j.stage in TERMINAL and not j.ended_at
                                  else round((j.ended_at or time.monotonic()) - j.started_at, 1)),

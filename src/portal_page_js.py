@@ -1133,7 +1133,7 @@ function renderLinkJobs(state){
   const panel=$("linkJobPanel");if(panel)panel.hidden=!jobs.some(job=>!["pending","resolving","downloading","verifying","queueing"].includes(job.stage));
   const signature=JSON.stringify(jobs);
   if(signature===linkSignature)return;linkSignature=signature;
-  queueLinkJobs=jobs.filter(job=>["pending","resolving","downloading","verifying","queueing"].includes(job.stage));paintIncomingSoon();
+  queueLinkJobs=jobs.filter(job=>!job.superseded&&job.stage!=="ready"&&job.stage!=="cancelled");paintIncomingSoon();
   const stages={pending:"Waiting to start",resolving:"Resolving source / torrent metadata",downloading:"Downloading",verifying:"Checking completed media",queueing:"Submitting to Up Next",ready:"Added to Up Next",failed:"Failed",cancelled:"Cancelled",delivery_uncertain:"Queue acceptance uncertain — check Up Next"};
   // Progress-only snapshots must not destroy a focused or pending action.
   const previous=new Map(Array.from(list.children,row=>[row.dataset.linkJobId,row]));
@@ -1215,7 +1215,7 @@ function renderLibraryCopies(state){
   const list=$("libraryCopyRows");if(!list)return;
   const rows=Array.isArray(state.library_copies)?state.library_copies.slice(-24).reverse():null;
   const panel=$("libraryCopiesPanel");if(panel)panel.hidden=!rows?.some(row=>row.stage!=="copying"&&row.stage!=="ready");
-  queueLibraryCopies=(rows||[]).filter(row=>row.stage==="copying");paintIncomingSoon();
+  queueLibraryCopies=(rows||[]).filter(row=>row.stage!=="ready"&&row.stage!=="cancelled");paintIncomingSoon();
   const signature=JSON.stringify(rows);if(signature===libraryCopySignature)return;libraryCopySignature=signature;
   if(!rows||!rows.length){list.replaceChildren();return}
   const labels={copying:"Copying and verifying media",ready:"Queue accepted",failed:"Copy failed — try again from Find",cancelled:"Cancelled",uncertain:"Queue acceptance uncertain — check Up Next"};
@@ -1227,19 +1227,23 @@ function renderLibraryCopies(state){
     li.append(title,detail);return li;
   }));
 }
-let queueLinkJobs=[],queueLibraryCopies=[];const linkCancelling=new Set();
+let queueLinkJobs=[],queueLibraryCopies=[];const linkCancelling=new Set(),linkRetrying=new Set();
 // Declared before paintIncoming() prunes it: a later top-level const would be in its TDZ if a paint ran during load.
 const transferMeters=new Map();
-// Cancel from the queue row itself: the same owner-checked endpoint as the Downloads panel.
-async function cancelLinkJob(id){
+// Use the same owner-checked actions as the Downloads panel.
+async function actOnQueueLink(job){
+  const {id,verb}=job,pending=verb==="retry"?linkRetrying:linkCancelling;
   const say=text=>{showError("linkFeedback",text);const f=$("queueFeedback");if(f)f.textContent=text};
-  linkCancelling.add(id);say("Cancelling download…");paintIncomingSoon();
-  try{const reply=await post("/api/link-jobs/cancel",{id});say(reply.message||"Cancellation requested")}
-  catch(error){linkCancelling.delete(id);say(error.message)}
+  pending.add(id);say(verb==="retry"?"Retrying download…":"Cancelling download…");paintIncomingSoon();
+  try{
+    const reply=await post("/api/link-jobs/"+verb,{id});
+    say(reply.message||(verb==="retry"?"Retry accepted":"Cancellation requested"));
+  }catch(error){pending.delete(id);say(error.message)}
   paintIncomingSoon();void refresh();
 }
 let roomTransferSignature=null,serverTransfers=[],localUploads=[],localUploadIndex=0,nowRow=null,incomingPaint=0;
-const INCOMING_CHIPS={copying:"Copying from mesh",pending:"Waiting",resolving:"Finding source",downloading:"Downloading",queueing:"Submitting",waiting:"Waiting",paused:"Paused — resume available",retry:"Delivery needs retry",receiving:"Uploading",buffering:"Starting playback",verifying:"Checking",submitting:"Requesting delivery",awaiting_acceptance:"Awaiting host",receipt_pending:"Media saved · receipt pending"};
+const INCOMING_CHIPS={copying:"Copying from peer",pending:"Waiting to download",resolving:"Finding source",downloading:"Downloading",queueing:"Adding to Up Next",failed:"Failed",delivery_uncertain:"Queue status uncertain",uncertain:"Queue status uncertain",waiting:"Waiting",paused:"Paused — resume available",retry:"Delivery needs retry",receiving:"Uploading",buffering:"Starting playback",verifying:"Checking",submitting:"Requesting delivery",awaiting_acceptance:"Awaiting host",receipt_pending:"Media saved · receipt pending"};
+const INCOMING_ATTENTION=new Set(["paused","retry","receipt_pending","failed","delivery_uncertain","uncertain"]);
 const NOW_CHIPS={PLAYING:"Playing",PAUSED:"Paused",BUFFERING:"Buffering",IDLE:"Preparing"};
 function renderRoomTransfers(state){
   const rows=Array.isArray(state.room_transfers)?state.room_transfers.slice(0,24):[];
@@ -1323,13 +1327,23 @@ function paintIncoming(){
   }
   localUploads.forEach((l,i)=>{if(l&&!seen.has(l.transferId))rows.push({id:"l"+i+"|"+l.name,cls:"incoming",title:l.name,stage:l.stage,
     received:l.received,size:l.size,kind:/\.(mp3|aac|m4a|flac|ogg|opus|wav|aiff|aif|wma|oga|mka)$/i.test(l.name)?"audio":"video",source:"This device → room",local:i===localUploadIndex&&l.stage!=="waiting",note:"From this device",cancel:{kind:"upload"}})});
-  for(const job of queueLinkJobs)rows.push({id:"j"+job.id,cls:"incoming",title:job.title||"Download",stage:job.stage,
-    received:Number.isSafeInteger(job.received)?job.received:null,size:Number.isSafeInteger(job.total)?job.total:0,rate:job.rate,elapsed:job.elapsed,kind:job.kind,source:job.executor||"Link acquisition",note:"Link download",cancel:job.can_cancel?{kind:"link",id:String(job.id)}:null,cancelling:!!job.cancelling});
-  for(const copy of queueLibraryCopies)rows.push({id:"m"+copy.id,cls:"incoming",title:copy.title||"Shared media",stage:"copying",received:Number.isSafeInteger(copy.received)?copy.received:null,size:Number.isSafeInteger(copy.size)?copy.size:0,source:copy.origin||"Mesh peer",note:"Shared-library copy"});
-  const transfers=rows.filter(row=>row.cls==="incoming");
+  for(const job of queueLinkJobs){
+    const type=job.kind==="youtube"?"YouTube":job.kind==="magnet"?"BitTorrent":"Link";
+    const verb=job.can_retry?"retry":job.can_cancel?"cancel":null;
+    rows.push({id:"j"+job.id,cls:"incoming",title:job.title||type+" download",stage:job.stage,
+      status:job.stage==="resolving"?(job.kind==="magnet"?"Finding torrent peers":"Resolving video"):null,
+      received:Number.isSafeInteger(job.received)?job.received:null,size:Number.isSafeInteger(job.total)?job.total:0,
+      rate:job.rate,elapsed:job.elapsed,kind:job.kind,source:job.executor||"Room host",
+      note:job.error?type+" · "+job.error:type+" download",
+      cancel:verb?{kind:"link",id:String(job.id),verb}:null,cancelling:!!job.cancelling});
+  }
+  for(const copy of queueLibraryCopies)rows.push({id:"m"+copy.id,cls:"incoming",title:copy.title||"Shared media",stage:copy.stage,
+    received:Number.isSafeInteger(copy.received)?copy.received:null,size:Number.isSafeInteger(copy.size)?copy.size:0,
+    source:copy.origin||"Mesh peer",note:copy.stage==="failed"?"Copy failed · Try again from Find":copy.origin?"From "+copy.origin:"Shared-library copy"});
+  const transfers=rows.filter(row=>row.cls==="incoming"&&!(["failed","uncertain","delivery_uncertain"].includes(row.stage)));
   const badge=$("barTransfers");
   if(badge){
-    const attention=transfers.some(row=>["paused","retry","receipt_pending"].includes(row.stage));
+    const attention=transfers.some(row=>INCOMING_ATTENTION.has(row.stage));
     const allKnown=transfers.length>0&&transfers.every(row=>Number.isSafeInteger(row.size)&&row.size>0&&Number.isSafeInteger(row.received)&&row.received>=0&&row.received<=row.size);
     const total=allKnown?transfers.reduce((sum,row)=>sum+row.size,0):0;
     const received=allKnown?transfers.reduce((sum,row)=>sum+row.received,0):0;
@@ -1348,8 +1362,8 @@ function paintIncoming(){
   const summary=typeof $==="function"?$("queueTransferSummary"):null;
   if(summary){
     const count=rows.filter(row=>row.cls==="incoming").length;
-    const attention=rows.some(row=>["paused","retry","receipt_pending"].includes(row.stage));
-    const copy=count?count+" incoming file"+(count===1?"":"s")+(attention?" · Your transfer needs attention":" · progress shown below"):"No active uploads";
+    const attention=rows.some(row=>INCOMING_ATTENTION.has(row.stage));
+    const copy=count?count+" pending item"+(count===1?"":"s")+(attention?" · Needs attention":" · Progress below"):"No pending items";
     if(summary.textContent!==copy)summary.textContent=copy;
   }
   const old=new Map(Array.from(q.querySelectorAll(":scope > li.pinned"),li=>[li.dataset.incomingId,li]));
@@ -1365,7 +1379,7 @@ function paintIncoming(){
       stop.type="button";stop.className="secondary tiny";stop.hidden=true;
       stop.addEventListener("click",()=>{
         const target=li._cancel;if(!target||stop.disabled)return;
-        if(target.kind==="link")return cancelLinkJob(target.id);
+        if(target.kind==="link")return actOnQueueLink(target);
         else{$("cancelUpload").click();paintIncomingSoon()}
       });
       side.append(chip,stop);
@@ -1377,11 +1391,15 @@ function paintIncoming(){
     li.dataset.expanded="true";
     const upload=row.cls==="incoming",known=Number.isFinite(row.received)&&row.received>=0&&row.size>0&&row.received<=row.size,pct=known?Math.floor(row.received*100/row.size):null;
     const byteProgress=upload&&["receiving","buffering","paused","retry","downloading","copying"].includes(row.stage);
-    const label=upload?(INCOMING_CHIPS[row.stage]||"Waiting")+(byteProgress&&pct!==null?" "+pct+"%":""):(NOW_CHIPS[row.stage]||"Playing");
+    const label=upload?(row.status||INCOMING_CHIPS[row.stage]||"Waiting")+(byteProgress&&pct!==null?" "+pct+"%":""):(NOW_CHIPS[row.stage]||"Playing");
     if(text.children[0].textContent!==row.title)text.children[0].textContent=row.title;
     const m=byteProgress&&Number.isFinite(row.received)&&["receiving","buffering","copying"].includes(row.stage)?meterTransfer(row.id+"|"+(row.source||""),row.received,performance.now()):null;
     const rate=Number.isFinite(row.rate)&&row.rate>0?row.rate:m?.rate;
-    const live=byteProgress?transferLine(row.received,row.size,rate,row.elapsed??m?.elapsed):"";
+    const live=byteProgress&&Number.isFinite(row.received)?[
+      known?fileUnits(row.received)+" / "+fileUnits(row.size):fileUnits(row.received)+" received",
+      Number.isFinite(rate)&&rate>0?(rate/1048576).toFixed(1)+" MiB/s":"",
+      known&&Number.isFinite(rate)&&rate>0&&row.received<row.size?clock((row.size-row.received)/rate)+" left":""
+    ].filter(Boolean).join(" · "):"";
     const durable=row.committed!==null&&row.committed!==undefined?"Durably saved "+fileUnits(row.committed):"";
     const detail=[row.note,live,durable].filter(Boolean).join(" · ");
     if(text.children[1].textContent!==detail)text.children[1].textContent=detail;
@@ -1394,16 +1412,17 @@ function paintIncoming(){
     const stop=side.children[1],cancellable=!!row.cancel&&upload&&!["buffering","submitting","awaiting_acceptance","queueing","receipt_pending"].includes(row.stage);
     li._cancel=cancellable?row.cancel:null;stop.hidden=!cancellable;
     if(cancellable){
-      const busyCancel=row.cancel.kind==="link"?(row.cancelling||linkCancelling.has(row.cancel.id)):cancelUpload;
-      const caption=busyCancel?"Cancelling…":"Cancel",name=row.cancel.kind==="link"?"download":batchTotal>1||localUploads.length>1?"upload (this and remaining files in the batch)":"upload";
+      const retry=row.cancel.verb==="retry";
+      const busyCancel=row.cancel.kind==="link"?(retry?linkRetrying.has(row.cancel.id):row.cancelling||linkCancelling.has(row.cancel.id)):cancelUpload;
+      const caption=retry?(busyCancel?"Retrying…":"Retry"):(busyCancel?"Cancelling…":"Cancel"),name=row.cancel.kind==="link"?"download":batchTotal>1||localUploads.length>1?"upload (this and remaining files in the batch)":"upload";
       if(stop.textContent!==caption)stop.textContent=caption;
       stop.disabled=busyCancel;
-      const aria="Cancel "+name+" of "+row.title;if(stop.getAttribute("aria-label")!==aria)stop.setAttribute("aria-label",aria);
+      const aria=(retry?"Retry ":"Cancel ")+name+" of "+row.title;if(stop.getAttribute("aria-label")!==aria)stop.setAttribute("aria-label",aria);
       stop.title=aria+". This does not remove media already accepted into Up Next.";
     }
     const total=upload?row.size:row.dur,value=upload?row.received:row.pos;
     meter.title=upload?"Received bytes only; media checks and queue acceptance can follow.":"Playback progress against the known duration.";
-    meter.hidden=!upload&&!(total>0);
+    meter.hidden=upload?!byteProgress&&row.stage!=="resolving":!(total>0);
     if(total>0&&Number.isFinite(value)&&value>=0&&value<=total){if(meter.max!==total)meter.max=total;if(!meter.hasAttribute("value")||meter.value!==value)meter.value=value}
     else if(meter.hasAttribute("value"))meter.removeAttribute("value");
     const current=q.children[index]||null;
@@ -1412,7 +1431,7 @@ function paintIncoming(){
   for(const li of old.values())li.remove();
   for(const id of Array.from(transferMeters.keys()))if(!rows.some(r=>r.id===id||r.id+"|"+(r.source||"")===id))transferMeters.delete(id);
   // A pending cancel lives only while the job can still be cancelled; a retried job (same id) must not stay 'Cancelling…'.
-  for(const id of Array.from(linkCancelling))if(!queueLinkJobs.some(j=>String(j.id)===id))linkCancelling.delete(id);
+  for(const pending of [linkCancelling,linkRetrying])for(const id of pending)if(!queueLinkJobs.some(j=>String(j.id)===id))pending.delete(id);
 }
 function playbackFeedback(state){
   const feedback=state.cast_feedback;
