@@ -10,7 +10,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
-import build_release as br  # noqa: E402
+import build_release as br
 
 
 class DebianReleaseEntryPointTests(unittest.TestCase):
