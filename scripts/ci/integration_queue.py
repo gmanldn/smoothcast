@@ -18,6 +18,7 @@ import tempfile
 import time
 import uuid
 
+import conflict_resolver
 from check_pr_identity import TestRemoval, validate
 from check_version_history import RECOVERY_SUBJECT, recovery_version, validate_recovery, VersionHistoryError
 from tmp_clean import disk_hint
@@ -161,12 +162,51 @@ def path_blobs(base, paths):
     return out
 
 
+_STAGE = re.compile(r"^(\d{6}) ([0-9a-f]{40}) ([123])\t(.+)$")
+
+
+def _stages(output):
+    """{path: {stage: (mode, blob)}} from the conflicted-file section of ``merge-tree``."""
+    found = {}
+    for line in output.splitlines():
+        match = _STAGE.match(line)
+        if match:
+            found.setdefault(match[4], {})[int(match[3])] = (match[1], match[2])
+    return found
+
+
+def _blob_text(entry):
+    return None if entry is None else git("cat-file", "blob", entry[1])
+
+
+def _resolved_tree(tree, resolved):
+    """*tree* with each ``path: (mode, text)`` stored in place of its conflict markers."""
+    with tempfile.TemporaryDirectory() as tmp:
+        env = {**os.environ, "GIT_INDEX_FILE": os.path.join(tmp, "index")}
+        git("read-tree", tree, env=env)
+        for path, (mode, text) in sorted(resolved.items()):
+            blob = git("hash-object", "-w", "--stdin", data=text)
+            git("update-index", "--add", "--cacheinfo", f"{mode},{blob},{path}", env=env)
+        return git("write-tree", env=env)
+
+
 def merge_tree(base, source):
-    """Object-only merge; a conflict names its paths instead of an opaque git failure."""
-    code, out = git("merge-tree", "--write-tree", "--no-messages", "--name-only", base, source, codes=(0, 1))
+    """Object-only merge. Conflicts that need no judgement are resolved; the rest name their paths."""
+    code, out = git("merge-tree", "--write-tree", "--no-messages", base, source, codes=(0, 1))
     lines = out.split()
     if code == 1 and lines and SHA.fullmatch(lines[0]):
-        raise Conflict(lines[1:] or ["(unnamed path)"])
+        stages = _stages(out)
+        resolved = {}
+        for path, entries in stages.items():
+            if 2 not in entries or 3 not in entries or entries[2][0] != entries[3][0]:
+                continue  # deleted on one side, or the file mode changed: owner decides
+            text = conflict_resolver.resolve(path, _blob_text(entries.get(1)), _blob_text(entries[2]), _blob_text(entries[3]))
+            if text is not None:
+                resolved[path] = (entries[2][0], text)
+        unresolved = sorted(set(stages) - set(resolved))
+        if stages and not unresolved:
+            return identity(_resolved_tree(lines[0], resolved))
+        raise Conflict(unresolved or ["(unnamed path)"])
     if code or not lines:
         raise Refused(f"git merge-tree failed ({code}): {out[:240]}")
     return identity(lines[0])
