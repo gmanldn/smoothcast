@@ -116,14 +116,15 @@ def test_invalid_limits(kwargs):
 
 def test_playlist_lists_only_published_and_ends_only_when_complete():
     p = ledger(startup_ms=1000)
-    assert playlist(p.snapshot(GEN), "tok") is None  # preparing
+    assert playlist(p.snapshot(GEN), GEN) is None  # preparing
     p.publish(GEN, fragment(0, 0, 1500))
-    text = playlist(p.snapshot(GEN), "tok")
+    text = playlist(p.snapshot(GEN), GEN)
     assert "EVENT" in text and "#EXT-X-ENDLIST" not in text
-    assert "tok/0.m4s" in text and "tok/1.m4s" not in text
-    assert '#EXT-X-MAP:URI="tok/init.mp4"' in text and "#EXT-X-TARGETDURATION:2" in text
+    q = f"?preview=1&generation={GEN}&progressive="
+    assert q + "0.m4s" in text and q + "1.m4s" not in text
+    assert f'#EXT-X-MAP:URI="{q}init.mp4"' in text and "#EXT-X-TARGETDURATION:2" in text
     p.finish(GEN, 1500)
-    done = playlist(p.snapshot(GEN), "tok")
+    done = playlist(p.snapshot(GEN), GEN)
     assert "VOD" in done and done.rstrip().endswith("#EXT-X-ENDLIST")
 
 
@@ -132,8 +133,10 @@ def test_playlist_refuses_cancelled_or_unsafe_token():
     p.publish(GEN, fragment(0, 0, 1500))
     assert playlist(p.snapshot(GEN), "../x") is None
     assert playlist(p.snapshot(GEN), "") is None
+    assert playlist(p.snapshot(GEN), "A" * 64) is None
+    assert playlist(p.snapshot(GEN), GEN + "&x=1") is None
     p.cancel()
-    assert playlist(p.snapshot(GEN), "tok") is None
+    assert playlist(p.snapshot(GEN), GEN) is None
 
 
 def test_resolve_published_names_only():

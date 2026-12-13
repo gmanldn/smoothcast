@@ -122,26 +122,33 @@ class Publication:
         return _integer(position_ms, 0, self._end - 1)
 
 
-def playlist(snapshot, token):
+def playlist(snapshot, generation):
     """Render an fMP4 HLS media playlist from an authorised snapshot.
 
     Lists only verified published fragments, so the playable range is exactly
     the buffered range; ENDLIST (a final duration) appears only once complete.
-    ``token`` is an opaque server-issued path component; URIs carry sequence
-    numbers only, never user paths. Returns None when nothing is servable.
+    ``generation`` is the server-computed 64-hex source generation. URIs are
+    query-only references (``?preview=1&generation=..&progressive=<name>``) that
+    resolve against the playlist URL to the authenticated query route; they
+    carry fixed names and sequence numbers only, never paths.
+    Returns None when nothing is servable.
     """
     if (not snapshot or snapshot["state"] not in {"ready", "complete"}
             or snapshot["init"] is None or not snapshot["segments"]
-            or not isinstance(token, str) or re.fullmatch(r"[A-Za-z0-9_-]{1,64}", token) is None):
+            or not isinstance(generation, str)
+            or re.fullmatch(r"[0-9a-f]{64}", generation) is None):
         return None
+    def uri(name):
+        return f"?preview=1&generation={generation}&progressive={name}"
+
     segs = snapshot["segments"]
     target = max(-(-(s.end_ms - s.start_ms) // 1000) for s in segs)
     lines = ["#EXTM3U", "#EXT-X-VERSION:7", f"#EXT-X-TARGETDURATION:{target}",
              "#EXT-X-MEDIA-SEQUENCE:0",
              "#EXT-X-PLAYLIST-TYPE:" + ("VOD" if snapshot["state"] == "complete" else "EVENT"),
-             "#EXT-X-INDEPENDENT-SEGMENTS", f'#EXT-X-MAP:URI="{token}/init.mp4"']
+             "#EXT-X-INDEPENDENT-SEGMENTS", f'#EXT-X-MAP:URI="{uri("init.mp4")}"']
     for s in segs:
-        lines += [f"#EXTINF:{(s.end_ms - s.start_ms) / 1000:.3f},", f"{token}/{s.sequence}.m4s"]
+        lines += [f"#EXTINF:{(s.end_ms - s.start_ms) / 1000:.3f},", uri(f"{s.sequence}.m4s")]
     if snapshot["state"] == "complete":
         lines.append("#EXT-X-ENDLIST")
     return "\n".join(lines) + "\n"

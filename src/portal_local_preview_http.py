@@ -245,7 +245,7 @@ def _progressive(handler, path, query, *, head, write_headers):
         raise portal_media.MediaError(409, "Prepared local media is unavailable")
     name = query["progressive"][0]
     if name == "playlist.m3u8":
-        text = portal_local_progressive.playlist(snapshot, generation[:32])
+        text = portal_local_progressive.playlist(snapshot, generation)
         if text is None:
             raise portal_media.MediaError(409, "Prepared local media is still preparing")
         data, mime = text.encode("ascii"), "application/vnd.apple.mpegurl"

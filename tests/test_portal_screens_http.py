@@ -1240,7 +1240,17 @@ def test_progressive_prepared_routes_serve_verified_fragments(rig, tmp_path):
     status, body, headers = rig.request("GET", base + "playlist.m3u8", cookie=cookie)
     assert status == 200 and headers["Cache-Control"] == "private, no-store"
     assert headers["Content-Type"] == "application/vnd.apple.mpegurl"
-    assert b"/0.m4s" in body and b"/1.m4s" in body and b"/2.m4s" not in body
+    assert b"progressive=0.m4s" in body and b"progressive=1.m4s" in body
+    assert b"progressive=2.m4s" not in body and b"token/" not in body
+    # Every playlist URI is a query-only reference that the same route serves.
+    import re as _re
+    uris = _re.findall(rb'^(\?[^"\n]+)$|URI="(\?[^"]+)"', body, _re.M)
+    uris = [a or b for a, b in uris]
+    assert len(uris) == 3
+    for uri in uris:
+        suffix = uri.decode().split("progressive=")[1]
+        assert uri.decode().startswith(f"?preview=1&generation={generation}&progressive=")
+        assert rig.request("GET", base.split("?")[0] + uri.decode(), cookie=cookie)[0] == 200, suffix
     assert rig.request("GET", base + "init.mp4", cookie=cookie)[1] == init
     status, body, headers = rig.request("GET", base + "0.m4s", cookie=cookie,
                                         headers={"Range": "bytes=3-6"})
