@@ -644,6 +644,9 @@ def test_custom_eq_model_matches_python_at_all_filter_types_and_stacked_boosts()
         [eq.band("lowshelf", 80, 15, 10), eq.band("highshelf", 8000, 15, 10)] + [eq.band(on=False)] * 4,
         [eq.band("highpass", 80, 0, 10), eq.band("lowpass", 8000, 0, 10)] + [eq.band(on=False)] * 4,
         [eq.band("peak", 1000, 0.25, 1)] + [eq.band(on=False)] * 5,
+        *([eq.band("peak", 1000, gain, 1)] * 10 for gain in (0.06, 0.14, 0.16, 0.25)),
+        [eq.band("peak", 1000.049, 3.249, 9.9994), eq.band("highpass", 71.249, 0, 0.70749)]
+        + [eq.band(on=False)] * 4,
     ])
     rows = [[[b["type"], b["freq"], b["gain"], b["q"], b["on"]] for b in bands] for bands in cases]
     payload = json.dumps({"rows": rows, "freqs": freqs})
@@ -844,3 +847,19 @@ def test_eq_graph_view_controls_have_keyboard_labels_and_all_decade_axes():
         assert f'id="audioEqAxis-{name}"' in plot
     for ident in ("audioEqFit", "audioEqExpand", "audioEqQMode"):
         assert f'id="{ident}" type="button"' in plot
+
+
+def test_custom_eq_model_uses_quantised_gain_in_stacked_bands():
+    _node(r"""
+const realPreset=add("hostSetting-eq_preset",{value:"custom"});
+const realBands=add("hostSetting-eq_bands",{value:Array(10).fill("peak 1000 0.06 1 on").join(" | ")});
+add("hostSetting-eq_bypass",{type:"checkbox",checked:false});
+const curve=id=>{const el=add(id);el.setAttribute=(k,v)=>{el.attrs=el.attrs||{};el.attrs[k]=v};el.toggleAttribute=(k,v)=>{el.hidden=v};return el};
+const custom=curve("audioEqCustomCurve"),flat=curve("audioEqBypassCurve");
+add("audioEqCurves",{children:[custom,flat]});add("audioEqReadout");
+host.hidden=false;window.scAudioTabSync();flush();
+assert.match(nodes.audioEqReadout.textContent,/preamp -1.0 dB/);
+realBands.value=Array(10).fill("peak 1000 0.25 1 on").join(" | ");window.scAudioTabSync();flush();
+assert.match(nodes.audioEqReadout.textContent,/preamp -2.0 dB/);
+assert.equal(realBands.events.length,0);
+""")
