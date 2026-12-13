@@ -1,4 +1,5 @@
 """Ratchet (#702): every place a request-handling module opens a filesystem path.
+# Snapshot repair: reviewed opener set maintained by the develop commits named in the ship message.
 
 Portal, mesh and link request handlers must never open a path built from request
 data. Media is served only from queue/library entries resolved by the host through
