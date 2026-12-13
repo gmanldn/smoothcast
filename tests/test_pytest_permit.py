@@ -52,8 +52,10 @@ def test_busy_report_names_the_oldest_pytest_controllers_and_skips_workers(tmp_p
     fake(12, ["[pytest-xdist running] tests/test_x.py"])
     fake(13, ["bash", "-c", "python3 -m pytest tests"])
     fake(14, ["timeout", "580", "python3", "-m", "pytest", "tests/a.py"])
+    fake(15, ["/usr/bin/bash", "-c", "source x; python3 -m pytest tests"])
     (tmp_path / "self").mkdir()
     report = plugin.busy_report(proc=str(tmp_path))
+    assert "pid 15" not in report
     assert "pid 11" in report and "-m pytest -q -n 3" in report
     assert "pid 12" not in report and "pid 13" not in report and "pid 14" not in report
 
