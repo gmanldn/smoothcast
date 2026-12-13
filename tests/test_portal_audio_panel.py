@@ -873,3 +873,16 @@ def test_meter_distinguishes_unavailable_silent_and_live_states():
     assert '"No level reading yet"' in script
     # Silence needs a real metered reading with both channels at the floor.
     assert "const silent=metered&&levelsPct.every(" in script
+
+
+def test_meter_scale_is_calibrated_to_the_monitor_floor_with_no_positive_headroom():
+    """#6226: ticks run 0 dBFS down to the monitor floor at even steps; no invented headroom."""
+    import re
+
+    import audio_monitor
+    scale = PANEL.split('class="audio-meter-scale"', 1)[1].split("</div>", 1)[0]
+    ticks = [int(t.replace("−", "-")) for t in re.findall(r"<span>([−-]?\d+)</span>", scale)]
+    assert ticks[0] == 0 and all(t <= 0 for t in ticks), "scale must start at 0 dBFS, never above"
+    assert ticks[-1] == int(audio_monitor.FLOOR_DB), "scale must end at the metering floor"
+    steps = {a - b for a, b in zip(ticks, ticks[1:])}
+    assert len(steps) == 1, f"uneven tick spacing {ticks}: bars map dB to height linearly"
