@@ -93,7 +93,11 @@ gates, delays or reverts a `develop` push:
   by newer requests. Ordinary develop pushes, cron, and automatic PATCH stamps
   do not request full qualification. Dispatch Qualify explicitly for a manual
   test or explicit version-bump request; recovery uses the authorised recovery
-  inputs and durable reservation. A later head is not automatically dispatched
+  inputs and durable reservation. After the owner-directed version change is
+  integrated, the owner can explicitly dispatch its strict qualification with
+  `gh workflow run qualify-test.yml --ref develop -f requested_version=2.8.0 -f expected_sha=SHA`
+  (replace SHA with the full integrated commit). A moved ref or mismatching
+  version refuses admission; automatic per-ticket PATCH allocation never dispatches this. A later head is not automatically dispatched
   on completion, and old continuation requests are rejected. A valid pinned
   ancestor remains promotable if develop advanced. Ticket acceptance requires
   positive named-test evidence independently of promotion; bulk delivery notices

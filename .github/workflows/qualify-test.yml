@@ -22,9 +22,17 @@ on:
         type: boolean
         default: false
       strict:
-        description: Require strict release qualification (automatic for 2.7.x)
+        description: Require strict release qualification (automatic for 2.6.x–2.8.x)
         type: boolean
         default: false
+      requested_version:
+        description: Owner only; explicitly requested integrated version to qualify
+        type: string
+        default: ''
+      expected_sha:
+        description: Full immutable develop SHA for the explicit version request
+        type: string
+        default: ''
       recovery_mode:
         description: Owner only; lift a CI_BLOCKED hold for this develop tip (fix needs a descendant of the blocked commit)
         type: choice
@@ -73,9 +81,12 @@ jobs:
           RECOVERY_MODE: ${{ inputs.recovery_mode }}
           SEED_BASELINE: ${{ inputs.seed_baseline }}
           CONFIRMED_INFRASTRUCTURE: ${{ inputs.confirmed_infrastructure }}
+          REQUESTED_VERSION: ${{ inputs.requested_version }}
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
         run: |
           set -euo pipefail
-          if [ "$RECOVERY_MODE" != none ] || [ "$SEED_BASELINE" = true ] || [ "$CONFIRMED_INFRASTRUCTURE" = true ]; then
+          if [ "$RECOVERY_MODE" != none ] || [ "$SEED_BASELINE" = true ] || [ "$CONFIRMED_INFRASTRUCTURE" = true ] ||
+             [ -n "$REQUESTED_VERSION" ] || [ -n "$EXPECTED_SHA" ]; then
             if [ -z "$OWNER" ] || [ "$ACTOR" != "$OWNER" ] || [ "$TRIGGERING_ACTOR" != "$OWNER" ]; then
               echo "::error::Privileged qualification inputs require authenticated repository owner"
               exit 1
@@ -86,6 +97,19 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
           ref: ${{ github.sha }}
+      - name: Verify explicit version request before admission
+        env:
+          REQUESTED_VERSION: ${{ inputs.requested_version }}
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: |
+          set -euo pipefail
+          if [ -z "$REQUESTED_VERSION" ] && [ -z "$EXPECTED_SHA" ]; then exit 0; fi
+          [[ "$REQUESTED_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
+          test "$GITHUB_REF" = refs/heads/develop
+          test "$GITHUB_SHA" = "$EXPECTED_SHA"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$(python3 -c 'from scripts.ci.release_qualification import canonical_version; print(canonical_version())')" = "$REQUESTED_VERSION"
       - name: Admit a new immutable snapshot without a cooldown
         id: plan
         env:
@@ -567,7 +591,7 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           EVIDENCE: ${{ runner.temp }}/junit
           SEED: ${{ inputs.seed_baseline == true && '--seed-baseline' || '' }}
-          STRICT: ${{ inputs.strict == true && '--strict' || '' }}
+          STRICT: ${{ (inputs.strict == true || inputs.requested_version != '') && '--strict' || '' }}
           BROWSER: ${{ needs.browser-journeys.result }}
           STRICT_RELEASE: ${{ needs.strict-release.result }}
         run: |
@@ -575,11 +599,11 @@ jobs:
           test -n "$GH_TOKEN" || { echo "::error::SC_PATCH_TOKEN is not set; test cannot be promoted or reported"; exit 1; }
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           echo "Tested commit: $GITHUB_SHA; regressions=$REGRESSIONS verify=$VERIFY" >> "$GITHUB_STEP_SUMMARY"
-          # Owner 2.7 policy: release staging cannot inherit baseline-red debt.
+          # Owner release policy: strict staging cannot inherit baseline-red debt.
           # Read version from the checked-out candidate; parse failure fails closed.
           series="$(python3 -c 'from scripts.ci.release_qualification import canonical_version; print(".".join(canonical_version().split(".")[:2]))')"
           # During the temporary exception, do not also inherit baseline-red debt.
-          if [ "$series" = "2.7" ] || [ "$series" = "2.6" ]; then STRICT=--strict; fi
+          if [ "$series" = "2.7" ] || [ "$series" = "2.6" ] || [ "$series" = "2.8" ]; then STRICT=--strict; fi
           strict_lanes=()
           if [ "$STRICT" = "--strict" ]; then
             test -z "$SEED" || { echo "::error::strict qualification cannot seed a baseline"; exit 1; }
