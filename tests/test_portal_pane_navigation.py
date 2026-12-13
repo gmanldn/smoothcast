@@ -158,13 +158,23 @@ const $=id=>all[id]||null;
 const check=(ok,msg)=>{if(!ok)throw Error(msg)};
 """
     checks = r"""
+// Passive boot restoration must select the route without focusing a heading.
+const heading=make("meshTitle");
+heading.focuses=0;heading.focus=()=>{heading.focuses++};
+all.meshTitle=heading;
+location.hash="#meshPanel";
+window.scBootRoute();
+check(dash.getAttribute("data-room-blade")==="meshPanel","boot restores Mesh");
+check(heading.focuses===0,"boot must not focus Mesh title");
+syncRoomBlade(true);
+check(heading.focuses===0,"a repeated route sync must not steal focus");
 location.hash="#uploadCard";
 for(let i=0;i<6;i++)syncRoomBlade(true);          // polls / re-renders / boot route re-run it
 check(inner.sil===1,"scrolled "+inner.sil+" times for one hash");
 check(dash.getAttribute("data-room-blade")==="queuePanel","blade follows the hash");
 location.hash="#findPanel";
 for(let i=0;i<6;i++)syncRoomBlade(true);
-check(window.scrolls===1,"a pane hash scrolls to top once, got "+window.scrolls);
+check(window.scrolls===2,"boot and explicit pane hashes each scroll once, got "+window.scrolls);
 location.hash="#videoPanel";syncRoomBlade(true);
 check(dash.getAttribute("data-room-blade")==="videoPanel","Video is a real routed blade");
 location.hash="#nonsense";syncRoomBlade(true);
