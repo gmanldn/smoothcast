@@ -96,7 +96,7 @@ def test_acknowledged_settings_and_cleared_link_do_not_block_rollover():
     harness = r"""
 const assert=require("node:assert/strict"),elements=new Map(),listeners={};
 const PAGE_BUILD="old",CLIENT_SCHEMA=1;
-let stalePage=false,uploading=false,casting=false,csrf="paired",reloads=0,fail=false,hostSettingsWrites=0,compressorRestorePending=false;
+let stalePage=false,uploading=false,casting=false,csrf="paired",reloads=0,fail=false,hostSettingsWrites=0,compressorRestorePending=false,eqRestorePending=false,confirmedEq=null;
 const setInterval=()=>0,clearInterval=()=>{};
 function $(id){
   if(!elements.has(id))elements.set(id,{id,value:"",files:[],matches(){return true},focus(){},addEventListener(){}});
@@ -106,6 +106,7 @@ const window={},document={getElementById:$,addEventListener:(event,fn)=>listener
 const location={reload(){reloads++}},roomEvents={stop(){}};
 function stopPlayhead(){}
 async function syncRemoteWakeLock(){}
+const eqStateFromSettings=()=>null,sameEqState=()=>false;
 function renderHostSettings(){}
 async function post(path,{key,value}){if(fail)throw Error("offline");return {settings:{[key]:value}}}
 """
