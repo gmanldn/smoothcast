@@ -16,7 +16,7 @@ def test_payload_is_bounded_and_rounded():
     assert meter.payload() is None                       # nothing analysed yet
     assert meter.update(_sample(-18.34, -17.96, peak=-3.14), now=0.0) is True
     assert meter.payload(now=0.1) == {"l": -18.3, "r": -18.0, "peak_l": -3.1, "peak_r": -3.1,
-                                      "clip": False, "floor": -60.0}
+                                      "clip": False, "clip_l": False, "clip_r": False, "floor": -60.0}
     assert meter.update(None) is False                   # a missing window keeps the last good value
     assert meter.payload(now=0.2)["l"] == -18.3
 
@@ -35,6 +35,25 @@ def test_clip_latches_then_clears():
     assert meter.payload(now=0.0)["clip"] is True
     assert meter.payload(now=2.0)["clip"] is True        # still latched
     assert meter.payload(now=3.0)["clip"] is False       # cleared, still fresh
+
+
+def test_clip_latches_per_channel_and_the_overall_flag_is_either():
+    meter = live_levels.Meter()
+    sample = _sample(-2.0, -20.0, peak=-0.5)
+    sample.out_peak_l, sample.out_peak_r = -0.5, -20.0   # only the left channel reaches full scale
+    meter.update(sample, now=0.0)
+    hot = meter.payload(now=0.5)
+    assert (hot["clip"], hot["clip_l"], hot["clip_r"]) == (True, True, False)
+    quiet_left = _sample(-30.0, -3.0, peak=-0.2)
+    quiet_left.out_peak_l, quiet_left.out_peak_r = -30.0, -0.2
+    meter.update(quiet_left, now=1.0)                    # now right clips; left latch is still held
+    both = meter.payload(now=1.5)
+    assert (both["clip_l"], both["clip_r"]) == (True, True)
+    late = meter.payload(now=3.0)                        # left hold (2.5 s) expired, right still latched
+    assert (late["clip"], late["clip_l"], late["clip_r"]) == (True, False, True)
+    meter.reset()
+    meter.update(_sample(-30.0, -30.0, peak=-30.0), now=5.0)
+    assert not any(meter.payload(now=5.1)[k] for k in ("clip", "clip_l", "clip_r"))
 
 
 def test_stale_windows_are_not_a_live_level():
@@ -187,7 +206,7 @@ def test_pause_rests_at_the_floor_and_resume_meters_again():
     host.tracker.playing = False
     clock[0] = 10.0                                              # a long pause never goes stale
     assert live_levels.status_payload(host, 5.0) == {
-        "l": -60.0, "r": -60.0, "peak_l": -60.0, "peak_r": -60.0, "clip": False, "floor": -60.0}
+        "l": -60.0, "r": -60.0, "peak_l": -60.0, "peak_r": -60.0, "clip": False, "clip_l": False, "clip_r": False, "floor": -60.0}
     assert made[0].stopped is False and len(made[0].sample_calls) == 1   # kept, not sampled while paused
     host.tracker.playing = True                                  # resume: the same monitor meters again
     clock[0] = 20.0
