@@ -65,6 +65,16 @@ def test_get_and_put_are_per_film_bounded_and_clear_at_zero():
     assert len(cfg[ad.CONFIG_KEY]) == ad.MAX_ENTRIES and ad.get(cfg, f"/m/{ad.MAX_ENTRIES + 19}.mkv") == 50
 
 
+def test_zero_film_override_survives_when_default_is_nonzero():
+    cfg: dict = {}
+    assert ad.put(cfg, "/m/a.mkv", 0, default_ms=300) == 0
+    assert cfg == {ad.CONFIG_KEY: {"/m/a.mkv": 0}}
+    loaded = config_control.sanitise_config(cfg, {ad.CONFIG_KEY: {}})
+    assert ad.get(loaded, "/m/a.mkv", 300) == 0
+    ad.put(cfg, "/m/a.mkv", 0)  # explicit reset removes the override
+    assert cfg == {}
+
+
 def test_default_delay_applies_only_when_a_film_has_no_saved_value():
     path = "/m/a.mkv"
     assert ad.get({}, path, 250) == 250
@@ -94,7 +104,7 @@ def test_config_loader_keeps_only_sane_per_film_delays():
     raw = {"audio_delay_by_file": {"/a.mkv": 300, "/b.mkv": -5000, "/c.mkv": 5001, "/d.mkv": 0,
                                    "/e.mkv": 1.5, "/f.mkv": "9", "": 100, 7: 100, "/g.mkv": True}}
     out = config_control.sanitise_config(raw, {"audio_delay_by_file": {}})["audio_delay_by_file"]
-    assert out == {"/a.mkv": 300, "/b.mkv": -5000}
+    assert out == {"/a.mkv": 300, "/b.mkv": -5000, "/d.mkv": 0}
     for junk in ([], "x", None, 5):
         assert config_control.sanitise_config({"audio_delay_by_file": junk},
                                               {"audio_delay_by_file": {}})["audio_delay_by_file"] == {}
@@ -308,6 +318,26 @@ def test_direct_play_is_not_restarted_and_says_why():
     assert audio_delay_cfg(w) == {"/film.mkv": -50}
     w._restart_at.assert_not_called()
     assert "direct play cannot be shifted" in w.toast.call_args.args[0] and w.busy is False
+
+
+def test_default_delay_nudge_starts_from_default_and_reset_restores_it():
+    w = adjust_window(preview="/film.mkv")
+    w.cfg["audio_sync_ms"] = 150
+    w._adjust_audio_delay(1)
+    assert audio_delay_cfg(w) == {"/film.mkv": 200}
+    assert "Audio delay +0.2 s" in w.toast.call_args.args[0]
+    w._adjust_audio_delay(0)
+    assert audio_delay_cfg(w) == {}
+    assert ad.get(w.cfg, "/film.mkv", 150) == 150
+    assert "reset to default (+0.15 s)" in w.toast.call_args.args[0]
+
+
+def test_nudge_to_zero_overrides_a_nonzero_default():
+    w = adjust_window(preview="/film.mkv")
+    w.cfg["audio_sync_ms"] = 50
+    w._adjust_audio_delay(-1)
+    assert audio_delay_cfg(w) == {"/film.mkv": 0}
+    assert ad.get(w.cfg, "/film.mkv", 50) == 0
 
 
 def test_a_busy_window_ignores_the_key_press():

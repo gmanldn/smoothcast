@@ -71,14 +71,15 @@ def get(cfg: object, path: object, default_ms: object = 0) -> int:
     return normalize(saved.get(str(path), default))
 
 
-def put(cfg: MutableMapping, path: object, delay_ms: object) -> int:
-    """Store (or clear, at zero) a film's delay; returns the stored value."""
+def put(cfg: MutableMapping, path: object, delay_ms: object, *, default_ms: object = 0) -> int:
+    """Store a film override; zero clears it unless it must override a nonzero default."""
     ms = normalize(delay_ms)
+    keep_zero = normalize(default_ms) != 0
     current = cfg.get(CONFIG_KEY)
     saved = dict(current) if isinstance(current, dict) else {}
     key = str(path)
     saved.pop(key, None)  # re-insert so the newest entry is kept last
-    if ms != 0:
+    if ms != 0 or keep_zero:
         while len(saved) >= MAX_ENTRIES:
             saved.pop(next(iter(saved)))
         saved[key] = ms
