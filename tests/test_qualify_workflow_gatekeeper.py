@@ -191,7 +191,54 @@ def test_privileged_dispatch_authenticates_trusted_actor(
     assert auth["env"]["TRIGGERING_ACTOR"] == "${{ github.triggering_actor }}"
     assert auth["env"]["OWNER"] == "${{ github.repository_owner }}"
     env = dict(os.environ, ACTOR=actor, TRIGGERING_ACTOR=trigger, OWNER=owner,
-               RECOVERY_MODE=mode, SEED_BASELINE=seed, CONFIRMED_INFRASTRUCTURE=confirmed)
+               RECOVERY_MODE=mode, SEED_BASELINE=seed, CONFIRMED_INFRASTRUCTURE=confirmed,
+               REQUESTED_VERSION="", EXPECTED_SHA="")
     result = subprocess.run(["bash", "-c", auth["run"]], env=env, capture_output=True,
                             text=True, timeout=5, check=False)
     assert result.returncode == expected
+
+
+@pytest.mark.parametrize("actor,version,sha,expected", [
+    ("gmanldn", "2.8.0", "a" * 40, 0),
+    ("agent", "2.8.0", "a" * 40, 1),
+    ("agent", "", "a" * 40, 1),
+])
+def test_version_request_is_owner_only(actor, version, sha, expected):
+    auth = next(s for s in steps("plan") if s.get("name") == "Authenticate privileged dispatch")
+    env = dict(os.environ, ACTOR=actor, TRIGGERING_ACTOR=actor, OWNER="gmanldn",
+               RECOVERY_MODE="none", SEED_BASELINE="false", CONFIRMED_INFRASTRUCTURE="false",
+               REQUESTED_VERSION=version, EXPECTED_SHA=sha)
+    result = subprocess.run(["bash", "-c", auth["run"]], env=env, capture_output=True,
+                            text=True, timeout=5, check=False)
+    assert result.returncode == expected
+
+
+@pytest.mark.parametrize("version,expected_sha,event_sha,ref,tree_sha,tree_version,expected", [
+    ("", "", "", "", "", "", 0),
+    ("2.8.0", "a"*40, "a"*40", "refs/heads/develop", "a"*40, "2.8.0", 0),
+    ("2.8.0", "", "a"*40", "refs/heads/develop", "a"*40, "2.8.0", 1),
+    ("", "a"*40, "a"*40", "refs/heads/develop", "a"*40, "2.8.0", 1),
+    ("2.8.0", "a"*40, "b"*40", "refs/heads/develop", "b"*40, "2.8.0", 1),
+    ("2.8.0", "a"*40, "a"*40", "refs/heads/feature", "a"*40, "2.8.0", 1),
+    ("2.8.0", "a"*40, "a"*40", "refs/heads/develop", "b"*40, "2.8.0", 1),
+    ("2.8.0", "a"*40, "a"*40", "refs/heads/develop", "a"*40, "2.8.1", 1),
+    ("2.8", "a"*40, "a"*40", "refs/heads/develop", "a"*40, "2.8", 1),
+])
+def test_explicit_version_request_pins_sha_and_version_before_reservation(
+        version, expected_sha, event_sha, ref, tree_sha, tree_version, expected):
+    plan = steps("plan")
+    verify = next(s for s in plan if s.get("name") == "Verify explicit version request before admission")
+    assert plan.index(verify) < next(i for i, s in enumerate(plan) if s.get("id") == "plan")
+    env = dict(os.environ, REQUESTED_VERSION=version, EXPECTED_SHA=expected_sha,
+               GITHUB_SHA=event_sha, GITHUB_REF=ref, TREE_SHA=tree_sha, TREE_VERSION=tree_version)
+    # Stub the two immutable readbacks, run the actual workflow shell guard.
+    prefix = 'git() { printf "%s\\n" "$TREE_SHA"; }; python3() { printf "%s\\n" "$TREE_VERSION"; };\n'
+    result = subprocess.run(["bash", "-c", prefix + verify["run"]], env=env,
+                            capture_output=True, text=True, timeout=5, check=False)
+    assert result.returncode == expected
+
+
+def test_explicit_version_request_forces_strict_promotion():
+    assert "inputs.requested_version != ''" in promote_step()["env"]["STRICT"]
+    assert '[ "$series" = "2.8" ]' in promote_step()["run"]
+    assert set(DOC_ON) == {"workflow_dispatch"}
