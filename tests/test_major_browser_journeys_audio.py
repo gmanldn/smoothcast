@@ -140,3 +140,29 @@ def test_unreported_receiver_volume_reads_unavailable_not_zero():
             guest.assert_clean()
     finally:
         room.close()
+
+
+def test_mute_and_soundtrack_choices_reach_the_receiving_room_without_errors():
+    room = Room(SONGS)
+    room.app.now_playing, room.app.state = SONGS[0], "PLAYING"
+    room.app.audio_tracks = [
+        {"id": "t0123456789ab", "label": "English · AAC", "available": True, "reason": ""},
+        {"id": "tabcdef123456", "label": "Commentary · AAC", "available": True, "reason": ""},
+    ]
+    room.app.can_select_audio_track = True
+    try:
+        with chromium() as browser:
+            guest = Guest(browser, room, "Ann", (1280, 900))
+            guest.open("audioPanel")
+            page = guest.page
+            page.wait_for_function("() => !document.getElementById('audioMute').disabled")
+            page.wait_for_function("() => !document.getElementById('audioTrack').disabled")
+
+            page.locator("#audioMute").click()
+            wait_until(lambda: room.app.muted, "mute reaches the receiving room", pump=page)
+            page.locator("#audioTrack").select_option("tabcdef123456")
+            wait_until(lambda: room.app.selected_audio_track == "tabcdef123456",
+                       "soundtrack choice reaches the receiving room", pump=page)
+            guest.assert_clean()
+    finally:
+        room.close()
