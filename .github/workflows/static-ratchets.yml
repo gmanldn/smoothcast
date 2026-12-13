@@ -38,6 +38,8 @@ jobs:
           cache-dependency-path: pyproject.toml
       - name: Install the pinned test tools
         run: python -m pip install 'pytest>=8,<10' 'ruff==0.16.9' 'setuptools>=77'
+      - name: Keep pyproject module lists canonical
+        run: python scripts/ci/sync_pyproject.py --check
       - name: Run every listed ratchet
         run: |
           set -euo pipefail
