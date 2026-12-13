@@ -1209,3 +1209,72 @@ def test_local_preview_session_does_not_authorise_another_guest(rig):
     rig.server.revoke_participant(participant)
     assert rig.request("GET", stream, cookie=first)[0] == 401
     assert rig.request("GET", stream, cookie=second)[0] == 200
+
+
+def test_progressive_prepared_routes_serve_verified_fragments(rig, tmp_path):
+    """Playlist, init and fragments: ledger-only names, verified bytes, fresh authority (#5032)."""
+    import hashlib
+    import portal_local_progressive as ledger
+    from portal_local_segments import SegmentStore
+
+    item = rig.add("original.avi", b"original media")
+    cookie, _ = rig.login()
+    other, _ = rig.login("Second browser")
+    url = f"/api/media/{item}?preview=1"
+    generation = portal_media.file_generation(rig.files[item].stat())
+    base = f"{url}&generation={generation}&progressive="
+    assert rig.request("GET", base + "playlist.m3u8")[0] == 401
+    # Nothing published yet: honest 409, never a guessed playlist.
+    assert rig.request("GET", base + "playlist.m3u8", cookie=cookie)[0] == 409
+
+    pub = ledger.Publication(generation, startup_ms=2000)
+    store = SegmentStore(tmp_path / "segments", generation)
+    rig.server.local_progressive.register(pub, store)
+    init, seg0, seg1 = b"INITBYTES", b"segment-zero-bytes", b"segment-one"
+    assert pub.publish_init(generation, *store.put("init", init))
+    assert pub.publish(generation, ledger.Fragment(0, 0, 1500, *store.put(0, seg0)))
+    # Not seekable/ready yet (under startup threshold): still preparing.
+    assert rig.request("GET", base + "playlist.m3u8", cookie=cookie)[0] == 409
+    assert pub.publish(generation, ledger.Fragment(1, 1500, 3000, *store.put(1, seg1)))
+
+    status, body, headers = rig.request("GET", base + "playlist.m3u8", cookie=cookie)
+    assert status == 200 and headers["Cache-Control"] == "private, no-store"
+    assert headers["Content-Type"] == "application/vnd.apple.mpegurl"
+    assert b"/0.m4s" in body and b"/1.m4s" in body and b"/2.m4s" not in body
+    assert rig.request("GET", base + "init.mp4", cookie=cookie)[1] == init
+    status, body, headers = rig.request("GET", base + "0.m4s", cookie=cookie,
+                                        headers={"Range": "bytes=3-6"})
+    assert (status, body, headers["Content-Range"]) == (206, seg0[3:7], f"bytes 3-6/{len(seg0)}")
+    assert headers["Cache-Control"] == "private, no-store"
+    assert rig.request("GET", base + "0.m4s", cookie=cookie,
+                       headers={"Range": "bytes=0-1,3-4"})[0] == 416
+    assert rig.request("GET", base + "0.m4s", cookie=cookie,
+                       headers={"Range": "bytes=999-"})[0] == 416
+    assert rig.request("HEAD", base + "1.m4s", cookie=cookie)[0] == 200
+    assert rig.request("GET", base + "2.m4s", cookie=cookie)[0] == 404
+    # Names are matched, never joined: traversal and malformed names are 400.
+    for bad in ("../x", "01.m4s", "1.m4s/x", "init.mp4%00", "playlist", "100000.m4s", ""):
+        assert rig.request("GET", base + bad, cookie=cookie)[0] == 400, bad
+    for extra in ("&prepare=1", "&rendition=" + "a" * 64, "&audio=1", "&tracks=1"):
+        assert rig.request("GET", base + "init.mp4" + extra, cookie=cookie)[0] == 400
+    assert rig.request("GET", f"{url}&progressive=init.mp4", cookie=cookie)[0] == 400
+    # Corrupt on-disk fragment fails the digest check; no bytes leak.
+    target = tmp_path / "segments" / generation / "1.m4s"
+    target.write_bytes(b"x" * len(seg1))
+    assert rig.request("GET", base + "1.m4s", cookie=cookie)[0] == 409
+    assert hashlib.sha256(seg0).hexdigest() == pub.snapshot(generation)["segments"][0].digest
+    # Authority is re-checked per request.
+    participant = rig.server.session_participant(other.split("=", 1)[1])
+    rig.server.revoke_participant(participant)
+    assert rig.request("GET", base + "init.mp4", cookie=other)[0] == 401
+    rig.resolve_error = portal.PortalRequestError(403, "Screens disabled")
+    assert rig.request("GET", base + "init.mp4", cookie=cookie)[0] == 403
+    rig.resolve_error = None
+    rig.files[item].write_bytes(b"replaced source")
+    assert rig.request("GET", base + "init.mp4", cookie=cookie)[0] == 409
+    del rig.files[item]
+    rig.queue.clear()
+    assert rig.request("GET", base + "init.mp4", cookie=cookie)[0] == 404
+    pub.cancel()
+    store.close()
+    assert not any(a in {"seek", "play_pause", "stop", "queue_play"} for a, _ in rig.calls)
