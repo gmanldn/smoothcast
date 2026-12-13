@@ -801,6 +801,7 @@ jobs:
           set -euo pipefail
           python3 scripts/ci/promotion_github.py --repo "$GITHUB_REPOSITORY" conclude \
             --sha "$GITHUB_SHA" --run-url "$RUN_URL" --junit-dir "$RUNNER_TEMP/latch-junit" --jobs-json "$RUNNER_TEMP/run-jobs.json" \
+            --no-blocker-ticket \
             --lane "regressions=$REGRESSIONS" --lane "verify=$VERIFY" \
             --lane "browser=$BROWSER" --lane "strict-release=$STRICT_RELEASE" \
             --promote "$PROMOTION" --red-recorded "${RED_RECORDED:-}" | tee -a "$GITHUB_STEP_SUMMARY"

@@ -53,6 +53,7 @@ def test_gatekeeper_runs_even_when_cancelled_after_every_lane_and_promotion():
     assert job["permissions"]["issues"] == "write"
     text = yaml.dump(job["steps"])
     assert "conclude" in text and "--lane" in text and "red-recorded" in text
+    assert "--no-blocker-ticket" in text
     assert "continue-on-error" not in job
 
 

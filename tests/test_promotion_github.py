@@ -263,6 +263,20 @@ def test_cli_conclude_latches_on_any_non_success_lane(gh, bad, kind):
     assert len([i for i in gh.issues.values() if i["title"] == "CI_BLOCKED"]) == 1
 
 
+def test_cli_conclude_can_keep_status_without_creating_legacy_blocker_ticket(gh):
+    assert run(gh, "admit", "--sha", A, "--version", "2.7.759") == 0
+    assert run(gh, "conclude", "--sha", A, "--promote", "failure",
+               "--no-blocker-ticket", *lanes()) == 0
+
+    status = machine(gh).status()
+    assert status["state"] == ps.LATCHED
+    assert status["blocker"]["ticket"] is None
+    assert not [i for i in gh.issues.values() if i["title"] == "CI_BLOCKED"]
+    gate_status = next(i for i in gh.issues.values()
+                       if pg.GATEKEEPER_LABEL in i["labels"])
+    assert "LATCHED" in gate_status["body"] and A in gate_status["body"]
+
+
 def test_cli_conclude_latches_when_promoter_recorded_red_or_failed(gh):
     machine(gh).request(A, "2.7.759")
     assert run(gh, "conclude", "--sha", A, "--promote", "success", "--red-recorded", "true", *lanes()) == 0
