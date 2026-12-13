@@ -252,43 +252,63 @@ def infra_lanes(jobs: list) -> set:
     return {lane for lane, infra in verdict.items() if infra}
 
 
-def junit_cases(junit_dir: str):
-    """Yield (lane, test id, ok) for each testcase in downloaded JUnit artifacts (#6861).
+def junit_cases(junit_dir: str, *, include_skipped=False, invalid_lanes=None):
+    """Yield bounded JUnit cases; mark unreadable lane evidence as incomplete.
 
-    Directory names select the lane; unreadable, symlinked or oversized reports
-    contribute nothing. Skipped cases are neither failing nor proven passing.
+    Skipped cases are never failed test IDs, but receipt callers must observe
+    them as non-passing occurrences. Reuse the existing bounded XML reader.
     """
-    import xml.etree.ElementTree as ET
+    if __package__:
+        from .closure_evidence import EvidenceError, load_report
+    else:
+        from closure_evidence import EvidenceError, load_report
+
     root = Path(junit_dir)
     if not root.is_dir():
         return
-    for directory in sorted(d for d in root.iterdir() if d.is_dir() and not d.is_symlink()):
+    for directory in sorted(root.iterdir()):
         lane = next((lane for prefix, lane in _LANE_PREFIX if directory.name.startswith(prefix)), None)
         if lane is None:
             continue
-        for report in sorted(directory.glob("*.xml")):
+        if directory.is_symlink() or not directory.is_dir():
+            if invalid_lanes is not None:
+                invalid_lanes.add(lane)
+            continue
+        reports = sorted(directory.glob("*.xml"))
+        if not reports and invalid_lanes is not None:
+            invalid_lanes.add(lane)
+        for report in reports:
             try:
-                if report.is_symlink() or report.stat().st_size > 32 * 1024 * 1024:
-                    continue
-                cases = list(ET.parse(report).getroot().iter("testcase"))
-            except (OSError, ET.ParseError):
+                if report.is_symlink():
+                    raise EvidenceError("symlinked JUnit report")
+                cases = load_report(report)
+            except (OSError, EvidenceError):
+                if invalid_lanes is not None:
+                    invalid_lanes.add(lane)
                 continue
-            for case in cases:
-                ident = f"{case.get('classname', '')}::{case.get('name', '')}".strip(":")
-                if not ident or case.find("skipped") is not None:
+            for cls, name, outcome in cases:
+                if outcome == "skipped" and not include_skipped:
                     continue
-                yield lane, ident, case.find("failure") is None and case.find("error") is None
+                yield lane, f"{cls}::{name}", outcome == "passed"
 
 
 def failing_ids(junit_dir: str) -> dict:
-    """Failing test node IDs per lane; a lane without parseable evidence stays
-    absent, so the recovery policy demands owner approval rather than guessing."""
+    """Bounded failure inventory; incomplete lanes cannot authorise recovery."""
     found: dict = {}
-    for lane, ident, ok in junit_cases(junit_dir):
-        ids = found.setdefault(lane, []) if not ok else None
-        if ids is not None and ident not in ids and len(ids) < _MAX_IDS:
-            ids.append(ident)
-    return found
+    incomplete: set = set()
+    for lane, ident, ok in junit_cases(junit_dir, invalid_lanes=incomplete):
+        if ok:
+            continue
+        ids = found.setdefault(lane, [])
+        if lane in incomplete:
+            continue
+        if ident not in ids:
+            if len(ids) >= _MAX_IDS:
+                incomplete.add(lane)
+            else:
+                ids.append(ident)
+    # Never represent a truncated or malformed lane as a complete subset.
+    return {lane: [] if lane in incomplete else ids for lane, ids in found.items()}
 
 
 def conclude(machine: ps.PromotionState, sha: str, lanes: dict, promote: str,
