@@ -1354,10 +1354,22 @@ def resumable_worktree(number: int, remote: str, *, expected_branch: str | None 
             receipts = [prior[key] for key in ("pending_push", "pending_pr", "pending_handover")
                         if key in prior]
             if receipts:
+                receipt = receipts[0] if len(receipts) == 1 and isinstance(receipts[0], dict) else {}
+                source = receipt.get("sha")
+                coordinator_patch_tail = (
+                    receipt.get("queued") is True
+                    and isinstance(source, str)
+                    and re.fullmatch(r"[0-9a-f]{40}", source) is not None
+                    and coordinator_tail(source, head)
+                )
+                receipt_matches_head = (
+                    receipt.get("sha") == head
+                    or (receipt.get("queued") is True and receipt.get("merge_sha") == head)
+                    or coordinator_patch_tail
+                )
                 if (prior.get("branch") != branch or len(receipts) != 1
                         or not isinstance(receipts[0], dict)
-                        or (receipts[0].get("sha") != head and not (
-                            receipts[0].get("queued") is True and receipts[0].get("merge_sha") == head))):
+                        or not receipt_matches_head):
                     raise td.DigestError("pending delivery journal needs manual review; no new branch created")
                 pending = True
         if ancestry == 0 and not pending:

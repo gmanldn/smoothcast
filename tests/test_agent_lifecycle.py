@@ -291,6 +291,70 @@ def _ticket_worktree_with_unpushed_work(first: Path, pool: Path, name: str) -> P
     return target
 
 
+def _coordinator_patch_tail(remote: Path, first: Path, worker: Path, branch: str,
+                           merge_subject: str) -> tuple[str, str]:
+    """Advance a queued source with a coordinator merge and generated PATCH."""
+    source = run(worker, "rev-parse", "HEAD")
+    run(worker, "push", "-q", "origin", f"HEAD:{branch}")
+    coordinator = remote.parent / "serial-coordinator"
+    subprocess.run(["git", "clone", "-q", "-b", "develop", str(remote), str(coordinator)], check=True)
+    run(coordinator, "config", "user.email", "coordinator@example.invalid")
+    run(coordinator, "config", "user.name", "SmoothCast Coordinator")
+    run(coordinator, "fetch", "-q", "origin", branch)
+    run(coordinator, "merge", "--no-ff", "-m", merge_subject, f"origin/{branch}")
+    version = coordinator / "src/version.py"
+    version.write_text(version.read_text(encoding="utf-8").replace(
+        "PATCH = 51", "PATCH = 52"), encoding="utf-8")
+    run(coordinator, "add", "src/version.py")
+    run(coordinator, "commit", "-qm", f"chore(version): advance shipment PATCH {agent.ship_patch.MARKER}")
+    head = run(coordinator, "rev-parse", "HEAD")
+    run(coordinator, "push", "-q", "origin", f"HEAD:refs/heads/{branch}")
+    run(first, "fetch", "-q", "origin", branch)
+    run(worker, "fetch", "-q", "origin", branch)
+    run(worker, "merge", "--ff-only", "FETCH_HEAD")
+    return source, head
+
+
+def _write_queued_receipt(worker: Path, branch: str, source: str) -> None:
+    admin = Path(run(worker, "rev-parse", "--absolute-git-dir"))
+    marker = admin / "sc-agent-task.json"
+    marker.write_text(json.dumps({
+        "issue": 584, "branch": branch, "files": ["carry.txt"],
+        "pending_pr": {"queued": True, "sha": source, "pr": 90,
+                       "files": ["carry.txt"], "verification": "compile, ruff"},
+    }), encoding="utf-8")
+
+
+def test_start_resumes_a_queued_receipt_on_exact_coordinator_patch_tail(monkeypatch, tmp_path):
+    remote, first, _ = seed_git(tmp_path)
+    monkeypatch.setattr(agent, "ROOT", first)
+    pool = tmp_path / "worktrees"
+    pool.mkdir()
+    worker = _ticket_worktree_with_unpushed_work(first, pool, "coordinator")
+    branch = run(worker, "branch", "--show-current")
+    source, head = _coordinator_patch_tail(remote, first, worker, branch, agent.INTEGRATION_MERGE)
+    _write_queued_receipt(worker, branch, source)
+
+    assert agent.coordinator_tail(source, head)
+    assert agent.resumable_worktree(584, "origin/develop") == (worker, branch)
+
+
+def test_start_refuses_generated_patch_tail_without_coordinator_merge_proof(monkeypatch, tmp_path):
+    remote, first, _ = seed_git(tmp_path)
+    monkeypatch.setattr(agent, "ROOT", first)
+    pool = tmp_path / "worktrees"
+    pool.mkdir()
+    worker = _ticket_worktree_with_unpushed_work(first, pool, "forged-tail")
+    branch = run(worker, "branch", "--show-current")
+    source, head = _coordinator_patch_tail(remote, first, worker, branch, "Manual develop merge")
+    _write_queued_receipt(worker, branch, source)
+
+    assert agent.ship_patch.is_generated_head(worker)
+    assert not agent.coordinator_tail(source, head)
+    with pytest.raises(agent.td.DigestError, match="pending delivery journal needs manual review"):
+        agent.resumable_worktree(584, "origin/develop")
+
+
 def test_start_resumes_an_existing_unmerged_worktree(monkeypatch, tmp_path):
     """A restarted/expired ticket reuses its unpushed worktree, not a new branch."""
     _, first, _ = seed_git(tmp_path)
