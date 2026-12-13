@@ -89,6 +89,31 @@ def passes_ref(version: str) -> str:
     return f"{version}_PASSES_TESTS"
 
 
+def version_of(source: str) -> str:
+    """x.y.z from the text of src/version.py at a snapshot (MAJOR/MINOR/PATCH)."""
+    found = {}
+    for name in ("MAJOR", "MINOR", "PATCH"):
+        match = re.search(rf"^{name}\s*=\s*(\d+)\s*$", source, re.MULTILINE)
+        if not match:
+            raise CandidateError(f"version source has no {name}")
+        found[name] = match.group(1)
+    return f"{found['MAJOR']}.{found['MINOR']}.{found['PATCH']}"
+
+
+def publish_plan(sha: str, develop_first_parent: Sequence[str], test_ancestor_of_sha: bool,
+                 version: str) -> str:
+    """The branch to create for ``sha``, or a refusal. Pure.
+
+    The snapshot must be a first-parent develop commit strictly after ``test`` and
+    ``test`` must be its ancestor, so qualification can only fast-forward ``test``.
+    """
+    if sha not in develop_first_parent:
+        raise CandidateError("snapshot is not a first-parent develop commit after test")
+    if not test_ancestor_of_sha:
+        raise CandidateError("test is not an ancestor of the snapshot; refusing")
+    return branch_name(version, sha)
+
+
 def _git(*args: str) -> str:
     done = subprocess.run(["git", *args], capture_output=True, text=True, timeout=120)
     if done.returncode:
@@ -128,6 +153,27 @@ def cmd_choose(args: argparse.Namespace) -> int:
     return 0 if result.sha else 10
 
 
+def cmd_publish(args: argparse.Namespace) -> int:
+    """Create the immutable candidate branch (create-only: never moves or force-pushes)."""
+    test = _git("rev-parse", "origin/test").strip()
+    develop = _git("rev-parse", "origin/develop").strip()
+    rows = _git("rev-list", "--first-parent", f"{test}..{develop}").split()
+    sha = args.sha
+    if sha is None:
+        sha = choose(rows, _gh_gate(args.repo), probe=args.probe).sha
+        if sha is None:
+            print("refused: no settled snapshot", file=sys.stderr)
+            return 10
+    ancestor = subprocess.run(["git", "merge-base", "--is-ancestor", test, sha]).returncode == 0
+    version = version_of(_git("show", f"{sha}:src/version.py"))
+    name = publish_plan(sha, rows, ancestor, version)
+    print(f"candidate={sha}\nbranch={name}")
+    if args.dry_run:
+        return 0
+    _git("push", "origin", f"{sha}:refs/heads/{name}")   # fails if it already exists at another commit
+    return 0
+
+
 def main(argv: Optional[list[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
@@ -135,6 +181,12 @@ def main(argv: Optional[list[str]] = None) -> int:
     pick.add_argument("--repo", default=REPOSITORY)
     pick.add_argument("--probe", type=int, default=PROBE_LIMIT)
     pick.set_defaults(func=cmd_choose)
+    pub = sub.add_parser("publish")
+    pub.add_argument("--repo", default=REPOSITORY)
+    pub.add_argument("--probe", type=int, default=PROBE_LIMIT)
+    pub.add_argument("--sha", help="owner-chosen snapshot (bootstrap, before the gate has history)")
+    pub.add_argument("--dry-run", action="store_true")
+    pub.set_defaults(func=cmd_publish)
     args = parser.parse_args(argv)
     try:
         return args.func(args)
