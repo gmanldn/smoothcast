@@ -111,3 +111,25 @@ def test_the_workflow_runs_exactly_that_list_under_the_check_name_the_selector_r
 
 def test_the_gate_check_run_name_matches_the_workflow_job():
     assert sc.GATE == "Static ratchets"
+
+
+def test_version_is_read_from_the_snapshot_source():
+    assert sc.version_of("MAJOR = 2\nMINOR = 7\nPATCH = 1255\n__version__ = 'x'\n") == "2.7.1255"
+    with pytest.raises(sc.CandidateError):
+        sc.version_of("MAJOR = 2\nMINOR = 7\n")
+
+
+def test_publish_plan_names_the_branch_for_a_snapshot_after_test():
+    assert sc.publish_plan(B, [C, B, A], True, "2.7.1255") == f"candidate/2.7.1255-{B[:12]}"
+
+
+def test_publish_plan_refuses_a_snapshot_outside_the_range_or_not_descending_from_test():
+    with pytest.raises(sc.CandidateError):
+        sc.publish_plan(D, [C, B, A], True, "2.7.1")
+    with pytest.raises(sc.CandidateError):
+        sc.publish_plan(B, [C, B, A], False, "2.7.1")
+
+
+def test_publish_is_create_only_and_never_forces():
+    src = (ROOT / "scripts" / "ci" / "settled_candidate.py").read_text(encoding="utf-8")
+    assert "--force" not in src and '"push", "origin"' in src
