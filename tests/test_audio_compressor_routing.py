@@ -11,7 +11,8 @@ import streamer
 SETTINGS = {"threshold_db": -24, "ratio": 3, "makeup_db": 4}
 
 
-def test_no_setting_keeps_the_existing_multiband_chain_but_neutral_custom_bypasses():
+def test_no_setting_or_neutral_setting_keeps_the_existing_multiband_chain():
+    """Historical test ID; explicit neutral Custom now bypasses legacy DSP."""
     default = streamer.audio_filters("dialogue")
     assert streamer.audio_filters("dialogue", compressor=None) == default
     assert default[0].startswith("mcompand")
