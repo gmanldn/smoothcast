@@ -18,6 +18,7 @@ POSITION_DELTA = {
     "strict-mime": 0,
     "refuses-head": 0,
     "no-range": 0,
+    "no-seek": 0,
     "requires-dlna-headers": 0,
     "closes-after-first-range": 0,
     "nonstandard-position": .5,
@@ -79,21 +80,30 @@ def test_virtual_dlna_transport_fault_matrix(profile, rendering, buffering):
         status = dlna.info(renderer)
         assert (status["player_state"], status["current_time"]) == ("PAUSED", 12 + delta)
 
-        for code, description in (
-            (710, "Seek mode not supported"),
-            (711, "Illegal seek target"),
-        ):
-            tv.fail("Seek", upnp_code=code, description=description)
-            with pytest.raises(dlna.DlnaError, match=str(code)):
+        if profile == "no-seek":
+            with pytest.raises(dlna.DlnaError, match="710"):
                 dlna.seek(renderer, 35)
             expected.append("Seek")
             refused = dlna.info(renderer)
             assert (refused["player_state"], refused["current_time"]) == (
                 "PAUSED", 12 + delta,
             )
-        dlna.seek(renderer, 35)
-        expected.append("Seek")
-        assert dlna.info(renderer)["current_time"] == 35 + delta
+        else:
+            for code, description in (
+                (710, "Seek mode not supported"),
+                (711, "Illegal seek target"),
+            ):
+                tv.fail("Seek", upnp_code=code, description=description)
+                with pytest.raises(dlna.DlnaError, match=str(code)):
+                    dlna.seek(renderer, 35)
+                expected.append("Seek")
+                refused = dlna.info(renderer)
+                assert (refused["player_state"], refused["current_time"]) == (
+                    "PAUSED", 12 + delta,
+                )
+            dlna.seek(renderer, 35)
+            expected.append("Seek")
+            assert dlna.info(renderer)["current_time"] == 35 + delta
 
         if rendering:
             dlna.volume(renderer, 55)
@@ -110,7 +120,7 @@ def test_virtual_dlna_transport_fault_matrix(profile, rendering, buffering):
         dlna.play(renderer)
         expected.append("Play")
         tv.settle()
-        tv.advance(25)
+        tv.advance(tv.duration - tv.position)
         assert dlna.info(renderer)["player_state"] == "IDLE"
         assert tv.position == 60
         dlna.stop(renderer)
@@ -118,5 +128,6 @@ def test_virtual_dlna_transport_fault_matrix(profile, rendering, buffering):
         assert tv.state == "STOPPED"
         # Reject *any* extra non-read command, not just a known unsafe subset.
         assert [name for name, _ in tv.calls if name not in READ_ONLY] == expected
-        assert [args["Target"] for args in tv.calls_of("Seek")] == ["00:00:35"] * 3
+        seek_count = 1 if profile == "no-seek" else 3
+        assert [args["Target"] for args in tv.calls_of("Seek")] == ["00:00:35"] * seek_count
         assert tv.uri == uri

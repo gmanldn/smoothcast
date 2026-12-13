@@ -106,6 +106,7 @@ class FakeDlnaRenderer:
         "strict-mime": frozenset({"strict-mime"}),
         "refuses-head": frozenset({"refuses-head"}),
         "no-range": frozenset({"no-range"}),
+        "no-seek": frozenset({"no-seek"}),
         "requires-dlna-headers": frozenset({"requires-dlna-headers"}),
         "closes-after-first-range": frozenset({"closes-after-first-range"}),
         "nonstandard-position": frozenset({"nonstandard-position"}),
@@ -481,6 +482,8 @@ class FakeDlnaRenderer:
             self.state, self.position = "STOPPED", 0.0
             return {}
         if action == "Seek":
+            if "no-seek" in self.quirks:
+                return ("fault", 710, "Seek mode not supported")
             if not self.uri:
                 return ("fault", 701, "Transition not available")
             try:
