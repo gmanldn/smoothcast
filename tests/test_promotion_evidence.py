@@ -80,3 +80,28 @@ def test_id_failing_in_any_same_lane_report_is_not_proved(tmp_path):
     receipt = pe.build_receipt(_blocker(), CAND, RUN_NEW, str(tmp_path))
     assert receipt.passing_ids == {"t::b"}
     assert _refusal(_blocker(), receipt)
+
+
+def test_skipped_duplicate_cannot_be_masked_by_passing_occurrence(tmp_path):
+    _junit(tmp_path, "browser-piece-1-" + CAND, {"a": "ok", "b": "ok"})
+    _junit(tmp_path, "browser-piece-2-" + CAND, {"a": "skipped"})
+    receipt = pe.build_receipt(_blocker(), CAND, RUN_NEW, str(tmp_path))
+    assert receipt and receipt.passing_ids == {"t::b"}
+    assert _refusal(_blocker(), receipt)
+
+
+def test_unreadable_same_lane_report_invalidates_receipt(tmp_path):
+    _junit(tmp_path, "browser-piece-1-" + CAND, {"a": "ok"})
+    bad = tmp_path / ("browser-piece-2-" + CAND)
+    bad.mkdir()
+    (bad / "broken.xml").write_text("<testsuite>")
+    assert pe.build_receipt(_blocker(), CAND, RUN_NEW, str(tmp_path)) is None
+
+
+def test_unrelated_bad_lane_does_not_erase_valid_browser_receipt(tmp_path):
+    _junit(tmp_path, "browser-piece-1-" + CAND, {"a": "ok"})
+    bad = tmp_path / ("verify-" + CAND)
+    bad.mkdir()
+    (bad / "broken.xml").write_text("<testsuite>")
+    receipt = pe.build_receipt(_blocker(), CAND, RUN_NEW, str(tmp_path))
+    assert receipt and _refusal(_blocker(), receipt) is None
