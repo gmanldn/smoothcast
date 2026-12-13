@@ -96,3 +96,15 @@ def test_permissions_are_minimal_per_job():
     for name in ("regressions", "verify", "browser-shards", "browser-journeys", "strict-release"):
         if name in JOBS:
             assert "write" not in (JOBS[name].get("permissions") or {}).values(), name
+
+
+def test_chromium_deps_step_survives_an_unrelated_apt_source_failing():
+    """A 403 from the image's unused Microsoft apt source failed whole browser shards (#7250)."""
+    steps = [step for job in JOBS.values() for step in job.get("steps", [])
+             if "playwright install" in str(step.get("run", ""))]
+    assert steps, "no Chromium install step found"
+    for step in steps:
+        run = step["run"]
+        assert "install --with-deps chromium" in run
+        assert "microsoft-prod" in run and "rm -f" in run, "the unused Microsoft apt source must be dropped"
+        assert "for attempt in" in run and run.rstrip().endswith("exit 1"), "the install must retry, then fail"

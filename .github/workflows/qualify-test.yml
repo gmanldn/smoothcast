@@ -266,7 +266,17 @@ jobs:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
       - name: Install headless Chromium and its system packages
-        run: python -m playwright install --with-deps chromium
+        run: |
+          # --with-deps runs apt-get update over every source on the image. The unused Microsoft
+          # source returning 403 ("no longer signed") failed the whole shard before any test ran
+          # (#7250), so drop it, and retry the install a bounded number of times.
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
+          for attempt in 1 2 3; do
+            python -m playwright install --with-deps chromium && exit 0
+            echo "playwright install attempt ${attempt} failed" >&2
+            sleep $((attempt * 20))
+          done
+          exit 1
       - name: Install FFmpeg with bounded signed-mirror failover
         # Guest upload journeys probe the uploaded file with the real ffprobe;
         # without it every upload stalls at "Up Next requested" and the smoke
