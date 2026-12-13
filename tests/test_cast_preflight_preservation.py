@@ -547,3 +547,61 @@ def test_cast_reuses_existing_portal_trace_without_new_identity():
     assert any(event["stage"] == "rejected" and event.get("code") == 400
                for event in trace.stages)
     assert w.session is previous
+
+
+@pytest.mark.parametrize("overrides", [
+    {"compressor_preset": "cinema"},
+    {"eq_preset": "bass_boost"},
+])
+def test_first_cast_passes_saved_compressor_or_eq_to_the_encoder(monkeypatch, overrides):
+    """#7033: the first cast must carry the saved compressor/EQ, not only a manual strip."""
+    import audio_delay
+    import subtitle_delay
+
+    def run(work, *, done, failed, domain):
+        try:
+            done(work())
+        except Exception as exc:
+            failed(str(exc))
+
+    w, previous = window(
+        device="TV", subs="off",
+        dependencies={
+            "Async": SimpleNamespace(run=run), "dlna": dlna,
+            "streamer": streamer, "audio_delay": audio_delay,
+            "subtitle_delay": subtitle_delay, "subtitle_style": subtitle_style,
+            "playback_state": SimpleNamespace(
+                hls_session_matches=lambda *_args: True,
+                start_offset=lambda requested, _saved=None: requested,
+            ),
+            "pretty_title": lambda _path: "New Film", "DEFAULTS": {"audio_gain": 0.0},
+        },
+    )
+    w._closing = False
+    w.cfg.update(direct=False, audio="original", quality="high", strip_mode="autogain", **overrides)
+    w.tracker = mock.Mock()
+    w.tracker.value.return_value = None
+    w.media = None
+    previous.stop = mock.Mock()
+    previous.state.stream_url = "http://192.168.1.41:8000/movie.m3u8"
+    previous.stop_owned_hls = mock.Mock()
+    previous.mode = "transcode"
+    previous.active = lambda: False
+    monkeypatch.setattr(streamer, "ffprobe", lambda _path, **_kwargs: SimpleNamespace(direct_ok=False))
+    monkeypatch.setattr(streamer, "require_compatible_ffmpeg", lambda: None)
+    seen = {}
+
+    class NewSession:
+        mode = "transcode"
+        state = None
+
+        def start_transcode(self, *_args, **kwargs):
+            seen.update(kwargs)
+            raise RuntimeError("captured")
+
+        def stop(self, _device, *, send_stop=True):
+            pass
+
+    monkeypatch.setattr(streamer, "Session", NewSession)
+    w._cast_path(pathlib.Path("/new-film.mp4"), 0.0)
+    assert "master_strip" in seen, w._cast_failed.call_args
