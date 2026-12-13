@@ -80,21 +80,34 @@ def _owned_by(entry: Path, marker: bytes) -> bool:
         return False
 
 
-def reap(root: Path, *, spare: int | None = None) -> list[int]:
-    """SIGKILL every process running out of *root* (Linux /proc; elsewhere a no-op)."""
+def reap(root: Path, *, spare: int | None = None, settle: float = 5.0) -> list[int]:
+    """SIGKILL every process running out of *root* (Linux /proc; elsewhere a no-op).
+
+    SIGKILL is asynchronous and a dying process keeps its cwd until the kernel
+    tears it down, and a daemon can fork between the scan and the signal. So
+    rescan until nothing owned is left (bounded by *settle* seconds), counting
+    an unreaped zombie as gone.
+    """
     import signal
     marker = os.fsencode(str(root))
     killed: list[int] = []
-    for entry in Path("/proc").glob("[0-9]*"):
-        pid = int(entry.name)
-        if pid in (os.getpid(), spare) or not _owned_by(entry, marker):
-            continue
-        try:
-            os.kill(pid, signal.SIGKILL)
-            killed.append(pid)
-        except OSError:
-            pass
-    return killed
+    deadline = time.monotonic() + settle
+    while True:
+        live = [int(entry.name) for entry in Path("/proc").glob("[0-9]*")
+                if int(entry.name) not in (os.getpid(), spare)
+                and _owned_by(entry, marker) and not _gone(int(entry.name))]
+        if not live:
+            return killed
+        for pid in live:
+            try:
+                os.kill(pid, signal.SIGKILL)
+                if pid not in killed:
+                    killed.append(pid)
+            except OSError:
+                pass
+        if time.monotonic() >= deadline:
+            return killed
+        time.sleep(0.05)
 
 
 def _gone(pid: int) -> bool:

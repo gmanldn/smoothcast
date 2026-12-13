@@ -97,7 +97,13 @@ def test_a_sandbox_daemon_binds_only_loopback_and_joins_no_mesh_or_multicast():
     marker = os.fsencode(str(sandbox.root))
     survivors = [entry.name for entry in Path("/proc").glob("[0-9]*")
                  if int(entry.name) != os.getpid() and e2e._owned_by(entry, marker)]
-    assert survivors == [], f"sandbox processes outlived close: {survivors}"
+    detail = {}
+    for pid in survivors:
+        try:
+            detail[pid] = (Path("/proc") / pid / "cmdline").read_bytes().replace(b"\0", b" ").decode("utf-8", "replace")
+        except OSError:
+            detail[pid] = "<exited while inspecting>"
+    assert survivors == [], f"sandbox processes outlived close: {detail}"
 
 
 def test_a_sandbox_is_reaped_when_its_test_process_dies_without_close(tmp_path):
@@ -125,3 +131,26 @@ def test_a_sandbox_is_reaped_when_its_test_process_dies_without_close(tmp_path):
     finally:
         owner.kill()
         owner.wait(10)
+
+
+def test_reap_waits_for_killed_processes_and_catches_late_forks(tmp_path):
+    """SIGKILL is asynchronous: ``reap`` returns only once nothing owned is left."""
+    root = tmp_path / "box"
+    root.mkdir()
+    child = subprocess.Popen(
+        [sys.executable, "-c",
+         "import os, subprocess, sys, time\n"
+         "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+         "time.sleep(60)\n"], cwd=root, start_new_session=True)
+    try:
+        time.sleep(0.5)  # let it fork its own child, also running out of root
+        killed = e2e.reap(root)
+        assert child.pid in killed
+        marker = os.fsencode(str(root))
+        left = [entry.name for entry in Path("/proc").glob("[0-9]*")
+                if int(entry.name) != os.getpid() and e2e._owned_by(entry, marker)
+                and not e2e._gone(int(entry.name))]
+        assert left == [], left
+    finally:
+        child.kill()
+        child.wait(10)
