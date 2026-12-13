@@ -25,3 +25,16 @@ def test_slim_block_is_last_desktop_override_and_narrow_layout_kept():
 def test_slim_mark_fits_inside_bar():
     block = _slim_block()
     assert "width:40px;height:40px" in block
+
+
+def test_left_rail_is_wide_only_and_additive():
+    tail = css.CSS[css.CSS.rindex("@media(min-width:1100px)"):]
+    assert "#dashboard>nav{position:fixed" in tail
+    assert "width:136px" in tail
+    assert "padding-inline-start:calc(136px" in tail
+
+
+def test_room_nav_keeps_every_link_with_icon_and_label():
+    import ui_tokens
+    html = ui_tokens.web_room_nav_html()
+    assert html.count("<a") >= 8 and html.count("<svg") >= html.count("<a")
