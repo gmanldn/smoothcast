@@ -82,6 +82,7 @@ import portal_pool
 import portal_survey
 import portal_survey_panel
 import portal_audio_panel
+import portal_pane_builds
 import portal_video_panel
 import portal_pool_panel
 import portal_queue_http
@@ -309,6 +310,7 @@ def _page(*, room_name: object = None, pin_required: bool | None = None,
     if host_client and not pin_required and sender_companion_files.offer_pending():
         markup = markup.replace("</head><body>", sender_companion_files.OFFER_SCRIPT + "</head><body>", 1)
     markup = (markup.replace("__SC_BUILD__", page_build())
+            .replace("__SC_PANES__", json.dumps(portal_pane_builds.pane_builds()))
             .replace("__SC_VERSION__", _display_version())
             .replace("<!--SC_DEMO-->", _demo_badge())
             .replace("__SC_SCHEMA__", str(CLIENT_SCHEMA))
@@ -1275,7 +1277,8 @@ class _Handler(BaseHTTPRequestHandler):
         state["peers"] = directory.snapshot() if directory is not None else []
         state["peer_discovery_available"] = directory is not None
         return {"ok": True, "state": state, "build": page_build(),
-                "client_schema": CLIENT_SCHEMA, "stream_epoch": self.server.room_events.epoch}
+                "client_schema": CLIENT_SCHEMA, "pane_builds": portal_pane_builds.pane_builds(),
+                "stream_epoch": self.server.room_events.epoch}
 
     def _peeked_state(self) -> dict | None:
         peeked = self.server.status_peek() if self.server.status_peek is not None else None
@@ -1660,7 +1663,7 @@ class _Handler(BaseHTTPRequestHandler):
         self._error(
             409, "SmoothCast was updated. Reload this page to continue.",
             code="client_reload_required",
-            build=page_build(), client_schema=CLIENT_SCHEMA,
+            build=page_build(), client_schema=CLIENT_SCHEMA, pane_builds=portal_pane_builds.pane_builds(),
         )
         return False
 
@@ -1672,7 +1675,8 @@ class _Handler(BaseHTTPRequestHandler):
     def _public_config(self) -> None:
         payload = {"pin_required": self.server.pin_required,
                    "name": self.server.hostname_label,
-                   "build": page_build(), "client_schema": CLIENT_SCHEMA}
+                   "build": page_build(), "client_schema": CLIENT_SCHEMA,
+                   "pane_builds": portal_pane_builds.pane_builds()}
         token = self.headers.get("X-SmoothCast-Launch-Tab", "")
         if token and self.server.is_host_client(self.client_address[0]):
             from browser_single_open import heartbeat
@@ -2110,6 +2114,7 @@ class _Handler(BaseHTTPRequestHandler):
                 "room": {**self.server.room.snapshot(participant.id),
                          "can_rename": self.server.session_is_host(token)},
                 "build": page_build(), "client_schema": CLIENT_SCHEMA,
+                "pane_builds": portal_pane_builds.pane_builds(),
             }, cookie=cookie)
         if handler_name == "room_rename":
             name = body.get("name")
@@ -2679,12 +2684,14 @@ __SC_PAGE_CSS__
   // so the splash, meters and playhead are calm even when the OS does not ask.
   // Guarded: storage can throw (private mode) and the attribute is optional.
   try{if(root.setAttribute&&localStorage.getItem("sc_reduce_motion")==="1")root.setAttribute("data-sc-reduce-motion","1")}catch(_){}
-  let pending=false,noticeTimer=null,recoveryTimer=null,fadeTimer=null,tickTimer=null,updateAt=0,routed=false;
+  let pending=false,noticeTimer=null,recoveryTimer=null,fadeTimer=null,tickTimer=null,updateAt=0,routed=false,quiet=false;
+  // #6927: a silent build roll keeps the splash hidden; a slow load still shows it.
+  try{quiet=sessionStorage.getItem("sc_silent_roll")==="1";sessionStorage.removeItem("sc_silent_roll")}catch(_){}
   const node=id=>document.getElementById(id);
   const clear=()=>{clearTimeout(noticeTimer);clearTimeout(recoveryTimer);clearTimeout(fadeTimer);clearTimeout(tickTimer);tickTimer=null;updateAt=0};
   function paint(){
     const splash=node("scBoot");
-    if(splash){splash.hidden=false;splash.classList.remove("sc-boot-fade");splash.classList.remove("sc-boot-late")}
+    if(splash){splash.hidden=quiet;splash.classList.remove("sc-boot-fade");splash.classList.remove("sc-boot-late")}
     const state=node("scBootState");
     if(state)state.textContent=routed?"Reconnecting to your room":"Connecting to your room";
     const hint=node("scBootHint"),retry=node("scBootRetry");
@@ -2693,6 +2700,7 @@ __SC_PAGE_CSS__
     const reload=node("scBootReload");if(reload)reload.hidden=true;
   }
   window.scBootPending=()=>pending;
+  window.scBootQuiet=()=>quiet;
   window.scBootShow=()=>{
     if(pending)return;
     pending=true;clear();root.classList.add("sc-boot");paint();
@@ -2703,8 +2711,9 @@ __SC_PAGE_CSS__
     },3000);
     recoveryTimer=setTimeout(()=>{
       if(!pending)return;
+      quiet=false;
       const hint=node("scBootHint"),retry=node("scBootRetry"),state=node("scBootState"),splash=node("scBoot");
-      if(splash)splash.classList.add("sc-boot-late");
+      if(splash){splash.hidden=false;splash.classList.add("sc-boot-late")}
       if(!tickTimer){
         if(state)state.textContent="Taking a little longer";
         if(hint){hint.textContent="Still trying to reach your room. You can retry or check the connection below.";hint.hidden=false}
@@ -2729,7 +2738,7 @@ __SC_PAGE_CSS__
   };
   window.scBootReady=()=>{
     if(!pending)return;
-    pending=false;clear();
+    pending=false;quiet=false;clear();
     // Select the correct pane and restore its scroll before revealing the room.
     if(!routed){
       routed=true;
@@ -2746,7 +2755,7 @@ __SC_PAGE_CSS__
 })();
 </script></head><body><div id="scBoot" hidden role="status" aria-label="Loading SmoothCast">__SC_BOOT_SCENE____SC_BOOT_BRAND__<strong>SmoothCast</strong><span>__SC_TAGLINE__</span><div class="sc-boot-status"><div class="sc-boot-track" aria-hidden="true"><i></i></div><p id="scBootState" aria-live="polite">Connecting to your room</p><p id="scBootHint" hidden></p></div><button id="scBootRetry" type="button" hidden>Retry connection</button><a id="scBootReload" href="/" style="position:relative;color:inherit;margin:12px auto" hidden>Reload SmoothCast</a><div id="recoveryStrip" class="recovery-strip" role="status" aria-live="polite" hidden><div class="recovery-row"><p id="recoveryLine"></p><button id="recoveryRetry" type="button" class="secondary">Try again now</button></div><details class="help"><summary>What is happening</summary><div class="help-body"><p id="recoveryDetail"></p><a id="recoveryDirect" hidden>Open direct address</a></div></details></div></div><script id="scBootPaint">(function(){
   var splash=document.getElementById("scBoot"),retry=document.getElementById("scBootRetry"),reload=document.getElementById("scBootReload");
-  if(window.scBootPending&&window.scBootPending())splash.hidden=false;
+  if(window.scBootPending&&window.scBootPending()&&!(window.scBootQuiet&&window.scBootQuiet()))splash.hidden=false;
   retry.addEventListener("click",function(){if(typeof window.scRetrySession!=="function")location.reload()});
   window.addEventListener("error",function(){
     if(!window.scBootPending||!window.scBootPending())return;

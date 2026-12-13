@@ -5,7 +5,7 @@ from portal_page_upload_js import JS as UPLOAD_JS
 
 # Placeholders such as __SC_BUILD__ are replaced by portal.py.
 JS = r"""
-const PAGE_BUILD="__SC_BUILD__",CLIENT_SCHEMA=Number("__SC_SCHEMA__");
+const PAGE_BUILD="__SC_BUILD__",PAGE_PANES=__SC_PANES__,CLIENT_SCHEMA=Number("__SC_SCHEMA__");
 const SHORTCUTS=typeof __SC_SHORTCUTS__==="undefined"?[]:__SC_SHORTCUTS__,shortcutMap=new Map(SHORTCUTS.map(entry=>[entry.key,entry]));
 let stalePage=false,shortcutState=null,rejoining=false;
 function showUpdateNotice(){
@@ -39,11 +39,35 @@ document.getElementById("reloadNow").addEventListener("click",()=>{
       !window.confirm("Reloading may discard selected files or unsaved changes. Reload anyway?"))return;
   window.scSaveDrafts?.();window.scBootShow?.();location.reload();
 });
+// #6927: the pane on screen decides whether an update is worth announcing. Only an
+// explicit, complete fingerprint match for the shared page and the viewed pane
+// qualifies; anything missing or unknown is treated as changed.
+function paneUnchanged(data){
+  const next=data?.pane_builds;
+  if(!next||typeof next!=="object"||data.client_schema!==CLIENT_SCHEMA)return false;
+  const now=PAGE_PANES;
+  if(!now||typeof now!=="object")return false;
+  if(typeof next["*"]!=="string"||next["*"]!==now["*"])return false;
+  const pane=document.getElementById("dashboard")?.getAttribute("data-room-blade")||"homePanel";
+  return !(pane in now)||(typeof next[pane]==="string"&&next[pane]===now[pane]);
+}
+let silentRoll=false;
+function rollSilently(){
+  if(silentRoll)return;silentRoll=true;
+  const tryRoll=()=>{
+    if(reloadBlocked())return false;
+    window.scSaveDrafts?.();
+    try{sessionStorage.setItem("sc_silent_roll","1")}catch(_){}
+    location.reload();return true;
+  };
+  if(!tryRoll()){const watch=setInterval(()=>{if(tryRoll())clearInterval(watch)},1000)}
+}
 function reloadForChangedBuild(data){
   // Error responses without build metadata (including older hosts) are not
   // proof of a version change. A same-build expiry must still require login.
   if(typeof data?.build!=="string"||!data.build||!Number.isInteger(data.client_schema))return false;
   if(data.build===PAGE_BUILD&&data.client_schema===CLIENT_SCHEMA)return false;
+  if(paneUnchanged(data)){rollSilently();return true}
   showUpdateNotice();return true;
 }
 function matchingBuild(data){
