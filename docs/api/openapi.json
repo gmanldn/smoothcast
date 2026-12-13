@@ -167,6 +167,7 @@
               "notifications",
               "picture_brightness",
               "picture_contrast",
+              "picture_enhancement",
               "picture_hue",
               "picture_saturation",
               "portal_link_magnet",
