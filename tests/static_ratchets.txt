@@ -19,3 +19,4 @@ tests/test_json_recursion_guard.py
 tests/test_node_slice_helpers.py
 tests/test_no_source_text_tests.py
 tests/test_actions_sha_pinning.py
+tests/test_agent_context.py
