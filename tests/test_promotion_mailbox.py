@@ -6,6 +6,10 @@ import sys
 
 import pytest
 
+# The mailbox proves a private directory with POSIX descriptors; elsewhere it fails closed
+# (test_mailbox_fails_closed_without_posix_descriptors) and these behaviours cannot run.
+pytestmark = pytest.mark.skipif(not hasattr(os, "O_DIRECTORY"), reason="POSIX directory descriptors")
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
 import promotion_handoff as h
 from promotion_mailbox import Mailbox, MailboxError

@@ -20,6 +20,7 @@ from contextlib import contextmanager
 import promotion_handoff as handoff
 
 MAX_BYTES = 4096
+_POSIX_DIRFD = all(hasattr(os, n) for n in ("O_DIRECTORY", "O_NOFOLLOW", "getuid"))
 NONCE = re.compile(r"[0-9a-f]{32}")
 
 
@@ -47,6 +48,8 @@ class Mailbox:
 
     @contextmanager
     def _directory(self):
+        if not _POSIX_DIRFD:  # no private-directory proof available: fail closed, never degrade
+            raise MailboxError("mailbox requires POSIX directory descriptors (unavailable here)")
         fd = os.open(self.directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try:
             info = os.fstat(fd)
