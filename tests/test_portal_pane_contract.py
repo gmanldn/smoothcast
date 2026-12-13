@@ -20,7 +20,7 @@ TRACKED = {"div", "section", "details", "dialog", "nav", "main", "figure", "ul",
 # quickly instead of causing a KeyError in the browser-only test.
 BROWSER_ESSENTIALS = {
     "homePanel": ("homeHeading", "playback", "title", "receiver"),
-    "queuePanel": ("queueAddToolbar", "queue", "clearQueue"),
+    "queuePanel": ("queueHeading", "queueAddToolbar", "queue", "clearQueue"),
     "findPanel": ("findHeading", "findInput", "findSubmit"),
     "mediaPanel": ("mediaHeading", "mediaSearch", "mediaTabVideo"),
     "audioPanel": ("audioHeading", "audioVolume", "audioMute"),
@@ -75,6 +75,20 @@ def test_every_pane_is_a_direct_child_of_dashboard():
     for pane in PANES:
         assert pane in tree.parent, f"{pane} is missing from the page"
         assert tree.parent[pane] == "dashboard", f"{pane} sits inside {tree.parent[pane]}, not #dashboard"
+
+
+def test_every_pane_has_a_visible_semantic_heading_contract():
+    tree = _tree()
+    nav = room_nav_links(portal._page().decode("utf-8"))
+    assert {attrs["href"][1:] for attrs, _, _ in nav} == set(PANES)
+    for pane in PANES:
+        heading = tree.attrs[pane]["aria-labelledby"]
+        attrs = tree.attrs[heading]
+        assert pane in tree.ancestors[heading], pane
+        assert tree.tags[heading] == "h2", pane
+        assert attrs.get("tabindex") == "-1", pane
+        assert "hidden" not in attrs and "sr-only" not in attrs.get("class", "").split(), pane
+    assert tree.ids.index("queueHeading") < tree.ids.index("queueAddToolbar")
 
 
 # Required feature inventory: links may cross panes, actual controls must not.

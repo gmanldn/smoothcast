@@ -115,6 +115,41 @@ def test_single_pane_ownership_across_widths_route_history_and_resize():
                 page.set_viewport_size({"width": width, "height": height})
                 _assert_owns(page, "queuePanel", f"resize {width}")
 
+            # Each pane has one visible semantic title and reload is passive.
+            # Reuse the same authenticated room and browser rather than creating a new fixture.
+            for label in ("mobile", "desktop"):
+                width, height = VIEWPORTS[label]
+                page.set_viewport_size({"width": width, "height": height})
+                for pane in PANES:
+                    page.locator(f'#dashboard > nav a[href="#{pane}"]').click()
+                    page.reload(wait_until="domcontentloaded")
+                    page.locator("#dashboard").wait_for(state="visible")
+                    page.locator("#scBoot").wait_for(state="hidden")
+                    page.wait_for_function(
+                        "(pane) => document.getElementById('dashboard').getAttribute('data-room-blade') === pane",
+                        arg=pane)
+                    _assert_owns(page, pane, f"reload {label}")
+                    heading = page.locator(f"#{pane}").get_attribute("aria-labelledby")
+                    title = page.locator(f"#{heading}")
+                    assert title.is_visible(), (label, pane)
+                    assert title.inner_text().strip(), (label, pane)
+                    assert title.bounding_box()["height"] > 1, (label, pane)
+                    assert title.evaluate("(el) => getComputedStyle(el).outlineStyle") == "none", (label, pane)
+                    assert page.evaluate("""() => {
+                      const el = document.activeElement;
+                      return !el || el === document.body || el === document.documentElement ||
+                        (!el.matches('a,button,input,select,textarea,summary,[role="button"],[tabindex="0"]') &&
+                         getComputedStyle(el).outlineStyle === 'none');
+                    }"""), (label, pane, page.evaluate("document.activeElement?.outerHTML"))
+                    if pane == "queuePanel":
+                        assert title.inner_text() == "Queue"
+                    # A deliberate keyboard interaction still has a visible focus ring.
+                    page.keyboard.press("Tab")
+                    nav = page.locator(f'#dashboard > nav a[href="#{pane}"]')
+                    nav.focus()
+                    assert nav.evaluate("(el) => el.matches(':focus-visible') && "
+                                        "getComputedStyle(el).outlineStyle !== 'none'"), (label, pane)
+
             assert not errors, errors
         finally:
             browser.close()
