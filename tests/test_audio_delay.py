@@ -65,6 +65,16 @@ def test_get_and_put_are_per_film_bounded_and_clear_at_zero():
     assert len(cfg[ad.CONFIG_KEY]) == ad.MAX_ENTRIES and ad.get(cfg, f"/m/{ad.MAX_ENTRIES + 19}.mkv") == 50
 
 
+def test_default_delay_applies_only_when_a_film_has_no_saved_value():
+    path = "/m/a.mkv"
+    assert ad.get({}, path, 250) == 250
+    assert ad.get(None, path, -150) == -150
+    assert ad.get({ad.CONFIG_KEY: {path: 300}}, path, -150) == 300
+    assert ad.get({ad.CONFIG_KEY: {path: 0}}, path, 300) == 0
+    assert ad.get({ad.CONFIG_KEY: {path: "bad"}}, path, 300) == 0
+    assert ad.get({}, path, 99999) == ad.LIMIT_MS
+
+
 def test_reading_or_editing_one_film_never_rewrites_another_stored_offset():
     """#5134: the user's stored offset changes only by their explicit edit of that film."""
     cfg = {ad.CONFIG_KEY: {"/m/a.mkv": 150, "/m/b.mkv": -300}}
@@ -311,6 +321,7 @@ def test_a_busy_window_ignores_the_key_press():
 def test_restart_passes_the_saved_delay_to_the_new_encode():
     w, jobs, _ = window("_restart_at")
     w.jobs = jobs
+    w.cfg["audio_sync_ms"] = 400
     w.cfg[ad.CONFIG_KEY] = {str(Path("/film.mkv")): -250}   # the restart keys by str(media.path)
     session = mock.Mock()
     session.mode = "transcode"
@@ -323,8 +334,9 @@ def test_restart_passes_the_saved_delay_to_the_new_encode():
     session2 = mock.Mock()
     session2.mode = "transcode"
     session2.state = state()
+    w2.cfg["audio_sync_ms"] = -150
     run_restart(w2, session2, paused=False)
-    assert session2.start_transcode.call_args.kwargs["audio_delay_ms"] == 0
+    assert session2.start_transcode.call_args.kwargs["audio_delay_ms"] == -150
 
 
 # --- wiring ---------------------------------------------------------------------------------------
@@ -332,9 +344,9 @@ def test_restart_passes_the_saved_delay_to_the_new_encode():
 def test_cast_path_forces_a_transcode_and_passes_the_delay_to_every_encoder():
     text = "".join((ROOT / "src" / name).read_text(encoding="utf-8")
                    for name in ("cast_session.py", "cast_path.py"))
-    assert "adelay = audio_delay.get(cfg, path)" in text and "and not adelay" in text
+    assert "adelay = audio_delay.get(cfg, path, typed.audio.audio_sync_ms)" in text and "and not adelay" in text
     assert text.count("audio_delay_ms=adelay") == 2                          # DLNA start and HLS transcode
-    assert "audio_delay_ms=audio_delay.get(self.cfg, file_path)" in text    # restarts
+    assert "audio_delay_ms=audio_delay.get(self.cfg, file_path, typed.audio.audio_sync_ms)" in text
 
 
 def test_audio_delay_is_packaged_and_stored_per_file():

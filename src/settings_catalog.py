@@ -237,11 +237,12 @@ HOST_CONTROLS: dict[str, HostControl] = {
     "audio_sync_ms": {
         "group": "Audio",
         "title": "Default lip-sync delay",
-        "description": "Planned default sound delay in ms (-5000 to 5000) for new "
-                       "casts; positive delays the sound, 0 means no delay.",
+        "description": "Default sound delay in ms (-5000 to 5000) for new casts. "
+                       "A saved per-film delay takes precedence; positive delays sound, "
+                       "negative brings it earlier, and 0 adds no default delay.",
         "kind": "number", "default": 0.0,
         "min": -5000.0, "max": 5000.0, "step": 50.0, "unit": "ms",
-        "apply_timing": "Applies to a later cast once encoder support lands; saved only: not yet applied.",
+        "apply_timing": "Applies to the next cast or encoder restart unless that film has a saved delay.",
     },
     "music_autogain": {
         "group": "Audio",

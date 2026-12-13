@@ -172,7 +172,7 @@ def test_subtitle_boost_defaults_clamps_and_is_honestly_saved_only():
     assert config_control.sanitise_config({"subtitle_boost_db": 99}, DEFAULTS)["subtitle_boost_db"] == 0.0
 
 
-def test_audio_sync_defaults_clamps_and_is_honestly_saved_only():
+def test_audio_sync_defaults_clamps_and_is_wired_to_cast_delay():
     import settings_catalog
     import portal_audio_panel
     import config_control
@@ -181,6 +181,7 @@ def test_audio_sync_defaults_clamps_and_is_honestly_saved_only():
     for raw, want in ((120, 120.0), (-9999, -5000.0), (9999, 5000.0), ("late", 0.0), (float("nan"), 0.0)):
         assert st.AudioSettings.from_config({"audio_sync_ms": raw}).audio_sync_ms == want
     item = settings_catalog.HOST_CONTROLS["audio_sync_ms"]
-    assert item["group"] == "Audio" and "not yet applied" in item["apply_timing"]
+    assert item["group"] == "Audio" and "next cast" in item["apply_timing"]
+    assert "per-film delay takes precedence" in item["description"]
     assert "audioSetting-audio_sync_ms" in portal_audio_panel.panel_html()
     assert config_control.sanitise_config({"audio_sync_ms": 99999}, DEFAULTS)["audio_sync_ms"] == 0.0
