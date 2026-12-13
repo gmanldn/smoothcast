@@ -23,7 +23,7 @@ _PANEL = r"""
 #netPanel .net-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap}
 #netPanel .net-live{display:inline-flex;align-items:center;gap:7px;font-size:.76rem;font-weight:650;color:var(--muted)}
 #netPanel .net-live i{width:8px;height:8px;border-radius:50%;background:var(--ok)}
-#netMap{display:block;width:100%;height:auto;max-height:440px;margin-top:8px;border-radius:var(--r-md);background:radial-gradient(ellipse at 50% 45%,color-mix(in srgb,var(--boot-glow-from) 30%,transparent),transparent 70%),var(--bg)}
+#netMap{display:block;width:100%;height:auto;margin-top:8px;border-radius:var(--r-md);background:radial-gradient(ellipse at 50% 45%,color-mix(in srgb,var(--boot-glow-from) 30%,transparent),transparent 70%),var(--bg)}
 #netMapScroll{overflow-x:auto}#netMapScroll:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 @media(max-width:640px){#netMap{min-width:620px}#netMap text{font-size:14px}#netMap .sub{font-size:12px}}
 #netMap text{font-family:var(--font);fill:var(--text);font-size:12px}
@@ -32,6 +32,7 @@ _PANEL = r"""
 #netMap .link.cast{stroke-width:2.4;opacity:1;stroke-dasharray:7 7}
 #netMap .link.quiet{stroke:var(--dim);stroke-dasharray:3 6;opacity:.6}
 #netMap .orbit{stroke:var(--line);stroke-width:1;fill:none}
+#netMap .orbit.potential{stroke-dasharray:5 7}
 #netMap .node{fill:var(--card);stroke:var(--accent);stroke-width:2}
 #netMap .node[aria-pressed="true"]{stroke:var(--on-accent);stroke-width:4}
 #netMap .node.self{fill:var(--accent)}
@@ -97,7 +98,7 @@ _PANEL = r"""
 </style>
 <div id="netPanel">
 <section class="net-card" aria-labelledby="netMapHeading"><div class="net-head"><h3 id="netMapHeading">Live map</h3><span class="net-live" id="netLive" role="status"><i aria-hidden="true"></i><span id="netLiveText">Waiting for the room…</span></span></div>
-<div id="netMapScroll" tabindex="0" role="region" aria-label="Scrollable live network map"><svg id="netMap" viewBox="0 0 720 400" role="img" aria-labelledby="netMapSummary"><title id="netMapSummary">Map of this room's network</title></svg></div>
+<div id="netMapScroll" tabindex="0" role="region" aria-label="Scrollable live network map"><svg id="netMap" viewBox="0 0 720 400" role="group" aria-labelledby="netMapSummary"><title id="netMapSummary">Map of this room's network</title></svg></div>
 <div id="netLegend" aria-hidden="true"><span><i class="k-self"></i>This computer</span><span><i></i>In the mesh</span><span><i class="k-out"></i>Found, not joined</span><span><i class="k-recv"></i>TV, speaker or screen</span><span><i class="k-people"></i>People here</span></div></section>
 <div class="net-two">
 <section class="net-card" aria-labelledby="netMachinesHeading"><div class="net-head"><h3 id="netMachinesHeading">Machines on your network</h3><span id="netMachineCount" class="net-live"></span></div>
@@ -324,11 +325,16 @@ _PANEL = r"""
     return {roomName,mine,people,receivers:[...receivers.values()],others,casting:!!state.active,meshRunning:!!(net&&net.mesh_running)||nodes.length>0};
   }
   function drawMap(m){
-    const cx=360,cy=200,parts=[];
+    const joined=m.others.filter(n=>n.joined).slice(0,32),potential=m.others.filter(n=>!n.joined).slice(0,16);
+    const nodes=[...joined,...potential],dense=nodes.length>8,W=dense?2400:720,H=dense?620:400,cx=W/2,cy=H/2,parts=[];
     const label=(x,y,text,cls,anchor)=>svg("text",{x,y,"text-anchor":anchor||"middle",...(cls?{class:cls}:{})},text);
     const around=(count,index,radius,ox,oy,from,sweep)=>{const a=from+(count===1?sweep/2:sweep*index/(count-1));return [ox+radius*Math.cos(a),oy+radius*Math.sin(a)]};
-    const nodes=m.others.slice(0,8),recv=m.receivers.slice(0,6);
-    if(nodes.length)parts.push(svg("ellipse",{cx,cy,rx:250,ry:150,class:"orbit"}));
+    const angleFor=id=>{let hash=2166136261;for(const char of String(id)){hash^=char.charCodeAt(0);hash=Math.imul(hash,16777619)}return (hash>>>0)/4294967296*Math.PI*2};
+    map.setAttribute("viewBox",`0 0 ${W} ${H}`);
+    map.style.width=dense?W+"px":"";map.style.height=dense?H+"px":"";
+    const recv=m.receivers.slice(0,6);
+    if(joined.length)parts.push(svg("ellipse",{cx,cy,rx:dense?470:250,ry:dense?180:150,class:"orbit joined"}));
+    if(potential.length)parts.push(svg("ellipse",{cx,cy,rx:dense?930:280,ry:dense?250:170,class:"orbit potential"}));
     // Receivers fan out below this computer; other computers sit on the outer ring above and beside it.
     recv.forEach((r,i)=>{
       const [x,y]=around(recv.length,i,118,cx,cy,Math.PI*.18,Math.PI*.64);
@@ -339,7 +345,9 @@ _PANEL = r"""
       parts.push(box,label(x,y+27,short(r.name,20)),label(x,y+40,short(r.playing?"Playing":r.selected?"Selected":r.state||r.kind||"Seen",22),"sub"));
     });
     nodes.forEach((n,i)=>{
-      const a=Math.PI+(nodes.length===1?Math.PI/2:Math.PI*i/(nodes.length-1)),x=cx+250*Math.cos(a),y=cy+150*Math.sin(a);
+      const a=dense?angleFor(n.id||n.name):Math.PI+(nodes.length===1?Math.PI/2:Math.PI*i/(nodes.length-1));
+      const rx=dense?(n.joined?470:930):(n.joined?250:280),ry=dense?(n.joined?180:250):(n.joined?150:170);
+      const x=cx+rx*Math.cos(a),y=cy+ry*Math.sin(a);
       // Membership or discovery alone does not prove a direct edge. Draw only
       // the local node's measured peer observation; candidates remain unlinked.
       if(n.joined&&n.link){
@@ -349,7 +357,8 @@ _PANEL = r"""
       const selected=n.joined&&n.id===selectedNodeId;
       const dot=svg("circle",{cx:x,cy:y,r:17,class:"node"+(n.joined?"":" outside"),
         ...(n.joined&&n.id?{"data-node-id":n.id,tabindex:"0",role:"button","aria-pressed":String(selected),
-          "aria-label":n.name+" · "+(n.role||"Mesh computer")+" · select details"}:{})});
+          "aria-label":n.name+" · "+(n.role||"Mesh computer")+" · select details"}:
+          !n.joined&&n.id?{"data-candidate-id":n.id,"aria-label":n.name+" · found, not joined"}:{})});
       dot.append(svg("title",{},n.name+(n.joined?" — in the mesh":" — found, not joined")));
       if(n.joined&&n.id){
         dot.addEventListener("click",()=>selectMapNode(n.id));
@@ -358,9 +367,11 @@ _PANEL = r"""
         });
       }
       parts.push(dot);
-      const side=x<cx-40?"end":x>cx+40?"start":"middle",lx=side==="end"?x-24:side==="start"?x+24:x,ly=side==="middle"?y-26:y-2;
-      parts.push(label(lx,ly,short(n.name,22),"",side),label(lx,ly+13,n.joined?short(plural(n.targets.length,"target")+" · "+plural(n.clients,"client"),26):"Not joined","sub",side));
-      n.targets.slice(0,4).forEach((t,j)=>{
+      if(!dense||selected){
+        const side=x<cx-40?"end":x>cx+40?"start":"middle",lx=side==="end"?x-24:side==="start"?x+24:x,ly=side==="middle"?y-26:y-2;
+        parts.push(label(lx,ly,short(n.name,22),"",side),label(lx,ly+13,n.joined?short(plural(n.targets.length,"target")+" · "+plural(n.clients,"client"),26):"Not joined","sub",side));
+      }
+      (dense&& !selected?[]:n.targets.slice(0,4)).forEach((t,j)=>{
         const ta=a+(j-1.5)*.42,tx=x+38*Math.cos(ta),ty=y+38*Math.sin(ta);
         const small=svg("rect",{x:tx-6,y:ty-5,width:12,height:10,rx:2,class:"recv"+(t.state==="ready"||t.state==="busy"?"":" idle")});
         small.append(svg("title",{},t.name+" — "+(t.state||"seen")));parts.push(small);
@@ -373,8 +384,10 @@ _PANEL = r"""
       parts.push(svg("circle",{cx:cx+30,cy:cy-22,r:11,class:"people"}),label(cx+30,cy-18,String(m.people),"on-node"));
       parts[parts.length-2].append(svg("title",{},plural(m.people,"person")+" in this room"));
     }
+    const omitted=m.others.length-nodes.length;
     const title=svg("title",{id:"netMapSummary"},"Map: "+m.roomName+" with "+plural(m.others.filter(n=>n.joined).length,"mesh computer")+", "+
-      plural(m.others.filter(n=>!n.joined).length,"computer")+" found but not joined, "+plural(m.receivers.length,"receiver")+" and "+plural(m.people,"person")+" here.");
+      plural(m.others.filter(n=>!n.joined).length,"computer")+" found but not joined, "+plural(m.receivers.length,"receiver")+" and "+plural(m.people,"person")+" here."+
+      (omitted?" Showing "+nodes.length+" nodes; the remaining "+plural(omitted,"computer")+" are in the list below.":""));
     map.replaceChildren(title,...parts);
     // On a phone the map is wider than the card: start centred on this computer.
     const scroller=$("netMapScroll");if(scroller&&!scroller.dataset.centred&&scroller.scrollWidth>scroller.clientWidth){scroller.dataset.centred="1";scroller.scrollLeft=(scroller.scrollWidth-scroller.clientWidth)/2}
