@@ -37,9 +37,18 @@ def test_restart_preserves_vote_and_refuses_competing_candidate(tmp_path):
 def test_two_instances_cannot_grant_competing_votes(tmp_path):
     voter, req = fixture(tmp_path)
     other = DurableVoter(voter.path, voter.config, voter.local_voter)
+    def contend(who, request):
+        # Vote RPCs fail closed fast on a locked ballot (#5758): a refusal is never a grant, so
+        # the loser either denies or raises "locked" depending on filesystem speed (Windows).
+        try:
+            return vote(who, request)
+        except sqlite3.OperationalError as exc:
+            assert "locked" in str(exc)
+            return None, False
+
     with ThreadPoolExecutor(max_workers=2) as pool:
-        a = pool.submit(vote, voter, req)
-        b = pool.submit(vote, other, replace(req, candidate="d" * 32))
+        a = pool.submit(contend, voter, req)
+        b = pool.submit(contend, other, replace(req, candidate="d" * 32))
         results = [a.result(timeout=5), b.result(timeout=5)]
     assert sum(grant for _, grant in results) == 1
     assert voter.state() == next(state for state, grant in results if grant)
