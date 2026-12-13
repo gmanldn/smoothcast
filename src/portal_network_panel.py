@@ -311,7 +311,8 @@ _PANEL = r"""
     for(const s of Array.isArray(state.screens)?state.screens:[])note(s.name||"Browser screen",{kind:"browser screen",state:s.state||"connected"});
     if(state.receiver)note(state.receiver,{selected:true,playing:state.active?(state.title||"Playing"):(receivers.get(state.receiver)||{}).playing||""});
     const others=nodes.filter(n=>n!==mine).map(n=>({id:n.node_id,name:n.name||"SmoothCast computer",joined:true,role:n.role,headline:n.headline||"",platform:n.platform||"",
-      capabilities:n.capabilities||[],targets:(n.targets||[]).map(target),clients:(n.clients||[]).length,link:(mine&&mine.links||[]).find(l=>l.peer===n.node_id||l.peer===n.name)||null}));
+      capabilities:n.capabilities||[],targets:(n.targets||[]).map(target),clients:(n.clients||[]).length,
+      link:(mine&&mine.links||[]).find(l=>l.peer_kind==="node"&&(l.peer===n.node_id||l.peer===n.name))||null}));
     const seen=new Set(others.map(n=>n.name.toLowerCase()));
     const found=net&&Array.isArray(net.peers)?net.peers:Array.isArray(state.peers)?state.peers:[];
     for(const peer of found){
@@ -338,8 +339,12 @@ _PANEL = r"""
     });
     nodes.forEach((n,i)=>{
       const a=Math.PI+(nodes.length===1?Math.PI/2:Math.PI*i/(nodes.length-1)),x=cx+250*Math.cos(a),y=cy+150*Math.sin(a);
-      parts.push(svg("line",{x1:cx,y1:cy,x2:x,y2:y,class:"link"+(n.joined?"":" quiet")}));
-      if(n.link&&n.link.text)parts.push(label((cx+x)/2,(cy+y)/2-6,short(n.link.text,18),"sub"));
+      // Membership or discovery alone does not prove a direct edge. Draw only
+      // the local node's measured peer observation; candidates remain unlinked.
+      if(n.joined&&n.link){
+        parts.push(svg("line",{x1:cx,y1:cy,x2:x,y2:y,class:"link"+(n.link.healthy?"":" quiet")}));
+        if(n.link.text)parts.push(label((cx+x)/2,(cy+y)/2-6,short(n.link.text,18),"sub"));
+      }
       const dot=svg("circle",{cx:x,cy:y,r:17,class:"node"+(n.joined?"":" outside")});
       dot.append(svg("title",{},n.name+(n.joined?" — in the mesh":" — found, not joined")));
       parts.push(dot);
