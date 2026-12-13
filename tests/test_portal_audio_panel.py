@@ -105,7 +105,7 @@ def test_styles_use_shared_tokens_and_real_touch_targets():
 def test_audio_cards_share_the_pane_border_and_truncate_on_phones():
     css = audio.STYLE
     tail = css[css.index("One console, using room tokens"):]
-    card_rule = next(l for l in tail.splitlines() if l.startswith("#audioPanel .audio-console,#audioPanel .audio-card{margin:0"))
+    card_rule = next(ln for ln in tail.splitlines() if ln.startswith("#audioPanel .audio-console,#audioPanel .audio-card{margin:0"))
     assert "entry-outline" not in card_rule
     assert "border:1px solid var(--line)" in tail and "box-shadow:none" in tail
     assert "text-overflow:ellipsis" in tail.split("@media(max-width:760px)")[1].split("}")[0]
