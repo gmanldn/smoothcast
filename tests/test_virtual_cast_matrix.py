@@ -31,6 +31,16 @@ READ_ONLY = {
 FOREIGN_APP = "233637DE"
 FOREIGN_MEDIA = "http://127.0.0.1/external-synthetic.mp4"
 
+def await_connected(cast):
+    """Block until the socket client is connected; Chromecast.wait() returns silently on timeout.
+
+    A loaded runner can take well over 2 s to connect, and an unchecked wait then surfaces as
+    an unrelated NotConnected on the first command.
+    """
+    cast.wait(timeout=30)
+    assert cast.socket_client.is_connected, "cast never connected to the fake receiver"
+
+
 def launch_and_wait(cast, app_id):
     """Start an app and wait until the receiver reports it running.
 
@@ -76,7 +86,7 @@ def test_native_cast_passive_observation_never_claims_receiver(profile, state):
             assert len(devices) == 1
             assert devices[0].host == "127.0.0.1"
             assert devices[0].model == profile
-            cast.wait(timeout=2)
+            await_connected(cast)
             unsubscribe = backend.subscribe("Virtual Cast", updates.append)
             assert unsubscribe is not None
             backend._refresh_status(str(identifier))
@@ -145,7 +155,7 @@ def test_native_cast_observes_external_session_without_taking_control():
         external_cast = None
         try:
             assert [device.name for device in backend.scan(timeout=0)] == ["Observer"]
-            observer_cast.wait(timeout=2)
+            await_connected(observer_cast)
             unsubscribe = backend.subscribe("Observer", updates.append)
             assert unsubscribe is not None
             identifier = str(observer_cast.uuid)
@@ -154,7 +164,7 @@ def test_native_cast_observes_external_session_without_taking_control():
                 (receiver.host, receiver.port, uuid.uuid4(), receiver.profile, "External"),
                 tries=1, retry_wait=.1, timeout=1,
             )
-            external_cast.wait(timeout=2)
+            await_connected(external_cast)
             launch_and_wait(external_cast, "CC1AD845")
             external_cast.media_controller.play_media(
                 FOREIGN_MEDIA, "video/mp4", title="External synthetic session",
@@ -218,7 +228,7 @@ def test_native_cast_load_acceptance_matches_every_profile(profile):
         unsubscribe = None
         try:
             assert [device.name for device in backend.scan(timeout=0)] == ["Virtual Cast"]
-            cast.wait(timeout=2)
+            await_connected(cast)
             unsubscribe = backend.subscribe("Virtual Cast", updates.append)
             cast.media_controller.play_media(
                 "http://127.0.0.1/profile-synthetic.mp4", "video/mp4",
@@ -284,7 +294,7 @@ def test_native_cast_recovers_after_stale_media_session_event():
         media_url = "http://127.0.0.1/current-synthetic.mp4"
         try:
             assert [device.name for device in backend.scan(timeout=0)] == ["Observer"]
-            observer_cast.wait(timeout=2)
+            await_connected(observer_cast)
             unsubscribe = backend.subscribe("Observer", updates.append)
             assert unsubscribe is not None
 
@@ -292,7 +302,7 @@ def test_native_cast_recovers_after_stale_media_session_event():
                 (receiver.host, receiver.port, uuid.uuid4(), receiver.profile, "External"),
                 tries=1, retry_wait=.1, timeout=1,
             )
-            external_cast.wait(timeout=2)
+            await_connected(external_cast)
             launch_and_wait(external_cast, "CC1AD845")
             external_cast.media_controller.play_media(
                 media_url, "video/mp4", title="Current synthetic session",
@@ -368,7 +378,7 @@ def test_native_cast_recovers_after_delayed_prior_content_status():
         prior_url = "http://127.0.0.1/prior-generation-synthetic.mp4"
         try:
             assert [device.name for device in backend.scan(timeout=0)] == ["Observer"]
-            observer_cast.wait(timeout=2)
+            await_connected(observer_cast)
             unsubscribe = backend.subscribe("Observer", updates.append)
             assert unsubscribe is not None
 
@@ -376,7 +386,7 @@ def test_native_cast_recovers_after_delayed_prior_content_status():
                 (receiver.host, receiver.port, uuid.uuid4(), receiver.profile, "External"),
                 tries=1, retry_wait=.1, timeout=1,
             )
-            external_cast.wait(timeout=2)
+            await_connected(external_cast)
             launch_and_wait(external_cast, "CC1AD845")
             external_cast.media_controller.play_media(
                 current_url, "video/mp4", title="Current generation synthetic media",
@@ -469,7 +479,7 @@ def test_native_cast_observes_seek_capability_change_and_recovers():
         media_url = "http://127.0.0.1/capability-change-synthetic.mp4"
         try:
             assert [device.name for device in backend.scan(timeout=0)] == ["Observer"]
-            cast.wait(timeout=2)
+            await_connected(cast)
             unsubscribe = backend.subscribe("Observer", updates.append)
             assert unsubscribe is not None
             cast.media_controller.play_media(
@@ -555,7 +565,7 @@ def test_a_slow_launch_report_still_means_one_launch_call():
             tries=1, retry_wait=.1, timeout=1,
         )
         try:
-            cast.wait(timeout=2)
+            await_connected(cast)
             launch_and_wait(cast, "CC1AD845")
             cast.media_controller.play_media("http://127.0.0.1/slow.mp4", "video/mp4")
             assert wait_for(lambda: any(data.get("type") == "LOAD" for _ns, data in receiver.calls))
