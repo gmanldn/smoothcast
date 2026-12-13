@@ -141,6 +141,10 @@ def test_live_tab_renews_lease_and_later_launch_requests_refresh(tmp_path):
     assert heartbeat("f" * 32, marker=marker, clock=clock) is None
     assert json.loads(marker.read_text())["token"] == token
     clock.now += browser_open.OPEN_TTL_S + 1
+    # A previously proven tab survives a bounded update/background gap.
+    assert guard(URL) is True and len(opened) == 1
+    from browser_single_open import RENEWED_TTL_S
+    clock.now += RENEWED_TTL_S - browser_open.OPEN_TTL_S
     assert guard(URL) is True and len(opened) == 2
     assert heartbeat(token, marker=marker, clock=clock) is None
 
@@ -157,3 +161,13 @@ def test_owner_loopback_replaces_old_lan_tab_lease(tmp_path):
     assert len(opened) == 2 and opened[1].startswith(local + "#sc-launch=")
     assert heartbeat(old_token, marker=marker, clock=clock) is None
     assert guard(local) and len(opened) == 2
+
+
+def test_default_web_launcher_shares_the_tab_lease(tmp_path, monkeypatch):
+    import web_launch
+
+    guard, opened = _guard(tmp_path)
+    monkeypatch.setattr(browser_open, "launch_opener", lambda: guard)
+    assert web_launch.open_web_ui(URL)
+    assert web_launch.open_web_ui(URL)
+    assert len(opened) == 1
