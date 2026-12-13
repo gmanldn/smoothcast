@@ -3,9 +3,14 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import install_cli_shim as shim
+
+# The shim is a POSIX sh script: Windows cannot execute it (WinError 193).
+needs_sh = pytest.mark.skipif(sys.platform == "win32", reason="the CLI shim is a POSIX sh script")
 
 
 def run(home, *args):
@@ -18,14 +23,19 @@ def make_root(path, label):
     (path / "sc.py").write_text(f"import sys\nprint('{label}', *sys.argv[1:])\n")
 
 
+@needs_sh
 def test_resolves_canonical_then_legacy_root_and_forwards_arguments(tmp_path):
     assert shim.install(tmp_path) == "written"
     make_root(tmp_path / ".local/opt/SmoothCast", "legacy")
     assert run(tmp_path, "--version").stdout.strip() == "legacy --version"
-    make_root(tmp_path / ".local/opt/smoothcast", "canonical")
+    canonical = tmp_path / ".local/opt/smoothcast"
+    if canonical.exists():  # case-insensitive filesystems alias both names
+        return
+    make_root(canonical, "canonical")
     assert run(tmp_path, "--version").stdout.strip() == "canonical --version"
 
 
+@needs_sh
 def test_registered_location_wins(tmp_path):
     shim.install(tmp_path)
     make_root(tmp_path / ".local/opt/smoothcast", "canonical")
@@ -36,6 +46,7 @@ def test_registered_location_wins(tmp_path):
     assert run(tmp_path).stdout.strip() == "custom"
 
 
+@needs_sh
 def test_missing_install_fails_clearly(tmp_path):
     shim.install(tmp_path)
     result = run(tmp_path)
