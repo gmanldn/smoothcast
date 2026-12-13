@@ -60,7 +60,7 @@ def test_without_a_budget_the_single_observation_is_unchanged(monkeypatch):
 
 
 def test_pending_is_polled_until_the_check_passes(monkeypatch):
-    seen, clock = verdicts(monkeypatch, "pending", "pass"), Clock()
+    seen, clock = verdicts(monkeypatch, "pending", "pending", "pass"), Clock()
     side = []
     assert q.await_identity(CANDIDATE, 90, lambda: side.append(1), clock=clock, sleep=clock.sleep) == "pass"
     assert side == [1], "advisory work runs once, in the dead time"
@@ -184,7 +184,9 @@ def test_service_mode_merges_in_the_same_pass_once_the_check_passes(monkeypatch,
     merge = lane.index(("pr", "merge", "--match-head-commit", CANDIDATE))
     # The base and lease fences run after the wait and before the exact-head merge.
     assert lane[merge - 2:merge] == ["base", "lease"]
-    assert ("sleep", q.IDENTITY_POLL) in lane[:merge]
+    # The first poll is due IDENTITY_POLL after the wait began, so a real clock sleeps a hair less.
+    assert any(isinstance(e, tuple) and e[0] == "sleep" and e[1] == pytest.approx(q.IDENTITY_POLL, abs=0.5)
+               for e in lane[:merge])
 
 
 def test_review_audit_overlaps_identity_wait_after_publication(monkeypatch, lane):
