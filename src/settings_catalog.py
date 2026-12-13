@@ -24,7 +24,7 @@ class _HostControlBase(TypedDict):
     group: str
     title: str
     description: str
-    kind: Literal["choice", "boolean", "number", "languages", "overrides"]
+    kind: Literal["choice", "boolean", "number", "languages", "overrides", "eq_bands"]
     default: str | int | float | bool | list[str]
     apply_timing: str
 
@@ -277,15 +277,23 @@ HOST_CONTROLS: dict[str, HostControl] = {
         "title": "Channel EQ preset",
         "description": "Saved parametric EQ curve (flat, speech, warm vocal and others). The plot shows the exact filter response including headroom. Applied to Cast encodes.",
         "kind": "choice", "default": parametric_eq.DEFAULT, "web_only": True,
-        "choices": tuple((label, name) for name, (label, _bands) in parametric_eq.PRESETS.items()),
-        "apply_timing": "Applies to the next cast once the encoder uses it; saved now.",
+        "choices": (*((label, name) for name, (label, _bands) in parametric_eq.PRESETS.items()),
+                    ("Custom", parametric_eq.CUSTOM)),
+        "apply_timing": "Applies to the next cast or encoder restart.",
+    },
+    "eq_bands": {
+        "group": "Audio",
+        "title": "Channel EQ bands",
+        "description": "Per-band type, frequency (20 Hz to 20 kHz), gain (-15 to +15 dB) and Q (0.1 to 10) of the custom curve. Saving bands selects the Custom preset. Applied to Cast encodes.",
+        "kind": "eq_bands", "default": "", "web_only": True,
+        "apply_timing": "Applies to the next cast or encoder restart.",
     },
     "eq_bypass": {
         "group": "Audio",
         "title": "Bypass channel EQ",
         "description": "Switch the channel EQ off without losing its preset. Applied to Cast encodes.",
         "kind": "boolean", "default": False, "web_only": True,
-        "apply_timing": "Applies to the next cast once the encoder uses it; saved now.",
+        "apply_timing": "Applies to the next cast or encoder restart.",
     },
     "preferred_audio_languages": {
         "group": "Audio",
@@ -654,6 +662,13 @@ def validate_host_setting(key: object, value: object) -> tuple[str, object]:
         return key, language_prefs.clean_languages([item.strip() for item in value])
     if descriptor["kind"] == "overrides":
         return key, _parse_overrides(value)
+    if descriptor["kind"] == "eq_bands":
+        if value == "" or (isinstance(value, list) and not value):
+            return key, []  # no custom bands: the chosen preset applies
+        try:
+            return key, parametric_eq.parse_bands(value)
+        except ValueError as exc:
+            raise HostSettingError(str(exc)) from exc
     if descriptor["kind"] == "boolean":
         if type(value) is not bool:
             raise HostSettingError("That setting must be on or off")
@@ -695,6 +710,9 @@ def host_setting_values(config: object) -> dict[str, object]:
             value = 0
         if descriptor["kind"] == "overrides":
             result[key] = _format_overrides(value)
+            continue
+        if descriptor["kind"] == "eq_bands":
+            result[key] = parametric_eq.format_bands(value)
             continue
         try:
             _key, safe = validate_host_setting(key, value)
@@ -799,6 +817,9 @@ def host_controls_html() -> str:
         elif descriptor["kind"] == "overrides":
             control = (f'<input id="{ident}" type="text" maxlength="2000" autocomplete="off" '
                        f'spellcheck="false" aria-describedby="{help_id}">')
+        elif descriptor["kind"] == "eq_bands":
+            control = (f'<input id="{ident}" type="text" maxlength="2000" autocomplete="off" '
+                       f'spellcheck="false" aria-describedby="{help_id}">')
         elif descriptor["kind"] == "languages":
             control = (f'<input id="{ident}" type="text" maxlength="200" autocomplete="off" '
                        f'spellcheck="false" aria-describedby="{help_id}">')
@@ -816,6 +837,8 @@ def host_controls_html() -> str:
             control = f'<select id="{ident}" aria-describedby="{help_id}">{options}</select>'
         if descriptor["kind"] == "boolean":
             default_text = "On by default" if descriptor["default"] else "Off by default"
+        elif descriptor["kind"] == "eq_bands":
+            default_text = "Default: none (uses the chosen preset)"
         elif descriptor["kind"] in ("languages", "overrides"):
             default_text = "Default: none (file default)"
         elif descriptor["kind"] == "number":

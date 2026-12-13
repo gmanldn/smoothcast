@@ -344,3 +344,34 @@ def test_impulse_is_finite_and_hot_stereo_multitone_does_not_clip_with_stacked_b
     inter = [v for pair in zip(left, right) for v in pair]
     out = _ffmpeg_f32(args, inter, channels=2)[RATE:]   # skip the settling second half
     assert max(abs(v) for v in out) <= 1.0   # each tone's gain <= 1 and amplitudes sum to 1
+
+
+def test_eq_bands_setting_validates_strictly_selects_custom_and_round_trips():
+    import parametric_eq
+    import portal_host_ops
+    import settings_catalog
+    text = parametric_eq.format_bands(parametric_eq.PRESETS["speech"][1])
+    key, bands = settings_catalog.validate_host_setting("eq_bands", text)
+    assert key == "eq_bands" and bands == parametric_eq.clamp(parametric_eq.PRESETS["speech"][1])
+    bad = ["peak 1000 3 1 on", text.replace("highpass 80", "highpass 10", 1),
+           text.replace("peak 300 -2", "peak 300 -16", 1), text.replace("peak 300 -2 1 on", "peak 300 -2 0 on", 1),
+           text.replace("highpass", "notch", 1), text + " | peak 1 1 1 on" * 5, text.replace(" on", " maybe", 1),
+           "peak 1000 nan 1 on | " * 5 + "peak 1 0 1 on", 5, None]
+    for value in bad:
+        with pytest.raises(settings_catalog.HostSettingError):
+            settings_catalog.validate_host_setting("eq_bands", value)
+    cfg, saved = {"eq_preset": "speech"}, []
+    out = portal_host_ops.settings_update(cfg, {"key": "eq_bands", "value": text}, save=saved.append)
+    assert cfg["eq_preset"] == "custom" and out["eq_preset"] == "custom" and out["eq_bands"] == text
+    assert settings_catalog.validate_host_setting("eq_bands", "") == ("eq_bands", [])
+    assert settings_catalog.validate_host_setting("eq_preset", "custom") == ("eq_preset", "custom")
+    assert settings_catalog.host_setting_values({"eq_bands": "junk"})["eq_bands"] == ""
+
+
+def test_eq_bands_survive_config_sanitising_and_damage_is_dropped():
+    import config_control
+    import config_defaults
+    import parametric_eq
+    good = parametric_eq.clamp(parametric_eq.PRESETS["speech"][1])
+    assert config_control.sanitise_config({"eq_bands": good}, config_defaults.DEFAULTS)["eq_bands"] == good
+    assert config_control.sanitise_config({"eq_bands": [{"freq": 1}]}, config_defaults.DEFAULTS)["eq_bands"] == []

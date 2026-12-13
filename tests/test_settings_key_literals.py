@@ -163,7 +163,7 @@ def test_host_catalogue_all_defaults_are_canonical_and_renderable():
         assert item["group"] in groups, key
         for field in ("title", "description", "apply_timing"):
             assert isinstance(item[field], str) and item[field].strip(), (key, field)
-        assert item["kind"] in ("choice", "boolean", "number", "languages", "overrides"), key
+        assert item["kind"] in ("choice", "boolean", "number", "languages", "overrides", "eq_bands"), key
         # Overrides have a text representation in the UI and a dict in config.
         declared = cat.validate_host_setting(key, item["default"])
         canonical = cat.validate_host_setting(key, config_defaults.DEFAULTS[key])
@@ -202,6 +202,9 @@ def test_host_catalogue_every_choice_and_numeric_boundary_is_validated():
         elif kind == "languages":
             assert cat.validate_host_setting(key, "fr, en") == (key, ["fra", "eng"])
             rejected = (None, 1, [False], ["en"] * 33)
+        elif kind == "eq_bands":
+            assert cat.validate_host_setting(key, "") == (key, [])
+            rejected = (None, 1, ["x"] * 6, "invalid bands")
         else:
             assert cat.validate_host_setting(key, "") == (key, {})
             rejected = (None, 1, [], "invalid override")

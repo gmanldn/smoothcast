@@ -111,6 +111,54 @@ def clamp(bands) -> list[dict]:
     return [clamp_band(b) for b in bands]
 
 
+def format_bands(bands) -> str:
+    """Wire text for a curve: ``type freq gain q on|off`` per band, joined by `` | ``."""
+    if not isinstance(bands, (list, tuple)) or not bands:
+        return ""
+    return " | ".join(f"{b['type']} {b['freq']:g} {b['gain']:g} {b['q']:g} {'on' if b['on'] else 'off'}"
+                      for b in clamp(bands))
+
+
+def parse_bands(value) -> list[dict]:
+    """Strictly parse a curve from wire text or a band list; ``ValueError`` names the bad field.
+
+    Unlike :func:`clamp`, an out-of-range number is refused so the editor can say what to fix.
+    """
+    if isinstance(value, (list, tuple)):
+        rows = [[b.get("type"), b.get("freq"), b.get("gain"), b.get("q"), b.get("on", True)] if isinstance(b, dict)
+                else [None] * 5 for b in value]
+    elif isinstance(value, str) and len(value) <= 2000:
+        rows = [part.split() for part in value.split("|")]
+    else:
+        raise ValueError("Enter the EQ bands as text such as: peak 1000 3 1 on | highpass 80 0 0.7 on")
+    if not MIN_BANDS <= len(rows) <= MAX_BANDS:
+        raise ValueError(f"Channel EQ needs {MIN_BANDS} to {MAX_BANDS} bands")
+    bands = []
+    for number, row in enumerate(rows, 1):
+        if len(row) != 5:
+            raise ValueError(f"Band {number} needs a type, frequency, gain, Q and on or off")
+        kind, freq, gain, q, on = row
+        if kind not in TYPES:
+            raise ValueError(f"Band {number} type must be one of: {', '.join(TYPES)}")
+        values = []
+        for label, raw, low, high in (("frequency", freq, FREQ_MIN, FREQ_MAX), ("gain", gain, -GAIN_MAX_DB, GAIN_MAX_DB),
+                                      ("Q", q, Q_MIN, Q_MAX)):
+            try:
+                number_ = float(raw)
+            except (TypeError, ValueError, OverflowError):
+                number_ = math.nan
+            if isinstance(raw, bool) or not math.isfinite(number_) or not low <= number_ <= high:
+                raise ValueError(f"Band {number} {label} must be from {low:g} to {high:g}")
+            values.append(number_)
+        if isinstance(on, str) and on.lower() in ("on", "off"):
+            on = on.lower() == "on"
+        if not isinstance(on, bool):
+            raise ValueError(f"Band {number} must be on or off")
+        bands.append({"type": kind, "freq": values[0], "gain": values[1] if kind in _GAINED else 0.0,
+                      "q": values[2], "on": on})
+    return bands
+
+
 def normalize(name) -> str:
     return name if isinstance(name, str) and name in PRESETS else DEFAULT
 

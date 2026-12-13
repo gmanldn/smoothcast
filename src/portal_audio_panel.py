@@ -148,13 +148,19 @@ STYLE = r"""<style>
 #audioPanel .audio-preset-summary dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(5rem,1fr));gap:var(--sc-space-sm);margin:var(--sc-space-sm) 0 0}
 #audioPanel .audio-preset-summary dt{color:var(--muted);font-size:.72rem}
 #audioPanel .audio-preset-summary dd{margin:0;font-weight:650;font-variant-numeric:tabular-nums}
+#audioPanel .audio-eq-editor{display:grid;gap:var(--sc-space-sm);min-width:0}
+#audioPanel .audio-eq-nav{display:flex;gap:var(--sc-space-sm);flex-wrap:wrap}
+#audioPanel .audio-eq-band{display:flex;flex-wrap:wrap;gap:var(--sc-space-sm);align-items:center}
+#audioPanel .audio-eq-band label{display:inline-flex;gap:var(--sc-space-sm);align-items:center}
+#audioPanel .audio-eq-band input[type=number]{width:5.5em;min-height:44px}
+#audioPanel .audio-eq-type{min-width:6.5em;font-weight:650}
 </style>"""
 
 # Cards, in reading order: (heading id, heading, one-line purpose, keys). A key the
 # catalogue adds later and no card names still appears, under "More sound settings".
 CARDS = (
     ("audioToneHeading", "Channel EQ", "Master tone — select Manual to apply these fixed gain bands to the next Cast encode. Not a measured frequency response.",
-     ("strip_mode", "strip_bass", "strip_mid", "strip_top", "strip_trim", "eq_preset", "eq_bypass")),
+     ("strip_mode", "strip_bass", "strip_mid", "strip_top", "strip_trim", "eq_preset", "eq_bypass", "eq_bands")),
     ("audioVoiceHeading", "Dialog Compressor", "Select a Dialogue compressor preset, dialogue boost and loudness. Detailed custom dynamics controls are not available yet.",
      ("audio", "compressor_preset", "audio_gain", "audio_loudness", "music_autogain", "ducking_db", "subtitle_boost_db")),
     ("audioLanguageHeading", "Audio Settings", "Which soundtrack and subtitles SmoothCast picks when a film has several.",
@@ -163,7 +169,7 @@ CARDS = (
 TONE_FADERS = ("strip_bass", "strip_mid", "strip_top", "strip_trim")
 # Everyday names inside the Tone card; Settings keeps the catalogue's fuller titles.
 PLAIN_TITLES = {"strip_mode": "Tone mode", "strip_bass": "Bass", "strip_mid": "Mid",
-                "strip_top": "Top (treble)", "strip_trim": "Trim (overall level)", "eq_preset": "EQ preset", "eq_bypass": "Bypass EQ"}
+                "strip_top": "Top (treble)", "strip_trim": "Trim (overall level)", "eq_preset": "EQ preset", "eq_bypass": "Bypass EQ", "eq_bands": "EQ bands"}
 
 
 def shaping_keys() -> tuple[str, ...]:
@@ -201,8 +207,8 @@ def _mirror(key: str) -> str:
         default = next(label for label, value in settings_catalog._choices_for(key, item) if value == default)
     elif item["kind"] == "boolean":
         default = "On" if default else "Off"
-    elif item["kind"] in ("languages", "overrides"):
-        default = "file default"
+    elif item["kind"] in ("languages", "overrides", "eq_bands"):
+        default = "file default" if item["kind"] != "eq_bands" else "the chosen preset"
     help_text = escape(" ".join(str(value) for value in (
         item["description"], f"Default: {default}.", item["apply_timing"], reason, usage
     ) if value))
@@ -229,6 +235,8 @@ def _mirror(key: str) -> str:
                    f'<input type="range" data-audio-range="{ident}" {bounds} value="{max(low, min(high, 0.0)):g}" '
                    f'aria-label="{title} slider" aria-describedby="{hint}" title="{help_text}" disabled>'
                    f'<input {common} type="number" inputmode="decimal" {bounds}></div>')
+    elif kind == "eq_bands":
+        control = f'<input {common} type="text" hidden maxlength="2000">' + _eq_editor()
     elif kind in ("languages", "overrides"):
         limit = 200 if kind == "languages" else 2000
         control = f'<input {common} type="text" maxlength="{limit}" autocomplete="off" spellcheck="false">'
@@ -239,6 +247,35 @@ def _mirror(key: str) -> str:
         control = f"<select {common}>{options}</select>"
     return (f'<div class="audio-row"><div class="audio-row-head"><label for="{ident}"><strong>{title}</strong></label>'
             f'{badge}</div>{control}<details class="audio-help"><summary>Help</summary><small id="{hint}">{help_text}</small></details></div>')
+
+
+_EQ_TYPE_LABELS = {"peak": "Bell", "lowshelf": "Low shelf", "highshelf": "High shelf",
+                   "highpass": "High-pass", "lowpass": "Low-pass"}
+
+
+def _eq_editor() -> str:
+    """Numeric per-band editor: fixed rows, so the script only fills and reads values."""
+    import json
+    presets = {name: [[b["type"], b["freq"], b["gain"], b["q"], b["on"]] for b in parametric_eq.clamp(bands)]
+               for name, (_label, bands) in parametric_eq.PRESETS.items()}
+    bounds = {"freq": (parametric_eq.FREQ_MIN, parametric_eq.FREQ_MAX, "any"),
+              "gain": (-parametric_eq.GAIN_MAX_DB, parametric_eq.GAIN_MAX_DB, "0.5"),
+              "q": (parametric_eq.Q_MIN, parametric_eq.Q_MAX, "0.05")}
+    labels = {"freq": "Hz", "gain": "dB", "q": "Q"}
+    rows = []
+    for i in range(parametric_eq.MAX_BANDS):
+        cells = "".join(
+            f'<label>{labels[f]}<input id="audioEqBand{i}-{f}" data-eq-field="{f}" type="number" inputmode="decimal" '
+            f'min="{lo:g}" max="{hi:g}" step="{step}" aria-label="Band {i + 1} {labels[f]}" disabled></label>'
+            for f, (lo, hi, step) in bounds.items())
+        rows.append(f'<div class="audio-eq-band" id="audioEqBand{i}" hidden><span id="audioEqBand{i}-type" class="audio-eq-type"></span>'
+                    f'{cells}<label class="audio-check"><input id="audioEqBand{i}-on" type="checkbox" aria-label="Band {i + 1} on" disabled>On</label></div>')
+    return (f'<div class="audio-eq-editor" id="audioEqEditor" data-presets="{escape(json.dumps(presets), quote=True)}" '
+            f'data-types="{escape(json.dumps(_EQ_TYPE_LABELS), quote=True)}">'
+            '<div class="audio-eq-nav"><button id="audioEqPrev" type="button" class="secondary" disabled>Previous preset</button>'
+            '<button id="audioEqNext" type="button" class="secondary" disabled>Next preset</button></div>'
+            + "".join(rows) +
+            '<p id="audioEqError" class="field-hint" role="alert" hidden></p></div>')
 
 
 def _tone_graph() -> str:
@@ -501,6 +538,7 @@ SCRIPT = r"""<script>
     }
     syncTone();
     syncEq();
+    syncEqEditor();
     syncDynamics();
     syncPreset();
     for(const button of resets){
@@ -518,6 +556,66 @@ SCRIPT = r"""<script>
     if(readout)text(readout,bypass?"Bypassed (0 dB)":(pick.selectedOptions[0]?.textContent||""));
   }
   for(const id of ["audioSetting-eq_preset","audioSetting-eq_bypass"])get(id)?.addEventListener("change",syncEq);
+  // Per-band numeric editor: fixed rows filled from the saved preset or custom bands; an edit saves
+  // the whole curve through the eq_bands mirror (the host then selects Custom). Nothing is requested here.
+  const eqEditor=get("audioEqEditor"),EQ_FIELDS=["freq","gain","q"];
+  const EQ_PRESETS=eqEditor?JSON.parse(eqEditor.dataset.presets||"{}"):{},EQ_TYPES=eqEditor?JSON.parse(eqEditor.dataset.types||"{}"):{};
+  const eqInput=(i,f)=>get("audioEqBand"+i+"-"+f);
+  function eqSource(){
+    const pick=get("audioSetting-eq_preset"),box=get("audioSetting-eq_bands");
+    const saved=pick?.value==="custom"?(box?.value||"").split("|").map(p=>p.trim().split(/\s+/)).filter(r=>r.length===5)
+      .map(r=>[r[0],Number(r[1]),Number(r[2]),Number(r[3]),r[4]==="on"]):[];
+    return saved.length?saved:(EQ_PRESETS[pick?.value]||EQ_PRESETS.flat||[]);
+  }
+  function syncEqEditor(){
+    if(!eqEditor)return;
+    const pick=get("audioSetting-eq_preset"),box=get("audioSetting-eq_bands");
+    const usable=!!box&&!box.disabled&&!!pick&&!pick.disabled&&!shaping.hidden;
+    for(const id of ["audioEqPrev","audioEqNext"])flag(get(id),"disabled",!usable);
+    const rows=eqSource(),key=JSON.stringify(rows)+usable;
+    if(eqEditor.dataset.shown===key)return;
+    eqEditor.dataset.shown=key;
+    for(let i=0;i<10;i++){
+      const row=get("audioEqBand"+i),b=rows[i];if(!row)continue;
+      flag(row,"hidden",!b);if(!b)continue;
+      text(get("audioEqBand"+i+"-type"),EQ_TYPES[b[0]]||b[0]);
+      EQ_FIELDS.forEach((f,at)=>{
+        const input=eqInput(i,f);if(!input)return;
+        if(document.activeElement!==input&&input.value!==String(b[at+1]))input.value=String(b[at+1]);
+        flag(input,"disabled",!usable||(f==="gain"&&/pass$/.test(b[0])));
+      });
+      const on=get("audioEqBand"+i+"-on");if(on){flag(on,"checked",b[4]);flag(on,"disabled",!usable)}
+    }
+  }
+  function eqEdit(){
+    const box=get("audioSetting-eq_bands"),rows=eqSource().map(r=>r.slice()),error=get("audioEqError");
+    if(!box||box.disabled)return;
+    for(let i=0;i<rows.length;i++){
+      for(let at=0;at<3;at++){
+        const input=eqInput(i,EQ_FIELDS[at]),n=Number(input.value);
+        if(input.value===""||!Number.isFinite(n)||n<Number(input.min)||n>Number(input.max)){
+          const names={freq:"frequency",gain:"gain",q:"Q"};
+          text(error,"Band "+(i+1)+" "+names[EQ_FIELDS[at]]+" must be from "+input.min+" to "+input.max+".");
+          flag(error,"hidden",false);return;
+        }
+        rows[i][at+1]=n;
+      }
+      rows[i][4]=!!get("audioEqBand"+i+"-on")?.checked;
+    }
+    flag(error,"hidden",true);
+    box.value=rows.map(r=>r[0]+" "+r[1]+" "+r[2]+" "+r[3]+" "+(r[4]?"on":"off")).join(" | ");
+    fire(box,"change");
+  }
+  function eqStep(direction){
+    const pick=get("audioSetting-eq_preset");if(!pick||pick.disabled)return;
+    const names=[...pick.options].map(o=>o.value).filter(v=>v!=="custom"),at=Math.max(0,names.indexOf(pick.value));
+    pick.value=names[(at+direction+names.length)%names.length];fire(pick,"change");
+  }
+  if(eqEditor){
+    for(let i=0;i<10;i++){for(const f of [...EQ_FIELDS,"on"])eqInput(i,f)?.addEventListener("change",eqEdit)}
+    get("audioEqPrev")?.addEventListener("click",()=>eqStep(-1));
+    get("audioEqNext")?.addEventListener("click",()=>eqStep(1));
+  }
   function syncPreset(){
     const details=get("audioPresetDetails"),preset=get("audioSetting-compressor_preset"),profile=get("audioSetting-audio");
     if(!details)return;
