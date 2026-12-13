@@ -298,6 +298,52 @@ def test_magnets_are_copyable_without_acquisition_worker():
     assert 'link.select()' in html
 
 
+@pytest.mark.skipif(not shutil.which("node"), reason="Node.js required")
+def test_magnet_find_add_retries_the_same_up_next_request_without_consent():
+    html = page()
+    start = html.index('(()=>{\n  const input=$("findInput"),button=$("magnetSearch")')
+    end = html.index("\n})();", start) + len("\n})();")
+    source = html[start:end]
+    harness = r"""
+const assert=require("node:assert/strict");
+class Element {
+  constructor(){this.listeners={};this.children=[];this.dataset={};this.value="Open film";this.checked=false;this.hidden=false;this.textContent="";this.className="";this.attrs={};this.parentNode=null}
+  addEventListener(type,fn){(this.listeners[type]??=[]).push(fn)}
+  dispatchEvent(e){for(const fn of this.listeners[e.type]||[])fn(e)}
+  append(...children){for(const child of children){child.parentNode?.remove(child);child.parentNode=this;this.children.push(child)}}
+  replaceChildren(...children){for(const child of this.children)child.parentNode=null;this.children=[];this.append(...children)}
+  remove(child){this.children=this.children.filter(item=>item!==child);if(child)child.parentNode=null}
+  setAttribute(k,v){this.attrs[k]=v}
+  contains(node){return this===node||this.children.some(child=>child.contains(node))}
+  querySelectorAll(selector){return this.children.flatMap(child=>[...(selector==="."+child.className?[child]:[]),...child.querySelectorAll(selector)])}
+}
+const elements={},$=id=>elements[id]??=new Element();
+const document={createElement:()=>new Element(),activeElement:null};
+const input=$("findInput"),search=$("magnetSearch"),panel=$("magnetResultsPanel"),status=$("magnetSearchStatus"),out=$("magnetResults");
+let csrf="paired",linkCapabilities={magnet_search:true,magnet:true},linkStorageAvailable=true,calls=[],fail=true,refreshes=0;
+const clock=()=>"90 seconds",groupOpen={},kindFilter="",lastStatus="",staleNote="";
+async function refresh(){refreshes++}
+async function post(url,body){calls.push({url,body});if(url==="/api/search/magnets")return {results:[{id:"a".repeat(40),title:"Open film",kind:"film",source:"Internet Archive",duration:90}]};if(fail){fail=false;throw Error("response lost")}return {message:"Download accepted; Up Next updates when ready"}}
+"""
+    checks = r"""
+(async()=>{
+  search.listeners.click[0]();await new Promise(resolve=>setImmediate(resolve));
+  const row=out.querySelectorAll(".queue-item")[0];assert.ok(row,"Find shows a magnet result");
+  const add=row.children[1].children[0];assert.equal(add.textContent,"Add to queue");
+  await add.listeners.click[0]();assert.equal(add.disabled,false,"failed acknowledgement leaves a retry action");
+  await add.listeners.click[0]();
+  assert.equal(calls.filter(c=>c.url==="/api/link-jobs").length,2);
+  const [first,retry]=calls.filter(c=>c.url==="/api/link-jobs");
+  assert.equal(first.body.url,"magnet:?xt=urn:btih:"+"a".repeat(40));
+  assert.equal(first.body.request_id,retry.body.request_id,"retry preserves idempotency");
+  assert.equal(Object.hasOwn(first.body,"authorised"),false);
+  assert.equal(add.textContent,"Download requested");assert.equal(refreshes,1);
+})().catch(error=>{console.error(error);process.exitCode=1});
+"""
+    subprocess.run(["node", "-"], input=harness + source + checks,
+                   text=True, check=True, timeout=30)
+
+
 def test_find_play_button_sends_play_key_and_shows_server_message():
     html = page()
     assert 'play.textContent="Play"' in html
