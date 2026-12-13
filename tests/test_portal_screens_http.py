@@ -1221,7 +1221,9 @@ def test_progressive_prepared_routes_serve_verified_fragments(rig, tmp_path):
     cookie, _ = rig.login()
     other, _ = rig.login("Second browser")
     url = f"/api/media/{item}?preview=1"
-    generation = portal_media.file_generation(rig.files[item].stat())
+    # The route identifies the file by fstat of an open handle; path.stat() differs on Windows.
+    from portal_local_preview_http import _generation
+    generation = _generation(rig.files[item])
     base = f"{url}&generation={generation}&progressive="
     assert rig.request("GET", base + "playlist.m3u8")[0] == 401
     # Nothing published yet: honest 409, never a guessed playlist.
