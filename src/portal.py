@@ -1968,6 +1968,8 @@ class _Handler(BaseHTTPRequestHandler):
                 if not self.server.session_key_active(key):
                     self.server.uploads.revoke_owner_keys({key})
                     return self._error(403, guest_messages.ACCESS_REMOVED)
+                if created.get("reused") or created.get("resumed"):
+                    return self._send(200, {"ok": True, **created})
                 portal_pool.note_started(self.server, created.get("id"), token)
                 # #4000 ruling 3: the browser's media-header length, until the host's probe confirms it.
                 cast_first_paint.remember_upload(self.server, created.get("id"), body.get("duration"))

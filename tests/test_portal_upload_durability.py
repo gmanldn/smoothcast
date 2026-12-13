@@ -830,6 +830,9 @@ def test_storage_only_intent_survives_restart_and_never_dispatches(tmp_path, mon
         first.close()
     recovered = portal_uploads.UploadManager(tmp_path, clock=lambda: 2.0)
     try:
+        resumed = recovered.create("owner", "film.mkv", 6, storage_only=True,
+                                   expected_sha256=hashlib.sha256(b"abcdef").hexdigest())
+        assert resumed["resumed"] is True and resumed["id"] == uid and resumed["received"] == 3
         status = recovered.status("owner", uid)
         assert status["storage_only"] and status["committed"] == 3
         assert not status["ready_to_cast"]
