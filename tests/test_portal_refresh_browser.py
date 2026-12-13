@@ -291,3 +291,49 @@ def test_relaunch_refreshes_existing_tab_without_opening_another(tmp_path, monke
             browser.close()
     finally:
         rig.close()
+
+
+def test_launcher_heartbeat_recovers_after_missing_config_field(tmp_path, monkeypatch):
+    from playwright.sync_api import sync_playwright
+    import browser_single_open as lease
+
+    marker = tmp_path / "browser-open.json"
+    monkeypatch.setattr(lease, "marker_path", lambda: marker)
+    rig = PortalRig()
+    rig.server.pin_required = False
+    origin = f"http://{rig.host}"
+    try:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+            context = browser.new_context(service_workers="block")
+            page = context.new_page()
+            missed = []
+            def config(route):
+                if (route.request.headers.get("x-smoothcast-launch-tab") and not missed):
+                    response = route.fetch()
+                    body = response.json()
+                    body.pop("launch_refresh", None)
+                    missed.append(True)
+                    route.fulfill(response=response, json=body)
+                else:
+                    route.continue_()
+
+            page.route("**/api/config", config)
+            opened = []
+            def open_tab(url):
+                opened.append(url)
+                page.goto(url, wait_until="domcontentloaded")
+                return True
+
+            guard = lease.single_open(open_tab, marker=marker, env={})
+            assert guard(origin + "/")
+            page.wait_for_function("() => !!sessionStorage.getItem('sc_launcher_tab')")
+            page.wait_for_timeout(500)
+            assert missed
+            page.evaluate("window.scLauncherRecoverySentinel = true")
+            assert guard(origin + "/")
+            page.wait_for_function("() => !window.scLauncherRecoverySentinel", timeout=20000)
+            assert len(opened) == 1 and len(context.pages) == 1
+            browser.close()
+    finally:
+        rig.close()
