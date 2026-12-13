@@ -1,0 +1,47 @@
+"""The canonical test system declaration stays declared and linked (CI2, #7065/#7073)."""
+from __future__ import annotations
+
+import importlib.util
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+DOC = ROOT / "docs/CANONICAL_TEST_SYSTEM.md"
+LINKERS = ["AGENTS.md", "docs/RELEASE_FLOW.md", "docs/TESTING.md", "docs/COORDINATION.md",
+           "docs/PROMOTION_SHIELD.md", "docs/agents/testing.md"]
+
+
+def _guard():
+    spec = importlib.util.spec_from_file_location("check_release_authority", ROOT / "scripts/ci/check_release_authority.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_the_declaration_names_every_obligation():
+    text = DOC.read_text()
+    for needle in ("snapshot", "CI_BLOCKED", "Fast-gate:", "promote.py", "never tag", "candidates/v",
+                   "Refs #", "CI2", "release/v"):
+        assert needle.lower() in text.lower(), needle
+
+
+@pytest.mark.parametrize("path", LINKERS)
+def test_every_entry_point_links_the_declaration(path):
+    assert "CANONICAL_TEST_SYSTEM.md" in (ROOT / path).read_text(), path
+
+
+def test_agents_md_stays_within_its_context_budget():
+    assert len((ROOT / "AGENTS.md").read_text()) < 3500
+
+
+def test_release_authority_guard_allows_only_release_branch_minor_bumps():
+    guard = _guard()
+    assert guard.authority_error((2, 7, 10), (2, 7, 11), "sc/issue-7-x") is None
+    assert guard.authority_error((2, 7, 10), (2, 8, 0), "release/v2.8.0") is None
+    assert guard.authority_error((2, 7, 10), (3, 0, 0), "release/v3.0.0") is None
+    for ref in ("sc/issue-7-x", "release/v2.8.0-evil", "xrelease/v2.8.0", "", None):
+        assert "promote.py" in guard.authority_error((2, 7, 10), (2, 8, 0), ref)
+    assert guard.authority_error((2, 7, 10), (3, 0, 0), "release/v2.8.0") is None   # naming is the runner's job
+    assert guard.main(["--before", "2.7.1", "--after", "2.8.0", "--head-ref", "sc/x"]) == 1
+    assert guard.main(["--before", "2.7.1", "--after", "2.7.2"]) == 0

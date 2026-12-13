@@ -20,7 +20,11 @@ staging branch remain useful signals but are **not release evidence**. Nothing e
 5. The runner applies the fix diff to the snapshot (the version file is left alone), re-runs the failed
    test and the test files the fix changed, and resumes only when all five criteria hold: fix in
    develop, regression test, failed test green, fast-gate class checked, no new failures.
-6. When every test has passed the snapshot is a **candidate build**.
+6. When every test has passed the snapshot is a **candidate build**, published as the new branch
+   `candidates/v<version>-<sha8>` (never force-pushed; never deleted automatically).
+   Tickets the runner raises carry the `CI2` label.
+7. Files run in chunks of 20 per pytest process; every failure is re-run alone and a lone failure must
+   repeat before it stalls the run. Ticket evidence is redacted and fenced (public repo).
 
 ## Promotion
 The owner runs `promote.py --apply`. It verifies the candidate, tags the exact passed snapshot as the
@@ -32,6 +36,7 @@ runner closes the released tickets (`Refs #N` since the previous release).
 
 ## What agents must do
 - Never tag `vX.Y.0`, bump MINOR or MAJOR, or promote; those belong to the runner and the owner.
+  `scripts/ci/check_release_authority.py` rejects a MINOR/MAJOR bump unless the PR branch is `release/vX.Y.0`.
 - Working a CI_BLOCKED ticket: follow steps 3 and 4 above. Do not edit the snapshot, and do not
   bypass or weaken the failing test.
 - Every other ticket is unchanged: `agent.py start`, `ship`, `finish`.
