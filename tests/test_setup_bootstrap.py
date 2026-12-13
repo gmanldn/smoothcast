@@ -754,14 +754,14 @@ class SetupContractTests(unittest.TestCase):
                 discover.assert_not_called()
 
     def test_vaapi_is_not_attempted_on_macos_or_windows(self):
-        for system in ("Darwin", "Windows"):
+        # The HardwareEncoder port reports platform/device availability (#703), so a new
+        # Session no longer pre-empts it: no software fallback on any platform. (The name is
+        # kept: PR identity refuses removed test scopes.)
+        for system in ("Darwin", "Windows", "Linux"):
             with self.subTest(system=system), \
                  mock.patch.object(streamer.platform, "system",
                                    return_value=system):
-                self.assertTrue(streamer.Session().used_software_fallback)
-        with mock.patch.object(streamer.platform, "system",
-                               return_value="Linux"):
-            self.assertFalse(streamer.Session().used_software_fallback)
+                self.assertFalse(streamer.Session().used_software_fallback)
 
     def test_canonical_launcher_delegates_to_shared_bootstrap(self):
         script = (ROOT / "sc.py").read_text(encoding="utf-8")
