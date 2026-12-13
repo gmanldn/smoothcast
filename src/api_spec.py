@@ -47,6 +47,8 @@ PATHS: dict[str, dict] = {
                                             auth=False, method_body="LaunchRelease")},
     "/api/session": {"get": _op("Resume an existing session after a reload")},
     "/api/profile": {"post": _op("Rename yourself in the room", csrf=True, method_body="Profile")},
+    "/api/mix-projects": {"post": _op("Named mix projects: list and get for any member; create, save, rename and "
+                                      "switch from the host computer only", csrf=True, method_body="MixProjects")},
     "/api/room/rename": {"post": _op("Rename the shared room from its host computer",
                                       csrf=True, method_body="RoomName")},
     "/api/receivers": {"post": _op("Scan for receivers, add a Google Cast receiver by private IPv4, check the route to the selected receiver or clear the activity feed, from the host computer",
@@ -287,6 +289,7 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str | None] = {
     ("/api/media/{id}", "get"): "media:read",
     # State-changing: cookie plus CSRF token.
     ("/api/profile", "post"): "room:write",
+    ("/api/mix-projects", "post"): "room:write",
     ("/api/room/rename", "post"): "room:host",
     ("/api/room/access", "post"): "room:host",
     ("/api/receivers", "post"): "room:host",
@@ -366,6 +369,12 @@ SCHEMAS = {
         "name": {"type": "string", "maxLength": 40}, "pin": {"type": "string", "pattern": "^[0-9]{6}$"}}},
     "LaunchRelease": {"type": "object", "required": ["token"], "properties": {
         "token": {"type": "string", "pattern": "^[0-9a-f]{32}$"}}},
+    "MixProjects": {"type": "object", "required": ["op"], "properties": {
+        "op": {"enum": ["list", "get", "create", "save", "rename", "switch"]},
+        "id": {"type": "string"}, "name": {"type": "string", "maxLength": 80},
+        "base_revision": {"type": "integer", "minimum": 1},
+        "media": {"type": "array", "items": {"type": "string"}, "maxItems": 500},
+        "mix": {"type": "object"}, "subtitle": {"type": "object"}, "presentation": {"type": "object"}}},
     "UploadAnnounce": {"type": "object", "required": ["files"], "properties": {
         "files": {"type": "array", "items": {"type": "object", "properties": {
             "name": {"type": "string"}, "size": {"type": "integer", "minimum": 0},
