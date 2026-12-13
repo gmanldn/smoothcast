@@ -165,7 +165,8 @@ STYLE = r"""<style>
 #audioPanel .audio-eq-band{display:flex;flex-wrap:wrap;gap:var(--sc-space-sm);align-items:center}
 #audioPanel .audio-eq-band label{display:inline-flex;gap:var(--sc-space-sm);align-items:center}
 #audioPanel .audio-eq-band input[type=number]{width:5.5em;min-height:44px}
-#audioPanel .audio-eq-type{min-width:6.5em;font-weight:650}
+#audioPanel .audio-eq-type{min-width:6.5em;min-height:44px;max-width:100%}
+#audioPanel .audio-eq-band .audio-eq-band-label{font-weight:650;font-variant-numeric:tabular-nums}
 </style>"""
 
 # Cards, in reading order: (heading id, heading, one-line purpose, keys). A key the
@@ -296,17 +297,22 @@ def _eq_editor() -> str:
               "q": (parametric_eq.Q_MIN, parametric_eq.Q_MAX, "0.05")}
     labels = {"freq": "Hz", "gain": "dB", "q": "Q"}
     rows = []
+    options = "".join(f'<option value="{escape(kind)}">{escape(_EQ_TYPE_LABELS[kind])}</option>'
+                      for kind in parametric_eq.TYPES)
     for i in range(parametric_eq.MAX_BANDS):
         cells = "".join(
             f'<label>{labels[f]}<input id="audioEqBand{i}-{f}" data-eq-field="{f}" type="number" inputmode="decimal" '
             f'min="{lo:g}" max="{hi:g}" step="{step}" aria-label="Band {i + 1} {labels[f]}" disabled></label>'
             for f, (lo, hi, step) in bounds.items())
-        rows.append(f'<div class="audio-eq-band" id="audioEqBand{i}" hidden><span id="audioEqBand{i}-type" class="audio-eq-type"></span>'
-                    f'{cells}<label class="audio-check"><input id="audioEqBand{i}-on" type="checkbox" aria-label="Band {i + 1} on" disabled>On</label></div>')
+        rows.append(f'<div class="audio-eq-band" id="audioEqBand{i}" hidden><span class="audio-eq-band-label">{i + 1}</span>'
+                    f'<select id="audioEqBand{i}-type" class="audio-eq-type" aria-label="Band {i + 1} filter type" '
+                    'title="Bell adjusts a frequency region; shelves adjust a broad range; pass filters remove frequencies on one side." '
+                    f'disabled>{options}</select>{cells}<label class="audio-check"><input id="audioEqBand{i}-on" type="checkbox" aria-label="Band {i + 1} on" disabled>On</label></div>')
     return (f'<div class="audio-eq-editor" id="audioEqEditor" data-presets="{escape(json.dumps(presets), quote=True)}" '
             f'data-types="{escape(json.dumps(_EQ_TYPE_LABELS), quote=True)}">'
             '<div class="audio-eq-nav"><button id="audioEqPrev" type="button" class="secondary" disabled>Previous preset</button>'
             '<button id="audioEqNext" type="button" class="secondary" disabled>Next preset</button></div>'
+            '<small id="audioEqBandCount" role="status">No saved curve loaded</small>'
             + "".join(rows) +
             '<p id="audioEqError" class="field-hint" role="alert" hidden></p></div>')
 
@@ -342,14 +348,18 @@ def _eq_paths() -> dict[str, str]:
 
 def _eq_plot() -> str:
     paths = "".join(f'<path data-eq-preset="{escape(name)}" d="{d}" hidden/>' for name, d in _eq_paths().items())
-    marks = "".join(f'<text x="{x}" y="118">{t}</text>' for x, t in
-                    ((0, "20"), (156, "100"), (300, "1k"), (444, "10k"), (586, "20k")))
+    import math
+    ticks = ((20, "20"), (100, "100"), (1000, "1k"), (10000, "10k"), (20000, "20k"))
+    positions = [(600 * math.log10(freq / parametric_eq.FREQ_MIN) / 3, label) for freq, label in ticks]
+    marks = "".join(f'<text x="{x:.1f}" y="118" text-anchor="{anchor}">{label}</text>'
+                    for (x, label), anchor in zip(positions, ("start", "middle", "middle", "middle", "end")))
+    grid = "M0 60H600 " + " ".join(f"M{x:.1f} 0V120" for x, _ in positions[1:-1])
     return (
         '<div class="audio-tone-display"><div class="audio-tone-axis" aria-hidden="true">'
         '<span>+15 dB</span><span>0</span><span>−15 dB</span></div>'
         '<svg id="audioEqPlot" viewBox="0 0 600 120" preserveAspectRatio="none" role="img" '
         'aria-label="Channel EQ response, 20 hertz to 20 kilohertz, computed from the saved preset">'
-        '<path class="audio-tone-grid" d="M0 60H600 M156 0V120 M300 0V120 M444 0V120"/>'
+        f'<path class="audio-tone-grid" d="{grid}"/>'
         f'<g id="audioEqCurves" fill="none" stroke="currentColor" stroke-width="2" vector-effect="non-scaling-stroke">{paths}</g>'
         f'<g class="audio-dial-scale">{marks}</g></svg>'
         '<div class="audio-tone-labels"><span>Hz</span><span id="audioEqReadout" role="status">Flat</span><span>Response with headroom</span></div></div>')
@@ -605,7 +615,8 @@ SCRIPT = r"""<script>
     if(!pick||!get("audioEqCurves"))return;
     const bypass=!!off&&off.checked;
     for(const path of get("audioEqCurves").children)path.toggleAttribute("hidden",bypass||path.dataset.eqPreset!==pick.value);
-    if(readout)text(readout,bypass?"Bypassed (0 dB)":(pick.selectedOptions[0]?.textContent||""));
+    if(readout)text(readout,bypass?"Bypassed (0 dB)":pick.value==="custom"?
+      "Custom · response plot not yet available":(pick.selectedOptions[0]?.textContent||""));
   }
   for(const id of ["audioSetting-eq_preset","audioSetting-eq_bypass"])get(id)?.addEventListener("change",syncEq);
   // Per-band numeric editor: fixed rows filled from the saved preset or custom bands; an edit saves
@@ -619,18 +630,25 @@ SCRIPT = r"""<script>
       .map(r=>[r[0],Number(r[1]),Number(r[2]),Number(r[3]),r[4]==="on"]):[];
     return saved.length?saved:(EQ_PRESETS[pick?.value]||EQ_PRESETS.flat||[]);
   }
+  function eqEditable(){
+    const host=get("hostSettingsControls"),realPreset=get("hostSetting-eq_preset"),realBands=get("hostSetting-eq_bands");
+    const pick=get("audioSetting-eq_preset"),box=get("audioSetting-eq_bands");
+    return shown()&&!!host&&!host.hidden&&!!realPreset&&!realPreset.disabled&&!!realBands&&!realBands.disabled&&
+      !!pick&&!pick.disabled&&!!box&&!box.disabled&&!shaping.hidden;
+  }
   function syncEqEditor(){
     if(!eqEditor)return;
-    const pick=get("audioSetting-eq_preset"),box=get("audioSetting-eq_bands");
-    const usable=!!box&&!box.disabled&&!!pick&&!pick.disabled&&!shaping.hidden;
+    const usable=eqEditable();
     for(const id of ["audioEqPrev","audioEqNext"])flag(get(id),"disabled",!usable);
     const rows=eqSource(),key=JSON.stringify(rows)+usable;
+    text(get("audioEqBandCount"),rows.length+" bands · "+rows.filter(b=>b[4]).length+" enabled");
     if(eqEditor.dataset.shown===key)return;
     eqEditor.dataset.shown=key;
     for(let i=0;i<10;i++){
       const row=get("audioEqBand"+i),b=rows[i];if(!row)continue;
       flag(row,"hidden",!b);if(!b)continue;
-      text(get("audioEqBand"+i+"-type"),EQ_TYPES[b[0]]||b[0]);
+      const type=eqInput(i,"type");
+      if(type){if(document.activeElement!==type)flag(type,"value",b[0]);flag(type,"disabled",!usable)}
       EQ_FIELDS.forEach((f,at)=>{
         const input=eqInput(i,f);if(!input)return;
         if(document.activeElement!==input&&input.value!==String(b[at+1]))input.value=String(b[at+1]);
@@ -641,10 +659,16 @@ SCRIPT = r"""<script>
   }
   function eqEdit(){
     const box=get("audioSetting-eq_bands"),rows=eqSource().map(r=>r.slice()),error=get("audioEqError");
-    if(!box||box.disabled)return;
+    if(!eqEditable())return;
     for(let i=0;i<rows.length;i++){
+      const type=eqInput(i,"type"),kind=type?.value;
+      if(!Object.prototype.hasOwnProperty.call(EQ_TYPES,kind)){
+        text(error,"Band "+(i+1)+" needs a supported filter type.");flag(error,"hidden",false);return;
+      }
+      rows[i][0]=kind;
       for(let at=0;at<3;at++){
         const input=eqInput(i,EQ_FIELDS[at]),n=Number(input.value);
+        if(EQ_FIELDS[at]==="gain"&&/pass$/.test(kind)){rows[i][at+1]=0;continue}
         if(input.value===""||!Number.isFinite(n)||n<Number(input.min)||n>Number(input.max)){
           const names={freq:"frequency",gain:"gain",q:"Q"};
           text(error,"Band "+(i+1)+" "+names[EQ_FIELDS[at]]+" must be from "+input.min+" to "+input.max+".");
@@ -656,15 +680,21 @@ SCRIPT = r"""<script>
     }
     flag(error,"hidden",true);
     box.value=rows.map(r=>r[0]+" "+r[1]+" "+r[2]+" "+r[3]+" "+(r[4]?"on":"off")).join(" | ");
+    for(let i=0;i<rows.length;i++){
+      const gain=eqInput(i,"gain"),pass=/pass$/.test(rows[i][0]);
+      if(pass)flag(gain,"value","0");
+      flag(gain,"disabled",pass);
+    }
     fire(box,"change");
   }
   function eqStep(direction){
-    const pick=get("audioSetting-eq_preset");if(!pick||pick.disabled)return;
-    const names=[...pick.options].map(o=>o.value).filter(v=>v!=="custom"),at=Math.max(0,names.indexOf(pick.value));
+    const pick=get("audioSetting-eq_preset");if(!eqEditable())return;
+    const names=[...pick.options].filter(o=>!o.disabled&&o.value!=="custom").map(o=>o.value),at=Math.max(0,names.indexOf(pick.value));
+    if(!names.length)return;
     pick.value=names[(at+direction+names.length)%names.length];fire(pick,"change");
   }
   if(eqEditor){
-    for(let i=0;i<10;i++){for(const f of [...EQ_FIELDS,"on"])eqInput(i,f)?.addEventListener("change",eqEdit)}
+    for(let i=0;i<10;i++){for(const f of [...EQ_FIELDS,"type","on"])eqInput(i,f)?.addEventListener("change",eqEdit)}
     get("audioEqPrev")?.addEventListener("click",()=>eqStep(-1));
     get("audioEqNext")?.addEventListener("click",()=>eqStep(1));
   }
