@@ -242,8 +242,10 @@ def test_live_preset_reaches_the_decoded_headless_filter_chain(monkeypatch):
         port._session_factory = create
         assert _load(port, "a.wav", 0, lambda p=preset: {"audio": "dialogue", "compressor_preset": p})
         kw = captured[-1]
-        chains[preset] = streamer.audio_filters(
+        chain = streamer.audio_filters(
             "dialogue", kw["audio_gain_db"], compressor=streamer.dialogue_preset(kw["master_strip"]))
+        # The default 6 dB make-up gain is prepended by design; the preset's chain follows it.
+        chains[preset] = chain[1:] if chain[0].startswith("volume=") else chain
     assert chains["legacy"][0].startswith("mcompand")
     assert chains["bogus"] == chains["legacy"]
     for name in ("broadcast", "warm"):
