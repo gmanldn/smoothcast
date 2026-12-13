@@ -43,3 +43,4 @@ If documents disagree, prefer current root, verified source, and issue
 acceptance criteria; reconcile contradictions before changing behaviour.
 
 - [Orphaned remote branches](orphan-branches.md): classify and sweep stranded heads (#7062).
+- [Category tests](category-tests.md): derive coverage from source, no hand lists
