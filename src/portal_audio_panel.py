@@ -108,6 +108,14 @@ STYLE = r"""<style>
 #audioPanel .audio-tone-grid{stroke:var(--border);stroke-opacity:.35;stroke-width:1;fill:none}
 #audioPanel #audioToneCurve{stroke:currentColor;stroke-width:2;stroke-linejoin:round}
 #audioPanel #audioToneGraph circle{fill:var(--text);stroke:currentColor;stroke-width:2;vector-effect:non-scaling-stroke}
+#audioPanel #audioEqPlot{width:100%;height:clamp(8rem,15vw,12rem);background:var(--input);border:1px solid var(--line);border-radius:var(--sc-radius-md);color:var(--entry-outline);touch-action:none}
+#audioPanel .audio-eq-gesture-help{grid-column:2}
+#audioPanel #audioEqNodes{cursor:grab}
+#audioPanel #audioEqNodes circle{fill:var(--text);stroke:currentColor;stroke-width:2;vector-effect:non-scaling-stroke}
+#audioPanel #audioEqNodes text{fill:var(--input);font-size:8px;text-anchor:middle;dominant-baseline:central;pointer-events:none}
+#audioPanel #audioEqNodes .eq-dragging{cursor:grabbing;stroke-width:3}
+#audioPanel #audioEqPlot[aria-disabled=true]{touch-action:auto}
+@media(forced-colors:active){#audioPanel #audioEqNodes circle{fill:Canvas;stroke:CanvasText}#audioPanel #audioEqNodes text{fill:CanvasText}}
 #audioPanel .audio-tone-labels{grid-column:2;display:grid;grid-template-columns:repeat(3,1fr);text-align:center}
 #audioPanel .audio-meter{order:1;gap:var(--sc-space-sm);--meter-height:clamp(12rem,27vw,22rem)}
 #audioPanel .audio-volume{order:2;grid-template-columns:1fr}
@@ -354,6 +362,9 @@ def _eq_plot() -> str:
     marks = "".join(f'<text x="{x:.1f}" y="118" text-anchor="{anchor}">{label}</text>'
                     for (x, label), anchor in zip(positions, ("start", "middle", "middle", "middle", "end")))
     grid = "M0 60H600 " + " ".join(f"M{x:.1f} 0V120" for x, _ in positions[1:-1])
+    nodes = "".join(
+        f'<g id="audioEqNode{i}" hidden><circle r="6"/><text>{i + 1}</text></g>'
+        for i in range(parametric_eq.MAX_BANDS))
     return (
         '<div class="audio-tone-display"><div class="audio-tone-axis" aria-hidden="true">'
         '<span>+15 dB</span><span>0</span><span>−15 dB</span></div>'
@@ -362,8 +373,10 @@ def _eq_plot() -> str:
         f'<path class="audio-tone-grid" d="{grid}"/>'
         f'<g id="audioEqCurves" fill="none" stroke="currentColor" stroke-width="2" vector-effect="non-scaling-stroke">{paths}'
         '<path id="audioEqCustomCurve" hidden/><path id="audioEqBypassCurve" d="M0 60H600" hidden/></g>'
-        f'<g class="audio-dial-scale">{marks}</g></svg>'
-        '<div class="audio-tone-labels"><span>Hz</span><span id="audioEqReadout" role="status">Flat</span><span>48 kHz model · headroom included</span></div></div>')
+        f'<g class="audio-dial-scale">{marks}</g><g id="audioEqNodes" aria-hidden="true">{nodes}</g></svg>'
+        '<div class="audio-tone-labels"><span>Hz</span><span id="audioEqReadout" role="status">Flat</span><span>48 kHz model · headroom included</span></div>'
+        '<small class="audio-eq-gesture-help">Drag an enabled numbered band: horizontal changes frequency, vertical changes gain. '
+        'Pass filters move horizontally only. Use the band fields for keyboard entry or Q.</small></div>')
 
 
 def _dynamics_display() -> str:
@@ -668,15 +681,50 @@ SCRIPT = r"""<script>
     return {db:freqs.map(f=>preamp+sectionDb(f)),preamp};
   }
   // EQ_RESPONSE_END
-  let eqResponseKey=null,eqResponseCache=null;
+  let eqResponseKey=null,eqResponseCache=null,eqDrag=null;
+  const eqGraph=get("audioEqPlot");
+  const eqClamp=(v,low,high)=>Math.max(low,Math.min(high,v));
+  const eqX=f=>600*Math.log10(f/20)/3;
+  const eqY=b=>60-4*(/pass$/.test(b[0])?0:b[2]);
+  const eqSet=(node,key,value)=>{if(node&&node.getAttribute(key)!==String(value))node.setAttribute(key,String(value))};
+  function eqDragAllowed(){
+    const bypass=get("hostSetting-eq_bypass");
+    return eqEditable()&&!!bypass&&!bypass.disabled&&!bypass.checked&&
+      !!get("audioSetting-eq_bypass")&&!get("audioSetting-eq_bypass").disabled;
+  }
+  function eqHostKey(){
+    return JSON.stringify([get("hostSetting-eq_preset")?.value,get("hostSetting-eq_bands")?.value,
+      get("hostSetting-eq_bypass")?.checked]);
+  }
+  function eqDragValid(){return !!eqDrag&&eqDragAllowed()&&eqHostKey()===eqDrag.hostKey}
+  function cancelEqDrag(){
+    if(!eqDrag)return;
+    const id=eqDrag.id;eqDrag=null;
+    if(eqGraph?.hasPointerCapture?.(id))eqGraph.releasePointerCapture(id);
+    request();
+  }
+  function paintEqNodes(rows,enabled){
+    eqSet(eqGraph,"aria-disabled",!enabled);
+    for(let i=0;i<10;i++){
+      const node=get("audioEqNode"+i),b=rows[i];
+      if(!node)continue;
+      const visible=enabled&&!!b&&b[4]&&Number.isFinite(b[1])&&Number.isFinite(b[2]);
+      node.toggleAttribute("hidden",!visible);
+      if(visible)eqSet(node,"transform","translate("+eqClamp(eqX(b[1]),0,600)+" "+eqClamp(eqY(b),0,120)+")");
+      mark(node,"eq-dragging",eqDrag?.index===i);
+    }
+  }
   function syncEq(){
     const pick=get("audioSetting-eq_preset"),off=get("audioSetting-eq_bypass"),readout=get("audioEqReadout");
     const curves=get("audioEqCurves"),custom=get("audioEqCustomCurve"),flat=get("audioEqBypassCurve");
     if(!pick||!curves)return;
     const bypass=!!off&&off.checked,ready=eqEditable()&&!!off&&!off.disabled;
+    if(eqDrag&&!eqDragValid())cancelEqDrag();
+    const rows=eqDrag?eqDrag.rows:eqSource(),preview=!!eqDrag;
+    paintEqNodes(rows,ready&&!bypass);
     let result=null;
-    if(ready&&!bypass&&pick.value==="custom"){
-      const rows=eqSource(),key=JSON.stringify(rows);
+    if(ready&&!bypass&&(preview||pick.value==="custom")){
+      const key=JSON.stringify(rows);
       if(key!==eqResponseKey){
         eqResponseKey=key;
         const frequencies=Array.from({length:96},(_,i)=>Math.round(20*1000**(i/95)*1000)/1000);
@@ -690,11 +738,12 @@ SCRIPT = r"""<script>
       result=eqResponseCache;
     }
     for(const path of curves.children){
-      const visible=ready&&(bypass?path===flat:pick.value==="custom"?path===custom&&!!result:path.dataset.eqPreset===pick.value);
+      const visible=ready&&(bypass?path===flat:preview||pick.value==="custom"?path===custom&&!!result:path.dataset.eqPreset===pick.value);
       path.toggleAttribute("hidden",!visible);
     }
-    const label=!ready?"Waiting for saved EQ settings":bypass?"Bypassed (0 dB)":pick.value==="custom"?
-      result?"Custom · preamp "+result.preamp.toFixed(1)+" dB":"Custom · response unavailable":
+    const label=!ready?"Waiting for saved EQ settings":bypass?"Bypassed (0 dB)":preview?
+      "Preview · band "+(eqDrag.index+1)+" · "+eqDrag.rows[eqDrag.index][1]+" Hz · "+eqDrag.rows[eqDrag.index][2]+" dB":
+      pick.value==="custom"?result?"Custom · preamp "+result.preamp.toFixed(1)+" dB":"Custom · response unavailable":
       (pick.selectedOptions?.[0]?.textContent||pick.value);
     text(readout,label);
   }
@@ -738,6 +787,7 @@ SCRIPT = r"""<script>
     }
   }
   function eqEdit(){
+    cancelEqDrag();
     const box=get("audioSetting-eq_bands"),rows=eqSource().map(r=>r.slice()),error=get("audioEqError");
     if(!eqEditable())return;
     for(let i=0;i<rows.length;i++){
@@ -768,6 +818,7 @@ SCRIPT = r"""<script>
     fire(box,"change");
   }
   function eqStep(direction){
+    cancelEqDrag();
     const pick=get("audioSetting-eq_preset");if(!eqEditable())return;
     const names=[...pick.options].filter(o=>!o.disabled&&o.value!=="custom").map(o=>o.value),at=Math.max(0,names.indexOf(pick.value));
     if(!names.length)return;
@@ -777,6 +828,56 @@ SCRIPT = r"""<script>
     for(let i=0;i<10;i++){for(const f of [...EQ_FIELDS,"type","on"])eqInput(i,f)?.addEventListener("change",eqEdit)}
     get("audioEqPrev")?.addEventListener("click",()=>eqStep(-1));
     get("audioEqNext")?.addEventListener("click",()=>eqStep(1));
+  }
+  // Pointer editing uses the existing whole-curve mirror. Numeric fields remain
+  // the keyboard equivalent and continue to show saved values during preview.
+  function eqPointerPreview(event){
+    if(!eqDrag||event.pointerId!==eqDrag.id)return;
+    if(!eqDragValid()){cancelEqDrag();return}
+    if(!Number.isFinite(event.clientX)||!Number.isFinite(event.clientY))return;
+    const d=eqDrag,b=d.rows[d.index],dx=event.clientX-d.x,dy=event.clientY-d.y;
+    const frequency=eqClamp(d.original[1]*1000**(dx/d.width),20,20000);
+    b[1]=dx===0?d.original[1]:Math.round(frequency*10)/10;
+    b[2]=/pass$/.test(b[0])?0:dy===0?d.original[2]:
+      eqClamp(Math.round((d.original[2]-dy*30/d.height)*2)/2,-15,15);
+    request();
+  }
+  if(eqGraph){
+    eqGraph.addEventListener("pointerdown",event=>{
+      if(eqDrag||event.button!==0||!eqDragAllowed()||!Number.isFinite(event.clientX)||!Number.isFinite(event.clientY))return;
+      const rect=eqGraph.getBoundingClientRect();
+      if(rect.width<=0||rect.height<=0)return;
+      const rows=eqSource().map(b=>b.slice());
+      if(rows.length<6||rows.length>10)return;
+      // Choose the closest enabled handle within a 44px-diameter touch target.
+      let index=-1,distance=22;
+      for(let i=0;i<rows.length;i++){
+        const b=rows[i];if(!b[4])continue;
+        const delta=Math.hypot(event.clientX-rect.left-eqX(b[1])*rect.width/600,
+          event.clientY-rect.top-eqY(b)*rect.height/120);
+        if(delta<distance){index=i;distance=delta}
+      }
+      if(index<0)return;
+      const realPreset=get("hostSetting-eq_preset"),realBands=get("hostSetting-eq_bands");
+      if(realPreset.value!==get("audioSetting-eq_preset").value||realBands.value!==get("audioSetting-eq_bands").value)return;
+      eqDrag={id:event.pointerId,index,rows,original:rows[index].slice(),hostKey:eqHostKey(),
+        x:event.clientX,y:event.clientY,width:rect.width,height:rect.height};
+      eqGraph.setPointerCapture(event.pointerId);event.preventDefault();request();
+    });
+    eqGraph.addEventListener("pointermove",eqPointerPreview);
+    eqGraph.addEventListener("pointerup",event=>{
+      if(!eqDrag||event.pointerId!==eqDrag.id)return;
+      eqPointerPreview(event);
+      if(!eqDragValid()){cancelEqDrag();return}
+      const d=eqDrag,b=d.rows[d.index];cancelEqDrag();
+      if(b[1]===d.original[1]&&b[2]===d.original[2])return;
+      const box=get("audioSetting-eq_bands");
+      box.value=d.rows.map(r=>r[0]+" "+r[1]+" "+r[2]+" "+r[3]+" "+(r[4]?"on":"off")).join(" | ");
+      fire(box,"change");request();
+    });
+    const cancel=event=>{if(eqDrag?.id===event.pointerId)cancelEqDrag()};
+    eqGraph.addEventListener("pointercancel",cancel);
+    eqGraph.addEventListener("lostpointercapture",cancel);
   }
   function syncPreset(){
     const details=get("audioPresetDetails"),preset=get("audioSetting-compressor_preset");
@@ -1066,7 +1167,7 @@ SCRIPT = r"""<script>
   // Meter bars move by style and class only; watch just that small group.
   const liveMeter=get("masterLevels");
   if(liveMeter)watch.observe(liveMeter,{subtree:true,attributes:true,attributeFilter:["style","class"]});
-  new MutationObserver(request).observe(dash,{attributes:true,attributeFilter:["data-room-blade","hidden"]});
+  new MutationObserver(()=>{if(!shown())cancelEqDrag();request()}).observe(dash,{attributes:true,attributeFilter:["data-room-blade","hidden"]});
   request();
 })();
 </script>"""
