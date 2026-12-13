@@ -142,6 +142,10 @@ const press=id=>{const b=add("press-"+id,{disabled:true});b.dataset.audioPress=i
 const profile=mirror("audio"),autogain=mirror("music_autogain",{type:"checkbox"});
 const compressor=mirror("compressor_preset");compressor.options=["legacy","broadcast","warm","custom"].map(value=>({value,textContent:value}));
 const threshold=mirror("compressor_threshold_db",{type:"number"});
+const thresholdRange=add("range-compressor_threshold_db",{disabled:true,value:"0",min:"-60",max:"0",step:"0.1"});
+thresholdRange.dataset.audioRange=threshold.id;ranges.push(thresholdRange);
+const thresholdKnob=add(threshold.id+"-knob",{setPointerCapture:()=>{}});
+const pointer=(type,y,id=1)=>{for(const fn of thresholdKnob.listeners[type]||[])fn({type,clientY:y,pointerId:id,button:0,preventDefault(){}})};
 for(const id of ["audioPresetDetails","audioPresetNav","audioPresetPrev","audioPresetNext","audioAbAStore","audioAbALoad",
  "audioAbBStore","audioAbBLoad","audioPreset-broadcast","audioPreset-warm","audioCustomCompressorStatus"])add(id);
 const bass=mirror("strip_bass",{type:"number"}),top=mirror("strip_top",{type:"number"});
@@ -461,4 +465,35 @@ nodes.audioPresetPrev.click();assert.equal(realPreset.value,"custom");
 host.hidden=true;dash.attrs["data-room-blade"]="audioPanel";window.scAudioTabSync();flush();
 assert.match(status.textContent,/Waiting/);
 nodes.audioPresetPrev.click();assert.equal(realPreset.value,"custom");
+""")
+
+
+def test_each_custom_compressor_has_one_rotary_and_native_numeric_controls():
+    for key in audio.COMPRESSOR_KEYS:
+        assert PANEL.count(f'id="audioSetting-{key}-knob"') == 1
+        assert PANEL.count(f'data-audio-range="audioSetting-{key}"') == 1
+        assert PANEL.count(f'id="audioSetting-{key}"') == 1
+    assert 'touch-action:none' in audio.STYLE
+
+
+def test_compressor_rotary_previews_commits_once_and_cancels_on_authority_loss():
+    _node(r"""
+add("hostSetting-audio",{value:"dialogue"});add("hostSetting-compressor_preset",{value:"custom"});
+const real=add("hostSetting-compressor_threshold_db",{value:"-30",type:"number"});
+host.hidden=false;window.scAudioTabSync();flush();
+assert.equal(thresholdKnob.style.getPropertyValue("--knob-angle"),"0.00deg");
+pointer("pointerdown",100);pointer("pointermove",70);
+assert.equal(threshold.value,"-20");assert.deepEqual(real.events,[]);
+window.scAudioTabSync();flush();assert.equal(threshold.value,"-20","meter refresh must not erase drag preview");
+pointer("pointerup",70);assert.equal(real.value,"-20");assert.deepEqual(real.events,["change"]);
+pointer("pointerdown",100);pointer("pointermove",130);pointer("pointercancel",130);
+assert.equal(threshold.value,"-20");assert.deepEqual(real.events,["change"]);
+pointer("pointerdown",100);pointer("pointermove",-200);
+assert.equal(threshold.value,"0");real.value="-40";window.scAudioTabSync();flush();
+pointer("pointerup",-200);assert.equal(real.value,"-40");assert.equal(threshold.value,"-40");
+pointer("pointerdown",100);pointer("pointermove",130);host.hidden=true;pointer("pointerup",130);
+assert.equal(real.value,"-40");assert.deepEqual(real.events,["change"]);
+host.hidden=false;window.scAudioTabSync();flush();
+pointer("pointerdown",100);pointer("pointermove",70);dash.attrs["data-room-blade"]="videoPanel";pointer("pointerup",70);
+assert.equal(real.value,"-40");assert.deepEqual(real.events,["change"]);
 """)
