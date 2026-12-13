@@ -276,8 +276,13 @@ def test_first_run_to_restart_as_a_web_only_user(journey):
         f"home {host.locator('#homePanel').inner_text(timeout=2000)[:400]!r}; "
         f"problems {j.problems}")
     go(host, "Live")
-    assert until(lambda: "Alpha" in host.locator("#title").inner_text(), 60, 1.0), \
-        "Live never showed Alpha as now playing"
+    shown = until(lambda: "Alpha" in host.locator("#title").inner_text(), 60, 1.0, pump=host)
+    assert shown, (
+        f"Live never showed Alpha as now playing; title {host.locator('#title').inner_text()!r}; "
+        f"state {host.locator('#state').inner_text(timeout=2000)!r}; "
+        f"fake TV content {j.receiver._content_id!r}; dialogs {j.dialogs}; "
+        f"actions {j.actions[-4:]}; problems {j.problems}; "
+        f"daemon log tail {j.err.read_text('utf-8', 'replace')[-1200:]!r}")
 
     # 5. Queue two more.
     go(host, "Media")
