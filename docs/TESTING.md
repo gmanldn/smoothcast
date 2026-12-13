@@ -188,7 +188,8 @@ only; the symlink and foreign-user guards never touch real user files.
 
 - One pool per account: `~/.cache/smoothcast/process-budget` (real home, so `TMPDIR` or a swapped
   `HOME` never forks it; only `SMOOTHCAST_PROCESS_BUDGET_DIR` moves it). Capacity: one heavy run per
-  four CPUs and micro runs on half the CPUs, so a 4-CPU host runs one large suite at a time (#5680).
+  two CPUs (#7361; memory still caps it) and micro runs on half the CPUs, so a 4-CPU host runs two bounded
+  agent suites in parallel. Only the snapshot cycle is single-file (its own lock, not this permit).
   Do not set `TMPDIR` for test runs; the plugin already moves test temp to disk.
 - A parent that already holds a permit (`process_budget.run_bounded`, `agent.py ship`,
   `batch_certify`) exports `SMOOTHCAST_PERMIT_HELD=1`; the child pytest then takes none.
