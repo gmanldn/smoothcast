@@ -358,11 +358,12 @@ def _eq_plot() -> str:
         '<div class="audio-tone-display"><div class="audio-tone-axis" aria-hidden="true">'
         '<span>+15 dB</span><span>0</span><span>−15 dB</span></div>'
         '<svg id="audioEqPlot" viewBox="0 0 600 120" preserveAspectRatio="none" role="img" '
-        'aria-label="Channel EQ response, 20 hertz to 20 kilohertz, computed from the saved preset">'
+        'aria-label="Calculated channel EQ response at 48 kHz, 20 hertz to 20 kilohertz, including headroom">'
         f'<path class="audio-tone-grid" d="{grid}"/>'
-        f'<g id="audioEqCurves" fill="none" stroke="currentColor" stroke-width="2" vector-effect="non-scaling-stroke">{paths}</g>'
+        f'<g id="audioEqCurves" fill="none" stroke="currentColor" stroke-width="2" vector-effect="non-scaling-stroke">{paths}'
+        '<path id="audioEqCustomCurve" hidden/><path id="audioEqBypassCurve" d="M0 60H600" hidden/></g>'
         f'<g class="audio-dial-scale">{marks}</g></svg>'
-        '<div class="audio-tone-labels"><span>Hz</span><span id="audioEqReadout" role="status">Flat</span><span>Response with headroom</span></div></div>')
+        '<div class="audio-tone-labels"><span>Hz</span><span id="audioEqReadout" role="status">Flat</span><span>48 kHz model · headroom included</span></div></div>')
 
 
 def _dynamics_display() -> str:
@@ -609,14 +610,93 @@ SCRIPT = r"""<script>
     }
   }
 
-  // Channel EQ: show the precomputed response of the saved preset; nothing is requested while choosing.
+  // Factory paths are precomputed; Custom uses the same model locally.
+  // EQ_RESPONSE_BEGIN
+  // Numerical counterpart of parametric_eq.py; guarded by native parity tests.
+  function eqResponse(rows,freqs){
+    const rate=48000,lo=20,hi=20000;
+    if(!Array.isArray(rows)||rows.length<6||rows.length>10||!rows.every(b=>
+      Array.isArray(b)&&b.length===5&&["peak","lowshelf","highshelf","highpass","lowpass"].includes(b[0])&&
+      Number.isFinite(b[1])&&b[1]>=lo&&b[1]<=hi&&Number.isFinite(b[2])&&Math.abs(b[2])<=15&&
+      Number.isFinite(b[3])&&b[3]>=.1&&b[3]<=10&&typeof b[4]==="boolean"))return null;
+    const gained=k=>k==="peak"||k==="lowshelf"||k==="highshelf";
+    const bands=rows.filter(([k,f,g,q,on])=>on&&(gained(k)?Math.abs(g)>=.05:
+      !(k==="highpass"&&f<=lo)&&!(k==="lowpass"&&f>=hi)));
+    if(!bands.length)return {db:freqs.map(()=>0),preamp:0};
+    const sections=bands.map(([k,f,g,q])=>{
+      const w=2*Math.PI*Math.min(f,rate*.499)/rate,c=Math.cos(w),alpha=Math.sin(w)/(2*q);
+      const a=10**(g/40),beta=2*Math.sqrt(a)*alpha;
+      if(k==="peak")return [1+alpha*a,-2*c,1-alpha*a,1+alpha/a,-2*c,1-alpha/a];
+      if(k==="lowshelf")return [
+        a*((a+1)-(a-1)*c+beta),2*a*((a-1)-(a+1)*c),a*((a+1)-(a-1)*c-beta),
+        (a+1)+(a-1)*c+beta,-2*((a-1)+(a+1)*c),(a+1)+(a-1)*c-beta];
+      if(k==="highshelf")return [
+        a*((a+1)+(a-1)*c+beta),-2*a*((a-1)+(a+1)*c),a*((a+1)+(a-1)*c-beta),
+        (a+1)-(a-1)*c+beta,2*((a-1)-(a+1)*c),(a+1)-(a-1)*c-beta];
+      if(k==="highpass")return [(1+c)/2,-(1+c),(1+c)/2,1+alpha,-2*c,1-alpha];
+      return [(1-c)/2,1-c,(1-c)/2,1+alpha,-2*c,1-alpha];
+    });
+    function sectionDb(f){
+      const w=2*Math.PI*Math.max(1,Math.min(rate/2-1,f))/rate;
+      const c=Math.cos(w),s=-Math.sin(w),c2=c*c-s*s,s2=2*c*s;
+      let sum=0;
+      for(const [b0,b1,b2,a0,a1,a2] of sections){
+        const numerator=Math.hypot(b0+b1*c+b2*c2,b1*s+b2*s2);
+        const denominator=Math.hypot(a0+a1*c+a2*c2,a1*s+a2*s2);
+        sum+=20*Math.log10(Math.max(numerator/denominator,1e-9));
+      }
+      return sum;
+    }
+    // Same bounded peak search: log grid, centres, two local refinements.
+    const grid=Array.from({length:96},(_,i)=>lo*(hi/lo)**(i/95));
+    let best=-Infinity,at=lo;
+    function score(f){const db=sectionDb(f);if(db>best||(db===best&&f>at)){best=db;at=f}}
+    for(const f of [...grid,...bands.map(b=>b[1])])score(f);
+    let span=(hi/lo)**(1/95);
+    for(let pass=0;pass<2;pass++){
+      const start=at/span,end=at*span;
+      let top=-Infinity,where=start;
+      for(let i=0;i<24;i++){const f=start*(end/start)**(i/23),v=sectionDb(f);
+        if(v>top||(v===top&&f>where)){top=v;where=f}}
+      if(top>best){best=top;at=where}
+      span=span**(1/8);
+    }
+    const boost=Math.max(0,best,...bands.filter(b=>gained(b[0])).map(b=>b[2]));
+    const scaled=boost*10,base=Math.floor(scaled),fraction=scaled-base;
+    const rounded=Math.abs(fraction-.5)<1e-10?base+(base%2):Math.round(scaled);
+    const preamp=boost>=.05?-rounded/10:0;
+    return {db:freqs.map(f=>preamp+sectionDb(f)),preamp};
+  }
+  // EQ_RESPONSE_END
+  let eqResponseKey=null,eqResponseCache=null;
   function syncEq(){
     const pick=get("audioSetting-eq_preset"),off=get("audioSetting-eq_bypass"),readout=get("audioEqReadout");
-    if(!pick||!get("audioEqCurves"))return;
-    const bypass=!!off&&off.checked;
-    for(const path of get("audioEqCurves").children)path.toggleAttribute("hidden",bypass||path.dataset.eqPreset!==pick.value);
-    if(readout)text(readout,bypass?"Bypassed (0 dB)":pick.value==="custom"?
-      "Custom · response plot not yet available":(pick.selectedOptions[0]?.textContent||""));
+    const curves=get("audioEqCurves"),custom=get("audioEqCustomCurve"),flat=get("audioEqBypassCurve");
+    if(!pick||!curves)return;
+    const bypass=!!off&&off.checked,ready=eqEditable()&&!!off&&!off.disabled;
+    let result=null;
+    if(ready&&!bypass&&pick.value==="custom"){
+      const rows=eqSource(),key=JSON.stringify(rows);
+      if(key!==eqResponseKey){
+        eqResponseKey=key;
+        const frequencies=Array.from({length:96},(_,i)=>Math.round(20*1000**(i/95)*1000)/1000);
+        eqResponseCache=eqResponse(rows,frequencies);
+        if(eqResponseCache&&custom){
+          const d="M"+eqResponseCache.db.map((v,i)=>(i*600/95).toFixed(1)+" "+
+            (60-Math.max(-15,Math.min(15,v))*4).toFixed(1)).join("L");
+          if(custom.getAttribute("d")!==d)custom.setAttribute("d",d);
+        }
+      }
+      result=eqResponseCache;
+    }
+    for(const path of curves.children){
+      const visible=ready&&(bypass?path===flat:pick.value==="custom"?path===custom&&!!result:path.dataset.eqPreset===pick.value);
+      path.toggleAttribute("hidden",!visible);
+    }
+    const label=!ready?"Waiting for saved EQ settings":bypass?"Bypassed (0 dB)":pick.value==="custom"?
+      result?"Custom · preamp "+result.preamp.toFixed(1)+" dB":"Custom · response unavailable":
+      (pick.selectedOptions?.[0]?.textContent||pick.value);
+    text(readout,label);
   }
   for(const id of ["audioSetting-eq_preset","audioSetting-eq_bypass"])get(id)?.addEventListener("change",syncEq);
   // Per-band numeric editor: fixed rows filled from the saved preset or custom bands; an edit saves
