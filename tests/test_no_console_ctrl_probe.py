@@ -34,18 +34,26 @@ def _guarded(fn: ast.AST) -> bool:
                for n in ast.walk(fn))
 
 
+def _read_py(path: Path):
+    # Cheap pre-filter: a file without ".kill(" cannot hold a probe, so skip the parse.
+    text = path.read_text(encoding="utf-8")
+    return ast.parse(text) if ".kill(" in text else None
+
+
 def unguarded_probes(root: Path = ROOT) -> list[str]:
     bad = []
     for top in ("src", "scripts", "setup"):
         for path in sorted((root / top).rglob("*.py")):
             rel = path.relative_to(root).as_posix()
-            tree = ast.parse(path.read_text(encoding="utf-8"))
+            tree = _read_py(path)
+            if tree is None:
+                continue
             for fn in ast.walk(tree):
                 if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) or (rel, fn.name) in ALLOWED:
                     continue
-                for node in ast.walk(fn):
-                    if isinstance(node, ast.Call) and _signal_zero_or_ctrl(node) and not _guarded(fn):
-                        bad.append(f"{rel}:{node.lineno} {fn.name}")
+                probes = [n for n in ast.walk(fn) if isinstance(n, ast.Call) and _signal_zero_or_ctrl(n)]
+                if probes and not _guarded(fn):
+                    bad.extend(f"{rel}:{n.lineno} {fn.name}" for n in probes)
     return bad
 
 
