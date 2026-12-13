@@ -199,4 +199,13 @@ CSS += r"""
   #playback .np-timeline{padding:var(--sc-space-sm)}
   #dashboard #homePanel #playback .np-transport button{padding-inline:6px;gap:var(--sc-space-xs)}
 }
+
+/* Left rail (#6850): system colours and no decorative glow where requested. */
+@media(min-width:1100px) and (forced-colors:active){
+  #dashboard>nav[aria-label]{border-inline-end:1px solid CanvasText;background:Canvas}
+  #dashboard>nav[aria-label] a:focus-visible{outline:3px solid Highlight;outline-offset:-3px}
+}
+@media(min-width:1100px) and (prefers-reduced-motion:reduce){
+  #dashboard>nav[aria-label] a{transition:none}
+}
 """
