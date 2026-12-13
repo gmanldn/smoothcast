@@ -255,3 +255,21 @@ def test_restart_applies_current_master_strip_and_monitor_uses_emitted_chain():
     run_restart(w, session, paused=False)
     assert session.start_transcode.call_args.kwargs["master_strip"].strip_bass == 5
     assert w._start_monitor.call_args.args[2] == session.audio_chain
+
+
+@pytest.mark.parametrize("overrides", [
+    {"eq_preset": "bass_boost", "strip_mode": "autogain"},
+    {"compressor_preset": "cinema", "strip_mode": "autogain"},
+])
+def test_restart_keeps_saved_eq_and_custom_compressor_in_every_strip_mode(overrides):
+    """#7033: a restart must not drop the EQ or Custom compressor the first cast applied."""
+    w, jobs, _ = window("_restart_at")
+    w.jobs = jobs
+    w.cfg.update(overrides)
+    typed_audio = settings.AudioSettings.from_config(w.cfg)
+    assert streamer.master_audio_active(typed_audio)
+    session = mock.Mock()
+    session.mode = "transcode"
+    session.state = state()
+    run_restart(w, session, paused=False)
+    assert "master_strip" in session.start_transcode.call_args.kwargs

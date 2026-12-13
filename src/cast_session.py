@@ -570,7 +570,7 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
                     audio_delay_ms=audio_delay.get(self.cfg, file_path),
                     music_autogain=settings.AudioSettings.from_config(self.cfg).music_autogain,
                     picture_config=picture_config,
-                    **({"master_strip": typed.audio} if typed.audio.strip_mode == "manual" else {}),
+                    **({"master_strip": typed.audio} if streamer.master_audio_active(typed.audio) else {}),
                 )
             except Exception:  # noqa: BLE001 - preserve the primary restart-startup failure after best-effort teardown
                 # Preserve the startup failure; cleanup must not replace it.
@@ -605,12 +605,17 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
             gain = _session.state.audio_gain_db if _session.state else 0.0
             chain, hint = streamer.monitor_summary(
                 audio, gain, streamer.state_loudness(_session.state))
-            if typed.audio.strip_mode == "manual":
-                master_filters = streamer.master_strip_filters(typed.audio)
+            if streamer.master_audio_active(typed.audio):
+                master_filters = (streamer.eq_filters(typed.audio)
+                                  + streamer.master_strip_filters(typed.audio))
+                emitted = getattr(_session, "audio_chain", None)
+                if isinstance(emitted, list) and emitted:
+                    chain = list(emitted)
+                elif master_filters:
+                    chain = chain + master_filters
                 if master_filters:
-                    emitted = getattr(_session, "audio_chain", None)
-                    chain = list(emitted) if isinstance(emitted, list) else chain + master_filters
-                    hint += " · Manual master EQ"
+                    hint += (" · Manual master EQ" if typed.audio.strip_mode == "manual"
+                             else " · Saved EQ")
             self._start_monitor(media_result.path, target, chain)
             self._set_levels_hint(hint)
             self.tracker.start(target, media_result.duration, not was_paused, rate=speed)
