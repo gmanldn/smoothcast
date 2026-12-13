@@ -123,3 +123,18 @@ def test_screen_geometry_mutations_target_the_decoded_output_contract(name):
     source = (Path(__file__).resolve().parents[1] / mutation.path).read_text(encoding="utf-8")
     assert source.count(mutation.before) == 1
     assert rm.mutated(source, mutation) != source
+
+
+@pytest.mark.parametrize("name,path,selector", [
+    ("developer-enrollment-root-identity", "scripts/publish_telemetry.py",
+     "tests/test_publish_telemetry.py::test_enrollment_is_not_inherited_by_a_different_root_or_account"),
+    ("developer-enrollment-marker-required", "src/developer_command_telemetry.py",
+     "tests/test_publish_telemetry.py::test_enrollment_survives_clean_reinstall_and_managed_generations"),
+])
+def test_developer_enrollment_mutations_target_install_identity_and_consent(name, path, selector):
+    mutation, = rm.select_mutations([name])
+    assert mutation.path == path
+    assert mutation.test == selector
+    source = (Path(__file__).resolve().parents[1] / mutation.path).read_text(encoding="utf-8")
+    assert source.count(mutation.before) == 1
+    assert rm.mutated(source, mutation) != source
