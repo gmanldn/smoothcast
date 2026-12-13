@@ -10,6 +10,7 @@ position so the new timing starts exactly where you were.
 from __future__ import annotations
 
 import audio_delay
+import settings
 
 from config_persistence import save_config
 
@@ -38,7 +39,7 @@ class AudioSyncController:
         if state is not None and w.busy:
             w.toast("Hold on — finishing the last command")
             return
-        default = audio_delay.normalize(w.cfg.get("audio_sync_ms", 0))
+        default = settings.AudioSettings.from_config(w.cfg).audio_sync_ms
         current = audio_delay.get(w.cfg, path, default)
         saved = w.cfg.get(audio_delay.CONFIG_KEY)
         has_override = isinstance(saved, dict) and str(path) in saved

@@ -34,6 +34,7 @@ import command_receipt
 import command_trace
 import portal_command_ack
 import picture_adjustments
+import settings
 
 ACTIONS = actions.ENVELOPE_ACTIONS
 CLIENT_ID_MAX = 64
@@ -580,7 +581,7 @@ def audio_sync_capabilities(controller) -> tuple[bool, int]:
     can = action_state.can_adjust_audio_delay(
         controller.session, controller.external, controller.busy,
         getattr(controller, "media", None))
-    default = controller.cfg.get("audio_sync_ms", 0)
+    default = settings.AudioSettings.from_config(controller.cfg).audio_sync_ms
     return bool(can and path), (audio_delay.get(controller.cfg, path, default) if path else 0)
 
 
@@ -707,7 +708,7 @@ def run_mutation(controller: object, fence: CommandFence,
                                revision=revision)
         path = audio_delay_target(controller)
         controller._adjust_audio_delay(envelope.payload["value"])
-        default = controller.cfg.get("audio_sync_ms", 0)
+        default = settings.AudioSettings.from_config(controller.cfg).audio_sync_ms
         saved = audio_delay.get(controller.cfg, path, default) if path else 0
         # Direct play cannot be shifted, so the effective value waits for the
         # next cast; a live transcode is already restarting at the current position.
