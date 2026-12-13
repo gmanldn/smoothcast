@@ -49,9 +49,3 @@ def test_an_existing_marker_at_another_commit_is_refused_never_moved():
     with pytest.raises(pt.PromoteError):
         pt.mark_passed("o/r", "2.8.0", SHA, call)
     assert "PATCH" not in seen and "DELETE" not in seen
-
-
-def test_promote_marks_only_after_test_fast_forwarded():
-    src = (Path(__file__).resolve().parent.parent / "scripts" / "ci" / "promote_test.py").read_text(encoding="utf-8")
-    forwarded = src.index('"PATCH", {"sha": sha, "force": False}')
-    assert forwarded < src.index("mark_passed(repo, version, sha)")

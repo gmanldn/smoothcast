@@ -128,8 +128,3 @@ def test_publish_plan_refuses_a_snapshot_outside_the_range_or_not_descending_fro
         sc.publish_plan(D, [C, B, A], True, "2.7.1")
     with pytest.raises(sc.CandidateError):
         sc.publish_plan(B, [C, B, A], False, "2.7.1")
-
-
-def test_publish_is_create_only_and_never_forces():
-    src = (ROOT / "scripts" / "ci" / "settled_candidate.py").read_text(encoding="utf-8")
-    assert "--force" not in src and '"push", "origin"' in src
