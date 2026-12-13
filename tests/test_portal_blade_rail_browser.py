@@ -1,0 +1,64 @@
+"""Real headless browser geometry for the adaptive desktop blade rail."""
+from __future__ import annotations
+
+import os
+
+import pytest
+
+from test_portal import PortalRig
+
+pytestmark = pytest.mark.skipif(
+    os.environ.get("SMOOTHCAST_BROWSER_SMOKE") != "1",
+    reason="explicit opt-in: installed Playwright Chromium",
+)
+
+
+def test_blade_rail_fills_height_without_covering_tagline():
+    from playwright.sync_api import sync_playwright
+
+    rig = PortalRig()
+    rig.server.pin_required = False
+    origin = f"http://{rig.host}"
+    try:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+            context = browser.new_context(viewport={"width": 1440, "height": 900},
+                                          service_workers="block")
+            page = context.new_page()
+            page.route("**/*", lambda route: route.continue_()
+                       if route.request.url.startswith(origin + "/") else route.abort())
+            page.goto(origin + "/", wait_until="domcontentloaded")
+            page.locator("#loginForm").wait_for(state="visible")
+            page.locator("#name").fill("Rail geometry")
+            page.locator("#loginForm button").click()
+            page.locator("#dashboard").wait_for(state="visible")
+            nav = page.locator("#dashboard > nav")
+            links = nav.locator("a:visible")
+            tagline = page.locator(".site-tagline")
+            tagline.wait_for(state="visible")
+            rail = nav.bounding_box()
+            tag = tagline.bounding_box()
+            assert tag["x"] >= rail["x"] + rail["width"] - 1
+            assert abs(rail["y"] + rail["height"] - 900) <= 2
+            boxes = [link.bounding_box() for link in links.all()]
+            assert len(boxes) >= 7
+            assert min(box["height"] for box in boxes) >= 44
+            assert max(box["height"] for box in boxes) - min(box["height"] for box in boxes) <= 2
+            assert rail["y"] + rail["height"] - boxes[-1]["y"] - boxes[-1]["height"] <= 20
+
+            # Short desktop: keep the minimum target size and scroll to the last blade.
+            page.set_viewport_size({"width": 1440, "height": 360})
+            assert nav.evaluate("(el) => el.scrollHeight > el.clientHeight")
+            links.last.scroll_into_view_if_needed()
+            last = links.last.bounding_box()
+            assert last["height"] >= 44
+            assert last["y"] + last["height"] <= 362
+
+            # Narrow layout must remain a horizontal strip, not a fixed left overlay.
+            page.set_viewport_size({"width": 390, "height": 800})
+            assert nav.evaluate("(el) => getComputedStyle(el).position") != "fixed"
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+            assert tagline.is_visible()
+            browser.close()
+    finally:
+        rig.close()
