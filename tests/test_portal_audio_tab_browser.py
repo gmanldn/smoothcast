@@ -97,7 +97,7 @@ def test_tab_fits_every_width_with_real_touch_targets_and_a_home_route(tab, widt
         guest: document.getElementById('audioShapingGuest').hidden, later: document.getElementById('audioLaterHeading').offsetHeight > 0};
     }""")
     assert seen["sideways"] <= 0 and not seen["small"] and not seen["outside"], seen
-    assert seen["cards"] == ["Channel EQ", "Dialog Compressor", "This film", "Audio Settings", "More sound settings"], seen
+    assert seen["cards"] == ["Channel EQ", "Dialog Compressor", "This film", "Audio Settings"], seen  # every Audio setting has a card; the catch-all appears only for a future unplaced one
     assert seen["home"] and seen["guest"] and seen["later"], seen
     assert page.locator("#audioShapingStatus").text_content() == "Saved on this computer."
 
