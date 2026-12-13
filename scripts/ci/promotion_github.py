@@ -395,13 +395,17 @@ def main(argv: Optional[list] = None, api: Api = gh_api) -> int:
     done.add_argument("--lane", action="append", default=[], metavar="NAME=RESULT")
     done.add_argument("--promote", required=True)
     done.add_argument("--red-recorded", default="")
+    done.add_argument("--no-blocker-ticket", action="store_true",
+                      help="keep publishing latch status without creating/updating CI_BLOCKED")
     done.add_argument("--run-url")
     done.add_argument("--jobs-json", help="GitHub run jobs payload; install-only failures become infrastructure evidence")
     done.add_argument("--junit-dir", help="downloaded exact-SHA JUnit artifacts; failing IDs are recorded per lane")
     a = parser.parse_args(argv)
     gate = Gatekeeper(api, a.repo)
+    suppress_blocker_ticket = (a.cmd == "conclude" and a.no_blocker_ticket)
     machine = ps.PromotionState(gate.store, publish=gate.publish,
-                                ticket=blocker_publisher(api, a.repo))
+                                ticket=None if suppress_blocker_ticket
+                                else blocker_publisher(api, a.repo))
     try:
         if a.cmd == "admit":
             admitted = machine.request(a.sha, a.version, a.run_url).admitted
