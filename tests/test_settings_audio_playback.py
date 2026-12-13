@@ -159,7 +159,9 @@ def test_ducking_level_defaults_clamps_and_is_honestly_saved_only():
 
 
 def test_subtitle_boost_defaults_clamps_and_is_honestly_saved_only():
-    import settings_catalog, portal_audio_panel, config_control
+    import settings_catalog
+    import portal_audio_panel
+    import config_control
     from config_defaults import DEFAULTS
     assert st.AudioSettings.from_config({}).subtitle_boost_db == 0.0
     for raw, want in ((3, 3.0), (-5, 0.0), (99, 12.0), ("loud", 0.0), (float("nan"), 0.0)):
