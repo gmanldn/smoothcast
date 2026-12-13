@@ -152,3 +152,14 @@ for(const bad of [undefined,{},{candidate_panes:null},{candidate_panes:{schema:2
 blade="audioPanel"; // a viewed, changed pane is never announced away
 assert.equal(aheadUnchanged({candidate_panes:ok}),false);
 """)
+
+
+def test_module_entry_prints_schema_and_panes_json():
+    import os
+    import sys
+    from pathlib import Path
+    src = str(Path(portal_pane_builds.__file__).parent)
+    out = subprocess.run([sys.executable, "-m", "portal_pane_builds"], capture_output=True, text=True,
+                         timeout=60, cwd=src, env={**os.environ, "PYTHONPATH": src})
+    assert out.returncode == 0
+    assert json.loads(out.stdout) == {"schema": portal.CLIENT_SCHEMA, "panes": portal_pane_builds.pane_builds()}

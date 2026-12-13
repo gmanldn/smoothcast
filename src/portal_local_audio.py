@@ -40,7 +40,7 @@ HTML = """
 <span id="localListenReadout" role="status">Open to start the meter · it stops when closed, paused or hidden.</span>
 <span id="localListenClip" class="listen-clip" hidden>Clipping: lower Trim</span></div>
 </div>
-<p id="localListenStatus" class="field-hint" role="status">Applies as you move a control (well under a second). Only this browser changes: the TV, room and host settings stay as they are.</p>
+<p id="localListenStatus" class="field-hint" role="status">Applies as you move a control (well under a second). Only this browser changes: the TV and room settings stay as they are.</p>
 </details>
 """
 
