@@ -524,7 +524,8 @@ def _tree(home, name):
 
 def test_standard_root_prefers_lowercase_and_falls_back_to_legacy(tmp_path):
     legacy = _tree(tmp_path, "SmoothCast")
-    assert telemetry.resolve_install_root(home=tmp_path) == legacy
+    # Case-insensitive filesystems may report either spelling of the same directory.
+    assert telemetry.resolve_install_root(home=tmp_path).samefile(legacy)
     lower = tmp_path / ".local" / "opt" / "smoothcast"
     if not lower.exists():  # case-insensitive filesystems alias both names
         lower = _tree(tmp_path, "smoothcast")
