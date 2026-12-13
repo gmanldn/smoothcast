@@ -86,3 +86,18 @@ def offenders() -> dict[str, bool]:
 def test_json_readers_that_catch_valueerror_also_catch_recursionerror():
     bad = sorted(k for k in offenders() if k not in ALLOWED)
     assert not bad, "catch RecursionError with ValueError around json.load(s): " + ", ".join(bad)
+
+
+def test_deeply_nested_saved_eq_falls_back_and_valid_lists_survive():
+    """Behavioural #7040: real nested JSON must not break session recovery."""
+    import sys
+    from types import SimpleNamespace
+    sys.path.insert(0, str(SRC))
+    import streamer
+    nested = "[" * 200_000 + "]" * 200_000
+    assert streamer._saved_eq_bands(SimpleNamespace(eq_bands=nested)) is None
+    assert streamer._saved_eq_bands(SimpleNamespace(eq_bands="not json")) is None
+    assert streamer._saved_eq_bands(SimpleNamespace(eq_bands='{"a": 1}')) is None
+    assert streamer._saved_eq_bands(SimpleNamespace(eq_bands="[1, 2]")) == [1, 2]
+    state = SimpleNamespace(eq_bands=nested)
+    assert streamer.state_master_strip(state) is not None  # recovery still builds a strip
