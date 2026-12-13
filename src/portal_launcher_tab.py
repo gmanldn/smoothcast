@@ -12,9 +12,11 @@ SCRIPT = r"""
     token=sessionStorage.getItem(key)||"";
   }catch(_){return}
   if(!/^[0-9a-f]{32}$/.test(token))return;
-  let pending=false,retired=false;
+  let pending=false,missing=0;
+  // An older/restarting backend or a transient store failure can omit the
+  // lease field. Do not permanently retire the existing tab on one response.
   async function pulse(){
-    if(pending||retired)return;
+    if(pending||missing>=6)return;
     pending=true;
     const controller=new AbortController(),deadline=setTimeout(()=>controller.abort(),3000);
     try{
@@ -22,7 +24,8 @@ SCRIPT = r"""
         headers:{"X-SmoothCast-Launch-Tab":token},signal:controller.signal});
       if(!response.ok)return;
       const data=await response.json();
-      if(typeof data.launch_refresh!=="string"){retired=true;return}
+      if(typeof data.launch_refresh!=="string"){missing++;return}
+      missing=0;
       const request=data.launch_refresh;
       if(!request||request===sessionStorage.getItem(ack))return;
       // An explicit relaunch refreshes the tab only when local drafts are safe.
@@ -33,7 +36,9 @@ SCRIPT = r"""
   }
   void pulse();
   setInterval(pulse,10000);
-  document.addEventListener("visibilitychange",pulse);
-  window.addEventListener("online",pulse);
+  function resume(){missing=0;void pulse()}
+  document.addEventListener("visibilitychange",()=>{if(!document.hidden)resume()});
+  window.addEventListener("online",resume);
+  window.addEventListener("pageshow",resume);
 })();
 """
