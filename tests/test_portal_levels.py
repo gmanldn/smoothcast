@@ -70,7 +70,7 @@ def test_meter_maps_levels_and_never_fakes_a_missing_one():
     helpers = script[script.index("function meterPercent"):script.index("function renderExternalCast")]
     harness = """
 function node(){return {hidden:true,textContent:"",style:{setProperty(k,v){this[k]=v}},
-  classList:{toggles:[],toggle(c,on){this.toggles.push([c,on])}}}}
+  classList:{toggles:[],toggle(c,on){this.toggles.push([c,on]);this.last=on}}}}
 const els={};
 function $(id){return els[id]||(els[id]=node())}
 function monitorText(id,value){$(id).textContent=String(value)}
@@ -82,7 +82,12 @@ out.text=els.levelsText.textContent;out.clipHidden=els.levelsClip.hidden;
 out.boxHidden=els.masterLevels.hidden;
 renderLevels({l:-2.0,r:-2.0,peak_l:-0.5,peak_r:-0.5,clip:true,floor:-60});
 out.clipText=els.levelsText.textContent;out.clipShown=els.levelsClip.hidden;
+renderLevels({l:-2.0,r:-20,peak_l:-0.5,peak_r:-9,clip:true,clip_l:true,clip_r:false,floor:-60});
+out.sideL=els.levelsL.classList.last;out.sideR=els.levelsR.classList.last;
+renderLevels({l:-2.0,r:-2.0,peak_l:-0.5,peak_r:-0.5,clip:true,floor:-60});
+out.oldHostL=els.levelsL.classList.last;out.oldHostR=els.levelsR.classList.last;
 renderLevels(null);
+out.nullClipL=els.levelsL.classList.last;
 out.nullText=els.levelsText.textContent;out.nullLevel=els.levelsL.style["--level"];
 renderLevels({l:-60,r:-60,peak_l:-60,peak_r:-60,clip:false,floor:-60});
 out.silentText=els.levelsText.textContent;out.silentLevel=els.levelsL.style["--level"];
@@ -95,5 +100,8 @@ process.stdout.write(JSON.stringify(out));
     assert out["level"] == "70%" and out["peak"] == "95%"  # -18.3 dB and -3.1 dB of -60..0
     assert out["text"] == "Left -18 dB, right -18 dB" and out["clipHidden"] is True
     assert out["clipText"].endswith("· clipping") and out["clipShown"] is False
+    assert out["sideL"] is True and out["sideR"] is False   # each side latches on its own flag
+    assert out["oldHostL"] is True and out["oldHostR"] is True  # no per-channel field: fall back to overall
+    assert out["nullClipL"] is False                       # unavailable never shows clipping
     assert out["nullText"] == "Metering unavailable" and out["nullLevel"] == "0%"
     assert out["silentText"] == "Left silent, right silent" and out["silentLevel"] == "0%"
