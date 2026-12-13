@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import sys
+import threading
 
 import pytest
 
@@ -203,8 +204,48 @@ def test_review_audit_overlaps_identity_wait_after_publication(monkeypatch, lane
     check_at = [i for i, event in enumerate(events) if event == "identity"]
     assert events.count("audit") == 1
     assert events.count(impact_event) == 1
-    assert publish_at < events.index("lookahead") < impact_at < audit_at < check_at[1]
-    assert check_at[0] < events.index("lookahead") < impact_at < audit_at < check_at[1] < events.index("merge")
+    # Read-only audit and lookahead can now overlap; all complete before mutation.
+    assert publish_at < check_at[0] < impact_at < audit_at < events.index("merge")
+    assert check_at[0] < events.index("lookahead") < check_at[1] < events.index("merge")
+
+
+@pytest.mark.parametrize("terminal", ["pass", "fail", "exception"])
+def test_review_worker_overlaps_poll_and_joins_before_exit(monkeypatch, lane, terminal):
+    started, polled, finished = (threading.Event() for _ in range(3))
+    observations = []
+
+    def audit(*_args):
+        started.set()
+        observations.append(polled.wait(2))
+        finished.set()
+
+    def identity(sha):
+        assert sha == CANDIDATE
+        if not observations and not polled.is_set() and not started.is_set():
+            return "pending"
+        polled.set()
+        if terminal == "exception":
+            raise q.LeaseLost("test exceptional exit")
+        return terminal
+
+    def lookahead():
+        assert started.wait(2)
+
+    def merge(*_args):
+        assert finished.is_set()
+        observations.append("merge")
+
+    monkeypatch.setattr(q.review_handoff, "report", audit)
+    monkeypatch.setattr(q, "hosted_identity_state", identity)
+    monkeypatch.setattr(q, "gh", merge)
+    if terminal == "pass":
+        assert q.integrate(7, True, "holder", wait=90, while_waiting=lookahead)
+        assert observations == [True, "merge"]
+    else:
+        with pytest.raises(q.Refused):
+            q.integrate(7, True, "holder", wait=90, while_waiting=lookahead)
+        assert observations == [True]
+    assert finished.is_set(), "worker must not outlive integration"
 
 
 @pytest.mark.parametrize("verdict", ["pass", "fail"])
