@@ -83,6 +83,13 @@ def test_repair_refuses_unintegrated_source_and_abbreviated_identity(history):
         repair_tree(repo, candidate, source[:12], develop, paths=PATHS)
 
 
+def test_repair_refuses_a_tree_identity_that_is_not_a_commit(history):
+    repo, candidate, source, develop = history
+    tree = git(repo, "rev-parse", f"{candidate}^{{tree}}")
+    with pytest.raises(CandidateError, match="not a commit"):
+        repair_tree(repo, tree, source, develop, paths=PATHS)
+
+
 def test_repair_refuses_conflicting_preimage(history):
     repo, candidate, source, develop = history
     git(repo, "checkout", "-q", "candidate")
