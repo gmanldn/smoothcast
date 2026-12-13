@@ -419,3 +419,35 @@ def test_idle_meters_claim_no_reading_and_not_yet_features_offer_no_controls(tab
     assert seen["text"] in ("No level reading yet", "Metering unavailable") and seen["role"] == "status", seen
     assert seen["clipHidden"] and not seen["clipVisible"] and seen["barHeights"] == [0, 0], seen
     assert "Not in the browser yet" in seen["laterText"] and seen["laterControls"] == 0, seen
+
+
+def test_console_measured_bounds_at_reference_1672x941_and_forced_colours(tab):
+    page = tab(1672, 941, "dark")
+    page.evaluate(SETTLED)
+    measured = page.evaluate("""() => {
+      const rect = n => n.getBoundingClientRect().toJSON();
+      const sec = id => rect(document.getElementById(id).closest('section'));
+      const cards = [...document.querySelectorAll('#audioPanel .audio-card:not([hidden])')].map(rect);
+      return {eq: sec('audioToneHeading'), comp: sec('audioVoiceHeading'), master: sec('audioNowHeading'),
+        settings: rect(document.getElementById('audioLanguageHeading').closest('.audio-settings')),
+        cards, vw: document.documentElement.clientWidth,
+        sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        clipped: [...document.querySelectorAll('#audioPanel .audio-card, #audioPanel .audio-console')]
+          .filter(n => n.scrollWidth > n.clientWidth + 1).map(n => n.className)};
+    }""")
+    eq, master, settings = measured["eq"], measured["master"], measured["settings"]
+    assert measured["sideways"] <= 0 and not measured["clipped"], measured
+    assert 3.4 < eq["width"] / master["width"] < 5, measured  # approved 1203:289 is about 4.2
+    assert settings["left"] <= eq["left"] + 2 and settings["right"] >= master["right"] - 2, measured
+    assert measured["cards"]
+    for card in measured["cards"]:
+        assert card["left"] >= -1 and card["right"] <= measured["vw"] + 1 and card["width"] > 0, card
+    page.emulate_media(forced_colors="active")
+    page.evaluate(SETTLED)
+    forced = page.evaluate("""() => {
+      const card = document.querySelector('#audioPanel .audio-card:not([hidden])');
+      const s = getComputedStyle(card);
+      return {width: parseFloat(s.borderTopWidth), style: s.borderTopStyle,
+        sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth};
+    }""")
+    assert forced["style"] == "solid" and forced["width"] >= 1 and forced["sideways"] <= 0, forced
