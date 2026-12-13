@@ -439,7 +439,11 @@ def test_entry_action_style_is_identical_and_accessible(viewport):
                   return {styles, heights, wasDisabled, disabledAppearance};
                 }""")
                 first = result["styles"][0]
-                assert all(style == first for style in result["styles"]), result
+                # #5924: four identical green/blue invitations plus a fifth, deliberately
+                # neutral identify action (no gradient, no glow, 1px hairline border).
+                assert all(style == first for style in result["styles"][:4]), result
+                identify = result["styles"][4]
+                assert identify[0] == "none" and identify[3] == "1px" and identify[5] == "none", result
                 assert "linear-gradient" in first[0] and first[3] == "2px" and first[5] != "none"
                 assert all(height >= 44 for height in result["heights"])
                 assert result["wasDisabled"] and result["disabledAppearance"] == ["none", "0.55"]
@@ -467,10 +471,12 @@ def test_queue_and_smart_upload_share_live_entry_style(viewport):
             for scheme in ("dark", "light"):
                 page.emulate_media(color_scheme=scheme, forced_colors="none")
                 result = page.evaluate("""() => {
+                  // Fill, colour, border, radius, glow and weight must match; the compact
+                  // Live row (#5924) deliberately sets a smaller font size.
                   const style = el => {
                     const s = getComputedStyle(el);
                     return [s.backgroundImage,s.color,s.borderTopColor,s.borderTopWidth,
-                            s.borderRadius,s.boxShadow,s.fontWeight,s.fontSize];
+                            s.borderRadius,s.boxShadow,s.fontWeight];
                   };
                   const share = document.getElementById('queueShareFolder');
                   const start = document.getElementById('smartUploadStart');
