@@ -215,6 +215,15 @@ HOST_CONTROLS: dict[str, HostControl] = {
         "min": -24.0, "max": 0.0, "step": 1.0, "unit": "dB",
         "apply_timing": "Applies to a later cast once encoder support lands; saved only: not yet applied.",
     },
+    "subtitle_boost_db": {
+        "group": "Audio",
+        "title": "Subtitle dialogue boost",
+        "description": "Planned extra dialogue level in dB (0 to 12) while subtitles "
+                       "are on; 0 means no boost.",
+        "kind": "number", "default": 0.0,
+        "min": 0.0, "max": 12.0, "step": 1.0, "unit": "dB",
+        "apply_timing": "Applies to a later cast once encoder support lands; saved only: not yet applied.",
+    },
     "music_autogain": {
         "group": "Audio",
         "title": "Music autogain",

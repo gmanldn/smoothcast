@@ -156,3 +156,17 @@ def test_ducking_level_defaults_clamps_and_is_honestly_saved_only():
     assert item["group"] == "Audio" and "not yet applied" in item["apply_timing"]
     import portal_audio_panel
     assert "audioSetting-ducking_db" in portal_audio_panel.panel_html()
+
+
+def test_subtitle_boost_defaults_clamps_and_is_honestly_saved_only():
+    import settings_catalog
+    import portal_audio_panel
+    import config_control
+    from config_defaults import DEFAULTS
+    assert st.AudioSettings.from_config({}).subtitle_boost_db == 0.0
+    for raw, want in ((3, 3.0), (-5, 0.0), (99, 12.0), ("loud", 0.0), (float("nan"), 0.0)):
+        assert st.AudioSettings.from_config({"subtitle_boost_db": raw}).subtitle_boost_db == want
+    item = settings_catalog.HOST_CONTROLS["subtitle_boost_db"]
+    assert item["group"] == "Audio" and "not yet applied" in item["apply_timing"]
+    assert "audioSetting-subtitle_boost_db" in portal_audio_panel.panel_html()
+    assert config_control.sanitise_config({"subtitle_boost_db": 99}, DEFAULTS)["subtitle_boost_db"] == 0.0

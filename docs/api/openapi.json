@@ -185,6 +185,7 @@
               "strip_top",
               "strip_trim",
               "subs",
+              "subtitle_boost_db",
               "subtitle_style",
               "update_channel"
             ],
