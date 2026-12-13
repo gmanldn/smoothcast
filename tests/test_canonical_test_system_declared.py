@@ -32,7 +32,7 @@ def test_every_entry_point_links_the_declaration(path):
 
 
 def test_agents_md_stays_within_its_context_budget():
-    assert len((ROOT / "AGENTS.md").read_text()) < 3500
+    assert len((ROOT / "AGENTS.md").read_text(encoding="utf-8")) < 3500
 
 
 def test_release_authority_guard_allows_only_release_branch_minor_bumps():
