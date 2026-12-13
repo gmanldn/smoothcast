@@ -1170,7 +1170,7 @@ function renderLinkJobs(state){
   const signature=JSON.stringify(jobs);
   if(signature===linkSignature)return;linkSignature=signature;
   // The queue is the only presentation of acquisition jobs; never open the entry form.
-  queueLinkJobs=jobs.filter(job=>!job.superseded&&job.stage!=="ready"&&(job.stage!=="cancelled"||job.can_retry));
+  queueLinkJobs=jobs.filter(job=>!job.superseded&&job.stage!=="ready"&&(job.stage!=="cancelled"||(job.interrupted&&job.can_retry)));
   paintIncomingSoon();
 }
 if(linkForm&&typeof linkForm.addEventListener==="function"){
@@ -1269,7 +1269,7 @@ function queueTransferFacts(row,rate,label){
     ["Rate",speed?(rate/1000000).toFixed(2)+" MB/s":"—"],["Time left",speed&&known&&row.received<row.size?clock((row.size-row.received)/rate):"—"],
     ["Type",mediaKindLabel(row.kind)||({youtube:"YouTube",magnet:"BitTorrent"}[row.kind])||"Unknown"],["Status",label],["Mesh / route",row.source||"Not reported"],
     ["Durable bytes",Number.isFinite(row.committed)?fileUnits(row.committed):"Not reported"]];
-  if(row.local)for(const [name,id] of [["Operation","transferOperation"],["Elapsed","transferElapsed"],["In flight","transferInFlight"],["Host response","transferResponse"],["Delivery","transferDelivery"],["Confirmed offset","transferAck"],["Room receiver","transferRoomState"],["Route destination","transferDestination"],["Current stage","transferStage"],["Recent activity","transferEvents"]])facts.push([name,$(id)?.textContent||"—"]);
+  if(row.local)for(const [name,id] of [["Operation","transferOperation"],["Elapsed","transferElapsed"],["In flight","transferInFlight"],["Host response","transferResponse"],["Delivery","transferDelivery"],["Confirmed offset","transferAck"],["TV or speaker","transferRoomState"],["Route destination","transferDestination"],["Current stage","transferStage"],["Recent activity","transferEvents"]])facts.push([name,$(id)?.textContent||"—"]);
   else if(Number.isFinite(row.elapsed))facts.push(["Elapsed",clock(row.elapsed)]);
   return facts;
 }
@@ -1310,7 +1310,7 @@ function paintIncoming(){
     const type=job.kind==="youtube"?"YouTube":job.kind==="magnet"?"BitTorrent":"Link";
     const verb=job.can_retry?"retry":job.can_cancel?"cancel":null;
     rows.push({id:"j"+job.id,cls:"incoming",title:job.title||type+" download",stage:job.stage,
-      status:job.stage==="resolving"?(job.kind==="magnet"?"Finding torrent peers":"Resolving video"):null,
+      status:job.interrupted?"Interrupted":job.stage==="resolving"?(job.kind==="magnet"?"Finding torrent peers":"Resolving video"):null,
       received:Number.isSafeInteger(job.received)?job.received:null,size:Number.isSafeInteger(job.total)?job.total:0,
       rate:job.rate,elapsed:job.elapsed,kind:job.kind,source:job.executor||"Room host",
       note:job.error?type+" · "+job.error:type+" download",
