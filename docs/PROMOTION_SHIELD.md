@@ -43,10 +43,39 @@ branch for longer than the fix takes.
   `candidate/<version>-<sha12>` ref. Later develop commits cannot change what is tested;
   `test` still fast-forwards to a develop prefix, so no history is rewritten.
 
-## 2. Reuse (next change)
-Wire `scripts/ci/result_cache.py` (pass cache keyed by test blob + dependency blobs,
-#2314) into each lane so a lane whose inputs are unchanged since its last pass is
-skipped, and record the reuse in the run summary. Failures are never cached.
+## 2. Reuse (design, #7307; not yet wired)
+
+Goal: a lane whose inputs are unchanged since an authenticated pass is not rerun, so a
+red late in a run costs only the lanes that could have changed. Failures are never reused.
+
+### Reuse key (decision, owner to confirm)
+Python lanes first, keyed per test case by `result_cache.key_for` (test blob + import-closure
+blobs) plus `context_fingerprint` (interpreter, lockfile, workflow, ffmpeg). Browser,
+PyInstaller and native lanes are NOT reused until they have an equally exact input key; they
+rerun in full. Whole-lane skips are never granted from a coarse key such as the branch or version.
+
+### Evidence rule
+A skip needs an `HostedObservation` from `hosted_history.load` (authentic qualify run, our repo,
+`workflow_dispatch`, completed), passed through `reusable_hosted_observation` with a `verify`
+that re-reads the job from the run service. `load` returning `None` means no reuse (fail closed).
+
+### Threat cases (each needs a test before wiring)
+1. Self-asserted artifact claims a pass: ignored; only run-service rows count.
+2. Older green hidden by a later red or cancelled attempt: the later row shadows it, so no skip.
+3. History truncated or API error: `None`, so run everything.
+4. Same test, changed dependency (import closure, fixture, data file): key differs, so rerun.
+5. Environment drift (Python, OS, ffmpeg, lock): `context_fingerprint` differs, so rerun.
+6. Row older than 7 days, or from a fork or non-dispatch run: rejected.
+7. Collected-case set differs from the receipt (a test added or deselected): rerun the lane.
+8. Flaky pass: a lane that failed then passed on attempt N is reusable only if the final
+   attempt passed completely; xfail, skip and incomplete never count as a pass.
+
+### Rollout
+a) Add a dry-run mode that only reports "would skip N of M" in the run summary and compare it
+with the real outcomes for a few runs. b) Enable skipping for the Python regression lane only.
+c) Keep the final verdict job requiring every lane green or verifiably reused, so reuse can
+never turn a red into a pass. The `PASSES_TESTS` marker (section 4) still requires every
+required lane passed or reused on that exact SHA.
 
 ## 3. Pause, fix, resume without a latch on the tip
 On red: rerun only the failed lanes once (infra retry); if still red, bisect the range
