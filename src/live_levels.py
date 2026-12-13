@@ -96,6 +96,8 @@ class Meter:
         self._peak_l = self._peak_r = self._floor
         self._peak_at_l = self._peak_at_r = 0.0
         self._clip_at: float | None = None
+        self._clip_at_l: float | None = None
+        self._clip_at_r: float | None = None
         self._updated: float | None = None
         self._dynamics: dict | None = None
 
@@ -146,6 +148,10 @@ class Meter:
             self._peak_l, self._peak_at_l = peak_l, moment
         if moment - self._peak_at_r > PEAK_HOLD_S or peak_r >= self._peak_r:
             self._peak_r, self._peak_at_r = peak_r, moment
+        if peak_l >= CLIP_DB:
+            self._clip_at_l = moment
+        if peak_r >= CLIP_DB:
+            self._clip_at_r = moment
         if max(peak_l, peak_r) >= CLIP_DB:
             self._clip_at = moment
         self._updated = moment
@@ -181,6 +187,8 @@ class Meter:
             "peak_l": round(self._peak_l if hold_l else self._l, 1),
             "peak_r": round(self._peak_r if hold_r else self._r, 1),
             "clip": self._clip_at is not None and moment - self._clip_at <= CLIP_HOLD_S,
+            "clip_l": self._clip_at_l is not None and moment - self._clip_at_l <= CLIP_HOLD_S,
+            "clip_r": self._clip_at_r is not None and moment - self._clip_at_r <= CLIP_HOLD_S,
             "floor": round(self._floor, 1),
             **({"dynamics": dict(self._dynamics)} if self._dynamics is not None else {}),
         }
