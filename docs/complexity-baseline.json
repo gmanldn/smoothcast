@@ -431,6 +431,7 @@
   "portal_page_update_js.py": 304,
   "portal_page_upload_js.py": 1121,
   "portal_pane_builds.py": 55,
+  "portal_pane_identity_css.py": 22,
   "portal_persistent_update.py": 227,
   "portal_picture.py": 18,
   "portal_pool.py": 322,
@@ -661,6 +662,6 @@
   "win_console.py": 36,
   "zoom_pan.py": 78
  },
- "src_lines": 128914,
- "src_modules": 658
+ "src_lines": 128936,
+ "src_modules": 659
 }
