@@ -48,7 +48,7 @@ def _eventually(page, check, what, seconds=5.0):
             pass
         if waited >= seconds:
             raise AssertionError(what)
-        page.wait_for_timeout(50)
+        page.evaluate("() => new Promise((done) => setTimeout(done, 50))")  # poll step, not a fixed wait
         waited += 0.05
 
 
