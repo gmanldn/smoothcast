@@ -140,6 +140,10 @@ nodes.audioTimingCard.hidden=true;nodes.audioClip.hidden=true;
 const mirror=(key,extra={})=>{const m=add("audioSetting-"+key,{disabled:true,...extra});m.dataset.audioMirror="hostSetting-"+key;mirrors.push(m);return m};
 const press=id=>{const b=add("press-"+id,{disabled:true});b.dataset.audioPress=id;presses.push(b);return b};
 const profile=mirror("audio"),autogain=mirror("music_autogain",{type:"checkbox"});
+const compressor=mirror("compressor_preset");compressor.options=["legacy","broadcast","warm","custom"].map(value=>({value,textContent:value}));
+const threshold=mirror("compressor_threshold_db",{type:"number"});
+for(const id of ["audioPresetDetails","audioPresetNav","audioPresetPrev","audioPresetNext","audioAbAStore","audioAbALoad",
+ "audioAbBStore","audioAbBLoad","audioPreset-broadcast","audioPreset-warm","audioCustomCompressorStatus"])add(id);
 const bass=mirror("strip_bass",{type:"number"}),top=mirror("strip_top",{type:"number"});
 const slider=add("range-strip_bass",{disabled:true,value:"0"});slider.dataset.audioRange="audioSetting-strip_bass";ranges.push(slider);
 const reset=add("audioToneReset",{disabled:true});reset.dataset.audioReset="audioSetting-strip_bass audioSetting-strip_top";resets.push(reset);
@@ -412,4 +416,49 @@ nodes.audioEqPrev.click();assert.equal(realPreset.value,"warm_vocal");
 realPreset.value="custom";window.scAudioTabSync();flush();
 nodes.audioEqNext.click();assert.equal(realPreset.value,"speech","a custom curve steps from flat, like the model");
 assert.equal(realPreset.events.length,5);
+""")
+
+
+def test_custom_dynamics_are_in_the_compressor_card_with_individual_help():
+    import dialogue_compressor
+
+    assert audio.COMPRESSOR_KEYS == tuple(dialogue_compressor.config_key(name) for name in dialogue_compressor.RANGES)
+    assert set(audio.COMPRESSOR_KEYS) == set(audio.COMPRESSOR_USAGE)
+    card = PANEL.split('aria-labelledby="audioVoiceHeading"', 1)[1].split("</section>", 1)[0]
+    assert 'Custom compressor controls' in card
+    assert 'id="audioCustomCompressorStatus"' in card
+    for key in audio.COMPRESSOR_KEYS:
+        assert card.count(f'id="audioSetting-{key}"') == 1
+        assert audio.COMPRESSOR_USAGE[key] in card
+    assert "not parameter snapshots" in card
+
+
+def test_custom_compressor_status_and_preset_actions_follow_real_authority():
+    _node(r"""
+const realProfile=add("hostSetting-audio",{value:"dialogue"}),realPreset=add("hostSetting-compressor_preset",{value:"broadcast"});
+const realThreshold=add("hostSetting-compressor_threshold_db",{value:"-18",type:"number"});
+const status=nodes.audioCustomCompressorStatus;
+assert.match(status.textContent,/Waiting/);
+nodes.audioPresetNext.click();assert.deepEqual(realPreset.events,[]);
+host.hidden=false;window.scAudioTabSync();flush();
+assert.match(status.textContent,/select Custom/);
+assert.equal(threshold.value,"-18");
+threshold.value="-24";threshold.emit("change");flush();
+assert.equal(realThreshold.value,"-24");assert.deepEqual(realThreshold.events,["change"]);
+assert.deepEqual(realPreset.events,[],"editing saved Custom does not select it");
+nodes.audioPresetNext.click();flush();assert.equal(realPreset.value,"warm");
+realPreset.value="custom";window.scAudioTabSync();flush();
+assert.match(status.textContent,/Custom selected/);
+nodes.audioAbAStore.click();flush();
+assert.equal(nodes.audioAbALoad.disabled,false);
+realProfile.value="night";window.scAudioTabSync();flush();
+assert.match(status.textContent,/inactive outside the Dialogue/);
+assert.equal(nodes.audioAbALoad.disabled,true);
+nodes.audioPresetPrev.click();nodes.audioAbALoad.click();assert.equal(realPreset.value,"custom");
+realProfile.value="dialogue";window.scAudioTabSync();flush();
+dash.attrs["data-room-blade"]="videoPanel";
+nodes.audioPresetPrev.click();assert.equal(realPreset.value,"custom");
+host.hidden=true;dash.attrs["data-room-blade"]="audioPanel";window.scAudioTabSync();flush();
+assert.match(status.textContent,/Waiting/);
+nodes.audioPresetPrev.click();assert.equal(realPreset.value,"custom");
 """)
