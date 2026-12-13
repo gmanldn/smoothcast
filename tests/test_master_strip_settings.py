@@ -220,3 +220,17 @@ def test_custom_compressor_and_eq_survive_the_session_snapshot():
     assert streamer.eq_filters(neutral) == [] and streamer.dialogue_preset(neutral) is None
     damaged = streamer._checked_state({**raw, "eq_bands": "volume=100dB;[", "eq_preset": "x"})
     assert streamer.eq_filters(streamer.state_master_strip(damaged)) == []
+
+
+@pytest.mark.parametrize("payload,expected", [
+    ("[" * 10000 + "]" * 10000, None),
+    ("malformed", None),
+    ("null", None),
+    ('{"gain": 4}', None),
+    ('[{"gain": 4}]', [{"gain": 4}]),
+])
+def test_saved_eq_json_rejects_malformed_or_deeply_nested_payloads(payload, expected):
+    from types import SimpleNamespace
+    import streamer
+
+    assert streamer._saved_eq_bands(SimpleNamespace(eq_bands=payload)) == expected
