@@ -2441,7 +2441,7 @@ class Session:
                 or any(type(item) is not str or item not in allowed_picture_filters
                        for item in picture_enhancement_filters)):
             raise StreamPreparationError("The selected picture enhancement plan is invalid",
-                                         code="picture.enhancement_unavailable")
+                                         code="ffmpeg.enhancement_unavailable")
         strip = master_strip or settings.AudioSettings()
         master_filters = eq_filters(strip) + master_strip_filters(strip)  # EQ before the strip limiter
         if not device.strip():
