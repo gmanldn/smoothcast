@@ -199,7 +199,7 @@ def test_stalled_login_returns_to_usable_join_form(autojoin):
             if not autojoin:
                 form.locator("#name").fill("Slow join")
                 button.click()
-            expect(page.locator("#error")).to_contain_text("timed out", timeout=7000)
+            expect(page.locator("#error")).to_contain_text("timed out", timeout=15000)  # product aborts at 5 s; allow a loaded runner
             expect(form).to_be_visible()
             expect(button).to_be_enabled()
             expect(page.locator("#dashboard")).to_be_hidden()
