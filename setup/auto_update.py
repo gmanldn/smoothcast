@@ -1036,10 +1036,19 @@ def _precheck_record(stage_root: Path, key: list, now: float) -> None:
         pass
 
 
+def _source_update_allowed(installed: Path) -> bool:
+    """False only when dpkg says a package owns ``installed`` or ownership is unknowable (#5165)."""
+    try:
+        import package_ownership
+    except ImportError:
+        return True                        # a tree without the module predates package installs
+    return package_ownership.source_update_allowed(Path(installed))
+
+
 def run_once(installed: Path, *, stage_root: Path, facts, flip, apply, enabled: bool = True,
              tip_fn=latest_tip, stage_fn=stage_installed, verdict_fn=None,
              probe_fn=health_probe, validate_fn=None, require_ci: bool = True,
-             resume_launch=None, refresh_units=None, scope_fn=None, settle_fn=None, log=print, clock=time.time) -> str:
+             resume_launch=None, refresh_units=None, scope_fn=None, settle_fn=None, ownership_fn=None, log=print, clock=time.time) -> str:
     """Check, stage and (only when the gate allows) switch. Returns the action taken.
 
     ``facts(installed)`` -> dict(running_commit, primaries, playback, handoff_ok, transfers);
@@ -1056,6 +1065,10 @@ def run_once(installed: Path, *, stage_root: Path, facts, flip, apply, enabled: 
     if not enabled:
         log("SmoothCast update: automatic updates are disabled; enable them in Preferences.")
         return "none"                      # consent covers checks and staging, not only activation
+    if not (ownership_fn or _source_update_allowed)(Path(installed)):
+        log("SmoothCast update: this install is managed by apt, so the source updater leaves it "
+            "alone. To update, run: sudo apt update && sudo apt install smoothcast")
+        return "none"                      # package-owned trees are never self-replaced (#5165)
     retire_old_releases(Path(installed))   # every cycle, not only after staging: old generations were piling up (9 GB)
     f = facts(Path(installed))
     # A selected idle generation is not yet a running build. Complete the
