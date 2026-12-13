@@ -62,3 +62,21 @@ def test_empty_failure_identity_is_still_refused_by_policy(tmp_path):
     _junit(tmp_path, "browser-piece-1-" + CAND, {"a": "ok"})
     receipt = pe.build_receipt(_blocker(ids=()), CAND, RUN_NEW, str(tmp_path))
     assert "owner approval" in _refusal(_blocker(ids=()), receipt)
+
+
+def test_blocker_without_lane_or_sha_gets_no_receipt_instead_of_raising(tmp_path):
+    _junit(tmp_path, "browser-piece-1-" + CAND, {"a": "ok"})
+    no_lane = _blocker()
+    del no_lane["failure"]["lane"]
+    assert pe.build_receipt(no_lane, CAND, RUN_NEW, str(tmp_path)) is None
+    no_sha = _blocker()
+    del no_sha["sha"]
+    assert pe.build_receipt(no_sha, CAND, RUN_NEW, str(tmp_path)) is None
+
+
+def test_id_failing_in_any_same_lane_report_is_not_proved(tmp_path):
+    _junit(tmp_path, "browser-piece-1-" + CAND, {"a": "ok", "b": "ok"})
+    _junit(tmp_path, "browser-piece-2-" + CAND, {"a": "failure"})
+    receipt = pe.build_receipt(_blocker(), CAND, RUN_NEW, str(tmp_path))
+    assert receipt.passing_ids == {"t::b"}
+    assert _refusal(_blocker(), receipt)
