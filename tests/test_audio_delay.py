@@ -65,6 +65,21 @@ def test_get_and_put_are_per_film_bounded_and_clear_at_zero():
     assert len(cfg[ad.CONFIG_KEY]) == ad.MAX_ENTRIES and ad.get(cfg, f"/m/{ad.MAX_ENTRIES + 19}.mkv") == 50
 
 
+def test_reading_or_editing_one_film_never_rewrites_another_stored_offset():
+    """#5134: the user's stored offset changes only by their explicit edit of that film."""
+    cfg = {ad.CONFIG_KEY: {"/m/a.mkv": 150, "/m/b.mkv": -300}}
+    before = {k: dict(v) if isinstance(v, dict) else v for k, v in cfg.items()}
+    for _ in range(3):
+        assert ad.get(cfg, "/m/a.mkv") == 150 and ad.filters(ad.get(cfg, "/m/b.mkv"))
+        assert ad.get(cfg, "/m/unseen.mkv") == 0
+    assert cfg == before                                                    # reads are pure
+    ad.put(cfg, "/m/a.mkv", 200)
+    assert ad.get(cfg, "/m/b.mkv") == -300 and ad.get(cfg, "/m/a.mkv") == 200
+    out_of_range = {ad.CONFIG_KEY: {"/m/a.mkv": 99999}}
+    assert ad.get(out_of_range, "/m/a.mkv") == ad.LIMIT_MS                  # clamped on use...
+    assert out_of_range == {ad.CONFIG_KEY: {"/m/a.mkv": 99999}}             # ...never rewritten silently
+
+
 def test_config_loader_keeps_only_sane_per_film_delays():
     raw = {"audio_delay_by_file": {"/a.mkv": 300, "/b.mkv": -5000, "/c.mkv": 5001, "/d.mkv": 0,
                                    "/e.mkv": 1.5, "/f.mkv": "9", "": 100, 7: 100, "/g.mkv": True}}
