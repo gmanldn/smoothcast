@@ -199,6 +199,14 @@ def test_stalled_login_returns_to_usable_join_form(autojoin):
             if not autojoin:
                 form.locator("#name").fill("Slow join")
                 button.click()
+            if autojoin:
+                # A saved-name join re-probes and retries a stalled login by itself
+                # (lost responses are retried, #2279); the retry gets through.
+                expect(page.locator("#dashboard")).to_be_visible(timeout=20000)
+                assert len(login_attempts) == 2
+                context.close()
+                browser.close()
+                return
             expect(page.locator("#error")).to_contain_text("timed out", timeout=15000)  # product aborts at 5 s; allow a loaded runner
             expect(form).to_be_visible()
             expect(button).to_be_enabled()
