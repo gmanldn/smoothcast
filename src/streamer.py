@@ -331,7 +331,7 @@ def _audio_snapshot(audio: settings.AudioSettings) -> dict:
 def _saved_eq_bands(state) -> list | None:
     try:
         bands = json.loads(getattr(state, "eq_bands", "") or "null")
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     return bands if isinstance(bands, list) else None
 
