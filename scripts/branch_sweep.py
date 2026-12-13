@@ -61,12 +61,12 @@ def _out(repo: str, *args: str) -> str:
 
 def remote_heads(repo: str, remote: str = "origin") -> dict[str, str]:
     """Map short branch name -> sha for every head on *remote* (as fetched)."""
-    rows = _out(repo, "for-each-ref", "--format=%(refname:short)\t%(objectname)",
+    rows = _out(repo, "for-each-ref", "--format=%(refname)\t%(objectname)",
                 f"refs/remotes/{remote}/").splitlines()
     heads: dict[str, str] = {}
     for row in rows:
         ref, _, sha = row.partition("\t")
-        name = ref.removeprefix(f"{remote}/")
+        name = ref.removeprefix(f"refs/remotes/{remote}/")  # full name: short form of origin/HEAD is "origin"
         if name and sha:
             heads[name] = sha
     return heads

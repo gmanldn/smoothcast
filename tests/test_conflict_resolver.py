@@ -8,6 +8,8 @@ import sys
 
 import pytest
 
+needs_tomllib = pytest.mark.skipif(sys.version_info < (3, 11), reason="pyproject merges need tomllib (3.11+)")
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
 import conflict_resolver as cr
 import integration_queue as q
@@ -52,6 +54,7 @@ def test_json_in_an_unknown_layout_or_invalid_text_is_left_alone():
 PYPROJECT = 'name = "x"\nmodules = [\n    "alpha",\n    "gamma",\n]\n'
 
 
+@needs_tomllib
 def test_pyproject_lists_both_sides_extended_are_unioned_in_order():
     ours = PYPROJECT.replace('    "gamma",\n', '    "beta",\n    "gamma",\n')
     theirs = PYPROJECT.replace('    "gamma",\n', '    "beta2",\n    "gamma",\n')
@@ -59,6 +62,7 @@ def test_pyproject_lists_both_sides_extended_are_unioned_in_order():
     assert merged == PYPROJECT.replace('    "gamma",\n', '    "beta",\n    "beta2",\n    "gamma",\n')
 
 
+@needs_tomllib
 def test_pyproject_both_adding_the_same_line_keeps_it_once():
     both = PYPROJECT.replace('    "gamma",\n', '    "beta",\n    "gamma",\n')
     assert cr.resolve("pyproject.toml", PYPROJECT, both, both) == both
@@ -104,6 +108,7 @@ def _commit(repo, files, message):
     return _git(repo, "rev-parse", "HEAD")
 
 
+@needs_tomllib
 def test_merge_tree_resolves_a_baseline_and_pyproject_conflict_end_to_end(repo):
     base_files = {"b.json": dump({"a": 1, "b": 1}), "pyproject.toml": PYPROJECT, "code.py": "x = 1\n"}
     root = _commit(repo, base_files, "root")
