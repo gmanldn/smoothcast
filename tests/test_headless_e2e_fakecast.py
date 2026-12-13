@@ -585,7 +585,8 @@ def test_guest_scrub_outside_the_retained_hls_window_restarts_there_and_plays(au
 
     def encoded() -> float:
         for line in _stream_facts(service).get("progress", []):
-            if line.startswith("out_time="):
+            # ffmpeg reports "out_time=N/A" until it has encoded its first frame.
+            if line.startswith("out_time=") and line.count(":") == 2:
                 hours, minutes, seconds = line.split("=", 1)[1].split(":")
                 return int(hours) * 3600 + int(minutes) * 60 + float(seconds)
         return 0.0
