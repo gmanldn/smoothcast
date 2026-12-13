@@ -16,6 +16,8 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = ROOT / "packaging" / "SmoothCast.spec"
 ICONS = ROOT / "build" / "pyinstaller" / "icons"
+sys.path.insert(0, str(ROOT / "src"))
+from version import __version__ as CANONICAL_VERSION  # noqa: E402
 
 
 class BuildError(RuntimeError):
@@ -78,13 +80,80 @@ def build() -> None:
     print("SmoothCast PyInstaller packaging and headless artefact checks passed.")
 
 
+def build_debian_package(*, dependencies: str, maintainer: str,
+                         copyright_notice: Path, output: Path) -> Path:
+    """Build the verified native payload and assemble an unsigned Debian package.
+
+    Dependencies and maintainer identity are explicit inputs because they must
+    come from a reviewed Debian runtime audit and owner-approved contact.
+    """
+    if sys.platform != "linux":
+        raise BuildError("Debian packages must be built on native Debian Linux")
+    revision = subprocess.run(
+        ["git", "rev-parse", "--verify", "HEAD"], cwd=ROOT,
+        check=True, capture_output=True, text=True,
+    ).stdout.strip()
+    if not re.fullmatch(r"[0-9a-f]{40}", revision):
+        raise BuildError("Cannot identify the full Git source revision")
+    clean = subprocess.run(
+        ["git", "diff-index", "--quiet", "HEAD", "--"], cwd=ROOT,
+        check=False,
+    )
+    if clean.returncode == 1:
+        raise BuildError("Refusing Debian packaging from a modified tracked source tree")
+    if clean.returncode != 0:
+        raise BuildError("Cannot verify whether the tracked source tree is clean")
+
+    build()
+    from ci.build_debian_deb import build as assemble_debian
+
+    package = assemble_debian(
+        ROOT / "dist" / "SmoothCast", output,
+        version=CANONICAL_VERSION, dependencies=dependencies,
+        copyright_notice=copyright_notice, maintainer=maintainer,
+        source_sha=revision,
+    )
+    print(f"Built unsigned Debian package: {package}")
+    return package
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="Only verify build dependencies")
+    parser.add_argument("--debian", action="store_true", help="Build a native Debian 13 amd64 package")
+    parser.add_argument(
+        "--debian-dependencies",
+        help="reviewed Debian Depends field from the native runtime/linkage audit",
+    )
+    parser.add_argument(
+        "--debian-maintainer",
+        help="owner-approved Debian maintainer identity, e.g. 'Name <email@example.org>'",
+    )
+    parser.add_argument(
+        "--debian-copyright", type=Path, default=ROOT / "LICENSE",
+        help="reviewed Debian copyright notice (default: LICENSE)",
+    )
+    parser.add_argument(
+        "--debian-output", type=Path, default=ROOT / "dist",
+        help="output directory for the .deb (default: dist)",
+    )
     options = parser.parse_args(argv)
     try:
+        if options.debian and options.check:
+            raise BuildError("--check cannot be combined with --debian")
+        if options.debian and (not options.debian_dependencies or not options.debian_maintainer):
+            raise BuildError("--debian requires reviewed --debian-dependencies and --debian-maintainer")
+        if not options.debian and any((options.debian_dependencies, options.debian_maintainer)):
+            raise BuildError("Debian metadata options require --debian")
         check_environment()
-        if not options.check:
+        if options.debian:
+            build_debian_package(
+                dependencies=options.debian_dependencies,
+                maintainer=options.debian_maintainer,
+                copyright_notice=options.debian_copyright,
+                output=options.debian_output,
+            )
+        elif not options.check:
             build()
         else:
             print("Native PyInstaller build prerequisites are available.")
