@@ -13,7 +13,7 @@ the user's live X11/Wayland display or desktop DBus.
 **[Test-impact preflight and matrix](../TEST_IMPACT.md):** declare unit/regression/
 mutation/smoke dispositions per affected component. Reuse dependency-keyed
 positive evidence only as allowed; never stale/negative results as passes.
-The object-only validator and the serial coordinator's exact-source declaration audit are non-gating; they report structure and self-reported evidence, not qualification. The [review tripwires](../TEST_IMPACT.md#review-tripwires) audit also runs in the coordinator; address findings with evidence, never manufacture success.
+The object-only validator and the coordinator's declaration audit are non-gating: they report structure and self-reported evidence, not qualification. The [review tripwires](../TEST_IMPACT.md#review-tripwires) audit also runs there; answer findings with evidence.
 
 **Owner policy (28 Nov 2026):** lazy scheduling, not coverage/evidence.
 Link behaviour to regressions (ideally red then green); run headless or record
@@ -122,7 +122,7 @@ subtitles and errors. Retain failing logs, reproducible commands and untested co
 
 ## Host test permit (#3271)
 
-All pytest runs take a host-wide permit weighted by worker count. Wait timeout (default 900 s) exits 3 UNVERIFIED. Never bypass for heavy runs; nested opt-out is host-load gated. See [TESTING.md](../TESTING.md#host-test-permits-3271-3444).
+All pytest runs take a host-wide permit weighted by worker count; a wait timeout exits 3 UNVERIFIED. Never bypass it. See [TESTING.md](../TESTING.md#host-test-permits-3271-3444).
 
 ## Never disturb the live node or an active stream
 
