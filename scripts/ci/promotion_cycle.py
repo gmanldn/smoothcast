@@ -75,10 +75,12 @@ def decide(sha: str, version: str, previous_tip: str, previous_version: str) -> 
 
 def ensure_candidate(refs: Refs, name: str, sha: str) -> str:
     """Create-only. Returns "created" or "exists"; a different commit conflicts."""
-    if refs.create(name, sha):
-        return "created"
-    if refs.get(name) == sha:
-        return "exists"
+    created = refs.create(name, sha)
+    observed = refs.get(name)
+    if observed == sha:
+        return "created" if created else "exists"
+    if observed is None:
+        raise CandidateConflict(f"{name} is missing after candidate creation; readback unconfirmed")
     raise CandidateConflict(f"{name} already names a different commit")
 
 
@@ -117,11 +119,19 @@ def complete(decision: Decision, refs: Refs, release: Optional[Callable[[str], O
     A conflicting candidate ref stops here; nothing is released, so admission
     stays closed until recovery.
     """
+    if refs.get(TEST) != decision.sha:
+        return Outcome(False, decision, "test does not name the exact qualified SHA",
+                       needs_recovery=True)
     if decision.candidate:
         try:
             ensure_candidate(refs, decision.candidate, decision.sha)
         except CandidateConflict as exc:
             return Outcome(False, decision, str(exc), needs_recovery=True)
+        # Ref creation is a separate remote mutation; test must still name the
+        # same snapshot before we clear a durable reservation or CI_BLOCKED.
+        if refs.get(TEST) != decision.sha:
+            return Outcome(False, decision, "test moved during candidate finalisation",
+                           needs_recovery=True)
     resolved = release(decision.sha) if release else None
     return Outcome(True, decision, "promoted", candidate=decision.candidate, resolved_ticket=resolved)
 
