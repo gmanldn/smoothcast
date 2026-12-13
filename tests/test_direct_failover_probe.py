@@ -126,6 +126,7 @@ def cast_worker(status="rejected", *, path="/film.mp4", cfg_extra=None, offset=0
         normalize_rotation=streamer.normalize_rotation,
         eq_filters=streamer.eq_filters,
         master_strip_filters=streamer.master_strip_filters,
+        # The real streamer function: cast_path reads it (#7033) when routing a direct cast.
         master_audio_active=streamer.master_audio_active,
         media_tools=SimpleNamespace(resolve_media_tool=lambda _name: "ffmpeg"),
         schedule_music_analysis=lambda *_args: False,
