@@ -45,6 +45,31 @@ def _read_marker(stage_root):
         return None
 
 
+_PANE_KEY = __import__("re").compile(r"(?:\*|[A-Za-z0-9_]{1,32})\Z")
+_PANE_HASH = __import__("re").compile(r"[0-9a-f]{12}\Z")
+
+
+def candidate_panes_for(stage_root, commit: str) -> dict | None:
+    """The staged build's published ``{schema, panes}`` for exactly ``commit``, else None.
+
+    Display data for the not-joined page's silent roll; same bounds the writer enforces
+    (at most 6 panes, 12-hex fingerprints). Malformed or foreign data is dropped, never fixed.
+    """
+    data = _read_marker(stage_root)
+    if not isinstance(data, dict) or data.get("commit") != commit:
+        return None
+    found = data.get("candidate_panes")
+    if not isinstance(found, dict):
+        return None
+    schema, panes = found.get("schema"), found.get("panes")
+    if type(schema) is not int or not isinstance(panes, dict) or not 0 < len(panes) <= 6:
+        return None
+    if not all(isinstance(k, str) and _PANE_KEY.match(k) and isinstance(v, str) and _PANE_HASH.match(v)
+               for k, v in panes.items()):
+        return None
+    return {"schema": schema, "panes": dict(panes)}
+
+
 def candidate_label_for(stage_root, commit: str) -> str | None:
     """Staged candidate's identity label: the recorded marker, else composed from the checkout.
 
