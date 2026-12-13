@@ -269,13 +269,16 @@ def audio_filters(profile: str, gain_db: float = 0.0,
     quiet dialogue above the compressor threshold, while negative values
     attenuate an over-loud soundtrack before compression. Both signs must be
     applied; dropping attenuation would leave a trimmed track too loud.
-    ``original`` stays untouched and never gets gain. An explicit EBU R128
-    loudness choice is appended last (after the limiter) for all profiles.
+    ``original`` stays untouched and never gets gain. A neutral explicit
+    compressor bypasses the legacy chain and its input gain; None alone
+    selects the legacy compressor. An explicit EBU R128 loudness choice is
+    appended last (after the limiter) for all profiles.
     """
     filters = list(AUDIO_FILTERS.get(profile) or [])
     if profile == "dialogue" and compressor is not None:
-        custom = audio_chain.from_settings(compressor=compressor)  # limiter last (#6225)
-        filters = custom or filters  # a neutral setting keeps the multiband chain
+        # None selects the legacy profile; an explicit empty Custom chain means
+        # bypass, not a request to resurrect the legacy multiband compressor.
+        filters = audio_chain.from_settings(compressor=compressor)  # limiter last (#6225)
     if filters and gain_db is not None and float(gain_db) != 0:
         filters = [f"volume={float(gain_db):g}dB"] + filters
     filters += loudness.filter_args(loudness_mode)
