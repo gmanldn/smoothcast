@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
+import subprocess
 
 import pytest
 
@@ -115,3 +117,90 @@ def test_markup_is_local_only_and_accessible():
 def test_no_room_or_receiver_modules_used():
     source = open(portal_local_audio.__file__, encoding="utf-8").read()
     assert not re.search(r"import (cast_session|streamer|dlna|startup_cleanup)", source)
+
+
+# Deterministic delayed AudioContext resume: no autoplay-policy or wall-clock races.
+RACE_HARNESS = r"""
+const assert=require("node:assert/strict");
+const nodes={},add=id=>nodes[id]={value:"",textContent:"",disabled:false,checked:false,hidden:false,open:true,
+  listeners:{},addEventListener(k,fn){(this.listeners[k]||=[]).push(fn)},emit(k){for(const fn of this.listeners[k]||[])fn()}};
+for(const id of ["localPreviewVideo","localListening","localListenPreset","localListenTrim","localListenBalance",
+  "localListenBypass","localListenReset","localListenTrimText","localListenBalanceText","localListenMeter",
+  "localListenReadout","localListenClip","localListenStatus"])add(id);
+const video=nodes.localPreviewVideo;
+video.currentSrc="https://test.invalid/a.mp4";video.paused=true;
+video.getAttribute=()=>video.currentSrc;video.hasAttribute=()=>!!video.currentSrc;
+const document={getElementById:id=>nodes[id],hidden:false,addEventListener(){}};
+const location={href:"https://test.invalid/",origin:"https://test.invalid"};
+let contexts=[],attached=0,closed=0,graphs=0,intervals=0,timeoutId=0,cleared=0;
+function node(){return {gain:{value:1},pan:{value:0},connect(){},disconnect(){}}}
+class AudioContext{
+  constructor(){this.state="suspended";this.sampleRate=48000;this.destination=node();contexts.push(this)}
+  resume(){return new Promise(resolve=>{this.finish=()=>{this.state="running";resolve()}})}
+  close(){closed++;this.state="closed";return Promise.resolve()}
+  suspend(){this.state="suspended";return Promise.resolve()}
+  createMediaElementSource(){attached++;if(attached>1)throw Error("duplicate source");return node()}
+  createAnalyser(){return {...node(),fftSize:0}}
+  createGain(){graphs++;return node()}
+  createIIRFilter(){return node()}
+  createStereoPanner(){return node()}
+  addEventListener(){}
+}
+const window={AudioContext,addEventListener(){}};
+const setTimeout=()=>++timeoutId,clearTimeout=()=>{cleared++};
+const setInterval=()=>++intervals,clearInterval=()=>{};
+SCRIPT
+"""
+
+
+def _race_node(scenario):
+    if not shutil.which("node"):
+        pytest.skip("node is not installed")
+    script = portal_local_audio.SCRIPT.replace("__PRESETS__", portal_local_audio._presets_json())
+    result = subprocess.run(["node", "-"], input=RACE_HARNESS.replace("SCRIPT", script) + scenario,
+                            capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+
+
+def test_concurrent_local_controls_share_one_context_and_latest_graph():
+    _race_node(r"""
+(async()=>{
+const L=window.scLocalListening;
+const a=L.apply({trim:1}),b=L.apply({trim:2}),c=L.apply({trim:3});
+nodes.localListening.emit("toggle");
+assert.equal(contexts.length,1,"single context");assert.equal(attached,0);
+contexts[0].finish();await Promise.all([a,b,c]);
+assert.equal(attached,1,"attached once");assert.equal(closed,0);assert.equal(graphs,1,"single graph");
+assert.equal(L.state().trim,3);assert.equal(L.graph().processing,true);
+assert.equal(intervals,0,"paused source does not start the meter");
+assert.equal(cleared,1,"resume deadline is cancelled");
+video.paused=false;video.emit("playing");assert.equal(intervals,1,"meter on playing");
+const d=L.apply({trim:4}),e=L.apply({trim:5});await Promise.all([d,e]);
+assert.equal(contexts.length,1);assert.equal(graphs,2,"only latest edit rewires");
+})().catch(error=>{throw error})
+""")
+
+
+def test_replaced_source_during_resume_never_attaches_old_context():
+    _race_node(r"""
+(async()=>{
+const L=window.scLocalListening,pending=L.apply({trim:3});
+video.currentSrc="https://test.invalid/b.mp4";video.emit("emptied");video.emit("loadstart");
+contexts[0].finish();await pending;
+assert.equal(attached,0);assert.equal(closed,1);assert.equal(L.graph().failed,"");
+const next=L.apply({trim:4});contexts[1].finish();await next;
+assert.equal(attached,1);assert.equal(contexts.length,2);assert.equal(L.state().trim,4);
+})().catch(error=>{throw error})
+""")
+
+
+def test_analyser_failure_before_attachment_preserves_unrouted_media():
+    _race_node(r"""
+(async()=>{
+const L=window.scLocalListening,pending=L.apply({trim:3});
+contexts[0].createAnalyser=()=>{throw Error("analyser failed")};
+contexts[0].finish();await pending;
+assert.equal(attached,0);assert.equal(closed,1);assert.equal(L.graph().ctx,false);
+assert.match(L.graph().failed,/would not start/);
+})().catch(error=>{throw error})
+""")
