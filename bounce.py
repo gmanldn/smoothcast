@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Bring this checkout to the latest develop build without interrupting playback (#626).
+"""Bring this checkout to the latest develop build through a safe handoff (#626).
 
-An explicit, operator-triggered update for a source checkout (installed nodes self-update via
-setup/auto_update.py; see docs/BOUNCE.md). It never runs on ordinary launch, never
-touches ``main``, never overwrites a dirty or diverged checkout and never stops
-a running SmoothCast: a live primary keeps its code and its media, and the new
-build is simply ready for the next start. With no primary running it starts the
-canonical launcher (``sc.py``). Preserving a live stream across a restart is a
-separate, qualified step that this tool does not fake.
+This explicit operator action never runs on ordinary launch, touches ``main``,
+or overwrites a dirty or diverged checkout. If the active stream is a qualified
+direct/HLS cast with independently verified workers, it stages a trusted build,
+asks the primary to quit cooperatively, then restarts the controls. Unknown or
+process-owned playback and transfers defer safely. It never kills a process or
+sends receiver STOP/LOAD/seek commands. Real-stream continuity remains
+unverified; see docs/BOUNCE.md. With no primary running it starts the canonical
+launcher (``sc.py``). Installed nodes use setup/auto_update.py instead.
 
     python3 bounce.py [--dry-run] [--local] [--restart]
 """
