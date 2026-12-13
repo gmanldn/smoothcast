@@ -363,6 +363,7 @@ py-modules = [
     "mini_player",
     "mix_history",
     "mix_projects",
+    "mix_sharing",
     "movie_poll",
     "mp4_index",
     "mpris_host_adapter",
