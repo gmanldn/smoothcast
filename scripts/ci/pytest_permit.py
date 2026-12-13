@@ -307,6 +307,9 @@ def _proc_age(pid: int) -> int | None:
         return None
 
 
+_WRAPPERS = frozenset({"bash", "sh", "dash", "zsh", "timeout", "env"})
+
+
 def busy_report(limit: int = 3, proc="/proc") -> str:
     """Who is running pytest on this host, oldest first: what a timed-out run reports.
 
@@ -325,7 +328,8 @@ def busy_report(limit: int = 3, proc="/proc") -> str:
         except OSError:
             continue
         line = " ".join(argv).strip()
-        if "-m pytest" not in line or "xdist running" in line or line.startswith(("bash", "/bin/bash", "timeout")):
+        launcher = os.path.basename(argv[0]) if argv and argv[0] else ""
+        if "-m pytest" not in line or "xdist running" in line or launcher in _WRAPPERS:
             continue
         age = _proc_age(pid)
         rows.append((-(age or 0), pid, line))
