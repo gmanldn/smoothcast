@@ -937,7 +937,7 @@ def test_room_media_delete_converges_across_browsers_and_reload(guest_room, tmp_
             # The other participant converges through the normal refresh, no reload.
             alice.locator('nav a[href="#homePanel"]').first.click()
             alice.locator('nav a[href="#mediaPanel"]').first.click()
-            expect(alice.locator("#mediaList")).not_to_contain_text("Film.mkv", timeout=20000)
+            expect(alice.locator("#mediaList")).not_to_contain_text("Film.mkv", timeout=35000)  # converges on the 20 s Media refresh (page reuse #6122)
             for page in pages:
                 page.reload(wait_until="domcontentloaded")
                 page.locator('nav a[href="#mediaPanel"]').first.click()
