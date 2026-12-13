@@ -162,6 +162,10 @@ const earlier=press("audioDelayEarlier");
 const eqPreset=mirror("eq_preset");eqPreset.options=["flat","speech","warm_vocal","custom"].map(value=>({value}));
 const eqBands=mirror("eq_bands"),eqBypass=mirror("eq_bypass",{type:"checkbox"});
 const eqEditor=add("audioEqEditor");
+const eqGraph=add("audioEqPlot",{getBoundingClientRect:()=>({left:0,top:0,width:600,height:120}),
+  setPointerCapture:()=>{},setAttribute(k,v){this.attrs=this.attrs||{};this.attrs[k]=v}});
+for(let i=0;i<10;i++){const node=add("audioEqNode"+i,{hidden:true});node.toggleAttribute=(k,v)=>{node.hidden=v};node.setAttribute=(k,v)=>{node.attrs=node.attrs||{};node.attrs[k]=v}}
+const eqPointer=(type,x,y,id=1)=>{for(const fn of eqGraph.listeners[type]||[])fn({type,clientX:x,clientY:y,pointerId:id,button:0,preventDefault(){}})};
 eqEditor.dataset.presets=JSON.stringify({flat:[["highpass",20,0,0.7,true],["peak",1000,0,1,true]],
   speech:[["highpass",80,0,0.7,true],["peak",2500,3,1.2,true]],warm_vocal:[["peak",250,1.5,1,true]]});
 eqEditor.dataset.types=JSON.stringify({highpass:"High-pass",lowpass:"Low-pass",peak:"Bell",lowshelf:"Low shelf",highshelf:"High shelf"});
@@ -670,3 +674,46 @@ assert.equal(factory.hidden,false,"factory shown");assert.equal(custom.hidden,tr
 host.hidden=true;window.scAudioTabSync();flush();assert.equal(factory.hidden,true);
 assert.match(readout.textContent,/Waiting/);
 """)
+
+
+def test_eq_pointer_handles_preview_then_save_one_curve_and_fence_cancellation():
+    _node(r"""
+const realPreset=add("hostSetting-eq_preset",{value:"custom"}),realBypass=add("hostSetting-eq_bypass",{type:"checkbox",checked:false});
+const saved="peak 1000 0 1 on | highpass 100 0 0.7 on | peak 2000 0 1 off | peak 3000 0 1 off | peak 4000 0 1 off | peak 5000 0 1 off";
+const realBands=add("hostSetting-eq_bands",{value:saved});
+const curve=(id)=>{const el=add(id);el.setAttribute=(k,v)=>{el.attrs=el.attrs||{};el.attrs[k]=v};el.toggleAttribute=(k,v)=>{el.hidden=v};return el};
+const custom=curve("audioEqCustomCurve"),flat=curve("audioEqBypassCurve");
+add("audioEqCurves",{children:[custom,flat]});add("audioEqReadout");
+host.hidden=false;window.scAudioTabSync();flush();
+const x=600*Math.log10(1000/20)/3;
+assert.equal(nodes.audioEqNode0.hidden,false);assert.equal(nodes.audioEqNode2.hidden,true);
+eqPointer("pointerdown",x,60);eqPointer("pointermove",x+60,36);flush();
+assert.match(nodes.audioEqReadout.textContent,/Preview · band 1 · 1995.3 Hz · 6 dB/);
+assert.equal(realBands.events.length,0);assert.equal(realBands.value,saved);
+eqPointer("pointerup",x+60,36);flush();
+assert.equal(realBands.events.length,1);assert.match(realBands.value,/^peak 1995.3 6 1 on/);
+realBands.value=saved;window.scAudioTabSync();flush();
+eqPointer("pointerdown",x,60);eqPointer("pointermove",x+10,30);eqPointer("pointercancel",x+10,30);flush();
+assert.equal(realBands.events.length,1);assert.equal(realBands.value,saved);
+eqPointer("pointerdown",x,60);realBands.value=saved.replace("1000 0","1000 3");
+eqPointer("pointerup",x+60,36);flush();assert.equal(realBands.events.length,1);
+realBands.value=saved;window.scAudioTabSync();flush();
+eqPointer("pointerdown",x,60);host.hidden=true;eqPointer("pointerup",x+60,36);flush();assert.equal(realBands.events.length,1);
+host.hidden=false;window.scAudioTabSync();flush();
+eqPointer("pointerdown",x,60);dash.attrs["data-room-blade"]="videoPanel";eqPointer("pointerup",x+60,36);assert.equal(realBands.events.length,1);
+dash.attrs["data-room-blade"]="audioPanel";window.scAudioTabSync();flush();
+eqPointer("pointerdown",x,60);eqPointer("pointerup",x,60);flush();assert.equal(realBands.events.length,1);
+const hp=600*Math.log10(100/20)/3;
+eqPointer("pointerdown",hp,60);eqPointer("pointerup",hp+100,0);flush();
+assert.equal(realBands.events.length,2);assert.match(realBands.value,/highpass 316.2 0 0.7 on/);
+realBypass.checked=true;window.scAudioTabSync();flush();
+assert.equal(nodes.audioEqNode0.hidden,true);eqPointer("pointerdown",x,60);eqPointer("pointerup",x+60,36);assert.equal(realBands.events.length,2);
+""")
+
+
+def test_eq_graph_has_one_numbered_handle_per_band_and_keyboard_guidance():
+    import parametric_eq as eq
+
+    plot = audio._eq_plot()
+    assert len(re.findall(r'id="audioEqNode\d+"', plot)) == eq.MAX_BANDS
+    assert "keyboard entry or Q" in plot
