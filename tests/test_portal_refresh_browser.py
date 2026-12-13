@@ -326,9 +326,10 @@ def test_launcher_heartbeat_recovers_after_missing_config_field(tmp_path, monkey
                 return True
 
             guard = lease.single_open(open_tab, marker=marker, env={})
-            assert guard(origin + "/")
+            with page.expect_response(lambda response: response.url.endswith("/api/config")
+                                      and bool(response.request.headers.get("x-smoothcast-launch-tab"))):
+                assert guard(origin + "/")
             page.wait_for_function("() => !!sessionStorage.getItem('sc_launcher_tab')")
-            page.wait_for_timeout(500)
             assert missed
             page.evaluate("window.scLauncherRecoverySentinel = true")
             assert guard(origin + "/")
