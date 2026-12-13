@@ -106,8 +106,10 @@ function build(ctx,s){
   return {input,output:tail};
 }
 let state={...NEUTRAL},ctx=null,src=null,tap=null,chain=null,timer=0,failed="";
+let starting=null,sourceEpoch=0,editRevision=0;
+function sourceIdentity(){return video.currentSrc||video.getAttribute("src")||""}
 function sameOrigin(){
-  try{const u=video.currentSrc||video.getAttribute("src");return !!u&&new URL(u,location.href).origin===location.origin}catch(_){return false}
+  try{const u=sourceIdentity();return !!u&&new URL(u,location.href).origin===location.origin}catch(_){return false}
 }
 function note(text){if(status.textContent!==text)status.textContent=text}
 function stopMeter(text){
@@ -127,25 +129,45 @@ function wire(){
     chain=null;sync();
   }
 }
-async function ensure(){
-  if(src)return true;
-  if(failed)return false;
+function ensure(){
+  if(src)return Promise.resolve(true);
+  if(starting)return starting;
+  if(failed)return Promise.resolve(false);
+  // One context and one MediaElementSource per element, even when resume
+  // yields while sliders, reset, or the details toggle are used repeatedly.
+  starting=startContext().finally(()=>{starting=null});
+  return starting;
+}
+async function startContext(){
   const Ctor=window.AudioContext||window.webkitAudioContext;
   if(!Ctor){failed="this browser has no Web Audio";sync();return false}
   if(!video.hasAttribute("src")){return false}
   if(!sameOrigin()){failed="this source is not same-origin, so the browser would mute it";sync();return false}
   let c=null;
+  const epoch=sourceEpoch,identity=sourceIdentity();
   try{
     c=new Ctor({latencyHint:"playback"});
-    if(c.state!=="running")await Promise.race([c.resume(),new Promise(r=>setTimeout(r,800))]);
-    // Never re-route the element until the context is verified running: no silent output.
+    if(c.state!=="running"){
+      let deadline;
+      try{await Promise.race([c.resume(),new Promise(r=>{deadline=setTimeout(r,800)})])}
+      finally{clearTimeout(deadline)}
+    }
+    // Source replacement or pagehide during resume invalidates this attempt.
+    // Check before creating the irreversible media-element source.
+    if(epoch!==sourceEpoch||identity!==sourceIdentity()||!sameOrigin()||!video.hasAttribute("src")){
+      await c.close();return false;
+    }
     if(c.state!=="running")throw new Error("blocked");
-    const s=c.createMediaElementSource(video),a=c.createAnalyser();a.fftSize=2048;
+    // Allocate the analyser first; a failure must not leave the video captured.
+    const a=c.createAnalyser();a.fftSize=2048;
+    const s=c.createMediaElementSource(video);
     ctx=c;src=s;tap=a;
   }catch(error){
-    try{c&&c.close()}catch(_){}
-    ctx=src=tap=null;
-    failed="the browser would not start audio processing here";sync();return false;
+    try{if(c)await c.close()}catch(_){}
+    if(epoch===sourceEpoch&&identity===sourceIdentity()){
+      failed="the browser would not start audio processing here";sync();
+    }
+    return false;
   }
   ctx.addEventListener("statechange",()=>{if(ctx&&ctx.state==="suspended"&&!video.paused)ctx.resume().catch(()=>{})});
   wire();return true;
@@ -160,7 +182,9 @@ function meterTick(){
   readout.textContent="Peak "+f(pdb)+" dBFS · RMS "+f(rdb)+" dBFS (short-term)";
   clipLamp.hidden=!(peak>=1);
 }
-function startMeter(){if(!timer&&tap&&box.open&&!document.hidden)timer=setInterval(meterTick,100)}
+function startMeter(){
+  if(!timer&&tap&&box.open&&!document.hidden&&!video.paused&&ctx?.state==="running")timer=setInterval(meterTick,100);
+}
 function sync(){
   const hasSrc=video.hasAttribute("src"),blocked=!!failed;
   for(const n of [presetSel,trimIn,balIn,bypassIn,resetBtn])n.disabled=blocked||!hasSrc;
@@ -172,8 +196,14 @@ function sync(){
   else note(HELP);
 }
 async function apply(next){
+  const revision=++editRevision,epoch=sourceEpoch;
   state=clampState(next);sync();
-  if(await ensure()){wire();startMeter()}
+  const alreadyAttached=!!src;
+  if(await ensure()&&revision===editRevision&&epoch===sourceEpoch){
+    // startContext already wired the newest state after resume.
+    if(alreadyAttached)wire();
+    startMeter();
+  }
 }
 presetSel.addEventListener("change",()=>void apply({...state,preset:presetSel.value}));
 trimIn.addEventListener("input",()=>void apply({...state,trim:trimIn.value}));
@@ -186,11 +216,15 @@ box.addEventListener("toggle",()=>{
 });
 document.addEventListener("visibilitychange",()=>{if(document.hidden)stopMeter();else startMeter()});
 // Source replaced or removed: no source, nothing to process; the graph stays for the element.
-video.addEventListener("emptied",()=>{stopMeter();if(ctx&&ctx.state==="running")ctx.suspend().catch(()=>{});sync()});
-video.addEventListener("loadstart",()=>{sync();if(ctx&&ctx.state==="suspended")ctx.resume().catch(()=>{failed="audio could not resume; reload the page to restore sound";sync()});startMeter()});
+video.addEventListener("emptied",()=>{sourceEpoch++;stopMeter();if(ctx&&ctx.state==="running")ctx.suspend().catch(()=>{});sync()});
+video.addEventListener("loadstart",()=>{
+  sourceEpoch++;sync();
+  if(ctx&&ctx.state==="suspended")ctx.resume().then(startMeter).catch(()=>{failed="audio could not resume; reload the page to restore sound";sync()});
+  else startMeter();
+});
 video.addEventListener("pause",()=>stopMeter(box.open&&ctx?"Paused · meter idle":IDLE));
 video.addEventListener("playing",startMeter);
-window.addEventListener("pagehide",()=>{stopMeter();if(ctx&&ctx.state==="running")ctx.suspend().catch(()=>{})});
+window.addEventListener("pagehide",()=>{sourceEpoch++;stopMeter();if(ctx&&ctx.state==="running")ctx.suspend().catch(()=>{})});
 window.scLocalListening={state:()=>({...state}),serialize,parse,clampState,coefficients,build,processing,apply,
   graph:()=>({ctx:!!ctx,processing:!!chain,failed})};
 sync();
