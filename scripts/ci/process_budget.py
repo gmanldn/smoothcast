@@ -133,9 +133,10 @@ def default_slots(available_mib: int | None = None, cpus: int | None = None) -> 
         except (OSError, ValueError, IndexError):
             available_mib = None
     cpus = cpus or os.cpu_count() or 1
-    # One heavy run per four CPUs (#5680): a 4-CPU host runs one large suite at a time and
-    # keeps cores for the micro lane, the app under test and the integrator.
-    cap = min(MAX_SLOTS, max(1, cpus // 4))
+    # One heavy run per two CPUs (#7361): only the snapshot cycle is single-file; agents'
+    # bounded runs proceed in parallel. Memory (WORKER_MIB each) and the overload gate in
+    # pytest_permit still bound the total.
+    cap = min(MAX_SLOTS, max(1, cpus // 2))
     if available_mib is not None:
         cap = min(cap, max(1, available_mib // WORKER_MIB))
     return max(1, cap)

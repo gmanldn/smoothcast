@@ -27,9 +27,11 @@ def test_memory_and_cpu_pressure_shrink_the_pool_but_never_below_one():
     assert pb.default_slots(available_mib=-5, cpus=64) == 1
     assert pb.default_slots(available_mib=pb.WORKER_MIB * 3 - 1, cpus=64) == 2
     assert pb.default_slots(available_mib=pb.WORKER_MIB * 3, cpus=64) == 3
-    assert pb.default_slots(available_mib=10**6, cpus=3) == 1   # CPU pressure alone also caps
-    assert pb.default_slots(available_mib=10**6, cpus=4) == 1   # one heavy run per four CPUs (#5680)
-    assert pb.default_slots(available_mib=10**6, cpus=8) == 2
+    assert pb.default_slots(available_mib=10**6, cpus=1) == 1   # CPU pressure alone also caps
+    assert pb.default_slots(available_mib=10**6, cpus=3) == 1
+    assert pb.default_slots(available_mib=10**6, cpus=4) == 2   # one heavy run per two CPUs (#7361)
+    assert pb.default_slots(available_mib=10**6, cpus=8) == 4
+    assert pb.default_slots(available_mib=pb.WORKER_MIB, cpus=8) == 1   # memory still caps
 
 
 def test_meminfo_is_read_and_unreadable_meminfo_falls_back_to_cpus(monkeypatch):
@@ -51,7 +53,7 @@ def test_meminfo_is_read_and_unreadable_meminfo_falls_back_to_cpus(monkeypatch):
         return real_open(path, *args, **kwargs)
 
     monkeypatch.setattr(builtins, "open", broken_open)
-    assert pb.default_slots(cpus=8) == 2
+    assert pb.default_slots(cpus=8) == 4
 
 
 def test_permits_are_exclusive_and_bounded_wait(tmp_path):
