@@ -439,8 +439,10 @@ def test_console_measured_bounds_at_reference_1672x941_and_forced_colours(tab):
     measured = page.evaluate("""() => {
       const rect = n => n.getBoundingClientRect().toJSON();
       const sec = id => rect(document.getElementById(id).closest('section'));
+      const eqEditor = document.getElementById('audioEqEditor');
       const cards = [...document.querySelectorAll('#audioPanel .audio-card:not([hidden])')].map(rect);
       return {eq: sec('audioToneHeading'), comp: sec('audioVoiceHeading'), master: sec('audioNowHeading'),
+        eqEditorRow: rect(eqEditor.closest('.audio-row')),
         settings: rect(document.getElementById('audioLanguageHeading').closest('.audio-settings')),
         cards, vw: document.documentElement.clientWidth,
         sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth,
@@ -449,6 +451,7 @@ def test_console_measured_bounds_at_reference_1672x941_and_forced_colours(tab):
     }""")
     eq, master, settings = measured["eq"], measured["master"], measured["settings"]
     assert measured["sideways"] <= 0 and not measured["clipped"], measured
+    assert measured["eqEditorRow"]["width"] >= eq["width"] - 48, measured
     assert 3.4 < eq["width"] / master["width"] < 5, measured  # approved 1203:289 is about 4.2
     assert settings["left"] <= eq["left"] + 2 and settings["right"] >= master["right"] - 2, measured
     assert measured["cards"]
