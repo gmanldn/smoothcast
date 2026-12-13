@@ -18,9 +18,11 @@ def passing_ids(junit_dir: str) -> dict:
     """Test ids proved passing per lane (skipped, failed and errored cases excluded)."""
     failed: dict = {}
     passed: dict = {}
-    for lane, ident, ok in pg.junit_cases(junit_dir):
+    incomplete: set = set()
+    for lane, ident, ok in pg.junit_cases(junit_dir, include_skipped=True, invalid_lanes=incomplete):
         (passed if ok else failed).setdefault(lane, set()).add(ident)
-    return {lane: ids - failed.get(lane, set()) for lane, ids in passed.items()}
+    return {lane: ids - failed.get(lane, set()) for lane, ids in passed.items()
+            if lane not in incomplete}
 
 
 def build_receipt(blocker: dict, candidate_sha: str, evidence_run: str,

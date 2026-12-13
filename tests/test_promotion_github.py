@@ -398,3 +398,24 @@ def test_read_jobs_tolerates_paginated_and_broken_files(tmp_path):
     good.write_text(json.dumps([{"jobs": [{"name": "a"}]}, {"jobs": [{"name": "b"}]}]))
     assert [j["name"] for j in pg._read_jobs(str(good))] == ["a", "b"]
     assert pg._read_jobs(str(tmp_path / "none")) == []
+
+
+def test_failure_id_overflow_never_becomes_a_partial_recovery_receipt(tmp_path):
+    _junit(tmp_path / f"verify-{A}-linux", "j.xml",
+           failing=tuple(f"test_{i}" for i in range(pg._MAX_IDS + 1)))
+    assert pg.failing_ids(str(tmp_path)) == {"verify": []}
+
+
+def test_exact_failure_id_budget_retains_complete_inventory(tmp_path):
+    ids = tuple(f"test_{i}" for i in range(pg._MAX_IDS))
+    _junit(tmp_path / f"verify-{A}-linux", "j.xml", failing=ids)
+    assert pg.failing_ids(str(tmp_path)) == {"verify": [f"t.mod::{i}" for i in ids]}
+
+
+@pytest.mark.parametrize("broken", ["<testsuite>", "<not-junit/>",
+                                  '<!DOCTYPE testsuite [<!ENTITY x "data">]><testsuite/>'])
+def test_malformed_same_lane_report_invalidates_known_failure_subset(tmp_path, broken):
+    directory = tmp_path / f"verify-{A}-linux"
+    _junit(directory, "j.xml", failing=("test_x",))
+    (directory / "z.xml").write_text(broken)
+    assert pg.failing_ids(str(tmp_path)) == {"verify": []}
