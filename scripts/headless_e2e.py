@@ -28,10 +28,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-import paths  # noqa: E402
+import paths
 
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
-import temp_base  # noqa: E402
+import temp_base
 
 PIN = "246810"
 BLOCKED_GI = 'raise ImportError("gi is blocked: the headless service must run without GTK")\n'
