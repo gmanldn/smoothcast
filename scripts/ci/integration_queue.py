@@ -240,7 +240,13 @@ def identity(sha):
 
 
 def commit_tree(tree, parents, message):
-    stamp = max(int(git("show", "-s", "--format=%ct", p)) for p in parents)
+    dates = git("show", "-s", "--format=%ct", "--no-walk=unsorted", *parents).splitlines()
+    if not parents or len(dates) != len(parents):
+        raise Refused("incomplete parent timestamps")
+    try:
+        stamp = max(int(date) for date in dates)
+    except ValueError as exc:
+        raise Refused("invalid parent timestamp") from exc
     env = dict(os.environ, GIT_AUTHOR_NAME="SmoothCast integration",
                GIT_AUTHOR_EMAIL="integration@users.noreply.github.com",
                GIT_COMMITTER_NAME="SmoothCast integration",
@@ -397,9 +403,13 @@ def refresh_ticket(branch, head):
     git("fetch", "--atomic", "--no-tags", "origin",
         "+refs/heads/develop:refs/remotes/origin/develop",
         f"+refs/heads/{branch}:{ticket_ref}")
-    if identity(git("rev-parse", ticket_ref)) != head:
+    refs = git("rev-parse", ticket_ref, "refs/remotes/origin/develop").splitlines()
+    if len(refs) != 2:
+        raise Refused("incomplete atomic fetch readback")
+    fetched_head, fetched_base = map(identity, refs)
+    if fetched_head != head:
         raise Refused("ticket head changed during fetch")
-    return identity(git("rev-parse", "origin/develop"))
+    return fetched_base
 
 
 def remote_base():
@@ -573,9 +583,10 @@ def exact_merge_readback(base, candidate, current):
     rows = git("rev-list", "--first-parent", "--reverse", "--parents",
                f"{base}..{current}").splitlines()
     first = rows[0].split() if rows else []
-    if (len(first) != 3 or first[1:] != [base, candidate]
-            or git("rev-parse", first[0] + "^{tree}") !=
-            git("rev-parse", candidate + "^{tree}")):
+    if len(first) != 3 or first[1:] != [base, candidate] or not SHA.fullmatch(first[0]):
+        raise MutationUncertain("published merge differs from certified base, parents or tree; stop integration")
+    trees = git("rev-parse", first[0] + "^{tree}", candidate + "^{tree}").splitlines()
+    if len(trees) != 2 or any(not SHA.fullmatch(tree) for tree in trees) or trees[0] != trees[1]:
         raise MutationUncertain("published merge differs from certified base, parents or tree; stop integration")
     return True
 
