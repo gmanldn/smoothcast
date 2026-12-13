@@ -152,8 +152,8 @@ def parse_version(source: str) -> tuple[int, int, int]:
     return parts["MAJOR"], parts["MINOR"], parts["PATCH"]
 
 
-def first_parent_peak(base: str) -> tuple[int, int, int]:
-    """Highest published SemVer, including versions lost by an invalid merge.
+def _current_and_peak(base: str) -> tuple[tuple[int, int, int], tuple[int, int, int]]:
+    """Current and highest published SemVer, including versions lost by an invalid merge.
 
     Inspect the first-parent version-changing revisions, not private branches.
     Batch object reads so thousands of allocations cost one process per chunk.
@@ -166,10 +166,10 @@ def first_parent_peak(base: str) -> tuple[int, int, int]:
         raise VersionHistoryError("invalid first-parent version history")
     blobs = set()
     # Metadata-only responses are bounded even for SHA-256 repositories:
-    # a missing-path row is at most 88 bytes, so 512 rows fit in 64 KiB.
-    # Larger batches avoid starting a new Git process every 100 releases.
-    for offset in range(0, len(rows), 512):
-        batch = rows[offset:offset + 512]
+    # a missing-path row is at most 88 bytes, so 2048 rows fit in 256 KiB.
+    # Only metadata is returned; keep the larger batch explicitly bounded.
+    for offset in range(0, len(rows), 2048):
+        batch = rows[offset:offset + 2048]
         # Path-limited history includes deletion commits. Resolve each
         # immutable tree entry independently without losing the whole batch
         # when an older commit genuinely has no canonical version file.
@@ -179,7 +179,7 @@ def first_parent_peak(base: str) -> tuple[int, int, int]:
                 ["git", "cat-file", "--batch-check=%(objectname) %(objecttype)"],
                 input=("\n".join(queries) + "\n").encode("ascii"),
                 capture_output=True, timeout=45, check=False)
-            if proc.returncode or len(proc.stdout) > 65536:
+            if proc.returncode or len(proc.stdout) > 262144:
                 raise VersionHistoryError("published version object lookup failed")
             found = proc.stdout.decode("ascii").splitlines()
         except (OSError, ValueError, UnicodeError, subprocess.SubprocessError) as exc:
@@ -199,7 +199,7 @@ def first_parent_peak(base: str) -> tuple[int, int, int]:
             blobs.add(blob)
     if not blobs:
         raise VersionHistoryError("no published version history")
-    peak = revision_version(base)
+    current = peak = revision_version(base)
     known = [_blob_versions[blob] for blob in blobs if blob in _blob_versions]
     if known:
         peak = max(peak, max(known))
@@ -233,12 +233,17 @@ def first_parent_peak(base: str) -> tuple[int, int, int]:
     if len(_blob_versions) + len(parsed) > _BLOB_VERSION_LIMIT:
         _blob_versions.clear()
     _blob_versions.update(parsed)
-    return peak
+    return current, peak
+
+
+def first_parent_peak(base: str) -> tuple[int, int, int]:
+    """Highest published SemVer after a fresh complete history observation."""
+    return _current_and_peak(base)[1]
 
 
 def recovery_version(base: str) -> tuple[int, int, int] | None:
     """A recovery may skip reused PATCH numbers, never a MAJOR or MINOR."""
-    current, peak = revision_version(base), first_parent_peak(base)
+    current, peak = _current_and_peak(base)
     if peak == current:
         return None
     if peak[:2] != current[:2] or peak[2] >= 2_147_483_647:

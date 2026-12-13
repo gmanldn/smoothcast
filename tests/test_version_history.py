@@ -468,7 +468,7 @@ if __name__ == "__main__":
 def test_high_water_metadata_lookup_batches_large_history_without_losing_rows(monkeypatch):
     import types
 
-    revisions = [f"{n:040x}" for n in range(1, 1026)]
+    revisions = [f"{n:040x}" for n in range(1, 4098)]
     blob = "a" * 40
     peak_blob = "b" * 40
     calls = []
@@ -484,7 +484,7 @@ def test_high_water_metadata_lookup_batches_large_history_without_losing_rows(mo
         assert args == ["git", "cat-file", "--batch-check=%(objectname) %(objecttype)"]
         queries = kwargs["input"].decode("ascii").splitlines()
         calls.extend(queries)
-        assert len(queries) <= 512
+        assert len(queries) <= 2048
         output = "".join(f"{peak_blob if q.startswith(revisions[-1] + ':') else blob} blob\n"
                          for q in queries)
         return types.SimpleNamespace(returncode=0, stdout=output.encode("ascii"))
@@ -497,13 +497,22 @@ def test_high_water_metadata_lookup_batches_large_history_without_losing_rows(mo
         assert guard.first_parent_peak(revisions[-1]) == (2, 8, 999)
         assert processes.call_count == 3
     assert calls == [f"{rev}:{guard.VERSION_FILE}" for rev in revisions]
+    # A common 1025-revision history previously required three lookups.
+    large_history = revisions
+    revisions = revisions[:1025]
+    calls.clear()
+    with mock.patch.object(guard.subprocess, "run", wraps=lookup) as processes:
+        assert guard.first_parent_peak(revisions[-1]) == (2, 8, 999)
+        assert processes.call_count == 1
+    assert calls == [f"{rev}:{guard.VERSION_FILE}" for rev in revisions]
 
     def truncated(args, **kwargs):
         result = lookup(args, **kwargs)
-        if kwargs["input"].startswith((revisions[-1] + ":").encode("ascii")):
+        if (revisions[-1] + ":").encode("ascii") in kwargs["input"]:
             result.stdout = b""
         return result
 
     monkeypatch.setattr(guard.subprocess, "run", truncated)
-    with unittest.TestCase().assertRaisesRegex(guard.VersionHistoryError, "incomplete published version history"):
-        guard.first_parent_peak(revisions[-1])
+    for revisions in (revisions, large_history):
+        with unittest.TestCase().assertRaisesRegex(guard.VersionHistoryError, "incomplete published version history"):
+            guard.first_parent_peak(revisions[-1])

@@ -53,12 +53,11 @@ def test_each_historical_version_blob_is_parsed_once_per_process(repo):
     assert first == 4                # three history blobs and the base itself
     assert vh.first_parent_peak(base) == (1, 2, 9)
     assert vh.recovery_version(base) == (1, 2, 10)
-    # Each later call parses only the base revision it was asked about
-    # (recovery_version reads it once more itself).
-    assert len(parses) == first + 3
+    # Both public entry points read the base only once per call.
+    assert len(parses) == first + 2
     newer = publish(8)
     assert vh.first_parent_peak(newer) == (1, 2, 9)
-    assert len(parses) == first + 3 + 2, "one new blob, plus the new base"
+    assert len(parses) == first + 2 + 2, "one new blob, plus the new base"
 
 
 def test_a_malformed_historical_version_is_refused_on_every_call_and_never_remembered(repo):
@@ -100,3 +99,20 @@ def test_the_memo_is_bounded(repo, monkeypatch):
     newer = publish(7)
     assert vh.first_parent_peak(newer) == (1, 2, 7)
     assert len(vh._blob_versions) == 1, "overflow drops the old entries instead of growing"
+
+
+def test_recovery_revalidates_base_on_every_call(repo, monkeypatch):
+    publish, _parses = repo
+    publish(9)
+    base = publish(7)
+    reads = []
+    real = vh.revision_version
+
+    def read(revision):
+        reads.append(revision)
+        return real(revision)
+
+    monkeypatch.setattr(vh, "revision_version", read)
+    assert vh.recovery_version(base) == (1, 2, 10)
+    assert vh.recovery_version(base) == (1, 2, 10)
+    assert reads == [base, base]
