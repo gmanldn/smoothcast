@@ -82,3 +82,18 @@ def test_rejects_forged_plan_and_nonregular_delta(history):
                           frozenset({"tests/test_link.py"})))
     with pytest.raises(CandidateError, match="non-regular"):
         build(repo, make_plan(repo, base, tip, tickets), tickets, already_staged=frozenset())
+
+
+def test_selected_change_to_the_canonical_version_source_is_refused(history):
+    repo, base, head, tickets = history
+    (repo / "src").mkdir()
+    (repo / "src/version.py").write_text('VERSION = "9.9.9"\n')
+    git(repo, "add", ".")
+    git(repo, "commit", "-qm", "owner release edit")
+    tip = git(repo, "rev-parse", "HEAD")
+    tickets = [replace(t, receipt=replace(t.receipt, snapshot=tip)) for t in tickets]
+    tickets.append(Ticket(4, tip, "f" * 64, frozenset({"src/version.py"}), frozenset(), True,
+                          Receipt(tip, tip, "f" * 64, 1, True),
+                          frozenset({"tests/test_version.py"})))
+    with pytest.raises(CandidateError, match="canonical version"):
+        build(repo, make_plan(repo, base, tip, tickets), tickets, already_staged=frozenset())
