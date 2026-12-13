@@ -11,15 +11,17 @@ browser for drill-down by folder (#3584). Run through
 from __future__ import annotations
 
 import time
+from pathlib import Path
 
 import pytest
 
-from browser_journeys import OPT_IN, SKIP_REASON, Guest, Room, chromium
+from browser_journeys import OPT_IN, SKIP_REASON, Guest, Room, chromium, wait_until
 
 pytestmark = [pytest.mark.e2e, pytest.mark.major_browser,
               pytest.mark.skipif(not OPT_IN, reason=SKIP_REASON)]
 
 FILMS, TRACKS = 5000, 3000
+QUEUE_KEY = "qh:" + "a" * 32
 
 
 class HouseLibrary:
@@ -97,6 +99,47 @@ def _rows(page) -> int:
 def _wait_rows(page, predicate: str) -> None:
     page.wait_for_function(f"() => {{ const n = document.querySelectorAll('#mediaList > li.media-item').length; return {predicate}; }}",
                            timeout=15000)
+
+
+class OneQueuedFilm:
+    """Resolve one synthetic Media row through the production queue-key path."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+
+    def entry(self, key):
+        return {"folder_id": "films"} if key == QUEUE_KEY else None
+
+    def resolve_path(self, key):
+        return self.path if key == QUEUE_KEY else None
+
+    def shared_roots(self):
+        return [self.path.parent]
+
+
+def test_media_add_to_up_next_commits_queue_without_starting_playback():
+    room = Room([])
+    library = HouseLibrary()
+    library.items[0]["id"] = QUEUE_KEY
+    source = Path(room.scratch) / "film-00000.mp4"
+    source.write_bytes(b"media fixture")
+    room.server.library_browser = library
+    room.app._library_indexer = OneQueuedFilm(source.resolve())
+    try:
+        with chromium() as browser:
+            ann = Guest(browser, room, "Ann", (1280, 900))
+            ann.open("mediaPanel")
+            _wait_rows(ann.page, "n === 120")
+            with ann.page.expect_response(lambda response: response.url.endswith("/api/action")) as response:
+                ann.page.locator('#mediaList button[aria-label^="Add Film 00000"]').click()
+            assert response.value.status in {200, 202}, response.value.text()
+            result = response.value.json()
+            assert result.get("ok") is True, result
+            wait_until(lambda: room.app.queue == [str(source.resolve())],
+                       "Media's Add to Up Next request to commit to the shared queue", pump=ann.page)
+            assert room.app.now_playing is None, "queueing from Media must not start playback"
+    finally:
+        room.close()
 
 
 @pytest.mark.parametrize("viewport", [(320, 800), (1280, 900)], ids=["phone-320", "desktop"])
