@@ -224,6 +224,15 @@ HOST_CONTROLS: dict[str, HostControl] = {
         "min": 0.0, "max": 12.0, "step": 1.0, "unit": "dB",
         "apply_timing": "Applies to a later cast once encoder support lands; saved only: not yet applied.",
     },
+    "audio_sync_ms": {
+        "group": "Audio",
+        "title": "Default lip-sync offset",
+        "description": "Planned default sound delay in ms (-5000 to 5000) for new "
+                       "casts; positive delays the sound, 0 means no offset.",
+        "kind": "number", "default": 0.0,
+        "min": -5000.0, "max": 5000.0, "step": 50.0, "unit": "ms",
+        "apply_timing": "Applies to a later cast once encoder support lands; saved only: not yet applied.",
+    },
     "music_autogain": {
         "group": "Audio",
         "title": "Music autogain",
