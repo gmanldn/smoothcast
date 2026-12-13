@@ -258,8 +258,8 @@ def test_restart_applies_current_master_strip_and_monitor_uses_emitted_chain():
 
 
 @pytest.mark.parametrize("overrides,has_eq,dialogue", [
-    ({"eq_preset": "bass_boost", "strip_mode": "autogain"}, True, None),
-    ({"compressor_preset": "cinema", "strip_mode": "autogain"}, False, None),
+    ({"eq_preset": "bass_boost", "strip_mode": "autogain"}, True, {}),
+    ({"compressor_preset": "cinema", "strip_mode": "autogain"}, False, {}),
     ({"compressor_preset": "custom", "compressor_ratio": 4,
       "compressor_threshold_db": -30, "strip_mode": "autogain"},
      False, {"ratio": 4.0, "threshold_db": -30.0}),
@@ -279,4 +279,6 @@ def test_restart_keeps_saved_eq_and_custom_compressor_in_every_strip_mode(
     master = session.start_transcode.call_args.kwargs["master_strip"]
     assert master == typed_audio
     assert bool(streamer.eq_filters(master)) is has_eq
-    assert streamer.dialogue_preset(master) == dialogue
+    # The compressor resolves to a full preset (#6225): the saved Custom values must be in it.
+    preset = streamer.dialogue_preset(master) or {}
+    assert {key: preset.get(key) for key in dialogue} == dialogue
