@@ -465,7 +465,9 @@ async function fetchSession(){
   assert.equal(await rejoinAfterRestart(""),null,"transport failure is not an expiry");
   assert.equal(csrf,"old");assert.equal(rejoining,false);
   probeFailure=false;probeStatus=401;
-  PIN_REQUIRED=false;storage.sc_name="";
+  PIN_REQUIRED=false;probeEpoch="";
+  assert.equal(await rejoinAfterRestart("Gill"),null,"missing epoch is not proof of restart");
+  probeEpoch="bbbb";storage.sc_name="";
   assert.equal(rejoinName(),"","no saved name: nothing to rejoin with");
   assert.equal(await rejoinAfterRestart(""),false);
   assert.equal(loginBody,null);
@@ -978,9 +980,14 @@ const fetch=async(path,opts)=>{requests++;assert.equal(path,"/join-info.json");a
   handlers.error();assert.equal(fallback.hidden,false);assert.equal(img.src,undefined);
   await poll();handlers.load();assert.equal(img.hidden,false);
   document.hidden=true;const before=requests;await poll();assert.equal(requests,before);
-  document.hidden=false;reply=null;await poll();
-  assert.equal(link.value,"");assert.equal(copy.disabled,true);assert.equal(img.hidden,true);
+  document.hidden=false;const confirmed=link.value,qr=img.src;
+  reply=null;await poll();
+  assert.equal(link.value,confirmed);assert.equal(copy.disabled,true);assert.equal(img.hidden,false);
+  assert.equal(img.src,qr);assert.match(hint.textContent,/Last confirmed/);
+  reply={url:confirmed,direct_url:confirmed};await poll();
+  assert.equal(copy.disabled,false);assert.equal(img.src,qr);assert.equal(img.hidden,false);
   reply={url:null,direct_url:null};await poll();assert.match(hint.textContent,/No LAN/);
+  assert.equal(link.value,"");assert.equal(copy.disabled,true);assert.equal(img.hidden,true);
 })().catch(error=>{console.error(error);process.exitCode=1});
 """
     run = subprocess.run(["node", "-"], input=harness.replace("BLOCK", repr(block)),
