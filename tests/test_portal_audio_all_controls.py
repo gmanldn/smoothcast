@@ -30,6 +30,13 @@ def _clear(page):
     page.evaluate("window.audioSaved = []")
 
 
+def _show_custom_compressor(page):
+    """Compressor controls live in a collapsed details element (#7264)."""
+    page.locator("#audioPanel details.audio-custom-compressor").evaluate("(n) => {n.open = true}")
+    page.locator("#audioSetting-compressor_threshold_db").wait_for(state="visible")
+    _frames(page)
+
+
 def _saved(page, key, value):
     assert page.evaluate("window.audioSaved") == [[key, value]], key
     actual = page.locator("#hostSetting-" + key)
@@ -63,6 +70,7 @@ def test_every_choice_and_boolean_routes_exactly_once(tab):  # noqa: F811
 
 def test_every_numeric_slider_has_preview_bounds_step_and_single_commit(tab):  # noqa: F811
     page = tab()
+    _show_custom_compressor(page)
     for key, item in _controls().items():
         if item["kind"] != "number":
             continue
@@ -74,11 +82,14 @@ def test_every_numeric_slider_has_preview_bounds_step_and_single_commit(tab):  #
         assert float(slider.get_attribute("step")) == step, key
         for value in (low, high, low + step):
             _clear(page)
-            slider.evaluate("""(node, value) => {
+            # Read the mirrored number in the same task as the input event: the panel
+            # re-syncs from the stubbed host on its own timer (#7264).
+            preview = slider.evaluate("""(node, value) => {
                 node.focus(); node.value = String(value);
                 node.dispatchEvent(new Event('input', {bubbles:true}));
+                return document.getElementById(node.dataset.audioRange).value;
             }""", value)
-            assert float(box.input_value()) == value, key
+            assert float(preview) == value, key
             assert page.evaluate("window.audioSaved") == [], key
             slider.dispatch_event("change")
             _saved(page, key, slider.input_value())
@@ -112,6 +123,7 @@ def test_every_text_setting_routes_value_and_empty_reset(tab):  # noqa: F811
 
 def test_every_mirror_has_detailed_help_and_matching_slider_help(tab):  # noqa: F811
     page = tab()
+    _show_custom_compressor(page)
     keys = _controls()
     mirrors = page.locator("#audioPanel [data-audio-mirror]")
     assert mirrors.count() == len(keys)
@@ -175,6 +187,7 @@ def test_every_compressor_preset_readout_matches_canonical_values(tab):  # noqa:
             "Knee": f"{values['knee_db']:g} dB",
             "Mix": f"{values['mix'] * 100:g}%",
             "Makeup": f"{values['makeup_db']:g} dB",
+            "Output": f"{values['output_gain_db']:g} dB",
         }
         assert dict(zip(visible.locator("dt").all_text_contents(),
                         visible.locator("dd").all_text_contents())) == expected, key
