@@ -1947,8 +1947,13 @@ function renderGlanceQueue(items,total){
 }
 __SC_MAGNET_SCRIPT__
 let hostSettingsLoaded=false,hostSettingsLoading=false,hostSettingsRetryAt=0;
-let hostSettingsWrites=0,compressorRestorePending=false;
+let hostSettingsWrites=0,compressorRestorePending=false,eqRestorePending=false;
+let confirmedEq=null;
+const eqStateFromSettings=s=>typeof s?.eq_preset==="string"&&typeof s.eq_bands==="string"&&typeof s.eq_bypass==="boolean"?
+  {preset:s.eq_preset,bands:s.eq_bands,bypass:s.eq_bypass}:null;
+const sameEqState=(a,b)=>!!a&&!!b&&a.preset===b.preset&&a.bands===b.bands&&a.bypass===b.bypass;
 function renderHostSettings(values){
+  confirmedEq=eqStateFromSettings(values);
   for(const [key,value] of Object.entries(values||{})){
     const input=$("hostSetting-"+key);if(!input)continue;
     if(input.type==="checkbox")input.checked=value===true;
@@ -1984,7 +1989,8 @@ async function loadHostSettings(){
   }finally{hostSettingsLoading=false}
 }
 async function saveHostSetting(key,input){
-  if(stalePage||!csrf||compressorRestorePending)return false;
+  if(stalePage||!csrf||compressorRestorePending||eqRestorePending)return false;
+  const previousEq=confirmedEq,recordEq=hostSettingsWrites===0&&["eq_preset","eq_bands","eq_bypass"].includes(key);
   hostSettingsWrites++;
   window.scMarkDraft?.(input);
   input.disabled=true;$("hostSettingsStatus").textContent="Saving host setting…";
@@ -1992,16 +1998,24 @@ async function saveHostSetting(key,input){
   try{
     const data=await post("/api/settings",{key,value});
     renderHostSettings(data.settings);
+    if(recordEq&&hostSettingsWrites===1&&previousEq&&confirmedEq)window.scAudioEqSaved?.(previousEq,confirmedEq);
     if(data.settings&&Object.prototype.hasOwnProperty.call(data.settings,key))window.scDraftSaved?.(input);
     $("hostSettingsStatus").textContent="Saved on this computer. Changes apply to its interface immediately.";
     return true;
-  }catch(error){$("hostSettingsStatus").textContent=error.message||"Could not save this setting.";input.disabled=false;return false}
-  finally{hostSettingsWrites--}
+  }catch(error){
+    if(["eq_preset","eq_bands","eq_bypass"].includes(key)){
+      // The request may have succeeded without a response. Do not treat edited DOM as saved.
+      confirmedEq=null;hostSettingsLoaded=false;
+      await loadHostSettings();
+    }
+    $("hostSettingsStatus").textContent=error.message||"Could not save this setting.";input.disabled=false;return false
+  }
+  finally{hostSettingsWrites--;window.scAudioTabSync?.()}
 }
 // One host-authorized compare-and-set request for all compressor parameters.
 window.scRestoreCompressorSnapshot=async snapshot=>{
   const gate=$("hostSettingsControls"),status=$("hostSettingsStatus"),session=csrf;
-  if(!hostSettingsLoaded||hostSettingsLoading||stalePage||!session||!gate||gate.hidden||hostSettingsWrites||compressorRestorePending)return false;
+  if(!hostSettingsLoaded||hostSettingsLoading||stalePage||!session||!gate||gate.hidden||hostSettingsWrites||compressorRestorePending||eqRestorePending)return false;
   const names=["threshold_db","ratio","attack_ms","release_ms","knee_db","mix","makeup_db","output_gain_db"];
   const keys=["audio","compressor_preset",...names.map(n=>"compressor_"+n)];
   const inputs=keys.map(k=>$("hostSetting-"+k));
@@ -2038,6 +2052,53 @@ window.scRestoreCompressorSnapshot=async snapshot=>{
     window.scAudioTabSync?.();
   }
 };
+// EQ snapshots include the dormant custom curve even while a factory preset is selected.
+window.scReadEqSnapshot=()=>{
+  const gate=$("hostSettingsControls");
+  if(!hostSettingsLoaded||hostSettingsLoading||stalePage||!csrf||!gate||gate.hidden||
+    hostSettingsWrites||compressorRestorePending||eqRestorePending||!confirmedEq)return null;
+  const inputs=["eq_preset","eq_bands","eq_bypass"].map(k=>$("hostSetting-"+k));
+  if(inputs.some(n=>!n||n.disabled||!n.dataset.bound))return null;
+  const current={preset:inputs[0].value,bands:inputs[1].value,bypass:inputs[2].checked};
+  return sameEqState(current,confirmedEq)?{...confirmedEq}:null;
+};
+// EQ_RESTORE_BEGIN
+window.scRestoreEqSnapshot=async snapshot=>{
+  const gate=$("hostSettingsControls"),status=$("hostSettingsStatus"),session=csrf;
+  const current=window.scReadEqSnapshot(),state=snapshot?.state;
+  if(!current||!sameEqState(current,snapshot?.expected)||typeof state?.preset!=="string"||
+    typeof state.bands!=="string"||typeof state.bypass!=="boolean")return false;
+  if(sameEqState(current,state))return true;
+  eqRestorePending=true;
+  // Every host mirror shares the same settings response: lock all bound inputs,
+  // not just EQ, so another edit cannot disappear behind the full readback.
+  const locked=[...gate.querySelectorAll('[id^="hostSetting-"]')].filter(n=>n.dataset.bound&&!n.disabled);
+  for(const input of locked)input.disabled=true;
+  if(status)status.textContent="Saving EQ snapshot…";
+  window.scAudioTabSync?.();window.scVideoTabSync?.();
+  try{
+    const data=await post("/api/settings",{key:"eq_preset",value:{state:{...state},expected:current}});
+    if(csrf!==session||stalePage||gate.hidden){confirmedEq=null;hostSettingsLoaded=false;return false}
+    if(!sameEqState(eqStateFromSettings(data.settings),state))throw Error("EQ restore not confirmed");
+    renderHostSettings(data.settings);
+    if(status)status.textContent="Saved EQ snapshot. Applies from the next cast.";
+    return true;
+  }catch(error){
+    confirmedEq=null;hostSettingsLoaded=false;
+    if(csrf===session&&!stalePage&&!gate.hidden){
+      await loadHostSettings();
+      if(status)status.textContent=error.message||"Could not restore EQ settings.";
+    }
+    return false;
+  }finally{
+    eqRestorePending=false;
+    if(csrf===session&&!stalePage&&!gate.hidden&&hostSettingsLoaded&&confirmedEq){
+      for(const input of locked)input.disabled=false;
+    }
+    window.scAudioTabSync?.();window.scVideoTabSync?.();
+  }
+};
+// EQ_RESTORE_END
 // Serial picture resets reuse the exact same authorized save path. Stop on failure.
 window.scSavePictureDefaults=async (entries)=>{
   if(!hostSettingsLoaded||stalePage||!csrf||$("hostSettingsControls")?.hidden)return false;
