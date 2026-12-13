@@ -172,7 +172,7 @@ eqEditor.dataset.types=JSON.stringify({highpass:"High-pass",lowpass:"Low-pass",p
 const eqBounds={freq:[20,20000],gain:[-15,15],q:[0.1,10]};
 for(let i=0;i<10;i++){add("audioEqBand"+i,{hidden:true});add("audioEqBand"+i+"-type");add("audioEqBand"+i+"-on",{type:"checkbox"});
   for(const f of ["freq","gain","q"])add("audioEqBand"+i+"-"+f,{type:"number",min:String(eqBounds[f][0]),max:String(eqBounds[f][1])})}
-for(const id of ["audioEqPrev","audioEqNext"])add(id,{disabled:true});add("audioEqError",{hidden:true});add("audioEqBandCount");
+for(const id of ["audioEqPrev","audioEqNext","audioEqStoreA","audioEqLoadA","audioEqStoreB","audioEqLoadB","audioEqCopy","audioEqPaste","audioEqUndo","audioEqRedo","audioEqSnapshotStatus"])add(id,{disabled:true});add("audioEqError",{hidden:true});add("audioEqBandCount");
 const playback=add("playback"),host=add("hostSettingsControls",{hidden:true});
 const observed=[];
 class MutationObserver{constructor(fn){this.fn=fn}observe(node){observed.push(node.id)}}
@@ -556,7 +556,7 @@ const add=(k,v)=>nodes["hostSetting-"+k]={value:String(v),disabled:false,dataset
 add("audio","dialogue");add("compressor_preset","custom");
 for(const [k,v] of Object.entries(values))add("compressor_"+k,v);
 const $=id=>nodes[id],window={};
-let csrf="host",stalePage=false,hostSettingsLoaded=true,hostSettingsLoading=false,hostSettingsWrites=0,compressorRestorePending=false;
+let csrf="host",stalePage=false,hostSettingsLoaded=true,hostSettingsLoading=false,hostSettingsWrites=0,compressorRestorePending=false,eqRestorePending=false;
 let calls=[],resolvePost,rejectPost,reloads=0;
 const post=(url,body)=>{calls.push({url,body});return new Promise((resolve,reject)=>{resolvePost=resolve;rejectPost=reject})};
 const renderHostSettings=settings=>{for(const [k,v] of Object.entries(settings)){const n=$("hostSetting-"+k);if(n){n.value=String(v);n.disabled=false}}};
@@ -717,3 +717,84 @@ def test_eq_graph_has_one_numbered_handle_per_band_and_keyboard_guidance():
     plot = audio._eq_plot()
     assert len(re.findall(r'id="audioEqNode\d+"', plot)) == eq.MAX_BANDS
     assert "keyboard entry or Q" in plot
+
+
+def test_eq_comparison_copy_and_history_use_confirmed_immutable_states():
+    _node(r"""
+(async()=>{
+const realPreset=add("hostSetting-eq_preset",{value:"speech"}),realBands=add("hostSetting-eq_bands",{value:""});
+const realBypass=add("hostSetting-eq_bypass",{type:"checkbox",checked:false});
+let state={preset:"speech",bands:"",bypass:false},calls=[],complete;
+const apply=s=>{state={...s};realPreset.value=s.preset;realBands.value=s.bands;realBypass.checked=s.bypass};
+window.scReadEqSnapshot=()=>({...state});
+window.scRestoreEqSnapshot=s=>{calls.push(s);return new Promise(resolve=>{complete=ok=>{if(ok)apply(s.state);resolve(ok)}})};
+host.hidden=false;window.scAudioTabSync();flush();
+nodes.audioEqStoreA.click();nodes.audioEqCopy.click();flush();
+const before={...state},edited={preset:"custom",bands:"peak 1000 3 1 on",bypass:true};
+apply(edited);window.scAudioEqSaved(before,edited);flush();
+assert.equal(nodes.audioEqUndo.disabled,false);assert.equal(nodes.audioEqRedo.disabled,true);
+nodes.audioEqStoreB.click();nodes.audioEqLoadA.click();flush();
+assert.deepEqual(calls[0],{state:before,expected:edited});assert.equal(nodes.audioEqUndo.disabled,true);
+nodes.audioEqLoadB.click();assert.equal(calls.length,1);
+complete(true);await Promise.resolve();flush();
+assert.equal(state.preset,"speech");nodes.audioEqUndo.click();
+assert.deepEqual(calls[1].state,edited);complete(true);await Promise.resolve();flush();
+nodes.audioEqRedo.click();assert.deepEqual(calls[2].state,before);complete(true);await Promise.resolve();flush();
+nodes.audioEqLoadB.click();complete(true);await Promise.resolve();flush();
+nodes.audioEqPaste.click();assert.deepEqual(calls[4].state,before);complete(false);await Promise.resolve();flush();
+assert.equal(nodes.audioEqUndo.disabled,true);assert.equal(nodes.audioEqRedo.disabled,true);
+const external={preset:"warm_vocal",bands:"",bypass:false};apply(external);window.scAudioTabSync();flush();
+nodes.audioEqLoadA.click();assert.deepEqual(calls[5].expected,external);complete(true);await Promise.resolve();flush();
+apply(edited);window.scAudioTabSync();flush();assert.equal(nodes.audioEqUndo.disabled,true);
+host.hidden=true;window.scAudioTabSync();flush();nodes.audioEqLoadB.click();assert.equal(calls.length,6);
+})().catch(error=>{throw error})
+""")
+
+
+def test_eq_snapshot_host_helper_locks_all_bound_controls_and_checks_readback():
+    if not shutil.which("node"):
+        pytest.skip("node is not installed")
+    from portal_page_js import JS
+
+    start = JS.index("window.scReadEqSnapshot=()=>")
+    end = JS.index("// EQ_RESTORE_END", start)
+    scenario = r"""
+const assert=require("node:assert/strict");
+let confirmedEq={preset:"speech",bands:"",bypass:false};
+const eqStateFromSettings=s=>typeof s?.eq_preset==="string"&&typeof s.eq_bands==="string"&&typeof s.eq_bypass==="boolean"?
+  {preset:s.eq_preset,bands:s.eq_bands,bypass:s.eq_bypass}:null;
+const sameEqState=(a,b)=>!!a&&!!b&&a.preset===b.preset&&a.bands===b.bands&&a.bypass===b.bypass;
+const nodes={hostSettingsStatus:{textContent:""}};
+const add=(k,v)=>nodes["hostSetting-"+k]={value:String(v),disabled:false,dataset:{bound:"1"}};
+add("eq_preset","speech");add("eq_bands","");const off=add("eq_bypass",false);off.checked=false;
+const other=add("quality","high");
+nodes.hostSettingsControls={hidden:false,querySelectorAll:()=>Object.keys(nodes).filter(k=>k.startsWith("hostSetting-")).map(k=>nodes[k])};
+const $=id=>nodes[id],window={};
+let csrf="host",stalePage=false,hostSettingsLoaded=true,hostSettingsLoading=false,hostSettingsWrites=0,compressorRestorePending=false,eqRestorePending=false;
+let calls=[],resolvePost,rejectPost,reloads=0;
+const post=(url,body)=>{calls.push({url,body});return new Promise((resolve,reject)=>{resolvePost=resolve;rejectPost=reject})};
+const renderHostSettings=s=>{confirmedEq=eqStateFromSettings(s);nodes["hostSetting-eq_preset"].value=s.eq_preset;
+  nodes["hostSetting-eq_bands"].value=s.eq_bands;off.checked=s.eq_bypass;for(const input of nodes.hostSettingsControls.querySelectorAll())input.disabled=false};
+const loadHostSettings=async()=>{reloads++;hostSettingsLoaded=true;renderHostSettings({eq_preset:"speech",eq_bands:"",eq_bypass:false})};
+HELPER
+(async()=>{
+const before={...confirmedEq},target={preset:"custom",bands:"peak 1000 3 1 on",bypass:true};
+const request={state:target,expected:before};
+hostSettingsWrites=1;assert.equal(await window.scRestoreEqSnapshot(request),false);hostSettingsWrites=0;
+nodes["hostSetting-eq_bands"].value="dirty";assert.equal(window.scReadEqSnapshot(),null);
+nodes["hostSetting-eq_bands"].value="";
+assert.equal(await window.scRestoreEqSnapshot({...request,expected:target}),false);
+const pending=window.scRestoreEqSnapshot(request);
+assert.equal(calls.length,1);assert.equal(other.disabled,true);assert.equal(window.scReadEqSnapshot(),null);
+assert.equal(await window.scRestoreEqSnapshot(request),false);
+resolvePost({settings:{eq_preset:target.preset,eq_bands:target.bands,eq_bypass:true}});
+assert.equal(await pending,true);assert.deepEqual(window.scReadEqSnapshot(),target);assert.equal(other.disabled,false);
+const failure=window.scRestoreEqSnapshot({state:before,expected:target});
+rejectPost(Error("Conflict"));assert.equal(await failure,false);assert.equal(reloads,1);
+const missing=window.scRestoreEqSnapshot(request);resolvePost({settings:{eq_preset:"custom"}});
+assert.equal(await missing,false);assert.equal(reloads,2);assert.deepEqual(window.scReadEqSnapshot(),before);
+})().catch(error=>{throw error})
+"""
+    result = subprocess.run(["node", "-"], input=scenario.replace("HELPER", JS[start:end]),
+                            capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
