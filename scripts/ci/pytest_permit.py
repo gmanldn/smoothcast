@@ -13,8 +13,10 @@ controller's weight).
   ``SMOOTHCAST_PYTEST_GATE_MIN_MEM_MIB`` (default 1024) the run takes a permit anyway (or exits 3
   UNVERIFIED after the wait); ``SMOOTHCAST_PYTEST_GATE=0`` disables the gate. A parent-held permit
   (``SMOOTHCAST_PERMIT_HELD``, nested runs) is never gated. ``CI``/``GITHUB_ACTIONS`` set: skipped.
-* ``SMOOTHCAST_PYTEST_PERMIT_WAIT``: seconds to wait (default 900). Timing out aborts the
-  run with an explicit UNVERIFIED message; it is never a pass or a silent skip.
+* ``SMOOTHCAST_PYTEST_PERMIT_WAIT``: seconds to wait (default 900; 90 for an agent session, one
+  with ``CLAUDECODE`` set, because an agent must never sit blocked on the permit). Timing out aborts
+  the run with an explicit UNVERIFIED message naming who holds the host; it is never a pass or a
+  silent skip.
 Weight: runs whose named test files start a real daemon or browser (``daemon_files``) add
 ``SMOOTHCAST_PYTEST_DAEMON_WEIGHT`` (default 1) slots and never take the micro lane.
 Identical runs (same HEAD, same uncommitted diff, same pytest arguments) on one host are serialized
@@ -55,6 +57,7 @@ GATE_LOAD = "SMOOTHCAST_PYTEST_GATE_LOAD"
 GATE_MEM = "SMOOTHCAST_PYTEST_GATE_MIN_MEM_MIB"
 DAEMON_WEIGHT = "SMOOTHCAST_PYTEST_DAEMON_WEIGHT"
 DEFAULT_WAIT = 900.0
+AGENT_WAIT = 90.0
 DEFAULT_GATE_LOAD = 12.0
 DEFAULT_GATE_MEM_MIB = 1024
 DEFAULT_DAEMON_WEIGHT = 1
@@ -284,11 +287,57 @@ def weight_for(numprocesses, slots: int) -> int:
 
 
 def wait_seconds(environ=os.environ) -> float:
+    """Explicit setting wins; an agent session fails fast, everything else keeps the long wait."""
+    default = AGENT_WAIT if environ.get("CLAUDECODE", "").strip() not in ("", "0") else DEFAULT_WAIT
     try:
-        value = float(environ.get(WAIT, DEFAULT_WAIT))
+        value = float(environ.get(WAIT, default))
     except ValueError:
-        return DEFAULT_WAIT
-    return value if math.isfinite(value) and value >= 0 else DEFAULT_WAIT
+        return default
+    return value if math.isfinite(value) and value >= 0 else default
+
+
+def _proc_age(pid: int) -> int | None:
+    try:
+        with open(f"/proc/{pid}/stat") as fh:
+            start_ticks = int(fh.read().rsplit(")", 1)[1].split()[19])
+        with open("/proc/uptime") as fh:
+            up = float(fh.read().split()[0])
+        return int(up - start_ticks / os.sysconf("SC_CLK_TCK"))
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def busy_report(limit: int = 3, proc="/proc") -> str:
+    """Who is running pytest on this host, oldest first: what a timed-out run reports.
+
+    Controller processes only (xdist workers and our own pid are skipped). Linux ``/proc``;
+    elsewhere, or on any read error, the report is simply empty.
+    """
+    rows = []
+    try:
+        pids = [int(n) for n in os.listdir(proc) if n.isdigit() and int(n) != os.getpid()]
+    except OSError:
+        return ""
+    for pid in pids:
+        try:
+            with open(f"{proc}/{pid}/cmdline", "rb") as fh:
+                argv = fh.read().decode("utf-8", "replace").split("\0")
+        except OSError:
+            continue
+        line = " ".join(argv).strip()
+        if "-m pytest" not in line or "xdist running" in line or line.startswith(("bash", "/bin/bash", "timeout")):
+            continue
+        age = _proc_age(pid)
+        rows.append((-(age or 0), pid, line))
+    rows.sort()
+    out = [f"{-neg // 60}m pid {pid}: {line[:110]}" for neg, pid, line in rows[:limit]]
+    return "; ".join(out)
+
+
+def unverified_message(waited: float, exc, report: str) -> str:
+    held = f" Held by: {report}." if report else ""
+    return (f"UNVERIFIED: no test permit within {waited:g}s ({exc}).{held} "
+            f"Do not wait or bypass the permit: ship the change and let batch certification verify it.")
 
 
 def pytest_sessionstart(session) -> None:
@@ -319,7 +368,7 @@ def pytest_sessionstart(session) -> None:
         permit, lane = _acquire(config, slots, weight, wait_seconds(), bool(heavy))
     except process_budget.BudgetWaitExceeded as exc:
         _release_identical()
-        pytest.exit(f"UNVERIFIED: no test permit within {wait_seconds():g}s ({exc})", returncode=3)
+        pytest.exit(unverified_message(wait_seconds(), exc, busy_report()), returncode=3)
     _STATE["permit"] = permit
     if lane == "micro":
         manager = getattr(config, "pluginmanager", None)
