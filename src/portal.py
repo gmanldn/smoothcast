@@ -1147,6 +1147,27 @@ class _Handler(BaseHTTPRequestHandler):
         except OSError:
             return
         self.close_connection = True
+        self._settle_unread_request()
+
+    def _settle_unread_request(self, limit: int = 65536) -> None:
+        """Close after a reply without resetting the peer when its body went unread.
+
+        Windows turns a close with unread request bytes into a reset, so a client that
+        posted a refused request sees ``ConnectionAbortedError`` instead of the 4xx.
+        Send FIN, then swallow what is already queued (bounded, never waits long).
+        """
+        try:
+            self.wfile.flush()
+            conn = self.connection
+            conn.shutdown(socket.SHUT_WR)
+            left = limit
+            while left > 0 and select.select([conn], [], [], 0.05)[0]:
+                chunk = conn.recv(min(left, 8192))
+                if not chunk:
+                    break
+                left -= len(chunk)
+        except (OSError, ValueError):
+            return
 
     def _error(self, status: int, message: str, **extra: object) -> None:
         payload = {"ok": False, "error": message}
