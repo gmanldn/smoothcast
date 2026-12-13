@@ -463,6 +463,6 @@ CSS += r"""
  /* Reserve the rail gutter for every main child, including branding and status. */
  main:has(#dashboard:not([hidden])){padding-inline-start:calc(136px + clamp(var(--sc-space-md),2vw,28px))}
  #dashboard>nav{position:fixed;top:var(--bar-h);inset-inline-start:0;bottom:0;z-index:20;box-sizing:border-box;width:136px;max-width:136px;margin:0;display:flex;flex-direction:column;flex-wrap:nowrap;align-items:stretch;gap:var(--sc-space-xs);padding:var(--sc-space-sm);overflow-x:hidden;overflow-y:auto;border-radius:0;border-width:0 1px 0 0}
- #dashboard>nav a{flex:1 0 44px;justify-content:flex-start;align-items:center;min-height:44px;padding:var(--sc-space-xs) var(--sc-space-sm);font-size:clamp(.9rem,1.1vw,1rem);white-space:normal;overflow-wrap:anywhere}
+ #dashboard>nav a{flex:1 0 44px;justify-content:flex-start;align-items:center;min-height:44px;padding:var(--sc-space-xs) var(--sc-space-sm);font-size:1rem;white-space:normal;overflow-wrap:anywhere}
 }
 """
