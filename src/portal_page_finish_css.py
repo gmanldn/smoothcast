@@ -20,7 +20,6 @@ CSS = """
 #queuePanel .queue-add-meta{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:var(--sc-space-xs);min-width:0}
 #queuePanel #queueCount{font-size:.82rem;font-weight:650;font-variant-numeric:tabular-nums}
 #queuePanel #queueCount:empty{display:none}
-#queuePanel #queueHeading:focus-visible + #queue{outline:3px solid var(--focus);outline-offset:2px}
 #queuePanel [data-queue-id]>div:first-child{grid-template-columns:44px 2.4rem minmax(0,1fr);column-gap:6px}
 #queuePanel [data-queue-id]>div:first-child>strong,#queuePanel [data-queue-id]>div:first-child>.muted,#queuePanel [data-queue-id]>div:first-child>.chip{grid-column:3}
 #queuePanel [data-queue-id] .queue-position{grid-column:2;grid-row:1/3;align-self:center;justify-self:center;margin:0;padding:2px 3px;background:none;font-weight:650;font-size:.8rem}
@@ -429,6 +428,8 @@ CSS += r"""
 /* Keep screen-reader heading focus on join/navigation without painting a box around static text.
    The interactive rename link retains its own visible keyboard focus indicator. */
 #dashboard #homePanel #homeHeading:focus{outline:none}
+/* Static pane headings are programmatic landmarks, not interactive controls. */
+#dashboard>section h2[tabindex="-1"]:focus{outline:none}
 #dashboard #roomRenameLink{position:absolute;inset:0;display:block;border-radius:inherit;cursor:pointer;text-decoration:none}
 #dashboard #roomRenameLink[hidden]{display:none}
 #dashboard #roomRenameLink:focus-visible{outline:3px solid var(--focus);outline-offset:2px}

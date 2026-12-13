@@ -3884,7 +3884,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
   const title=$("title"),state=$("state"),dash=$("dashboard");
   if(!home||!top||!pill||!pillTitle||!title||!state||!dash||!home.addEventListener)return;
   let lastNavigatedHash=null;
-  function syncRoomBlade(navigate=false){
+  function syncRoomBlade(navigate=false,focusHeading=navigate){
     const target=$(location.hash.slice(1));
     const owner=target&&dash.contains(target)&&target.closest("#homePanel,#queuePanel,#findPanel,#mediaPanel,#audioPanel,#videoPanel,#peoplePanel,#meshPanel,#advancedPanel");
     const blade=owner&&owner.parentElement===dash?owner:null;
@@ -3898,20 +3898,22 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       if(link.getAttribute("href")==="#"+(selected||"homePanel"))link.setAttribute("aria-current","page");
       else link.removeAttribute("aria-current");
     }
-    if(navigate&&!dash.hidden&&lastNavigatedHash!==location.hash){
+    const newNavigation=navigate&&!dash.hidden&&lastNavigatedHash!==location.hash;
+    if(newNavigation){
       lastNavigatedHash=location.hash;
       if(!blade||target===blade)window.scrollTo({top:0,behavior:"auto"});
       else if(target.getClientRects().length)target.scrollIntoView({block:"start",behavior:"auto"});
     }
-    if(navigate&&!dash.hidden&&blade&&target){
+    if(newNavigation&&focusHeading&&blade&&target){
       if((blade===target||["uploadCard","queuePanel","playback","screensPanel"].includes(target.id))&&!target.contains(document.activeElement)){
-        const heading=$(target.id==="queuePanel"?"queueHeading":target.id==="uploadCard"?"uploadHeading":target.id==="playback"?"playbackHeading":selected==="homePanel"?"homeHeading":selected==="findPanel"?"findHeading":selected==="peoplePanel"?"peopleHeading":target.id==="screensPanel"?"screensPanelHeading":selected==="audioPanel"?"audioHeading":selected==="videoPanel"?"videoHeading":selected==="meshPanel"?"meshTitle":selected==="advancedPanel"?"roomSettingsHeading":"localLiveHeading");
+        const heading=$(target.id==="queuePanel"?"queueHeading":target.id==="uploadCard"?"uploadHeading":target.id==="playback"?"playbackHeading":selected==="homePanel"?"homeHeading":selected==="findPanel"?"findHeading":selected==="mediaPanel"?"mediaHeading":selected==="peoplePanel"?"peopleHeading":target.id==="screensPanel"?"screensPanelHeading":selected==="audioPanel"?"audioHeading":selected==="videoPanel"?"videoHeading":selected==="meshPanel"?"meshTitle":selected==="advancedPanel"?"roomSettingsHeading":"localLiveHeading");
         if(heading&&heading.focus)heading.focus({preventScroll:true});
       }
     }
   }
   window.scBootRoute=()=>{
-    if(location.hash&&!dash.hidden)syncRoomBlade(true);
+    // Restore the route and scroll, not an interactive navigation focus target.
+    if(location.hash&&!dash.hidden)syncRoomBlade(true,false);
     window.scRestoreScroll?.();
   };
   window.addEventListener("hashchange",()=>syncRoomBlade(true));
