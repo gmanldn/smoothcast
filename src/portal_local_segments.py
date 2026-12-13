@@ -13,6 +13,7 @@ import os
 import re
 import shutil
 
+import store
 from portal_local_progressive import MAX_BYTES, MAX_SEGMENTS
 
 _GEN = re.compile(r"[0-9a-f]{64}")
@@ -50,19 +51,9 @@ class SegmentStore:
             return None
         if self._total() - self._sizes.get(key, 0) + len(data) > self._limit:
             return None
-        tmp = os.path.join(self._dir, f".tmp-{os.getpid()}-{name}")
         try:
-            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            with os.fdopen(fd, "wb") as handle:
-                handle.write(data)
-                handle.flush()
-                os.fsync(handle.fileno())
-            os.replace(tmp, os.path.join(self._dir, name))
+            store.replace_bytes(os.path.join(self._dir, name), bytes(data), mode=0o600)
         except OSError:
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
             return None
         self._sizes[key] = len(data)
         return len(data), hashlib.sha256(data).hexdigest()
