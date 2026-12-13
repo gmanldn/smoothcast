@@ -77,9 +77,13 @@ function processing(s){
   if(s.bypass)return false;
   return PRESETS[s.preset].bands.length>0||s.trim!==0||s.balance!==0;
 }
-// RBJ cookbook biquad, identical to parametric_eq._biquad; returns IIR [feedforward, feedback].
+// RBJ cookbook biquads, identical to parametric_eq._band_sections; returns a list of IIR [feedforward, feedback].
+// Pass filters are a first-order plus Q=1 second-order cascade: a fixed 18 dB/oct slope.
 function coefficients(b,rate){
-  const w0=2*Math.PI*Math.min(b.freq,rate*0.499)/rate,cos=Math.cos(w0),alpha=Math.sin(w0)/(2*b.q);
+  const w0=2*Math.PI*Math.min(b.freq,rate*0.499)/rate,cos=Math.cos(w0);
+  const norm=c=>[[c[0]/c[3],c[1]/c[3],c[2]/c[3]],[1,c[4]/c[3],c[5]/c[3]]];
+  const pass=b.type==="highpass"||b.type==="lowpass";
+  const alpha=Math.sin(w0)/(2*(pass?1:b.q));
   let c;
   if(b.type==="peak"){const a=10**(b.gain/40);c=[1+alpha*a,-2*cos,1-alpha*a,1+alpha/a,-2*cos,1-alpha/a]}
   else if(b.type==="lowshelf"||b.type==="highshelf"){
@@ -89,7 +93,9 @@ function coefficients(b,rate){
       [a*((a+1)+(a-1)*cos+beta),-2*a*((a-1)+(a+1)*cos),a*((a+1)+(a-1)*cos-beta),(a+1)-(a-1)*cos+beta,2*((a-1)-(a+1)*cos),(a+1)-(a-1)*cos-beta];
   }else if(b.type==="highpass")c=[(1+cos)/2,-(1+cos),(1+cos)/2,1+alpha,-2*cos,1-alpha];
   else c=[(1-cos)/2,1-cos,(1-cos)/2,1+alpha,-2*cos,1-alpha];
-  return [[c[0]/c[3],c[1]/c[3],c[2]/c[3]],[1,c[4]/c[3],c[5]/c[3]]];
+  if(!pass)return [norm(c)];
+  const pole=Math.exp(-w0),first=b.type==="highpass"?[(1+pole)/2,-(1+pole)/2,0,1,-pole,0]:[1-pole,0,0,1,-pole,0];
+  return [norm(first),norm(c)];
 }
 // Chain for one state: gain(headroom+trim) -> IIR bands -> pan. Returns {input,output}.
 function build(ctx,s){
@@ -97,8 +103,7 @@ function build(ctx,s){
   const input=ctx.createGain();input.gain.value=s.bypass?1:10**(db/20);
   let tail=input;
   if(!s.bypass)for(const band of p.bands){
-    const [ff,fb]=coefficients(band,ctx.sampleRate),f=ctx.createIIRFilter(ff,fb);
-    tail.connect(f);tail=f;
+    for(const [ff,fb] of coefficients(band,ctx.sampleRate)){const f=ctx.createIIRFilter(ff,fb);tail.connect(f);tail=f}
   }
   if(!s.bypass&&s.balance!==0&&ctx.createStereoPanner){
     const pan=ctx.createStereoPanner();pan.pan.value=s.balance;tail.connect(pan);tail=pan;
