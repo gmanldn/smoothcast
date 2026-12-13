@@ -14,3 +14,4 @@ Also live: `tests/test_category_audio_settings.py` (every compressor setting: ra
 Next: API route contracts, backend parity, test-tier assignment.
 
 - `tests/test_category_routes.py`: members from `portal_routing.ROUTES`. Public routes, CSRF-exempt mutators and schema debt are allowlisted or ratcheted.
+- Colour: every `var(--x)` must be defined; hard-coded hex colours are a ratchet (`HEX_COLOUR_BASELINE`).
