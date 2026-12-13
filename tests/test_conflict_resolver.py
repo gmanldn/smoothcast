@@ -126,3 +126,11 @@ def test_merge_tree_names_only_the_paths_a_human_must_resolve(repo):
     with pytest.raises(q.Conflict) as exc:
         q.merge_tree(develop, source)
     assert exc.value.paths == ["code.py"]
+
+
+def test_pyproject_is_not_resolved_where_tomllib_is_unavailable(monkeypatch):
+    """Python 3.10 has no tomllib: the unprovable merge stays a conflict instead of breaking the import."""
+    monkeypatch.setitem(sys.modules, "tomllib", None)
+    a = PYPROJECT.replace('    "gamma",\n', '    "beta",\n    "gamma",\n')
+    b = PYPROJECT.replace('    "gamma",\n', '    "beta2",\n    "gamma",\n')
+    assert cr.resolve("pyproject.toml", PYPROJECT, a, b) is None

@@ -10,7 +10,6 @@ from __future__ import annotations
 import difflib
 import json
 import re
-import tomllib
 
 _LIST_ITEM = re.compile(r'^\s*"[^"\n]+",?\s*$')
 _TEXT_ADDITIVE = {"pyproject.toml"}
@@ -111,6 +110,10 @@ def _additive(path, base, ours, theirs):
         if index < len(b):
             out.append(b[index])
     text = "".join(out)
+    try:
+        import tomllib  # Python 3.11+; without it the TOML proof is unavailable, so do not resolve
+    except ModuleNotFoundError:
+        return None
     try:
         tomllib.loads(text)
     except tomllib.TOMLDecodeError:
