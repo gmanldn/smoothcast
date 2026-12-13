@@ -38,3 +38,18 @@ def pane_builds() -> dict[str, str]:
     out[CORE] = _digest(portal._page_template() + portal_network_panel.panel_html()
                         + portal_survey_panel.panel_html() + shortcut_map.browser_json())
     return out
+
+
+def _main() -> int:
+    """Print ``{schema, panes}`` for the build in this tree; print nothing on any failure."""
+    import json
+    try:
+        import portal
+        print(json.dumps({"schema": portal.CLIENT_SCHEMA, "panes": pane_builds()}, separators=(",", ":")))
+    except Exception:  # noqa: BLE001 - a missing fingerprint only means "announce the update"
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(_main())
