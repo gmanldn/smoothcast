@@ -194,6 +194,8 @@ def test_empty_up_next_explains_itself_and_disables_bulk_actions():
                   return {
                     above: toolbar.getBoundingClientRect().bottom <= queue.getBoundingClientRect().top,
                     workspaceAbove: document.querySelector('#queueContribution').getBoundingClientRect().bottom <= queue.getBoundingClientRect().top,
+                    framed: getComputedStyle(queue).borderTopWidth === '2px' &&
+                      getComputedStyle(queue).borderTopColor === getComputedStyle(document.querySelector('#appBar .brand h1')).color,
                     helpClosed: !document.querySelector('#queueHelp').open && !document.querySelector('#queueTransferDiagnostics').open && !document.querySelector('#linkAcquisition').open,
                     // Closed <details> descendants can retain layout boxes without being visible.
                     idleReviewHidden: ['videoFile','uploadQueue','uploadButton','uploadSelectionSummary','musicFolderPick'].every(id=>!document.getElementById(id).checkVisibility({visibilityProperty:true})),
@@ -213,7 +215,7 @@ def test_empty_up_next_explains_itself_and_disables_bulk_actions():
                   };
                 }""")
                 # Loopback has the local-host share route; do not hard-code a guest count.
-                assert layout == {"above": True, "workspaceAbove": True, "helpClosed": True,
+                assert layout == {"above": True, "workspaceAbove": True, "framed": True, "helpClosed": True,
                                   "idleReviewHidden": True, "headingVisible": True, "countInToolbar": True,
                                   "usable": True, "ids": [
                                       "openUploadEntry", "queueAddNext", "openLinkAcquisition",
@@ -331,9 +333,10 @@ def test_compact_queue_contribution_preserves_review_and_navigation():
             guest.open("queuePanel")
             expect(page.locator("#uploadSelectionSummary")).to_contain_text("review.mp4")
             expect(page.locator("#uploadButton")).to_be_enabled()
-            # All three disclosures remain keyboard accessible and independently usable.
-            for ident, child in (("queueHelp", ".help-body"),
-                                 ("queueTransferDiagnostics", "#transferJourney")):
+            # Help is keyboard accessible; the monitor is internal and rows own diagnostics.
+            expect(page.locator("#queueTransferDiagnostics")).to_be_hidden()
+            expect(page.locator("#linkJobPanel")).to_have_count(0)
+            for ident, child in (("queueHelp", ".help-body"),):
                 detail = page.locator("#" + ident)
                 assert not detail.evaluate("el => el.open")
                 summary = detail.locator("summary").first
@@ -391,7 +394,7 @@ def test_compact_queue_contribution_expanded_controls_remain_in_view():
             for width in (320, 390, 640, 768, 1280, 1920):
                 page.set_viewport_size({"width": width, "height": 900})
                 for expanded in (False, True):
-                    for ident in ("queueHelp", "queueTransferDiagnostics", "linkAcquisition"):
+                    for ident in ("queueHelp", "linkAcquisition"):
                         detail = page.locator("#" + ident)
                         if detail.evaluate("el => el.open") != expanded:
                             detail.locator("summary").first.click()
