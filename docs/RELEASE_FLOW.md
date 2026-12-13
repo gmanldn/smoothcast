@@ -1,5 +1,7 @@
 # SmoothCast versions and owner-only main integration
 
+> **Canonical system (#7065):** release candidates come from the runner snapshot cycle and only its `promote.py` cuts MINOR releases; the latch/`test` flow below is a supporting signal. See [canonical test system](CANONICAL_TEST_SYSTEM.md).
+
 **Normal development uses `develop` only.** No agent, automated test, updater
 or GitHub Action merges, promotes or synchronises `main`. The project owner
 alone decides when to integrate a qualified `test` candidate into `main`;

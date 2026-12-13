@@ -1,0 +1,41 @@
+# Canonical test and release-candidate system (owner decision, 13 Dec 2026, #7065)
+
+The private runner's **snapshot cycle** is the system of record for "did this build pass".
+A release candidate exists only as a passed snapshot there; a MINOR release is cut only by the
+runner's `promote.py`. Hosted CI, `batch_certify`, the promotion latch (#6549) and the `test`
+staging branch remain useful signals but are **not release evidence**. Nothing else may create a
+`vX.Y.0` tag or bump MINOR, and `main` stays owner-only.
+
+## How a cycle runs
+1. The runner pins a develop SHA as a **snapshot** and runs one test id per `tests/test_*.py` file in
+   a separate worktree. Develop carries on and can never disturb the snapshot.
+2. The first failure **pauses that snapshot only**. A new failing test raises one **CI_BLOCKED P0**
+   ticket with agent-ready detail (test, evidence, reproduction, snapshot SHA, obligations). A test
+   with an open blocker reuses it.
+3. The obligations on the fixing agent: fix on develop through the normal ticket flow; add a
+   regression test; ask whether a fast gate can catch the **whole class** of bug (add it, or record
+   why not); show nothing else regressed.
+4. The fix commit message must contain `Refs #<blocker>` and one line:
+   `Fast-gate: added <path>` or `Fast-gate: not-applicable <reason>`.
+5. The runner applies the fix diff to the snapshot (the version file is left alone), re-runs the failed
+   test and the test files the fix changed, and resumes only when all five criteria hold: fix in
+   develop, regression test, failed test green, fast-gate class checked, no new failures.
+6. When every test has passed the snapshot is a **candidate build**.
+
+## Promotion
+The owner runs `promote.py --apply`. It verifies the candidate, tags the exact passed snapshot as the
+next MINOR (for example `v2.8.0`) and publishes `release/v2.8.0` plus the tag in one atomic push. It
+opens a PR into develop (merge commit, never squash): the merge carries 2.8.0 and one PATCH commit
+moves develop to 2.8.1, so tickets newer than the release continue as the next PATCH. `develop`
+is never pushed directly (ruleset) and the version guard accepts the range. After the PR lands the
+runner closes the released tickets (`Refs #N` since the previous release).
+
+## What agents must do
+- Never tag `vX.Y.0`, bump MINOR or MAJOR, or promote; those belong to the runner and the owner.
+- Working a CI_BLOCKED ticket: follow steps 3 and 4 above. Do not edit the snapshot, and do not
+  bypass or weaken the failing test.
+- Every other ticket is unchanged: `agent.py start`, `ship`, `finish`.
+
+## Not yet done (separate owner-reviewed tickets)
+Retiring or repointing the promotion-latch code paths, `qualify-test.yml` and the `test` branch
+ruleset. Until then they keep running as supporting signals.

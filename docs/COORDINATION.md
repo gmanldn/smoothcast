@@ -1,5 +1,9 @@
 # Agent coordination — isolated tickets and automatic integration
 
+> **Canonical system (#7065):** release candidates come from the runner snapshot cycle and only its `promote.py` cuts MINOR releases; the latch/`test` flow below is a supporting signal. See [canonical test system](CANONICAL_TEST_SYSTEM.md).
+
+CI_BLOCKED fix commits cite `Refs #<blocker>` and a `Fast-gate: added|not-applicable <why>` line.
+
 ## Release status
 
 The owner has lifted the 2.7.0 release freeze; normal prioritization and integration may resume, including approved 2.8 work. Keep strict exact-SHA qualification, source-only ticket PRs, coordinator-only PATCH allocation, and owner-only `main` promotion/publication. Do not bypass an admitted qualification or publish tags automatically.
