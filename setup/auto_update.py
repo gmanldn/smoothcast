@@ -1646,6 +1646,10 @@ def _cache_forward(cache: Path, installed_rev: str, tip: str, run) -> bool:
         return False
 
 
+_FORWARD_PROVEN: set[tuple[str, str]] = set()   # exact-commit ancestry never changes (#6947)
+_FORWARD_PROVEN_MAX = 32
+
+
 def _archive_forward(stage_root: Path, installed_rev: str, tip: str, *, run) -> bool:
     """Recover bounded REST ancestry failures without touching a user's checkout.
 
@@ -1659,16 +1663,22 @@ def _archive_forward(stage_root: Path, installed_rev: str, tip: str, *, run) -> 
         return False
     if installed_rev == tip:
         return True
+    pair = (installed_rev, tip)
+    if pair in _FORWARD_PROVEN:     # run_once validation and settle_generation both ask per cycle
+        return True
     cache = stage_root / ".cache.git"
-    if _cache_forward(cache, installed_rev, tip, run):
-        return True
-    if managed_fetch.is_forward(installed_rev, tip):
-        return True
-    try:
-        cache = _sync_cache(stage_root, ORIGIN, run)
-        return _cache_forward(cache, installed_rev, tip, run)
-    except (OSError, subprocess.SubprocessError, StageError):
-        return False
+    proven = _cache_forward(cache, installed_rev, tip, run) or managed_fetch.is_forward(installed_rev, tip)
+    if not proven:
+        try:
+            cache = _sync_cache(stage_root, ORIGIN, run)
+            proven = _cache_forward(cache, installed_rev, tip, run)
+        except (OSError, subprocess.SubprocessError, StageError):
+            return False
+    if proven:                       # only positive proofs are kept, and the set is bounded
+        if len(_FORWARD_PROVEN) >= _FORWARD_PROVEN_MAX:
+            _FORWARD_PROVEN.clear()
+        _FORWARD_PROVEN.add(pair)
+    return proven
 
 
 def is_forward(stage: Path, installed_rev: str | None, tip: str, run=subprocess.run) -> bool:
