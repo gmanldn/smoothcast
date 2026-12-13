@@ -1905,6 +1905,7 @@ function renderGlanceQueue(items,total){
 }
 __SC_MAGNET_SCRIPT__
 let hostSettingsLoaded=false,hostSettingsLoading=false,hostSettingsRetryAt=0;
+let hostSettingsWrites=0,compressorRestorePending=false;
 function renderHostSettings(values){
   for(const [key,value] of Object.entries(values||{})){
     const input=$("hostSetting-"+key);if(!input)continue;
@@ -1941,7 +1942,8 @@ async function loadHostSettings(){
   }finally{hostSettingsLoading=false}
 }
 async function saveHostSetting(key,input){
-  if(stalePage||!csrf)return false;
+  if(stalePage||!csrf||compressorRestorePending)return false;
+  hostSettingsWrites++;
   window.scMarkDraft?.(input);
   input.disabled=true;$("hostSettingsStatus").textContent="Saving host setting…";
   const value=input.type==="checkbox"?input.checked:input.value;
@@ -1952,7 +1954,48 @@ async function saveHostSetting(key,input){
     $("hostSettingsStatus").textContent="Saved on this computer. Changes apply to its interface immediately.";
     return true;
   }catch(error){$("hostSettingsStatus").textContent=error.message||"Could not save this setting.";input.disabled=false;return false}
+  finally{hostSettingsWrites--}
 }
+// One host-authorized compare-and-set request for all compressor parameters.
+window.scRestoreCompressorSnapshot=async snapshot=>{
+  const gate=$("hostSettingsControls"),status=$("hostSettingsStatus"),session=csrf;
+  if(!hostSettingsLoaded||hostSettingsLoading||stalePage||!session||!gate||gate.hidden||hostSettingsWrites||compressorRestorePending)return false;
+  const names=["threshold_db","ratio","attack_ms","release_ms","knee_db","mix","makeup_db","output_gain_db"];
+  const keys=["audio","compressor_preset",...names.map(n=>"compressor_"+n)];
+  const inputs=keys.map(k=>$("hostSetting-"+k));
+  if(inputs.some(n=>!n||n.disabled||!n.dataset.bound)||inputs[0].value!=="dialogue")return false;
+  if(!snapshot||snapshot.expected?.preset!==inputs[1].value||
+     names.some((n,i)=>snapshot.expected.parameters?.[n]!==Number(inputs[i+2].value)||
+       !Number.isFinite(snapshot.parameters?.[n])))return false;
+  compressorRestorePending=true;
+  for(const input of inputs)input.disabled=true;
+  if(status)status.textContent="Saving compressor snapshot…";
+  window.scAudioTabSync?.();
+  try{
+    const data=await post("/api/settings",{key:"compressor_preset",value:snapshot});
+    if(csrf!==session||stalePage||gate.hidden)return false;
+    const settings=data.settings;
+    if(!settings||settings.compressor_preset!=="custom"||
+       names.some(n=>settings["compressor_"+n]!==snapshot.parameters[n]))throw Error("Compressor restore not confirmed");
+    renderHostSettings(settings);
+    if(status)status.textContent="Saved compressor snapshot. Applies from the next cast.";
+    return true;
+  }catch(error){
+    if(csrf===session&&!stalePage&&!gate.hidden){
+      // A conflict or lost response may mean the saved state changed. Refresh, never replay a write.
+      hostSettingsLoaded=false;
+      await loadHostSettings();
+      if(status)status.textContent=error.message||"Could not restore compressor settings.";
+    }
+    return false;
+  }finally{
+    compressorRestorePending=false;
+    if(csrf===session&&!stalePage&&!gate.hidden&&hostSettingsLoaded){
+      for(const input of inputs)input.disabled=false;
+    }
+    window.scAudioTabSync?.();
+  }
+};
 // Serial picture resets reuse the exact same authorized save path. Stop on failure.
 window.scSavePictureDefaults=async (entries)=>{
   if(!hostSettingsLoaded||stalePage||!csrf||$("hostSettingsControls")?.hidden)return false;
