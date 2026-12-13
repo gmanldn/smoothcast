@@ -776,7 +776,7 @@ def test_youtube_search_http_to_verified_queue(tmp_path):
         provider.resume.set()
         _wait_for(lambda: jobs.snapshot()[0]["stage"] == "ready")
         assert len(deliveries) == 1 and provider.calls == [acquisition.parse_link(YOUTUBE)]
-        assert queued[0]["path"] == deliveries[0][1].as_posix()
+        assert queued[0]["path"] == str(deliveries[0][1])
         assert rig.calls[-1][0] == "queue_add" and rig.calls[-1][1]["_portal_auth_key"]
         status, response, _ = rig.request("GET", "/api/status", cookie=cookie, origin=origin)
         assert decode(response)["state"]["queue"][0]["title"] == deliveries[0][1].name
