@@ -147,7 +147,14 @@ thresholdRange.dataset.audioRange=threshold.id;ranges.push(thresholdRange);
 const thresholdKnob=add(threshold.id+"-knob",{setPointerCapture:()=>{}});
 const pointer=(type,y,id=1)=>{for(const fn of thresholdKnob.listeners[type]||[])fn({type,clientY:y,pointerId:id,button:0,preventDefault(){}})};
 for(const id of ["audioPresetDetails","audioPresetNav","audioPresetPrev","audioPresetNext","audioAbAStore","audioAbALoad",
- "audioAbBStore","audioAbBLoad","audioPreset-broadcast","audioPreset-warm","audioCustomCompressorStatus"])add(id);
+ "audioAbBStore","audioAbBLoad","audioPreset-broadcast","audioPreset-warm","audioCustomCompressorStatus",
+ "audioCompressorCopy","audioCompressorPaste","audioCompressorSnapshotStatus"])add(id);
+const compressorDefaults={threshold_db:-30,ratio:3,attack_ms:10,release_ms:120,knee_db:6,mix:1,makeup_db:4.5,output_gain_db:0};
+nodes.audioPresetNav.dataset.parameters=JSON.stringify(Object.keys(compressorDefaults));
+nodes.audioPresetNav.dataset.presets=JSON.stringify({broadcast:{...compressorDefaults,threshold_db:-24},warm:{...compressorDefaults,ratio:2}});
+const fillCompressor=()=>{for(const [key,value] of Object.entries(compressorDefaults)){
+  if(!nodes["hostSetting-compressor_"+key])add("hostSetting-compressor_"+key,{value:String(value),type:"number"});
+}};
 const bass=mirror("strip_bass",{type:"number"}),top=mirror("strip_top",{type:"number"});
 const slider=add("range-strip_bass",{disabled:true,value:"0"});slider.dataset.audioRange="audioSetting-strip_bass";ranges.push(slider);
 const reset=add("audioToneReset",{disabled:true});reset.dataset.audioReset="audioSetting-strip_bass audioSetting-strip_top";resets.push(reset);
@@ -434,13 +441,14 @@ def test_custom_dynamics_are_in_the_compressor_card_with_individual_help():
     for key in audio.COMPRESSOR_KEYS:
         assert card.count(f'id="audioSetting-{key}"') == 1
         assert audio.COMPRESSOR_USAGE[key] in card
-    assert "not parameter snapshots" in card
+    assert "Custom parameter snapshots" in card
 
 
 def test_custom_compressor_status_and_preset_actions_follow_real_authority():
     _node(r"""
 const realProfile=add("hostSetting-audio",{value:"dialogue"}),realPreset=add("hostSetting-compressor_preset",{value:"broadcast"});
 const realThreshold=add("hostSetting-compressor_threshold_db",{value:"-18",type:"number"});
+fillCompressor();window.scRestoreCompressorSnapshot=async()=>true;
 const status=nodes.audioCustomCompressorStatus;
 assert.match(status.textContent,/Waiting/);
 nodes.audioPresetNext.click();assert.deepEqual(realPreset.events,[]);
@@ -496,4 +504,32 @@ assert.equal(real.value,"-40");assert.deepEqual(real.events,["change"]);
 host.hidden=false;window.scAudioTabSync();flush();
 pointer("pointerdown",100);pointer("pointermove",70);dash.attrs["data-room-blade"]="videoPanel";pointer("pointerup",70);
 assert.equal(real.value,"-40");assert.deepEqual(real.events,["change"]);
+""")
+
+
+def test_compressor_ab_and_copy_paste_capture_values_not_mutable_references():
+    _node(r"""
+(async()=>{
+const realProfile=add("hostSetting-audio",{value:"dialogue"}),realPreset=add("hostSetting-compressor_preset",{value:"custom"});
+fillCompressor();const realThreshold=nodes["hostSetting-compressor_threshold_db"];
+const calls=[];let complete;
+window.scRestoreCompressorSnapshot=snapshot=>{calls.push(snapshot);return new Promise(resolve=>{complete=resolve})};
+host.hidden=false;window.scAudioTabSync();flush();
+nodes.audioAbAStore.click();flush();
+realThreshold.value="-12";window.scAudioTabSync();flush();
+nodes.audioAbBStore.click();flush();
+nodes.audioAbALoad.click();assert.equal(calls.length,1);
+assert.equal(calls[0].parameters.threshold_db,-30);assert.equal(calls[0].expected.parameters.threshold_db,-12);
+nodes.audioAbBLoad.click();nodes.audioCompressorPaste.click();assert.equal(calls.length,1,"single restore in flight");
+complete(true);await Promise.resolve();flush();
+realPreset.value="broadcast";window.scAudioTabSync();flush();
+nodes.audioCompressorCopy.click();flush();
+realPreset.value="warm";window.scAudioTabSync();flush();
+nodes.audioCompressorPaste.click();assert.equal(calls.length,2);
+assert.equal(calls[1].parameters.threshold_db,-24);assert.equal(calls[1].expected.preset,"warm");
+complete(false);await Promise.resolve();flush();
+assert.match(nodes.audioCompressorSnapshotStatus.textContent,/not confirmed/);
+realProfile.value="night";window.scAudioTabSync();flush();
+nodes.audioCompressorPaste.click();assert.equal(calls.length,2);
+})().catch(error=>{throw error})
 """)
