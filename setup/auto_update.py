@@ -1038,10 +1038,7 @@ def _precheck_record(stage_root: Path, key: list, now: float) -> None:
 
 def _source_update_allowed(installed: Path) -> bool:
     """False only when dpkg says a package owns ``installed`` or ownership is unknowable (#5165)."""
-    try:
-        import package_ownership
-    except ImportError:
-        return True                        # a tree without the module predates package installs
+    import package_ownership               # hard import: a missing module fails the cycle closed (#6988)
     return package_ownership.source_update_allowed(Path(installed))
 
 
