@@ -40,7 +40,7 @@ def _content(payload: dict) -> tuple[Any, dict[str, Any]]:
 
 def _report(result: dict[str, Any]) -> tuple[int, dict[str, Any]]:
     status = result.get("status")
-    return _STATUS.get(status, 500), {"ok": status == "saved", **result}
+    return _STATUS.get(status, 500) if isinstance(status, str) else 500, {"ok": status == "saved", **result}
 
 
 def handle(store: MixProjects, payload: object, *, host: bool,
