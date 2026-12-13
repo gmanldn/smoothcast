@@ -212,6 +212,19 @@ def test_an_overlong_request_line_gets_414_not_a_dropped_connection(rig, capfd):
     assert "Traceback" not in capfd.readouterr().err
 
 
+def test_a_refused_request_closes_cleanly_even_if_the_client_keeps_its_end_open(rig):
+    """Lingering close is bounded: FIN reaches the client although it never closes (#7381)."""
+    import time
+    r = rig()
+    with socket.create_connection(("127.0.0.1", r.port), timeout=5) as s:
+        s.sendall(b"GET /v1/status?" + b"a=1&" * 20000 + b" HTTP/1.1\r\nHost: x\r\n\r\n")
+        started, reply = time.monotonic(), b""
+        while chunk := s.recv(65536):  # EOF means the server sent FIN; no reset
+            reply += chunk
+        assert time.monotonic() - started < 3
+    assert reply.startswith(b"HTTP/1.1 414"), reply[:80]
+
+
 def test_bad_content_length_is_rejected(rig):
     r = rig()
     status, _, _ = r.request("POST", "/v1/pause", b"{}", headers={"Content-Length": "abc"})
