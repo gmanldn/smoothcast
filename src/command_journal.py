@@ -14,6 +14,13 @@ from sqlite_busy import connect_bounded
 
 MAX_ROWS = 1000
 MAX_ID, MAX_ACTION, MAX_ARG, MAX_MESSAGE = 128, 64, 1024, 512  # bytes of text per row
+SCHEMA_VERSION = 1
+
+
+class JournalVersionError(RuntimeError):
+    """The journal was written by a newer build; this one must not write to it (no dual writer)."""
+
+
 _SCHEMA = ("CREATE TABLE IF NOT EXISTS command_journal ("
            "seq INTEGER PRIMARY KEY AUTOINCREMENT, command_id TEXT NOT NULL UNIQUE, "
            "action TEXT NOT NULL, arg TEXT, status TEXT NOT NULL, message TEXT NOT NULL DEFAULT '')")
@@ -28,9 +35,24 @@ class CommandJournal:
         try:
             self._db.execute("PRAGMA journal_mode=WAL")
             self._db.execute("PRAGMA synchronous=FULL")
-            self._db.execute(_SCHEMA)
+            self._migrate()
         except BaseException:  # noqa: BLE001 - close the handle, then re-raise
             self._db.close()
+            raise
+
+    def _migrate(self) -> None:
+        """Create or adopt the schema in one transaction; refuse a newer one untouched."""
+        self._db.execute("BEGIN IMMEDIATE")
+        try:
+            version = self._db.execute("PRAGMA user_version").fetchone()[0]
+            if version > SCHEMA_VERSION:
+                raise JournalVersionError(f"journal schema {version} is newer than {SCHEMA_VERSION}")
+            self._db.execute(_SCHEMA)
+            if version != SCHEMA_VERSION:
+                self._db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+            self._db.execute("COMMIT")
+        except BaseException:  # noqa: BLE001 - roll back, then re-raise
+            self._db.execute("ROLLBACK")
             raise
 
     def close(self) -> None:
