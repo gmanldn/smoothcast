@@ -14,8 +14,8 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "setup"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import managed_fetch as mf  # noqa: E402
-from synthetic_release_server import SyntheticReleaseServer  # noqa: E402
+import managed_fetch as mf
+from synthetic_release_server import SyntheticReleaseServer
 
 TIP = "c" * 40
 

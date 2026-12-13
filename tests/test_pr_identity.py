@@ -92,14 +92,14 @@ class PRIdentityTests(unittest.TestCase):
         real = subprocess.run
         for mode in ("metadata", "payload", "wrong_identity"):
             with self.subTest(mode=mode):
-                def corrupt(args, **kwargs):
+                def corrupt(args, *, _mode=mode, **kwargs):
                     result = real(args, **kwargs)
-                    if mode == "metadata" and "--batch-check" in args:
+                    if _mode == "metadata" and "--batch-check" in args:
                         result.stdout = result.stdout.splitlines()[0] + b"\n"
                     elif "--batch" in args:
-                        if mode == "payload":
+                        if _mode == "payload":
                             result.stdout = result.stdout[:-1]
-                        elif mode == "wrong_identity":
+                        elif _mode == "wrong_identity":
                             result.stdout = b"0" * 40 + result.stdout[40:]
                     return result
 

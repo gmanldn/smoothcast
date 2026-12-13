@@ -7,7 +7,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-import cast_intent as ci  # noqa: E402
+import cast_intent as ci
 
 
 def _intent(kind=ci.CAST_NOW, *, term=1, sequence=1, session="s", cmd="c"):

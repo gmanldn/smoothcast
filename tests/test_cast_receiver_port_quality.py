@@ -13,9 +13,9 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-import cast_receiver_port  # noqa: E402
-import config_defaults  # noqa: E402
-import low_end_policy  # noqa: E402
+import cast_receiver_port
+import config_defaults
+import low_end_policy
 
 
 class Session:

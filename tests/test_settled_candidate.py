@@ -6,7 +6,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
-import settled_candidate as sc  # noqa: E402
+import settled_candidate as sc
 
 A, B, C, D = ("%040x" % n for n in (0xA, 0xB, 0xC, 0xD))
 

@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-import photo_slideshow as ps  # noqa: E402
+import photo_slideshow as ps
 
 
 @pytest.mark.parametrize("bad", ["/t/a\nfile '/etc/passwd'.jpg", "/t/a\r.jpg", "/t/a\0.jpg"])

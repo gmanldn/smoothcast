@@ -38,7 +38,7 @@ class SyntheticReleaseServer:
             def log_message(self, *_args) -> None:
                 pass
 
-            def do_GET(self) -> None:  # noqa: N802
+            def do_GET(self) -> None:
                 owner._serve(self)
 
         self._httpd = ThreadingHTTPServer((host, 0), Handler)

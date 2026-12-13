@@ -80,7 +80,7 @@ def _db_open(db: Path) -> sqlite3.Connection:
     connection = sqlite_busy.connect_bounded(db, "background")
     try:
         _db_schema(connection)
-    except BaseException:  # noqa: BLE001 - close the handle, then re-raise
+    except BaseException:
         connection.close()
         raise
     return connection

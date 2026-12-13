@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-import still_index as si  # noqa: E402
+import still_index as si
 
 JPEG = b"\xff\xd8abcd\xff\xd9"
 KEY = "b" * 16

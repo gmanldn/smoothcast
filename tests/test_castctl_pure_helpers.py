@@ -9,8 +9,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-import castctl  # noqa: E402
-from cast_contract import Device  # noqa: E402
+import castctl
+from cast_contract import Device
 
 
 def test_only_repeatable_commands_are_idempotent():

@@ -8,9 +8,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-import castctl  # noqa: E402
-import device_discovery_core  # noqa: E402
-import headless_discovery  # noqa: E402
+import castctl
+import device_discovery_core
+import headless_discovery
 
 MIN_CAST_BUDGET = 15.0
 

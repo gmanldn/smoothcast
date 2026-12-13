@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-import cast_targets as ct  # noqa: E402
+import cast_targets as ct
 
 
 def test_huge_or_odd_stamps_never_raise_and_never_count():

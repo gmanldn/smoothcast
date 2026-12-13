@@ -11,8 +11,8 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-import update_facts as uf  # noqa: E402
-import update_installed as U  # noqa: E402
+import update_facts as uf
+import update_installed as U
 
 TIP = "a" * 40
 PANES = {"schema": 1, "panes": {"*": "0123456789ab", "audioPanel": "ba9876543210"}}

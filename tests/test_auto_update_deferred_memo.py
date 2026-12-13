@@ -4,7 +4,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "setup"))
-import auto_update as A  # noqa: E402
+import auto_update as A
 
 TIP, RUN = "a" * 40, "b" * 40
 

@@ -14,7 +14,7 @@ def test_table_has_the_nine_actions_in_order_and_is_immutable():
     assert isinstance(shortcut_map.SHARED, tuple)
     try:
         shortcut_map.SHARED[0].action = "x"
-    except Exception as exc:
+    except AttributeError as exc:  # FrozenInstanceError subclasses AttributeError
         assert type(exc).__name__ == "FrozenInstanceError"
     else:
         raise AssertionError("Shortcut must be frozen")

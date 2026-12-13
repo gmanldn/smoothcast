@@ -12,10 +12,10 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-import media_activity  # noqa: E402
-import portal_update_runner  # noqa: E402
-import update_admission  # noqa: E402
-import update_installed  # noqa: E402
+import media_activity
+import portal_update_runner
+import update_admission
+import update_installed
 
 TIP = "a" * 40
 
