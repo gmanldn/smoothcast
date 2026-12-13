@@ -203,7 +203,7 @@ class ShareReceiver:
                     stream.flush()
                     os.fsync(stream.fileno())
             return state
-        except (OSError, ValueError, TypeError, AttributeError):
+        except (OSError, ValueError, TypeError, AttributeError, RecursionError):
             part.unlink(missing_ok=True)
             metadata.unlink(missing_ok=True)
             state = {**identity, "offset": 0, "chunks": []}
