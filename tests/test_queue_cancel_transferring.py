@@ -106,6 +106,26 @@ def test_failed_link_cancel_is_explained_and_can_be_retried():
 """)
 
 
+def test_queue_keeps_failed_download_and_explains_what_to_retry():
+    _node("""
+(async()=>{
+  const job={id:"abc",kind:"youtube",title:"Clip",stage:"resolving"};
+  queueLinkJobs=[job];paintIncoming();
+  const row=queue.children[0],chip=row.children[1].firstChild;
+  assert.equal(chip.textContent,"Resolving video");
+  job.stage="failed";job.error="Source unavailable";job.can_retry=true;paintIncoming();
+  assert.equal(queue.children[0],row);
+  assert.equal(chip.textContent,"Failed");
+  assert.equal(row.children[0].children[1].textContent,"YouTube · Source unavailable");
+  assert.equal(row.children[2].hidden,true);
+  const retry=row.children[1].children[1];
+  assert.equal(retry.textContent,"Retry");
+  await retry.click();
+  assert.deepEqual(posts,[["/api/link-jobs/retry",{id:"abc"}]]);
+})().catch(e=>{console.error(e);process.exitCode=1});
+""")
+
+
 def test_own_upload_row_cancels_through_the_upload_flow_but_foreign_and_cast_rows_do_not():
     _node("""
 const id1="a".repeat(24),id2="b".repeat(24),id3="c".repeat(24);
@@ -300,10 +320,18 @@ const run=code=>vm.runInContext(code,ctx);
 """
 
 
+def _rendered_client_script():
+    for block in portal._page().decode("utf-8").split("<script>")[1:]:
+        script = block.split("</script>", 1)[0]
+        if "const PAGE_BUILD=" in script:
+            return script
+    pytest.fail("Rendered room page is missing the client script")
+
+
 def test_full_page_script_paints_an_incoming_row_then_its_completion_without_error():
     if not shutil.which("node"):
         pytest.skip("Node.js needed for the headless JS contract")
-    source = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
+    source = _rendered_client_script()
     program = "const SOURCE=" + __import__("json").dumps(source) + ";\n" + FULL_PAGE
     subprocess.run(["node", "-"], input=program, check=True, timeout=60, text=True)
 
@@ -314,7 +342,7 @@ def test_full_page_pending_link_cancel_survives_progress_repaints_and_polls():
     explained and re-enabled; a retried job (same id) starts fresh."""
     if not shutil.which("node"):
         pytest.skip("Node.js needed for the headless JS contract")
-    source = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
+    source = _rendered_client_script()
     prelude = FULL_PAGE.split("(async()=>{", 1)[0]
     checks = r"""
 (async()=>{

@@ -959,6 +959,8 @@ def test_retry_of_a_failed_row_downloads_and_delivers_exactly_once(tmp_path):
         attempt = jobs.retry("owner", failed)
         assert attempt != failed
         _wait_for(lambda: any(r["id"] == attempt and r["stage"] == "downloading" for r in jobs.snapshot()))
+        rows = {r["id"]: r for r in jobs.snapshot("owner")}
+        assert rows[failed]["superseded"] is True and rows[attempt]["superseded"] is False
         # A second explicit retry while the attempt runs joins it: never two downloads.
         assert jobs.retry("owner", failed) == attempt
         assert len(provider.calls) == 2
