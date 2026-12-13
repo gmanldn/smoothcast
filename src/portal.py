@@ -2078,6 +2078,11 @@ class _Handler(BaseHTTPRequestHandler):
             return portal_external_identify.post(self, handler_name, body)
         if handler_name == "pool_action":
             return portal_pool.post(self, body)
+        if handler_name == "launch_tab_release":
+            from browser_single_open import release
+            if self.server.is_host_client(self.client_address[0]):
+                release(body.get("token"))
+            return self._send(200, {"ok": True})
         if handler_name == "login":
             pin = body.get("pin")
             if not isinstance(pin, str):

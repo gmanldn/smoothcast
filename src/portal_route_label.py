@@ -12,7 +12,7 @@ import portal_routing
 _GROUPS = {
     "page": ("page", "nodes_page", "screen_page", "openapi", "silence", "companion_page",
              "companion_archive"),
-    "status": ("status", "events", "config", "session", "login", "profile"),
+    "status": ("status", "events", "config", "session", "login", "profile", "launch_tab_release"),
     "search": ("search", "search_stream", "search_magnets", "search_youtube", "libraries"),
     "media": ("media", "preview", "cover", "browser_range_poll", "browser_range_reply"),
     "upload": ("upload_target", "upload_announce", "upload_probe", "upload", "upload_complete",
