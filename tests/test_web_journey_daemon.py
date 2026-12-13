@@ -308,7 +308,11 @@ def test_first_run_to_restart_as_a_web_only_user(journey):
     guest = j.open_page(guest_ctx, "guest")
     join(guest, j.origin, e2e.PIN, "Gail")
     go(guest, "Queue")
-    clip = e2e.tiny_wav(j.sandbox.media / "Guest Clip.wav", 1.3)
+    # Outside the host library: a clip inside it is found by the library scan first, so the upload
+    # would take the "Already on the house library" shortcut and never report "received by host".
+    clip_dir = j.sandbox.root / "guest-device"
+    clip_dir.mkdir(exist_ok=True)
+    clip = e2e.tiny_wav(clip_dir / "Guest Clip.wav", 1.3)
     guest.locator("#videoFile").set_input_files(str(clip))
     guest.locator("#uploadButton").click()
     received = until(lambda: "received by host" in guest.locator("#uploadStatus").inner_text(),
