@@ -8,6 +8,7 @@ ticket's own, source-only head. Offline: temporary repos, faked `gh`.
 from __future__ import annotations
 
 import json
+from pathlib import Path
 import subprocess
 
 import pytest
@@ -76,7 +77,7 @@ def queued_fast_forward(monkeypatch, tmp_path):
     commit(coordinator, "incoming.txt", "develop\n")
     run(coordinator, "push", "-q", "origin", "develop")
     run(worker, "fetch", "-q", "origin", "develop")
-    run(worker, "merge", "--no-ff", "-m", "Merge origin/develop into ticket branch",
+    run(worker, "merge", "--no-ff", "-m", agent.INTEGRATION_MERGE,
         "origin/develop")
     new = run(worker, "rev-parse", "HEAD")
     run(worker, "push", "-q", "origin", f"HEAD:{branch}")
@@ -88,7 +89,50 @@ def queued_fast_forward(monkeypatch, tmp_path):
     monkeypatch.setattr(agent, "private_task", lambda: task)
     monkeypatch.setattr(agent, "persist_private_task", lambda _task: True)
     monkeypatch.setattr(agent, "ensure_live_task_claim", lambda *_a, **_k: True)
-    return task, worker, old, new
+    return task, worker, old, new, row
+
+
+def add_coordinator_patch(worker: Path, branch: str) -> str:
+    """Append the serial coordinator's one-file PATCH after its develop merge."""
+    version = worker / "src/version.py"
+    version.write_text(version.read_text(encoding="utf-8").replace(
+        "PATCH = 51", "PATCH = 52"), encoding="utf-8")
+    run(worker, "add", "src/version.py")
+    run(worker, "commit", "-qm", f"chore(version): advance shipment PATCH {agent.ship_patch.MARKER}")
+    patch = run(worker, "rev-parse", "HEAD")
+    run(worker, "push", "-q", "origin", f"HEAD:{branch}")
+    return patch
+
+
+def queued_coordinator_patch(monkeypatch, tmp_path):
+    """A source-only PR advanced by the serial coordinator's exact merge + PATCH tail."""
+    remote, coordinator, worker = seed_git(tmp_path)
+    monkeypatch.setattr(agent, "ROOT", worker)
+    task = ticket(worker)
+    branch = task["branch"]
+    commit(worker, "feature.txt", "source\n")
+    source = run(worker, "rev-parse", "HEAD")
+    run(worker, "push", "-q", "origin", f"HEAD:{branch}")
+    task["pending_pr"] = {"queued": True, "sha": source, "remote_sha": "", "pr": 9,
+                          "files": ["feature.txt"], "verification": "compile, ruff"}
+
+    commit(coordinator, "incoming.txt", "develop\n")
+    run(coordinator, "push", "-q", "origin", "develop")
+    run(coordinator, "fetch", "-q", "origin", branch)
+    run(coordinator, "merge", "--no-ff", "-m", agent.INTEGRATION_MERGE, f"origin/{branch}")
+    patch = add_coordinator_patch(coordinator, branch)
+    run(worker, "fetch", "-q", "origin", branch)
+    run(worker, "merge", "--ff-only", "FETCH_HEAD")
+
+    row = {"number": 9, "headRefName": branch, "headRefOid": patch,
+           "baseRefName": "develop", "isCrossRepository": False, "isDraft": False,
+           "state": "OPEN", "labels": [{"name": agent.QUEUE_LABEL}],
+           "autoMergeRequest": None}
+    monkeypatch.setattr(agent, "queue_json", lambda *args: row)
+    monkeypatch.setattr(agent, "private_task", lambda: task)
+    monkeypatch.setattr(agent, "persist_private_task", lambda _task: True)
+    monkeypatch.setattr(agent, "ensure_live_task_claim", lambda *_a, **_k: True)
+    return remote, coordinator, worker, task, source, patch, row
 
 
 def ship():
@@ -110,7 +154,7 @@ def test_rebased_own_head_repoints_receipt_and_rehands(monkeypatch, tmp_path, ca
 
 def test_stale_receipt_fast_forwards_only_to_exact_open_pr_and_remote_head(
         monkeypatch, tmp_path, capsys):
-    task, worker, old, new = queued_fast_forward(monkeypatch, tmp_path)
+    task, worker, old, new, _row = queued_fast_forward(monkeypatch, tmp_path)
     assert old != new
     assert run(worker, "merge-base", "--is-ancestor", old, new) == ""
 
@@ -121,6 +165,50 @@ def test_stale_receipt_fast_forwards_only_to_exact_open_pr_and_remote_head(
     assert run(worker, "rev-parse", "HEAD") == new
     assert task["pending_pr"]["sha"] == task["pending_pr"]["remote_sha"] == new
     assert task["pending_pr"]["pr"] == 9
+
+
+def test_open_pr_coordinator_patch_tail_keeps_original_source_receipt(monkeypatch, tmp_path, capsys):
+    _remote, _coordinator, worker, task, source, patch, _row = queued_coordinator_patch(
+        monkeypatch, tmp_path)
+
+    assert agent.ship_patch.is_generated_head(worker)
+    assert agent.coordinator_tail(source, patch)
+    assert agent.resume_queued_shipment(task) == 7
+
+    out = capsys.readouterr().out
+    assert "handed to serial integration" in out
+    assert task["pending_pr"]["sha"] == source
+    assert run(worker, "rev-parse", "HEAD") == patch
+
+
+def test_merged_pr_coordinator_patch_tail_reconciles_exact_merge(monkeypatch, tmp_path, capsys):
+    remote, _coordinator, worker, task, source, patch, row = queued_coordinator_patch(
+        monkeypatch, tmp_path)
+    branch = task["branch"]
+
+    allocator = tmp_path / "merge-coordinator"
+    subprocess.run(["git", "clone", "-q", "-b", "develop", str(remote), str(allocator)], check=True)
+    run(allocator, "config", "user.email", "merge@example.invalid")
+    run(allocator, "config", "user.name", "SmoothCast Coordinator")
+    run(allocator, "fetch", "-q", "origin", branch)
+    run(allocator, "merge", "--no-ff", "-m", "Merge queued ticket", f"origin/{branch}")
+    merge = run(allocator, "rev-parse", "HEAD")
+    run(allocator, "push", "-q", "origin", "develop")
+
+    row.update(state="MERGED", mergeCommit={"oid": merge})
+    monkeypatch.setattr(agent, "queue_json", lambda *args: row)
+    monkeypatch.setattr(agent, "private_task", lambda: task)
+    monkeypatch.setattr(agent, "persist_private_task", lambda _task: True)
+    monkeypatch.setattr(agent, "publish_ship_handover", lambda *_args: True)
+
+    assert agent.ship_patch.is_generated_head(worker)
+    assert agent.coordinator_tail(source, patch)
+    assert agent.resume_queued_shipment(task) == 0
+
+    out = capsys.readouterr().out
+    assert "integrated at" in out
+    assert "pending_pr" not in task
+    assert run(worker, "rev-parse", "HEAD") == merge
 
 
 def test_stale_receipt_refuses_non_fast_forward_remote_pr_head(monkeypatch, tmp_path, capsys):
