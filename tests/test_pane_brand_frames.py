@@ -49,7 +49,7 @@ def test_live_frames_its_player_card_because_the_pane_itself_is_frameless():
         assert f"#dashboard #homePanel {part}" in FINISH.split("{border-color:var(--pane-rule)}")[1]
 
 
-def test_pane_headings_use_the_masthead_blue():
+def test_pane_heading_fallback_and_playback_use_the_masthead_blue():
     assert "color:var(--info)" in _rule("#dashboard>section>h2,#dashboard .room-heading h2,#findPanel .find-intro h2")
     assert "color:var(--info)" in _rule("#dashboard #homePanel #playback .room-heading h2")
     assert _rule("#dashboard>section>.row>h2") == "color:var(--info)"
@@ -151,7 +151,7 @@ def test_each_pane_renders_the_blue_frame_cap_and_heading(rooms, scheme):
             assert m["borderWidth"] == "1px", pane
             assert m["shadow"].startswith(m["cap"]) and "2px" in m["shadow"] and "inset" in m["shadow"], (pane, m["shadow"])
             assert m["image"].startswith("linear-gradient("), (pane, m["image"])
-            assert m["heading"] == m["info"], (pane, m["heading"])
+            assert m["heading"] == m["text"], (pane, m["heading"])  # owner-approved Widget typography
             assert not m["overflow"], pane
     finally:
         page.close()
@@ -274,5 +274,48 @@ def test_initial_live_heading_has_no_outline_and_rename_keeps_keyboard_focus(roo
         link.focus()
         assert link.evaluate("e => getComputedStyle(e).outlineStyle") == "solid"
         assert heading.evaluate("e => getComputedStyle(e).outlineStyle") == "none"
+    finally:
+        page.close()
+
+
+@pytest.mark.parametrize("scheme,width", [("dark", 1280), ("light", 1280), ("dark", 390), ("light", 320)])
+@pytest.mark.parametrize("contrast", ["no-preference", "more"])
+def test_pane_menu_and_titles_match_widget_and_keep_interaction_states(rooms, scheme, width, contrast):
+    page = rooms(scheme, width=width, contrast=contrast)
+    try:
+        _show(page, "homePanel")
+        expected = page.evaluate("""() => {
+          const c=getComputedStyle(document.getElementById('homeHeading'));
+          return [c.fontWeight,c.color,c.textShadow,c.fontSize];
+        }""")
+        assert int(expected[0]) >= 850
+        assert (expected[2] == "none") == (contrast == "more")
+        assert page.locator("#roomIdentityPrefix").evaluate("e=>getComputedStyle(e).textShadow") == "none"
+        assert page.locator("#playbackHeading").evaluate("e=>getComputedStyle(e).textShadow") == "none"
+        for pane in ("homePanel", "queuePanel", "mediaPanel", "audioPanel", "videoPanel",
+                     "peoplePanel", "findPanel", "meshPanel", "advancedPanel"):
+            _show(page, pane)
+            result = page.evaluate("""pane => {
+              const panel=document.getElementById(pane);
+              const heading=document.getElementById(panel.getAttribute('aria-labelledby'));
+              const cs=getComputedStyle(heading), links=[...document.querySelectorAll('#dashboard>nav>a')];
+              const selected=links.find(e=>e.getAttribute('aria-current')==='page');
+              const normal=links.find(e=>e!==selected), a=getComputedStyle(selected), n=getComputedStyle(normal);
+              return {title:[cs.fontWeight,cs.color,cs.textShadow,cs.fontSize],
+                titleOutline:cs.outlineStyle, links:links.map(e=>{const s=getComputedStyle(e);
+                  return [s.fontWeight,s.color,s.textShadow,e.getBoundingClientRect().height]}),
+                selected:selected.hash, distinct:a.backgroundColor!==n.backgroundColor||a.borderColor!==n.borderColor,
+                queueHidden:document.getElementById('queueHeading').classList.contains('sr-only'),
+                overflow:document.documentElement.scrollWidth-document.documentElement.clientWidth};
+            }""", pane)
+            assert result["title"][:3] == expected[:3], (pane, result)
+            if pane != "queuePanel":
+                assert result["title"][3] == expected[3] and result["titleOutline"] == "none"
+            assert all(row[:3] == expected[:3] and row[3] >= 44 for row in result["links"]), result
+            assert result["selected"] == "#" + pane and result["distinct"], result
+            assert result["queueHidden"] and result["overflow"] <= 1, result
+        page.keyboard.press("Tab")
+        page.locator("#dashboard>nav>a").first.focus()
+        assert page.locator("#dashboard>nav>a").first.evaluate("e=>getComputedStyle(e).outlineStyle") == "solid"
     finally:
         page.close()
