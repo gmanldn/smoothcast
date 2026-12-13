@@ -988,7 +988,12 @@ def _playhead_motion(state: object, sent_at: float) -> tuple[float, float, float
     if not isinstance(state, dict):
         return None
     position = state.get("position")
-    if not isinstance(position, (int, float)) or isinstance(position, bool) or not math.isfinite(position):
+    if not isinstance(position, (int, float)) or isinstance(position, bool):
+        return None
+    try:
+        if not math.isfinite(position):
+            return None
+    except OverflowError:  # a huge integer cannot be a playhead
         return None
     external = state.get("external") if state.get("state") == "EXTERNAL" else None
     moving = (state.get("state") == "PLAYING" if external is None else

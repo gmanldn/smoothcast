@@ -91,7 +91,10 @@ def _art(info: dict) -> str | None:
 def _reported_seconds(value: object) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    seconds = float(value)
+    try:
+        seconds = float(value)
+    except OverflowError:  # an integer too large for a float is not a position
+        return None
     return seconds if math.isfinite(seconds) and seconds >= 0 else None
 
 
