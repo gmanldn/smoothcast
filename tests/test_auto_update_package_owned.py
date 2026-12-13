@@ -33,7 +33,7 @@ def test_allowed_install_proceeds_to_the_normal_cycle(tmp_path, monkeypatch):
 
 
 def test_fake_dpkg_unknown_blocks_and_not_owned_allows(tmp_path):
-    po = __import__("pytest").importorskip("package_ownership")
+    po = __import__("package_ownership")
 
     def dpkg(code):
         return lambda *a, **k: subprocess.CompletedProcess(a, code, "", "")
@@ -42,3 +42,13 @@ def test_fake_dpkg_unknown_blocks_and_not_owned_allows(tmp_path):
     assert not po.source_update_allowed(root, run=dpkg(0))
     assert not po.source_update_allowed(root, run=dpkg(2))     # unknown fails closed
     assert po.source_update_allowed(root, run=dpkg(1))
+
+
+def test_missing_ownership_module_fails_closed(tmp_path, monkeypatch):
+    monkeypatch.setitem(sys.modules, "package_ownership", None)   # import raises ImportError
+    with __import__("pytest").raises(ImportError):
+        A._source_update_allowed(tmp_path)
+    monkeypatch.setattr(A, "retire_old_releases", lambda root: (_ for _ in ()).throw(AssertionError("ran")))
+    with __import__("pytest").raises(ImportError):
+        A.run_once(tmp_path, stage_root=tmp_path / "s", facts=lambda _i: {}, flip=None, apply=None,
+                   tip_fn=lambda: None, log=lambda _m: None)
