@@ -128,6 +128,13 @@ function subtitleLabel(name,mediaName,index,displayName){
 // that has no valid cue timing is refused, never guessed.
 const TIMING=/^\s*(?:(\d{1,3}):)?(\d{1,2}):(\d{2})[.,](\d{1,3})\s+-->\s+(?:(\d{1,3}):)?(\d{1,2}):(\d{2})[.,](\d{1,3})(.*)$/;
 function stamp(h,m,s,ms){return String(h||"0").padStart(2,"0")+":"+String(m).padStart(2,"0")+":"+s+"."+String(ms).padEnd(3,"0")}
+// A browser silently drops a cue with minutes or seconds past 59 or an end that is not after
+// its start; accept only cues it will show, so the cue count never overstates what appears.
+function seconds(h,m,s,ms){return Number(h||0)*3600+Number(m)*60+Number(s)+Number("0."+ms)}
+function showable(t){
+  if(Number(t[2])>59||Number(t[3])>59||Number(t[6])>59||Number(t[7])>59)return false;
+  return seconds(t[5],t[6],t[7],t[8])>seconds(t[1],t[2],t[3],t[4]);
+}
 function toVtt(text){
   const lines=String(text||"").replace(/^﻿/,"").replace(/\r\n?/g,"\n").split("\n");
   const out=["WEBVTT",""];
@@ -136,6 +143,7 @@ function toVtt(text){
   for(let i=start;i<lines.length;i++){
     const line=lines[i],timing=TIMING.exec(line);
     if(timing){
+      if(!showable(timing)){if(inCue&&out[out.length-1]!=="")out.push("");inCue=false;continue}
       // VTT cue settings survive; SRT position tags ("X1:.. Y1:..") are dropped.
       const settings=/\b(?:line|position|size|align|vertical|region):/.test(timing[9])?" "+timing[9].trim():"";
       if(out[out.length-1]!=="")out.push("");
@@ -143,7 +151,7 @@ function toVtt(text){
       cues++;inCue=true;continue;
     }
     if(line.trim()===""){if(inCue){out.push("");inCue=false}continue}
-    if(!inCue)continue;                       // cue numbers, NOTE and STYLE blocks
+    if(!inCue)continue;                          // cue numbers, NOTE and STYLE blocks
     out.push(line.replace(/\{\\an?\d+\}/g,"").replace(/-->/g,"→"));
   }
   if(!cues)return null;
