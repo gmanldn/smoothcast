@@ -35,6 +35,8 @@ MAX_STAGE_BYTES = 1 << 30        # unreferenced stages beyond this total are pru
 MAX_STAGE_AGE_S = 7 * 86400.0    # an unreferenced stage older than this is pruned (#3002)
 ORPHAN_SCRATCH_AGE_S = 3600.0    # a .fetch-*/.stage-* scratch directory older than this is abandoned
 PRUNE_MAX_ENTRIES = 2000         # bound on directory entries and files one prune will look at
+PRECHECK_FILE = "precheck.json"   # last passing probe+validation of one candidate (#6926)
+PRECHECK_TTL_S = 900.0           # a deferred candidate is re-proven at most this often
 PRUNE_BUDGET_S = 10.0            # wall-clock bound on one prune
 _SHA = re.compile(r"[0-9a-f]{40}")
 _TRANSFER_GLOBS = ("*.partial", ".*.upload.tmp")
@@ -950,10 +952,40 @@ def automatic_retry_blocked(installed: Path, tip: str) -> bool:
     return bool(journal and journal["state"] == "rolled_back" and journal["to"] == tip)
 
 
+def _precheck_key(tip: str, f: dict) -> list:
+    return [tip, f.get("running_commit"), f.get("applied_commit")]
+
+
+def _precheck_fresh(stage_root: Path, key: list, now: float) -> bool:
+    """True when this exact candidate and baseline passed probe+validation moments ago.
+
+    The staged tree is still re-verified each cycle by ``stage_fn``, activation
+    re-validates, and only a local, size-bounded, private file is read; anything odd is a miss.
+    """
+    record = _read_json_object(Path(stage_root) / PRECHECK_FILE) or {}
+    at = record.get("at")
+    return (record.get("key") == key and isinstance(at, (int, float)) and not isinstance(at, bool)
+            and 0 <= now - at <= PRECHECK_TTL_S)
+
+
+def _precheck_record(stage_root: Path, key: list, now: float) -> None:
+    import json
+    path = Path(stage_root) / PRECHECK_FILE
+    tmp = path.with_name(path.name + ".tmp")
+    try:
+        Path(stage_root).mkdir(parents=True, exist_ok=True)
+        tmp.write_text(json.dumps({"key": key, "at": now}) + "\n", encoding="utf-8")
+        if os.name != "nt":
+            os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
 def run_once(installed: Path, *, stage_root: Path, facts, flip, apply, enabled: bool = True,
              tip_fn=latest_tip, stage_fn=stage_installed, verdict_fn=None,
              probe_fn=health_probe, validate_fn=None, require_ci: bool = True,
-             resume_launch=None, refresh_units=None, scope_fn=None, settle_fn=None, log=print) -> str:
+             resume_launch=None, refresh_units=None, scope_fn=None, settle_fn=None, log=print, clock=time.time) -> str:
     """Check, stage and (only when the gate allows) switch. Returns the action taken.
 
     ``facts(installed)`` -> dict(running_commit, primaries, playback, handoff_ok, transfers);
@@ -1005,28 +1037,37 @@ def run_once(installed: Path, *, stage_root: Path, facts, flip, apply, enabled: 
             scope_fn(stage, tip)     # advisory restart scope; never affects the cycle
         except Exception:  # noqa: BLE001 - display metadata must not change activation
             pass
-    try:
-        healthy = bool(probe_fn(stage))
-    except Exception:  # noqa: BLE001 - an unverifiable stage must not be activated
-        healthy = False
-    if not healthy:
-        log("SmoothCast update: staged build failed the GUI-free health probe; current build kept.")
-        return "wait"
-    if require_ci:
-        try:
-            qualified = bool(verdict_fn(tip)) if verdict_fn is not None else False
-        except Exception:  # noqa: BLE001 - an unavailable verdict must defer activation
-            qualified = False
-    else:
-        # Local policy skips hosted latency only; the exact source SHA, local
-        # health probe and staged integrity/ancestry validation remain required.
+    now = clock()
+    key = _precheck_key(tip, f)
+    proven = require_ci is False and validate_fn is not None and _precheck_fresh(stage_root, key, now)
+    if proven:
+        log(f"SmoothCast update: {tip[:12]} already passed health and ancestry checks; re-verified stage only.")
         qualified = True
-        log("SmoothCast update: following official develop; local integrity and health checks remain required.")
-    record_verdict(Path(stage_root), tip, qualified)
-    if qualified and validate_fn is not None:
-        if not validate_fn(stage, tip):
-            log("SmoothCast update: staged revision or forward ancestry could not be verified; current build kept.")
+    else:
+        try:
+            healthy = bool(probe_fn(stage))
+        except Exception:  # noqa: BLE001 - an unverifiable stage must not be activated
+            healthy = False
+        if not healthy:
+            log("SmoothCast update: staged build failed the GUI-free health probe; current build kept.")
             return "wait"
+        if require_ci:
+            try:
+                qualified = bool(verdict_fn(tip)) if verdict_fn is not None else False
+            except Exception:  # noqa: BLE001 - an unavailable verdict must defer activation
+                qualified = False
+        else:
+            # Local policy skips hosted latency only; the exact source SHA, local
+            # health probe and staged integrity/ancestry validation remain required.
+            qualified = True
+            log("SmoothCast update: following official develop; local integrity and health checks remain required.")
+        record_verdict(Path(stage_root), tip, qualified)
+        if qualified and validate_fn is not None:
+            if not validate_fn(stage, tip):
+                log("SmoothCast update: staged revision or forward ancestry could not be verified; current build kept.")
+                return "wait"
+            if not require_ci:
+                _precheck_record(stage_root, key, now)
     # Network verdict and Git validation can also take time. Sample live state
     # only after all potentially slow checks, immediately before the gate.
     try:
