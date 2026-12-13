@@ -646,6 +646,7 @@
   "version_parse.py": 50,
   "video_policy.py": 278,
   "video_settings.py": 35,
+  "video_signal.py": 81,
   "visual_diff.py": 58,
   "volume_ceiling.py": 53,
   "wake_on_lan.py": 113,
@@ -660,6 +661,6 @@
   "win_console.py": 36,
   "zoom_pan.py": 78
  },
- "src_lines": 128833,
- "src_modules": 657
+ "src_lines": 128914,
+ "src_modules": 658
 }
