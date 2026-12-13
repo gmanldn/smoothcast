@@ -23,7 +23,7 @@ _PANEL = STYLE + r"""
 <input id="smartShareImportUrl" type="url" inputmode="url" autocomplete="off" maxlength="2048" placeholder="Paste a SmoothCast share link" title="Paste a SmoothCast LAN share link from the computer that holds the file.">
 <button type="button" id="smartShareImport" title="Receive the shared file directly from the source computer into this Media pool.">Add to this Media pool</button>
 <button type="button" id="smartShareImportPause" class="secondary" hidden title="Pause the transfer; progress is kept and it resumes where it stopped.">Pause</button>
-<p id="smartShareImportStatus" class="field-hint" role="status" aria-live="polite">The source computer sends directly to this one. Progress is saved after each verified chunk.</p></div>
+<p id="smartShareImportStatus" class="field-hint" role="status" aria-live="polite">The source computer sends directly to this one. Progress is saved as it goes, so a stopped transfer can resume.</p></div>
 <div id="smartUploadBox" role="region" aria-labelledby="smartUploadHeading"><h3 id="smartUploadHeading">Smart Upload</h3>
 <p class="field-hint">Select or drop video and audio files. Verify and store on this SmoothCast computer without changing the queue or TV.</p>
 <div class="smart-upload-actions"><input id="smartUploadFiles" type="file" multiple accept=".mp4,.m4v,.mkv,.mov,.avi,.webm,.ts,.mpeg,.mpg,.wmv,.mp3,.aac,.m4a,.flac,.ogg,.opus,.wav,.aiff,.aif,.m2ts,.mts,.vob,.flv,.ogv,.3gp,.3g2,.wma,.oga,.mka" aria-label="Choose media files for Smart Upload" title="Choose files for verified storage without playback.">

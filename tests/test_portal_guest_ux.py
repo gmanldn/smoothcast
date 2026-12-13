@@ -368,7 +368,7 @@ const pendingControls={clear(){}};const roomEvents={stop(){}};
 function syncRemoteWakeLock(){}
 function resetUploadBatch(){}
 function showError(id,msg){$(id).textContent=msg}
-let smartTransfer={id:"previous-upload"},smartPaused=false,smartRunning=false;
+let smartTransfer={id:"previous-upload"},smartPaused=false,smartShareMode=false,smartRunning=false;
 Object.assign(elements,{smartUploadFiles:{value:"file",files:[]},smartUploadProgress:{value:60},
  smartUploadStatus:{textContent:"Uploading"},smartUploadStart:{disabled:false,textContent:"Resume"},
  smartUploadPause:{hidden:false},smartUploadForget:{hidden:false}});
