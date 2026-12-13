@@ -2119,6 +2119,21 @@ def _rollback_ignore(_directory, names):
 
 
 MAX_MARKER_BYTES = 4096
+MAX_SNAPSHOT_DIGEST_BYTES = 128
+
+
+def _read_bounded_regular_file(path: Path, max_bytes: int) -> bytes | None:
+    """Read a small regular file without blocking on special files or following sizes."""
+    import stat as stat_module
+    try:
+        fd = os.open(Path(path), os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
+        with os.fdopen(fd, "rb") as handle:
+            if not stat_module.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                return None
+            raw = handle.read(max_bytes + 1)
+        return raw if len(raw) <= max_bytes else None
+    except (OSError, ValueError):
+        return None
 
 
 def _read_build_marker(root: Path) -> str | None:
@@ -2127,18 +2142,13 @@ def _read_build_marker(root: Path) -> str | None:
     Same discipline as ``_read_json_object``: non-blocking open, regular file
     only (a symlink to one is fine), capped read; a FIFO or device reads as absent.
     """
-    import stat as stat_module
+    raw = _read_bounded_regular_file(
+        Path(root) / "src" / ".smoothcast-build", MAX_MARKER_BYTES)
+    if raw is None:
+        return None
     try:
-        fd = os.open(Path(root) / "src" / ".smoothcast-build",
-                     os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
-        with os.fdopen(fd, "rb") as handle:
-            if not stat_module.S_ISREG(os.fstat(handle.fileno()).st_mode):
-                return None
-            raw = handle.read(MAX_MARKER_BYTES + 1)
-        if len(raw) > MAX_MARKER_BYTES:
-            return None
         return raw.decode("ascii")
-    except (OSError, UnicodeError, ValueError):
+    except UnicodeError:
         return None
 
 
@@ -2153,6 +2163,17 @@ def _snapshot_revision(path: Path) -> str | None:
 
 SNAPSHOT_DIGEST = ".snapshot-digest"
 STALE_SNAPSHOT_TEMP_S = 3600.0
+
+
+def _read_snapshot_digest(root: Path) -> str | None:
+    raw = _read_bounded_regular_file(
+        Path(root) / SNAPSHOT_DIGEST, MAX_SNAPSHOT_DIGEST_BYTES)
+    if raw is None:
+        return None
+    try:
+        return raw.decode("ascii").strip()
+    except UnicodeError:
+        return None
 
 
 def _snapshot_digest(root: Path) -> str | None:
@@ -2199,10 +2220,7 @@ def _snapshot_intact(path: Path, previous: str) -> bool:
     """
     if _snapshot_revision(path) != previous:
         return False
-    try:
-        recorded = (Path(path) / SNAPSHOT_DIGEST).read_text(encoding="ascii").strip()
-    except (OSError, UnicodeError):
-        return False
+    recorded = _read_snapshot_digest(path)
     return bool(recorded) and recorded == _snapshot_digest(path)
 
 
