@@ -487,7 +487,7 @@ CSS += r"""
 #queuePanel #queueContribution>details>summary{font-weight:750;color:var(--text);border:1px solid var(--pane-rule);border-radius:var(--sc-radius-sm);padding-inline:var(--sc-space-sm)}
 #queuePanel #queue .queue-facts dd{white-space:pre-line}
 /* The blue-tinted rows lower the backdrop luminance: keep the danger text at AA (4.5:1) in light theme. */
-#queuePanel #queue .queue-actions button[data-queue-action="remove"]{color:light-dark(color-mix(in srgb,var(--danger) 72%,#000),var(--danger))}
+#queuePanel #queue .queue-actions button[data-queue-action="remove"]{color:light-dark(color-mix(in srgb,var(--danger) 72%,black),var(--danger))}
 """
 
 # Shared pane typography after every layout and queue style.
