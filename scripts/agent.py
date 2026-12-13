@@ -3184,11 +3184,17 @@ def resume_queued_shipment(task: dict) -> int:
         return 7
     head = git("rev-parse", "HEAD").strip()
     if head not in (source, receipt.get("merge_sha")):
-        requeued = requeue_rebased_head(task, receipt, head)
-        if requeued is None:
-            print("queued delivery identity or clean worktree not confirmed; preserving receipt")
-            return 7
-        receipt, source = requeued, head
+        # The serial coordinator may already have added exactly its object-only
+        # develop merge and generated PATCH to this ticket branch. Keep the
+        # original source receipt in that case: the exact PR identity and merge
+        # ancestry below decide whether it is safe to hand off or reconcile.
+        # User rebases still go through the stricter source-only requeue path.
+        if not coordinator_tail(source, head):
+            requeued = requeue_rebased_head(task, receipt, head)
+            if requeued is None:
+                print("queued delivery identity or clean worktree not confirmed; preserving receipt")
+                return 7
+            receipt, source = requeued, head
     try:
         git("fetch", "-q", "origin", "develop")
         number = receipt.get("pr")
