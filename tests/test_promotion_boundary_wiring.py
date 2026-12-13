@@ -61,3 +61,22 @@ def test_uncertain_ticket_inhibits_future_handoffs(queue, monkeypatch):
 def test_promotion_helpers_participate_in_runtime_refresh():
     for name in ("promotion_boundary.py", "promotion_mailbox.py", "promotion_handoff.py"):
         assert "scripts/ci/" + name in q.RUNTIME_HELPERS
+
+def test_promotion_admission_checks_trusted_runtime_before_grant(monkeypatch):
+    base = "a" * 40
+    monkeypatch.setenv("SC_INTEGRATION_SERVICE_REFRESH", "1")
+    monkeypatch.setattr(q, "remote_base", lambda: base)
+    monkeypatch.setattr(q, "git", lambda *a: base)
+    monkeypatch.setattr(q, "require_current_runtime", lambda b: (_ for _ in ()).throw(
+        q.RuntimeReload("stale runtime")))
+    with pytest.raises(q.RuntimeReload):
+        q.promotion_base()
+
+
+def test_promotion_admission_rejects_base_changed_during_refresh(monkeypatch):
+    monkeypatch.setenv("SC_INTEGRATION_SERVICE_REFRESH", "1")
+    monkeypatch.setattr(q, "remote_base", lambda: "a" * 40)
+    monkeypatch.setattr(q, "git", lambda *a: "b" * 40)
+    monkeypatch.setattr(q, "refresh", lambda: "c" * 40)
+    with pytest.raises(q.StaleBase):
+        q.promotion_base()
