@@ -242,8 +242,11 @@ def test_guest_is_asked_in_the_page_then_the_file_casts_even_when_native_dialogs
             assert len(room.calls("LOAD")) == loads + 1
             assert page.evaluate("location.hash") in ("", "#homePanel")
             assert page.locator("#quickCastLive").is_visible() and page.locator("#uploadCastNow").is_visible()
-            assert all(text.startswith(f"Casting to {receiver} · ") for text in seen), seen
-            assert len(seen) >= 3, seen  # checking, sending, outcome: never a silent wait
+            # The pre-confirm "Checking the TV or speaker…" may still be on Live when the observer
+            # records its first mutation; every status after it must name the receiver.
+            progress = [text for text in seen if not text.startswith("Checking the TV or speaker")]
+            assert all(text.startswith(f"Casting to {receiver} · ") for text in progress), seen
+            assert len(progress) >= 3, seen  # checking, sending, outcome: never a silent wait
             assert page.evaluate("window.nativeConfirms") == 0 and not guest.native_dialogs
             assert not page.locator("#uploadQueue").is_checked()  # never silently turned into Up Next
             assert owners == {"core"}, owners
