@@ -60,6 +60,9 @@ SEARCH_LIMIT = 10
 SEARCH_OUTPUT_LIMIT = 512 * 1024
 SEARCH_SECONDS = 20
 _SEARCH_SLOT = threading.BoundedSemaphore(1)
+# Distinct discovery sources must not starve each other; still one in-flight
+# request per source across all rooms, with existing time/output bounds.
+_MAGNET_SEARCH_SLOT = threading.BoundedSemaphore(1)
 # Live length resolution has its own bounded capacity; guest discovery cannot
 # starve the current playback metadata. All existing isolation gates still apply.
 _DURATION_SLOT = threading.BoundedSemaphore(1)
@@ -664,8 +667,8 @@ def _archive_search_command(launcher: str, curl: str, text: str, cancelled,
                             registry: magnet_sources.Registry | None = None,
                             policy: dict | None = None) -> list[dict]:
     """Search curated films and Archive under one admission slot and deadline."""
-    if not _SEARCH_SLOT.acquire(blocking=False):
-        raise LinkError(429, "External search is busy. Try again shortly.")
+    if not _MAGNET_SEARCH_SLOT.acquire(blocking=False):
+        raise LinkError(429, "Magnet search is busy. Try again shortly.")
     try:
         deadline = time.monotonic() + SEARCH_SECONDS
         results = []
@@ -714,7 +717,7 @@ def _archive_search_command(launcher: str, curl: str, text: str, cancelled,
             raise failure
         return list(unique.values())[:min(ARCHIVE_RESULT_LIMIT, policy["result_limit"])]
     finally:
-        _SEARCH_SLOT.release()
+        _MAGNET_SEARCH_SLOT.release()
 
 
 def _title_duration_result(query: tuple, fetch, cancelled, *, film_fallback=None) -> float | None:
