@@ -1511,3 +1511,36 @@ def test_a_provider_without_the_isolation_probe_is_simply_not_isolated(monkeypat
     monkeypatch.setenv("SMOOTHCAST_LINK_SANDBOX", "1")
     assert la.catalogue_title_metadata(("x",), lambda: False, provider=object()) is None      # was AttributeError
     assert la.catalogue_title_duration(("x",), lambda: False, provider=object()) is None
+
+
+@pytest.mark.parametrize("failure", [None, 403, 502])
+def test_magnet_discovery_has_independent_bounded_slot_and_releases_on_failure(monkeypatch, failure):
+    """An active YouTube search never blocks magnets; magnets cannot flood their own slot."""
+    raw, digest, _ = _torrent(_info())
+    calls = []
+
+    def fetch(_launcher, _curl, url, _limit, _cancelled, _deadline):
+        calls.append(url)
+        # Nested admission models a concurrent same-source request without timing races.
+        with pytest.raises(acquisition.LinkError) as busy:
+            acquisition._archive_search_command("launcher", "curl", "Open film", lambda: False)
+        assert busy.value.status == 429
+        if failure is not None:
+            raise acquisition.LinkError(failure, "fixture failure")
+        return _archive_search_rows(1) if "advancedsearch" in url else raw
+
+    monkeypatch.setattr(acquisition, "_archive_fetch", fetch)
+    assert acquisition._SEARCH_SLOT.acquire(blocking=False)
+    try:
+        if failure is None:
+            rows = acquisition._archive_search_command("launcher", "curl", "Open film", lambda: False)
+            assert [row["id"] for row in rows] == [digest]
+        else:
+            with pytest.raises(acquisition.LinkError) as exc:
+                acquisition._archive_search_command("launcher", "curl", "Open film", lambda: False)
+            assert exc.value.status == failure
+        assert calls, "magnet search must reach its provider despite busy YouTube"
+        assert acquisition._MAGNET_SEARCH_SLOT.acquire(blocking=False)
+        acquisition._MAGNET_SEARCH_SLOT.release()
+    finally:
+        acquisition._SEARCH_SLOT.release()
