@@ -1024,13 +1024,12 @@ $("identifyExternal")?.addEventListener("click",async()=>{
     return;
   }
   if(!linkCapabilities.youtube||linkStorageAvailable===false){say("Identified the exact YouTube video; no eligible download worker or storage is available.");return}
-  if(!window.confirm("Download this identified video and add it to Up Next? Confirm that you are authorised to download it."))return;
   if(current!==externalAcquire)return;
   if(!externalAcquireAttempt)externalAcquireAttempt="ext-"+Date.now()+"-"+Math.random().toString(36).slice(2);
   externalAcquireBusy=true;button.disabled=true;say("Identified exact source. Requesting download…");
   const session=csrf;
   try{
-    const reply=await post("/api/link-jobs",{url:"https://www.youtube.com/watch?v="+current.id,request_id:externalAcquireAttempt,authorised:true});
+    const reply=await post("/api/link-jobs",{url:"https://www.youtube.com/watch?v="+current.id,request_id:externalAcquireAttempt});
     if(csrf===session)say(reply.message||"Download accepted; follow progress in Queue.");
     void refresh();
   }catch(error){if(csrf===session)say(error.message||"Download request failed; retry safely.")}
@@ -1061,8 +1060,8 @@ function updateLinkControls(){
     magnetAvailability.hidden=!!linkCapabilities.magnet_search&&!!linkCapabilities.magnet;
     magnetAvailability.textContent=linkCapabilities.magnet_search?(linkCapabilities.magnet?"Search titles, artists and subjects across open films and audio.":"Search and copy magnets now; no qualified download worker available."):"Magnet discovery needs a qualified HTTPS search worker and curl. Download readiness is separate.";
   }
-  const input=$("linkInput"),consent=$("linkAuthorised"),button=$("linkSubmit"),label=$("linkAvailability");
-  if(!input||!consent||!button||!label)return false;
+  const input=$("linkInput"),button=$("linkSubmit"),label=$("linkAvailability");
+  if(!input||!button||!label)return false;
   const value=String(input.value||"").trim();
   // Advisory preflight only; the server remains the validation/policy authority.
   function classify(text){
@@ -1107,8 +1106,8 @@ function updateLinkControls(){
   const sourceName=kind==="youtube"?"YouTube":"BitTorrent magnets";
   const sources=[linkCapabilities.youtube?"YouTube":null,linkCapabilities.magnet?"BitTorrent magnets":null].filter(Boolean);
   const allowed=!!(kind&&linkCapabilities[kind]&&linkStorageAvailable!==false);
-  input.disabled=linkPosting;consent.disabled=linkPosting;
-  button.disabled=!allowed||linkPosting||!consent.checked;
+  input.disabled=linkPosting;
+  button.disabled=!allowed||linkPosting;
   button.textContent=linkPosting?"Submitting…":kind==="youtube"?"Add YouTube video to Up Next":kind==="magnet"?"Add torrent media to Up Next":"Download and add to Up Next";
   if(linkStorageAvailable===false){
     label.textContent="Download storage is busy or unavailable. Ask whoever runs SmoothCast to check it and restart the room. Existing media is preserved.";
@@ -1117,7 +1116,7 @@ function updateLinkControls(){
   }else if(kind&&!allowed){
     label.textContent=sourceName+" unavailable in this room. "+linkWorkerExplanation(kind);
   }else if(kind){
-    label.textContent=sourceName+" recognised. "+(consent.checked?"Ready to request download; playback will not be interrupted.":"Confirm permission to download and add to Up Next.");
+    label.textContent=sourceName+" recognised. Ready to request download; playback will not be interrupted.";
   }else{
     label.textContent=sources.length?"Available: "+sources.join(" and ")+".":"Downloads are not ready. Ask the host to enable guest downloads in Settings → Shared room, or check the acquisition worker in Settings → Maintenance. You can still add files or use shared libraries.";
   }
@@ -1198,15 +1197,14 @@ function renderLinkJobs(state){
 }
 if(linkForm&&typeof linkForm.addEventListener==="function"){
   $("linkInput").addEventListener("input",updateLinkControls);
-  $("linkAuthorised").addEventListener("change",updateLinkControls);
   linkForm.addEventListener("submit",async event=>{
     event.preventDefault();if(!updateLinkControls())return;
     const url=$("linkInput").value.trim();if(!url)return;
     if(!linkAttempt||linkAttempt.url!==url)linkAttempt={url,id:"link-"+Date.now()+"-"+Math.random().toString(36).slice(2)};
     linkPosting=true;updateLinkControls();showError("linkFeedback","Sending to the SmoothCast computer…");
     try{
-      const result=await post("/api/link-jobs",{url,request_id:linkAttempt.id,authorised:true});
-      $("linkInput").value="";$("linkAuthorised").checked=false;linkAttempt=null;
+      const result=await post("/api/link-jobs",{url,request_id:linkAttempt.id});
+      $("linkInput").value="";linkAttempt=null;
       showError("linkFeedback",result.message||"Download accepted");void refresh();
     }catch(error){showError("linkFeedback",error.message)}
     finally{linkPosting=false;updateLinkControls()}
@@ -3470,18 +3468,18 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
 })();
 (()=>{
   const input=$("findInput"),search=$("youtubeSearch"),panel=$("youtubeResultsPanel"),
-    status=$("youtubeSearchStatus"),out=$("youtubeResults"),consent=$("youtubeAuthorised");
-  if(!input||!search||!panel||!status||!out||!consent)return;
+    status=$("youtubeSearchStatus"),out=$("youtubeResults");
+  if(!input||!search||!panel||!status||!out)return;
   let generation=0,pending=null;
   function invalidate(){
-    generation++;pending=null;panel.hidden=true;out.replaceChildren();consent.checked=false;
+    generation++;pending=null;panel.hidden=true;out.replaceChildren();
   }
   input.addEventListener("input",invalidate);
   input.addEventListener("sc-find-submit",invalidate);
   function request(automatic=false){
     const q=input.value.trim(),session=csrf;
     if(!session)return;
-    panel.hidden=false;out.replaceChildren();consent.checked=false;
+    panel.hidden=false;out.replaceChildren();
     const current=++generation;
     pending=null;
     if(!q){status.textContent="Type something to search on YouTube.";input.focus();return}
@@ -3519,10 +3517,9 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
           if(add.disabled||current!==generation||csrf!==session)return;
           if(!linkCapabilities.youtube){status.textContent="No eligible YouTube download worker is currently available.";return}
           if(linkStorageAvailable===false){status.textContent="Download storage is unavailable. Ask the host to check it and restart the room. Your search results are preserved.";return}
-          if(!consent.checked){status.textContent="Confirm that you are authorised to download this media.";consent.focus();return}
           add.disabled=true;add.textContent="Submitting…";
           try{
-            const receipt=await post("/api/link-jobs",{url:"https://www.youtube.com/watch?v="+result.id,request_id,authorised:true});
+            const receipt=await post("/api/link-jobs",{url:"https://www.youtube.com/watch?v="+result.id,request_id});
             add.textContent="Download requested";
             if(current===generation&&csrf===session)status.textContent=receipt.message||"Download accepted; follow its progress in Queue.";
             void refresh();
@@ -3549,15 +3546,15 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
 })();
 (()=>{
   const input=$("findInput"),button=$("magnetSearch"),panel=$("magnetResultsPanel"),
-    status=$("magnetSearchStatus"),out=$("magnetResults"),consent=$("magnetAuthorised");
-  if(!input||!button||!panel||!status||!out||!consent)return;
+    status=$("magnetSearchStatus"),out=$("magnetResults");
+  if(!input||!button||!panel||!status||!out)return;
   let generation=0,busy=false,pending=null,lastAutomatic=null,lastRequested=null;
   // #2070: rows keyed by validated infohash, so a repeat search for the shown query
   // updates seed counts in place (focus, collapse and filter survive) instead of re-rendering.
   const rows=new Map(),groupItems=new Map();let shownQuery="";
   function forget(){rows.clear();groupItems.clear();shownQuery="";staleNote="";out.replaceChildren()}
   function invalidate(){
-    generation++;pending=null;lastAutomatic=null;lastRequested=null;panel.hidden=true;forget();consent.checked=false;
+    generation++;pending=null;lastAutomatic=null;lastRequested=null;panel.hidden=true;forget();
   }
   function fallback(){
     if(!csrf)return;
@@ -3572,7 +3569,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     if(q.length<3){panel.hidden=false;status.textContent="Enter at least three characters.";input.focus();return}
     lastRequested=q;pending={q,session,generation:++generation};
     if(q!==shownQuery)forget();
-    consent.checked=false;panel.hidden=false;
+    panel.hidden=false;
     status.textContent=busy?"Waiting for the previous search…":"Searching open torrents…";
     void drain();
   }
@@ -3622,10 +3619,9 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     add.addEventListener("click",async()=>{
       if(add.disabled||!alive())return;
       if(!linkCapabilities.magnet||linkStorageAvailable===false){status.textContent="No eligible download worker or storage.";return}
-      if(!consent.checked){status.textContent="Confirm you have permission to download this media.";consent.focus();return}
       add.disabled=true;add.textContent="Submitting…";
       try{
-        const receipt=await post("/api/link-jobs",{url:"magnet:?xt=urn:btih:"+result.id,request_id,authorised:true});
+        const receipt=await post("/api/link-jobs",{url:"magnet:?xt=urn:btih:"+result.id,request_id});
         if(alive()){add.textContent="Download requested";status.textContent=receipt.message||"Download requested; follow Queue."}
         void refresh();
       }catch(err){if(alive()){status.textContent=err.message;add.disabled=false;add.textContent="Retry download"}}

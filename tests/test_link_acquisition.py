@@ -287,7 +287,7 @@ def test_no_isolation_launcher_means_no_external_worker(monkeypatch):
     assert provider.capabilities() == {"youtube": False, "magnet": False}
 
 
-def test_room_http_submission_requires_auth_csrf_and_consent_and_publishes_progress(tmp_path):
+def test_room_http_submission_requires_auth_and_csrf_and_publishes_progress(tmp_path):
     from test_portal import PortalRig, login, decode
 
     rig = PortalRig()
@@ -298,14 +298,12 @@ def test_room_http_submission_requires_auth_csrf_and_consent_and_publishes_progr
     rig.server.link_jobs = jobs
     try:
         origin = "http://" + rig.host
-        body = {"url": YOUTUBE, "request_id": "browser-1", "authorised": True}
+        body = {"url": YOUTUBE, "request_id": "browser-1"}
         assert rig.request("POST", "/api/link-jobs", body, origin=origin)[0] == 403
         status, joined, cookie = login(rig, name="Submitter")
         assert status == 200
         csrf = joined["csrf"]
         assert rig.request("POST", "/api/link-jobs", body, cookie=cookie, origin=origin)[0] == 403
-        assert rig.request("POST", "/api/link-jobs", {**body, "authorised": False},
-                           cookie=cookie, csrf=csrf, origin=origin)[0] == 400
         status, response, _ = rig.request("POST", "/api/link-jobs", body,
                                           cookie=cookie, csrf=csrf, origin=origin)
         assert status == 202
@@ -344,7 +342,7 @@ def test_host_disabled_by_default_has_truthful_capability_and_rejects_download(t
         assert status == 200
         assert decode(response)["state"]["link_capabilities"] == {"youtube": False, "magnet": False}
         assert rig.request("POST", "/api/link-jobs",
-                           {"url": MAGNET, "request_id": "browser-2", "authorised": True},
+                           {"url": MAGNET, "request_id": "browser-2"},
                            cookie=cookie, csrf=joined["csrf"], origin="http://" + rig.host)[0] == 503
     finally:
         rig.close()
@@ -755,7 +753,7 @@ def test_youtube_search_http_to_verified_queue(tmp_path):
         result = decode(response)["results"][0]
         assert result["title"] == "Example" and not provider.calls and not deliveries
         receipt = {"url": "https://www.youtube.com/watch?v=" + result["id"],
-                   "request_id": "search-result-1", "authorised": True}
+                   "request_id": "search-result-1"}
         assert rig.request("POST", "/api/link-jobs", receipt, cookie=cookie,
                            csrf=csrf, origin=origin)[0] == 202
         assert provider.started.wait(2) and not deliveries
@@ -814,7 +812,7 @@ class Element{
   focus(){}
 }
 const el=Object.fromEntries(["findInput","youtubeSearch","youtubeResultsPanel",
- "youtubeSearchStatus","youtubeResults","youtubeAuthorised"].map(k=>[k,new Element()]));
+ "youtubeSearchStatus","youtubeResults"].map(k=>[k,new Element()]));
 const $=id=>el[id],document={createElement:()=>new Element(),getElementById:()=>null};
 let youtubeSearchBusy=false,linkCapabilities={youtube:true},calls=[],fail=true,refreshes=0,csrf="csrf-token",linkStorageAvailable=null,linkPosting=false,linkOwnerEnabled=null,linkLocalPrerequisites=null,linkSignature="",linkAttempt=null,busy=false,queueRevision=0,queueState=[],roomSnapshotEpoch="",stalePage=false;
 function updateLinkControls(){}
@@ -837,16 +835,13 @@ async function post(path,body){
   assert.equal(el.youtubeResultsPanel.hidden,false);
   const button=el.youtubeResults.children[0].children[1].children[0];
   await button.events.click();
-  assert.equal(calls.length,1,"requires explicit authorisation");
-  el.youtubeAuthorised.checked=true;
-  await button.events.click();
   assert.equal(button.disabled,false);
   await button.events.click();
   assert.equal(calls.length,3);
   assert.deepEqual(calls[1],calls[2],"lost response must preserve request identity");
   assert.equal(calls[2].path,"/api/link-jobs");
+  assert.equal(Object.hasOwn(calls[2].body,"authorised"),false);
   assert.equal(calls[2].body.url,"https://www.youtube.com/watch?v=abcdefghijk");
-  assert.equal(calls[2].body.authorised,true);
   assert.equal(button.textContent,"Download requested");
   assert.equal(refreshes,1);
 })().catch(error=>{console.error(error);process.exitCode=1});
@@ -1085,7 +1080,7 @@ def test_room_http_retry_is_csrf_protected_owner_bound_and_truthful(tmp_path):
         csrf = joined["csrf"]
         status, response, _ = rig.request(
             "POST", "/api/link-jobs",
-            {"url": YOUTUBE, "request_id": "browser-1", "authorised": True},
+            {"url": YOUTUBE, "request_id": "browser-1"},
             cookie=cookie, csrf=csrf, origin=origin)
         assert status == 202
         failed = decode(response)["id"]

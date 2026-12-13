@@ -342,7 +342,7 @@ def test_compact_queue_contribution_preserves_review_and_navigation():
             page.locator("#openLinkAcquisition").click()
             expect(page.locator("#linkInput")).to_be_visible()
             page.locator("#linkInput").fill("https://youtu.be/dQw4w9WgXcQ")
-            expect(page.locator("#linkAuthorised")).not_to_be_checked()
+            expect(page.locator("#linkAuthorised")).to_have_count(0)
             expect(page.locator("#linkSubmit")).to_be_disabled()
             page.locator("#linkHeading").press("Enter")
             expect(page.locator("#linkInput")).to_be_hidden()

@@ -81,7 +81,7 @@ PATHS: dict[str, dict] = {
             "202": {"description": "Lookup pending", "content": {JSON: {}}},
             "404": {"description": "No cover art for this media", "content": {JSON: {}}},
             "4XX": ERR}}},
-    "/api/link-jobs": {"post": _op("Acquire an authorised YouTube video or magnet into Up Next",
+    "/api/link-jobs": {"post": _op("Acquire a YouTube video or magnet into Up Next",
                                    csrf=True, method_body="LinkStart", tag="acquisition")},
     "/api/link-jobs/cancel": {"post": _op("Cancel your pending or downloading acquisition",
                                           csrf=True, method_body="LinkCancel", tag="acquisition")},
@@ -412,10 +412,9 @@ SCHEMAS = {
             "use_harvested_trackers": {"type": "boolean"}}},
     "MagnetSearch": {"type": "object", "required": ["q"], "properties": {
         "q": {"type": "string", "minLength": 1, "maxLength": 200}}},
-    "LinkStart": {"type": "object", "required": ["url", "request_id", "authorised"], "properties": {
+    "LinkStart": {"type": "object", "required": ["url", "request_id"], "properties": {
         "url": {"type": "string", "maxLength": 1500},
-        "request_id": {"type": "string", "maxLength": 80},
-        "authorised": {"const": True}}},
+        "request_id": {"type": "string", "maxLength": 80}}},
     "LinkCancel": {"type": "object", "required": ["id"], "properties": {
         "id": {"type": "string"}}},
     "LinkRetry": {"type": "object", "required": ["id"], "properties": {
