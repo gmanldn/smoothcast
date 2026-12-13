@@ -718,7 +718,9 @@ def test_browser_jobs_checkout_only_the_exact_candidate_but_promotion_keeps_hist
         assert "fetch-depth: 0" not in job
     for name in ("plan", "promote"):
         job = text.split("\n  " + name + ":\n", 1)[1]
-        assert "fetch-depth: 0" in job.split("      - name:", 1)[0]
+        # The checkout step, wherever it sits (an authentication step may precede it).
+        checkout = job.split("actions/checkout", 1)[1].split("      - name:", 1)[0]
+        assert "fetch-depth: 0" in checkout
 
 
 
