@@ -1165,3 +1165,47 @@ def test_native_local_play_never_creates_rendition_service(rig):
     stream = url + "&generation=" + descriptor["generation"]
     assert rig.request("GET", stream, cookie=cookie)[:2] == (200, b"native")
     assert rig.server.local_renditions.get() is None
+
+
+def test_local_preview_is_revoked_with_the_guest_session_on_every_route(rig):
+    item = rig.add("revoke.mp4", b"0123456789")
+    cookie, _ = rig.login("Sam")
+    url = f"/api/media/{item}?preview=1"
+    status, doc = rig.json("GET", url, cookie=cookie)
+    assert status == 200
+    stream = url + "&generation=" + doc["generation"]
+    routes = [url, stream, stream + "&tracks=1", url + "&prepare=1&generation=" + doc["generation"]]
+    assert rig.request("GET", stream, cookie=cookie)[0] == 200
+    participant = rig.server.session_participant(cookie.split("=", 1)[1])
+    assert rig.server.revoke_participant(participant) == 1
+    for route in routes:
+        assert rig.request("GET", route, cookie=cookie)[0] == 401, route
+        assert rig.request("HEAD", route, cookie=cookie)[0] == 401, route
+    assert rig.request("GET", url)[0] == 401
+
+
+def test_local_preview_stops_when_the_queue_item_is_removed(rig):
+    item = rig.add("gone.mp4", b"0123456789")
+    cookie, _ = rig.login()
+    url = f"/api/media/{item}?preview=1"
+    status, doc = rig.json("GET", url, cookie=cookie)
+    stream = url + "&generation=" + doc["generation"]
+    assert rig.request("GET", stream, cookie=cookie)[0] == 200
+    del rig.files[item]
+    rig.queue.clear()
+    assert rig.request("GET", url, cookie=cookie)[0] == 404
+    assert rig.request("GET", stream, cookie=cookie)[0] == 404
+    assert not any(action in {"seek", "play_pause", "stop", "queue_play"} for action, _ in rig.calls)
+
+
+def test_local_preview_session_does_not_authorise_another_guest(rig):
+    item = rig.add("acl.mp4", b"0123456789")
+    first, _ = rig.login("Ann")
+    second, _ = rig.login("Bob")
+    url = f"/api/media/{item}?preview=1"
+    status, doc = rig.json("GET", url, cookie=first)
+    stream = url + "&generation=" + doc["generation"]
+    participant = rig.server.session_participant(first.split("=", 1)[1])
+    rig.server.revoke_participant(participant)
+    assert rig.request("GET", stream, cookie=first)[0] == 401
+    assert rig.request("GET", stream, cookie=second)[0] == 200
