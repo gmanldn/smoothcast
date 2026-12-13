@@ -39,12 +39,13 @@ class TransferJournal:
             self._db.execute("INSERT OR IGNORE INTO transfers(tid, owner, size, digest, meta) "
                              "VALUES(?,?,?,?,?)", (tid, owner, int(size), digest, meta))
 
-    def commit(self, tid: str, offset: int) -> None:
-        """Record ``offset`` as durable: monotonic and capped at the declared size."""
+    def commit(self, tid: str, offset: int) -> bool:
+        """Record ``offset`` as durable; false means there is no active journal row."""
         with self._lock, self._db:
-            self._db.execute(
+            cursor = self._db.execute(
                 "UPDATE transfers SET committed=MAX(committed, MIN(?, size)) "
                 "WHERE tid=? AND done=0", (int(offset), tid))
+            return cursor.rowcount == 1
 
     def complete(self, tid: str, computed_digest: str | None) -> bool:
         with self._lock, self._db:

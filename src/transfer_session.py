@@ -191,12 +191,16 @@ class Transfers:
         self._touch(x)
         return 200, self._view(x)
 
-    def mark_durable(self, tid: str, n: int) -> None:
+    def mark_durable(self, tid: str, n: int) -> bool:
         x = self.s.get(tid)
-        if x and x["state"] not in TERMINAL and isinstance(n, int) and not isinstance(n, bool):
-            x["durable_bytes"] = max(x["durable_bytes"], min(n, x["received_bytes"]))
-            if self.journal is not None:
-                self.journal.commit(tid, x["durable_bytes"])
+        if (x is None or x["state"] in TERMINAL
+                or not isinstance(n, int) or isinstance(n, bool)):
+            return False
+        durable = max(x["durable_bytes"], min(n, x["received_bytes"]))
+        if self.journal is not None and not self.journal.commit(tid, durable):
+            return False
+        x["durable_bytes"] = durable
+        return True
 
     def resume(self, owner: str, tid: str) -> tuple[int, dict]:
         """HEAD/status for resume: the client restarts at durable_bytes; unflushed bytes are discarded."""
@@ -223,11 +227,17 @@ class Transfers:
         if x["digest"] and computed_digest != x["digest"]:
             self._end(x, "failed", "digest_mismatch")
             return err(422, "digest_mismatch", "The file arrived damaged. Please send it again.")
-        x["durable_bytes"] = x["size"]
-        x["state"] = "ready"
         if self.journal is not None:
-            self.journal.commit(tid, x["size"])
-            self.journal.complete(tid, computed_digest)
+            if not self.journal.commit(tid, x["size"]):
+                return err(503, "journal_unavailable",
+                           "SmoothCast couldn't save this transfer yet. Please retry.")
+            x["durable_bytes"] = x["size"]
+            if not self.journal.complete(tid, computed_digest):
+                return err(503, "journal_unavailable",
+                           "SmoothCast couldn't save this transfer yet. Please retry.")
+        else:
+            x["durable_bytes"] = x["size"]
+        x["state"] = "ready"
         self._touch(x)
         return 200, self._view(x)
 
