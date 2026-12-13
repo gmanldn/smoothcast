@@ -2460,7 +2460,7 @@ class Session:
                     "These playback settings require a completed upload", code="media.probe_failed")
             browser_input = _browser_encoder_input(media)
         # Fail before touching existing streaming resources or launching FFmpeg.
-        require_compatible_ffmpeg()
+        ffmpeg_version = require_compatible_ffmpeg()
         try:
             hdr_tonemap.require_available(media)
         except hdr_tonemap.TonemapUnavailable as exc:
@@ -2666,6 +2666,9 @@ class Session:
             # Change the playback/transcode rate: video timestamps are scaled
             # and audio is resampled with atempo so A/V stay in sync.
             filters += atempo_filters(speed)
+        # Each limiter introduces lookahead. Compensate at the real encoder boundary
+        # using the verified executable version; keep FFmpeg 5.0 graphs compatible.
+        filters = ffmpeg_compat.compensate_limiter_latency(filters, ffmpeg_version)
         self.audio_chain = filters
         # Lip-sync delay last, after atempo, so it is measured in output time (#113).
         filters = filters + audio_delay.filters(audio_delay_ms)
