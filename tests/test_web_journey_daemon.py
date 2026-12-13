@@ -131,6 +131,20 @@ def journey():
             sandbox.close()
 
 
+def _stream_records(root, limit=700):
+    """Tail of every attempt record and encoder/server log under the sandbox (diagnostics only)."""
+    out = []
+    for path in sorted(root.rglob("*")):
+        if path.is_file() and (path.name in {"outcome.json", "phases.json", "ffmpeg.log", "server.log",
+                                              "errors.log", "plan.txt"}):
+            try:
+                out.append(f"{path.relative_to(root).as_posix()[-60:]}: "
+                           f"{path.read_text('utf-8', 'replace')[-limit:]!r}")
+            except OSError as exc:
+                out.append(f"{path.name}: unreadable {exc}")
+    return out[:12] or "none written"
+
+
 def join(page, origin, pin, name):
     page.goto(origin + "/", wait_until="domcontentloaded")
     page.locator("#pin").wait_for(state="visible", timeout=20000)
@@ -196,6 +210,7 @@ def test_first_run_to_restart_as_a_web_only_user(journey):
     play.click()
     loaded = until(lambda: j.receiver._content_id != FAKE_DEFAULT and j.receiver._content_id, LOAD_WAIT, 1.0)
     assert loaded and ".m3u8" in loaded, (
+        f"stream records {_stream_records(j.sandbox.root)}; " +
         f"the fake TV never received a LOAD; page said {host.locator('#errorDash').inner_text()!r}; dialogs {j.dialogs}; actions {j.actions[-3:]}; daemon log tail {j.err.read_text('utf-8', 'replace')[-1500:]!r}; state "
         f"{host.locator('#state').inner_text(timeout=2000)!r}; "
         f"home {host.locator('#homePanel').inner_text(timeout=2000)[:400]!r}; "
