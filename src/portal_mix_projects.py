@@ -10,7 +10,25 @@ from __future__ import annotations
 
 from typing import Any, Iterable
 
+from pathlib import Path
+
 from mix_projects import MixProjects, ProjectError, SECTIONS, resolve_media
+
+_STORE: dict[str, MixProjects] = {}
+
+
+def store_path() -> Path:
+    import paths
+    return paths.state_dir() / "mix-projects.json"
+
+
+def shared_store() -> MixProjects:
+    """One store per file; ``MixProjects`` itself is stateless between calls."""
+    path = store_path()
+    key = str(path)
+    if key not in _STORE:
+        _STORE[key] = MixProjects(path)
+    return _STORE[key]
 
 _WRITES = {"create", "save", "rename", "switch"}
 _STATUS = {"saved": 200, "conflict": 409, "refused": 409, "missing": 404, "failed": 503}
@@ -44,7 +62,7 @@ def _report(result: dict[str, Any]) -> tuple[int, dict[str, Any]]:
 
 
 def handle(store: MixProjects, payload: object, *, host: bool,
-           available: Iterable[str] = ()) -> tuple[int, dict[str, Any]]:
+           available: Iterable[str] | None = None) -> tuple[int, dict[str, Any]]:
     if not isinstance(payload, dict) or not isinstance(payload.get("op"), str):
         return _fail(400, "bad_request")
     op = payload["op"]
@@ -57,7 +75,10 @@ def handle(store: MixProjects, payload: object, *, host: bool,
             project = store.get(_text(payload, "id"))
             if project is None:
                 return _fail(404, "missing")
-            return 200, {"ok": True, "project": project, "media": resolve_media(project, available)}
+            body = {"ok": True, "project": project}
+            if available is not None:  # unknown availability is not reported as missing
+                body["media"] = resolve_media(project, available)
+            return 200, body
         if op == "create":
             media, sections = _content(payload)
             return _report(store.create(payload.get("name"), media, **sections))

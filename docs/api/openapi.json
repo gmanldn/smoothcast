@@ -317,6 +317,51 @@
         ],
         "type": "object"
       },
+      "MixProjects": {
+        "properties": {
+          "base_revision": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "media": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 500,
+            "type": "array"
+          },
+          "mix": {
+            "type": "object"
+          },
+          "name": {
+            "maxLength": 80,
+            "type": "string"
+          },
+          "op": {
+            "enum": [
+              "list",
+              "get",
+              "create",
+              "save",
+              "rename",
+              "switch"
+            ]
+          },
+          "presentation": {
+            "type": "object"
+          },
+          "subtitle": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "op"
+        ],
+        "type": "object"
+      },
       "PoolAction": {
         "properties": {
           "action": {
@@ -1757,6 +1802,50 @@
         "summary": "Per-node hardware profiles for the mesh panel",
         "tags": [
           "mesh"
+        ]
+      }
+    },
+    "/api/mix-projects": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MixProjects"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "csrf": []
+          }
+        ],
+        "summary": "Named mix projects: list and get for any member; create, save, rename and switch from the host computer only",
+        "tags": [
+          "room"
         ]
       }
     },

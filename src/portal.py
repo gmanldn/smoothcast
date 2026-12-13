@@ -2128,6 +2128,12 @@ class _Handler(BaseHTTPRequestHandler):
             if self.server.is_host_client(self.client_address[0]):
                 release(body.get("token"))
             return self._send(200, {"ok": True})
+        if handler_name == "mix_projects":
+            import portal_mix_projects
+            code, answer = portal_mix_projects.handle(
+                portal_mix_projects.shared_store(), body,
+                host=self.server.session_is_host(self._cookie_token()))
+            return self._send(code, answer)
         if handler_name == "login":
             pin = body.get("pin")
             if not isinstance(pin, str):
