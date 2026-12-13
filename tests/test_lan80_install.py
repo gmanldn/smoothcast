@@ -7,7 +7,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "setup"))   # standalone runs have no earlier test to add it
 
-import lan80_install as install  # noqa: E402
+import lan80_install as install
 
 
 @pytest.fixture(autouse=True)

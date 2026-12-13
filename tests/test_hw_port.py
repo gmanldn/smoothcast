@@ -181,7 +181,7 @@ def test_nonlinux_session_consults_the_port_and_keeps_software_reason(monkeypatc
         session = streamer.Session()
         assert not session.used_software_fallback  # do not bypass backend diagnostics
         backend = hp.Vaapi(platform=platform)
-        monkeypatch.setattr(streamer.Session, "_vaapi_port", staticmethod(lambda: backend))
+        monkeypatch.setattr(streamer.Session, "_vaapi_port", staticmethod(lambda backend=backend: backend))
         selection = session._select_hardware()
         assert selection.chosen is None
         assert platform in selection.reason or "Linux-only" in selection.reason
