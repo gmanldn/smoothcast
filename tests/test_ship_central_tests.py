@@ -1,4 +1,5 @@
 """ship leaves test suites to central certification (#5669). Local git only, no network.
+# Snapshot repair: the cap tracks fast_gate.MAX_EARLY_WARNING_TESTS (see the develop commits named in the ship message).
 
 Owner direction 2026-12-11: agents do not run expensive tests; tests run centrally
 and qualified commits are promoted to ``test``. ship keeps compile, ruff, mypy
