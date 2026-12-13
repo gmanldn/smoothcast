@@ -163,3 +163,24 @@ def test_module_entry_prints_schema_and_panes_json():
                          timeout=60, cwd=src, env={**os.environ, "PYTHONPATH": src})
     assert out.returncode == 0
     assert json.loads(out.stdout) == {"schema": portal.CLIENT_SCHEMA, "panes": portal_pane_builds.pane_builds()}
+
+
+def test_pane_builds_use_the_registered_template_and_refuse_without_one(monkeypatch):
+    import pytest
+    import portal_page_template
+    portal_pane_builds.pane_builds.cache_clear()
+    monkeypatch.setattr(portal_page_template, "_source", lambda: "<main>one</main>")
+    one = portal_pane_builds.pane_builds()["*"]
+    portal_pane_builds.pane_builds.cache_clear()
+    monkeypatch.setattr(portal_page_template, "_source", lambda: "<main>two</main>")
+    assert portal_pane_builds.pane_builds()["*"] != one
+    portal_pane_builds.pane_builds.cache_clear()
+    monkeypatch.setattr(portal_page_template, "_source", None)
+    with pytest.raises(RuntimeError):
+        portal_pane_builds.pane_builds()
+    portal_pane_builds.pane_builds.cache_clear()
+
+
+def test_portal_registers_its_template_at_import():
+    import portal_page_template
+    assert portal_page_template.page_template() == portal._page_template()

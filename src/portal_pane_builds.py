@@ -22,10 +22,10 @@ def _digest(markup: str) -> str:
 
 @lru_cache(maxsize=1)
 def pane_builds() -> dict[str, str]:
-    import portal
     import portal_audio_panel
     import portal_mesh_panel
     import portal_network_panel
+    import portal_page_template
     import portal_pool_panel
     import portal_screen_page
     import portal_survey_panel
@@ -35,7 +35,7 @@ def pane_builds() -> dict[str, str]:
              "screensPanel": portal_screen_page.panel_html(), "meshPanel": portal_mesh_panel.panel_html(),
              "mediaPanel": portal_pool_panel.panel_html()}
     out = {key: _digest(html) for key, html in panes.items()}
-    out[CORE] = _digest(portal._page_template() + portal_network_panel.panel_html()
+    out[CORE] = _digest(portal_page_template.page_template() + portal_network_panel.panel_html()
                         + portal_survey_panel.panel_html() + shortcut_map.browser_json())
     return out
 
@@ -44,7 +44,7 @@ def _main() -> int:
     """Print ``{schema, panes}`` for the build in this tree; print nothing on any failure."""
     import json
     try:
-        import portal
+        portal = __import__("portal")  # entry point only: registers the page template
         print(json.dumps({"schema": portal.CLIENT_SCHEMA, "panes": pane_builds()}, separators=(",", ":")))
     except Exception:  # noqa: BLE001 - a missing fingerprint only means "announce the update"
         return 1
