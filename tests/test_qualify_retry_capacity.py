@@ -11,11 +11,13 @@ STARTED = {"name": "x", "conclusion": "cancelled", "steps": [{"name": "Set up jo
 RED = {"name": "y", "conclusion": "failure", "steps": [{"name": "Run tests"}]}
 
 
-def test_first_attempt_unstarted_cancellation_is_capacity_evidence_only():
+def test_a_job_cancelled_before_any_step_is_retried_once():
+    """Historical test ID; cancellation now records capacity evidence only."""
     assert retry.should_retry([UNSTARTED, RED], run_attempt=1) is True
 
 
-def test_second_attempt_is_not_first_attempt_capacity_evidence():
+def test_a_second_attempt_is_never_retried():
+    """Historical test ID; distinguish first-attempt capacity evidence."""
     assert retry.should_retry([UNSTARTED], run_attempt=2) is False
 
 
