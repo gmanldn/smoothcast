@@ -407,3 +407,25 @@ def pytest_sessionfinish(session) -> None:
         else:
             os.environ[HELD] = previous
         permit.release()
+
+
+def status_report(proc="/proc", load=None, mem_mib=None) -> str:
+    """Read-only host view for ``pytest_permit.py status``: who runs pytest, load, free memory, gate."""
+    holders = busy_report(limit=20, proc=proc)
+    load = _load1() if load is None else load
+    mem = process_budget._mem_available_mib() if mem_mib is None else mem_mib
+    reason = overload_reason(load=load, mem_mib=mem)
+    lines = [f"pytest runs: {holders.replace('; ', chr(10) + '  ') if holders else 'none'}",
+             f"load1: {'unknown' if load is None else f'{load:.1f}'}  "
+             f"free memory: {'unknown' if mem is None else f'{mem} MiB'}  "
+             f"host slots: {process_budget.default_slots()}",
+             f"gate: {reason or 'open'}"]
+    return "\n".join(lines)
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["status"]:
+        print(status_report())
+    else:
+        print("usage: pytest_permit.py status", file=sys.stderr)
+        sys.exit(2)
