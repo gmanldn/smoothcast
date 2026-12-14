@@ -68,3 +68,25 @@ def test_mutation_removing_the_assert_turns_a_clean_test_red():
     clean = "def test_x():\n    assert f() == 2\n"
     assert rules(clean) == []
     assert rules(clean.replace("assert f() == 2", "f()")) == ["no-assertion"]
+
+
+def test_baseline_ratchet_only_reports_files_whose_count_rose():
+    findings = guard.check_source("def test_a():\n    pass\n\ndef test_b():\n    pass\n", "tests/t.py")
+    assert guard.over_baseline(findings, {"tests/t.py": {"no-assertion": 2}}) == []
+    assert len(guard.over_baseline(findings, {"tests/t.py": {"no-assertion": 1}})) == 2
+    assert len(guard.over_baseline(findings, {})) == 2
+    assert guard.counts(findings) == {"tests/t.py": {"no-assertion": 2}}
+
+
+def test_no_test_file_exceeds_its_recorded_weak_test_baseline():
+    import json
+    import subprocess
+
+    root = Path(__file__).resolve().parents[1]
+    names = subprocess.run(["git", "ls-files", "tests/*.py"], cwd=root, capture_output=True,
+                           text=True, check=True).stdout.split()
+    names = [n for n in names if n.count("/") == 1]
+    baseline = json.loads(guard.BASELINE.read_text("utf-8"))
+    over = guard.over_baseline(
+        [f for n in names for f in guard.check_source((root / n).read_text("utf-8"), n)], baseline)
+    assert not over, "new weak tests (fix them, never raise the baseline):\n" + "\n".join(map(str, over[:20]))

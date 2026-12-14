@@ -106,8 +106,38 @@ def check_source(source: str, path: str = "<test>") -> list[Finding]:
     return sorted(found)
 
 
+BASELINE = Path(__file__).resolve().parents[2] / "docs" / "weak-test-baseline.json"
+
+
+def counts(findings: list[Finding]) -> dict[str, dict[str, int]]:
+    """Findings per file and rule, the shape stored in the baseline."""
+    out: dict[str, dict[str, int]] = {}
+    for f in findings:
+        per_file = out.setdefault(f.path, {})
+        per_file[f.rule] = per_file.get(f.rule, 0) + 1
+    return out
+
+
+def over_baseline(findings: list[Finding], baseline: dict[str, dict[str, int]]) -> list[Finding]:
+    """Findings in files whose count for a rule rose above that file's baseline."""
+    now = counts(findings)
+    risen = {(p, r) for p, rules in now.items() for r, n in rules.items() if n > baseline.get(p, {}).get(r, 0)}
+    return [f for f in findings if (f.path, f.rule) in risen]
+
+
+def scan(names: list[str]) -> list[Finding]:
+    return [f for name in names for f in check_source(Path(name).read_text("utf-8"), name)]
+
+
 def main(argv: list[str]) -> int:
-    findings = [f for name in argv for f in check_source(Path(name).read_text("utf-8"), name)]
+    import json
+
+    if argv[:1] == ["--write-baseline"]:
+        BASELINE.write_text(json.dumps(counts(scan(argv[1:])), indent=1, sort_keys=True) + "\n", "utf-8")
+        return 0
+    findings = scan(argv)
+    if BASELINE.exists():
+        findings = over_baseline(findings, json.loads(BASELINE.read_text("utf-8")))
     for finding in findings:
         print(finding)
     return 1 if findings else 0
