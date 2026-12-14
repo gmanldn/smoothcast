@@ -114,8 +114,8 @@ def worker_command(bwrap, argv, staging, resolver):
                "--die-with-parent", "--new-session", "--clearenv",
                "--setenv", "PATH", "/usr/local/bin:/usr/bin:/bin",
                "--setenv", "HOME", "/tmp", "--setenv", "LANG", "C.UTF-8",
-               "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp",
-               "--tmpfs", "/run", "--dir", "/etc"]
+               "--dev", "/dev", "--proc", "/proc", "--size", "67108864", "--tmpfs", "/tmp",
+               "--size", "16777216", "--tmpfs", "/run", "--dir", "/etc"]
     for path in (*RUNTIME, *ETC):
         if Path(path).exists():
             command += ["--ro-bind", path, path]
