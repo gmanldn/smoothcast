@@ -38,8 +38,11 @@ def test_changed_or_incomplete_snapshot_retries(monkeypatch, change):
 
 
 def test_release_blocker_then_oldest_and_poll_budget():
-    assert q.queue_order([None, dict(number=True), dict(number=3), dict(number=1),
-                          dict(number=5, labels=[dict(name="release-blocker")])]) == [5, 1, 3]
+    fresh = dict(createdAt="2026-12-14T00:00:00Z")
+    assert q.queue_order([None, dict(number=True), dict(number=3, **fresh),
+                          dict(number=1, **fresh),
+                          dict(number=5, labels=[dict(name="release-blocker")], **fresh)],
+                         now=q.datetime(2026, 12, 14, tzinfo=q.timezone.utc).timestamp()) == [5, 1, 3]
     assert q.IDLE_POLL_MAX + 2 <= 30
 
 
@@ -63,7 +66,7 @@ def test_queue_uses_portable_gh_fields_and_only_one_base_read(monkeypatch):
     calls = []
 
     def gh(*args):
-        assert args[-1] == "number,headRefOid,labels"
+        assert args[-1] == "number,headRefOid,labels,createdAt"
         return '[{"number":1,"headRefOid":"a"},{"number":2,"headRefOid":"d"}]'
 
     monkeypatch.setattr(q, "gh", gh)
@@ -77,3 +80,32 @@ def test_queue_uses_portable_gh_fields_and_only_one_base_read(monkeypatch):
         raise q.Refused("offline")
     monkeypatch.setattr(q, "remote_base", unavailable)
     assert q.queued_numbers() == [1, 2]
+
+
+@pytest.mark.parametrize("elapsed,expected", [(599, [3, 1]), (600, [1, 3]), (601, [1, 3])])
+def test_urgent_arrivals_cannot_starve_old_work(monkeypatch, elapsed, expected):
+    monkeypatch.setattr(q, "_parked", {})
+    start = q.datetime(2026, 12, 14, tzinfo=q.timezone.utc).timestamp()
+    old = dict(number=1, createdAt="2026-12-14T00:00:00Z")
+    # An urgent submission arriving one second before the observation.
+    new = dict(number=3, labels=[dict(name="release-blocker")],
+               createdAt=q.datetime.fromtimestamp(start + elapsed - 1, q.timezone.utc)
+               .strftime("%Y-%m-%dT%H:%M:%SZ"))
+    assert q.queue_order([new, old], now=start + elapsed) == expected
+
+
+@pytest.mark.parametrize("stamp", [None, "invalid", "2099-01-01T00:00:00Z"])
+def test_unknown_age_does_not_permit_unbounded_overtaking(monkeypatch, stamp):
+    monkeypatch.setattr(q, "_parked", {})
+    now = q.datetime(2026, 12, 14, tzinfo=q.timezone.utc).timestamp()
+    old = dict(number=1, createdAt=stamp)
+    urgent = dict(number=2, createdAt="2026-12-14T00:00:00Z",
+                  labels=[dict(name="release-blocker")])
+    assert q.queue_order([urgent, old], now=now) == [1, 2]
+
+
+def test_aged_parked_pr_does_not_block_independent_urgent_work(monkeypatch):
+    monkeypatch.setattr(q, "_parked", {1: ("b", "a", "lost")})
+    old = dict(number=1, headRefOid="a", baseRefOid="b")
+    urgent = dict(number=2, labels=[dict(name="release-blocker")])
+    assert q.queue_order([old, urgent]) == [2]
