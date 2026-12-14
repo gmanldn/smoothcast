@@ -1,0 +1,117 @@
+"""Pure-AST guard for weak tests (#5833): nothing is imported or run.
+
+``check_source`` returns plain-words findings for one test file. Rules:
+no-assertion, tautology, broad-raises (and swallowed failures), unbounded-sleep,
+skip-without-reason. Wiring into ship and the per-file baseline are separate steps.
+"""
+from __future__ import annotations
+
+import ast
+import sys
+from pathlib import Path
+from typing import NamedTuple
+
+CHECKING = ("assert", "raises", "warns", "fail", "expect", "verify", "check")
+BROAD = {"Exception", "BaseException"}
+
+
+class Finding(NamedTuple):
+    path: str
+    line: int
+    rule: str
+    message: str
+
+    def __str__(self) -> str:
+        return f"{self.path}:{self.line}: [{self.rule}] {self.message}"
+
+
+def _name(node: ast.AST) -> str:
+    if isinstance(node, ast.Attribute):
+        return node.attr
+    return node.id if isinstance(node, ast.Name) else ""
+
+
+def _is_mark(dec: ast.AST, mark: str) -> ast.Call | None:
+    call = dec if isinstance(dec, ast.Call) else None
+    target = call.func if call else dec
+    return (call or ast.Call(func=target, args=[], keywords=[])) if _name(target) == mark else None
+
+
+def _checks_something(fn: ast.AST) -> bool:
+    for node in ast.walk(fn):
+        if isinstance(node, (ast.Assert, ast.Raise)):
+            return True
+        if isinstance(node, ast.Call) and any(word in _name(node.func).lower() for word in CHECKING):
+            return True
+        if isinstance(node, ast.withitem) and isinstance(node.context_expr, ast.Call) \
+                and any(word in _name(node.context_expr.func).lower() for word in CHECKING):
+            return True
+    return False
+
+
+def _tautology(test: ast.expr) -> bool:
+    if isinstance(test, ast.Constant):
+        return bool(test.value)
+    if isinstance(test, ast.Compare) and len(test.ops) == 1:
+        left, right = test.left, test.comparators[0]
+        if isinstance(left, ast.Constant) and isinstance(right, ast.Constant):
+            return True
+        return isinstance(test.ops[0], (ast.Eq, ast.Is, ast.LtE, ast.GtE)) and ast.dump(left) == ast.dump(right)
+    return False
+
+
+def _sleeps_outside_loops(fn: ast.AST):
+    def walk(node, in_loop):
+        for child in ast.iter_child_nodes(node):
+            loop = in_loop or isinstance(child, (ast.While, ast.For, ast.AsyncFor))
+            if isinstance(child, ast.Call) and _name(child.func) == "sleep" and not in_loop:
+                yield child
+            yield from walk(child, loop)
+    yield from walk(fn, False)
+
+
+def check_source(source: str, path: str = "<test>") -> list[Finding]:
+    try:
+        tree = ast.parse(source)
+    except SyntaxError as exc:
+        return [Finding(path, exc.lineno or 1, "syntax", "file does not parse")]
+    found: list[Finding] = []
+
+    def add(node, rule, message):
+        found.append(Finding(path, getattr(node, "lineno", 1), rule, message))
+
+    for fn in ast.walk(tree):
+        if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) and fn.name.startswith("test"):
+            if not _checks_something(fn):
+                add(fn, "no-assertion", f"{fn.name} never asserts, raises or calls a checking helper")
+            for node in ast.walk(fn):
+                if isinstance(node, ast.Assert) and _tautology(node.test):
+                    add(node, "tautology", "this assert can never fail")
+                if isinstance(node, ast.ExceptHandler):
+                    broad = node.type is None or _name(node.type) in BROAD
+                    if broad and not any(isinstance(n, ast.Raise) for n in ast.walk(node)):
+                        add(node, "swallowed-failure", "a broad except hides a failing test; catch the specific error or re-raise")
+                if isinstance(node, ast.Call) and _name(node.func) in {"raises", "assertRaises"} \
+                        and node.args and _name(node.args[0]) in BROAD:
+                    add(node, "broad-raises", "raises(Exception) passes for any bug; name the expected error")
+            for call in _sleeps_outside_loops(fn):
+                add(call, "unbounded-sleep", "a fixed sleep is a timing guess; wait on a bounded condition instead")
+        for dec in getattr(fn, "decorator_list", []):
+            for mark in ("skip", "xfail"):
+                call = _is_mark(dec, mark)
+                if call and mark == "skip" and not call.args and not any(k.arg == "reason" for k in call.keywords):
+                    add(dec, "skip-without-reason", "skip needs a reason string")
+                if call and mark == "xfail" and not any(k.arg == "reason" for k in call.keywords):
+                    add(dec, "skip-without-reason", "xfail needs a reason string")
+    return sorted(found)
+
+
+def main(argv: list[str]) -> int:
+    findings = [f for name in argv for f in check_source(Path(name).read_text("utf-8"), name)]
+    for finding in findings:
+        print(finding)
+    return 1 if findings else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))
