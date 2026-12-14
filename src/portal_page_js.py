@@ -1166,7 +1166,15 @@ function renderLinkJobs(state){
   linkLocalPrerequisites=state.link_local_prerequisites||null;
   linkStorageAvailable=state.link_storage_available;
   updateLinkControls();
-  const jobs=Array.isArray(state.link_jobs)?state.link_jobs.slice(-24):[];
+  // User cancellation is not an interrupted transfer, even if the backend permits retry in other cases.
+  const retry="retry";
+  const jobs=Array.isArray(state.link_jobs)?state.link_jobs.slice(-24).map(source=>{
+    const job={...source};
+    const actions=[[retry,job.can_retry,"Retry"],["cancel",job.can_cancel,"Cancel"]];
+    const action=actions.find(([verb,enabled])=>enabled&&(verb!==retry||job.stage!=="cancelled"||job.interrupted));
+    return {...job,can_retry:action?.[0]===retry,queueStatus:job.interrupted?"Interrupted":null,
+      queueAction:action?{verb:action[0],label:action[2]}:null};
+  }):[];
   const signature=JSON.stringify(jobs);
   if(signature===linkSignature)return;linkSignature=signature;
   // The queue is the only presentation of acquisition jobs; never open the entry form.
@@ -1315,6 +1323,8 @@ function paintIncoming(){
       rate:job.rate,elapsed:job.elapsed,kind:job.kind,source:job.executor||"Room host",
       note:job.error?type+" · "+job.error:type+" download",
       cancel:verb?{kind:"link",id:String(job.id),verb}:null,cancelling:!!job.cancelling});
+    if(job.queueStatus)rows[rows.length-1].status=job.queueStatus;
+    if(job.queueAction)rows[rows.length-1].cancel={kind:"link",id:String(job.id),verb:job.queueAction.verb,label:job.queueAction.label};
   }
   for(const copy of queueLibraryCopies)rows.push({id:"m"+copy.id,cls:"incoming",title:copy.title||"Shared media",stage:copy.stage,
     received:Number.isSafeInteger(copy.received)?copy.received:null,size:Number.isSafeInteger(copy.size)?copy.size:0,
@@ -1393,7 +1403,7 @@ function paintIncoming(){
     if(cancellable){
       const retry=row.cancel.verb==="retry";
       const busyCancel=row.cancel.kind==="link"?(retry?linkRetrying.has(row.cancel.id):row.cancelling||linkCancelling.has(row.cancel.id)):cancelUpload;
-      const caption=retry?(busyCancel?"Retrying…":"Retry"):(busyCancel?"Cancelling…":"Cancel"),name=row.cancel.kind==="link"?"download":batchTotal>1||localUploads.length>1?"upload (this and remaining files in the batch)":"upload";
+      const caption=retry?(busyCancel?"Retrying…":row.cancel.label||"Retry"):(busyCancel?"Cancelling…":row.cancel.label||"Cancel"),name=row.cancel.kind==="link"?"download":batchTotal>1||localUploads.length>1?"upload (this and remaining files in the batch)":"upload";
       if(stop.textContent!==caption)stop.textContent=caption;
       stop.disabled=busyCancel;
       const aria=(retry?"Retry ":"Cancel ")+name+" of "+row.title;if(stop.getAttribute("aria-label")!==aria)stop.setAttribute("aria-label",aria);
