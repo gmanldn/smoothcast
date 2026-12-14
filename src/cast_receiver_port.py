@@ -185,7 +185,7 @@ class CastReceiverPort:
         if cancel is not None and cancel.is_set():
             return False
         try:
-            live = self._audio_settings() if self._audio_settings is not None else {}
+            live: dict[str, object] = self._audio_settings() if self._audio_settings is not None else {}
             cfg = {**self._cfg, **live}
             audio = settings.AudioSettings.from_config(cfg)
             info = streamer.ffprobe(pathlib.Path(media), **cancel_kw)
