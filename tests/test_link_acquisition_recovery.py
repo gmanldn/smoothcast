@@ -421,6 +421,7 @@ def test_only_restart_interrupted_rows_are_adoptable(tmp_path, record):
 
 
 def test_portal_labels_an_interrupted_row_and_shows_retry_from_can_retry():
+    # The retry contract moved to paintIncoming; old snapshots sliced renderLinkJobs.
     import portal_page_js
     js = portal_page_js.JS
     paint_start = js.index("function paintIncoming(){")
