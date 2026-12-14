@@ -230,6 +230,9 @@ def test_native_cast_load_acceptance_matches_every_profile(profile):
             assert [device.name for device in backend.scan(timeout=0)] == ["Virtual Cast"]
             await_connected(cast)
             unsubscribe = backend.subscribe("Virtual Cast", updates.append)
+            # play_media sends its own LAUNCH when the app is unseen; on a loaded runner
+            # that second state-changing call raced the verdict (#7492).
+            launch_and_wait(cast, "CC1AD845")
             cast.media_controller.play_media(
                 "http://127.0.0.1/profile-synthetic.mp4", "video/mp4",
                 title="Profile synthetic media",
