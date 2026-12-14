@@ -1,6 +1,6 @@
 # SmoothCast Manual
 
-**Product guide and technical reference | develop v2.7.138 | 9 December 2026**
+**Product guide and technical reference | develop v2.8.0 | 14 December 2026**
 
 **Media Engineered Beautifully - Automatically**
 
