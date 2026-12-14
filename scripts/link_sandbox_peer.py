@@ -35,8 +35,14 @@ DNS = "10.0.2.3"
 RUNTIME = ("/usr", "/bin", "/lib", "/lib64", "/sbin")
 ETC = ("/etc/ld.so.cache", "/etc/ssl/certs", "/etc/nsswitch.conf", "/etc/localtime")
 BOOTSTRAP = r"""
-import os, resource, subprocess, sys
-ready, gate, nft, rules, *command = sys.argv[1:]
+import ctypes, os, resource, signal, subprocess, sys
+parent, ready, gate, nft, rules, *command = sys.argv[1:]
+# Fence parent death even if the application hard-kills its launcher before
+# bubblewrap starts. The trusted helper never runs with host network admin.
+if ctypes.CDLL(None, use_errno=True).prctl(1, signal.SIGKILL, 0, 0, 0) != 0:
+    sys.exit(2)
+if os.getppid() != int(parent):
+    sys.exit(2)
 # This trusted code is already in the new user and network namespaces.
 os.write(int(ready), b"1")
 os.close(int(ready))
@@ -169,7 +175,7 @@ def run(argv, tools, staging, resolver, networks):
         child = subprocess.Popen(
             [tools["unshare"], "--user", "--map-root-user", "--net", "--",
              str(Path(sys.executable).resolve()), "-c", BOOTSTRAP,
-             str(ready_w), str(gate_r), tools["nft"], rules, *command],
+             str(os.getpid()), str(ready_w), str(gate_r), tools["nft"], rules, *command],
             pass_fds=(ready_w, gate_r), start_new_session=True, stdin=subprocess.DEVNULL)
         close(ready_w)
         close(gate_r)
