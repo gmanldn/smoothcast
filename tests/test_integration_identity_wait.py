@@ -64,7 +64,8 @@ def test_pending_is_polled_until_the_check_passes(monkeypatch):
     side = []
     assert q.await_identity(CANDIDATE, 90, lambda: side.append(1), clock=clock, sleep=clock.sleep) == "pass"
     assert side == [1], "advisory work runs once, in the dead time"
-    assert clock.slept == [q.IDENTITY_POLL, q.IDENTITY_POLL]
+    # The initial pending observation does not sleep; each later pending poll gets one interval.
+    assert clock.slept == [q.IDENTITY_POLL] * (len(seen) - 1)
     assert len(seen) == 3
 
 
