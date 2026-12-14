@@ -291,6 +291,24 @@ def stop_process(proc: subprocess.Popen, timeout: float = 5.0) -> str:
     return Path(path).read_text("utf-8", "replace") if path else ""
 
 
+def live_processes(root: Path) -> list[str]:
+    """``pid argv`` of every process still running out of *root* (Linux /proc; empty elsewhere)."""
+    marker = os.fsencode(str(root))
+    out = []
+    try:
+        entries = sorted(Path("/proc").glob("[0-9]*"), key=lambda e: int(e.name))
+    except OSError:
+        return out
+    for entry in entries:
+        if _owned_by(entry, marker):
+            try:
+                argv = (entry / "cmdline").read_bytes().replace(b"\0", b" ").decode("utf-8", "replace")
+            except OSError:
+                continue  # exited while we looked
+            out.append(f"{entry.name} {argv.strip()[:200]}")
+    return out
+
+
 def describe_failure(sandbox: Sandbox, proc: subprocess.Popen, receiver) -> str:
     """Daemon log tail, HLS server log and the fake receiver's traffic, for a red run."""
     parts = []
@@ -313,6 +331,9 @@ def describe_failure(sandbox: Sandbox, proc: subprocess.Popen, receiver) -> str:
             continue
     calls = [(ns, payload.get("type"), (payload.get("media") or {}).get("contentId"))
              for ns, payload in getattr(receiver, "calls", [])]
+    code = proc.poll()
+    parts.append("--- daemon ---\n" + ("still running" if code is None else f"exited with {code}")
+                 + "\nsandbox processes:\n" + ("\n".join(live_processes(sandbox.root)) or "(none)"))
     parts.append(f"--- fakecast calls ---\n{calls}")
     parts.append(f"--- fakecast media_fetch_results ---\n{getattr(receiver, 'media_fetch_results', [])}")
     parts.append(f"--- fakecast media_fetch_errors ---\n{getattr(receiver, 'media_fetch_errors', [])}")
