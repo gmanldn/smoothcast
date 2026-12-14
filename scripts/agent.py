@@ -53,6 +53,7 @@ LEGACY_TTL = 45
 HOT_MINUTES = 45
 WORKER_SLOTS = 40
 WORKER_LOOKAHEAD = 3 * WORKER_SLOTS
+MAX_LIVE_CLAIMS = 3  # owner decision (#7433): the dev host carries three concurrent agents, not forty
 WORKER_ATTEMPTS = 3
 SKIP_LABELS = {"epic", "icebox", "needs-human", "needs-split"}
 TIER_SCORE = {"now": 300, "next": 200, "later": 100}
@@ -214,6 +215,15 @@ def lease_paths(files: set[str]) -> set[str]:
 def exclusive_paths(claim: dict) -> set[str]:
     """Work-phase scopes describe intent, not exclusive ownership."""
     return set() if claim.get("phase") == "work" else lease_paths(claim["files"])
+
+
+def cap_refusal(claims: list[dict], cap: int = MAX_LIVE_CLAIMS) -> str:
+    """Why a new ticket may not start: the host already carries ``cap`` live claims (empty = allowed)."""
+    if len(claims) < cap:
+        return ""
+    held = ", ".join(f"#{c['issue']} ({c['agent']})" for c in sorted(claims, key=lambda c: c["issue"]))
+    return (f"agent cap reached: {len(claims)} live claims (max {cap}): {held}. "
+            "Finish or release one (agent.py finish) or let its lease expire; the laptop cannot carry more.")
 
 
 def conflicts(issue: int, files: set[str], me: str, claims: list[dict]) -> list[str]:
@@ -1527,6 +1537,11 @@ def cmd_start(a: argparse.Namespace) -> int:
         raise SystemExit("--recover-pending cannot be combined with explicit issue, --files, --new, --fresh or --lane")
     git("fetch", "-q", "origin", "develop")
     sync_owner_quietly()
+    if not recovery and a.number is None:  # picking or creating a ticket; resuming a named one is allowed
+        refusal = cap_refusal(active_claims(parse_events(recent_comments()), utcnow()))
+        if refusal:
+            print(refusal)
+            return 3
     if recovery:
         candidates = pending_recovery_candidates(open_ticket_prs())
         for number, expected in candidates[:WORKER_ATTEMPTS]:
