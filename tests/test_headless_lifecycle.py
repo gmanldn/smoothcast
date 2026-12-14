@@ -93,6 +93,26 @@ def test_idle_signal_exit_saves_state_and_sends_nothing_to_the_receiver():
     assert rx.calls == [] and events.count("save") == 1
 
 
+@pytest.mark.parametrize("bound", [False, True], ids=["discovered", "bound"])
+def test_signal_exit_leaves_an_external_cast_playing(bound):
+    rx = Rx()
+    owner = headless_owner.HeadlessOwner(port=rx if bound else None)
+    owner.external_port = lambda _name: rx
+    owner.external.observe(rx.name, {
+        "player_state": "PLAYING", "display_name": "YouTube",
+        "content_id": "external-video", "current_time": 12,
+    }, ours=False)
+    assert owner.external.active(rx.name)
+    assert owner.room.snapshot()["playback"]["owner"] is None
+
+    host, events = _run(owner, reason="signal")
+
+    assert host.complete and host.session is None
+    assert events.count("save") == 1 and "core" in events
+    assert rx.calls == []
+    assert owner.external.active(rx.name)
+
+
 def test_no_receiver_attached_still_runs_the_plan():
     host, events = _run(headless_owner.HeadlessOwner(), reason="signal")
     assert host.session is None and events.count("save") == 1 and "core" in events
