@@ -1554,6 +1554,14 @@ def create_issue(title: str, labels: str = "P1") -> int:
     return int(match.group(1))
 
 
+def live_claims_for_cap() -> list[dict]:
+    """Live claims for the agent cap; the cap is advisory, so an unreadable feed means no claims."""
+    try:
+        return active_claims(parse_events(recent_comments()), utcnow())
+    except (td.DigestError, OSError):
+        return []
+
+
 def cmd_start(a: argparse.Namespace) -> int:
     """Pick or resume a ticket with a fresh private checkout and durable context."""
     recovery = getattr(a, "recover_pending", False)
@@ -1567,8 +1575,7 @@ def cmd_start(a: argparse.Namespace) -> int:
             load = os.getloadavg()[0]
         except (OSError, AttributeError):
             load = None
-        refusal = cap_refusal(active_claims(parse_events(recent_comments()), utcnow()), load=load,
-                              mem_mib=process_budget._mem_available_mib())
+        refusal = cap_refusal(live_claims_for_cap(), load=load, mem_mib=process_budget._mem_available_mib())
         if refusal:
             print(refusal)
             return 3
