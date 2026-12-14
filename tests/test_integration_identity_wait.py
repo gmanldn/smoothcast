@@ -185,7 +185,7 @@ def test_service_mode_merges_in_the_same_pass_once_the_check_passes(monkeypatch,
     merge = lane.index(("pr", "merge", "--match-head-commit", CANDIDATE))
     # The base and lease fences run after the wait and before the exact-head merge.
     assert lane[merge - 2:merge] == ["base", "lease"]
-    # The first poll is due IDENTITY_POLL after the wait began, so a real clock sleeps a hair less.
+    # Real elapsed time can be slightly shorter than the full poll interval.
     assert any(isinstance(e, tuple) and e[0] == "sleep" and e[1] == pytest.approx(q.IDENTITY_POLL, abs=0.5)
                for e in lane[:merge])
 
