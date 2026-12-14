@@ -51,3 +51,23 @@ def test_overload_blocks_a_second_agent_but_never_the_first():
 def test_healthy_or_unmeasured_host_is_allowed():
     assert agent.cap_refusal(_work(2), load=3.0, mem_mib=4096) == ""
     assert agent.cap_refusal(_work(2), load=None, mem_mib=None) == ""
+
+
+_real_live_claims = agent.live_claims_for_cap
+
+
+def test_start_cap_check_fails_open_when_the_claim_feed_is_unreadable(monkeypatch, capsys):
+    """Hosted runners have no GH_TOKEN: an unreadable feed must not abort start (#7469)."""
+    import argparse
+
+    def unreadable():
+        raise agent.td.DigestError("gh exited 4: set GH_TOKEN")
+
+    monkeypatch.setattr(agent, "git", lambda *a, **k: "")
+    monkeypatch.setattr(agent, "sync_owner_quietly", lambda: None)
+    monkeypatch.setattr(agent, "recent_comments", unreadable)
+    monkeypatch.setattr(agent, "live_claims_for_cap", _real_live_claims)
+    monkeypatch.setattr(agent, "ranked_candidates", lambda a: ([], None, None, None, None))
+    ns = argparse.Namespace(number=None, files="", new="", fresh=False, lane="", recover_pending=False)
+    assert agent.cmd_start(ns) == 3
+    assert "no available ticket" in capsys.readouterr().out

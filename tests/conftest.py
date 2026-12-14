@@ -315,6 +315,19 @@ def _release_loopback_ingress():
 
 
 @pytest.fixture(autouse=True)
+def _agent_start_claim_feed_is_hermetic(monkeypatch):
+    """`agent.py start` reads the live claim feed for the agent cap (#7433).
+
+    Without this, start tests depend on real GitHub state: they fail on hosted
+    runners with no GH_TOKEN and on a host already at the cap (#7469).
+    """
+    agent = sys.modules.get("agent")
+    if agent is not None and hasattr(agent, "live_claims_for_cap"):
+        monkeypatch.setattr(agent, "live_claims_for_cap", lambda: [])
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _stub_ffmpeg_version_probe(request, monkeypatch):
     """Tests that mock subprocesses must not hit the real ``ffmpeg -version`` probe.
 
