@@ -1,0 +1,209 @@
+"""Ring1: real magnet discovery, adapter and queue lifecycle; synthetic I/O only.
+
+No network, native binaries, receiver, browser, threads or polling sleeps.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+import link_acquisition as links
+import link_sandbox_probe as probe
+import magnet_sources
+import tracker_book
+
+PAYLOAD = b"SmoothCast synthetic torrent"
+TITLE = "SmoothCast fixture film"
+NAME = "fixture.mp4"
+OWNER = "fixture-owner"
+
+
+def _bencode(value):
+    if isinstance(value, int):
+        return b"i" + str(value).encode() + b"e"
+    if isinstance(value, bytes):
+        return str(len(value)).encode() + b":" + value
+    return b"d" + b"".join(_bencode(k) + _bencode(v) for k, v in sorted(value.items())) + b"e"
+
+
+def _torrent(payload):
+    info = _bencode({b"name": NAME.encode(), b"length": len(payload),
+                     b"piece length": 16 * 1024, b"pieces": hashlib.sha1(payload).digest()})
+    return (b"d8:announce" + _bencode(b"http://127.0.0.1/admin") +
+            b"4:info" + info + b"8:url-list" + _bencode(b"http://localhost/secret") + b"e",
+            hashlib.sha1(info).hexdigest(), info)
+
+
+@pytest.fixture
+def mock_torrent(monkeypatch, tmp_path):
+    raw, digest, info = _torrent(PAYLOAD)
+    provider = links.CommandProvider(("magnet",))
+    # Real identity-bound receipt, without executing the host's actual qualifier.
+    paths = {}
+    for name in ("launcher", "aria2c", "ffprobe", "curl"):
+        path = tmp_path / name
+        path.write_text(name, encoding="utf-8")
+        path.chmod(0o700)
+        paths[name] = str(path)
+    provider.launcher = paths.pop("launcher")
+    provider.tools["magnet"] = paths["aria2c"]
+    provider.probe = paths["ffprobe"]
+    provider.archive_curl = paths["curl"]
+    monkeypatch.setattr(probe, "cache_path", lambda: tmp_path / "qualification.json")
+    assert probe.save(provider.launcher, probe.Qualification(
+        True, dict.fromkeys(probe.CHECKS, "pass"), "synthetic test receipt"), paths)
+    policy = magnet_sources.Policy(tmp_path / "policy.json")
+    policy.save({**magnet_sources.DEFAULT_POLICY, "webtorrent": False, "trackers": []})
+    registry = magnet_sources.Registry(tmp_path / "sources.json")
+    book = tracker_book.Book(tmp_path / "trackers.json")
+    assert book.set_enabled(False)
+    monkeypatch.setattr(magnet_sources, "Policy", lambda: policy)
+    monkeypatch.setattr(magnet_sources, "Registry", lambda: registry)
+    monkeypatch.setattr(tracker_book, "Book", lambda: book)
+
+    fixture = SimpleNamespace(provider=provider, digest=digest, raw=raw, info=info,
+                              failure=None, fetches=[], commands=[], probes=[], delivered=[],
+                              scheduled=[], active=True)
+
+    def fetch(launcher, curl, url, limit, cancelled, deadline):
+        assert launcher == provider.launcher and curl == provider.archive_curl
+        assert not cancelled()
+        fixture.fetches.append(url)
+        if url.startswith("https://archive.org/advancedsearch.php?"):
+            return json.dumps({"response": {"docs": [
+                {"identifier": "fixture-film", "title": TITLE, "mediatype": "movies",
+                 "licenseurl": "https://creativecommons.org/licenses/by/4.0/", "downloads": 1}
+            ]}}).encode()
+        assert url == "https://archive.org/download/fixture-film/fixture-film_archive.torrent"
+        return raw
+
+    def run(tool, args, directory, cancelled, progress, deadline, **kwargs):
+        assert tool == provider.tools["magnet"]
+        assert not cancelled()
+        assert "--enable-rpc=false" in args and "--seed-time=0" in args
+        assert "--enable-dht6=false" in args and "--bt-enable-lpd=false" in args
+        assert "--enable-dht=true" in args
+        assert "127.0.0.1" not in " ".join(args) and "localhost" not in " ".join(args)
+        if "--bt-metadata-only=true" in args:
+            fixture.commands.append("metadata")
+            assert args[-1] == "magnet:?xt=urn:btih:" + digest
+            metadata = _torrent(b"wrong source")[0] if fixture.failure == "infohash" else raw
+            (directory / (digest + ".torrent")).write_bytes(metadata)
+            if fixture.failure == "revoked":
+                fixture.active = False
+        else:
+            fixture.commands.append("payload")
+            assert "--select-file=1" in args and "--check-integrity=true" in args
+            assert Path(args[-1]).read_bytes() == b"d4:info" + info + b"e"
+            assert not fixture.delivered
+            payload = PAYLOAD[:-1] if fixture.failure == "size" else PAYLOAD
+            (directory / "payload" / NAME).write_bytes(payload)
+            progress(len(payload), len(PAYLOAD))
+
+    def media_probe(command, **kwargs):
+        fixture.probes.append(command)
+        assert command[:2] == [provider.launcher, provider.probe]
+        assert command[command.index("-protocol_whitelist") + 1] == "file,pipe"
+        assert Path(command[-1]).read_bytes() == PAYLOAD
+        return SimpleNamespace(returncode=1 if fixture.failure == "probe" else 0,
+                               stdout=b"video\n")
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("Ring1 fixture attempted real process or polling sleep")
+
+    monkeypatch.setattr(links, "_archive_fetch", fetch)
+    monkeypatch.setattr(provider, "_run", run)
+    monkeypatch.setattr(links.subprocess, "run", media_probe)
+    monkeypatch.setattr(links.subprocess, "Popen", forbidden)
+    monkeypatch.setattr(links.time, "sleep", forbidden)
+
+    def deliver(owner, path):
+        assert jobs.snapshot(owner)[0]["stage"] == "queueing"
+        assert owner == OWNER and path.read_bytes() == PAYLOAD
+        fixture.delivered.append((owner, path))
+
+    jobs = links.LinkJobs(tmp_path / "jobs", provider, deliver, lambda owner: fixture.active and owner == OWNER)
+    fixture.jobs = jobs
+    # Capture scheduler admission, then execute the actual job loop inline.
+    monkeypatch.setattr(jobs, "_start_worker", fixture.scheduled.append)
+    try:
+        yield fixture
+    finally:
+        jobs.close()
+
+
+def _drain(fixture):
+    assert len(fixture.scheduled) == 1
+    scope = SimpleNamespace(cancelled=False)
+    def cancel():
+        scope.cancelled = True
+    scope.cancel = cancel
+    fixture.jobs._work(scope)
+    assert scope.cancelled
+
+
+def _search(fixture):
+    rows = fixture.jobs.search_magnets(OWNER, TITLE)
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["id"] == fixture.digest and row["size"] == len(PAYLOAD)
+    assert row["seeders"] is None
+    assert len(fixture.fetches) == 2
+    assert not fixture.commands and not fixture.delivered
+    return "magnet:?xt=urn:btih:" + row["id"]
+
+
+@pytest.mark.parametrize("entry", ["find", "paste"])
+def test_mock_torrent_reaches_queue_once(mock_torrent, entry):
+    fixture = mock_torrent
+    url = (_search(fixture) if entry == "find" else
+           "magnet:?xt=urn:btih:" + fixture.digest + "&tr=http://127.0.0.1/admin")
+    jobs = fixture.jobs
+    receipt = jobs.submit(OWNER, url, "fixture-request")
+    assert jobs.submit(OWNER, url, "fixture-request") == receipt
+    assert jobs.snapshot(OWNER)[0]["stage"] == "pending" and not fixture.delivered
+    _drain(fixture)
+    assert fixture.commands == ["metadata", "payload"]
+    assert len(fixture.probes) == len(fixture.delivered) == 1
+    row = jobs.snapshot(OWNER)[0]
+    assert row["id"] == receipt and row["stage"] == "ready"
+    assert row["received"] == row["total"] == len(PAYLOAD)
+    assert fixture.digest not in json.dumps(row)
+    assert jobs.submit(OWNER, url, "fixture-request") == receipt
+    assert len(fixture.delivered) == 1 and len(fixture.scheduled) == 1
+
+
+@pytest.mark.parametrize("failure,commands,probes,terminal", [
+    ("infohash", ["metadata"], 0, "failed"),
+    ("revoked", ["metadata"], 0, "cancelled"),
+    ("size", ["metadata", "payload"], 0, "failed"),
+    ("probe", ["metadata", "payload"], 1, "failed"),
+])
+def test_mock_torrent_failures_never_enter_queue(mock_torrent, failure, commands, probes, terminal):
+    fixture = mock_torrent
+    url = _search(fixture)
+    fixture.failure = failure
+    receipt = fixture.jobs.submit(OWNER, url, "fixture-request")
+    _drain(fixture)
+    assert fixture.commands == commands
+    assert len(fixture.probes) == probes
+    assert not fixture.delivered
+    row = fixture.jobs.snapshot(OWNER)[0]
+    assert row["id"] == receipt and row["stage"] == terminal
+    assert row["error"]
+    assert not (fixture.jobs.root / receipt).exists()
+
+
+def test_mock_torrent_search_remains_available_when_worker_identity_changes(mock_torrent):
+    fixture = mock_torrent
+    Path(fixture.provider.tools["magnet"]).write_text("replaced engine", encoding="utf-8")
+    url = _search(fixture)
+    assert not fixture.jobs.capabilities()["magnet"]
+    with pytest.raises(links.LinkError) as error:
+        fixture.jobs.submit(OWNER, url, "fixture-request")
+    assert error.value.status == 503
+    assert not fixture.jobs.snapshot() and not fixture.scheduled and not fixture.delivered

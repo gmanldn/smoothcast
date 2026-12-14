@@ -43,6 +43,10 @@ def test_fast_gate_covers_known_import_cycle_escape():
     assert "tests/test_module_import_graph.py" in fast_gate.EARLY_WARNING_TESTS
 
 
+def test_fast_gate_covers_mock_torrent_find_and_queue_contract():
+    assert "tests/test_ring1_mock_torrent.py" in fast_gate.EARLY_WARNING_TESTS
+
+
 def test_ship_runs_only_the_early_warning_set_plus_the_authors_own_files(tmp_path):
     (tmp_path / "tests").mkdir()
     for rel in fast_gate.EARLY_WARNING_TESTS:
