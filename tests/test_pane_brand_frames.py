@@ -409,7 +409,7 @@ def test_media_navigation_focuses_its_own_heading(rooms):
     try:
         _show(page, "homePanel")
         page.locator('#dashboard>nav>a[href="#mediaPanel"]').click()
-        page.wait_for_function("document.activeElement.id === 'mediaHeading'")
+        page.wait_for_function("() => document.activeElement.id === 'mediaHeading'")
         assert page.locator("#mediaHeading").evaluate("e=>getComputedStyle(e).outlineStyle") == "none"
     finally:
         page.close()
