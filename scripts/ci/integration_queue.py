@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from contextlib import contextmanager
 from contextvars import ContextVar
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -1109,9 +1110,13 @@ def integrate_with_retry(number, apply, holder=None, *, wait=0.0, while_waiting=
 _parked = {}
 
 
-def queue_order(rows):
+URGENT_OVERTAKE_SECONDS = 600
+
+
+def queue_order(rows, *, now=None):
     numbers = queue_numbers(rows)
-    active, urgent = set(), set()
+    now = time.time() if now is None else now
+    active, urgent, aged = set(), set(), set()
     for row in rows:
         if not isinstance(row, dict) or type(row.get("number")) is not int:
             continue
@@ -1120,6 +1125,15 @@ def queue_order(rows):
         if parked and parked[:2] == (row.get("baseRefOid"), row.get("headRefOid")):
             continue
         active.add(number)
+        # Creation age is a durable conservative upper bound on ready age.
+        # Missing or malformed timestamps cannot grant indefinite overtaking.
+        try:
+            created = datetime.strptime(row["createdAt"], "%Y-%m-%dT%H:%M:%SZ").replace(
+                tzinfo=timezone.utc).timestamp()
+            if created > now or now - created >= URGENT_OVERTAKE_SECONDS:
+                aged.add(number)
+        except (KeyError, TypeError, ValueError, OverflowError):
+            aged.add(number)
         labels = row.get("labels")
         if isinstance(labels, list) and any(isinstance(item, dict) and
                 item.get("name") == "release-blocker" for item in labels):
@@ -1127,7 +1141,8 @@ def queue_order(rows):
     for number in list(_parked):
         if number not in numbers or number in active:
             del _parked[number]
-    return sorted((n for n in numbers if n in active), key=lambda n: (n not in urgent, n))
+    return sorted((n for n in numbers if n in active),
+                  key=lambda n: (0 if n in aged else 1 if n in urgent else 2, n))
 
 
 def queued_numbers():
@@ -1135,7 +1150,7 @@ def queued_numbers():
     # shared base lookup is only needed when a parked PR is still present.
     rows = _json(gh("pr", "list", "--base", "develop", "--state", "open",
                     "--label", LABEL, "--limit", "1000", "--json",
-                    "number,headRefOid,labels"))
+                    "number,headRefOid,labels,createdAt"))
     if _parked and set(queue_numbers(rows)).intersection(_parked):
         try:
             base = remote_base()
