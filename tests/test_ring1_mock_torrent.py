@@ -207,3 +207,56 @@ def test_mock_torrent_search_remains_available_when_worker_identity_changes(mock
         fixture.jobs.submit(OWNER, url, "fixture-request")
     assert error.value.status == 503
     assert not fixture.jobs.snapshot() and not fixture.scheduled and not fixture.delivered
+
+
+@pytest.mark.parametrize("peer", [False, True])
+def test_mock_torrent_setup_never_enables_unqualified_worker(monkeypatch, tmp_path, peer):
+    """Use real wrapper installation with fake policy files and executables."""
+    import link_provision as provision
+    import link_setup
+
+    root = tmp_path / "release"
+    script = root / "scripts" / "link_sandbox_bwrap.py"
+    egress = root / "src" / "link_egress.py"
+    for path in (script, egress, script.with_name("link_sandbox_peer.py")):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"synthetic policy")
+    wrapper = tmp_path / "wrapper"
+    tools = {}
+    for name in ("bwrap", *provision._PEER_TOOLS, "aria2c", "ffprobe", "curl"):
+        path = tmp_path / name
+        path.write_bytes(name.encode())
+        path.chmod(0o700)
+        tools[name] = str(path)
+    monkeypatch.setattr(provision, "_SCRIPT", script)
+    monkeypatch.setattr(provision, "wrapper_path", lambda: wrapper)
+    monkeypatch.setattr(provision.sys, "platform", "linux")
+    monkeypatch.setattr(provision.os, "geteuid", lambda: 1000, raising=False)
+    monkeypatch.setattr(provision.shutil, "which", tools.get)
+    monkeypatch.setattr(links.media_tools, "find_media_tool", tools.get)
+    monkeypatch.setattr(probe, "cache_path", lambda: tmp_path / "receipt.json")
+    monkeypatch.delenv("SMOOTHCAST_LINK_SANDBOX", raising=False)
+    assert provision.install(peer=peer) == (True, str(wrapper))
+    assert provision.default_launcher() == str(wrapper)
+    assert provision.is_peer_launcher(str(wrapper)) is peer
+    selected = wrapper.read_bytes()
+    assert not links.CommandProvider(("magnet",)).capabilities()["magnet"]
+
+    attempts = []
+
+    def deny(launcher, *, python):
+        attempts.append(launcher)
+        return probe.Qualification(False, {}, "LAN reachable")
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("failed isolation must not probe engines or write a receipt")
+
+    monkeypatch.setattr(probe, "qualify", deny)
+    monkeypatch.setattr(probe, "save", forbidden)
+    monkeypatch.setattr(links.subprocess, "run", forbidden)
+    monkeypatch.setattr(links.subprocess, "Popen", forbidden)
+    ok, detail = link_setup.setup_and_qualify()
+    assert not ok and "LAN reachable" in detail
+    assert attempts == [str(wrapper)]
+    assert wrapper.read_bytes() == selected
+    assert not links.CommandProvider(("magnet",)).capabilities()["magnet"]
