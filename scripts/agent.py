@@ -217,13 +217,38 @@ def exclusive_paths(claim: dict) -> set[str]:
     return set() if claim.get("phase") == "work" else lease_paths(claim["files"])
 
 
-def cap_refusal(claims: list[dict], cap: int = MAX_LIVE_CLAIMS) -> str:
-    """Why a new ticket may not start: the host already carries ``cap`` live claims (empty = allowed)."""
-    if len(claims) < cap:
-        return ""
-    held = ", ".join(f"#{c['issue']} ({c['agent']})" for c in sorted(claims, key=lambda c: c["issue"]))
-    return (f"agent cap reached: {len(claims)} live claims (max {cap}): {held}. "
-            "Finish or release one (agent.py finish) or let its lease expire; the laptop cannot carry more.")
+AGENT_GATE_LOAD = 12.0      # same limits as the pytest permit gate (#7451)
+AGENT_GATE_MEM_MIB = 1024
+
+
+def host_pressure(load: float | None, mem_mib: int | None) -> str:
+    """Why the host cannot take another agent now (empty when healthy or unmeasurable)."""
+    if load is not None and load > AGENT_GATE_LOAD:
+        return f"load1 {load:.1f} > {AGENT_GATE_LOAD:g}"
+    if mem_mib is not None and mem_mib < AGENT_GATE_MEM_MIB:
+        return f"MemAvailable {mem_mib} MiB < {AGENT_GATE_MEM_MIB} MiB"
+    return ""
+
+
+def cap_refusal(claims: list[dict], cap: int = MAX_LIVE_CLAIMS, load: float | None = None,
+                mem_mib: int | None = None) -> str:
+    """Why a new ticket may not start (empty = allowed).
+
+    Only claims still working count: a ship-phase claim waits on integration and costs the
+    host nothing. At the ceiling, or when the host is overloaded and someone is already
+    working, a new agent waits. One agent may always start on a healthy or empty host.
+    """
+    working = [c for c in claims if c.get("phase") != "ship"]
+    held = ", ".join(f"#{c['issue']} ({c['agent']})" for c in sorted(working, key=lambda c: c["issue"]))
+    if len(working) >= cap:
+        return (f"agent cap reached: {len(working)} working claims (max {cap}): {held}. "
+                f"{len(claims) - len(working)} more are shipping and do not count. "
+                "Finish or release one (agent.py finish) or let its lease expire; the laptop cannot carry more.")
+    pressure = host_pressure(load, mem_mib)
+    if working and pressure:
+        return (f"host overloaded ({pressure}) with {len(working)} agent(s) working: {held}. "
+                "Wait for load to fall rather than starting another agent.")
+    return ""
 
 
 def conflicts(issue: int, files: set[str], me: str, claims: list[dict]) -> list[str]:
@@ -1538,7 +1563,12 @@ def cmd_start(a: argparse.Namespace) -> int:
     git("fetch", "-q", "origin", "develop")
     sync_owner_quietly()
     if not recovery and a.number is None:  # picking or creating a ticket; resuming a named one is allowed
-        refusal = cap_refusal(active_claims(parse_events(recent_comments()), utcnow()))
+        try:
+            load = os.getloadavg()[0]
+        except (OSError, AttributeError):
+            load = None
+        refusal = cap_refusal(active_claims(parse_events(recent_comments()), utcnow()), load=load,
+                              mem_mib=process_budget._mem_available_mib())
         if refusal:
             print(refusal)
             return 3
