@@ -911,3 +911,20 @@ def test_scenario9_mpris_controls_playback_on_the_private_bus(fleet):
     assert until(lambda: '"Stopped"' in property_value("PlaybackStatus"))
     assert "boolean false" in property_value("CanSeek")
 
+
+
+def test_failure_report_names_daemon_state_and_live_sandbox_processes(tmp_path):
+    """A red run says whether the daemon and its HLS server were still alive (#7480)."""
+    class Done:
+        err_path = None
+
+        def poll(self):
+            return 3
+
+    class Box:
+        root = tmp_path
+
+    report = e2e.describe_failure(Box(), Done(), None)
+    assert "--- daemon ---\nexited with 3" in report
+    assert "sandbox processes:\n(none)" in report
+    assert e2e.live_processes(tmp_path) == []
