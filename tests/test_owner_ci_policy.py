@@ -202,7 +202,8 @@ class OwnerCIPolicyTests(unittest.TestCase):
         self.assertIn("  pull_request:", events)
         self.assertIn("  push:", events)
         for path in ("src/portal.py", "src/portal_room.py",
-                     "src/portal_commands.py", "src/portal_uploads.py"):
+                     "src/portal_commands.py", "src/portal_uploads.py",
+                     "tests/test_owner_ci_policy.py"):
             self.assertIn(f"      - '{path}'", events)
         self.assertNotIn("src/design_tokens.py", events)
         self.assertNotIn("gtk-portal-smoke", text)
