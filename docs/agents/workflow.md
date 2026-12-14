@@ -13,16 +13,7 @@ source-only head and actual merge-base (not a self-SHA commit). Native preflight
 is optional; hosted agents mark unrun checks UNVERIFIED. Never invent evidence.
 Only the coordinator integrates; exact-SHA qualification governs acceptance.
 
-## Test rings
-
-- **Ring1** gives fast feedback on every ticket: compile, lint, static ratchets
-  and deterministic unit tests. Keep cheap assertions separate from expensive fixtures.
-- **Ring2** runs affected integration and browser tests on hosted PRs. Move a
-  heavy author check out of local ship only when its hosted PR coverage is wired.
-  Use fakes at external boundaries and retain tests of actual browser and protocol behavior.
-- **Ring3** qualifies one pinned snapshot at a time. Run independent shards in
-  parallel and checkpoint results. Reuse passing evidence only when the applicable
-  inputs are proven unchanged. Pending, skipped or incomplete checks do not prove acceptance.
+Test rings 1-3: [canonical test system](../CANONICAL_TEST_SYSTEM.md#test-rings).
 
 ## Start and work
 
@@ -46,8 +37,8 @@ Only the coordinator integrates; exact-SHA qualification governs acceptance.
    `ship` runs compile, ruff, mypy where gated, the static guards and the test
    files the author added or edited. Other selected tests are recorded for central
    certification and reported UNVERIFIED. If that debt cannot be recorded, ship
-   stops before publishing the PR. Do not run broad pytest locally to compensate; `SC_SHIP_LOCAL_TESTS=1` opts in
-   to the full selected suite for one invocation.
+   stops before publishing the PR. Do not run broad pytest locally to compensate;
+   `SC_SHIP_LOCAL_TESTS=1` opts in for one invocation.
    **Lazy, risk-weighted CI**: defer optional checks as UNVERIFIED; retain mandatory
    correctness, safety and integrity checks. Record reproduced baseline failures
    by test ID; they do not block unrelated integration. New/unclassified reds
@@ -106,7 +97,7 @@ python3 scripts/agent.py reconcile 123 --tested-sha FULL_TESTED_SHA --close \
 ```
 
 `--check-tests` verifies the named cases in the exact run's Linux, macOS and
-Windows JUnit; missing, skipped or failed cases block closure. Sweep order, selector syntax and receipt invalidation:
+Windows JUnit; missing, skipped or failed cases block closure. Sweep and selector details:
 [COORDINATION](../COORDINATION.md#reconciliation-details).
 
 
@@ -124,7 +115,7 @@ changelog in ticket PRs; journal: `python3 scripts/ci/changelog.py --revision or
 ### Serial integration and required identity
 
 See [release flow](../RELEASE_FLOW.md). Queue use is mandatory (#3910),
-including fresh clones and outages. The old queue flag is inert; environment cannot select classic shipment. Source checks do not qualify
+including fresh clones and outages. The old queue flag is inert. Source checks do not qualify
 the integrated tree. Preserve old unmerged allocated receipts for explicit
 coordinator handoff; never reallocate them independently.
 

@@ -239,7 +239,7 @@
   "link_add.py": 106,
   "link_diagnostics.py": 120,
   "link_egress.py": 209,
-  "link_provision.py": 94,
+  "link_provision.py": 137,
   "link_sandbox_probe.py": 358,
   "link_setup.py": 115,
   "live_levels.py": 308,
