@@ -13,6 +13,17 @@ source-only head and actual merge-base (not a self-SHA commit). Native preflight
 is optional; hosted agents mark unrun checks UNVERIFIED. Never invent evidence.
 Only the coordinator integrates; exact-SHA qualification governs acceptance.
 
+## Test rings
+
+- **Ring1** gives fast feedback on every ticket: compile, lint, static ratchets
+  and deterministic unit tests. Keep cheap assertions separate from expensive fixtures.
+- **Ring2** runs affected integration and browser tests on hosted PRs. Move a
+  heavy author check out of local ship only when its hosted PR coverage is wired.
+  Use fakes at external boundaries and retain tests of actual browser and protocol behavior.
+- **Ring3** qualifies one pinned snapshot at a time. Run independent shards in
+  parallel and checkpoint results. Reuse passing evidence only when the applicable
+  inputs are proven unchanged. Pending, skipped or incomplete checks do not prove acceptance.
+
 ## Start and work
 
 1. `python3 scripts/agent.py start [ISSUE]` claims one ready ticket and creates
@@ -34,8 +45,8 @@ Only the coordinator integrates; exact-SHA qualification governs acceptance.
    **Author tests at ship; broader tests centrally (owner, 2026-12-11, #5614)**:
    `ship` runs compile, ruff, mypy where gated, the static guards and the test
    files the author added or edited. Other selected tests are recorded for central
-   certification and reported UNVERIFIED. Author-test failures block shipment.
-   Do not run broad pytest locally to compensate; `SC_SHIP_LOCAL_TESTS=1` opts in
+   certification and reported UNVERIFIED. If that debt cannot be recorded, ship
+   stops before publishing the PR. Do not run broad pytest locally to compensate; `SC_SHIP_LOCAL_TESTS=1` opts in
    to the full selected suite for one invocation.
    **Lazy, risk-weighted CI**: defer optional checks as UNVERIFIED; retain mandatory
    correctness, safety and integrity checks. Record reproduced baseline failures
