@@ -20,6 +20,8 @@ EARLY_WARNING_TESTS = tuple("tests/" + name for name in (
     "test_no_source_text_tests.py", "test_broad_except_ratchet.py",
     "test_no_silent_swallow.py", "test_complexity_budget.py", "test_mypy_gate_paths.py",
     "test_browser_suite_registry.py",
+    # #7385/#7388: these deterministic guards caught real candidate regressions.
+    "test_fixed_sleep_ratchet.py", "test_guest_copy_plain_words.py",
     # Held-rule ratchets and the Windows portability lint: static, and each was reached
     # only after merge when it was left out (B023 hit, Windows-only breakage).
     "test_ruff_baselines.py", "test_windows_portability_lint.py",
@@ -35,7 +37,7 @@ EARLY_WARNING_TESTS = tuple("tests/" + name for name in (
     "test_ring1_mock_torrent.py",
     # #5833: pure-AST weak-test ratchet over the test files; new weak tests fail ship.
     "test_weak_test_guard.py"))
-MAX_EARLY_WARNING_TESTS = 24
+MAX_EARLY_WARNING_TESTS = 26
 REQUIRED_HOSTED_CHECKS = ("Fresh develop and release identity",)
 REQUIRED_CHECK_MAX_MINUTES = 5
 _PROMOTION_WORDS = ("qualify", "promot", "reserv", "ci_blocked")
