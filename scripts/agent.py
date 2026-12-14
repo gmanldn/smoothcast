@@ -3710,7 +3710,10 @@ def _cmd_ship(a: argparse.Namespace) -> int:
                 owed = (ship_impact.defer_unverified(central, changed, issue=(task or {}).get("issue"))
                         if central else None)
                 if central:
-                    where = f"ledger id {owed}" if owed else "no ledger id recorded"
+                    if not owed:
+                        print("Cannot record central test debt; retry ship before publishing the PR.")
+                        return abandon_generated(remote_before, 1)
+                    where = f"ledger id {owed}"
                     print(f"  tests: {len(central)} file(s) left to central certification ({where}); "
                           "not run here (SC_SHIP_LOCAL_TESTS=1 to run)")
                     unverified_checks.append(f"pytest ({len(central)} files) (UNVERIFIED; central certification"
