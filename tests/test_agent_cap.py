@@ -29,3 +29,25 @@ def test_expired_claims_do_not_count():
     ev = [{"issue": i, "agent": f"a{i}", "kind": "claim", "at": now - timedelta(minutes=500), "ttl": 30}
           for i in range(5)]
     assert agent.cap_refusal(agent.active_claims(ev, now)) == ""
+
+
+def _work(n, phase="work"):
+    return [{"issue": 200 + i, "agent": f"w{i}", "phase": phase} for i in range(n)]
+
+
+def test_shipping_claims_do_not_count_toward_the_cap():
+    claims = _work(2) + _work(5, "ship")
+    assert agent.cap_refusal(claims) == ""
+    assert "shipping" in agent.cap_refusal(_work(3) + _work(2, "ship"))
+
+
+def test_overload_blocks_a_second_agent_but_never_the_first():
+    assert "host overloaded" in agent.cap_refusal(_work(1), load=20.0, mem_mib=4096)
+    assert "MemAvailable" in agent.cap_refusal(_work(1), load=1.0, mem_mib=300)
+    assert agent.cap_refusal([], load=20.0, mem_mib=300) == ""
+    assert agent.cap_refusal(_work(1, "ship"), load=20.0, mem_mib=300) == ""
+
+
+def test_healthy_or_unmeasured_host_is_allowed():
+    assert agent.cap_refusal(_work(2), load=3.0, mem_mib=4096) == ""
+    assert agent.cap_refusal(_work(2), load=None, mem_mib=None) == ""
