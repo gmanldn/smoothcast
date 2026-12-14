@@ -2,6 +2,11 @@
 
 **Canonical:** the runner snapshot cycle decides whether a build passed. Fixing a CI_BLOCKED ticket: cite `Refs #N`, add a regression test and a `Fast-gate: added|not-applicable <why>` commit line; never tag `vX.Y.0` or bump MINOR. See [canonical test system](../CANONICAL_TEST_SYSTEM.md).
 
+**Regression rule:** every fix and higher-ring failure must add feasible
+Ring 1 deterministic coverage of the violated invariant. Follow the [three rings
+and regression coverage contract](../CANONICAL_TEST_SYSTEM.md#three-test-rings-and-regression-coverage).
+Preserve original tests; record evidence, cost and any concrete exception.
+
 **Non-negotiable:** routine tests never launch SmoothCast, steal focus, alter
 GNOME pins, discover/control the user's TV or touch real media. Never use
 `gtk-launch`, `./smoothcast` (except `--version`), plain
