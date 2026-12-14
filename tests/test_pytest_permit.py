@@ -37,6 +37,7 @@ def test_wait_seconds_rejects_bad_values():
 
 def test_an_agent_session_fails_fast_unless_told_otherwise():
     assert plugin.wait_seconds({"CLAUDECODE": "1"}) == plugin.AGENT_WAIT
+    assert plugin.AGENT_WAIT >= 3600  # agents queue fairly instead of timing out (#7431)
     assert plugin.wait_seconds({"CLAUDECODE": "1", plugin.WAIT: "300"}) == 300
     assert plugin.wait_seconds({"CLAUDECODE": "1", plugin.WAIT: "nan"}) == plugin.AGENT_WAIT
     assert plugin.wait_seconds({"CLAUDECODE": "0"}) == plugin.DEFAULT_WAIT
