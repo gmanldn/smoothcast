@@ -107,9 +107,9 @@ def start_setup(on_done) -> None:
             on_done(*result)
 
     rt = task_runtime.shared()
-    # The qualifying subprocess has a 30s timeout; leave a small bound for
+    # The qualification may include a second 30s peer probe; leave a bound for
     # wrapper creation and cleanup while keeping shutdown cancellation owned.
-    scope = rt.scope(deadline=70.0)
+    scope = rt.scope(deadline=110.0)
     # A closed runtime or cancelled scope rejects admission; report that here so
     # the caller's button/spinner is released instead of waiting for a worker
     # that was never queued.
