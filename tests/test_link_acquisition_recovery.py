@@ -423,7 +423,8 @@ def test_only_restart_interrupted_rows_are_adoptable(tmp_path, record):
 def test_portal_labels_an_interrupted_row_and_shows_retry_from_can_retry():
     import portal_page_js
     js = portal_page_js.JS
-    # The queue is the only presentation of acquisition jobs (#7365): the row chip and its action live there.
-    render = js[js.index("for(const job of queueLinkJobs){"):]
-    assert 'job.interrupted?"Interrupted"' in render
-    assert 'job.can_retry?"retry"' in render
+    paint_start = js.index("function paintIncoming(){")
+    paint_end = js.index("const transfers=rows.filter", paint_start)
+    row_rendering = js[paint_start:paint_end]
+    assert 'status:job.interrupted?"Interrupted"' in row_rendering
+    assert 'job.can_retry?"retry"' in row_rendering
