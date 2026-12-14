@@ -376,8 +376,11 @@ def test_full_page_pending_link_cancel_survives_progress_repaints_and_polls():
   assert.equal(btn.textContent,"Cancelling\u2026");assert.equal(btn.disabled,true,"reply must not re-enable it");
   poll([job({received:80,cancelling:true})]);
   assert.equal(btn.textContent,"Cancelling\u2026");assert.equal(btn.disabled,true);
-  poll([job({stage:"cancelled",can_cancel:false,can_retry:true})]);
-  assert.equal(run("queueElement.children.length"),0,"row must go once cancelled");
+  poll([job({stage:"cancelled",can_cancel:false,can_retry:true,interrupted:false})]);
+  assert.equal(run("queueElement.children.length"),0,"a user-cancelled row must disappear");
+  poll([job({stage:"cancelled",can_cancel:false,can_retry:true,interrupted:true})]);
+  assert.equal(run("queueElement.children.length"),1,"an interrupted retryable row must remain visible");
+  assert.equal(stop().textContent,"Retry");
   poll([job({stage:"pending",can_cancel:true,can_retry:false,received:0})]);   // retried: same id
   assert.equal(stop().textContent,"Cancel");assert.equal(stop().disabled,false,"retry inherited a stale cancel");
   stop().listeners.click();await tick();
