@@ -17,9 +17,13 @@ import re
 import pytest
 
 import portal
-from playwright.sync_api import expect
 from test_portal_audio_tab_browser import browser  # noqa: F401
 from test_portal_live_external import ExternalRoom
+
+try:
+    from playwright.sync_api import expect
+except ImportError:  # the portable lanes install no browser stack
+    pytest.skip("requires playwright", allow_module_level=True)
 
 YT_ID = "dQw4w9WgXcQ"
 MAGNET_ID = "a" * 40
