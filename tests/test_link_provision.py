@@ -121,3 +121,48 @@ def test_non_utf8_wrapper_and_missing_interpreter_are_refused(installation, monk
     monkeypatch.setattr(link_provision.sys, "executable", "")
     assert link_provision.unsupported_reason()
     assert link_provision.install()[0] is False
+
+
+def test_peer_selection_persists_and_stale_dependencies_fail_closed(installation, monkeypatch):
+    wrapper, script, _, bwrap = installation
+    script.with_name("link_sandbox_peer.py").write_text("peer policy", encoding="utf-8")
+    monkeypatch.setattr(link_provision.os, "geteuid", lambda: 1000, raising=False)
+    deps = {"bwrap": bwrap}
+    for name in link_provision._PEER_TOOLS:
+        dep = bwrap.with_name(name)
+        dep.write_bytes(name.encode())
+        deps[name] = dep
+    monkeypatch.setattr(link_provision.shutil, "which",
+                        lambda name: str(deps[name]) if name in deps and deps[name].exists() else None)
+    assert link_provision.install()[0]
+    assert not link_provision.is_peer_launcher(str(wrapper))
+    assert link_provision.install(peer=True)[0]
+    assert link_provision.is_peer_launcher(str(wrapper))
+    selected = wrapper.read_bytes()
+    assert link_provision.install()[0]
+    assert wrapper.read_bytes() == selected
+    deps["nft"].write_bytes(b"updated policy engine")
+    assert not link_provision.default_launcher()
+    assert not link_provision.is_peer_launcher(str(wrapper))
+    assert link_provision.install()[0]
+    assert link_provision.is_peer_launcher(str(wrapper))
+    deps["nft"].unlink()
+    assert not link_provision.default_launcher()
+    assert not link_provision.install()[0]
+    assert link_provision.install(peer=False)[0]
+    assert link_provision.default_launcher() == str(wrapper)
+    assert not link_provision.is_peer_launcher(str(wrapper))
+
+
+def test_failed_peer_install_preserves_working_http_selection(installation, monkeypatch):
+    wrapper, script, _, bwrap = installation
+    script.with_name("link_sandbox_peer.py").write_text("peer policy", encoding="utf-8")
+    monkeypatch.setattr(link_provision.os, "geteuid", lambda: 1000, raising=False)
+    monkeypatch.setattr(link_provision.shutil, "which",
+                        lambda name: str(bwrap) if name == "bwrap" else None)
+    assert link_provision.install()[0]
+    before = wrapper.read_bytes()
+    ok, detail = link_provision.install(peer=True)
+    assert not ok and "slirp4netns" in detail
+    assert wrapper.read_bytes() == before
+    assert link_provision.default_launcher() == str(wrapper)

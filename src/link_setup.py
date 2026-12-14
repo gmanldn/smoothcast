@@ -27,6 +27,8 @@ def _qualify_builtin(provider, launcher: str) -> tuple[bool, str]:
             ("curl", provider.archive_curl, "--version"),
         ) if path
     }
+    if link_provision.is_peer_launcher(launcher) and provider.tools.get("magnet"):
+        candidates["aria2c"] = (provider.tools["magnet"], "--version")
     if not candidates:
         return False, "No search tools installed."
     required = {name: path for name, (path, _flag) in candidates.items()}
@@ -105,9 +107,9 @@ def start_setup(on_done) -> None:
             on_done(*result)
 
     rt = task_runtime.shared()
-    # The qualifying subprocess has a 30s timeout; leave a small bound for
+    # The qualification may include a second 30s peer probe; leave a bound for
     # wrapper creation and cleanup while keeping shutdown cancellation owned.
-    scope = rt.scope(deadline=70.0)
+    scope = rt.scope(deadline=110.0)
     # A closed runtime or cancelled scope rejects admission; report that here so
     # the caller's button/spinner is released instead of waiting for a worker
     # that was never queued.

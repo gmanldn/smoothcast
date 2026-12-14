@@ -143,3 +143,34 @@ def test_linux_service_discovers_installed_youtube_without_activated_path(monkey
     monkeypatch.delenv("SMOOTHCAST_LINK_SANDBOX")
     youtube.unlink()
     assert links.CommandProvider(("youtube",)).tools["youtube"] is None
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="bundled peer launcher is Linux-only")
+def test_peer_receipt_requires_extra_checks_and_qualifies_aria2c(monkeypatch, tmp_path):
+    provider, tools = _provider(monkeypatch, tmp_path)
+    Path(provider.launcher).write_text("#!/bin/sh\n" + link_setup.link_provision._PEER_MARKER)
+    monkeypatch.setattr(link_setup.link_provision, "is_peer_launcher", lambda launcher: True)
+    assert probe.save(provider.launcher, _good(), {
+        name: tools[name] for name in ("yt-dlp", "curl", "aria2c", "ffprobe")
+    })
+    assert not provider.capabilities()["magnet"], "generic receipt is insufficient for UDP peers"
+    good = _good()
+    good.checks.update(dict.fromkeys(probe.PEER_CHECKS, "pass"))
+    monkeypatch.setattr(probe, "qualify", lambda *a, **k: good)
+    calls = []
+    def run(command, **kwargs):
+        calls.append(command)
+        assert Path(kwargs["cwd"]).name.startswith("smoothcast-engine-check-")
+        return SimpleNamespace(returncode=0)
+    monkeypatch.setattr(link_setup.subprocess, "run", run)
+    assert link_setup._qualify_builtin(provider, provider.launcher)[0]
+    assert any(command[1] == tools["aria2c"] for command in calls)
+    assert provider.capabilities()["magnet"]
+    provider.kinds = frozenset(("youtube",))
+    assert not provider.capabilities()["magnet"]
+    provider.kinds = frozenset(("youtube", "magnet"))
+    Path(tools["aria2c"]).write_text("different engine")
+    assert not provider.capabilities()["magnet"]
+    assert provider.magnet_search_available(), "search remains independent of peer acquisition"
+    monkeypatch.setattr(link_setup.link_provision, "is_peer_launcher", lambda launcher: False)
+    assert not provider.magnet_search_available(), "stale peer policy must not remain trusted"
