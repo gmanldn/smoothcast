@@ -1216,8 +1216,8 @@ def test_provisioned_wrapper_is_discovered_but_not_trusted(tmp_path, monkeypatch
     monkeypatch.setenv("APPDATA", str(tmp_path))  # the config root on Windows
     monkeypatch.delenv("SMOOTHCAST_LINK_SANDBOX", raising=False)
     body = "#!/bin/sh\nexit 0\n"
-    monkeypatch.setattr(link_provision, "unsupported_reason", lambda: "")
-    monkeypatch.setattr(link_provision, "_wrapper_body", lambda: body)
+    monkeypatch.setattr(link_provision, "unsupported_reason", lambda **_k: "")
+    monkeypatch.setattr(link_provision, "_wrapper_body", lambda **_k: body)
     assert acquisition.CommandProvider().launcher == ""
     wrapper = link_provision.wrapper_path()
     wrapper.parent.mkdir(parents=True, exist_ok=True)
@@ -1244,7 +1244,7 @@ def test_setup_and_qualify_reports_unsupported_without_writing(monkeypatch, tmp_
     import link_setup
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     monkeypatch.setenv("APPDATA", str(tmp_path))  # the config root on Windows
-    monkeypatch.setattr(link_provision, "unsupported_reason", lambda: "install bubblewrap")
+    monkeypatch.setattr(link_provision, "unsupported_reason", lambda **_k: "install bubblewrap")
     ok, text = link_setup.setup_and_qualify()
     assert not ok and "bubblewrap" in text
     assert not link_provision.wrapper_path().exists()
@@ -1277,7 +1277,7 @@ def test_start_setup_scopes_qualification_to_its_process_timeout(monkeypatch):
     runtime = Runtime()
     monkeypatch.setattr(task_runtime, "shared", lambda: runtime)
     link_setup.start_setup(lambda *_: None)
-    assert runtime.deadline == 70.0
+    assert runtime.deadline == 110.0
 
 
 def test_setup_and_qualify_failed_probe_stays_off(monkeypatch, tmp_path):
@@ -1285,8 +1285,8 @@ def test_setup_and_qualify_failed_probe_stays_off(monkeypatch, tmp_path):
     import link_setup
     import link_sandbox_probe
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
-    monkeypatch.setattr(link_provision, "unsupported_reason", lambda: "")
-    monkeypatch.setattr(link_provision, "_wrapper_body", lambda: "#!/bin/sh\nexit 0\n")
+    monkeypatch.setattr(link_provision, "unsupported_reason", lambda **_k: "")
+    monkeypatch.setattr(link_provision, "_wrapper_body", lambda **_k: "#!/bin/sh\nexit 0\n")
     saved = []
     monkeypatch.setattr(link_sandbox_probe, "qualify",
                         lambda _l, **_kwargs: link_sandbox_probe.Qualification(False, {}, "lan reachable"))

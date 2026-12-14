@@ -17,7 +17,10 @@ PATTERN = re.compile(
 
 BASELINE = {
     "cache_policy.py": 4, "cache_privacy.py": 2, "config_control.py": 1, "library_index.py": 1,
-    "link_acquisition.py": 11, "room_checkpoint.py": 2, "startup_cleanup.py": 3,
+    "link_acquisition.py": 11,
+    # os.geteuid root check in the Linux-only peer-sandbox prerequisites; unreachable on
+    # Windows because unsupported_reason() returns first on any non-Linux platform (#7424).
+    "link_provision.py": 1, "room_checkpoint.py": 2, "startup_cleanup.py": 3,
     # Owner check on the update receipt runs only after `os.name != "nt"` (#1975).
     "update_installed.py": 1,
     # The one place the daemon's fcntl import lives: guarded, with the Windows branch next to it (#2007).
