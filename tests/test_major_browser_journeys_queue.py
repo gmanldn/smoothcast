@@ -196,7 +196,7 @@ def test_empty_up_next_explains_itself_and_disables_bulk_actions():
                     workspaceAbove: document.querySelector('#queueContribution').getBoundingClientRect().bottom <= queue.getBoundingClientRect().top,
                     framed: getComputedStyle(queue).borderTopWidth === '2px' &&
                       getComputedStyle(queue).borderTopColor === getComputedStyle(document.querySelector('#appBar .brand h1')).color,
-                    helpClosed: !document.querySelector('#queueHelp').open && !document.querySelector('#queueTransferDiagnostics').open && !document.querySelector('#linkAcquisition').open,
+                    helpClosed: !document.querySelector('#queueHelp').open && !document.querySelector('#queueTransferDiagnostics').open,
                     // Closed <details> descendants can retain layout boxes without being visible.
                     idleReviewHidden: ['videoFile','uploadQueue','uploadButton','uploadSelectionSummary','musicFolderPick'].every(id=>!document.getElementById(id).checkVisibility({visibilityProperty:true})),
                     headingVisible: (() => {
@@ -350,8 +350,8 @@ def test_compact_queue_contribution_preserves_review_and_navigation():
             page.locator("#linkInput").fill("https://youtu.be/dQw4w9WgXcQ")
             expect(page.locator("#linkAuthorised")).to_have_count(0)
             expect(page.locator("#linkSubmit")).to_be_disabled()
-            page.locator("#linkHeading").press("Enter")
-            expect(page.locator("#linkInput")).to_be_hidden()
+            expect(page.locator("#openLinkAcquisition")).to_have_attribute("aria-expanded", "true")
+            expect(page.locator("#linkFeedback")).to_be_visible()
             # A drop replaces the unsubmitted selection and forces queue intent.
             page.evaluate("""() => {
                 const data = new DataTransfer();
@@ -387,18 +387,16 @@ def test_compact_queue_contribution_expanded_controls_remain_in_view():
             guest = Guest(browser, room, "Responsive review", (320, 800))
             page = guest.page
             guest.open("queuePanel")
+            assert page.locator("#linkAcquisition").is_hidden()
+            page.locator("#openLinkAcquisition").click()
+            assert page.locator("#linkInput").is_visible()
             page.locator("#videoFile").set_input_files({
                 "name": "a-very-long-media-name-" * 8 + ".mp4",
                 "mimeType": "video/mp4", "buffer": b"review",
             })
             for width in (320, 390, 640, 768, 1280, 1920):
                 page.set_viewport_size({"width": width, "height": 900})
-                for expanded in (False, True):
-                    for ident in ("queueHelp", "linkAcquisition"):
-                        detail = page.locator("#" + ident)
-                        if detail.evaluate("el => el.open") != expanded:
-                            detail.locator("summary").first.click()
-                    layout = page.evaluate("""() => {
+                layout = page.evaluate("""() => {
                         const root=document.querySelector('#queueContribution');
                         const shown=e=>e.getClientRects().length && getComputedStyle(e).visibility!=='hidden';
                         const controls=[...root.querySelectorAll('button, input:not([type=checkbox]), summary')].filter(shown);
@@ -412,8 +410,8 @@ def test_compact_queue_contribution_expanded_controls_remain_in_view():
                             before:box.bottom<=document.querySelector('#queue').getBoundingClientRect().top,
                         };
                     }""")
-                    assert layout == {"overflow": False, "workspaceOverflow": False,
-                                      "outside": [], "short": [], "before": True}, (width, expanded, layout)
+                assert layout == {"overflow": False, "workspaceOverflow": False,
+                                  "outside": [], "short": [], "before": True}, (width, layout)
             page.set_viewport_size({"width": 320, "height": 800})
             page.add_style_tag(content="html{font-size:200% !important}")
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
