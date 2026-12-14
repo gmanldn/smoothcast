@@ -14,16 +14,45 @@ def test_idle_transfer_panels_start_hidden_and_link_disclosure_is_present():
         assert "hidden" in tree.attrs[panel]
         assert tree.attrs[panel]["aria-labelledby"] == heading
         assert "queuePanel" in tree.ancestors[panel]
-    assert tree.tags["linkAcquisition"] == "details"
-    assert "open" not in tree.attrs["linkAcquisition"]
+    assert tree.tags["linkAcquisition"] == "section"
+    assert "hidden" in tree.attrs["linkAcquisition"]
+    assert tree.attrs["openLinkAcquisition"]["aria-controls"] == "linkAcquisition"
+    assert tree.attrs["openLinkAcquisition"]["aria-expanded"] == "false"
     assert tree.parent["linkAcquisition"] == "queueContribution"
-    assert tree.tags["linkHeading"] == "summary"
+    assert tree.tags["linkHeading"] == "h3"
     assert tree.parent["linkHeading"] == "linkAcquisition"
     assert tree.attrs["linkInput"]["aria-describedby"] == "linkAvailability"
     assert 'panel.hidden=!rows?.some(row=>row.stage!=="copying"&&row.stage!=="ready")' in page
     assert "linkJobPanel" not in tree.attrs
     assert "linkJobs" not in tree.attrs
     assert "hidden" in tree.attrs["queueTransferDiagnostics"]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="requires Node.js")
+def test_paste_link_toolbar_action_reveals_and_focuses_the_existing_form():
+    from portal_page_js import JS
+
+    start = JS.index('const linkShortcut=$("openLinkAcquisition");')
+    end = JS.index("function focusContributionControl", start)
+    controls = JS[start:end]
+    harness = r"""
+const assert=require("node:assert/strict");
+const elements={
+  openLinkAcquisition:{attrs:{"aria-expanded":"false"},listeners:{},
+    addEventListener(name,fn){this.listeners[name]=fn},setAttribute(name,value){this.attrs[name]=value}},
+  linkAcquisition:{hidden:true},
+  linkInput:{focused:false,focus(){this.focused=true}}
+};
+const $=id=>elements[id];
+"""
+    checks = r"""
+elements.openLinkAcquisition.listeners.click();
+assert.equal(elements.linkAcquisition.hidden,false);
+assert.equal(elements.openLinkAcquisition.attrs["aria-expanded"],"true");
+assert.equal(elements.linkInput.focused,true);
+"""
+    subprocess.run(["node", "-"], input=harness + controls + checks,
+                   text=True, check=True, timeout=30)
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="requires Node.js")

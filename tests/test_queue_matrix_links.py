@@ -164,7 +164,7 @@ def test_pasted_link_pending_row_is_visible_then_becomes_committed_up_next(url, 
             guest = Guest(browser, room, "Pasted link UI", (390, 844))
             guest.open("queuePanel")
             page = guest.page
-            page.locator("#linkAcquisition > summary").click()
+            page.locator("#openLinkAcquisition").click()
             page.locator("#linkInput").fill(url)
             add = page.locator("#linkSubmit")
             assert add.is_enabled()
