@@ -1931,14 +1931,20 @@ def diagnostics_main(argv=None) -> int:
                         help="Attack-test the configured launcher (IPv4/IPv6 loopback, LAN, "
                              "cloud metadata, home, leftover processes); saves the result for "
                              "this launcher and its working engine files")
-    parser.add_argument("--setup", action="store_true",
-                        help="Install the reference launcher wrapper (Linux + bubblewrap) "
-                             "and attack-test it; never enables a provider by itself")
+    setup = parser.add_mutually_exclusive_group()
+    setup.add_argument("--setup", action="store_true",
+                       help="Install the reference launcher wrapper and attack-test it")
+    setup.add_argument("--setup-peer", action="store_true",
+                       help="Explicitly select the Linux rootless peer launcher and attack-test it")
     args = parser.parse_args(argv)
     setup_note = None
-    if args.setup:
+    if args.setup or args.setup_peer:
         import link_provision
-        ok, setup_note = link_provision.install()
+        if args.setup_peer and os.environ.get("SMOOTHCAST_LINK_SANDBOX"):
+            print(json.dumps({"setup": "custom_launcher_configured",
+                              "repair": "Remove the explicit launcher override before selecting the bundled peer launcher."}))
+            return 1
+        ok, setup_note = link_provision.install(peer=True) if args.setup_peer else link_provision.install()
         if not ok:
             print(json.dumps({"setup": "unsupported_or_failed", "repair": setup_note}, indent=2))
             return 1
@@ -1970,31 +1976,33 @@ def diagnostics_main(argv=None) -> int:
     observed_engines = {}
     import link_sandbox_probe
     if provider.launcher:
-        for name, executable, flag in (
-                ("yt-dlp", provider.tools["youtube"], "--version"),
-                ("aria2c", provider.tools["magnet"], "--version"),
-                ("ffprobe", provider.probe, "-version"),
-                ("curl", provider.archive_curl, "--version")):
-            if executable is None:
-                engines[name] = "missing"
-                continue
-            before = link_sandbox_probe._identity(executable)
-            try:
-                result = subprocess.run([provider.launcher, executable, flag],
-                                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                        stderr=subprocess.DEVNULL, timeout=10, check=False)
-                after = link_sandbox_probe._identity(executable)
-                if result.returncode == 0 and before is not None and before == after:
-                    engines[name] = "executable"
-                    observed_engines[name] = before
-                elif result.returncode == 0:
-                    engines[name] = "changed_during_probe"
-                else:
-                    engines[name] = "launcher_refused"
-            except subprocess.TimeoutExpired:
-                engines[name] = "probe_timed_out"
-            except OSError:
-                engines[name] = "probe_failed"
+        # An isolation launcher treats cwd as its writable staging area.
+        with tempfile.TemporaryDirectory(prefix="smoothcast-engine-check-") as staging:
+            for name, executable, flag in (
+                    ("yt-dlp", provider.tools["youtube"], "--version"),
+                    ("aria2c", provider.tools["magnet"], "--version"),
+                    ("ffprobe", provider.probe, "-version"),
+                    ("curl", provider.archive_curl, "--version")):
+                if executable is None:
+                    engines[name] = "missing"
+                    continue
+                before = link_sandbox_probe._identity(executable)
+                try:
+                    result = subprocess.run([provider.launcher, executable, flag],
+                                            cwd=staging, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                            stderr=subprocess.DEVNULL, timeout=10, check=False)
+                    after = link_sandbox_probe._identity(executable)
+                    if result.returncode == 0 and before is not None and before == after:
+                        engines[name] = "executable"
+                        observed_engines[name] = before
+                    elif result.returncode == 0:
+                        engines[name] = "changed_during_probe"
+                    else:
+                        engines[name] = "launcher_refused"
+                except subprocess.TimeoutExpired:
+                    engines[name] = "probe_timed_out"
+                except OSError:
+                    engines[name] = "probe_failed"
     qualification = None
     qualification_saved = False
     if args.qualify:
@@ -2034,6 +2042,8 @@ def diagnostics_main(argv=None) -> int:
     if qualification is not None and not qualification.verified:
         return 1
     if args.qualify and provider.launcher and not qualification_saved:
+        return 1
+    if args.setup_peer and not provider._isolation_verified("magnet"):
         return 1
     return 0 if ready and (args.tools_only or provider.launcher) else 1
 
