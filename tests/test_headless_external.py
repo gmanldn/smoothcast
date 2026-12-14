@@ -468,7 +468,7 @@ def test_cast_port_observes_without_launching_an_app_and_backs_off(monkeypatch):
     backend = SimpleNamespace(scan=lambda timeout=0: [SimpleNamespace(name="Lounge TV")], close=lambda: None)
     port = cast_receiver_port.CastReceiverPort("192.168.1.20:8009", backend_factory=lambda d: backend)
     assert port.external_info()["display_name"] == "YouTube"
-    assert launched == []  # observing never replaces the other app
+    assert launched == commands == []  # startup observation sends no app or transport commands
     assert port.audio()["volume"] == 40
     assert port.control_external("pause") and port.control_external("seek", 12.5)
     assert port.control_external("resume") and port.control_external("stop")
@@ -479,9 +479,13 @@ def test_cast_port_observes_without_launching_an_app_and_backs_off(monkeypatch):
     assert launched == [] and routed == []  # an observer never takes process-wide routing
     # Attaching our own receiver takes process-wide routing; the media app is
     # launched by the LOAD helper, never by an attach (#4609).
+    before_cleanup = list(commands)
     port._connect()
     port._connect()
     assert launched == [] and routed == ["backend", "helper"]
+    assert commands == before_cleanup
+    port.close_idle()
+    assert launched == [] and commands == before_cleanup
 
     down = cast_receiver_port.CastReceiverPort("192.168.1.21:8009", backend_factory=lambda d: backend)
     monkeypatch.setattr(pychromecast, "get_chromecast_from_host",
