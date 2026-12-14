@@ -4,6 +4,10 @@ The web queue showed in-flight uploads and link downloads as pinned rows with on
 status chip and a meter, so a mid-transfer item could not be cancelled where it was
 seen. These tests drive the real page script under Node with a minimal DOM, and the
 real link worker/process runner for the backend halves.
+
+The page-script half depends on the interrupted-row rendering in ``src/portal_page_js.py``
+(user-cancelled rows drop, interrupted rows stay retryable), so a snapshot needs those source
+fixes together with this test.
 """
 from __future__ import annotations
 
