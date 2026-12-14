@@ -668,6 +668,37 @@ def test_real_positive_receipt_launcher_does_not_cache_skipped_or_red_files(tmp_
         "tests/test_c.py::test_skip": "skipped"}
 
 
+def test_hosted_case_receipt_is_written_under_xdist(tmp_path):
+    """The hosted regression lane runs ``-n``: its controller collects nothing itself (#7456)."""
+    pytest.importorskip("xdist")
+    import hashlib
+    import os
+    import subprocess
+
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTEST_", "SMOOTHCAST_PYTEST"))}
+    env["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
+    import site
+    if site.ENABLE_USER_SITE and site.USER_BASE:
+        env.setdefault("PYTHONUSERBASE", site.USER_BASE)
+    (tmp_path / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
+    tests = tmp_path / "tests"
+    tests.mkdir()
+    (tests / "test_a.py").write_text("def test_pass(): assert True\n")
+    (tests / "test_b.py").write_text("def test_red(): assert False\n")
+    receipt = tmp_path / "receipt.json"
+    launcher = Path(bc.__file__).with_name("batch_pytest_receipt.py")
+    run = subprocess.run([sys.executable, str(launcher), str(receipt), "-q", "-p", "xdist.plugin",
+                          "-n", "2", "-c", str(tmp_path / "pytest.ini"),
+                          "--basetemp", str(tmp_path / "child-tmp"), "tests/test_a.py", "tests/test_b.py"],
+                         cwd=tmp_path, env=env, capture_output=True, text=True, timeout=60)
+    assert run.returncode == 1, (run.stdout + run.stderr)[-4000:]
+    raw = receipt.read_bytes()
+    assert rc.read_hosted_case_receipt(
+        raw, receipt_sha256=hashlib.sha256(raw).hexdigest(),
+        expected_cases={"tests/test_a.py::test_pass", "tests/test_b.py::test_red"}) == {
+        "tests/test_a.py::test_pass": "passed", "tests/test_b.py::test_red": "failed"}
+
+
 
 def _hosted_git(repo, *args):
     import subprocess
