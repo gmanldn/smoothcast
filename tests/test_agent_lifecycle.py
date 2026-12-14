@@ -2716,6 +2716,15 @@ def test_central_split_keeps_author_tests_even_without_static_guards(tmp_path):
         list(own), ["tests/test_importer.py"])
 
 
+def test_ship_refuses_publication_when_central_debt_cannot_be_recorded(monkeypatch, tmp_path):
+    worker, _task, _integrate, _deferred, ran, _ = _ship_rig(monkeypatch, tmp_path, [])
+    commit(worker, "tests/test_author.py", "def test_author():\n    assert True\n")
+    monkeypatch.setattr(agent.ship_impact, "defer_unverified", lambda *a, **k: None)
+    args = agent.build_parser().parse_args(["ship", "--next", "none"])
+    assert agent.cmd_ship(args) == 1
+    assert not ran
+
+
 def test_a_newly_red_guard_still_blocks_the_ship(monkeypatch, tmp_path):
     guards = ["tests/test_guard_a.py"]
     worker, _task, _integrate, _deferred, _ran, outcome = _ship_rig(monkeypatch, tmp_path, guards)
