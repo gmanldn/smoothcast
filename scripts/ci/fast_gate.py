@@ -32,8 +32,10 @@ EARLY_WARNING_TESTS = tuple("tests/" + name for name in (
     # #703: platform encoder ports stay explicit and fake-testable.
     "test_hw_port.py",
     # #7447: synthetic torrent discovery, validation and queue delivery.
-    "test_ring1_mock_torrent.py"))
-MAX_EARLY_WARNING_TESTS = 23
+    "test_ring1_mock_torrent.py",
+    # #5833: pure-AST weak-test ratchet over the test files; new weak tests fail ship.
+    "test_weak_test_guard.py"))
+MAX_EARLY_WARNING_TESTS = 24
 REQUIRED_HOSTED_CHECKS = ("Fresh develop and release identity",)
 REQUIRED_CHECK_MAX_MINUTES = 5
 _PROMOTION_WORDS = ("qualify", "promot", "reserv", "ci_blocked")
