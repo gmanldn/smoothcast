@@ -224,6 +224,13 @@ class OwnerCIPolicyTests(unittest.TestCase):
         self.assertEqual(args[:3], ["python", "-m", "pytest"])
         self.assertIn("--junitxml=portal-results.xml", args)
         self.assertIn("tests/test_ring1_mock_torrent.py", args)
+        self.assertIn("tests/test_portal_link_clarity.py", args)
+        node, = [step for step in steps if step.get("name") == "Require Node for the acquisition UI contract"]
+        self.assertEqual(node["run"], "node --version")
+        self.assertLess(steps.index(node), steps.index(test_step))
+        events = triggers(workflow("portal-security.yml"))
+        self.assertIn("      - 'src/portal_page_js.py'", events)
+        self.assertIn("      - 'tests/test_portal_link_clarity.py'", events)
         self.assertEqual(sum("python -m pytest" in step.get("run", "") for step in steps), 1)
         bind, = [step for step in steps if step.get("name") == "Bind portal evidence to the actual tested checkout"]
         upload, = [step for step in steps if step.get("name") == "Preserve named portal test evidence"]
