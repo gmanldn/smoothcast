@@ -166,14 +166,19 @@ jobs:
         timeout-minutes: 28
         shell: bash
         run: |
-          rm -f regression-exit.txt regression-results.xml regression-identity.txt
+          rm -f regression-exit.txt regression-results.xml regression-identity.txt regression-case-receipt.json regression-case-receipt.sha256
           code=0
           coverage_args=()
           if [ "${{ matrix.os }}" = ubuntu-24.04 ]; then
             coverage_args=(--cov=src --cov-report=term --cov-fail-under=38)
+            # Per-case evidence for the promotion shield (#7458), Linux leg only; the plugin is
+            # inert unless the variable is set and a failed receipt never changes the verdict.
+            export SMOOTHCAST_CASE_RECEIPT="$PWD/regression-case-receipt.json" PYTHONPATH="$PWD/scripts/ci/receipt_plugin${PYTHONPATH:+:$PYTHONPATH}"
+            coverage_args+=(-p case_receipt_plugin)
           fi
           python -m pytest -q tests "${coverage_args[@]}" -p no:cacheprovider --tb=short --durations=25 -n logical --timeout=180 --timeout-method=thread --max-worker-restart=8 --junitxml=regression-results.xml || code=$?
           printf '%s\n' "$code" > regression-exit.txt
+          if [ -f regression-case-receipt.json ]; then python -c "import hashlib,sys;print(hashlib.sha256(open(sys.argv[1],'rb').read()).hexdigest())" regression-case-receipt.json > regression-case-receipt.sha256; fi
           printf '%s %s %s\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > regression-identity.txt
           exit "$code"
       - name: Per-module coverage ratchet for the Settings catalogue
@@ -194,6 +199,8 @@ jobs:
             regression-results.xml
             regression-exit.txt
             regression-identity.txt
+            regression-case-receipt.json
+            regression-case-receipt.sha256
           overwrite: true
           if-no-files-found: error
           retention-days: 30
