@@ -47,6 +47,11 @@ def test_fast_gate_covers_mock_torrent_find_and_queue_contract():
     assert "tests/test_ring1_mock_torrent.py" in fast_gate.EARLY_WARNING_TESTS
 
 
+def test_fast_gate_covers_snapshot_browser_wait_and_guest_copy_regressions():
+    expected = {"tests/test_fixed_sleep_ratchet.py", "tests/test_guest_copy_plain_words.py"}
+    assert expected <= set(fast_gate.EARLY_WARNING_TESTS)
+
+
 def test_ship_runs_only_the_early_warning_set_plus_the_authors_own_files(tmp_path):
     (tmp_path / "tests").mkdir()
     for rel in fast_gate.EARLY_WARNING_TESTS:
