@@ -65,3 +65,14 @@ execution and live rehearsals are still required.
 ## Not yet done (separate owner-reviewed tickets)
 Retiring or repointing the promotion-latch code paths, `qualify-test.yml` and the `test` branch
 ruleset. Until then they keep running as supporting signals.
+
+## Test rings
+
+- **Ring1** gives fast feedback on every ticket: compile, lint, static ratchets
+  and deterministic unit tests. Keep cheap assertions separate from expensive fixtures.
+- **Ring2** runs affected integration and browser tests on hosted PRs. Move a
+  heavy author check out of local ship only when its hosted PR coverage is wired.
+  Use fakes at external boundaries and retain tests of actual browser and protocol behavior.
+- **Ring3** qualifies one pinned snapshot at a time. Run independent shards in
+  parallel and checkpoint results. Reuse passing evidence only when the applicable
+  inputs are proven unchanged. Pending, skipped or incomplete checks do not prove acceptance.

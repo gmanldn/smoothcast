@@ -230,7 +230,7 @@ print(json.dumps({"raw_denied": raw_denied, "caps_zero": int(caps, 16) == 0,
         namespace = report.get("namespace")
         if isinstance(namespace, str) and namespace.startswith("net:[") and namespace != host_namespace:
             checks["peer_namespace_distinct"] = "pass"
-    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+    except (OSError, ValueError, RecursionError, IndexError, subprocess.SubprocessError):
         pass
     finally:
         for sock in listeners:
