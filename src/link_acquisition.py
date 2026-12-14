@@ -1936,15 +1936,20 @@ def diagnostics_main(argv=None) -> int:
                        help="Install the reference launcher wrapper and attack-test it")
     setup.add_argument("--setup-peer", action="store_true",
                        help="Explicitly select the Linux rootless peer launcher and attack-test it")
+    setup.add_argument("--setup-http", action="store_true",
+                       help="Explicitly return to the HTTP-only reference launcher")
     args = parser.parse_args(argv)
     setup_note = None
-    if args.setup or args.setup_peer:
+    if args.setup or args.setup_peer or args.setup_http:
         import link_provision
-        if args.setup_peer and os.environ.get("SMOOTHCAST_LINK_SANDBOX"):
+        if (args.setup_peer or args.setup_http) and os.environ.get("SMOOTHCAST_LINK_SANDBOX"):
             print(json.dumps({"setup": "custom_launcher_configured",
-                              "repair": "Remove the explicit launcher override before selecting the bundled peer launcher."}))
+                              "repair": "Remove the explicit launcher override before selecting a bundled launcher."}))
             return 1
-        ok, setup_note = link_provision.install(peer=True) if args.setup_peer else link_provision.install()
+        if args.setup_peer or args.setup_http:
+            ok, setup_note = link_provision.install(peer=args.setup_peer)
+        else:
+            ok, setup_note = link_provision.install()
         if not ok:
             print(json.dumps({"setup": "unsupported_or_failed", "repair": setup_note}, indent=2))
             return 1
@@ -2030,7 +2035,7 @@ def diagnostics_main(argv=None) -> int:
         "javascript_runtime_present": {
             name: bool(shutil.which(name)) for name in ("deno", "node", "qjs")},
         "notes": [
-            "No network or media acquisition was attempted.",
+            "No external media or live provider download was attempted.",
             "The YouTube engine may also need a compatible JavaScript runtime and local EJS package.",
             "Executable presence does not prove supported versions or functioning downloads.",
             "An owner-configured isolation launcher is required; use --qualify to attack-test it.",
@@ -2043,8 +2048,8 @@ def diagnostics_main(argv=None) -> int:
         return 1
     if args.qualify and provider.launcher and not qualification_saved:
         return 1
-    if args.setup_peer and not provider._isolation_verified("magnet"):
-        return 1
+    if args.setup_peer:
+        return 0 if provider._isolation_verified("magnet") else 1
     return 0 if ready and (args.tools_only or provider.launcher) else 1
 
 
