@@ -75,7 +75,7 @@ const openLinkAcquisition=()=>{throw Error("download opened the entry form")};
     job.stage="failed";job.error="Download unavailable";job.can_cancel=false;job.can_retry=true;render();
     assert.equal(queue.children[0],row);assert.equal(cancel.textContent,"Retry");
     job.superseded=true;render();assert.equal(queue.children.length,0);
-    job.superseded=false;job.stage="cancelled";render();
+    job.superseded=false;job.stage="cancelled";job.interrupted=true;render();
     assert.equal(queue.children[0].children[1].children[1].textContent,"Retry");
     job.stage="pending";job.can_retry=false;job.can_cancel=true;render();
     renderLinkJobs({link_jobs:[]});assert.equal(queue.children.length,0);
