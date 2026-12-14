@@ -412,8 +412,12 @@ def is_verified(launcher: str, engines: dict[str, str] | None = None) -> bool:
             and all(data["checks"].get(name) == "pass" for name in CHECKS)
             and isinstance(data.get("engines"), dict)):
         return False
-    if _peer_mode(Path(launcher)) and not all(data["checks"].get(name) == "pass" for name in PEER_CHECKS):
-        return False
+    if _peer_mode(Path(launcher)):
+        import link_provision
+        if not link_provision.is_peer_launcher(launcher):
+            return False
+        if not all(data["checks"].get(name) == "pass" for name in PEER_CHECKS):
+            return False
     if engines is None:
         return True
     saved = data["engines"]
