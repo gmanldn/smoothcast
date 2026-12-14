@@ -30,8 +30,10 @@ EARLY_WARNING_TESTS = tuple("tests/" + name for name in (
     # #701: keep user-state app-directory literals inside paths.py.
     "test_no_hardcoded_paths.py",
     # #703: platform encoder ports stay explicit and fake-testable.
-    "test_hw_port.py"))
-MAX_EARLY_WARNING_TESTS = 22
+    "test_hw_port.py",
+    # #7447: synthetic torrent discovery, validation and queue delivery.
+    "test_ring1_mock_torrent.py"))
+MAX_EARLY_WARNING_TESTS = 23
 REQUIRED_HOSTED_CHECKS = ("Fresh develop and release identity",)
 REQUIRED_CHECK_MAX_MINUTES = 5
 _PROMOTION_WORDS = ("qualify", "promot", "reserv", "ci_blocked")
