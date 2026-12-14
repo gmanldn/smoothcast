@@ -620,6 +620,20 @@ def _idle_watchdog(servers: list[ThreadingHTTPServer], scope: task_runtime.Scope
             return
 
 
+def _log_fatal_signal(signum: int, _frame) -> None:
+    """Name the signal that ends this server, then die exactly as the default would.
+
+    The daemon starts the server with its output discarded, so a SIGTERM used to leave
+    only "listening" in server.log and e2e flakes showed ConnectionRefused with no cause
+    (#7487). Restoring the default action and re-sending keeps the exit status unchanged.
+    """
+    try:
+        log_event(f"server received signal {signum}")
+    finally:
+        signal.signal(signum, signal.SIG_DFL)
+        os.kill(os.getpid(), signum)
+
+
 def main(argv: list[str] | None = None) -> None:
     global BIND
     args = sys.argv[1:] if argv is None else argv
@@ -640,6 +654,8 @@ def main(argv: list[str] | None = None) -> None:
         log_event(f"cannot listen on {addresses} port {port}", exc_info=True)
         raise
     log_event(f"listening on {', '.join(addresses)} port {port}")
+    if hasattr(signal, "SIGTERM") and threading.current_thread() is threading.main_thread():
+        signal.signal(signal.SIGTERM, _log_fatal_signal)
     runtime = task_runtime.Runtime(limits={"network": max(1, len(servers))})
     scope = runtime.scope()
     serving: list[ThreadingHTTPServer] = []
