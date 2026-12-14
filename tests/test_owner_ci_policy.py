@@ -209,6 +209,31 @@ class OwnerCIPolicyTests(unittest.TestCase):
         self.assertNotIn("Xvfb", text)
         self.assertIn("  cancel-in-progress: true", text)
 
+    def test_portal_named_evidence_comes_from_the_existing_exact_checkout(self):
+        import shlex
+        import yaml
+
+        job = yaml.safe_load(workflow("portal-security.yml"))["jobs"]["portal-security"]
+        steps = job["steps"]
+        test_step, = [step for step in steps if step.get("id") == "portal_tests"]
+        args = shlex.split(test_step["run"])
+        self.assertEqual(args[:3], ["python", "-m", "pytest"])
+        self.assertIn("--junitxml=portal-results.xml", args)
+        self.assertIn("tests/test_ring1_mock_torrent.py", args)
+        self.assertEqual(sum("python -m pytest" in step.get("run", "") for step in steps), 1)
+        bind, = [step for step in steps if step.get("name") == "Bind portal evidence to the actual tested checkout"]
+        upload, = [step for step in steps if step.get("name") == "Preserve named portal test evidence"]
+        condition = "always() && (steps.portal_tests.outcome == 'success' || steps.portal_tests.outcome == 'failure')"
+        self.assertEqual(bind["if"], condition)
+        self.assertEqual(upload["if"], condition)
+        self.assertIn('test "$(git rev-parse HEAD)" = "$GITHUB_SHA"', bind["run"])
+        self.assertIn("sha256sum portal-results.xml", bind["run"])
+        self.assertIn("${{ github.sha }}", upload["with"]["name"])
+        self.assertIn("${{ github.run_attempt }}", upload["with"]["name"])
+        self.assertEqual(set(upload["with"]["path"].split()),
+                         {"portal-results.xml", "portal-identity.txt", "portal-results.sha256"})
+        self.assertEqual(upload["with"]["if-no-files-found"], "error")
+
     def test_deferred_checks_batch_develop_without_writing_main(self):
         text = workflow("deferred-health.yml")
         events = triggers(text)
