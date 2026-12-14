@@ -628,7 +628,7 @@ def _log_fatal_signal(signum: int, _frame) -> None:
     (#7487). Restoring the default action and re-sending keeps the exit status unchanged.
     """
     try:
-        log_event(f"server received signal {signum}; parent pid {os.getppid()}")
+        log_event(f"server received signal {signum}")
     finally:
         signal.signal(signum, signal.SIG_DFL)
         os.kill(os.getpid(), signum)
