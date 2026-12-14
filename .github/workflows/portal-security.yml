@@ -32,6 +32,7 @@ on:
       - 'tests/test_link_acquisition.py'
       - 'tests/test_link_acquisition_hostile.py'
       - 'tests/test_ring1_mock_torrent.py'
+      - 'tests/test_owner_ci_policy.py'
       - 'tests/test_openapi_contract.py'
       - 'src/portal_room.py'
       - 'src/portal_commands.py'
