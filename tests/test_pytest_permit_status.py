@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
-import pytest_permit  # noqa: E402
+import pytest_permit
 
 
 def _proc(tmp_path, pid, cmd):
