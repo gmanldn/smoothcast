@@ -211,7 +211,10 @@ class OwnerCIPolicyTests(unittest.TestCase):
 
     def test_portal_named_evidence_comes_from_the_existing_exact_checkout(self):
         import shlex
-        import yaml
+        try:
+            import yaml
+        except ModuleNotFoundError:  # the stdlib-only Fast syntax lane; full regressions install PyYAML
+            self.skipTest("PyYAML is not installed in the stdlib-only fast lane")
 
         job = yaml.safe_load(workflow("portal-security.yml"))["jobs"]["portal-security"]
         steps = job["steps"]
