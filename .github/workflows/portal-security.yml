@@ -8,6 +8,11 @@ on:
     paths:
       - 'src/portal.py'
       - 'src/link_acquisition.py'
+      - 'src/link_provision.py'
+      - 'src/link_setup.py'
+      - 'src/link_sandbox_probe.py'
+      - 'scripts/link_sandbox_bwrap.py'
+      - 'scripts/link_sandbox_peer.py'
       - 'setup/bootstrap.py'
       - 'setup/launch.py'
       - 'smoothcast'
@@ -26,6 +31,7 @@ on:
       - 'src/api_spec.py'
       - 'tests/test_link_acquisition.py'
       - 'tests/test_link_acquisition_hostile.py'
+      - 'tests/test_ring1_mock_torrent.py'
       - 'tests/test_openapi_contract.py'
       - 'src/portal_room.py'
       - 'src/portal_commands.py'
@@ -116,6 +122,7 @@ jobs:
           tests/test_portal.py
           tests/test_link_acquisition.py
           tests/test_link_acquisition_hostile.py
+          tests/test_ring1_mock_torrent.py
           tests/test_setup_bootstrap.py::SetupContractTests::test_optional_link_tools_use_native_packages_and_recheck
           tests/test_setup_bootstrap.py::SetupContractTests::test_optional_link_tools_macos_and_windows_use_native_repository
           tests/test_setup_bootstrap.py::SetupContractTests::test_optional_link_tools_readonly_never_installs_or_hides_probe_failure
