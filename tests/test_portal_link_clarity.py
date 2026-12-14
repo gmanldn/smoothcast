@@ -72,6 +72,43 @@ assert.equal(updateLinkControls(),false);assert($("linkAvailability").textConten
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="requires Node.js")
+def test_link_row_visibility_distinguishes_cancellation_interruption_and_authority():
+    """Mixed host snapshots, independent of DOM layout or a preceding row transition."""
+    page = portal._HTML
+    start = page.index("function renderLinkJobs(")
+    render = page[start:page.index("if(linkForm&&", start)]
+    harness = r"""
+const assert=require("node:assert/strict");
+let linkCapabilities={},linkOwnerEnabled=null,linkLocalPrerequisites=null,linkStorageAvailable=null,linkSignature="",queueLinkJobs=[];
+const updateLinkControls=()=>{},paintIncomingSoon=()=>{};
+"""
+    checks = r"""
+for(const kind of ["youtube","magnet"]){
+  const row=(id,stage,flags={})=>({id,kind,title:"Film",stage,can_cancel:false,can_retry:false,...flags});
+  const jobs=[row("plain","cancelled",{interrupted:false,can_retry:true}),
+    row("legacy","cancelled",{can_retry:true}),row("restart","cancelled",{interrupted:true,can_retry:true}),
+    row("denied","cancelled",{interrupted:true,can_retry:false}),row("failed","failed",{can_retry:true}),
+    row("superseded","failed",{can_retry:true,superseded:true}),row("ready","ready"),
+    row("pending","pending",{can_cancel:true}),row("foreign","downloading")];
+  const original=JSON.stringify(jobs);
+  const expected=["restart","failed","pending","foreign"];
+  renderLinkJobs({link_jobs:jobs});
+  assert.deepEqual(queueLinkJobs.map(j=>j.id),expected,kind+": visibility must follow interruption and permission, not retry alone");
+  assert.equal(queueLinkJobs.find(j=>j.id==="restart").can_retry,true);
+  assert.equal(queueLinkJobs.find(j=>j.id==="foreign").can_retry,false);
+  assert.equal(queueLinkJobs.find(j=>j.id==="foreign").can_cancel,false);
+  assert.equal(JSON.stringify(jobs),original,"render mutated the host snapshot");
+  renderLinkJobs({link_jobs:jobs});
+  assert.deepEqual(queueLinkJobs.map(j=>j.id),expected,"repeated poll changed visibility");
+  renderLinkJobs({link_jobs:[]});
+  assert.equal(queueLinkJobs.length,0,"completed poll left stale rows");
+}
+"""
+    subprocess.run(["node", "-"], input=harness + render + checks,
+                   text=True, check=True, timeout=30)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="requires Node.js")
 def test_download_progress_preserves_pending_cancel_control():
     from test_queue_cancel_transferring import DOM, _script
 
@@ -86,29 +123,49 @@ const openLinkAcquisition=()=>{throw Error("download opened the entry form")};
     checks = r"""
 (async()=>{
   for(const kind of ["youtube","magnet"]){
-    const job={id:kind,kind,title:"Film",stage:"downloading",received:10,total:100,can_cancel:true};
+    const job={id:kind,kind,title:"Film",stage:"downloading",received:10,total:100,can_cancel:true,can_retry:false,interrupted:false};
     const render=()=>renderLinkJobs({link_jobs:[job]});
     render();
-    const row=queue.children[0], cancel=row.children[1].children[1];
+    const rowFor=()=>queue.children.find(node=>node.dataset.incomingId==="j"+kind);
+    const descendants=node=>node.children.flatMap(child=>[child,...descendants(child)]);
+    const controlFor=(node,verb)=>{
+      assert.ok(node,kind+": queue row missing for "+verb);
+      const button=descendants(node).find(child=>child.tagName==="button"&&
+        child.getAttribute("aria-label")===verb+" download of Film");
+      assert.ok(button,kind+": accessible "+verb+" control missing");
+      return button;
+    };
+    const row=rowFor(),cancel=controlFor(row,"Cancel");
+    const meter=descendants(row).find(child=>child.tagName==="progress");
+    assert.ok(meter,kind+": progress control missing");
+    assert.equal(cancel.hidden,false);assert.equal(cancel.disabled,false);
     let resolvePost;
     postImpl=()=>new Promise(resolve=>{resolvePost=resolve});
     const before=posts.length,pending=cancel.click();
     job.received=20;render();
-    assert.equal(queue.children[0],row);
-    assert.equal(row.children[1].children[1],cancel);
+    assert.equal(rowFor(),row);
+    assert.equal(controlFor(row,"Cancel"),cancel);
     assert.equal(cancel.disabled,true);
     cancel.click();assert.equal(posts.length,before+1);
-    assert.equal(row.children[2].value,20);
-    job.total=null;render();assert(!row.children[2].hasAttribute("value"));
+    assert.deepEqual(posts[before],["/api/link-jobs/cancel",{id:kind}]);
+    assert.equal(descendants(row).find(child=>child.tagName==="progress"),meter);
+    assert.equal(meter.value,20);
+    job.total=null;render();assert(!meter.hasAttribute("value"));
     resolvePost({message:"Cancellation requested"});await pending;
     job.stage="failed";job.error="Download unavailable";job.can_cancel=false;job.can_retry=true;render();
-    assert.equal(queue.children[0],row);assert.equal(cancel.textContent,"Retry");
+    assert.equal(rowFor(),row);assert.equal(controlFor(row,"Retry"),cancel);
+    assert.equal(cancel.textContent,"Retry");
     job.superseded=true;render();assert.equal(queue.children.length,0);
     job.superseded=false;job.stage="cancelled";job.interrupted=false;render();
     assert.equal(queue.children.length,0,"user cancellation must remove its retry row");
     job.interrupted=true;render();
-    assert.equal(queue.children[0].children[1].children[1].textContent,"Retry");
-    job.stage="pending";job.can_retry=false;job.can_cancel=true;render();
+    const retry=controlFor(rowFor(),"Retry");
+    assert.equal(retry.textContent,"Retry");assert.equal(retry.hidden,false);
+    assert.equal(retry.disabled,false);
+    job.stage="pending";job.interrupted=false;job.error=null;job.received=0;
+    job.can_retry=false;job.can_cancel=true;render();
+    const restarted=controlFor(rowFor(),"Cancel");
+    assert.equal(restarted.textContent,"Cancel");assert.equal(restarted.disabled,false);
     renderLinkJobs({link_jobs:[]});assert.equal(queue.children.length,0);
   }
 })().catch(error=>{console.error(error);process.exitCode=1});
