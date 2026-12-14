@@ -324,8 +324,8 @@ def master_audio_active(audio: settings.AudioSettings | None) -> bool:
 
 def _audio_snapshot(audio: settings.AudioSettings) -> dict:
     """Scalar Custom compressor and EQ values for the session snapshot."""
-    values = {dialogue_compressor.config_key(name): float(value)
-              for name, value in audio.compressor_custom}
+    values: dict[str, object] = {dialogue_compressor.config_key(name): float(value)
+                                 for name, value in audio.compressor_custom}
     values.update(compressor_preset=audio.compressor_preset, eq_preset=audio.eq_preset, eq_bypass=audio.eq_bypass,
                   eq_bands=json.dumps(audio.eq_curve(), separators=(",", ":")))
     return {key: value for key, value in values.items() if key in SessionState.__dataclass_fields__}
