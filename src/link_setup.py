@@ -27,6 +27,8 @@ def _qualify_builtin(provider, launcher: str) -> tuple[bool, str]:
             ("curl", provider.archive_curl, "--version"),
         ) if path
     }
+    if link_provision.is_peer_launcher(launcher) and provider.tools.get("magnet"):
+        candidates["aria2c"] = (provider.tools["magnet"], "--version")
     if not candidates:
         return False, "No search tools installed."
     required = {name: path for name, (path, _flag) in candidates.items()}
