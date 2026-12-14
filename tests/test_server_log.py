@@ -8,6 +8,8 @@ import sys
 import tempfile
 import threading
 import unittest
+
+import pytest
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -236,3 +238,42 @@ class DiagnosticsIntegrationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX SIGTERM delivery; Windows terminates without a handler")
+def test_hls_server_names_the_signal_that_ends_it(tmp_path):
+    """A SIGTERM'd HLS server leaves its cause in server.log and still dies by SIGTERM (#7487)."""
+    import os
+    import signal
+    import socket
+    import subprocess
+    import time
+    from pathlib import Path
+
+    src = Path(__file__).resolve().parent.parent / "src"
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    env = dict(os.environ, HOME=str(tmp_path), XDG_CACHE_HOME=str(tmp_path / "cache"),
+               XDG_CONFIG_HOME=str(tmp_path / "config"), XDG_DATA_HOME=str(tmp_path / "data"),
+               APPDATA=str(tmp_path), LOCALAPPDATA=str(tmp_path), PYTHONPATH=str(src))
+    proc = subprocess.Popen([sys.executable, str(src / "server.py"), "--port", str(port),
+                             "--bind", "127.0.0.1"], env=env,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            logs = list(tmp_path.rglob("server.log"))
+            if logs and "listening" in logs[0].read_text("utf-8", "replace"):
+                break
+            assert proc.poll() is None, "server exited during startup"
+            time.sleep(0.1)
+        else:
+            raise AssertionError("server never logged that it was listening")
+        proc.send_signal(signal.SIGTERM)
+        assert proc.wait(timeout=30) == -signal.SIGTERM
+        assert f"received signal {int(signal.SIGTERM)}" in logs[0].read_text("utf-8", "replace")
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
