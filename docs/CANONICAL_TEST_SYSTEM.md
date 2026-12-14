@@ -26,6 +26,33 @@ staging branch remain useful signals but are **not release evidence**. Nothing e
 7. Files run in chunks of 20 per pytest process; every failure is re-run alone and a lone failure must
    repeat before it stalls the run. Ticket evidence is redacted and fenced (public repo).
 
+## Three test rings and regression coverage
+
+- **Ring 1 — fast admission:** static checks, contracts and deterministic unit
+  tests of production logic with synthetic inputs and isolated external boundaries.
+  No live network, devices, GUI, wall-clock sleeps or uncontrolled scheduling.
+- **Ring 2 — isolated integration:** cooperating services, protocols, isolated
+  storage and browser journeys.
+- **Ring 3 — system and release qualification:** full-system journeys, recovery,
+  concurrency, native platforms, packaging and complete snapshot evidence.
+
+These are complementary layers, not separate release authorities. Every regression
+fix and every Ring 2/3 failure must identify the violated invariant and add an
+additional Ring 1 test that detects the underlying defect class wherever feasible.
+Execute real production decisions or handlers; fake external providers, transport,
+devices, clocks or storage as needed. Assert outcomes, state and observable side
+effects, including negative paths. A test that only confirms a mock was called
+is not sufficient evidence. Demonstrate red-before-green or an equivalent targeted
+negative control where reproducible; report unexecuted checks as UNVERIFIED.
+
+Register suitable new or existing deterministic tests in the maintained
+`fast_gate.EARLY_WARNING_TESTS` and demonstrate the added gate cost is bounded.
+Keep expensive tests in their original ring; never remove, weaken or replace
+existing coverage. If a cheap equivalent is not feasible, record a concrete
+reason and the retained check in the ticket and use the existing `Fast-gate:`
+commit declaration for CI_BLOCKED fixes. A missing or unverified result is not
+an exception or a pass. Full qualification retains the complete test inventory.
+
 ## Promotion
 The owner runs `promote.py --apply`. It verifies the candidate, tags the exact passed snapshot as the
 next MINOR (for example `v2.8.0`) and publishes `release/v2.8.0` plus the tag in one atomic push. It
