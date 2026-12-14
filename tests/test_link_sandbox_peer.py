@@ -104,6 +104,7 @@ def test_namespace_startup_failure_cleans_all_launched_processes(peer, monkeypat
         assert "--enable-sandbox" in launched[1].command
 
 
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux trusted bootstrap")
 def test_firewall_bootstrap_fails_closed(peer, monkeypatch):
     import ctypes
     import resource
