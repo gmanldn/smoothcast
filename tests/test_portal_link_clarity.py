@@ -7,7 +7,7 @@ import portal
 from test_portal_pane_contract import _tree
 
 
-def test_idle_transfer_panels_start_hidden_and_toolbar_opens_link_form():
+def test_idle_transfer_panels_start_hidden_and_link_disclosure_is_present():
     page = portal._HTML
     tree = _tree()
     for panel, heading in (("libraryCopiesPanel", "libraryCopiesHeading"),):
