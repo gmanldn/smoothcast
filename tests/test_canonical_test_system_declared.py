@@ -26,6 +26,21 @@ def test_the_declaration_names_every_obligation():
         assert needle.lower() in text.lower(), needle
 
 
+def test_three_rings_and_regression_obligations_remain_visible():
+    text = DOC.read_text(encoding="utf-8")
+    for phrase in ("Ring 1 — fast admission", "Ring 2 — isolated integration",
+                   "Ring 3 — system and release qualification", "every Ring 2/3 failure",
+                   "red-before-green", "never remove, weaken or replace",
+                   "fast_gate.EARLY_WARNING_TESTS", "UNVERIFIED"):
+        assert phrase in text, phrase
+    onboarding = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+    for phrase in ("Ring 1", "Ring 2", "Ring 3", "Every regression",
+                   "retain higher-ring tests"):
+        assert phrase in onboarding, phrase
+    assert "#three-test-rings-and-regression-coverage" in (
+        ROOT / "docs/agents/testing.md").read_text(encoding="utf-8")
+
+
 @pytest.mark.parametrize("path", LINKERS)
 def test_every_entry_point_links_the_declaration(path):
     assert "CANONICAL_TEST_SYSTEM.md" in (ROOT / path).read_text(), path
