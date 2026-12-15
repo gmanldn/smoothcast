@@ -62,3 +62,18 @@ def test_release_authority_guard_runs_on_develop_pull_requests():
     assert "--base-sha \"$BASE_SHA\"" in workflow
     assert "--head-sha \"$HEAD_SHA\"" in workflow
     assert "--head-ref \"$HEAD_REF\"" in workflow
+
+
+def test_three_rings_and_regression_obligations_remain_visible():
+    text = DOC.read_text(encoding="utf-8")
+    for phrase in ("**Ring1**", "**Ring2**", "**Ring3**", "every Ring 2/3 failure",
+                   "red-before-green", "never remove, weaken or replace",
+                   "fast_gate.EARLY_WARNING_TESTS", "UNVERIFIED"):
+        assert phrase in text, phrase
+    onboarding = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+    for phrase in ("Ring1", "Ring2", "Ring3", "earliest feasible regression",
+                   "retain higher-ring tests"):
+        assert phrase in onboarding, phrase
+    guide = (ROOT / "docs/agents/testing.md").read_text(encoding="utf-8")
+    assert "Every regression: earliest feasible guard; retain higher-ring tests" in guide
+    assert "CANONICAL_TEST_SYSTEM.md" in guide
