@@ -113,6 +113,11 @@ STYLE = r"""<style>
 #audioPanel #audioEqPlot{width:100%;height:clamp(8rem,15vw,12rem);background:var(--input);border:1px solid var(--line);border-radius:var(--sc-radius-md);color:var(--entry-outline);touch-action:none}
 #audioPanel .audio-eq-gesture-help,#audioPanel .audio-eq-view-controls{grid-column:2}
 #audioPanel .audio-eq-view-controls{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sc-space-xs)}
+#audioPanel .audio-channel-eq>.audio-eq-view-controls{grid-column:1/-1;grid-row:1;min-width:0}
+#audioPanel .audio-channel-eq>.audio-tone-axis{grid-column:1;grid-row:2}
+#audioPanel .audio-channel-eq>#audioEqPlot{grid-column:2;grid-row:2}
+#audioPanel .audio-channel-eq>.audio-tone-labels{grid-column:2;grid-row:3}
+#audioPanel .audio-channel-eq>.audio-eq-gesture-help{grid-column:2;grid-row:4}
 #audioPanel .audio-eq-view-controls button,#audioPanel .audio-eq-view-controls select{min-height:44px}
 #audioPanel #audioEqPlot.eq-expanded{height:clamp(14rem,35vh,26rem)}
 #audioPanel #audioEqNodes{cursor:grab}
@@ -391,7 +396,16 @@ def _eq_plot() -> str:
         f'<g id="audioEqNode{i}" hidden><circle r="6"/><text>{i + 1}</text></g>'
         for i in range(parametric_eq.MAX_BANDS))
     return (
-        '<div class="audio-tone-display"><div class="audio-tone-axis" aria-hidden="true">'
+        '<div class="audio-tone-display audio-channel-eq">'
+        '<div class="audio-eq-view-controls">'
+        '<label for="audioEqZoom">Frequency view</label><select id="audioEqZoom">'
+        '<option value="full">100% · 20 Hz–20 kHz</option><option value="low">300% · 20–200 Hz</option>'
+        '<option value="mid">300% · 200 Hz–2 kHz</option><option value="high">300% · 2–20 kHz</option></select>'
+        '<button id="audioEqFit" type="button" class="secondary" title="Fit the whole frequency range">Fit</button>'
+        '<button id="audioEqExpand" type="button" class="secondary" aria-pressed="false" title="Increase graph height">Expand</button>'
+        '<button id="audioEqQMode" type="button" class="secondary" aria-pressed="false" disabled '
+        'title="Drag vertically to adjust Q (bandwidth or resonance) instead of gain">Q drag</button></div>'
+        '<div class="audio-tone-axis" aria-hidden="true">'
         '<span>+15 dB</span><span>0</span><span>−15 dB</span></div>'
         '<svg id="audioEqPlot" viewBox="0 0 600 120" preserveAspectRatio="none" role="img" '
         'aria-label="Calculated channel EQ response at 48 kHz, 20 hertz to 20 kilohertz, including headroom">'
@@ -401,14 +415,6 @@ def _eq_plot() -> str:
         '<path id="audioEqCustomCurve" hidden/><path id="audioEqBypassCurve" d="M0 60H600" hidden/></g>'
         f'<g id="audioEqNodes" aria-hidden="true">{nodes}</g></svg>'
         '<div class="audio-tone-labels"><span>Hz</span><span id="audioEqReadout" role="status">Flat</span><span>48 kHz model · headroom included</span></div>'
-        '<div class="audio-eq-view-controls">'
-        '<label for="audioEqZoom">Frequency view</label><select id="audioEqZoom">'
-        '<option value="full">100% · 20 Hz–20 kHz</option><option value="low">300% · 20–200 Hz</option>'
-        '<option value="mid">300% · 200 Hz–2 kHz</option><option value="high">300% · 2–20 kHz</option></select>'
-        '<button id="audioEqFit" type="button" class="secondary" title="Fit the whole frequency range">Fit</button>'
-        '<button id="audioEqExpand" type="button" class="secondary" aria-pressed="false" title="Increase graph height">Expand</button>'
-        '<button id="audioEqQMode" type="button" class="secondary" aria-pressed="false" disabled '
-        'title="Drag vertically to adjust Q (bandwidth or resonance) instead of gain">Q drag</button></div>'
         '<small class="audio-eq-gesture-help">Drag an enabled numbered band: horizontal changes frequency, vertical changes gain. '
         'Pass filters move horizontally only in gain mode. Q drag changes bandwidth/resonance. '
         'Use the band fields for keyboard entry or Q.</small></div>')
@@ -503,7 +509,7 @@ def _cards(settings: bool = False) -> str:
             extra = (f'<button id="audioToneReset" type="button" class="secondary" disabled '
                      f'data-audio-reset="{" ".join("audioSetting-" + key for key in TONE_FADERS if key in keys)}" '
                      'title="Set bass, mid, top and trim back to 0 dB">Reset to 0</button>')
-        graph = ((_tone_graph() + _eq_plot()) if heading == "audioToneHeading" else
+        graph = ((_eq_plot() + _tone_graph()) if heading == "audioToneHeading" else
                  (_dynamics_display() + _compressor_preset_readout()) if heading == "audioVoiceHeading" else "")
         out.append(f'<section class="audio-card" aria-labelledby="{heading}"><h3 id="{heading}">'
                    f'<span>{escape(title)}</span>{extra}</h3><p>{escape(why)}</p>{graph}{rows}</section>')
