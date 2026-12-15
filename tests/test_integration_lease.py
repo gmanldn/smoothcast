@@ -754,6 +754,7 @@ def test_coordinator_does_not_merge_without_hosted_identity(monkeypatch, capsys,
     monkeypatch.setattr(q, "inspect", lambda n: {"headRefName": "sc/issue-1-x", "headRefOid": head})
     monkeypatch.setattr(q, "remembered_conflict", lambda *args: False)
     monkeypatch.setattr(q, "refresh_ticket", lambda *args: base)
+    monkeypatch.setattr(q, "remote_base", lambda: base)
     monkeypatch.setattr(q, "prepare", lambda *args: head)
     monkeypatch.setattr(q, "hosted_identity_state", lambda sha: verdict)
     monkeypatch.setattr(q, "gh", lambda *args: pytest.fail("unexpected merge attempt"))
@@ -770,6 +771,56 @@ def test_coordinator_does_not_merge_without_hosted_identity(monkeypatch, capsys,
     assert not any("stage=merge " in line for line in lines)
 
 
+
+
+@pytest.mark.parametrize("verdict", ["pending", "fail", "pass"])
+def test_identity_verdict_from_moved_base_retries_same_pr_before_younger_work(monkeypatch, verdict):
+    old, new, head = "a" * 40, "c" * 40, "b" * 40
+    bases = iter([old, new])
+    refreshed = []
+    monkeypatch.delenv("SC_INTEGRATION_SERVICE_REFRESH", raising=False)
+    monkeypatch.setattr(q, "require_lease", lambda h: None)
+    monkeypatch.setattr(q, "inspect", lambda n: {"headRefName": "sc/issue-1-x", "headRefOid": head})
+    monkeypatch.setattr(q, "remembered_conflict", lambda *args: False)
+
+    def refresh_ticket(*args):
+        base = next(bases)
+        refreshed.append(base)
+        return base
+
+    monkeypatch.setattr(q, "refresh_ticket", refresh_ticket)
+    monkeypatch.setattr(q, "remote_base", lambda: new)
+    monkeypatch.setattr(q, "prepare", lambda *args: head)
+    monkeypatch.setattr(q, "hosted_identity_state", lambda sha: verdict if len(refreshed) == 1 else "pending")
+    monkeypatch.setattr(q, "pressure", lambda: "")
+    monkeypatch.setattr(q, "gh", lambda *args: pytest.fail("no stale or pending merge"))
+    monkeypatch.setattr(q.review_handoff, "report", lambda *args: None)
+    monkeypatch.setattr(q.review_handoff, "report_test_impact", lambda *args: None)
+    assert not q.integrate_with_retry(1, True, "holder")
+    assert refreshed == [old, new]
+
+
+@pytest.mark.parametrize("verdict", ["pending", "fail", "pass"])
+def test_unknown_remote_base_never_authorises_merge_or_stale_retry(monkeypatch, verdict):
+    base, head = "a" * 40, "b" * 40
+    monkeypatch.delenv("SC_INTEGRATION_SERVICE_REFRESH", raising=False)
+    monkeypatch.setattr(q, "require_lease", lambda h: None)
+    monkeypatch.setattr(q, "inspect", lambda n: {"headRefName": "sc/issue-1-x", "headRefOid": head})
+    monkeypatch.setattr(q, "remembered_conflict", lambda *args: False)
+    monkeypatch.setattr(q, "refresh_ticket", lambda *args: base)
+    monkeypatch.setattr(q, "prepare", lambda *args: head)
+    monkeypatch.setattr(q, "hosted_identity_state", lambda sha: verdict)
+    monkeypatch.setattr(q.review_handoff, "report", lambda *args: None)
+    monkeypatch.setattr(q.review_handoff, "report_test_impact", lambda *args: None)
+
+    def unreadable():
+        raise q.Refused("remote base unavailable")
+
+    monkeypatch.setattr(q, "remote_base", unreadable)
+    monkeypatch.setattr(q, "gh", lambda *args: pytest.fail("no merge with unknown base"))
+    with pytest.raises(q.Refused, match="remote base unavailable") as exc:
+        q.integrate_with_retry(1, True, "holder")
+    assert not isinstance(exc.value, q.StaleBase)
 
 
 @pytest.mark.parametrize("changes,expected", [("", False), ("scripts/ci/integration_queue.py", True)])
