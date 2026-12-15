@@ -138,3 +138,74 @@ def test_reviewed_all_pane_visual_contract(tmp_path):
         assert ok, "\n".join(lines)
     else:
         print("PIXEL BASELINES UNVERIFIED: capture candidates require owner review")
+
+
+@pytest.mark.e2e
+@pytest.mark.skipif(sync_playwright is None, reason="Playwright is not installed")
+@pytest.mark.parametrize("width,height", [(1672, 941), (820, 900), (390, 844)])
+@pytest.mark.parametrize("theme", ["dark", "light"])
+def test_audio_reference_console_rendered_geometry(width, height, theme):
+    """Render the production Audio markup and styles with deterministic host visibility.
+
+    Permission and live DSP are exercised separately. No real receiver or network,
+    and no screenshot of the already-regressed page serves as the oracle.
+    """
+    import design_tokens
+    import portal_audio_panel
+    import ui_tokens
+
+    css = portal_page_css.CSS.replace("/*TOKENS*/", design_tokens.css() + ui_tokens.web_css())
+    # Exclude scripts: this is an isolated, deterministic CSS/markup contract.
+    panel = re.sub(r"<script\b[^>]*>.*?</script>", "", portal_audio_panel.panel_html(), flags=re.S | re.I)
+    for ident in ("audioShaping", "audioShapingRest"):
+        panel = panel.replace(f'id="{ident}" hidden', f'id="{ident}"')
+    panel = panel.replace('id="audioShapingGuest"', 'id="audioShapingGuest" hidden')
+    markup = ('<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">'
+              f'<style>{css}</style><main><div id="dashboard" data-room-blade="audioPanel">'
+              f'{panel}</div></main>')
+    with sync_playwright() as pw:
+        try:
+            browser = pw.chromium.launch(headless=True, args=["--disable-background-networking"])
+        except Exception as exc:  # noqa: BLE001
+            pytest.skip(f"Chromium is not installed: {exc}")
+        try:
+            page = browser.new_page(viewport={"width": width, "height": height}, color_scheme=theme)
+            page.route("**/*", lambda route: route.abort())
+            page.set_content(markup)
+            measured = page.evaluate("""() => {
+              const selectors = ['[aria-labelledby=audioToneHeading]',
+                '[aria-labelledby=audioVoiceHeading]', '.audio-console', '.audio-settings'];
+              const box = sel => {
+                const el = document.querySelector('#audioPanel ' + sel);
+                const r = el.getBoundingClientRect(), s = getComputedStyle(el);
+                return {x:r.x,y:r.y,right:r.right,bottom:r.bottom,w:r.width,h:r.height,
+                  border:s.borderTopColor,shadow:s.boxShadow,background:s.backgroundImage};
+              };
+              const expected = document.createElement('span');
+              expected.style.color = 'var(--entry-outline)';
+              document.querySelector('#audioPanel').append(expected);
+              const accent = getComputedStyle(expected).color;
+              expected.remove();
+              return {boxes:selectors.map(box),accent,
+                overflow:document.documentElement.scrollWidth-document.documentElement.clientWidth};
+            }""")
+            tone, voice, master, settings = measured["boxes"]
+            for card in (tone, voice, master):
+                assert card["w"] > 0 and card["h"] > 0, measured
+                assert card["border"] == measured["accent"], measured
+                assert card["shadow"] != "none" and "gradient" in card["background"], measured
+            assert measured["overflow"] <= 2, measured
+            assert voice["y"] >= tone["bottom"] - 2, measured
+            if width > 760:
+                assert abs(tone["x"] - voice["x"]) <= 2, measured
+                assert abs(tone["right"] - voice["right"]) <= 2, measured
+                assert master["x"] >= tone["right"] - 2, measured
+                assert abs(master["y"] - tone["y"]) <= 2, measured
+                assert abs(master["bottom"] - voice["bottom"]) <= 2, measured
+                assert abs(settings["x"] - tone["x"]) <= 2, measured
+                assert abs(settings["right"] - master["right"]) <= 2, measured
+            else:
+                assert master["y"] >= voice["bottom"] - 2, measured
+            assert settings["y"] >= master["bottom"] - 2, measured
+        finally:
+            browser.close()
