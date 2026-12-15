@@ -7,6 +7,11 @@ import portal
 from test_portal_pane_contract import _tree
 
 
+def _check_node(script):
+    """Run a Node harness; a failed JavaScript assert fails the test."""
+    subprocess.run(["node", "-"], input=script, text=True, check=True, timeout=30)
+
+
 def test_idle_transfer_panels_start_hidden_and_link_disclosure_is_present():
     page = portal._HTML
     tree = _tree()
@@ -51,8 +56,7 @@ assert.equal(elements.linkAcquisition.hidden,false);
 assert.equal(elements.openLinkAcquisition.attrs["aria-expanded"],"true");
 assert.equal(elements.linkInput.focused,true);
 """
-    subprocess.run(["node", "-"], input=harness + controls + checks,
-                   text=True, check=True, timeout=30)
+    _check_node(harness + controls + checks)
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="requires Node.js")
@@ -67,8 +71,7 @@ const elements={linkInput:{value:"https://youtu.be/dQw4w9WgXcQ"}};const $=id=>el
     checks = """
 assert.equal(updateLinkControls(),false);assert($("linkAvailability").textContent.includes("enable guest downloads"));assert.equal($("linkInput").disabled,false);linkOwnerEnabled.youtube=true;updateLinkControls();assert($("linkAvailability").textContent.includes("check the acquisition worker"));linkCapabilities.youtube=true;assert.equal(updateLinkControls(),true);linkStorageAvailable=false;assert.equal(updateLinkControls(),false);
 """
-    subprocess.run(["node", "-"], input=harness + controls + checks,
-                   text=True, check=True, timeout=30)
+    _check_node(harness + controls + checks)
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="requires Node.js")
@@ -113,8 +116,7 @@ const openLinkAcquisition=()=>{throw Error("download opened the entry form")};
   }
 })().catch(error=>{console.error(error);process.exitCode=1});
 """
-    subprocess.run(["node", "-"], input=DOM + _script() + harness + render + checks,
-                   text=True, check=True, timeout=30)
+    _check_node(DOM + _script() + harness + render + checks)
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="requires Node.js")
@@ -170,5 +172,4 @@ const post=(url,body)=>{
   assert(requests.length===3,"stale result submitted");
   await staleAttempt;
 })().catch(error=>{console.error(error);process.exitCode=1});"""
-    subprocess.run(["node", "-"], input=harness + render + checks,
-                   text=True, check=True, timeout=30)
+    _check_node(harness + render + checks)
