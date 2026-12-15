@@ -260,11 +260,12 @@ def test_empty_up_next_explains_itself_and_disables_bulk_actions():
                                   "usable": True, "ids": [
                                       "openUploadEntry", "queueAddNext", "openLinkAcquisition",
                                       "openFindEntry", "queueShareFolder"]}, layout
-                # Static heading retains semantic focus without a spurious queue outline.
+                # Static heading retains semantic focus; the keyboard focus ring is drawn on
+                # the queue it labels (#6850), never on the heading itself.
                 ann.page.keyboard.press("Tab")
                 ann.page.locator("#queueHeading").focus()
                 expect(ann.page.locator("#queueHeading")).to_be_focused()
-                assert ann.page.locator("#queue").evaluate("(el) => getComputedStyle(el).outlineStyle") == "none"
+                assert ann.page.locator("#queue").evaluate("(el) => getComputedStyle(el).outlineStyle") == "solid"
                 assert ann.page.locator("#queueHeading").evaluate(
                     "(el) => getComputedStyle(el).outlineStyle") == "none"
                 # Positive and negative visibility controls: the music-folder route

@@ -497,7 +497,6 @@ CSS += r"""
 #dashboard nav a{font-size:1.05rem;font-weight:850;letter-spacing:normal;color:var(--text);text-shadow:var(--pane-title-glow)}
 #dashboard nav a:hover,#dashboard nav a[aria-current="page"]{color:var(--text);font-weight:850}
 @media(max-width:760px){#dashboard nav a{font-size:1rem}}
-@media(min-width:1100px){#dashboard>nav a{font-size:clamp(.82rem,1vw,.9rem)}}
 @media(prefers-contrast:more){#dashboard nav a{text-shadow:none}}
 @media(forced-colors:active){#dashboard nav a{text-shadow:none;color:CanvasText}}
 """
