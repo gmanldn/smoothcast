@@ -1,4 +1,4 @@
-# Promotion shield (design, #3697)
+# Legacy promotion shield — compatibility and retirement inventory (#3697, #7074)
 
 > **Canonical system (#7065):** release candidates come from the runner snapshot cycle and only its `promote.py` cuts MINOR releases; the latch/`test` flow below is a supporting signal. See [canonical test system](CANONICAL_TEST_SYSTEM.md).
 
@@ -20,7 +20,7 @@ The latch is not consulted by the `develop` ship or merge path. `tests/test_fast
 | `scripts/ci/promotion_shadow.py` | Imports the legacy state and cycle modules with in-memory state. | Simulates decisions for diagnostics; does not publish state or change refs. |
 | `scripts/ci/promote_release.py` | Reads `develop` and `main` version/tree identities only. | Checks whether verified develop content can be released to owner-controlled `main`; it does not read the latch or `test`. |
 
-The `qualify-test.yml` and branch-ruleset removals remain owner-gated by issue #7074. Until that confirmation is recorded, keep these references explicit and describe the workflow only as a supporting signal.
+Owner direction to retire legacy CI was recorded on #7074 on 15 Dec 2026. CI2 is the only release-candidate authority. Before disabling `qualify-test.yml` or removing a branch ruleset, map every existing lane, test ID, artifact and consumer to its verified successor; keep unique obligations running and do not cancel admitted work. Preserve historical refs, owner-only main and exact-SHA safeguards. The remaining design below is legacy context, not new-agent policy.
 
 **Problem.** `develop` takes dozens of commits an hour and is often red, because the
 cheap repository ratchets are not gated at merge. Qualification pins an immutable SHA,
