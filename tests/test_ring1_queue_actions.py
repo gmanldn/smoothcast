@@ -460,3 +460,52 @@ def test_participant_moderation_remains_host_only():
     assert required == "room:host"
     for preset in room_policy.PRESETS:
         assert required not in room_policy.capabilities_for(preset)
+
+
+INFLIGHT_SNAPSHOT_LOSS = r"""
+(async()=>{
+  const output=[];
+  for(const fixture of CASES){
+    const {kind,verb,loss}=fixture,id="a".repeat(24);
+    const job={id,kind,title:"Fixture",stage:verb==="cancel"?"downloading":"failed",
+      can_cancel:verb==="cancel",can_retry:verb!=="cancel",can_remove:verb!=="cancel"};
+    const poll=jobs=>{renderLinkJobs({link_jobs:jobs});paintIncoming()};
+    const actions=()=>queue.children[0].children[1].children.slice(1);
+    const visible=()=>actions().filter(b=>!b.hidden);
+    poll([]);poll([job]);
+    let reject;
+    postImpl=()=>new Promise((_,no)=>{reject=no});
+    const before=posts.length,done=actions()[verb==="remove"?1:0].click();
+    const inFlightBefore=visible().every(b=>b.disabled);
+    if(loss==="missing")poll([]);
+    else poll([{...job,can_retry:false,can_remove:false,can_cancel:false}]);
+    poll([job]);
+    const restored=visible(),fenced=restored.length>0&&restored.every(b=>b.disabled);
+    for(const button of restored)button.click();
+    // Even a direct action call may not bypass the renderer's disabled state.
+    const competing=actOnQueueLink({id,verb:verb==="remove"?"retry":"remove"});
+    const requests=posts.slice(before);
+    if(requests.length!==1||!fenced)throw Error("Duplicate or unfenced acquisition action");
+    reject(Error("Synthetic lost response"));await done;await competing;
+    const enabled=visible().length>0&&visible().every(b=>!b.disabled);
+    postImpl=async()=>({message:"Accepted"});
+    await actions()[verb==="remove"?1:0].click();
+    poll([]);
+    output.push({inFlightBefore,fenced,requests,enabled,
+      retried:posts.slice(before+1),gone:queue.children.length===0});
+  }
+  console.log(JSON.stringify(output));
+})().catch(error=>{console.error(error);process.exitCode=1});
+"""
+
+
+def test_inflight_queue_action_fence_survives_snapshot_loss_and_permission_changes():
+    fixtures, expected = [], []
+    for kind in ("youtube", "magnet"):
+        for verb in ("cancel", "retry", "remove"):
+            for loss in ("missing", "permission"):
+                fixtures.append({"kind": kind, "verb": verb, "loss": loss})
+                request = [["/api/link-jobs/" + verb, {"id": "a" * 24}]]
+                expected.append({"inFlightBefore": True, "fenced": True, "requests": request,
+                                 "enabled": True, "retried": request, "gone": True})
+    assert _run_client(INFLIGHT_SNAPSHOT_LOSS, fixtures) == expected
