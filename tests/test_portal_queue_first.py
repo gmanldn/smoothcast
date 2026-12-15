@@ -287,3 +287,14 @@ def test_idle_queue_review_is_hidden_until_media_selection():
     assert '#uploadCard[data-review="idle"]>:is(#videoFile,#uploadSelectionHint,#uploadSelectionSummary,.toggle,.actions){display:none}' in portal._HTML
     assert "card.dataset.review=files.length||pendingUpload||batchFiles||uploading" in portal._HTML
     assert 'document.querySelector("#queueHelp .help-body")' in portal._HTML
+
+
+def test_queue_rows_have_lighter_masthead_blue_in_both_states():
+    html = portal._HTML
+    # Check the final shared row rules, not just a token elsewhere in the page.
+    assert ('#queuePanel #queue>.queue-item,#queuePanel #queue>.queue-item:first-child,'
+            '#queuePanel #queue>.queue-item:last-child{border-color:var(--info);'
+            'background:color-mix(in srgb,var(--info) 26%,var(--input))}') in html
+    assert ('#queuePanel #queue>.queue-item[data-expanded="true"]{border-left:3px solid var(--info);'
+            'background:color-mix(in srgb,var(--info) 30%,var(--input))}') in html
+    assert '#queuePanel #queue>.queue-item.now{border-left:3px solid var(--accent)}' in html

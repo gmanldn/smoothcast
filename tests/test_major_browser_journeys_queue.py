@@ -516,3 +516,43 @@ def test_the_idle_review_oracle_detects_a_visible_open_help_and_an_active_review
             ann.assert_clean()
     finally:
         room.close()
+
+
+def test_queue_rectangle_fill_uses_lighter_brand_blue():
+    room = Room(TRACKS)
+    try:
+        with chromium() as browser:
+            ann = Guest(browser, room, "Ann", (1280, 900))
+            ann.open("queuePanel")
+            ann.page.locator("#queue .queue-item:not(.pinned)").first.wait_for()
+            result = ann.page.evaluate("""() => {
+              const queue = document.querySelector('#queue');
+              const probe = document.createElement('li');
+              const failed = document.createElement('li');
+              failed.className = 'queue-item pinned incoming';
+              failed.dataset.stage = 'failed';
+              failed.dataset.expanded = 'true';
+              queue.prepend(failed, probe);
+              try {
+                const normal = queue.querySelector('.queue-item:not(.pinned)');
+                const colour = el => getComputedStyle(el).backgroundColor;
+                const expected = percent => {
+                  probe.style.backgroundColor = 'color-mix(in srgb,var(--info) ' + percent + '%,var(--input))';
+                  return colour(probe);
+                };
+                const expanded = normal.dataset.expanded === 'true';
+                return {
+                  normal: colour(normal) === expected(expanded ? 30 : 26),
+                  failed: colour(failed) === expected(30),
+                  brighter: colour(failed) !== expected(17),
+                  distinct: colour(failed) !== colour(queue)
+                };
+              } finally {
+                failed.remove();
+                probe.remove();
+              }
+            }""")
+            assert result == {"normal": True, "failed": True, "brighter": True, "distinct": True}, result
+            ann.assert_clean()
+    finally:
+        room.close()
