@@ -54,6 +54,20 @@ class PRIdentityTests(unittest.TestCase):
         self.assertEqual([call.args[0][1] for call in calls.call_args_list],
                          ["diff", "cat-file", "cat-file"])
 
+    def test_retention_allows_deleting_a_shadowed_duplicate_def(self):
+        base = self._retention_fixture()
+        Path("tests/test_one.py").write_text(
+            "def test_kept():\n    assert False\n\n\ndef test_kept():\n    assert True\n")
+        base = self.commit("shadowed duplicate")
+        Path("tests/test_one.py").write_text("def test_kept():\n    assert True\n")
+        guard.preserve_tests(base, self.commit("drop the dead copy"))
+
+    def test_retention_still_rejects_losing_the_same_name_in_another_file(self):
+        base = self._retention_fixture()
+        Path("tests/test_one.py").unlink()
+        with self.assertRaisesRegex(guard.TestRemoval, "test_kept"):
+            guard.preserve_tests(base, self.commit("delete one of two same-named tests"))
+
     def test_retention_rejects_removed_scope(self):
         base = self._retention_fixture()
         Path("tests/test_one.py").write_text("def test_new():\n    assert True\n")

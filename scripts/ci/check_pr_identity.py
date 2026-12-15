@@ -133,11 +133,13 @@ def preserve_tests(base: str, head: str) -> None:
             raise VersionHistoryError("test retention audit exceeded time budget")
         try:
             if before_oid is not None:
-                before_all.update(_test_nodes(ast.parse(next(blobs), filename=path)))
+                before_all.update(set(_test_nodes(ast.parse(next(blobs), filename=path))))
             if after_oid is not None:
-                after_all.update(_test_nodes(ast.parse(next(blobs), filename=path)))
+                after_all.update(set(_test_nodes(ast.parse(next(blobs), filename=path))))
         except (SyntaxError, ValueError) as exc:
             raise InvalidTestSource(f"invalid test source: {path}") from exc
+    # A name counts once per file: a later same-named def shadows the earlier one, so
+    # deleting the dead copy removes no running test. Across files it still counts.
     lost = before_all - after_all
     if lost:
         names = ", ".join(f"{name} (x{count})" if count > 1 else name
