@@ -76,9 +76,9 @@ def finish(result: dict) -> dict:
     return result
 
 
-BUTTONS = ('<button type="button" class="secondary" id="hostReceiverCheck">Check connection</button>\n'
-           '<button type="button" class="secondary" id="hostActivityClear">Clear activity</button>\n'
-           '<button type="button" class="secondary" id="hostFilmCheck">Check this film</button>')
+BUTTONS = ('<button type="button" class="secondary" id="hostReceiverCheck" hidden>Check connection</button>\n'
+           '<button type="button" class="secondary" id="hostActivityClear" hidden>Clear activity</button>\n'
+           '<button type="button" class="secondary" id="hostFilmCheck" hidden>Check this film</button>')
 DETAIL = '<pre id="hostReceiverDetail" class="field-hint" hidden></pre>'
 SCRIPT = r"""
 (()=>{
