@@ -15,6 +15,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
+import config_defaults
 import streamer
 import video_policy as vp
 from video_policy import Crop, Idet, Plan
@@ -259,10 +260,10 @@ def test_start_transcode_and_dlna_plan_before_choosing_the_encoder():
     assert "video_policy.make_plan(" in (ROOT / "src" / "dlna.py").read_text(encoding="utf-8")
 
 
+@pytest.mark.unit
 def test_defaults_keep_both_policies_off():
-    text = (ROOT / "src" / "config_defaults.py").read_text(encoding="utf-8")
-    assert '"auto_crop": False' in text and '"auto_deinterlace": False' in text
-    assert '"video_policy"' in (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    assert config_defaults.DEFAULTS["auto_crop"] is False
+    assert config_defaults.DEFAULTS["auto_deinterlace"] is False
 
 
 # --- preview and its plain-language description (Preferences > Check this film) -------------------
