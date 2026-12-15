@@ -21,5 +21,3 @@ def test_every_directed_pane_pair_in_each_playback_state(browser, joined_room, v
         run_walk(room, guest, covering_walk(PANES, 2), history=True)
     finally:
         guest.context.close()
-
-

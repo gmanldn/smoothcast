@@ -19,5 +19,3 @@ def test_every_distinct_three_pane_journey_preserves_active_playback(browser, jo
         run_walk(room, guest, path)
     finally:
         guest.context.close()
-
-

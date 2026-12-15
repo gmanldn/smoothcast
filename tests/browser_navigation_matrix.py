@@ -138,5 +138,3 @@ def run_walk(room, guest, path, *, history=False):
         page.locator("#dashboard").wait_for(state="visible")
         check_pane(page, path[-1])
         check_host(room, guest, before, cursor)
-
-
