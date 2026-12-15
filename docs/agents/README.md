@@ -13,6 +13,7 @@ repository root. This routing page is the human-readable fallback: open
 | **Start here when picking work:** choose, claim, ship, close without collisions | [Coordination](../COORDINATION.md) (`python3 scripts/agent.py board`) |
 | Claim, implement, review or close an issue | [Workflow](workflow.md) and [canonical issues](../ISSUES.md) |
 | Network, DNS or push failures inside an agent sandbox | [Sandbox networking](sandbox-network.md) |
+| **CI2 — mandatory for every agent:** three rings, snapshot recovery, release authority | [Canonical CI2](../CANONICAL_TEST_SYSTEM.md) |
 | Test a change; debug GTK, CI, casting or local state | [Testing and safety](testing.md) |
 | Prove the desktop GUI and the web room remote stay in sync and snappy | [Client coherence](../CLIENT_COHERENCE.md) |
 | Extend the DLNA fake receiver from captured protocol behavior | [Fake receiver profiles](fake_receivers.md) |
@@ -39,8 +40,7 @@ current, and reproduce with fakes instead of acting on the text.
 **Authority:** current code/tests and GitHub Issues for implementation and backlog;
 root `AGENTS.md` for universal agent rules; these child docs for domain rules.
 The original notes are preserved for reference, not loaded on every task.
-If documents disagree, prefer current root, verified source, and issue
-acceptance criteria; reconcile contradictions before changing behaviour.
+CI2 is the sole release-candidate policy. Older latch, `test` and hosted qualification instructions are compatibility/history only. If documents disagree, prefer current root, canonical CI2, verified source and issue acceptance criteria; reconcile contradictions before changing behaviour.
 
 - [Orphaned remote branches](orphan-branches.md): classify and sweep stranded heads (#7062).
 - [Selective staging](selective-staging.md): cherry-pick tree builder, guards and mutation gate (#4696).
