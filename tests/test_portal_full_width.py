@@ -20,9 +20,10 @@ import portal_page_css
 from test_portal import PortalRig
 
 try:
-    from playwright.sync_api import sync_playwright
+    from playwright.sync_api import Error as PlaywrightError, sync_playwright
 except ImportError:  # the release runner fails closed on skips
     sync_playwright = None
+    PlaywrightError = RuntimeError
 
 # The pane ids in the room's own nav order (ui_tokens.web_room_nav_html).
 PANES = ("homePanel", "queuePanel", "mediaPanel", "peoplePanel",
@@ -81,7 +82,7 @@ def test_each_pane_uses_the_whole_window_width():
     with sync_playwright() as pw:
         try:
             browser = pw.chromium.launch(headless=True, args=["--disable-background-networking"])
-        except Exception as exc:  # noqa: BLE001
+        except PlaywrightError as exc:
             room.close()
             pytest.skip(f"Chromium is not installed: {exc}")
         page = browser.new_context(viewport=WIDE, service_workers="block").new_page()
@@ -166,7 +167,7 @@ def test_audio_reference_console_rendered_geometry(width, height, theme):
     with sync_playwright() as pw:
         try:
             browser = pw.chromium.launch(headless=True, args=["--disable-background-networking"])
-        except Exception as exc:  # noqa: BLE001
+        except PlaywrightError as exc:
             pytest.skip(f"Chromium is not installed: {exc}")
         try:
             page = browser.new_page(viewport={"width": width, "height": height}, color_scheme=theme)

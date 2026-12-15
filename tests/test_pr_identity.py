@@ -60,7 +60,7 @@ class PRIdentityTests(unittest.TestCase):
             "def test_kept():\n    assert False\n\n\ndef test_kept():\n    assert True\n")
         base = self.commit("shadowed duplicate")
         Path("tests/test_one.py").write_text("def test_kept():\n    assert True\n")
-        guard.preserve_tests(base, self.commit("drop the dead copy"))
+        self.assertIsNone(guard.preserve_tests(base, self.commit("drop the dead copy")))
 
     def test_retention_still_rejects_losing_the_same_name_in_another_file(self):
         base = self._retention_fixture()
