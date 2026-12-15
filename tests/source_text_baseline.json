@@ -30,7 +30,6 @@
   "test_installer_locations.py",
   "test_join_slate_ui.py",
   "test_launch_singleton.py",
-  "test_low_end_encoding.py",
   "test_motion_video.py",
   "test_network_route_gui.py",
   "test_player_action_safety.py",
