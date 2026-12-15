@@ -227,7 +227,7 @@ def test_youtube_add_posts_one_link_job_and_reports_requested(room_page):
     _external_results(page, net)
     button = page.get_by_role("button", name="Add A Video to Up Next")
     button.wait_for()
-    _click_enabled(button)
+    button.click()
     expect(button).to_have_text("Download requested")
     assert net.count("/api/link-jobs") == 1
     assert net.calls[-1][1]["url"] == "https://www.youtube.com/watch?v=" + YT_ID
@@ -238,27 +238,36 @@ def test_youtube_add_failure_offers_retry_then_succeeds_once(room_page):
     net.reply("/api/link-jobs", (503, {"error": "Download worker unavailable."}))
     _external_results(page, net)
     button = page.get_by_role("button", name="Add A Video to Up Next")
-    _click_enabled(button)
+    button.click()
     expect(button).to_have_text("Retry add to Up Next")
     assert button.is_enabled()
     net.reply("/api/link-jobs", {"message": "Download requested; follow Queue."})
-    _click_enabled(button)
+    button.click()
     expect(button).to_have_text("Download requested")
     assert net.count("/api/link-jobs") == 2
 
 
 def test_youtube_add_without_a_worker_or_storage_explains_and_sends_nothing(room_page):
+    # Historical ID retained; server rejection means no job is accepted, not no HTTP request.
     page, net = room_page
     _external_results(page, net)
     button = page.get_by_role("button", name="Add A Video to Up Next")
     button.wait_for()
+    # The server, not cached browser capability flags, decides admission.
+    net.reply("/api/link-jobs", (503, {"error": "No eligible YouTube download worker"}))
     _enable_downloads(page, youtube=False)
     button.click()
     page.get_by_text("No eligible YouTube download worker").wait_for()
+    net.reply("/api/link-jobs", (503, {"error": "Download storage is unavailable"}))
     _enable_downloads(page, storage=False)
     button.click()
     page.get_by_text("Download storage is unavailable").wait_for()
-    assert net.count("/api/link-jobs") == 0
+    assert net.count("/api/link-jobs") == 2
+    assert button.is_enabled()
+    net.reply("/api/link-jobs", {"message": "Accepted"})
+    button.click()
+    expect(button).to_have_text("Download requested")
+    assert net.count("/api/link-jobs") == 3
 
 
 def test_youtube_search_failure_is_reported_not_swallowed(room_page):
