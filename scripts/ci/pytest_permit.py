@@ -9,7 +9,7 @@ controller's weight).
 * ``SMOOTHCAST_PERMIT_HELD`` set (by ``process_budget.run_bounded``/ship/batch_certify):
   a parent already holds the permit, so nothing is acquired (no double counting).
 * ``SMOOTHCAST_PYTEST_PERMIT=0``: opt out, honoured only while the host is healthy. If load1 is above
-  ``SMOOTHCAST_PYTEST_GATE_LOAD`` (default 12) or MemAvailable is below
+  ``SMOOTHCAST_PYTEST_GATE_LOAD`` (default 16) or MemAvailable is below
   ``SMOOTHCAST_PYTEST_GATE_MIN_MEM_MIB`` (default 1024) the run takes a permit anyway (or exits 3
   UNVERIFIED after the wait); ``SMOOTHCAST_PYTEST_GATE=0`` disables the gate. A parent-held permit
   (``SMOOTHCAST_PERMIT_HELD``, nested runs) is never gated. ``CI``/``GITHUB_ACTIONS`` set: skipped.
@@ -58,7 +58,7 @@ GATE_MEM = "SMOOTHCAST_PYTEST_GATE_MIN_MEM_MIB"
 DAEMON_WEIGHT = "SMOOTHCAST_PYTEST_DAEMON_WEIGHT"
 DEFAULT_WAIT = 900.0
 AGENT_WAIT = 21600.0  # six hours: agents queue fairly (#7431); finite only so a dead holder cannot hang forever
-DEFAULT_GATE_LOAD = 12.0
+DEFAULT_GATE_LOAD = 16.0
 DEFAULT_GATE_MEM_MIB = 1024
 DEFAULT_DAEMON_WEIGHT = 1
 # Test sources that start a real daemon, browser or e2e fixture cost far more than unit tests.
