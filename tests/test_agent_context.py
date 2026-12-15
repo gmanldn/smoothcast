@@ -28,7 +28,28 @@ def _build_identity_problems(text):
     return problems
 
 
+def _skill_policy_problems(text):
+    """Required first-read policy, independent of the agent brief renderer."""
+    return [term for term in ("Ponytail", "Caveman",
+                              "Correctness, safety and evidence override brevity")
+            if term not in text]
+
+
 class AgentContextTests(unittest.TestCase):
+    def test_root_preserves_skill_evidence_priority(self):
+        root = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertEqual(_skill_policy_problems(root), [])
+
+    def test_skill_policy_guard_detects_loss_during_compression(self):
+        root = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+        for term in ("Ponytail", "Caveman", "Correctness, safety and evidence override brevity"):
+            with self.subTest(term=term):
+                self.assertEqual(_skill_policy_problems(root.replace(term, "")), [term])
+        self.assertEqual(_skill_policy_problems(root.replace(
+            "Correctness, safety and evidence override brevity", "Safety/evidence first")),
+            ["Correctness, safety and evidence override brevity"])
+
+
     def test_agent_guide_build_identity_is_canonical(self):
         root = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
         self.assertEqual(_build_identity_problems(root), [])
