@@ -46,8 +46,10 @@ EARLY_WARNING_TESTS = tuple("tests/" + name for name in (
     # #7440: virtual-clock identity polling and registry retention.
     "test_ring1_identity_contract.py",
     # #7619: deterministic assembled-page branding and placement contract.
-    "test_brand_tagline.py"))
-MAX_EARLY_WARNING_TESTS = 31
+    "test_brand_tagline.py",
+    # #7598: host identity and same-origin recovery, without a network.
+    "test_ring1_host_identity.py"))
+MAX_EARLY_WARNING_TESTS = 32
 REQUIRED_HOSTED_CHECKS = ("Fresh develop and release identity",)
 REQUIRED_CHECK_MAX_MINUTES = 5
 _PROMOTION_WORDS = ("qualify", "promot", "reserv", "ci_blocked")

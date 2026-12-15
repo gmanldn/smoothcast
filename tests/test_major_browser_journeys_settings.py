@@ -432,19 +432,19 @@ def test_restored_guest_on_owner_computer_can_reauthenticate_settings(pin_requir
             room.server.pin_required = pin_required
             page.reload(wait_until="domcontentloaded")
             guest.open("advancedPanel")
-            page.locator("#hostAccessRecovery").wait_for(state="visible")
-            assert page.locator("#hostSettingsControls").is_hidden()
-            assert page.locator("#hostAccessLogin").is_visible()
             if pin_required:
+                page.locator("#hostAccessRecovery").wait_for(state="visible")
+                assert page.locator("#hostSettingsControls").is_hidden()
+                assert page.locator("#hostAccessLogin").is_visible()
                 page.locator("#hostAccessPin").fill("wrong")
                 page.locator("#hostAccessSubmit").click()
                 page.locator("#hostAccessStatus").filter(has_text="Incorrect PIN").wait_for()
                 assert not room.server.session_is_host(old_cookie)
                 assert page.locator("#hostSettingsControls").is_hidden()
                 page.locator("#hostAccessPin").fill("1234")
-            else:
-                assert page.locator("#hostAccessPin").is_hidden()
-            page.locator("#hostAccessSubmit").click()
+                page.locator("#hostAccessSubmit").click()
+            # Open-house recovery is automatic; PIN rooms still authenticate
+            # explicitly, on the original origin.
             page.locator("#hostSettingsControls").wait_for(state="attached")
             page.wait_for_function(
                 "() => !document.getElementById('hostSettingsControls').hidden")
@@ -453,6 +453,7 @@ def test_restored_guest_on_owner_computer_can_reauthenticate_settings(pin_requir
             assert new_cookie != old_cookie and room.server.session_is_host(new_cookie)
             assert not room.server.session_is_host(old_cookie)
             assert page.locator("#hostAccessRecovery").is_hidden()
+            assert page.url.startswith(room.origin + "/")
             assert room.app.now_playing is None
             assert not guest.errors and not guest.blocked
             assert all(e == "POST /api/login -> 401" for e in guest.http_errors)
@@ -470,9 +471,59 @@ def test_remote_guest_gets_local_settings_guidance_not_a_host_login_form():
             page = guest.page
             page.locator("#hostAccessRecovery").wait_for(state="visible")
             assert page.locator("#hostAccessLogin").is_hidden()
-            assert page.locator("#hostAccessLocal").get_attribute("href") == (
-                f"http://127.0.0.1:{room.port}/#advancedPanel")
+            assert page.locator("#hostAccessLocal").is_visible()
+            assert page.locator("#hostAccessLocal").get_attribute("href") is None
+            assert "not recognised as local" in page.locator("#hostAccessLocal").text_content()
+            assert page.url.startswith(room.origin + "/")
             assert page.locator("#hostSettingsControls").is_hidden()
+            guest.assert_clean()
+    finally:
+        room.close()
+
+
+def test_local_owner_recovers_failed_queue_actions_on_original_origin(tmp_path):
+    """Real guest-to-host cookie recovery must reach the Queue, not just Settings."""
+    import json
+
+    import link_acquisition as acquisition
+    from test_link_acquisition_recovery import JOURNAL, Provider
+
+    first, second = "a" * 24, "b" * 24
+    (tmp_path / JOURNAL).write_text(json.dumps({"schema": acquisition.JOURNAL_SCHEMA, "jobs": [
+        {"id": first, "kind": "youtube", "identity": "abcdefghijk", "stage": "failed"},
+        {"id": second, "kind": "youtube", "identity": "bbbbbbbbbbb", "stage": "failed"},
+    ]}), encoding="utf-8")
+    room = Room([])
+    jobs = acquisition.LinkJobs(tmp_path, Provider(), lambda *_: None, room.server.session_key_active)
+    jobs._start_worker = lambda job: None
+    room.server.link_jobs = jobs
+    try:
+        with chromium() as browser:
+            recognize = room.server.is_host_client
+            guest = _join(browser, room, "Owner", (1280, 900), host=False)
+            guest.open("queuePanel")
+            page = guest.page
+            rows = page.locator('#queue .queue-item[data-stage="failed"]')
+            rows.first.wait_for(state="visible")
+            assert rows.count() == 2
+            # Guest parity: these shared actions work before host recovery too.
+            assert rows.first.get_by_text("Retry", exact=True).is_visible()
+            assert rows.first.get_by_text("Remove", exact=True).is_visible()
+            old = next(c["value"] for c in guest.context.cookies() if c["name"] == "sc_portal_session")
+            room.server.is_host_client = recognize
+            page.reload(wait_until="domcontentloaded")
+            rows.first.get_by_text("Remove", exact=True).wait_for(state="visible")
+            assert rows.first.get_by_text("Retry", exact=True).is_visible()
+            assert page.url.startswith(room.origin + "/")
+            assert not room.server.session_is_host(old)
+            new = next(c["value"] for c in guest.context.cookies() if c["name"] == "sc_portal_session")
+            assert new != old and room.server.session_is_host(new)
+            rows.first.get_by_text("Remove", exact=True).click()
+            page.wait_for_function("() => document.querySelectorAll('#queue .queue-item[data-stage=failed]').length === 1")
+            rows.first.get_by_text("Retry", exact=True).click()
+            page.wait_for_function("() => document.querySelectorAll('#queue .queue-item[data-stage=failed]').length === 0")
+            assert not jobs.provider.calls
+            assert any(row["stage"] == "pending" for row in jobs.snapshot())
             guest.assert_clean()
     finally:
         room.close()
