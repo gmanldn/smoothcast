@@ -17,6 +17,7 @@ import config_control
 import dlna
 import streamer
 from test_restart_settings import run_restart, state, window
+from test_session_engine_characterisation import rig as cast_rig
 from gui_source import requires_gui_modules
 
 
@@ -407,12 +408,22 @@ def test_restart_passes_the_saved_delay_to_the_new_encode():
 
 # --- wiring ---------------------------------------------------------------------------------------
 
-def test_cast_path_forces_a_transcode_and_passes_the_delay_to_every_encoder():
-    text = "".join((ROOT / "src" / name).read_text(encoding="utf-8")
-                   for name in ("cast_session.py", "cast_path.py"))
-    assert "adelay = audio_delay.get(cfg, path, typed.audio.audio_sync_ms)" in text and "and not adelay" in text
-    assert text.count("audio_delay_ms=adelay") == 2                          # DLNA start and HLS transcode
-    assert "audio_delay_ms=audio_delay.get(self.cfg, file_path, typed.audio.audio_sync_ms)" in text
+def test_cast_path_forces_a_transcode_and_passes_the_delay_to_every_encoder(cast_rig, monkeypatch):
+    from pathlib import Path
+
+    cast_rig.cfg[ad.CONFIG_KEY] = {cast_rig.films[0]: 300}
+    starts = []
+
+    def stop_at_encoder_start(_session, *_args, **kwargs):
+        starts.append(kwargs)
+        raise streamer.StreamError("captured transcode startup")
+
+    monkeypatch.setattr(streamer.Session, "start_transcode", stop_at_encoder_start)
+    assert cast_rig._cast_path(Path(cast_rig.films[0]), 0.0) is None
+    cast_rig.async_.pump()
+
+    assert len(starts) == 1
+    assert starts[0]["audio_delay_ms"] == 300
 
 
 def test_audio_delay_is_packaged_and_stored_per_file():
