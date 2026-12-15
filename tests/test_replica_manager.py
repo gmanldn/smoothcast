@@ -249,7 +249,7 @@ def test_distinct_surrogate_peer_names_do_not_collide(tmp_path):
     assert len(store.keys("o1")) == 1
 
 
-def test_replica_row_cap_rejects_snapshot_without_advancing_generation(tmp_path, monkeypatch):
+def test_replica_row_cap_does_not_drop_existing_snapshot_updates(tmp_path, monkeypatch):
     monkeypatch.setattr(rs, "MAX_ENTRIES_PER_ORIGIN", 1)
     store = rs.ReplicaStore(tmp_path / "r.sqlite3")
     store.touch_origin("o1", "Study", 1.0)
@@ -270,7 +270,7 @@ def test_replica_row_cap_rejects_snapshot_without_advancing_generation(tmp_path,
     store.close()
 
 
-def test_replica_row_cap_rolls_back_changes_that_cannot_fit(tmp_path, monkeypatch):
+def test_replica_row_cap_does_not_drop_existing_change_updates(tmp_path, monkeypatch):
     monkeypatch.setattr(rs, "MAX_ENTRIES_PER_ORIGIN", 1)
     store = rs.ReplicaStore(tmp_path / "r.sqlite3")
     store.touch_origin("o1", "Study", 1.0)
