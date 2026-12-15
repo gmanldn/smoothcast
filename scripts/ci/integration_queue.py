@@ -802,13 +802,16 @@ def integrate(number, apply, holder=None, *, wait=0.0, while_waiting=None):
     # executor also joins on exceptional exits; no worker survives this scope.
     run_advisory_reviews()
     started = _stage_elapsed(number, candidate, "identity", started, verdict)
+    # A red or pending identity result can be obsolete if develop advanced
+    # during hosted verification. Retry this PR in the same coordinator slot,
+    # rather than treating stale evidence as a permanent product failure.
+    if remote_base() != base:
+        raise StaleBase("develop advanced during hosted identity verification")
     if verdict == "fail":
         raise Refused("terminal hosted identity check failed; repair or rerun")
     if verdict != "pass":
         print(f"PR #{number}: waiting for exact-head hosted identity; retained {candidate[:12]}", flush=True)
         return False
-    if remote_base() != base:
-        raise StaleBase("develop advanced before merge")
     # No --auto or --admin: only this lane requests the immediate merge.
     # Pending mandatory checks retain this exact head for the next sweep.
     require_lease(holder)
