@@ -247,8 +247,15 @@ const document={createElement:()=>new Element()};
 const localStorage={getItem:()=>null,setItem(){}};
 let csrf="paired",youtubeSearchBusy=false,linkCapabilities={youtube_search:true,magnet_search:true};
 let linkStorageAvailable=true, calls=[],mode="empty",resolveOld;
-const updateLinkControls=()=>{},clock=()=>"",refresh=()=>{};
-async function post(url,{q}){
+let submissions=[],admission="reject",resolveSubmission,refreshes=0;
+const updateLinkControls=()=>{},clock=()=>"",refresh=()=>{refreshes++};
+async function post(url,body){
+  const {q}=body;
+  if(url==="/api/link-jobs"){
+    submissions.push(body);
+    if(admission==="reject")throw Error("Worker unavailable");
+    return new Promise(resolve=>{resolveSubmission=resolve});
+  }
   calls.push([url,q]);
   if(url.endsWith("youtube")){
     if(mode==="error")throw Error("provider failed");
@@ -273,6 +280,24 @@ const event=type=>input.dispatchEvent(new Event(type));
     assert.deepEqual(calls.map(c=>c[0]),expected);
     if(next==="hit"){
       assert.equal($("youtubeResults").children.length,1);
+      const add=$("youtubeResults").children[0].children[1].children[0];
+      linkCapabilities.youtube=false;linkStorageAvailable=false;
+      add.dispatchEvent(new Event("click"));await tick();
+      assert.equal(submissions.length,1);
+      assert.equal(submissions[0].url,"https://www.youtube.com/watch?v=abcdefghijk");
+      assert.equal($("youtubeSearchStatus").textContent,"Worker unavailable");
+      assert.equal(add.disabled,false);
+      assert.equal(add.textContent,"Retry add to Up Next");
+      admission="accept";
+      add.dispatchEvent(new Event("click"));add.dispatchEvent(new Event("click"));
+      assert.equal(submissions.length,2);
+      assert.equal(submissions[0].request_id,submissions[1].request_id);
+      assert.equal(add.disabled,true);
+      resolveSubmission({message:"Accepted"});await tick();
+      assert.equal(add.textContent,"Download requested");
+      assert.equal($("youtubeSearchStatus").textContent,"Accepted");
+      assert.equal(refreshes,1);
+      linkStorageAvailable=true;
       assert.equal($("magnetResults").querySelectorAll(".queue-item").length,1);
     }
   }
