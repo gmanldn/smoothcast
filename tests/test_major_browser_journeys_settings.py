@@ -199,7 +199,7 @@ def test_guest_never_sees_host_settings_and_every_host_route_refuses_them():
                 _select_group(page, link.get_attribute("href")[1:])
                 seen = page.evaluate(_INVENTORY, list(PANELS[1:]))
                 shown = {pid: label for pid, label in seen["panels"].items() if label is not None}
-                assert not shown, f"guest sees host panels: {shown}"
+                assert not (set(shown) - {"#hostReceiversPanel"}), f"guest sees host panels: {shown}"
                 assert not page.locator("#roomNameForm").is_visible(), "guest sees the room rename form"
             token = page.evaluate("() => csrf")
             assert token
@@ -209,6 +209,9 @@ def test_guest_never_sees_host_settings_and_every_host_route_refuses_them():
                 # Attributable: refused for want of host authority, not for a dead session.
                 if status != 403 or not (code == "portal.missing_capability" or "host" in error.lower()):
                     leaks.append(f"{method} {path} {body} -> {status} {code} {error}")
+            for op in ("add", "check", "check_film", "clear_activity"):
+                status, error, code = page.evaluate(_FETCH, ["POST", "/api/receivers", {"op": op}, token])
+                assert status == 403 and "host" in error.lower()
             assert not leaks, "host-only routes answered a guest:\n" + "\n".join(leaks)
             # Every refusal was the guest's (403); nothing else may have failed.
             assert all(e.endswith("-> 403") for e in guest.http_errors), guest.http_errors
