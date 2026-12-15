@@ -149,6 +149,26 @@ class AgentContextTests(unittest.TestCase):
         self.assertIn("Main — manual owner action only", stdout.getvalue())
         self.assertEqual(stderr.getvalue(), "")
 
+    def test_new_agents_receive_the_ci2_authority_before_legacy_release_notes(self):
+        root = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+        handbook = (ROOT / "docs/agents/README.md").read_text(encoding="utf-8")
+        workflow = (ROOT / "docs/agents/workflow.md").read_text(encoding="utf-8")
+        canonical = (ROOT / "docs/CANONICAL_TEST_SYSTEM.md").read_text(encoding="utf-8")
+        release = (ROOT / "docs/RELEASE_FLOW.md").read_text(encoding="utf-8")
+        self.assertLess(root.index("CI2 — mandatory first read"), root.index("## Transport"))
+        for document in (root, handbook, workflow, release):
+            self.assertIn("CANONICAL_TEST_SYSTEM.md", document)
+            self.assertIn("CI2", document)
+        for ring in ("Ring1", "Ring2", "Ring3"):
+            self.assertIn(ring, root)
+            self.assertIn(ring, canonical)
+        self.assertIn("Only passed runner snapshots certify candidates", root)
+        self.assertIn("Legacy latch, `test` and hosted CI are evidence only", root)
+        self.assertIn("owner-authorised runner `promote.py`", canonical)
+        self.assertIn("not agent instructions or release authority", release)
+        self.assertNotIn("review the qualified test candidate", release)
+        self.assertIn("Preserve all tests", canonical)
+
     def test_module_import_avoids_network_child_process_and_ui_modules(self):
         code = r'''
 import builtins
