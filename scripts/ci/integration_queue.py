@@ -21,7 +21,7 @@ import uuid
 
 import conflict_resolver
 import promotion_boundary
-from check_pr_identity import TestRemoval, validate
+from check_pr_identity import InvalidTestSource, TestRemoval, validate
 from check_version_history import RECOVERY_SUBJECT, recovery_version, validate_recovery, VersionHistoryError
 from tmp_clean import disk_hint
 from temp_base import configured_temp
@@ -711,7 +711,7 @@ def integrate(number, apply, holder=None, *, wait=0.0, while_waiting=None):
         require_current_runtime(base)
     try:
         candidate = prepare(base, head, branch)
-    except TestRemoval as exc:
+    except (InvalidTestSource, TestRemoval) as exc:
         if apply:
             _parked[number] = (base, head, str(exc)[:400])
             print(json.dumps(dict(event="repair_required", pr=number, base=base,
