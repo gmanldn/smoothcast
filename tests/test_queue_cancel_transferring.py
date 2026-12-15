@@ -398,3 +398,47 @@ def test_full_page_pending_link_cancel_survives_progress_repaints_and_polls():
 """
     program = "const SOURCE=" + __import__("json").dumps(source) + ";\n" + prelude + checks
     subprocess.run(["node", "-"], input=program, check=True, timeout=60, text=True)
+
+
+def test_failed_row_has_retry_and_remove_and_blocks_cross_clicks():
+    _node("""
+(async()=>{
+  queueLinkJobs=[{id:"abc",kind:"youtube",title:"Clip",stage:"failed",can_retry:true,can_remove:true}];
+  paintIncoming();
+  const [chip,retry,remove]=queue.children[0].children[1].children;
+  assert.equal(chip.textContent,"Failed");
+  assert.equal(retry.hidden,false);assert.equal(retry.textContent,"Retry");
+  assert.equal(remove.hidden,false);assert.equal(remove.textContent,"Remove");
+  assert.equal(remove.getAttribute("aria-label"),"Remove failed download of Clip");
+  let resolve;postImpl=()=>new Promise(r=>{resolve=r});
+  const done=remove.click();
+  assert.equal(remove.textContent,"Removing…");assert.equal(retry.disabled,true);
+  retry.click();remove.click();
+  assert.deepEqual(posts,[["/api/link-jobs/remove",{id:"abc"}]]);
+  resolve({message:"Failed download removed"});await done;
+  queueLinkJobs=[];paintIncoming();assert.equal(queue.children.length,0);
+  queueLinkJobs=[{id:"def",title:"Foreign",stage:"failed",can_retry:false,can_remove:false}];
+  paintIncoming();
+  assert.equal(queue.children[0].children[1].children[1].hidden,true);
+  assert.equal(queue.children[0].children[1].children[2].hidden,true);
+})().catch(e=>{console.error(e);process.exitCode=1});
+""")
+
+
+def test_failed_row_remove_error_restores_both_actions():
+    _node("""
+(async()=>{
+  queueLinkJobs=[{id:"abc",title:"Clip",stage:"failed",can_retry:true,can_remove:true}];
+  paintIncoming();
+  const [,retry,remove]=queue.children[0].children[1].children;
+  postImpl=async()=>{throw Error("Failed to save")};
+  await remove.click();
+  assert.equal(els.queueFeedback.textContent,"Failed to save");
+  assert.equal(remove.disabled,false);assert.equal(retry.disabled,false);
+  assert.equal(remove.textContent,"Remove");
+  postImpl=async()=>({message:"Retry accepted"});
+  await retry.click();
+  assert.equal(remove.disabled,true);
+  assert.deepEqual(posts,[["/api/link-jobs/remove",{id:"abc"}],["/api/link-jobs/retry",{id:"abc"}]]);
+})().catch(e=>{console.error(e);process.exitCode=1});
+""")

@@ -1426,9 +1426,9 @@ class _JobJournal:
                 interrupted, error = True, INTERRUPTED_MESSAGE
             elif stage not in TERMINAL:
                 stage = "failed"
-                error = "Interrupted by a room restart. Submit a new authorised request to retry."
+                error = "Interrupted by a room restart. The room host can retry or remove it."
             elif stage == "failed":
-                error = "Previous acquisition failed. Submit a new authorised request to retry."
+                error = "Previous acquisition failed. The room host can retry or remove it."
             job = _Job(ident, "", "", source, stage=stage, title=source.label, error=error,
                        interrupted=interrupted)
             size, digest, home = (record.get(k) for k in ("size", "sha256", "home"))
@@ -1578,7 +1578,7 @@ class LinkJobs:
             return self._enqueue(owner, source, request)
 
     @update_admission.shared.wrap(_update_draining)
-    def retry(self, owner: str, job_id: object) -> str:
+    def retry(self, owner: str, job_id: object, *, host: bool = False) -> str:
         """One explicit retry of a failed/cancelled row; never a second download.
 
         The canonical source is already stored privately, so no raw URL is needed.
@@ -1592,13 +1592,43 @@ class LinkJobs:
             if self._journal_error:
                 raise LinkError(503, "The SmoothCast computer could not save the download. Try again shortly.")
             job = self._jobs.get(job_id) if isinstance(job_id, str) else None
-            if job is None or (job.owner != owner and not _adoptable(job)):
+            if job is None or (job.owner != owner and not _adoptable(job)
+                               and not (host and not job.owner and job.stage == "failed")):
                 raise LinkError(404, "That download is not available to retry.")
             if job.stage not in {"failed", "cancelled"}:
                 raise LinkError(409, "Only a failed or cancelled download can be retried.")
             if not self.capabilities().get(job.source.kind):
                 raise LinkError(503, guest_messages.LINK_DOWNLOADS_UNAVAILABLE)
-            return self._enqueue(owner, job.source, job.request)
+            # A stale retry click must not requeue a successfully superseding attempt.
+            if job.stage == "failed":
+                latest = next(j for j in reversed(self._jobs.values()) if j.source == job.source)
+                if latest.id != job.id:
+                    return latest.id
+            return self._enqueue(owner, job.source, job.request or "retry-" + job.id)
+
+    @update_admission.shared.wrap(_update_draining)
+    def remove_failed(self, owner: str, job_id: object, *, host: bool = False) -> None:
+        """Forget a failed receipt only; never touch files or accepted queue entries."""
+        if not self.owner_active(owner):
+            raise LinkError(401, guest_messages.ACCESS_REMOVED)
+        with self._lock:
+            if self._closed or self._journal_error:
+                raise LinkError(503, "The room cannot save download changes. Try again shortly.")
+            job = self._jobs.get(job_id) if isinstance(job_id, str) else None
+            if job is None or (job.owner != owner and not (host and not job.owner)):
+                raise LinkError(404, "That download is not available.")
+            if job.stage != "failed":
+                raise LinkError(409, "Only a failed download can be removed here.")
+            previous_jobs = self._jobs.copy()
+            previous_requests = self._requests.copy()
+            del self._jobs[job.id]
+            for key, value in tuple(self._requests.items()):
+                if value == job.id:
+                    del self._requests[key]
+            if not self._save():
+                self._jobs, self._requests = previous_jobs, previous_requests
+                raise LinkError(503, "The failed download could not be removed. Try again shortly.")
+            self._revision += 1
 
     def _enqueue(self, owner: str, source: Source, request: str) -> str:
         """Caller holds _lock: create or join the one attempt for *source*."""
@@ -1853,7 +1883,7 @@ class LinkJobs:
             pass
         return None
 
-    def snapshot(self, owner=None):
+    def snapshot(self, owner=None, *, host: bool = False):
         # Checked outside _lock: the session authority has its own lock.
         adopter = isinstance(owner, str) and bool(owner) and bool(self.owner_active(owner))
         with self._lock:
@@ -1867,8 +1897,9 @@ class LinkJobs:
                      "executor": "room host", "interrupted": j.interrupted and j.stage == "cancelled",
                      "cancelling": j.cancel.is_set() and j.stage not in TERMINAL,
                      "can_cancel": bool(j.owner) and j.owner == owner and j.stage not in TERMINAL | {"queueing"},
-                     "can_retry": bool(owner) and ((j.owner == owner and j.stage in {"failed", "cancelled"})
-                                                   or (adopter and _adoptable(j)))}
+                     "can_retry": adopter and ((j.owner == owner and j.stage in {"failed", "cancelled"})
+                                               or _adoptable(j) or (host and not j.owner and j.stage == "failed")),
+                     "can_remove": adopter and j.stage == "failed" and (j.owner == owner or (host and not j.owner))}
                     for j in self._jobs.values()]
 
     def revision(self):

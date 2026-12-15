@@ -225,6 +225,17 @@
         ],
         "type": "object"
       },
+      "LinkRemove": {
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
       "LinkRetry": {
         "properties": {
           "id": {
@@ -1525,6 +1536,50 @@
         ]
       }
     },
+    "/api/link-jobs/remove": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LinkRemove"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "csrf": []
+          }
+        ],
+        "summary": "Remove an authorised failed acquisition receipt",
+        "tags": [
+          "acquisition"
+        ]
+      }
+    },
     "/api/link-jobs/retry": {
       "post": {
         "requestBody": {
@@ -1563,7 +1618,7 @@
             "csrf": []
           }
         ],
-        "summary": "Retry a failed or cancelled acquisition you own",
+        "summary": "Retry an authorised failed or cancelled acquisition",
         "tags": [
           "acquisition"
         ]

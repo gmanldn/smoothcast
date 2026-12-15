@@ -87,8 +87,10 @@ PATHS: dict[str, dict] = {
                                    csrf=True, method_body="LinkStart", tag="acquisition")},
     "/api/link-jobs/cancel": {"post": _op("Cancel your pending or downloading acquisition",
                                           csrf=True, method_body="LinkCancel", tag="acquisition")},
-    "/api/link-jobs/retry": {"post": _op("Retry a failed or cancelled acquisition you own",
+    "/api/link-jobs/retry": {"post": _op("Retry an authorised failed or cancelled acquisition",
                                          csrf=True, method_body="LinkRetry", tag="acquisition")},
+    "/api/link-jobs/remove": {"post": _op("Remove an authorised failed acquisition receipt",
+                                          csrf=True, method_body="LinkRemove", tag="acquisition")},
     "/api/action": {"post": _op(
         "Transport and queue commands (play_pause, stop, seek, volume, next, previous, "
         "queue_play, queue_remove, queue_move, queue_next, queue_clear, queue_vote, "
@@ -447,6 +449,8 @@ SCHEMAS = {
     "LinkCancel": {"type": "object", "required": ["id"], "properties": {
         "id": {"type": "string"}}},
     "LinkRetry": {"type": "object", "required": ["id"], "properties": {
+        "id": {"type": "string"}}},
+    "LinkRemove": {"type": "object", "required": ["id"], "properties": {
         "id": {"type": "string"}}},
     "PoolAction": {"type": "object", "required": ["action", "id"], "properties": {
         "action": {"type": "string", "enum": ["ask", "dismiss", "play", "want", "unwant", "remove"]},
