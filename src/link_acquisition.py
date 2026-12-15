@@ -1593,7 +1593,7 @@ class LinkJobs:
                 raise LinkError(503, "The SmoothCast computer could not save the download. Try again shortly.")
             job = self._jobs.get(job_id) if isinstance(job_id, str) else None
             if job is None or (job.owner != owner and not _adoptable(job)
-                               and not (host and job.stage == "failed")):
+                               and not (host and not job.owner and job.stage == "failed")):
                 raise LinkError(404, "That download is not available to retry.")
             if job.stage not in {"failed", "cancelled"}:
                 raise LinkError(409, "Only a failed or cancelled download can be retried.")
@@ -1615,7 +1615,7 @@ class LinkJobs:
             if self._closed or self._journal_error:
                 raise LinkError(503, "The room cannot save download changes. Try again shortly.")
             job = self._jobs.get(job_id) if isinstance(job_id, str) else None
-            if job is None or (job.owner != owner and not host):
+            if job is None or (job.owner != owner and not (host and not job.owner)):
                 raise LinkError(404, "That download is not available.")
             if job.stage != "failed":
                 raise LinkError(409, "Only a failed download can be removed here.")
@@ -1898,8 +1898,8 @@ class LinkJobs:
                      "cancelling": j.cancel.is_set() and j.stage not in TERMINAL,
                      "can_cancel": bool(j.owner) and j.owner == owner and j.stage not in TERMINAL | {"queueing"},
                      "can_retry": adopter and ((j.owner == owner and j.stage in {"failed", "cancelled"})
-                                               or _adoptable(j) or (host and j.stage == "failed")),
-                     "can_remove": adopter and j.stage == "failed" and (j.owner == owner or host)}
+                                               or _adoptable(j) or (host and not j.owner and j.stage == "failed")),
+                     "can_remove": adopter and j.stage == "failed" and (j.owner == owner or (host and not j.owner))}
                     for j in self._jobs.values()]
 
     def revision(self):
