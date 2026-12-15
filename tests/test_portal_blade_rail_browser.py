@@ -38,7 +38,15 @@ def test_blade_rail_fills_height_without_covering_tagline():
             tagline.wait_for(state="visible")
             rail = nav.bounding_box()
             tag = tagline.bounding_box()
-            assert tag["x"] >= rail["x"] + rail["width"] - 1
+            masthead = page.locator("#appBar").bounding_box()
+            logo = page.locator("#appBar h1").bounding_box()
+            assert tagline.count() == 1
+            assert page.locator("#appBar .site-tagline").count() == 1
+            assert page.locator("main .site-tagline").count() == 0
+            assert tag["x"] >= logo["x"] + logo["width"] - 1
+            assert tag["y"] >= masthead["y"] - 1
+            assert tag["y"] + tag["height"] <= rail["y"] + 1
+            assert tag["x"] + tag["width"] <= masthead["x"] + masthead["width"] + 1
             assert abs(rail["y"] + rail["height"] - 900) <= 2
             boxes = [link.bounding_box() for link in links.all()]
             assert len(boxes) >= 7
