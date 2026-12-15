@@ -141,7 +141,7 @@ def _show(page, pane: str) -> dict:
 
 
 @pytest.mark.parametrize("scheme", ["dark", "light"])
-def test_each_pane_renders_the_blue_frame_cap_and_title_style(rooms, scheme):
+def test_each_pane_renders_the_blue_frame_cap_and_heading(rooms, scheme):
     page = rooms(scheme)
     try:
         for pane in PANES:
