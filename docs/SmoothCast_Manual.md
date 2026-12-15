@@ -164,7 +164,7 @@ Uploads land in private staging with a free-space reserve. A full disk, a change
 
 Sources: docs/WEB_TRANSFER_JOURNEY.md; docs/UPLOAD_ARCHITECTURE.md; src/portal_uploads.py
 
-### Find something to play
+### Find & Play
 
 *Your own shared collection comes first. One explicit search can fall back to external catalogues.*
 

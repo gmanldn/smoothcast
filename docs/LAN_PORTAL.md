@@ -237,7 +237,7 @@ the same position. Seeking a converted stream restarts it at the new position.
 
 ### Search YouTube from Find (#593)
 
-Enter a song, artist or video title in **Find something to play** and select
+Enter a song, artist or video title in **Find & Play** and select
 **Search YouTube**. House results remain separate; typing alone does not send
 a query to YouTube. Up to ten single-video results show the title, channel and
 duration when known. Confirm that you are authorised to acquire the media and

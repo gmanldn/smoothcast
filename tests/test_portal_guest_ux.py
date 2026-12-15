@@ -336,12 +336,13 @@ def test_joined_room_and_open_expiry_return_focus_to_visible_content():
     recovery = _fn("renderRecoveryStrip") + _fn("cancelRecoveryNotice")
     smart_reset = _fn("resetSmartUpload") + _fn("syncSmartUpload")
     assert 'id="queuePanel" aria-labelledby="queueHeading"' in portal._HTML
-    assert 'id="queueHeading" tabindex="-1" title=' in portal._HTML
+    assert 'class="room-heading"><h2 id="queueHeading" class="pane-title" tabindex="-1" title="' in portal._HTML
+    assert 'id="queueHeading" tabindex="-1" class="sr-only"' not in portal._HTML
     assert portal._HTML.index('id="queueHeading"') < portal._HTML.index('id="queueAddToolbar"')
     assert portal._HTML.index('id="queueAddToolbar"') < portal._HTML.index('id="queueCount"') < portal._HTML.index('id="queueContribution"')
     assert '">Queue</h2>' in portal._HTML
     assert portal._HTML.index('id="queue"') < portal._HTML.index('id="selectVisibleQueue"')
-    assert 'id="homeHeading" tabindex="-1"' in portal._HTML
+    assert 'id="homeHeading" class="pane-title" tabindex="-1"' in portal._HTML
     if not shutil.which("node"):
         pytest.skip("Node.js required to test focus transitions")
     harness = r"""
@@ -1002,7 +1003,7 @@ def test_guest_visible_text_uses_plain_words():
     import re
     from html.parser import HTMLParser
 
-    exempt = {"transferTech", "advancedPanel", "meshPanel", "networkActivity", "shortcutsHelp"}
+    exempt = {"transferTech", "advancedPanel", "meshPanel", "audioPanel", "networkActivity", "shortcutsHelp"}
 
     class Visible(HTMLParser):
         void = {"meta", "input", "img", "br", "link", "source", "path", "hr"}

@@ -66,7 +66,7 @@ def test_home_is_the_default_dashboard_pane_with_unique_ids():
             if a.get("href") == "#queuePanel"] == [("#queuePanel", "Queue")]
     assert page.tags["homeHeading"] == "h2"
     assert '<a href="#playback">Now Playing</a>' not in portal._HTML
-    assert 'id="homeHeading" tabindex="-1"' in portal._HTML
+    assert 'id="homeHeading" class="pane-title" tabindex="-1"' in portal._HTML
 
 
 def test_home_pane_has_a_nav_entry_and_the_four_workflow_actions():

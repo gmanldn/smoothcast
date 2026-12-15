@@ -156,8 +156,8 @@ def test_find_and_now_playing_have_exclusive_full_width_blades():
             '#dashboard[data-room-blade]>#meshPanel'
             '{grid-column:1/-1}') in html
     assert '#dashboard[data-room-blade]>#queuePanel{grid-column:1/-1}' in html
-    assert 'id="findHeading" tabindex="-1"' in html
-    assert 'id="roomSettingsHeading" tabindex="-1"' in html
+    assert 'id="findHeading" class="pane-title" tabindex="-1"' in html
+    assert 'id="roomSettingsHeading" class="pane-title" tabindex="-1"' in html
     assert 'id="localLiveHeading" tabindex="-1"' in html
     assert 'syncRoomBlade();\n    lastNavigatedHash=location.hash;\n    window.scrollTo' in html
     if not shutil.which("node"):

@@ -22,6 +22,7 @@ CSS = """
 #queuePanel .queue-add-meta{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:var(--sc-space-xs);min-width:0}
 #queuePanel #queueCount{font-size:.82rem;font-weight:650;font-variant-numeric:tabular-nums}
 #queuePanel #queueCount:empty{display:none}
+#queuePanel:has(#queueHeading:focus-visible) #queue{outline:3px solid var(--focus);outline-offset:2px}
 #queuePanel [data-queue-id]>div:first-child{grid-template-columns:44px 2.4rem minmax(0,1fr);column-gap:6px}
 #queuePanel [data-queue-id]>div:first-child>strong,#queuePanel [data-queue-id]>div:first-child>.muted,#queuePanel [data-queue-id]>div:first-child>.chip{grid-column:3}
 #queuePanel [data-queue-id] .queue-position{grid-column:2;grid-row:1/3;align-self:center;justify-self:center;margin:0;padding:2px 3px;background:none;font-weight:650;font-size:.8rem}
@@ -424,19 +425,23 @@ CSS += r"""
   padding:var(--sc-space-sm) 0;border:0;background:none;box-shadow:none
 }
 #dashboard #roomIdentityPrefix{flex:none;font-size:1rem;font-weight:400;color:var(--on-nav);white-space:nowrap}
-/* Shared title typography applied last. Keep the Live geometry. */
+# Shared title typography applied last. Keep the Live geometry.
 #dashboard #homePanel #homeHeading{margin:0;min-width:0;line-height:1.2;overflow-wrap:anywhere}
-/* Keep screen-reader heading focus on join/navigation without painting a box around static text.
-   The interactive rename link retains its own visible keyboard focus indicator. */
-#dashboard #homePanel #homeHeading:focus{outline:none}
-/* Static pane headings are programmatic landmarks, not interactive controls. */
-#dashboard>section h2[tabindex="-1"]:focus{outline:none}
+/* One pane-title style: the Live room name is the reference. Every pane header and the
+   navigation labels (smaller) share this weight, colour and glow; only the size differs. */
+:root{--pane-title-glow:0 0 1px var(--room-glow),0 0 6px var(--room-glow),0 0 14px color-mix(in srgb,var(--room-glow) 55%,transparent)}
+#dashboard h2.pane-title{margin:0;min-width:0;font-size:clamp(1.15rem,2.4vw,1.55rem);font-weight:850;line-height:1.2;letter-spacing:normal;text-transform:none;overflow-wrap:anywhere;
+  color:var(--text);text-shadow:var(--pane-title-glow)}
+#dashboard section>.room-heading h2.pane-title{margin:0}
+/* Programmatic headings stay unboxed; the rename link keeps its visible keyboard focus. */
+#dashboard #homePanel #homeHeading:focus,#dashboard>section h2[tabindex="-1"]:focus,#dashboard h2.pane-title:focus{outline:none}
 #dashboard #roomRenameLink{position:absolute;inset:0;display:block;border-radius:inherit;cursor:pointer;text-decoration:none}
 #dashboard #roomRenameLink[hidden]{display:none}
 #dashboard #roomRenameLink:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
 #dashboard #homePanel .home-lead{min-width:0;overflow-wrap:anywhere}
 @media(prefers-contrast:more),(forced-colors:active){
- #dashboard #homePanel #homeHeading{text-shadow:none;text-decoration:underline;text-underline-offset:.2em}
+ #dashboard h2.pane-title,#dashboard nav a{text-shadow:none}
+ #dashboard h2.pane-title{text-decoration:underline;text-underline-offset:.2em}
 }
 """
 
@@ -485,3 +490,14 @@ CSS += r"""
 
 # Shared pane typography after every layout and queue style.
 CSS += PANE_IDENTITY_CSS
+
+
+# Navigation labels wear the same title style, smaller, so every button keeps its size.
+CSS += r"""
+#dashboard nav a{font-size:1.05rem;font-weight:850;letter-spacing:normal;color:var(--text);text-shadow:var(--pane-title-glow)}
+#dashboard nav a:hover,#dashboard nav a[aria-current="page"]{color:var(--text);font-weight:850}
+@media(max-width:760px){#dashboard nav a{font-size:1rem}}
+@media(min-width:1100px){#dashboard>nav a{font-size:clamp(.82rem,1vw,.9rem)}}
+@media(prefers-contrast:more){#dashboard nav a{text-shadow:none}}
+@media(forced-colors:active){#dashboard nav a{text-shadow:none;color:CanvasText}}
+"""

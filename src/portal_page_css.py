@@ -551,7 +551,6 @@ input[type="file"]::file-selector-button{font:inherit;font-weight:650;min-height
 /* Live pane. */
 #homePanel>*{margin:0}
 #homePanel>.room-heading{margin:10px 2px 0;align-items:baseline}
-#dashboard #homePanel #homeHeading{font-size:clamp(1.6rem,4vw,2.1rem);font-weight:800;letter-spacing:-.04em}
 #dashboard #homePanel #glance{grid-template-columns:repeat(2,minmax(0,1fr));gap:0;margin:0;overflow:hidden;border:var(--hair);border-radius:var(--r-md);background:var(--card)}
 #dashboard #homePanel #glance .glance-tile{margin:-1px 0 0 -1px;padding:var(--sc-space-md) var(--sc-space-lg);border:0;border-top:var(--hair);border-left:var(--hair);border-radius:0;background:transparent}
 #homePanel .glance-label{font-size:.68rem;letter-spacing:.08em;color:var(--dim)}

@@ -1,0 +1,320 @@
+"""One pane-title style (#6850): the Live room name's look on every pane header and, smaller, on the menu.
+
+Static checks read the served page and CSS; the browser checks (SMOOTHCAST_BROWSER_SMOKE-style
+Playwright, skipped when Chromium is missing) read computed styles and measure the real buttons.
+"""
+from __future__ import annotations
+
+from html.parser import HTMLParser
+from pathlib import Path
+import re
+import sys
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+import portal
+import portal_page_finish_css as finish
+import ui_tokens
+from test_portal_live_external import ExternalRoom, sync_playwright
+
+HTML = portal._page().decode("utf-8")   # fully assembled page, every pane module included
+SRC = Path(__file__).resolve().parents[1] / "src"
+
+# Pane panel id -> its header id. Live's header is the room name itself.
+PANES = {
+    "homePanel": "homeHeading", "queuePanel": "queueHeading", "mediaPanel": "mediaHeading",
+    "audioPanel": "audioHeading", "videoPanel": "videoHeading", "peoplePanel": "peopleHeading",
+    "findPanel": "findHeading", "meshPanel": "meshTitle", "advancedPanel": "roomSettingsHeading",
+    "screensPanel": "screensPanelHeading",
+}
+
+
+class _Headings(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.h2: dict[str, dict] = {}
+        self._open: str | None = None
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if tag == "h2" and a.get("id"):
+            self._open = a["id"]
+            self.h2[self._open] = {"class": (a.get("class") or "").split(), "text": ""}
+
+    def handle_data(self, data):
+        if self._open:
+            self.h2[self._open]["text"] += data
+
+    def handle_endtag(self, tag):
+        if tag == "h2":
+            self._open = None
+
+
+def _headings() -> dict[str, dict]:
+    parser = _Headings()
+    parser.feed(HTML)
+    return parser.h2
+
+
+def _rule(selector: str) -> str:
+    match = re.search(re.escape(selector) + r"\s*\{([^}]*)\}", finish.CSS)
+    assert match, selector
+    return match.group(1)
+
+
+# ---------------------------------------------------------------- markup
+
+@pytest.mark.parametrize("panel,heading", sorted(PANES.items()))
+def test_every_pane_has_a_pane_title_header(panel, heading):
+    found = _headings()
+    assert heading in found, f"{panel} has no <h2 id={heading}>"
+    assert "pane-title" in found[heading]["class"]
+    assert f'id="{panel}" aria-labelledby="{heading}"' in HTML or f'id="{panel}"' in HTML
+    assert found[heading]["text"].strip()
+
+
+def test_every_nav_pane_is_covered_by_the_title_table():
+    for item in ui_tokens.ROOM_SECTIONS:
+        web = item.get("web")
+        if web and item.get("web_nav", True) is not False:
+            assert web in PANES, f"{web} needs a pane-title header"
+
+
+def test_find_pane_is_titled_find_and_play_everywhere():
+    assert _headings()["findHeading"]["text"].strip() == "Find & Play"
+    for path in SRC.glob("*.py"):
+        assert "Find something to play" not in path.read_text(encoding="utf-8"), path.name
+    docs = SRC.parent / "docs"
+    for name in ("SmoothCast_Manual.md", "LAN_PORTAL.md"):
+        assert "Find something to play" not in (docs / name).read_text(encoding="utf-8"), name
+
+
+def test_queue_title_is_visible_and_leads_the_pane():
+    found = _headings()["queueHeading"]
+    assert "sr-only" not in found["class"] and found["text"].strip() == "Queue"
+    assert HTML.index('id="queueHeading"') < HTML.index('id="queueAddToolbar"')
+    assert HTML.index('id="queuePanel"') < HTML.index('id="queueHeading"')
+
+
+def test_room_name_keeps_its_identity_markup():
+    assert '<span id="roomIdentityPrefix">In Room:</span><h2 id="homeHeading" class="pane-title"' in HTML
+    assert 'id="roomRenameLink"' in HTML
+
+
+def test_sub_sections_are_not_pane_titles():
+    found = _headings()
+    for sub in ("playbackHeading", "localLiveHeading"):
+        assert "pane-title" not in found[sub]["class"], sub
+
+
+# ---------------------------------------------------------------- CSS
+
+def test_one_shared_rule_defines_weight_colour_and_glow():
+    rule = _rule("#dashboard h2.pane-title")
+    assert int(re.search(r"font-weight:(\d+)", rule).group(1)) >= 700
+    assert "color:var(--text)" in rule and "text-shadow:var(--pane-title-glow)" in rule
+    assert "var(--room-glow)" in finish.CSS.split("--pane-title-glow:", 1)[1].split("}", 1)[0]
+
+
+def test_menu_uses_the_same_weight_colour_glow_at_a_smaller_size():
+    title = _rule("#dashboard h2.pane-title")
+    menu = re.search(r"#dashboard nav a\{font-size:([\d.]+)rem;font-weight:(\d+);[^}]*\}", finish.CSS)
+    assert menu, "menu rule missing"
+    assert menu.group(2) == re.search(r"font-weight:(\d+)", title).group(1)
+    assert "color:var(--text)" in menu.group(0) and "text-shadow:var(--pane-title-glow)" in menu.group(0)
+    assert float(menu.group(1)) <= 1.1                      # a menu label, never a title-sized one
+    assert "1.15rem" in title                               # title floor stays larger than any menu size
+
+
+def test_selected_and_hovered_menu_labels_keep_the_title_colour():
+    assert 'nav a:hover,#dashboard nav a[aria-current="page"]{color:var(--text);font-weight:850}' in finish.CSS
+
+
+def test_menu_geometry_rules_are_untouched_by_the_style():
+    block = finish.CSS.split("# Navigation labels wear", 1)[-1] if "# Navigation labels wear" in finish.CSS else finish.CSS[-900:]
+    for forbidden in ("padding", "min-height", "width", "height", "flex"):
+        assert forbidden not in re.search(r"#dashboard nav a\{[^}]*\}", block).group(0), forbidden
+
+
+def test_forced_colors_and_high_contrast_drop_the_glow():
+    assert "@media(forced-colors:active){#dashboard nav a{text-shadow:none;color:CanvasText}}" in finish.CSS
+    assert "@media(prefers-contrast:more){#dashboard nav a{text-shadow:none}}" in finish.CSS
+    # both overrides come after the rules they beat, so source order cannot undo them
+    assert finish.CSS.index("@media(prefers-contrast:more){#dashboard nav a{text-shadow:none}}") > finish.CSS.index("text-shadow:var(--pane-title-glow)}\n#dashboard nav a")
+    tail = finish.CSS[finish.CSS.index("#roomRenameLink:focus-visible"):]
+    assert "prefers-contrast:more" in tail and "#dashboard h2.pane-title,#dashboard nav a{text-shadow:none}" in tail
+    assert "text-decoration:underline" in tail
+
+
+def test_title_focus_draws_no_box_and_rename_focus_still_does():
+    assert _rule("#dashboard h2.pane-title:focus") == "outline:none"
+    assert "outline:3px solid var(--focus)" in _rule("#dashboard #roomRenameLink:focus-visible")
+
+
+def test_glow_token_exists_for_both_schemes():
+    import design_tokens as dt
+    for scheme in ("dark", "light"):
+        assert dt.SCHEMES[scheme]["room_glow"].startswith("#")
+    assert "--room-glow" in dt.css()
+
+
+# ---------------------------------------------------------------- browser
+
+# Menu buttons measured on develop before the change (width, height), 900 px tall viewport.
+STRIP = {
+    390: [84, 104, 101, 98, 96, 98, 86, 95, 117],
+    768: [88, 109, 106, 103, 101, 102, 89, 99, 123],
+}
+ORDER = ["homePanel", "queuePanel", "mediaPanel", "audioPanel", "videoPanel", "peoplePanel", "findPanel", "meshPanel", "advancedPanel"]
+
+
+@pytest.fixture(scope="module")
+def browser():
+    if sync_playwright is None:
+        pytest.skip("Playwright is not installed")
+    with sync_playwright() as pw:
+        try:
+            instance = pw.chromium.launch()
+        except Exception as exc:  # noqa: BLE001
+            pytest.skip(f"Chromium is not installed: {exc}")
+        yield instance
+        instance.close()
+
+
+@pytest.fixture()
+def room_page(browser):
+    room = ExternalRoom()
+    opened = []
+
+    def open_page(width=1180, scheme="dark"):
+        context = browser.new_context(viewport={"width": width, "height": 900}, color_scheme=scheme)
+        page = context.new_page()
+        errors: list[str] = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.goto(f"http://{room.rig.host}/", wait_until="domcontentloaded")
+        page.locator("#name").fill("Owner")
+        page.locator("#loginForm button").click()
+        page.locator("#dashboard").wait_for()
+        page.evaluate("document.fonts.ready")
+        opened.append((context, errors))
+        return page
+
+    yield open_page
+    for context, errors in opened:
+        context.close()
+        assert not errors, errors
+    room.close()
+
+
+LOOK = """(id) => { const n = document.getElementById(id), s = getComputedStyle(n);
+  return {weight: s.fontWeight, color: s.color, shadow: s.textShadow, size: parseFloat(s.fontSize),
+          transform: s.textTransform, visible: n.getClientRects().length > 0}; }"""
+MENU_LOOK = """(href) => { const n = document.querySelector('#dashboard nav a[href="' + href + '"]'), s = getComputedStyle(n);
+  return {weight: s.fontWeight, color: s.color, shadow: s.textShadow, size: parseFloat(s.fontSize)}; }"""
+
+
+@pytest.mark.parametrize("scheme", ["dark", "light"])
+@pytest.mark.parametrize("width", [390, 1180])
+def test_every_pane_header_wears_the_room_name_style(room_page, width, scheme):
+    page = room_page(width, scheme)
+    ref = page.evaluate(LOOK, "homeHeading")
+    assert ref["shadow"] != "none" and int(ref["weight"]) >= 700, ref   # the reference really glows
+    for panel in ORDER:
+        page.locator(f'#dashboard nav a[href="#{panel}"]').click()
+        heading = PANES[panel]
+        page.wait_for_function("id => { const n = document.getElementById(id); return n && n.getClientRects().length > 0; }", arg=heading)
+        page.wait_for_function(  # the page eases weight/colour in; read the settled style
+            "([id, weight]) => getComputedStyle(document.getElementById(id)).fontWeight === weight",
+            arg=[heading, ref["weight"]], timeout=5000)
+        look = page.evaluate(LOOK, heading)
+        assert look["visible"], panel
+        assert (look["weight"], look["color"], look["shadow"], look["transform"]) == \
+               (ref["weight"], ref["color"], ref["shadow"], ref["transform"]), (panel, look, ref)
+        assert abs(look["size"] - ref["size"]) < 0.5, (panel, look, ref)
+
+
+@pytest.mark.parametrize("scheme", ["dark", "light"])
+@pytest.mark.parametrize("width", [390, 768, 1180])
+def test_menu_labels_use_the_same_style_but_smaller(room_page, width, scheme):
+    page = room_page(width, scheme)
+    ref = page.evaluate(LOOK, "homeHeading")
+    for panel in ORDER:
+        look = page.evaluate(MENU_LOOK, f"#{panel}")
+        assert (look["weight"], look["color"], look["shadow"]) == (ref["weight"], ref["color"], ref["shadow"]), (panel, look, ref)
+        assert look["size"] < ref["size"], (panel, look, ref)
+
+
+@pytest.mark.parametrize("scheme", ["dark", "light"])
+def test_selected_menu_label_keeps_the_title_colour(room_page, scheme):
+    page = room_page(1180, scheme)
+    ref = page.evaluate(LOOK, "homeHeading")
+    page.locator('#dashboard nav a[href="#audioPanel"]').click()
+    page.wait_for_function("() => document.querySelector('#dashboard nav a[href=\"#audioPanel\"]').getAttribute('aria-current') === 'page'")
+    assert page.evaluate(MENU_LOOK, "#audioPanel")["color"] == ref["color"]
+
+
+@pytest.mark.parametrize("width", [390, 768, 1100, 1180, 1440])
+def test_menu_buttons_do_not_change_size(room_page, width):
+    page = room_page(width)
+    boxes = page.evaluate("""() => [...document.querySelectorAll('#dashboard nav a')].filter(a => a.getClientRects().length)
+        .map(a => { const r = a.getBoundingClientRect(); return [a.getAttribute('href').slice(1), r.width, r.height]; })""")
+    assert [b[0] for b in boxes] == ORDER
+    if width in STRIP:
+        for (panel, w, h), was in zip(boxes, STRIP[width]):
+            assert abs(w - was) <= 2 and abs(h - 44) < 0.5, (panel, w, h, was)
+    else:   # side rail: fixed 136 px column, buttons fill it exactly as before
+        for panel, w, h in boxes:
+            assert abs(w - 119) < 1.5 and abs(h - 89) < 1.5, (panel, w, h)
+
+
+@pytest.mark.parametrize("width", [390, 1180])
+def test_menu_labels_never_overflow_their_buttons(room_page, width):
+    page = room_page(width)
+    bad = page.evaluate("""() => [...document.querySelectorAll('#dashboard nav a')].filter(a => a.getClientRects().length && a.scrollWidth > a.clientWidth + 1)
+        .map(a => a.getAttribute('href'))""")
+    assert bad == []
+
+
+@pytest.mark.parametrize("width", [320, 390, 768, 1180])
+def test_titles_fit_without_sideways_scroll(room_page, width):
+    page = room_page(width)
+    for panel in ORDER:
+        page.locator(f'#dashboard nav a[href="#{panel}"]').click()
+        page.wait_for_function("id => document.getElementById(id).getClientRects().length > 0", arg=PANES[panel])
+        assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1"), (panel, width)
+
+
+def test_find_pane_shows_find_and_play(room_page):
+    page = room_page()
+    page.locator('#dashboard nav a[href="#findPanel"]').click()
+    page.wait_for_function("() => document.getElementById('findHeading').getClientRects().length > 0")
+    assert page.locator("#findHeading").text_content() == "Find & Play"
+    assert page.locator('#dashboard nav a[href="#findPanel"]').text_content().strip() == "Find"
+
+
+def test_high_contrast_and_forced_colours_drop_the_glow(browser):
+    room = ExternalRoom()
+    try:
+        for kwargs in ({"contrast": "more"}, {"forced_colors": "active"}):
+            context = browser.new_context(viewport={"width": 1180, "height": 900}, **kwargs)
+            page = context.new_page()
+            page.goto(f"http://{room.rig.host}/", wait_until="domcontentloaded")
+            page.locator("#name").fill("Owner")
+            page.locator("#loginForm button").click()
+            page.locator("#dashboard").wait_for()
+            assert page.evaluate(LOOK, "homeHeading")["shadow"] == "none", kwargs
+            assert page.evaluate(MENU_LOOK, "#audioPanel")["shadow"] == "none", kwargs
+            context.close()
+    finally:
+        room.close()
+
+
+def test_keyboard_focus_on_a_title_draws_no_box_but_menu_focus_does(room_page):
+    page = room_page()
+    page.locator('#dashboard nav a[href="#audioPanel"]').click()
+    page.evaluate("document.getElementById('audioHeading').focus()")
+    assert page.evaluate("getComputedStyle(document.getElementById('audioHeading')).outlineStyle") == "none"
+    page.keyboard.press("Shift+Tab")
+    page.locator('#dashboard nav a[href="#audioPanel"]').focus()
+    assert page.evaluate("document.activeElement.getAttribute('href')") == "#audioPanel"
