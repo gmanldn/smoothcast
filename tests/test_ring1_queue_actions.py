@@ -485,6 +485,7 @@ INFLIGHT_SNAPSHOT_LOSS = r"""
     // Even a direct action call may not bypass the renderer's disabled state.
     const competing=actOnQueueLink({id,verb:verb==="remove"?"retry":"remove"});
     const requests=posts.slice(before);
+    if(requests.length!==1||!fenced)throw Error("Duplicate or unfenced acquisition action");
     reject(Error("Synthetic lost response"));await done;await competing;
     const enabled=visible().length>0&&visible().every(b=>!b.disabled);
     postImpl=async()=>({message:"Accepted"});
