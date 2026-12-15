@@ -126,6 +126,7 @@ def test_reviewed_all_pane_visual_contract(tmp_path):
     # Committed geometry/colour contract is mandatory from day one. PNG review
     # bootstrap is explicit, never a claimed comparison pass. Once even one
     # approved PNG is present the entire set is mandatory and no auto-update.
+    gallery.verify_reviewed_baselines()
     required = gallery.pixel_review_required(gallery.BASELINES, gallery.contract())
     ok, lines = gallery.check_dir(gallery.BASELINES, out, out / "diffs") if required else (False, [])
     status = {"sha": os.environ.get("GITHUB_SHA", "local-unverified"),

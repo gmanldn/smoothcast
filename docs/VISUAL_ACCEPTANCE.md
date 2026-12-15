@@ -29,3 +29,26 @@ is failure. No command rewrites committed baselines. Pixel capture should be
 performed on a consistent Ubuntu/Chromium/font environment; if renderer drift
 occurs, investigate and review rather than silently accept. Full-page and
 GTK captures are outside this first-viewport web scope.
+
+
+## Reviewed baseline integrity (#7553)
+
+The gallery now retains the original scenarios plus 12 authenticated Audio
+host/guest captures (1672×941, 820×900, 390×844, both themes). Use the complete
+`room_names()` inventory rather than the historical screenshot count above.
+
+On explicit owner approval, commit the full required PNG inventory and
+`tests/visual_baselines/approval.json` atomically with the approved contract.
+The JSON has schema 1, an `owner_approval` reference to the actual review
+decision, the exact reviewed 40-hex `candidate_sha`, and a `sha256` mapping
+from every required PNG filename to its lowercase 64-hex digest. Do not invent
+approval or derive it from current implementation. Missing, replaced, extra or
+symlinked images, missing/invalid manifest, and scenario changes invalidate
+comparison. Ring1 checks the committed inventory; the browser and CLI gates
+recheck before comparison. Capture-only still creates unapproved candidates.
+
+This is an integrity/audit fence, not authentication: editing the manifest and
+images together or deleting the entire evidence set and downgrading status
+requires a separate base-vs-head owner-authorisation gate. Pending review with
+no evidence remains unverified, not release acceptance. Do not mark approval
+until the owner has actually approved the reference.
