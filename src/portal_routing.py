@@ -88,6 +88,7 @@ ROUTES: tuple[Route, ...] = (
     _post("/api/link-jobs", "link_jobs", throttle="mutation", body_schema="LinkStart"),
     _post("/api/link-jobs/cancel", "link_jobs_cancel", throttle="mutation", body_schema="LinkCancel"),
     _post("/api/link-jobs/retry", "link_jobs_retry", throttle="mutation", body_schema="LinkRetry"),
+    _post("/api/link-jobs/remove", "link_jobs_remove", throttle="mutation", body_schema="LinkRemove"),
     _get("/api/mesh", "mesh", throttle="read"),
     _get("/api/mesh/events", "mesh_events"),
     _get("/api/mesh/heartbeat", "mesh_heartbeat", throttle="read"),
