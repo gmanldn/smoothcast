@@ -40,8 +40,10 @@ EARLY_WARNING_TESTS = tuple("tests/" + name for name in (
     # #5833: pure-AST weak-test ratchet over the test files; new weak tests fail ship.
     "test_weak_test_guard.py",
     # #7558: preserve the immutable changed-test inventory used by PR admission.
-    "test_pr_test_retention.py"))
-MAX_EARLY_WARNING_TESTS = 28
+    "test_pr_test_retention.py",
+    # #7571: agent guide context limits must fail before integration.
+    "test_agent_context.py"))
+MAX_EARLY_WARNING_TESTS = 29
 REQUIRED_HOSTED_CHECKS = ("Fresh develop and release identity",)
 REQUIRED_CHECK_MAX_MINUTES = 5
 _PROMOTION_WORDS = ("qualify", "promot", "reserv", "ci_blocked")
