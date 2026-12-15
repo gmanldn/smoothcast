@@ -770,7 +770,7 @@ def test_refined_cinematic_live_geometry_preserves_controls(external_page):
               const quick=document.getElementById('quickCastCard');
               const nav=document.querySelector('#dashboard nav');
               const css=el=>getComputedStyle(el);
-              const ids=['uploadCastNow','openLocalNow','homeChooseScreen','homeAddToggle'];
+              const ids=['uploadCastNow','openLocalNow','homeChooseScreen','homeAddToggle','identifyExternal'];
               const entries=ids.map(id=>document.getElementById(id));
               const style=el=>({radius:parseFloat(css(el).borderTopLeftRadius),
                 borderWidth:css(el).borderTopWidth,borderColor:css(el).borderTopColor,
@@ -778,24 +778,21 @@ def test_refined_cinematic_live_geometry_preserves_controls(external_page):
                 glow:css(el).boxShadow,height:el.getBoundingClientRect().height});
               return {cardRadius:parseFloat(css(card).borderTopLeftRadius),
                 entryRadius:parseFloat(css(entries[0]).getPropertyValue('--sc-radius-md')),
-                entries:entries.map(style),identify:style(document.getElementById('identifyExternal')),
+                entries:entries.map(style),
                 quickHeight:quick.getBoundingClientRect().height,
                 navRadius:parseFloat(css(nav).borderTopLeftRadius),shadow:css(card).boxShadow,
                 sideways:document.documentElement.scrollWidth-document.documentElement.clientWidth};
             }""")
             assert geometry["cardRadius"] <= 8, (scheme, width, geometry)
-            # Four entry actions share the owner-approved green/blue design;
-            # identify is a separate neutral fifth action.
-            entries, identify = geometry["entries"], geometry["identify"]
-            assert len(entries) == 4 and geometry["entryRadius"] > 0, (scheme, width, geometry)
+            # All five entry actions, identify included, share the owner-approved
+            # green/blue design (a neutral identify button read as a regression).
+            entries = geometry["entries"]
+            assert len(entries) == 5 and geometry["entryRadius"] > 0, (scheme, width, geometry)
             assert all(e["radius"] == geometry["entryRadius"] and e["borderWidth"] == "2px"
                        and e["height"] >= 44 for e in entries), (scheme, width, geometry)
             for key in ("radius", "borderColor", "fill", "color", "glow"):
                 assert len({e[key] for e in entries}) == 1, (scheme, width, key, geometry)
             assert entries[0]["fill"].startswith("linear-gradient("), (scheme, width, geometry)
-            assert identify["height"] >= 44 and identify["fill"] == "none" \
-                and identify["glow"] == "none" and identify["borderColor"] != entries[0]["borderColor"], \
-                (scheme, width, geometry)
             assert geometry["quickHeight"] <= 110, (scheme, width, geometry)
             assert geometry["navRadius"] <= 8 and geometry["shadow"] == "none", (scheme, width, geometry)
             assert geometry["sideways"] <= 0, (scheme, width, geometry)
