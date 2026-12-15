@@ -259,6 +259,17 @@ async function fetchSession(){
         }
         if(response.ok&&data?.ok&&data.csrf&&data.participant){
           if(!matchingBuild(data))return true;
+          // A local browser with a previously minted guest cookie must not
+          // stay a guest forever. Open-house recovery is a fresh same-origin
+          // login, not elevation of the old credential. A PIN house still
+          // requires explicit authentication.
+          if(data.local_host===true&&data.room?.can_rename===false&&!PIN_REQUIRED){
+            try{
+              const recovered=await post("/api/login",{pin:"",name:data.participant.name});
+              if(!matchingBuild(recovered))return true;
+              if(recovered.room?.can_rename===true){enterRoom(recovered);return true}
+            }catch(error){if(stalePage)return true}
+          }
           enterRoom(data);return true;
         }
       }catch(_){}
