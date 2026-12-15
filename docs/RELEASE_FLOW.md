@@ -1,13 +1,13 @@
 # SmoothCast versions and owner-only main integration
 
-> **Canonical system (#7065):** release candidates come from the runner snapshot cycle and only its `promote.py` cuts MINOR releases; the latch/`test` flow below is a supporting signal. See [canonical test system](CANONICAL_TEST_SYSTEM.md).
+> **CI2 is authoritative (#7065, #7074, #7578):** read [canonical CI2](CANONICAL_TEST_SYSTEM.md) first. Release candidates come only from the passed runner snapshot cycle, and only owner-authorised runner `promote.py` cuts MINOR releases. Legacy hosted latch/`test` procedures below are retained for compatibility and evidence migration, not agent instructions or release authority.
 
 **Normal development uses `develop` only.** No agent, automated test, updater
 or GitHub Action merges, promotes or synchronises `main`. The project owner
-alone decides when to integrate a qualified `test` candidate into `main`;
+alone decides when to integrate a CI2-qualified release into `main`;
 there is no automatic release PR. Owner ruling #3829 (5 December 2026):
 installed updates follow official `develop` without waiting for `test` or
-hosted qualification. `test` is solely the release-candidate staging branch.
+hosted qualification. `test` is a legacy supporting-evidence branch.
 
 ## Day-to-day versioning
 
@@ -57,9 +57,9 @@ Installed SmoothCast copies select the latest official `develop` commit
 from GitHub over HTTPS; they never read the local checkout or its `develop`
 folder (#1695, #3829). Test promotion and hosted regression evidence are not
 installed-update prerequisites. See [details](UPDATE_ARCHITECTURE.md).
-`test` is CI-owned release-candidate staging; `main` stays owner-only.
+`test` is legacy CI-owned evidence; `main` stays owner-only.
 
-## Regression evidence and rolling deployment (P0)
+## Legacy hosted regression evidence and rolling deployment (compatibility)
 
 Every pushed develop head runs [Develop regression gate](../.github/workflows/develop-regressions.yml).
 A cheap classify step checks the cumulative unqualified version history and
@@ -80,7 +80,9 @@ the tested head.
 Pending, failed, cancelled, missing or stale results never qualify another SHA.
 Intermediate commits require their own run before becoming release candidates.
 
-## The `test` branch: newest fully tested develop (#2123)
+## Legacy `test` branch and hosted qualification (#2123)
+
+Historical/compatibility procedure only. Do not use this path to certify or initiate CI2 releases. Preserve its unique test obligations until the #7074 migration is verified.
 
 Three branches, three owners: `develop` is free and instant, `test` is moved
 only by CI, `main` is moved only by the owner.
@@ -162,8 +164,7 @@ gates, delays or reverts a `develop` push:
   ledger and at most three `gh` calls cached 60 s; without `gh` the GitHub rows
   read `?` and are named as unavailable.
 
-`test` is exclusively the candidate staging branch for owner-reviewed main
-integration. Automated evidence does not replace hardware acceptance.
+`test` is retained as supporting evidence during retirement, not a CI2 candidate or main-integration authority. Automated evidence does not replace hardware acceptance.
 
 Rolling deployment stages immutable trusted candidates while the current generation
 stays live. New trusted stages require the exact committer date/time; missing
