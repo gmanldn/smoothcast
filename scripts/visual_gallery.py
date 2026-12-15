@@ -23,6 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT / "tests"), str(ROOT / "scripts")]
 import visual_diff  # noqa: E402
 import visual_audio_reference  # noqa: E402
+import visual_baseline_integrity  # noqa: E402
 
 BASELINES = ROOT / "tests" / "visual_baselines"
 CONTRACT = ROOT / "tests" / "visual_contract.json"
@@ -112,6 +113,10 @@ def pixel_review_required(baselines: Path, rules: dict) -> bool:
         raise ValueError("invalid visual baseline review status")
     # Deleting every PNG cannot disable an already-approved comparison.
     return status == "approved" or any(baselines.glob("*.png"))
+
+
+def verify_reviewed_baselines() -> None:
+    visual_baseline_integrity.verify(BASELINES, contract()["pixel_baseline_status"], room_names())
 
 
 class _StaticUploads:
@@ -226,6 +231,8 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     if args.out.resolve().is_relative_to(BASELINES.resolve()):
         ap.error("output must not overwrite reviewed baselines")
+    if not args.capture:
+        verify_reviewed_baselines()
     render_web(args.out)
     if args.capture:
         print(f"captured candidate images in {args.out}; pixel comparison UNVERIFIED")
