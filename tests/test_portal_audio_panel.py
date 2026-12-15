@@ -104,7 +104,8 @@ def test_styles_use_shared_tokens_and_real_touch_targets():
 
 # Owner-approved reference #6223, not a snapshot of incidental current CSS.
 @pytest.mark.unit
-def test_audio_cards_keep_approved_blue_frames_and_readable_phone_labels():
+def test_audio_cards_share_the_pane_border_and_truncate_on_phones():
+    """Retain the historical node ID; the approved contract restores frames and wrapping."""
     css = audio.STYLE
     tail = css[css.index("One console, using room tokens"):]
     card_rule = next(ln for ln in tail.splitlines() if ln.startswith("#audioPanel .audio-console,#audioPanel .audio-card{margin:0"))
