@@ -795,7 +795,12 @@ def test_exited_loop_recovers_same_owner_and_rebinds_portal(tmp_path):
         assert not service.healthy()
         assert cast_mesh.recover(window, service)
         assert wait_for(lambda: service.healthy() and service.feed is not old_feed
-                        and window._portal.server.mesh_feed is service.feed)
+                        and window._portal.server.mesh_feed is service.feed), (
+            "recovery stalled (#7535): healthy=%r error=%r attempts=%r future=%r "
+            "feed_replaced=%r portal_bound=%r" % (
+                service.healthy(), service.error, service._recovery_attempts,
+                service._recovery_future, service.feed is not old_feed,
+                window._portal.server.mesh_feed is service.feed))
         assert service.node_id == identity and service._loop is not old_loop
         assert window._mesh is service and window.session is session
         assert not cast_mesh.recover(window, service)
