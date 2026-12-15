@@ -268,6 +268,13 @@ def test_menu_buttons_do_not_change_size(room_page, width):
             assert abs(w - 119) < 1.5 and abs(h - 89) < 1.5, (panel, w, h)
 
 
+def test_mobile_queue_menu_button_keeps_its_baseline_width(room_page):
+    page = room_page(390)
+    queue = page.locator('#dashboard nav a[href="#queuePanel"]').bounding_box()
+    assert queue is not None
+    assert abs(queue["width"] - STRIP[390][1]) <= 2, queue
+
+
 @pytest.mark.parametrize("width", [390, 1180])
 def test_menu_labels_never_overflow_their_buttons(room_page, width):
     page = room_page(width)
