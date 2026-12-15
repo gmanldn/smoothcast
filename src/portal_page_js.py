@@ -3769,7 +3769,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     const request_id="magnet-"+Date.now()+"-"+Math.random().toString(36).slice(2);
     add.addEventListener("click",async()=>{
       if(add.disabled||!alive())return;
-      if(!linkCapabilities.magnet||linkStorageAvailable===false){status.textContent="No eligible download worker or storage.";return}
+      // Cached readiness is advisory; the authenticated server admits or rejects the request.
       add.disabled=true;add.textContent="Submitting…";
       try{
         const receipt=await post("/api/link-jobs",{url:"magnet:?xt=urn:btih:"+result.id,request_id});
