@@ -60,6 +60,7 @@ def test_failing_hdiutil_removes_partial(tmp_path: Path, monkeypatch: pytest.Mon
         raise subprocess.CalledProcessError(1, args)
 
     monkeypatch.setattr(module.subprocess, "run", failing_run)
+    monkeypatch.setattr(module, "RETRY_DELAY", 0)
     with pytest.raises(subprocess.CalledProcessError):
         module.build(dist, system="Darwin")
     assert not list(dist.glob("*.dmg"))
@@ -108,3 +109,21 @@ def test_checksum_failure_leaves_no_output_and_allows_retry(tmp_path, monkeypatc
     assert dest.with_suffix(".dmg.sha256").read_text() == (
         hashlib.sha256(b"image").hexdigest() + "  smoothcast-macos.dmg\n"
     )
+
+
+def test_one_transient_hdiutil_failure_is_retried_and_explained(tmp_path, monkeypatch, capsys):
+    """#7515: a runner flake must not fail packaging, and its stderr must be visible."""
+    dist = app_dist(tmp_path)
+    attempts = []
+
+    def flaky(args, **kwargs):
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise subprocess.CalledProcessError(1, args, stderr="hdiutil: create failed - Resource busy")
+        Path(args[-1]).write_bytes(b"compressed-image")
+
+    monkeypatch.setattr(module.subprocess, "run", flaky)
+    monkeypatch.setattr(module, "RETRY_DELAY", 0)
+    assert module.build(dist, system="Darwin").read_bytes() == b"compressed-image"
+    assert len(attempts) == 2
+    assert "Resource busy" in capsys.readouterr().err
