@@ -423,3 +423,40 @@ def test_acquisition_action_family_times_out_and_releases_real_queue_controls():
     assert json.loads(result.stdout) == [
         [kind, mode, verb] for kind in ("youtube", "magnet")
         for mode in ("headers", "body") for verb in ("start", "cancel", "retry", "remove")]
+
+
+# Independent product-level oracle: never derive expected guest permissions
+# from the current route table (that would bless accidental host-only changes).
+@pytest.mark.parametrize("method,path", [
+    ("GET", "/api/status"), ("GET", "/api/events"), ("GET", "/api/search"),
+    ("GET", "/api/libraries"), ("GET", "/api/media/item1"),
+    ("GET", "/api/mesh"), ("GET", "/api/network"),
+    ("GET", "/api/screens"), ("POST", "/api/screens/abcdef01/command"),
+    ("POST", "/api/action"), ("POST", "/api/pool"),
+    ("POST", "/api/mix-projects"), ("POST", "/api/profile"),
+    ("POST", "/api/share"), ("POST", "/api/share/pull"),
+    ("POST", "/api/uploads"), ("POST", "/api/uploads/target"),
+    ("PUT", "/api/uploads/fixture"), ("DELETE", "/api/uploads/fixture"),
+    ("POST", "/api/uploads/fixture/complete"),
+    ("POST", "/api/link-jobs"), ("POST", "/api/link-jobs/cancel"),
+    ("POST", "/api/link-jobs/retry"), ("POST", "/api/link-jobs/remove"),
+    ("POST", "/api/search/youtube"), ("POST", "/api/search/magnets"),
+])
+def test_default_guest_shared_routes_do_not_require_host(method, path):
+    import api_spec
+    import room_policy
+
+    required = api_spec.required_capability(path, method)
+    assert required is not None, (method, path, "must remain authenticated")
+    assert required in room_policy.capabilities_for("house_guest"), (method, path)
+    assert required != "room:host"
+
+
+def test_participant_moderation_remains_host_only():
+    import api_spec
+    import room_policy
+
+    required = api_spec.required_capability("/api/room/access", "POST")
+    assert required == "room:host"
+    for preset in room_policy.PRESETS:
+        assert required not in room_policy.capabilities_for(preset)
