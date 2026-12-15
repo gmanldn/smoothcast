@@ -1320,6 +1320,8 @@ def test_phone_autogain_toggle_is_authenticated_and_requires_a_boolean(rig):
     {"action": "seek", "value": -(10**400)},
     {"action": "volume", "value": True},
     {"action": "volume", "value": 101},
+    {"action": "picture", "key": [], "value": 0},
+    {"action": "picture", "key": {}, "value": 0},
 ])
 def test_invalid_actions_are_rejected_before_dispatch(rig, payload):
     _, result, cookie = login(rig)
@@ -1385,6 +1387,8 @@ def test_altered_replay_and_stale_generation_are_rejected(rig):
     {"expected_revision": True},
     {"action": "cast"},
     {"payload": {"value": 1}},
+    {"action": "picture", "payload": {"key": [], "value": 0}},
+    {"action": "picture", "payload": {"key": {}, "value": 0}},
 ])
 def test_action_envelope_rejects_invalid_fields_before_dispatch(rig, patch):
     _, result, cookie = login(rig)

@@ -162,6 +162,8 @@ def test_parse_envelope_accepts_bounded_picture(key, value):
     {"key": "picture_hue", "value": 400},
     {"key": "picture_contrast", "value": 0.4},
     {"key": "nope", "value": 0},
+    {"key": ["picture_hue"], "value": 0},
+    {"key": {"name": "picture_hue"}, "value": 0},
     {"key": "picture_contrast", "value": True},
     {"key": "picture_contrast", "value": "1"},
     {"key": "picture_hue", "value": 10**400},

@@ -163,7 +163,7 @@ def _payload(action: str, value: object) -> dict:
             return {"reset": True}
         key = value.get("key")
         setting = value.get("value")
-        if key not in picture_adjustments.DEFAULTS:
+        if not isinstance(key, str) or key not in picture_adjustments.DEFAULTS:
             raise CommandError(400, "Unknown picture setting")
         if isinstance(setting, bool) or not isinstance(setting, (int, float)):
             raise CommandError(400, "Picture value must be a number")
