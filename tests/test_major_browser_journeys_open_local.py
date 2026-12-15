@@ -439,11 +439,8 @@ def test_entry_action_style_is_identical_and_accessible(viewport):
                   return {styles, heights, wasDisabled, disabledAppearance};
                 }""")
                 first = result["styles"][0]
-                # #5924: four identical green/blue invitations plus a fifth, deliberately
-                # neutral identify action (no gradient, no glow, 1px hairline border).
-                assert all(style == first for style in result["styles"][:4]), result
-                identify = result["styles"][4]
-                assert identify[0] == "none" and identify[3] == "1px" and identify[5] == "none", result
+                # #7509: all five entry actions (identify included) share one invitation style.
+                assert all(style == first for style in result["styles"]), result
                 assert "linear-gradient" in first[0] and first[3] == "2px" and first[5] != "none"
                 assert all(height >= 44 for height in result["heights"])
                 assert result["wasDisabled"] and result["disabledAppearance"] == ["none", "0.55"]
