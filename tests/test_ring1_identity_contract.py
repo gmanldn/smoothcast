@@ -52,3 +52,64 @@ def test_historical_early_warning_guards_remain_registered():
             "tests/test_module_import_graph.py", "tests/test_no_raw_replace.py",
             "tests/test_request_path_file_openers_ratchet.py",
             "tests/test_managed_fetch.py"} <= set(guards)
+
+
+def test_visual_approval_notice_is_durable_and_bound_to_head_and_digest(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(q, "gh", lambda *args: calls.append(args))
+    path = tmp_path / "notices.json"
+    reason = "visual acceptance oracle changed; owner approval required: " + "d" * 64
+    q.visual_approval_notice(42, SHA, reason, path=path)
+    q.visual_approval_notice(42, SHA, reason, path=path)
+    assert len(calls) == 1
+    assert calls[0][:4] == ("pr", "comment", "42", "--body")
+    assert SHA in calls[0][4] and reason in calls[0][4]
+    assert "does not grant approval" in calls[0][4]
+    assert q.conflicts_load(path) == {"42": {"head": SHA, "reason": reason}}
+    q.visual_approval_notice(42, "b" * 40, reason, path=path)
+    changed = reason[:-64] + "e" * 64
+    q.visual_approval_notice(42, "b" * 40, changed, path=path)
+    assert len(calls) == 3
+    assert q.conflicts_load(path) == {"42": {"head": "b" * 40, "reason": changed}}
+
+
+def test_visual_approval_notice_retries_failed_delivery(tmp_path, monkeypatch):
+    calls = []
+    path = tmp_path / "notices.json"
+    reason = "invalid coordinator visual approval configuration"
+
+    def post(*args):
+        calls.append(args)
+        if len(calls) == 1:
+            raise q.Refused("temporary GitHub failure")
+
+    monkeypatch.setattr(q, "gh", post)
+    q.visual_approval_notice(42, SHA, reason, path=path)
+    assert not path.exists()
+    q.visual_approval_notice(42, SHA, reason, path=path)
+    q.visual_approval_notice(42, SHA, reason, path=path)
+    assert len(calls) == 2
+    assert q.conflicts_load(path)["42"]["reason"] == reason
+
+
+@pytest.mark.parametrize("apply", [False, True])
+def test_visual_approval_refusal_notifies_only_live_coordinator(monkeypatch, apply):
+    reason = "visual acceptance oracle changed; owner approval required: " + "d" * 64
+    notices = []
+    monkeypatch.delenv("SC_INTEGRATION_SERVICE_REFRESH", raising=False)
+    monkeypatch.setattr(q, "require_lease", lambda _holder: None)
+    monkeypatch.setattr(q, "inspect", lambda _n: {"headRefName": "sc/issue-42-x", "headRefOid": SHA})
+    monkeypatch.setattr(q, "remembered_conflict", lambda *args: False)
+    monkeypatch.setattr(q, "refresh_ticket", lambda *args: "b" * 40)
+    monkeypatch.setattr(q.review_handoff, "report_test_impact", lambda *args: None)
+    monkeypatch.setattr(q, "visual_approval_notice", lambda *args: notices.append(args))
+    monkeypatch.setattr(q, "gh", lambda *args: pytest.fail("unexpected merge or publication"))
+    monkeypatch.setattr(q, "git", lambda *args, **kwargs: pytest.fail("unexpected Git mutation"))
+
+    def reject(*args):
+        raise q.VisualApprovalRequired(reason)
+
+    monkeypatch.setattr(q, "prepare", reject)
+    with pytest.raises(q.VisualApprovalRequired, match="owner approval required"):
+        q.integrate(42, apply, "holder")
+    assert notices == ([(42, SHA, reason)] if apply else [])
