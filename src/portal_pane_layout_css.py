@@ -8,11 +8,18 @@ CSS = r"""/* The tagline is a sibling of the unchanged wordmark/version group. I
 @media(max-width:360px){#appBar .site-tagline{margin-inline-start:0}}
 /* Keep the visible now-playing control on its own row on narrow screens
    when there are no update/transfer controls competing for that row. */
-@media(max-width:560px){
+@media(max-width:760px){
  :root:has(#appBar #barNow:not([hidden])):not(:has(#appBar #updateBtn:not([hidden]),#appBar #barTransfers:not([hidden]))){--bar-h:112px}
  #appBar:has(#barNow:not([hidden])):not(:has(#updateBtn:not([hidden]),#barTransfers:not([hidden]))){flex-wrap:wrap;align-content:center;row-gap:4px}
  #appBar:has(#barNow:not([hidden])):not(:has(#updateBtn:not([hidden]),#barTransfers:not([hidden]))) .brand{flex:1 1 calc(100% - 56px);margin-right:0}
- #appBar:has(#barNow:not([hidden])):not(:has(#updateBtn:not([hidden]),#barTransfers:not([hidden]))) #barNow{flex:1 1 100%;max-width:none;min-height:40px}
+ #appBar:has(#barNow:not([hidden])):not(:has(#updateBtn:not([hidden]),#barTransfers:not([hidden]))) #barNow{order:4;flex:1 1 100%;max-width:none;min-height:40px}
+}
+/* Preserve the wordmark and tagline; truncate playback text instead. */
+@media(min-width:761px){
+ #appBar .brand{min-width:min-content}
+ #appBar .site-tagline{min-width:min-content;overflow-wrap:normal}
+ #appBar #barNow{flex:1 1 0;min-width:48px}
+ #appBar #updateBtn{flex-shrink:0}
 }
 /* Static pane headings receive programmatic focus; real controls keep their focus rings. */
 #dashboard :is(#homePanel #homeHeading,#queueHeading,#mediaHeading,#audioHeading,#videoHeading,#peopleHeading,#findHeading,#meshTitle,#roomSettingsHeading,#screensPanelHeading):focus{outline:none}
