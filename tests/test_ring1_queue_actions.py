@@ -331,3 +331,97 @@ def test_queue_actions_survive_state_authority_reorder_and_reconstruction():
             "supersededGone": True, "cleared": True, "rebuilt": [both, both], "fresh": True,
         })
     assert _run_client(LIFETIME, cases) == expected
+
+
+# Exercise the real transport as well as the renderer: mocking post() itself
+# would never detect the missing deadline on an acquisition action subroute.
+ACQUISITION_TIMEOUTS = r"""
+let timeoutMode="headers",timers=new Map(),nextTimer=0,refreshes=0;
+const stalePage=false,csrf="fixture-session",clientHeaders={};
+const setTimeout=(fn,ms)=>{timers.set(++nextTimer,{fn,ms});return nextTimer};
+const clearTimeout=id=>timers.delete(id);
+const fetch=async(path,options)=>{
+  posts.push([path,JSON.parse(options.body)]);
+  assert.equal(options.headers["X-CSRF-Token"],csrf);
+  assert.ok(options.signal,"every acquisition action needs a deadline");
+  const hanging=()=>new Promise((_,reject)=>{
+    options.signal.addEventListener("abort",()=>reject(Error("aborted")),{once:true});
+  });
+  if(timeoutMode==="headers")return hanging();
+  if(timeoutMode==="body")return {ok:true,json:hanging};
+  return {ok:true,json:async()=>({message:"Accepted"})};
+};
+async function expire(){
+  await Promise.resolve();await Promise.resolve();
+  assert.equal(timers.size,1);
+  const timer=[...timers.values()][0];
+  assert.equal(timer.ms,10000);
+  timer.fn();
+}
+(async()=>{
+  const output=[];
+  for(const kind of ["youtube","magnet"]){
+    for(const mode of ["headers","body"]){
+      timeoutMode=mode;
+      const body={url:"synthetic-"+kind,request_id:"same-request"};
+      const before=posts.length;
+      const pending=post("/api/link-jobs",body);
+      const rejected=assert.rejects(pending,/check Queue.*may have succeeded/i);
+      await expire();await rejected;
+      assert.equal(timers.size,0);
+      assert.deepEqual(posts.slice(before),[["/api/link-jobs",body]]);
+      timeoutMode="ok";await post("/api/link-jobs",body);
+      assert.deepEqual(posts.slice(before),[["/api/link-jobs",body],["/api/link-jobs",body]]);
+      assert.equal(timers.size,0);
+      output.push([kind,mode,"start"]);
+      for(const verb of ["cancel","retry","remove"]){
+        timeoutMode=mode;
+        const id="a".repeat(24),failed=verb!=="cancel";
+        const job={id,kind,title:"Fixture",stage:failed?"failed":"downloading",
+          can_cancel:!failed,can_retry:failed,can_remove:failed};
+        const poll=jobs=>{renderLinkJobs({link_jobs:jobs});paintIncoming()};
+        poll([]);poll([job]);
+        const row=queue.children[0],buttons=row.children[1].children;
+        const button=buttons[verb==="remove"?2:1],count=posts.length,refreshCount=refreshes;
+        assert.equal(button.hidden,false);
+        const action=button.click();
+        assert.equal(button.disabled,true);
+        button.click();
+        if(failed){assert.ok(buttons[1].disabled&&buttons[2].disabled);buttons[verb==="remove"?1:2].click()}
+        await expire();await action;
+        assert.equal(timers.size,0);
+        assert.equal(refreshes,refreshCount+1);
+        assert.equal(row,queue.children[0]);
+        assert.equal(button.disabled,false);
+        if(failed)assert.ok(!buttons[1].disabled&&!buttons[2].disabled);
+        assert.match(els.queueFeedback.textContent,/check Queue.*may have succeeded/i);
+        assert.deepEqual(posts.slice(count),[["/api/link-jobs/"+verb,{id}]]);
+        // A late authoritative status can confirm the mutation without replay.
+        poll([]);assert.equal(queue.children.length,0);
+        assert.equal(posts.length,count+1);
+        output.push([kind,mode,verb]);
+      }
+    }
+  }
+  console.log(JSON.stringify(output));
+})().catch(error=>{console.error(error);process.exitCode=1});
+"""
+
+
+def test_acquisition_action_family_times_out_and_releases_real_queue_controls():
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js unavailable; transport UI contract is unverified")
+    start = JS.index("async function post(path,body){")
+    transport = JS[start:JS.index("\nconst keepScreenOn=", start)]
+    fake_post = "async function post(path,body){posts.push([path,body]);return postImpl(path,body)}"
+    program = _client_program()
+    assert program.count(fake_post) == 1
+    assert program.count("async function refresh(){}") == 1
+    program = program.replace(fake_post, transport).replace(
+        "async function refresh(){}", "async function refresh(){refreshes++}")
+    result = subprocess.run([node, "-"], input=program + ACQUISITION_TIMEOUTS,
+                            text=True, capture_output=True, check=True, timeout=10)
+    assert json.loads(result.stdout) == [
+        [kind, mode, verb] for kind in ("youtube", "magnet")
+        for mode in ("headers", "body") for verb in ("start", "cancel", "retry", "remove")]
