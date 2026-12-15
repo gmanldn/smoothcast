@@ -36,6 +36,8 @@ on:
       - 'tests/test_portal_link_clarity.py'
       - 'tests/test_owner_ci_policy.py'
       - 'scripts/ci/weak_test_delta.py'
+      - 'scripts/ci/weak_test_guard.py'
+      - 'docs/weak-test-baseline.json'
       - 'tests/test_weak_test_delta.py'
       - 'tests/test_openapi_contract.py'
       - 'src/portal_room.py'
