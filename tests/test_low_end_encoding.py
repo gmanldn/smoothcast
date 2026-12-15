@@ -8,7 +8,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import config_control  # noqa: E402
 import streamer  # noqa: E402
-from gui_source import requires_gui_modules
 
 SCALE_720 = ("scale=w=1280:h=720:force_original_aspect_ratio=decrease:"
              "force_divisible_by=2")
@@ -68,15 +67,27 @@ def test_existing_quality_preference_remains_manual_on_upgrade():
 
 def test_quality_ui_exposes_explicit_manual_override():
     import settings_catalog
-    root = Path(__file__).resolve().parents[1] / "src"
+    import portal_host_ops
+    import portal_video_panel
+
     assert settings_catalog.HOST_CONTROLS["quality_auto"]["title"] == "Automatically choose video quality"
-    content = "".join((root / name).read_text() for name in ("cast_session.py", "cast_path.py"))
-    assert content.count("low_end_policy.effective_quality(cfg, media)") == 2
+    html = portal_video_panel.panel_html()
+    assert 'id="videoSetting-quality_auto" type="checkbox"' in html
+    assert 'id="videoSetting-quality"' in html
+
+    cfg = {"quality": "balanced", "quality_auto": True}
+    portal_host_ops.settings_update(
+        cfg, {"key": "quality", "value": "high"}, save=lambda _cfg: None)
+    assert cfg == {"quality": "high", "quality_auto": False}
 
 
-@requires_gui_modules("preferences_ui.py", "cast_control.py")
-def test_native_quality_override_and_probe_wiring():
-    root = Path(__file__).resolve().parents[1] / "src"
-    assert '"quality_auto", "Automatically choose video quality"' in (
-        root / "preferences_ui.py").read_text()
-    assert 'low_end_policy.schedule_probe(enabled=VideoSettings.from_config(window.cfg).quality_auto' in (root / "cast_control.py").read_text()
+def test_native_quality_override_and_probe_wiring(tmp_path):
+    import low_end_policy
+    from video_settings import VideoSettings
+
+    manual_cfg = config_control.sanitise_config(
+        {"quality": "high"}, {"quality": "balanced", "quality_auto": True})
+    assert VideoSettings.from_config(manual_cfg).quality_auto is False
+    assert low_end_policy.schedule_probe(
+        enabled=VideoSettings.from_config(manual_cfg).quality_auto,
+        path=tmp_path / "probe.json", identity="synthetic-machine") is False
