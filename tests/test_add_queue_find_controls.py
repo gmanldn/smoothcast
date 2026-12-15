@@ -15,13 +15,14 @@ import re
 
 import pytest
 
+import test_add_queue_find_inventory as inventory
 from test_portal_audio_tab_browser import browser  # noqa: F401
 from test_portal_live_external import ExternalRoom
 
 try:
     from playwright.sync_api import expect
-except ImportError:  # the portable lanes install no browser stack
-    pytest.skip("requires playwright", allow_module_level=True)
+except ImportError:  # static compatibility cases still collect on portable lanes
+    expect = None
 
 YT_ID = "dQw4w9WgXcQ"
 MAGNET_ID = "a" * 40
@@ -71,6 +72,8 @@ class Net:
 
 @pytest.fixture()
 def room_page(browser):  # noqa: F811
+    if expect is None:
+        pytest.skip("requires playwright")
     room = ExternalRoom()
     context = browser.new_context(viewport={"width": 1180, "height": 1000})
     page = context.new_page()
@@ -303,3 +306,16 @@ def test_magnet_copy_button_never_leaves_the_user_without_the_link(room_page):
     field = page.get_by_label("Canonical magnet link")
     field.wait_for(state="visible")
     assert field.input_value() == "magnet:?xt=urn:btih:" + MAGNET_ID
+
+
+# Keep the original node IDs for archived acceptance receipts.
+def test_find_panel_static_controls_are_the_reviewed_set():
+    inventory.assert_find_panel_static_controls_are_the_reviewed_set()
+
+
+def test_every_static_find_and_link_button_has_a_type_and_an_accessible_name():
+    inventory.assert_every_static_find_and_link_button_has_a_type_and_an_accessible_name()
+
+
+def test_every_dynamic_add_button_sets_type_button_and_an_accessible_name():
+    inventory.assert_every_dynamic_add_button_sets_type_button_and_an_accessible_name()
