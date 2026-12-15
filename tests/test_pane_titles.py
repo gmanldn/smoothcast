@@ -246,6 +246,22 @@ def test_every_pane_header_wears_the_room_name_style(room_page, width, scheme):
         assert page.locator("main .site-tagline").count() == 0
         assert page.locator(f"#{panel} h2.pane-title").first.get_attribute("id") == heading
         assert tagline.is_visible(), panel
+        # The title must actually appear at the pane's leading edge, not
+        # below a leftover branding strip or a new first-content control.
+        geometry = page.locator(f"#{panel}").evaluate("""(pane, id) => {
+            const heading = document.getElementById(id);
+            const first = pane.firstElementChild;
+            return {firstContains: first === heading || first.contains(heading),
+                    headingTop: heading.getBoundingClientRect().top,
+                    paneTop: pane.getBoundingClientRect().top,
+                    firstTop: first.getBoundingClientRect().top,
+                    padding: parseFloat(getComputedStyle(pane).paddingTop),
+                    border: parseFloat(getComputedStyle(pane).borderTopWidth)};
+        }""", heading)
+        assert geometry["firstContains"], (panel, geometry)
+        assert geometry["headingTop"] >= geometry["paneTop"] - 1, (panel, geometry)
+        assert geometry["firstTop"] - geometry["paneTop"] <= (
+            geometry["padding"] + geometry["border"] + 12), (panel, geometry)
         assert (look["weight"], look["color"], look["shadow"], look["transform"]) == \
                (ref["weight"], ref["color"], ref["shadow"], ref["transform"]), (panel, look, ref)
         assert abs(look["size"] - ref["size"]) < 0.5, (panel, look, ref)
@@ -329,6 +345,10 @@ def test_high_contrast_and_forced_colours_drop_the_glow(browser):
             page.locator("#dashboard").wait_for()
             assert page.evaluate(LOOK, "homeHeading")["shadow"] == "none", kwargs
             assert page.evaluate(MENU_LOOK, "#audioPanel")["shadow"] == "none", kwargs
+            tagline = page.locator("#appBar .site-tagline")
+            assert tagline.is_visible(), kwargs
+            assert tagline.inner_text() == "Media, Automatically", kwargs
+            assert tagline.evaluate("n => getComputedStyle(n).textShadow") == "none", kwargs
             context.close()
     finally:
         room.close()

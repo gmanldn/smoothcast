@@ -38,6 +38,10 @@ def test_early_warning_set_is_the_ship_gate_and_stays_small_and_static():
         assert not imports & {"playwright", "selenium", "requests"}, f"{rel} is not an early-warning (static) test"
 
 
+def test_fast_gate_retains_masthead_and_pane_category_guard():
+    assert "tests/test_brand_tagline.py" in fast_gate.EARLY_WARNING_TESTS
+
+
 def test_fast_gate_covers_known_import_cycle_escape():
     # #6365/#6368: do not defer the static dependency graph to promotion.
     assert "tests/test_module_import_graph.py" in fast_gate.EARLY_WARNING_TESTS
