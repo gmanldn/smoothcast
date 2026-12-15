@@ -253,7 +253,7 @@ def test_plan_filters_precede_burned_in_subtitles(tmp_path):
     assert out.index("crop=") < out.index("subtitles=")
 
 
-def test_start_transcode_passes_the_detected_plan_to_ffmpeg(tmp_path, monkeypatch):
+def test_start_transcode_and_dlna_plan_before_choosing_the_encoder(tmp_path, monkeypatch):
     from test_audio_delay import transcode_args
 
     planned = Plan(crop=LETTERBOX)
