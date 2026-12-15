@@ -36,6 +36,11 @@ CASES = [
     ("failed", OWNER, OWNER, False, False, (False, True, True), ["Retry", "Remove"]),
     ("failed", OWNER, GUEST, False, False, (False, False, False), []),
     ("failed", OWNER, HOST, True, False, (False, False, False), []),
+    ("failed", REVOKED, HOST, True, False, (False, True, True), ["Retry", "Remove"]),
+    ("failed", REVOKED, GUEST, False, False, (False, False, False), []),
+    ("failed", REVOKED, REVOKED, True, False, (False, False, False), []),
+    ("downloading", REVOKED, HOST, True, False, (False, False, False), []),
+    ("delivery_uncertain", REVOKED, HOST, True, False, (False, False, False), []),
     ("failed", "", HOST, True, False, (False, True, True), ["Retry", "Remove"]),
     ("failed", "", GUEST, False, False, (False, False, False), []),
     ("failed", "", REVOKED, True, False, (False, False, False), []),
@@ -217,3 +222,48 @@ def test_queue_action_click_category_routes_polling_and_error_recovery(room):
                              "recovered": True, "success": request, "gone": True})
     assert _run_client(TRANSITIONS, snapshots) == expected
     assert not scheduled and not delivered
+
+
+@pytest.mark.parametrize("url", SOURCES)
+@pytest.mark.parametrize("verb", ["retry", "remove_failed"])
+def test_host_recovers_failed_job_after_session_expiry(room, url, verb):
+    jobs, scheduled, delivered = room
+    job = _seed(jobs, url, "failed", OWNER)
+    action = getattr(jobs, verb)
+    assert not jobs.snapshot(HOST, host=True)[0]["can_retry"]
+    assert not jobs.snapshot(HOST, host=True)[0]["can_remove"]
+    with pytest.raises(links.LinkError) as denied:
+        action(HOST, job.id, host=True)
+    assert denied.value.status == 404
+    jobs.owner_active = lambda actor: actor in {HOST, GUEST}
+    row = jobs.snapshot(HOST, host=True)[0]
+    assert row["can_retry"] and row["can_remove"]
+    for actor, host, status in [(GUEST, False, 404), (OWNER, True, 401)]:
+        with pytest.raises(links.LinkError) as denied:
+            action(actor, job.id, host=host)
+        assert denied.value.status == status
+    if verb == "retry":
+        new = action(HOST, job.id, host=True)
+        assert [entry.id for entry in scheduled] == [new]
+        assert jobs._jobs[new].owner == HOST
+        assert action(HOST, job.id, host=True) == new
+        assert len(scheduled) == 1
+    else:
+        action(HOST, job.id, host=True)
+        assert jobs.snapshot() == [] and not scheduled
+    assert not delivered
+
+
+@pytest.mark.parametrize("url", SOURCES)
+@pytest.mark.parametrize("stage", ["downloading", "queueing", "delivery_uncertain", "ready", "cancelled"])
+def test_host_recovery_does_not_extend_beyond_failed_receipts(room, url, stage):
+    jobs, scheduled, delivered = room
+    job = _seed(jobs, url, stage, REVOKED)
+    row = jobs.snapshot(HOST, host=True)[0]
+    assert not any(row[k] for k in ("can_cancel", "can_retry", "can_remove"))
+    for action in (jobs.retry, jobs.remove_failed, jobs.cancel):
+        kwargs = {} if action == jobs.cancel else {"host": True}
+        with pytest.raises(links.LinkError) as denied:
+            action(HOST, job.id, **kwargs)
+        assert denied.value.status == 404
+    assert jobs._jobs[job.id].stage == stage and not scheduled and not delivered
