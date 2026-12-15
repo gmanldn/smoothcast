@@ -164,7 +164,7 @@ class AgentContextTests(unittest.TestCase):
             self.assertIn(ring, canonical)
         self.assertIn("Only passed runner snapshots certify candidates", root)
         self.assertIn("Legacy latch, `test` and hosted CI are evidence only", root)
-        self.assertIn("owner-authorised runner `promote.py`", canonical)
+        self.assertIn("Owner-authorised runner `promote.py`", canonical)
         self.assertIn("not agent instructions or release authority", release)
         self.assertNotIn("review the qualified test candidate", release)
         self.assertIn("Preserve all tests", canonical)
