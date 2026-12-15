@@ -2203,7 +2203,7 @@
             "csrf": []
           }
         ],
-        "summary": "Scan for receivers, add a Google Cast receiver by private IPv4, check the route to the selected receiver or clear the activity feed, from the host computer",
+        "summary": "List, select or scan shared receivers; manual addresses and private diagnostics require host access",
         "tags": [
           "room"
         ]

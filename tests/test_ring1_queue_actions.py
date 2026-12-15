@@ -441,6 +441,7 @@ def test_acquisition_action_family_times_out_and_releases_real_queue_controls():
     ("POST", "/api/link-jobs"), ("POST", "/api/link-jobs/cancel"),
     ("POST", "/api/link-jobs/retry"), ("POST", "/api/link-jobs/remove"),
     ("POST", "/api/search/youtube"), ("POST", "/api/search/magnets"),
+    ("POST", "/api/receivers"),
 ])
 def test_default_guest_shared_routes_do_not_require_host(method, path):
     import api_spec

@@ -106,10 +106,14 @@ def test_guest_never_sees_the_receivers_panel_or_polls_it():
         with chromium() as browser:
             room.server.is_host_client = lambda client: False
             guest = Guest(browser, room, "Ben", (390, 844))
-            guest.open("advancedPanel")
-            guest.page.wait_for_timeout(2500)  # past the panel's 2 s role gate
-            assert guest.page.locator("#hostReceiversPanel").is_hidden()
-            assert "host_receivers" not in room.app.actions
+            _open_receivers(guest)
+            page = guest.page
+            page.locator("#hostReceiverList button").first.wait_for()
+            for control in ("hostReceiverAddress", "hostReceiverAdd", "hostReceiverCheck", "hostActivityClear", "hostFilmCheck"):
+                assert page.locator("#" + control).is_hidden()
+            page.locator("#hostReceiverScan").click()
+            wait_until(lambda: room.app.scans == 1, "guest scan", pump=page)
+            assert page.locator("#hostReceiverList").is_visible()
             guest.assert_clean()
     finally:
         room.close()

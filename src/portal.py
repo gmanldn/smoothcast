@@ -814,6 +814,18 @@ class _PortalHTTPServer(ThreadingHTTPServer):
             self._expire_sessions(self.clock())
             return key in self._sessions
 
+    def session_key_has_capability(self, key: object, capability: str) -> bool:
+        """Recheck a live session's capability at the owner execution boundary."""
+        if not isinstance(key, str) or len(key) != 64:
+            return False
+        with self._lock:
+            self._expire_sessions(self.clock())
+            session = self._sessions.get(key)
+            if session is None:
+                return False
+            return capability in self.participant_capabilities(
+                session.participant_id, host=session.is_host)
+
     def session_display_name(self, key: object) -> str | None:
         """Resolve a contributor from an internal authenticated session key."""
         if not isinstance(key, str) or len(key) != 64:
@@ -1271,6 +1283,7 @@ class _Handler(BaseHTTPRequestHandler):
                 item["transfer_receipt"] = receipts[item["id"]]
         state["room"] = self.server.room.snapshot(participant_id)
         state["room"]["can_rename"] = host
+        state["room"]["can_manage_receivers"] = "room:write" in self.server.participant_capabilities(participant_id, host=host)
         # Role only (#708): which people are the host computer's own browser, never an address.
         host_ids = self.server.host_participant_ids()
         for person in state["room"].get("participants", []):
