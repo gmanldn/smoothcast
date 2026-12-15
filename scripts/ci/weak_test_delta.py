@@ -15,10 +15,21 @@ import weak_test_guard as guard
 
 TEST_PATH = re.compile(r"tests/test_[^/]+\.py\Z")
 SHA = re.compile(r"[0-9a-f]{40}\Z")
+BASELINE_PATH = "docs/weak-test-baseline.json"
 
 
 def _git(repo: Path, *args: str) -> bytes:
     return subprocess.check_output(["git", "-C", str(repo), *args])
+
+
+def _baseline(repo: Path, revision: str) -> dict[str, dict[str, int]]:
+    data = json.loads(_git(repo, "show", f"{revision}:{BASELINE_PATH}"))
+    if not isinstance(data, dict) or any(
+        not isinstance(rules, dict) or any(type(count) is not int or count < 0 for count in rules.values())
+        for rules in data.values()
+    ):
+        raise ValueError("invalid weak-test baseline counts")
+    return data
 
 
 def check_delta(repo: Path, base: str, head: str) -> list[guard.Finding]:
@@ -28,12 +39,15 @@ def check_delta(repo: Path, base: str, head: str) -> list[guard.Finding]:
                  "--diff-filter=AM", base, head, "--", "tests/")
     paths = [name.decode("utf-8") for name in names.split(b"\0") if name]
     selected = sorted(path for path in paths if TEST_PATH.fullmatch(path))
-    if not selected:
-        return []
-    baseline = json.loads(_git(repo, "show", f"{base}:docs/weak-test-baseline.json"))
+    baseline = _baseline(repo, base)
+    candidate = _baseline(repo, head)
+    increases = [guard.Finding(BASELINE_PATH, 1, "baseline-increase",
+                              f"{path}: {rule} allowance increased from {old} to {count}")
+                 for path, rules in sorted(candidate.items()) for rule, count in sorted(rules.items())
+                 if count > (old := baseline.get(path, {}).get(rule, 0))]
     findings = [finding for path in selected
                 for finding in guard.check_source(_git(repo, "show", f"{head}:{path}").decode("utf-8"), path)]
-    return guard.over_baseline(findings, baseline)
+    return increases + guard.over_baseline(findings, baseline)
 
 
 def main() -> int:

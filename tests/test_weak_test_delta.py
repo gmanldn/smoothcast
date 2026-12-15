@@ -62,8 +62,10 @@ def test_changed_test_delta_ignores_worktree_and_cannot_raise_candidate_baseline
     })
     (root / "tests/test_old.py").write_text("def test_fixed(x):\n    assert x == 2\n", encoding="utf-8")
     findings = delta.check_delta(root, base, head)
-    assert len(findings) == 2
-    assert {f.path for f in findings} == {"tests/test_old.py"}
+    weak = [f for f in findings if f.rule != "baseline-increase"]
+    assert len(weak) == 2
+    assert {f.path for f in weak} == {"tests/test_old.py"}
+    assert sum(f.rule == "baseline-increase" for f in findings) == 1
 
 
 def test_changed_test_delta_no_test_changes_and_invalid_refs(history):
@@ -72,3 +74,37 @@ def test_changed_test_delta_no_test_changes_and_invalid_refs(history):
     assert delta.check_delta(root, base, head) == []
     with pytest.raises(ValueError, match="full commit SHAs"):
         delta.check_delta(root, "HEAD", head)
+
+
+def test_baseline_only_commit_cannot_increase_allowances(history):
+    root, base = history
+    head = _commit(root, {delta.BASELINE_PATH: json.dumps({
+        "tests/test_old.py": {"no-assertion": 2},
+        "tests/test_new.py": {"tautology": 1},
+    })})
+    findings = delta.check_delta(root, base, head)
+    assert [f.rule for f in findings] == ["baseline-increase", "baseline-increase"]
+    assert all(f.path == delta.BASELINE_PATH for f in findings)
+    assert any("tests/test_new.py" in f.message for f in findings)
+    assert any("from 1 to 2" in f.message for f in findings)
+
+
+def test_baseline_only_decrease_is_allowed(history):
+    root, base = history
+    head = _commit(root, {delta.BASELINE_PATH: "{}"})
+    assert delta.check_delta(root, base, head) == []
+
+
+@pytest.mark.parametrize("value", [True, -1, 1.5, "2"])
+def test_invalid_baseline_counts_fail_closed(history, value):
+    root, base = history
+    head = _commit(root, {delta.BASELINE_PATH: json.dumps({"tests/test_old.py": {"no-assertion": value}})})
+    with pytest.raises(ValueError, match="invalid weak-test baseline counts"):
+        delta.check_delta(root, base, head)
+
+
+def test_missing_baseline_is_not_a_clean_delta(history):
+    root, base = history
+    head = _commit(root, {delta.BASELINE_PATH: None})
+    with pytest.raises(subprocess.CalledProcessError):
+        delta.check_delta(root, base, head)
