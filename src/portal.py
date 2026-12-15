@@ -1296,7 +1296,7 @@ class _Handler(BaseHTTPRequestHandler):
                        "isolation": bool(provider.launcher)}
                 for kind in ("youtube", "magnet")
             }
-        state["link_jobs"] = jobs.snapshot(self.server._session_key(self._cookie_token() or "")) if jobs is not None else []
+        state["link_jobs"] = jobs.snapshot(self.server._session_key(self._cookie_token() or ""), host=self.server.session_is_host(self._cookie_token())) if jobs is not None else []
         activity = getattr(self.server, "mesh_acquisition_activity", None)
         state["mesh_link_activity"] = (activity.snapshot() if activity is not None else
                                        {"available": False, "nodes": [], "omitted_jobs": 0})
@@ -1928,7 +1928,7 @@ class _Handler(BaseHTTPRequestHandler):
             portal_cover.route(self, "POST", path)
             return
         if (handler_name in {"login", "action", "profile", "room_rename", "room_access", "survey_prefs", "host_receivers", "settings_update", "state_import",
-                             "link_jobs", "link_jobs_cancel", "link_jobs_retry", "magnet_settings_update",
+                             "link_jobs", "link_jobs_cancel", "link_jobs_retry", "link_jobs_remove", "magnet_settings_update",
                              "search_youtube", "search_magnets"}
                 or path.startswith("/api/uploads")) and not self._client_compatible():
             return
@@ -2276,7 +2276,7 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"results": results})
             except link_acquisition.LinkError as exc:
                 return self._error(exc.status, exc.message)
-        if handler_name in {"link_jobs", "link_jobs_cancel", "link_jobs_retry"}:
+        if handler_name in {"link_jobs", "link_jobs_cancel", "link_jobs_retry", "link_jobs_remove"}:
             jobs = self.server.link_jobs
             if jobs is None:
                 return self._error(503, guest_messages.LINK_DOWNLOADS_OFF)
@@ -2285,8 +2285,11 @@ class _Handler(BaseHTTPRequestHandler):
                 if handler_name == "link_jobs_cancel":
                     jobs.cancel(owner, body.get("id"))
                     return self._send(202, {"ok": True, "message": "Cancellation requested"})
+                if handler_name == "link_jobs_remove":
+                    jobs.remove_failed(owner, body.get("id"), host=self.server.session_key_is_host(owner))
+                    return self._send(200, {"ok": True, "message": "Failed download removed"})
                 if handler_name == "link_jobs_retry":
-                    job_id = jobs.retry(owner, body.get("id"))
+                    job_id = jobs.retry(owner, body.get("id"), host=self.server.session_key_is_host(owner))
                     return self._send(202, {"ok": True, "id": job_id,
                                             "message": "Retry accepted; Up Next updates when the media is ready"})
                 job_id = jobs.submit(owner, body.get("url"), body.get("request_id"))
