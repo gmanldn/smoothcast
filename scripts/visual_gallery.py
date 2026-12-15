@@ -20,8 +20,9 @@ import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "src"), str(ROOT / "tests")]
+sys.path[:0] = [str(ROOT / "src"), str(ROOT / "tests"), str(ROOT / "scripts")]
 import visual_diff  # noqa: E402
+import visual_audio_reference  # noqa: E402
 
 BASELINES = ROOT / "tests" / "visual_baselines"
 CONTRACT = ROOT / "tests" / "visual_contract.json"
@@ -34,7 +35,8 @@ def contract():
 def room_names():
     rules = contract()
     return tuple(f"web-{width}px-{theme}-{pane}"
-                 for width in rules["widths"] for theme in rules["themes"] for pane in rules["panes"])
+                 for width in rules["widths"] for theme in rules["themes"] for pane in rules["panes"]) + tuple(
+                     scenario[-1] for scenario in visual_audio_reference.scenarios())
 QUEUE = (("Sintel", "video", 888), ("Tears of Steel", "video", 734), ("Saturday night mix", "audio", 2710))
 FREEZE_CSS = "*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important}"
 
@@ -210,6 +212,7 @@ def render_web(out: Path) -> None:
                             assert not errors, errors
                         finally:
                             ctx.close()
+                visual_audio_reference.capture(browser, rig, out, FREEZE_CSS)
             finally:
                 browser.close()
     finally:
