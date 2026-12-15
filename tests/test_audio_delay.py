@@ -237,7 +237,7 @@ def test_dlna_copies_compatible_audio_unless_a_delay_needs_a_re_encode(tmp_path)
     assert af(negative) == "atrim=start=0.300,asetpts=PTS-STARTPTS"
 
 
-def test_dlna_start_prepares_compatible_media_when_audio_delay_is_set(tmp_path, monkeypatch):
+def test_dlna_start_does_not_play_a_file_as_is_when_a_delay_is_set(tmp_path, monkeypatch):
     source = tmp_path / "film.mp4"
     source.write_bytes(b"source")
     media = streamer.MediaInfo(path=source, vcodec="h264", acodec="aac", pix_fmt="yuv420p",
