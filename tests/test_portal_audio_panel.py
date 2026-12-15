@@ -951,3 +951,10 @@ for(const id of ["InL","InR","OutL","OutR"])assert.equal(lvl(id),"0%");
 paint({...base,in_l:NaN});                                              // a bad field is unavailable, not a number
 assert.equal(nodes.audioDynNeedle.hidden,true);
 """)
+
+
+@pytest.mark.unit
+def test_audio_frames_outrank_the_pane_border_rule():
+    """The pane rule (2,0,2) beat the (1,1,0) frame rule and made the frames translucent (#7614)."""
+    assert ("#dashboard #audioPanel .audio-console,#dashboard #audioPanel .audio-card"
+            "{border-color:var(--entry-outline)}") in audio.STYLE
