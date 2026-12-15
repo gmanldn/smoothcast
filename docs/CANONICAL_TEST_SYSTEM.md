@@ -1,10 +1,22 @@
-# Canonical test and release-candidate system (owner decision, 13 Dec 2026, #7065)
+# CI2 — canonical test and release-candidate system (P0, #7065, #7074, #7578)
 
 The private runner's **snapshot cycle** is the system of record for "did this build pass".
 A release candidate exists only as a passed snapshot there; a MINOR release is cut only by the
 runner's `promote.py`. Hosted CI, `batch_certify`, the promotion latch (#6549) and the `test`
 staging branch remain useful signals but are **not release evidence**. Nothing else may create a
 `vX.Y.0` tag or bump MINOR, and `main` stays owner-only.
+
+## New-agent decision table (read first)
+
+| Situation | Required path |
+| --- | --- |
+| Implement any ticket | Isolated worktree, Ring1 and changed tests, source-only PR, serial coordinator; never push develop directly. |
+| Need integration evidence | Ring2 affected hosted checks; absent evidence is UNVERIFIED. |
+| Need full qualification or a release candidate | Private runner Ring3 snapshot cycle; not legacy `qualify-test` dispatch or latch. |
+| Snapshot failure | Runner-owned CI_BLOCKED P0; repair via develop, regression and earlier class guard; resume only with evidence. |
+| Release MINOR | Owner-authorised runner `promote.py`; main stays owner-controlled. |
+
+No agent may substitute a hosted green check, `test` branch, legacy promotion marker or merged PR for a passed CI2 snapshot. Preserve all tests and unique hosted/native/browser obligations until equivalent coverage is verified. Installed develop updates remain independently governed by #3829.
 
 ## How a cycle runs
 1. The runner pins a develop SHA as a **snapshot** and runs one test id per `tests/test_*.py` file in
@@ -62,9 +74,8 @@ execution and live rehearsals are still required.
   bypass or weaken the failing test.
 - Every other ticket is unchanged: `agent.py start`, `ship`, `finish`.
 
-## Not yet done (separate owner-reviewed tickets)
-Retiring or repointing the promotion-latch code paths, `qualify-test.yml` and the `test` branch
-ruleset. Until then they keep running as supporting signals.
+## Legacy retirement (owner direction 15 Dec, #7074)
+The legacy latch and `test` qualification path are not release authority or the normal agent route. Hosted checks remain supporting evidence while unique obligations and read-only consumers migrate. Retire operational entry points only after exact coverage and evidence equivalence is verified; preserve admitted work, branch history, tests and owner-only protections. See [inventory and migration](PROMOTION_SHIELD.md).
 
 ## Test rings
 
