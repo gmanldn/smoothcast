@@ -30,6 +30,7 @@ from urllib.parse import parse_qs, urlsplit
 import actions
 import api_spec
 import lan_guard
+import lan_interfaces
 import latency_stats
 import cast_first_paint
 import portal_upload_reuse
@@ -673,7 +674,7 @@ class _PortalHTTPServer(ThreadingHTTPServer):
             return token, csrf, participant
 
     def is_host_client(self, client: str) -> bool:
-        """Only a browser connecting from this host's bound address is the host."""
+        """Use the accepted TCP peer and current local OS interface ownership."""
         try:
             remote = ipaddress.ip_address(client.split("%", 1)[0])
             bound = ipaddress.ip_address(str(self.server_address[0]).split("%", 1)[0])
@@ -681,12 +682,14 @@ class _PortalHTTPServer(ThreadingHTTPServer):
                 remote = remote.ipv4_mapped
             if isinstance(bound, ipaddress.IPv6Address) and bound.ipv4_mapped:
                 bound = bound.ipv4_mapped
-            if bound.is_unspecified:
-                return False
-            if remote == bound:
+            if not bound.is_unspecified and remote == bound:
                 return True
-            # A LAN-bound room is also served on 127.0.0.1 and ::1 for this computer (#4075).
-            return not bound.is_loopback and str(remote) in LOOPBACK_HOST_PEERS
+            # Only the two actual mirror addresses; never all of 127/8.
+            if str(remote) in LOOPBACK_HOST_PEERS:
+                return not bound.is_unspecified and not bound.is_loopback
+            # On multihomed pnodes, the browser can use another live local
+            # interface as its source. No hostname or HTTP header is authority.
+            return lan_interfaces.owns_live_peer_address(client)
         except ValueError:
             return False
 
