@@ -33,7 +33,7 @@ def test_served_room_contains_the_panel_once_inside_the_dashboard():
     page = portal._page().decode("utf-8")
     assert page.count('<section id="audioPanel"') == 1
     assert page.index('id="dashboard"') < page.index('<section id="audioPanel"') < page.index('<dialog id="shortcutsHelp"')
-    assert '<h2 id="audioHeading" tabindex="-1">Audio</h2>' in page
+    assert '<h2 id="audioHeading" class="pane-title" tabindex="-1">Audio</h2>' in page
 
 
 def test_page_build_changes_with_the_panel(monkeypatch):

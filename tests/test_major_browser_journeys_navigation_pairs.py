@@ -19,5 +19,6 @@ def test_every_directed_pane_pair_in_each_playback_state(browser, joined_room, v
     room, guest = joined_room(browser, VIEWPORTS[viewport], state)
     try:
         run_walk(room, guest, covering_walk(PANES, 2), history=True)
+        assert guest.page.locator("#dashboard").is_visible()
     finally:
         guest.context.close()
