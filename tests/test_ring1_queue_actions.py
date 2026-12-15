@@ -113,18 +113,28 @@ console.log(JSON.stringify(output));
 """
 
 
-def test_queue_action_category_matrix(room):
-    jobs, scheduled, delivered = room
-    snapshots, expected = [], []
+def _category_matrix(jobs):
     for url in SOURCES:
         for stage, owner, actor, host, interrupted, flags, controls in CASES:
             _seed(jobs, url, stage, owner, interrupted)
-            row = jobs.snapshot(actor, host=host)[0]
-            assert tuple(row[key] for key in ("can_cancel", "can_retry", "can_remove")) == flags
-            snapshots.append(row)
-            expected.append({"actions": controls, "identity": True, "unchanged": True, "enabled": True})
+            yield jobs.snapshot(actor, host=host)[0], flags, controls
+
+
+def test_queue_server_authority_category_matrix(room):
+    jobs, scheduled, delivered = room
+    for row, flags, _controls in _category_matrix(jobs):
+        assert tuple(row[key] for key in ("can_cancel", "can_retry", "can_remove")) == flags
     assert not scheduled and not delivered
+
+
+def test_queue_action_category_matrix(room):
+    jobs, scheduled, delivered = room
+    snapshots, expected = [], []
+    for row, _flags, controls in _category_matrix(jobs):
+        snapshots.append(row)
+        expected.append({"actions": controls, "identity": True, "unchanged": True, "enabled": True})
     assert _run_client(MATRIX, snapshots) == expected
+    assert not scheduled and not delivered
 
 
 @pytest.mark.parametrize("url", SOURCES)
