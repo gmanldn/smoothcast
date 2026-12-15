@@ -1,0 +1,74 @@
+"""Real disposable Git histories exercise the hosted changed-test ratchet."""
+from pathlib import Path
+import json
+import subprocess
+import sys
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
+import weak_test_delta as delta
+
+
+def _git(root, *args):
+    return subprocess.check_output(
+        ["git", "-C", str(root), "-c", "user.name=Test", "-c", "user.email=test@example.invalid", *args],
+        text=True).strip()
+
+
+def _commit(root, files):
+    for name, content in files.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if content is None:
+            path.unlink()
+        else:
+            path.write_text(content, encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", "fixture")
+    return _git(root, "rev-parse", "HEAD")
+
+
+@pytest.fixture
+def history(tmp_path):
+    _git(tmp_path, "init", "-q")
+    base = _commit(tmp_path, {
+        "docs/weak-test-baseline.json": json.dumps({"tests/test_old.py": {"no-assertion": 1}}),
+        "tests/test_old.py": "def test_old():\n    pass\n",
+        "tests/test_deleted.py": "def test_deleted():\n    pass\n",
+        "tests/test_untouched.py": "def test_untouched():\n    pass\n",
+    })
+    return tmp_path, base
+
+
+def test_changed_test_delta_rejects_new_weak_tests_and_preserves_old_baseline(history):
+    root, base = history
+    head = _commit(root, {
+        "tests/test_old.py": "def test_old():\n    pass\n",
+        "tests/test_new.py": "def test_new():\n    pass\n",
+        "tests/test_deleted.py": None,
+    })
+    findings = delta.check_delta(root, base, head)
+    assert [(f.path, f.rule) for f in findings] == [("tests/test_new.py", "no-assertion")]
+    fixed = _commit(root, {"tests/test_new.py": "def test_new(x):\n    assert x == 2\n"})
+    assert delta.check_delta(root, base, fixed) == []
+
+
+def test_changed_test_delta_ignores_worktree_and_cannot_raise_candidate_baseline(history):
+    root, base = history
+    head = _commit(root, {
+        "tests/test_old.py": "def test_old():\n    pass\ndef test_added():\n    pass\n",
+        "docs/weak-test-baseline.json": json.dumps({"tests/test_old.py": {"no-assertion": 2}}),
+    })
+    (root / "tests/test_old.py").write_text("def test_fixed(x):\n    assert x == 2\n", encoding="utf-8")
+    findings = delta.check_delta(root, base, head)
+    assert len(findings) == 2
+    assert {f.path for f in findings} == {"tests/test_old.py"}
+
+
+def test_changed_test_delta_no_test_changes_and_invalid_refs(history):
+    root, base = history
+    head = _commit(root, {"README.md": "documentation"})
+    assert delta.check_delta(root, base, head) == []
+    with pytest.raises(ValueError, match="full commit SHAs"):
+        delta.check_delta(root, "HEAD", head)
