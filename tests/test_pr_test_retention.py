@@ -31,13 +31,11 @@ def repo(tmp_path, monkeypatch):
     return path, commit(), commit
 
 
-@pytest.mark.parametrize("change", ["delete", "rename", "function", "method", "class", "invalid", "type"])
+@pytest.mark.parametrize("change", ["delete", "function", "method", "class", "invalid", "type"])
 def test_refuses_test_loss_or_unreadable_source(repo, change):
     path, base, commit = repo
     if change == "delete":
         path.unlink()
-    elif change == "rename":
-        path.rename(path.with_name("test_moved.py"))
     elif change == "type":
         blob = subprocess.check_output(["git", "hash-object", "-w", str(path)], text=True).strip()
         subprocess.check_call(["git", "update-index", "--cacheinfo", f"120000,{blob},{path.as_posix()}"])
@@ -55,6 +53,23 @@ def test_refuses_test_loss_or_unreadable_source(repo, change):
         path.write_text(text, encoding="utf-8")
     with pytest.raises(guard.VersionHistoryError):
         guard.preserve_tests(base, commit())
+
+
+def test_allows_test_module_move_when_named_scopes_are_retained(repo):
+    path, base, commit = repo
+    moved = path.with_name("test_moved.py")
+    path.rename(moved)
+    guard.preserve_tests(base, commit())
+
+
+def test_allows_splitting_test_scopes_across_changed_modules(repo):
+    path, base, commit = repo
+    moved = path.with_name("test_moved.py")
+    text = path.read_text(encoding="utf-8")
+    before, after = text.split("class TestGroup:", 1)
+    moved.write_text("class TestGroup:" + after, encoding="utf-8")
+    path.write_text(before, encoding="utf-8")
+    guard.preserve_tests(base, commit())
 
 
 def test_allows_new_tests_and_edits_retaining_existing_names(repo):
