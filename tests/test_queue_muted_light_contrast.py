@@ -14,3 +14,8 @@ def test_queue_row_muted_text_uses_full_text_colour_in_light_scheme():
     text = _css()
     rule = "@media(prefers-color-scheme:light){#queuePanel [data-queue-id] .muted{color:var(--text)}}"
     assert rule in text
+
+
+def test_queue_transfer_label_uses_full_text_colour_in_light_scheme():
+    # qualify 49649124669: dt "Type" measured 4.21:1 (#7604)
+    assert "@media(prefers-color-scheme:light){#queuePanel .transfer-live-grid dt{color:var(--text)}}" in _css()
