@@ -13,6 +13,30 @@ import os
 import sys
 
 DEFAULT_APP = "CC1AD845"
+CONNECT_DEADLINE_S = 20.0  # under the streamer's 30 s catt-style confirmation
+CONNECT_POLL_S = 0.2
+
+
+def retry_while_connecting(call, *, not_connected, deadline_s=CONNECT_DEADLINE_S,
+                           clock=None, sleep=None):
+    """Run ``call`` again while PyChromecast says the socket is (re)connecting.
+
+    ``cast.wait`` returns on the first status, but the client can still drop into
+    a reconnect before the next send; that raises ``NotConnected`` ("is
+    connecting...") and used to fail the whole LOAD. Bounded by ``deadline_s``;
+    any other error, or the deadline, still propagates as one clear failure.
+    """
+    import time
+    clock = clock or time.monotonic
+    sleep = sleep or time.sleep
+    deadline = clock() + deadline_s
+    while True:
+        try:
+            return call()
+        except not_connected:
+            if clock() >= deadline:
+                raise
+            sleep(CONNECT_POLL_S)
 
 
 def parse(argv: list[str]) -> tuple[str, str, str]:
@@ -56,11 +80,14 @@ def main(argv: list[str]) -> int:
         import pychromecast
         cast = pychromecast.get_chromecast_from_host(
             (host, int(port), None, "SmoothCast receiver", address), tries=1, retry_wait=0.2, timeout=5)
+        from pychromecast.error import NotConnected
         cast.wait(timeout=5)
-        cast.start_app(DEFAULT_APP)
+        retry_while_connecting(lambda: cast.start_app(DEFAULT_APP), not_connected=NotConnected)
         controller = cast.media_controller
         content_type = "application/vnd.apple.mpegurl" if ".m3u8" in url else "video/mp4"
-        controller.play_media(url, content_type, title=title, stream_type=stream_type)
+        retry_while_connecting(
+            lambda: controller.play_media(url, content_type, title=title, stream_type=stream_type),
+            not_connected=NotConnected)
         controller.block_until_active(timeout=10)
         return 0
     except Exception as exc:  # noqa: BLE001 - the helper's contract is an exit status plus one line
