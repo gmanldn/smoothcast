@@ -256,7 +256,7 @@ def test_empty_up_next_explains_itself_and_disables_bulk_actions():
                 }""")
                 # Loopback has the local-host share route; do not hard-code a guest count.
                 assert layout == {"above": True, "workspaceAbove": True, "framed": True, "helpClosed": True,
-                                  "idleReviewHidden": True, "headingVisible": True, "countInToolbar": True,
+                                  "idleReviewHidden": True, "headingCompact": True, "countInToolbar": True,
                                   "usable": True, "ids": [
                                       "openUploadEntry", "queueAddNext", "openLinkAcquisition",
                                       "openFindEntry", "queueShareFolder"]}, layout
