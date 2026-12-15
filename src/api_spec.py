@@ -333,6 +333,7 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str | None] = {
     ("/api/link-jobs", "post"): "link:acquire",
     ("/api/link-jobs/cancel", "post"): "link:acquire",
     ("/api/link-jobs/retry", "post"): "link:acquire",
+    ("/api/link-jobs/remove", "post"): "link:acquire",
     ("/api/search/youtube", "post"): "link:search",
     ("/api/search/magnets", "post"): "link:search",
 }
