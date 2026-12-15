@@ -555,3 +555,45 @@ def test_http_host_can_retry_and_remove_restored_failures_with_csrf(tmp_path, mo
         assert not jobs.provider.calls
     finally:
         rig.close()
+
+
+def test_same_origin_owner_recovery_restores_queue_controls_without_elevating_guest(tmp_path):
+    from test_portal import PortalRig, decode
+
+    ident = "a" * 24
+    (tmp_path / JOURNAL).write_text(json.dumps({"schema": acquisition.JOURNAL_SCHEMA, "jobs": [
+        {"id": ident, "kind": "youtube", "identity": "abcdefghijk", "stage": "failed"},
+    ]}), encoding="utf-8")
+    rig = PortalRig()
+    jobs = acquisition.LinkJobs(tmp_path, Provider(), lambda *_: None, rig.server.session_key_active)
+    jobs._start_worker = lambda job: None
+    rig.server.link_jobs = jobs
+    try:
+        old, old_csrf, _ = rig.server.create_session("Owner", is_host=False)
+        guest_cookie = "sc_portal_session=" + old
+        origin = "http://" + rig.host
+        status, body, _ = rig.request("GET", "/api/session", cookie=guest_cookie)
+        assert status == 200
+        data = decode(body)
+        assert data["local_host"] is True and data["room"]["can_rename"] is False
+        rig.server.pin_required = False
+        status, body, headers = rig.request("POST", "/api/login", {"pin": "", "name": "Owner"},
+                                            cookie=guest_cookie, origin=origin)
+        assert status == 200
+        host = decode(body)
+        host_cookie = headers["Set-Cookie"].split(";", 1)[0]
+        assert host_cookie != guest_cookie and host["csrf"] != old_csrf
+        assert host["room"]["can_rename"] is True
+        assert not rig.server.session_is_host(old)
+        for cookie, expected in [(guest_cookie, False), (host_cookie, True)]:
+            status, body, _ = rig.request("GET", "/api/status", cookie=cookie)
+            assert status == 200
+            row = decode(body)["state"]["link_jobs"][0]
+            assert row["can_retry"] is expected and row["can_remove"] is expected
+        assert rig.request("POST", "/api/link-jobs/remove", {"id": ident}, cookie=guest_cookie,
+                           csrf=old_csrf, origin=origin)[0] == 404
+        assert rig.request("POST", "/api/link-jobs/remove", {"id": ident}, cookie=host_cookie,
+                           csrf=host["csrf"], origin=origin)[0] == 200
+        assert jobs.snapshot() == [] and not jobs.provider.calls
+    finally:
+        rig.close()
