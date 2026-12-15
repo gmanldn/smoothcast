@@ -236,9 +236,19 @@ class OwnerCIPolicyTests(unittest.TestCase):
         upload, = [step for step in steps if step.get("name") == "Preserve named portal test evidence"]
         condition = "always() && (steps.portal_tests.outcome == 'success' || steps.portal_tests.outcome == 'failure')"
         self.assertEqual(bind["if"], condition)
-        self.assertEqual(upload["if"], condition)
-        self.assertIn('test "$(git rev-parse HEAD)" = "$GITHUB_SHA"', bind["run"])
-        self.assertIn("sha256sum portal-results.xml", bind["run"])
+        self.assertEqual(bind["id"], "portal_evidence")
+        self.assertEqual(upload["if"], condition + " && steps.portal_evidence.outcome == 'success'")
+        self.assertEqual(bind["run"], "python3 scripts/ci/portal_receipt.py")
+        clear, = [step for step in steps if step.get("name") == "Clear prior portal receipts"]
+        self.assertEqual(shlex.split(clear["run"]), ["rm", "-f", "--", "portal-results.xml",
+                                                    "portal-identity.txt", "portal-results.sha256"])
+        self.assertLess(steps.index(clear), steps.index(test_step))
+        self.assertLess(steps.index(test_step), steps.index(bind))
+        self.assertLess(steps.index(bind), steps.index(upload))
+        self.assertIn("tests/test_portal_receipt_contract.py", args)
+        for path in ("scripts/ci/portal_receipt.py", "scripts/ci/closure_evidence.py",
+                     "tests/test_portal_receipt_contract.py"):
+            self.assertIn(f"      - '{path}'", events)
         self.assertIn("${{ github.sha }}", upload["with"]["name"])
         self.assertIn("${{ github.run_attempt }}", upload["with"]["name"])
         self.assertEqual(set(upload["with"]["path"].split()),
