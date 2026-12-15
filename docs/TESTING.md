@@ -195,7 +195,7 @@ only; the symlink and foreign-user guards never touch real user files.
   `batch_certify`) exports `SMOOTHCAST_PERMIT_HELD=1`; the child pytest then takes none.
 - Opt out for a one-off (for example a test of the plugin itself): `SMOOTHCAST_PYTEST_PERMIT=0`.
 - The opt-out is a host-gated courtesy for nested runs, not a bypass: when load1 is above
-  `SMOOTHCAST_PYTEST_GATE_LOAD` (default 12) or MemAvailable is below
+  `SMOOTHCAST_PYTEST_GATE_LOAD` (default 16) or MemAvailable is below
   `SMOOTHCAST_PYTEST_GATE_MIN_MEM_MIB` (default 1024) the run takes a permit anyway (or exits 3
   UNVERIFIED after `SMOOTHCAST_PYTEST_PERMIT_WAIT`). `SMOOTHCAST_PYTEST_GATE=0` disables the gate.
   A parent-held permit (`SMOOTHCAST_PERMIT_HELD`) is never gated, so nested runs and the micro lane are unchanged.

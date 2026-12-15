@@ -217,7 +217,7 @@ def exclusive_paths(claim: dict) -> set[str]:
     return set() if claim.get("phase") == "work" else lease_paths(claim["files"])
 
 
-AGENT_GATE_LOAD = 12.0      # same limits as the pytest permit gate (#7451)
+AGENT_GATE_LOAD = 16.0      # same limits as the pytest permit gate (#7451)
 AGENT_GATE_MEM_MIB = 1024
 
 
