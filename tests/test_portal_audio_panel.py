@@ -102,13 +102,34 @@ def test_styles_use_shared_tokens_and_real_touch_targets():
     assert "min-height:44px" in css and ":focus-visible" in css and "@media(forced-colors:active)" in css
 
 
-def test_audio_cards_share_the_pane_border_and_truncate_on_phones():
+# Owner-approved reference #6223, not a snapshot of incidental current CSS.
+@pytest.mark.unit
+def test_audio_cards_keep_approved_blue_frames_and_readable_phone_labels():
     css = audio.STYLE
     tail = css[css.index("One console, using room tokens"):]
     card_rule = next(ln for ln in tail.splitlines() if ln.startswith("#audioPanel .audio-console,#audioPanel .audio-card{margin:0"))
-    assert "entry-outline" not in card_rule
-    assert "border:1px solid var(--line)" in tail and "box-shadow:none" in tail
-    assert "text-overflow:ellipsis" in tail.split("@media(max-width:760px)")[1].split("}")[0]
+    assert "border:1px solid var(--entry-outline)" in card_rule
+    assert "box-shadow:0 0 .6rem color-mix(in srgb,var(--entry-outline)" in card_rule
+    assert "background:linear-gradient(" in card_rule
+    mobile_rule = tail.split("@media(max-width:760px)")[1].split("}")[0]
+    assert "overflow-wrap:anywhere" in mobile_rule and "white-space:normal" in mobile_rule
+    assert "text-overflow:ellipsis" not in mobile_rule
+    assert "border:2px solid CanvasText;box-shadow:none;background:Canvas" in tail
+
+
+@pytest.mark.unit
+def test_audio_reference_module_hierarchy_and_instruments():
+    css = audio.STYLE
+    assert 'grid-template-areas:"tone master" "voice master" "settings settings"' in css
+    assert 'grid-template-areas:"tone" "voice" "master" "settings"' in css
+    assert "grid-area:master" in css
+    assert "grid-area:tone" in css and "grid-area:voice" in css and "grid-area:settings" in css
+    for ident in ("audioToneHeading", "audioVoiceHeading", "audioNowHeading",
+                  "audioEqPlot", "audioDynNeedle", "audioTrackL", "audioTrackR", "audioMeterB"):
+        assert PANEL.count(f'id="{ident}"') == 1, ident
+    assert PANEL.index('id="audioToneHeading"') < PANEL.index('id="audioVoiceHeading"')
+    assert PANEL.index('id="audioVoiceHeading"') < PANEL.index('id="audioNowHeading"')
+    assert PANEL.index('id="audioNowHeading"') < PANEL.index('class="audio-settings"')
 
 
 HARNESS = r"""
