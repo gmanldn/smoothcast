@@ -251,6 +251,7 @@ async function fetchSession(){
 }
 (()=>{
   async function restoreSession(){
+    let hostRecoveryAttempted=false;
     for(let attempt=0;;attempt++){
       try{
         const {response,data}=await fetchSession();
@@ -261,6 +262,21 @@ async function fetchSession(){
         }
         if(response.ok&&data?.ok&&data.csrf&&data.participant){
           if(!matchingBuild(data))return true;
+          // A local browser with a previously minted guest cookie must not
+          // stay a guest forever. Open-house recovery is a fresh same-origin
+          // login, not elevation of the old credential. A PIN house still
+          // requires explicit authentication.
+          if(!hostRecoveryAttempted&&data.local_host===true&&data.room?.can_rename===false&&typeof PIN_REQUIRED!=="undefined"&&!PIN_REQUIRED){
+            hostRecoveryAttempted=true;
+            try{
+              const recovered=await post("/api/login",{pin:"",name:data.participant.name});
+              if(!matchingBuild(recovered))return true;
+              if(recovered.csrf&&recovered.participant){enterRoom(recovered);return true}
+            }catch(_){if(stalePage)return true}
+            // A lost login reply may still have replaced the cookie. Re-read
+            // authority and CSRF once, never enter with a superseded token.
+            continue;
+          }
           enterRoom(data);return true;
         }
       }catch(_){}
@@ -2190,7 +2206,6 @@ window.scSavePictureDefaults=async (entries)=>{
     if(notice.hidden===guest)notice.hidden=!guest;
     if(form.hidden===local)form.hidden=!local;
     link.hidden=local;
-    link.href="http://127.0.0.1"+(location.port?":"+location.port:"")+"/#advancedPanel";
     pin.hidden=!PIN_REQUIRED;pin.required=PIN_REQUIRED;
     $("hostAccessPinLabel").hidden=!PIN_REQUIRED;
   };
@@ -2205,7 +2220,7 @@ window.scSavePictureDefaults=async (entries)=>{
     try{
       const d=await post("/api/login",{pin:pin.value.trim(),name:$("displayName").value.trim()});
       if(!matchingBuild(d))return;
-      if(d.room?.can_rename!==true)throw Error("This connection is not recognised as the host. Open SmoothCast directly on the node.");
+      if(d.room?.can_rename!==true)throw Error("This connection is not recognised as local to the room host. Host access remains locked.");
       pin.value="";
       location.reload();
     }catch(error){status.textContent=error.message||"Host access could not be confirmed."}
