@@ -390,7 +390,10 @@ def test_compact_queue_contribution_preserves_review_and_navigation():
             expect(page.locator("#linkAuthorised")).to_have_count(0)
             expect(page.locator("#linkSubmit")).to_be_disabled()
             expect(page.locator("#openLinkAcquisition")).to_have_attribute("aria-expanded", "true")
-            expect(page.locator("#linkFeedback")).to_be_visible()
+            # The form says why Add is disabled; the empty feedback region is a live-region anchor, not content.
+            expect(page.locator("#linkAvailability")).to_be_visible()
+            expect(page.locator("#linkAvailability")).not_to_have_text("")
+            expect(page.locator("#linkFeedback")).to_be_attached()
             # A drop replaces the unsubmitted selection and forces queue intent.
             page.evaluate("""() => {
                 const data = new DataTransfer();
