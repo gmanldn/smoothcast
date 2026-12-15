@@ -352,5 +352,29 @@ class PatchShipTests(unittest.TestCase):
         with self.assertRaisesRegex(integration_queue.Refused, "already integrated"):
             integration_queue.prepare(candidate, head, branch)
 
+
+    def test_serial_queue_requires_independent_visual_oracle_approval(self):
+        base = self.fetch(self.worker2)
+        contract = self.worker2 / "tests/visual_contract.json"
+        contract.parent.mkdir()
+        contract.write_text('{"pixel_baseline_status":"approved"}\n', encoding="utf-8")
+        self.git(self.worker2, "add", "tests/visual_contract.json")
+        self.git(self.worker2, "commit", "-m", "change visual oracle")
+        head = self.git(self.worker2, "rev-parse", "HEAD")
+        previous_cwd = Path.cwd()
+        os.chdir(self.worker2)
+        self.addCleanup(os.chdir, previous_cwd)
+        branch = "sc/issue-7553-visual-approval"
+        guard = integration_queue.visual_approval
+        delta = guard.protected_delta(integration_queue.git, base, head)
+        with mock.patch.dict(os.environ, {guard.APPROVAL_ENV: ""}):
+            with self.assertRaisesRegex(integration_queue.HandoffRefused, "owner approval required"):
+                integration_queue.prepare(base, head, branch)
+        with mock.patch.dict(os.environ, {guard.APPROVAL_ENV: guard.digest(delta)}):
+            candidate = integration_queue.prepare(base, head, branch)
+            self.assertEqual(self.git(self.worker2, "rev-parse", candidate + "^"), head)
+            self.assertEqual(integration_queue.prepare(base, candidate, branch), candidate)
+
+
 if __name__ == "__main__":
     unittest.main()

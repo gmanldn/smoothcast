@@ -21,6 +21,7 @@ import uuid
 
 import conflict_resolver
 import promotion_boundary
+import visual_approval
 from check_pr_identity import InvalidTestSource, TestRemoval, validate
 from check_version_history import RECOVERY_SUBJECT, recovery_version, validate_recovery, VersionHistoryError
 from tmp_clean import disk_hint
@@ -346,6 +347,11 @@ def prepare(base, head, branch):
         # candidate files. Git refuses real conflicts, including add/add.
         tree = merge_tree(base, source)
         rebased = commit_tree(tree, [base, source], "chore(integration): merge current develop into source")
+    # Trusted coordinator, final rebased source tree; never execute PR code.
+    delta = visual_approval.protected_delta(git, base, rebased)
+    denial = visual_approval.refusal(delta, os.environ.get(visual_approval.APPROVAL_ENV, ""))
+    if denial:
+        raise HandoffRefused(denial)
     old = git("show", f"{base}:{VERSION_PATH}")
     try:
         recovery = recovery_version(base)
@@ -1357,7 +1363,7 @@ RUNTIME_HELPERS = tuple("scripts/ci/" + name for name in (
     "integration_queue.py", "check_pr_identity.py", "check_version_history.py",
     "ship_patch.py", "tmp_clean.py", "temp_base.py",
     "review_handoff.py", "review_tripwires.py", "test_impact_gate.py",
-    "promotion_boundary.py", "promotion_mailbox.py", "promotion_handoff.py"))
+    "promotion_boundary.py", "promotion_mailbox.py", "promotion_handoff.py", "visual_approval.py"))
 
 
 def require_current_runtime(base):

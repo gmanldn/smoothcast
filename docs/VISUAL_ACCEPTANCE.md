@@ -52,3 +52,23 @@ images together or deleting the entire evidence set and downgrading status
 requires a separate base-vs-head owner-authorisation gate. Pending review with
 no evidence remains unverified, not release acceptance. Do not mark approval
 until the owner has actually approved the reference.
+
+
+### Independent coordinator approval
+
+The serial integration coordinator checks the exact rebased source tree against
+the current develop tree before allocating a PATCH. Changes to the visual
+contract, baseline directory, comparison or capture oracles require a reviewed
+protected-delta SHA-256 digest. Ordinary UI implementation changes do not.
+The refusal prints the digest for independent review. Only the trusted
+coordinator service operator may configure `SC_VISUAL_APPROVAL_DIGESTS`
+(whitespace-separated exact lowercase SHA-256 digests); there is no PR label,
+body, manifest or branch-name override. Review the entire protected delta and
+candidate before authorising; remove the digest when no longer needed. Do not
+set this from incoming PR data. A revised protected delta needs fresh approval.
+The service must be under owner-controlled configuration; this is not a
+cryptographic signature or a defence against an administrator who can replace
+the coordinator itself. An ordinary manual merge outside the coordinator is
+not protected by this check. The service must load the new trusted runtime
+before this enforcement is active. Approved screenshot inventory and live
+browser qualification remain separate requirements.
