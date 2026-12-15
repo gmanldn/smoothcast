@@ -26,6 +26,10 @@ FIELDS = ("content_key", "kind", "title", "sort_title", "year", "show", "season"
           "width", "height", "langs", "size", "folder_label", "rel_path")
 DEFAULT_DB = paths.legacy_cache_dir() / "replicas.sqlite3"
 
+
+class ReplicaCapacityError(ValueError):
+    """A peer catalogue exceeded its bounded per-origin row capacity."""
+
 # Avoid REPLACE's delete/insert and two FTS index updates on identical replay.
 # Compare every stored field (including non-searchable location facts) with
 # NULL-safe SQLite equality; the existing primary key bounds the comparison.
@@ -222,10 +226,10 @@ class ReplicaStore:
         exists = self.conn.execute(
             "SELECT 1 FROM rentries WHERE origin_id=? AND content_key=? LIMIT 1",
             (origin_id, key)).fetchone()
-        if exists is not None or count < MAX_ENTRIES_PER_ORIGIN:
-            self._put(origin_id, entry)
-            return count + int(exists is None)
-        return count
+        if exists is None and count >= MAX_ENTRIES_PER_ORIGIN:
+            raise ReplicaCapacityError("peer catalogue exceeds the local row limit")
+        self._put(origin_id, entry)
+        return count + int(exists is None)
 
     def apply_snapshot_page(self, origin_id: str, epoch: str, entries: list[dict],
                             cursor: str | None, at_seq: int, now: float) -> None:
