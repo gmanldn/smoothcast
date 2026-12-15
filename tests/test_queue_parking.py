@@ -8,7 +8,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/ci"))
 import integration_queue as q
 
 
-def test_parked_removal_cannot_delay_independent_work(monkeypatch, capsys):
+@pytest.mark.parametrize("error", [q.TestRemoval, q.InvalidTestSource])
+def test_parked_removal_cannot_delay_independent_work(monkeypatch, capsys, error):
     monkeypatch.setattr(q, "_parked", {})
     monkeypatch.setattr(q, "require_lease", lambda _: None)
     monkeypatch.setattr(q, "inspect", lambda n: dict(headRefName="sc/issue-1-a", headRefOid="a"*40))
@@ -17,10 +18,10 @@ def test_parked_removal_cannot_delay_independent_work(monkeypatch, capsys):
     monkeypatch.delenv("SC_INTEGRATION_SERVICE_REFRESH", raising=False)
 
     def refused(*args):
-        raise q.TestRemoval("test scopes removed: tests/test_x.py: test_first")
+        raise error("test retention refused: tests/test_x.py")
 
     monkeypatch.setattr(q, "prepare", refused)
-    with pytest.raises(q.TestRemoval):
+    with pytest.raises(error):
         q.integrate(1, True)
     assert "repair_required" in capsys.readouterr().out
     row = dict(number=1, headRefOid="a"*40, baseRefOid="b"*40)
