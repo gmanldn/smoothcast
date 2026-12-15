@@ -682,11 +682,13 @@ class _PortalHTTPServer(ThreadingHTTPServer):
                 remote = remote.ipv4_mapped
             if isinstance(bound, ipaddress.IPv6Address) and bound.ipv4_mapped:
                 bound = bound.ipv4_mapped
-            if not bound.is_unspecified and remote == bound:
+            if bound.is_unspecified:
+                return False
+            if remote == bound:
                 return True
             # Only the two actual mirror addresses; never all of 127/8.
             if str(remote) in LOOPBACK_HOST_PEERS:
-                return not bound.is_unspecified
+                return True
             # On multihomed pnodes, the browser can use another live local
             # interface as its source. No hostname or HTTP header is authority.
             return lan_interfaces.owns_live_peer_address(client)
