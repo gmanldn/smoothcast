@@ -209,8 +209,9 @@ Local `batch_certify.py` and `result_cache.py` reuse proven passing files using 
 
 ## Owner-controlled integration and publishing
 
-1. Explicitly inspect and review the qualified test candidate and reconcile
-   any differences with main using the repository's protected-branch rules.
+1. Explicitly inspect the CI2 runner-certified candidate and its exact evidence;
+   use owner-authorised runner `promote.py` for MINOR and reconcile any differences
+   with main using protected-branch rules. A legacy `test` tip is not sufficient.
 2. **Manually** merge/update `main` through an authorised owner action.
    Never bypass branch protection, force-push or enable automatic promotion.
 3. If and only if the owner requests a published release, inspect and tag the
