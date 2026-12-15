@@ -1,6 +1,6 @@
 # Agent testing and safety — never focus the user's desktop
 
-**Canonical:** the runner snapshot cycle decides whether a build passed. Fixing a CI_BLOCKED ticket: cite `Refs #N`, add a regression test and a `Fast-gate: added|not-applicable <why>` commit line; never tag `vX.Y.0` or bump MINOR. See [canonical test system](../CANONICAL_TEST_SYSTEM.md).
+**Canonical:** the runner snapshot cycle decides whether a build passed. Every regression: earliest feasible guard; retain higher-ring tests. CI_BLOCKED: `Refs #N`, regression, `Fast-gate: added|not-applicable <why>`; never tag `vX.Y.0` or bump MINOR. See [CI2](../CANONICAL_TEST_SYSTEM.md).
 
 **Non-negotiable:** routine tests never launch SmoothCast, steal focus, alter
 GNOME pins, discover/control the user's TV or touch real media. Never use
