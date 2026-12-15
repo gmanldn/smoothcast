@@ -484,6 +484,7 @@ py-modules = [
     "portal_page_upload_js",
     "portal_pane_builds",
     "portal_pane_identity_css",
+    "portal_pane_layout_css",
     "portal_persistent_update",
     "portal_picture",
     "portal_pool",
