@@ -133,6 +133,19 @@ def test_audio_reference_module_hierarchy_and_instruments():
     assert PANEL.index('id="audioNowHeading"') < PANEL.index('class="audio-settings"')
 
 
+@pytest.mark.unit
+def test_channel_eq_reference_toolbar_precedes_primary_graph_and_legacy_tone():
+    plot = audio._eq_plot()
+    toolbar_ids = ("audioEqZoom", "audioEqFit", "audioEqExpand", "audioEqQMode")
+    assert all(plot.count(f'id="{ident}"') == 1 for ident in toolbar_ids)
+    plot_start = PANEL.index('id="audioEqPlot"')
+    tone_start = PANEL.index('id="audioToneGraph"')
+    assert all(PANEL.index(f'id="{ident}"') < plot_start for ident in toolbar_ids)
+    assert plot_start < tone_start < PANEL.index('id="audioEqEditor"')
+    assert ".audio-channel-eq>.audio-eq-view-controls{grid-column:1/-1;grid-row:1;" in audio.STYLE
+    assert ".audio-channel-eq>#audioEqPlot{grid-column:2;grid-row:2}" in audio.STYLE
+
+
 HARNESS = r"""
 const assert=require("node:assert/strict");
 class El{
