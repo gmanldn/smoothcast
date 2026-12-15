@@ -175,7 +175,10 @@ class PortHelperTests(unittest.TestCase):
                 "X-SmoothCast-Pid": "4242", "X-SmoothCast-Bind": IP,
                 "X-SmoothCast-Root": root_header,
             }.get(name, default)
-            with mock.patch.object(streamer, "HTTPConnection") as connection:
+            # The probe is mocked, but its real 0.4 s deadline can still expire on a
+            # starved CI runner and report (False, None, None) (#7498).
+            with mock.patch.object(streamer, "HTTPConnection") as connection, \
+                    mock.patch.object(streamer, "SERVER_PROBE_SECONDS", 60.0):
                 connection.return_value.getresponse.return_value = response
                 return streamer._server_probe()
         with mock.patch.object(streamer, "_server_probe", return_value=(True, None, 1)):
