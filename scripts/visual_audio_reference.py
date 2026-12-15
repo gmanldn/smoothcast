@@ -44,7 +44,7 @@ def capture(browser, rig, out, freeze_css):
     origin = f"http://{rig.host}"
     try:
         for width, height, theme, role, name in scenarios():
-            rig.server.is_host_client = lambda client: role == "host"
+            rig.server.is_host_client = lambda client, is_host=role == "host": is_host
             ctx = browser.new_context(viewport={"width": width, "height": height},
                                       device_scale_factor=1, color_scheme=theme,
                                       reduced_motion="reduce", service_workers="block",
