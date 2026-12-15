@@ -2090,13 +2090,18 @@ class Session:
                 remote_stopped = bool(remote_stopped)
             except Exception as exc:  # noqa: BLE001 - local teardown must finish; re-raised below
                 remote_error = exc
-        _terminate_all(self.ffmpeg, self.server)
+        # #7496: a newer cast may have adopted this session's kept-alive server.
+        # Only the session whose generation still owns the policy ends it.
+        match = _GENERATION_PLAYLIST.fullmatch(getattr(self, "_playlist_name", HLS_NAME))
+        owns_server = not match or hls_server.load_policy(ROOT).token in ("", match.group(1))
+        _terminate_all(self.ffmpeg, self.server if owns_server else None)
         if self._growing_input_path is not None:
             growing_http.release_for(self._growing_input_path)
             self._growing_input_path = None
         if self.state is not None:
             for pid, role, created in (
-                (self.state.server_pid, "server", self.state.server_created_at),
+                *(((self.state.server_pid, "server", self.state.server_created_at),)
+                  if owns_server else ()),
                 (self.state.ffmpeg_pid, "encoder", self.state.ffmpeg_created_at),
                 (self.state.caster_pid, "caster", self.state.caster_created_at),
             ):
@@ -2107,7 +2112,6 @@ class Session:
         # answering for a cast that has ended (#228) -- but only if the policy
         # still belongs to *this* session: stopping an older session after a
         # newer cast has started must not lock that cast's receiver out.
-        match = _GENERATION_PLAYLIST.fullmatch(getattr(self, "_playlist_name", HLS_NAME))
         if match and hls_server.load_policy(ROOT).token == match.group(1):
             (ROOT / hls_server.POLICY_NAME).unlink(missing_ok=True)
         for segment in ROOT.glob(getattr(self, "_segment_pattern", SEGMENT_GLOB)):
