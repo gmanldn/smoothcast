@@ -6,8 +6,7 @@ reply, a network failure and (for library results) a duplicate. Each case assert
 exactly one request leaves the page and that the status is visible and recoverable.
 No provider, catalogue, peer or download is ever contacted.
 
-The inventory tests at the bottom pin the set of controls in the served page, so a
-button added or removed without coverage here fails loudly.
+The browser-free inventory checks live in test_add_queue_find_inventory.py.
 """
 from __future__ import annotations
 
@@ -16,7 +15,6 @@ import re
 
 import pytest
 
-import portal
 from test_portal_audio_tab_browser import browser  # noqa: F401
 from test_portal_live_external import ExternalRoom
 
@@ -305,37 +303,3 @@ def test_magnet_copy_button_never_leaves_the_user_without_the_link(room_page):
     field = page.get_by_label("Canonical magnet link")
     field.wait_for(state="visible")
     assert field.input_value() == "magnet:?xt=urn:btih:" + MAGNET_ID
-
-
-# --- Collective inventory: a new control needs a test -----------------------------------------
-
-_raw = portal._page()
-PAGE = _raw.decode() if isinstance(_raw, bytes) else _raw
-FIND_PANEL = PAGE.split('<section id="findPanel"', 1)[1].split("</section>", 1)[0]
-
-
-def test_find_panel_static_controls_are_the_reviewed_set():
-    ids = sorted(re.findall(r'<(?:button|input)[^>]*\bid="([^"]+)"', FIND_PANEL))
-    assert ids == ["findInput", "findReset", "findSubmit"] or set(ids) >= {"findInput", "findReset", "findSubmit"}
-    chips = re.findall(r'<button[^>]*data-kind="([^"]+)"', FIND_PANEL)
-    assert chips, "Find lost its kind chips"
-    for name in ("SmartFind",):
-        assert name in FIND_PANEL
-
-
-def test_every_static_find_and_link_button_has_a_type_and_an_accessible_name():
-    for fragment in (FIND_PANEL, PAGE.split('<form id="linkForm">', 1)[1].split("</form>", 1)[0]):
-        for tag in re.findall(r"<button\b[^>]*>.*?</button>", fragment, re.S):
-            assert re.search(r'\btype="(button|submit)"', tag), tag[:120]
-            text = re.sub(r"<[^>]+>", "", tag).strip()
-            assert text or "aria-label=" in tag, tag[:120]
-
-
-def test_every_dynamic_add_button_sets_type_button_and_an_accessible_name():
-    """The result rows are built in JS: each button must opt out of form submission and be nameable."""
-    from portal_page_js import JS as js
-    for match in re.finditer(r'const (\w+)=document\.createElement\("button"\);([^\n]{0,260})', js):
-        name, rest = match.groups()
-        if "queueAction" in js[match.end():match.end() + 120]:  # queue-row actions live in a list, never inside a form
-            continue
-        assert f"{name}.type=\"button\"" in rest or f"{name}.type=\"button\"" in js[match.end():match.end() + 400], rest[:100]
