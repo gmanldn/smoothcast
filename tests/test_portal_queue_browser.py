@@ -884,3 +884,98 @@ def test_served_browser_retries_and_removes_restored_failed_link_jobs(tmp_path):
     finally:
         jobs.close()
         rig.close()
+
+
+@pytest.mark.skipif(not OPT_IN, reason="explicit opt-in: installed Playwright Chromium")
+@pytest.mark.parametrize("width,theme", [(390, "light"), (1672, "dark")])
+def test_failed_queue_actions_survive_session_expiry_navigation_and_reload(tmp_path, width, theme):
+    """Exercise real room status and action authority, not injected DOM."""
+    from playwright.sync_api import sync_playwright, expect
+    import link_acquisition
+
+    class NoNetworkProvider:
+        def capabilities(self):
+            return {"youtube": True, "magnet": True}
+
+        def acquire(self, *_args, **_kwargs):
+            pytest.fail("external acquisition is forbidden")
+
+    rig = PortalRig()
+    rig.server.pin_required = False
+    jobs = None
+    try:
+        token, _, participant = rig.server.create_session("Previous browser")
+        previous = rig.server._session_key(token)
+        scheduled = []
+        jobs = link_acquisition.LinkJobs(
+            tmp_path, NoNetworkProvider(), lambda *_args: pytest.fail("unexpected media delivery"),
+            rig.server.session_key_active,
+        )
+        jobs._start_worker = scheduled.append
+        fixtures = [
+            ("a" * 24, "https://www.youtube.com/watch?v=abcdefghijk"),
+            ("b" * 24, "magnet:?xt=urn:btih:" + "c" * 40),
+        ]
+        for ident, url in fixtures:
+            jobs._jobs[ident] = link_acquisition._Job(
+                ident, previous, "fixture", link_acquisition.parse_link(url),
+                stage="failed", title="Same title", error="Previous attempt failed",
+            )
+        rig.server.link_jobs = jobs
+        rig.server.is_host_client = lambda _client: True
+        origin = f"http://{rig.host}"
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(headless=True, args=["--disable-background-networking"])
+            context = browser.new_context(viewport={"width": width, "height": 800},
+                                          color_scheme=theme, service_workers="block")
+            page = context.new_page()
+            errors = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.route("**/*", lambda route: route.continue_()
+                       if route.request.url.startswith(origin + "/") else route.abort())
+            try:
+                page.goto(origin + "/", wait_until="domcontentloaded")
+                page.locator("#name").fill("Current host")
+                page.locator("#loginForm button").click()
+                page.locator('nav a[href="#queuePanel"]').click()
+                rows = [page.locator(f'#queue [data-incoming-id="j{ident}"]') for ident, _ in fixtures]
+                for row in rows:
+                    expect(row).to_be_visible()
+                    expect(row.get_by_role("button", name="Retry download of Same title")).to_have_count(0)
+                    expect(row.get_by_role("button", name="Remove failed download of Same title")).to_have_count(0)
+                assert rig.server.revoke_participant(participant.id) == 1
+                page.evaluate("refresh()")
+
+                def assert_actions():
+                    for row in rows:
+                        for name in ("Retry download of Same title", "Remove failed download of Same title"):
+                            button = row.get_by_role("button", name=name, exact=True)
+                            expect(button).to_be_visible()
+                            expect(button).to_be_enabled()
+                            box = button.bounding_box()
+                            assert box and box["width"] > 0 and box["height"] > 0
+                            assert box["x"] >= 0 and box["x"] + box["width"] <= width + 1
+                    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+                assert_actions()
+                page.locator('nav a[href="#findPanel"]').click()
+                page.locator('nav a[href="#queuePanel"]').click()
+                assert_actions()
+                page.reload(wait_until="domcontentloaded")
+                page.locator("#dashboard").wait_for()
+                page.locator('nav a[href="#queuePanel"]').click()
+                assert_actions()
+                rows[1].get_by_role("button", name="Retry download of Same title").click()
+                expect(rows[1]).to_have_count(0)
+                expect(rows[0]).to_be_visible()
+                rows[0].get_by_role("button", name="Remove failed download of Same title").click()
+                expect(rows[0]).to_have_count(0)
+                assert len(scheduled) == 1 and scheduled[0].source.kind == "magnet"
+                assert not errors, errors
+            finally:
+                context.close()
+                browser.close()
+    finally:
+        if jobs is not None:
+            jobs.close()
+        rig.close()

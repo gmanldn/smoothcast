@@ -267,3 +267,67 @@ def test_host_recovery_does_not_extend_beyond_failed_receipts(room, url, stage):
             action(HOST, job.id, **kwargs)
         assert denied.value.status == 404
     assert jobs._jobs[job.id].stage == stage and not scheduled and not delivered
+
+
+LIFETIME = r"""
+(async()=>{
+  const output=[];
+  for(const pair of CASES){
+    const [a,b]=pair;
+    const row=id=>queue.children.find(r=>r.dataset.incomingId==="j"+id);
+    const controls=id=>row(id).children[1].children.slice(1);
+    const visible=id=>controls(id).filter(n=>!n.hidden).map(n=>n.textContent);
+    const poll=jobs=>{renderLinkJobs({link_jobs:jobs});paintIncoming()};
+    poll([]);
+    poll([{...a,stage:"downloading",can_cancel:true,can_retry:false,can_remove:false},b]);
+    const first=row(a.id),second=row(b.id),[retry,remove]=controls(a.id);
+    const initial=[visible(a.id),visible(b.id)];
+    poll([b,a]);
+    const failed=[visible(a.id),visible(b.id)];
+    const reordered=queue.children[0]===second&&queue.children[1]===first
+      &&controls(a.id)[0]===retry&&controls(a.id)[1]===remove;
+    poll([b,{...a,can_retry:false,can_remove:false}]);
+    const denied=visible(a.id);
+    const before=posts.length;
+    retry.click();remove.click();
+    const hiddenCannotPost=posts.length===before;
+    poll([a,b]);poll([a,b]);
+    const recovered=visible(a.id);
+    const stable=first===row(a.id)&&second===row(b.id)&&controls(a.id)[1]===remove;
+    const enabled=controls(a.id).every(n=>!n.disabled);
+    postImpl=async()=>({message:"Accepted"});
+    await controls(b.id)[0].click();
+    await controls(a.id)[1].click();
+    const routes=posts.slice(before);
+    poll([{...b,superseded:true},a]);
+    const supersededGone=!row(b.id);
+    poll([]);
+    const cleared=queue.children.length===0;
+    poll([a,b]);
+    const rebuilt=[visible(a.id),visible(b.id)];
+    const fresh=first!==row(a.id)&&second!==row(b.id)
+      &&[...controls(a.id),...controls(b.id)].every(n=>!n.disabled);
+    output.push({initial,failed,reordered,denied,hiddenCannotPost,recovered,stable,
+      enabled,routes,supersededGone,cleared,rebuilt,fresh});
+  }
+  console.log(JSON.stringify(output));
+})().catch(error=>{console.error(error);process.exitCode=1});
+"""
+
+
+def test_queue_actions_survive_state_authority_reorder_and_reconstruction():
+    cases, expected = [], []
+    both = ["Retry", "Remove"]
+    for first, second in [("youtube", "magnet"), ("magnet", "youtube")]:
+        a = {"id": "a" * 24, "kind": first, "title": "Same title", "stage": "failed",
+             "can_retry": True, "can_remove": True, "can_cancel": False}
+        b = {**a, "id": "b" * 24, "kind": second}
+        cases.append([a, b])
+        expected.append({
+            "initial": [["Cancel"], both], "failed": [both, both], "reordered": True,
+            "denied": [], "hiddenCannotPost": True, "recovered": both, "stable": True,
+            "enabled": True, "routes": [["/api/link-jobs/retry", {"id": b["id"]}],
+                                       ["/api/link-jobs/remove", {"id": a["id"]}]],
+            "supersededGone": True, "cleared": True, "rebuilt": [both, both], "fresh": True,
+        })
+    assert _run_client(LIFETIME, cases) == expected
