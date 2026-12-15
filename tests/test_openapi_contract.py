@@ -6,6 +6,8 @@ from pathlib import Path
 import re
 import sys
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import api_spec
 from test_room_conformance import RoomHarness
@@ -243,3 +245,42 @@ def test_every_authenticated_dispatch_route_requires_a_capability():
         if api_spec.required_capability(path, route.method) is None:
             open_routes.append((route.method, route.path))
     assert not open_routes, f"authenticated routes without a capability: {open_routes}"
+
+
+@pytest.mark.parametrize("key", [None, True, False, 0, 1.5, [], {}, ["picture_hue"],
+                                 {"key": "picture_hue"}, "", "unknown"])
+@pytest.mark.parametrize("fenced", [False, True])
+def test_picture_command_rejects_invalid_key_types_before_dispatch(key, fenced):
+    import portal_commands as commands
+
+    payload = {"key": key, "value": 0}
+    fence = commands.CommandFence(session_id="0" * 32)
+    with pytest.raises(commands.CommandError, match="Unknown picture setting") as error:
+        if fenced:
+            commands.parse_envelope({
+                "client_id": "phone", "command_id": "picture",
+                "expected_session_id": "0" * 32, "expected_revision": 0,
+                "action": "picture", "payload": payload,
+            })
+        else:
+            commands.legacy_envelope({"action": "picture", **payload}, fence,
+                                     client_id="phone")
+    assert error.value.status == 400
+    assert fence.snapshot() == ("0" * 32, 0, "")
+
+
+@pytest.mark.parametrize("payload,expected", [
+    ({"key": "picture_hue", "value": -180}, {"key": "picture_hue", "value": -180.0}),
+    ({"reset": True}, {"reset": True}),
+])
+def test_picture_command_preserves_valid_legacy_and_fenced_payloads(payload, expected):
+    import portal_commands as commands
+
+    fence = commands.CommandFence(session_id="0" * 32)
+    legacy = commands.legacy_envelope({"action": "picture", **payload}, fence, client_id="phone")
+    fenced = commands.parse_envelope({
+        "client_id": "phone", "command_id": "picture",
+        "expected_session_id": "0" * 32, "expected_revision": 0,
+        "action": "picture", "payload": payload,
+    })
+    assert legacy.payload == fenced.payload == expected
