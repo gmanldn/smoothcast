@@ -355,8 +355,10 @@ async function post(url,body){calls.push({url,body});if(url==="/api/search/magne
   search.listeners.click[0]();await new Promise(resolve=>setImmediate(resolve));
   const row=out.querySelectorAll(".queue-item")[0];assert.ok(row,"Find shows a magnet result");
   const add=row.children[1].children[0];assert.equal(add.textContent,"Add to queue");
+  linkCapabilities.magnet=false;linkStorageAvailable=false;
   await add.listeners.click[0]();assert.equal(add.disabled,false,"failed acknowledgement leaves a retry action");
-  await add.listeners.click[0]();
+  assert.equal(status.textContent,"response lost");
+  await Promise.all([add.listeners.click[0](),add.listeners.click[0]()]);
   assert.equal(calls.filter(c=>c.url==="/api/link-jobs").length,2);
   const [first,retry]=calls.filter(c=>c.url==="/api/link-jobs");
   assert.equal(first.body.url,"magnet:?xt=urn:btih:"+"a".repeat(40));
