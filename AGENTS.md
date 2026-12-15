@@ -1,7 +1,8 @@
 # SmoothCast — agent essentials
 
 Python 3.10+, Cast/DLNA. Route: `python3 scripts/agent_context.py route <task-or-path>`.
-[Handbook](docs/agents/README.md) · [Issues](docs/ISSUES.md).
+[Handbook](docs/agents/README.md) · [Issues](docs/ISSUES.md) ·
+[Reference](docs/AGENT_REFERENCE.md).
 
 ## CI2 — mandatory first read (P0)
 [Canonical CI2](docs/CANONICAL_TEST_SYSTEM.md): Ring1 fast static/unit/category,
@@ -25,7 +26,7 @@ python3 scripts/agent.py finish --done "landed" --next "remaining checks" --veri
 
 One ticket/worktree; 30-min slices; re-read authority after context loss.
 Honour locks/leases; stage named files; release SHA, checks, next action.
-Rerun ship on 5/7; overlap advisory; recover pending PRs; no wait for optional CI. Close only on demonstrated acceptance (`finish --defer-close`,
+Rerun ship on 5/7; recover pending PRs; no wait for optional CI. Close only on demonstrated acceptance (`finish --defer-close`,
 `reconcile --close-tested`). `scripts/ticket_digest.py --next` skips claims.
 [Workflow](docs/agents/workflow.md) · [Coordination](docs/COORDINATION.md).
 
@@ -57,8 +58,7 @@ Elegance first: simplest coherent design, explicit ownership, bounded work.
 
 Small PRs; skipped checks UNVERIFIED; integrated is not qualified. Record baseline
 red; new regressions block checked shipments. Never launch the real GUI or control
-real receivers in tests. Use `scripts/test_gui_isolated.py`; bounded author tests,
-broad suites centrally. [Granite 1](docs/GRANITE_1.md) · [Testing](docs/agents/testing.md).
+real receivers in tests. Use `scripts/test_gui_isolated.py`; run `python3 -m pytest -q tests`. [Granite 1](docs/GRANITE_1.md) · [Testing](docs/agents/testing.md).
 Follow [Ponytail](.kilo/skills/ponytail/SKILL.md) and
 [Caveman](.kilo/skills/caveman/SKILL.md) ([efficiency](docs/agents/efficiency.md)).
-One agent/ticket, no subagents; escalate blockers. Safety and evidence override brevity.
+One agent/ticket, no subagents. Safety and evidence override brevity.
