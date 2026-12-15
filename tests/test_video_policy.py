@@ -10,6 +10,7 @@ from pathlib import Path
 import subprocess
 import sys
 from types import SimpleNamespace
+from unittest import mock
 
 import pytest
 
@@ -17,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 import config_defaults
 import streamer
+import dlna
 import video_policy as vp
 from video_policy import Crop, Idet, Plan
 from gui_source import requires_gui_modules
@@ -267,6 +269,35 @@ def test_start_transcode_and_dlna_plan_before_choosing_the_encoder(tmp_path, mon
     args, _session = transcode_args(tmp_path)
 
     assert len(calls) == 1
+    assert args[args.index("-vf") + 1].startswith("crop=640:360:0:60")
+
+
+def test_dlna_prepare_uses_detected_video_plan_in_encoded_output(tmp_path, monkeypatch):
+    source = tmp_path / "film.mkv"
+    source.write_bytes(b"fixture")
+    output = tmp_path / "prepared.mp4"
+    media = streamer.MediaInfo(path=source, vcodec="hevc", acodec="aac", pix_fmt="yuv420p",
+                               width=640, height=480, fps=24, duration=10)
+    planned = Plan(crop=LETTERBOX)
+    calls = []
+    ffmpeg_calls = []
+
+    def make_plan(*args, **kwargs):
+        calls.append((args, kwargs))
+        return planned
+
+    def fake_ffmpeg(args, **kwargs):
+        ffmpeg_calls.append(args)
+        Path(args[-1]).write_bytes(b"simulated mp4")
+        process = mock.MagicMock(returncode=0)
+        process.poll.return_value = 0
+        return process
+
+    monkeypatch.setattr(vp, "make_plan", make_plan)
+    monkeypatch.setattr(dlna.subprocess, "Popen", fake_ffmpeg)
+    assert dlna.prepare_mp4(media, output) == output
+    assert len(calls) == 1
+    args = ffmpeg_calls[0]
     assert args[args.index("-vf") + 1].startswith("crop=640:360:0:60")
 
 
