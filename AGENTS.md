@@ -7,8 +7,9 @@ Python 3.10+, Cast/DLNA. Route: `python3 scripts/agent_context.py route <task-or
 ## CI2 — mandatory first read (P0)
 [Canonical CI2](docs/CANONICAL_TEST_SYSTEM.md): Ring1 fast static/unit/category,
 Ring2 affected integration/browser, Ring3 runner snapshot qualification.
-Pause only the failing snapshot; fix on develop, add regression/class guards.
-Only passed runner snapshots certify candidates; owner-authorised runner
+Pause failing snapshots only; fix on develop, add earliest feasible regression;
+retain higher-ring tests.
+Only passed snapshots certify candidates; owner-authorised runner
 `promote.py` cuts MINOR. Legacy latch, `test` and hosted CI are evidence only.
 
 ## Transport and lifecycle (P0)
@@ -61,4 +62,4 @@ red; new regressions block checked shipments. Never launch the real GUI or contr
 real receivers in tests. Use `scripts/test_gui_isolated.py`; run `python3 -m pytest -q tests`. [Granite 1](docs/GRANITE_1.md) · [Testing](docs/agents/testing.md).
 Follow [Ponytail](.kilo/skills/ponytail/SKILL.md) and
 [Caveman](.kilo/skills/caveman/SKILL.md) ([efficiency](docs/agents/efficiency.md)).
-One agent/ticket, no subagents. Safety and evidence override brevity.
+One agent/ticket; no subagents. Safety/evidence first.
