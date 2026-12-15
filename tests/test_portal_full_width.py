@@ -155,7 +155,7 @@ def test_audio_reference_console_rendered_geometry(width, height, theme):
 
     css = portal_page_css.CSS.replace("/*TOKENS*/", design_tokens.css() + ui_tokens.web_css())
     # Exclude scripts: this is an isolated, deterministic CSS/markup contract.
-    panel = re.sub(r"<script\\b[^>]*>.*?</script>", "", portal_audio_panel.panel_html(), flags=re.S | re.I)
+    panel = re.sub(r"<script\b[^>]*>.*?</script>", "", portal_audio_panel.panel_html(), flags=re.S | re.I)
     for ident in ("audioShaping", "audioShapingRest"):
         panel = panel.replace(f'id="{ident}" hidden', f'id="{ident}"')
     panel = panel.replace('id="audioShapingGuest"', 'id="audioShapingGuest" hidden')
