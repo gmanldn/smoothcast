@@ -477,8 +477,8 @@ CSS += r"""
 # Queue consolidation: shared masthead blue, one framed list, no duplicate monitor.
 CSS += r"""
 #queuePanel #queue{border:2px solid var(--info);border-radius:var(--sc-radius-md);padding:var(--sc-space-sm);background:color-mix(in srgb,var(--info) 4%,var(--card))}
-#queuePanel #queue>.queue-item,#queuePanel #queue>.queue-item:first-child,#queuePanel #queue>.queue-item:last-child{border-color:var(--info);background:color-mix(in srgb,var(--info) 13%,var(--input))}
-#queuePanel #queue>.queue-item[data-expanded="true"]{border-left:3px solid var(--info);background:color-mix(in srgb,var(--info) 17%,var(--input))}
+#queuePanel #queue>.queue-item,#queuePanel #queue>.queue-item:first-child,#queuePanel #queue>.queue-item:last-child{border-color:var(--info);background:color-mix(in srgb,var(--info) 26%,var(--input))}
+#queuePanel #queue>.queue-item[data-expanded="true"]{border-left:3px solid var(--info);background:color-mix(in srgb,var(--info) 30%,var(--input))}
 #queuePanel #queue>.queue-item[aria-current="true"],#queuePanel #queue>.queue-item.now{border-left:3px solid var(--accent)}
 #queuePanel #queue>.queue-item.incoming{border-style:dashed}
 #queuePanel #queueTransferDiagnostics[hidden]{display:none!important}
