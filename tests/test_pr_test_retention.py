@@ -59,7 +59,7 @@ def test_allows_test_module_move_when_named_scopes_are_retained(repo):
     path, base, commit = repo
     moved = path.with_name("test_moved.py")
     path.rename(moved)
-    guard.preserve_tests(base, commit())
+    assert guard.preserve_tests(base, commit()) is None
 
 
 def test_allows_splitting_test_scopes_across_changed_modules(repo):
@@ -69,7 +69,7 @@ def test_allows_splitting_test_scopes_across_changed_modules(repo):
     before, after = text.split("class TestGroup:", 1)
     moved.write_text("class TestGroup:" + after, encoding="utf-8")
     path.write_text(before, encoding="utf-8")
-    guard.preserve_tests(base, commit())
+    assert guard.preserve_tests(base, commit()) is None
 
 
 def test_allows_new_tests_and_edits_retaining_existing_names(repo):
@@ -77,13 +77,13 @@ def test_allows_new_tests_and_edits_retaining_existing_names(repo):
     text = path.read_text(encoding="utf-8").replace("assert True", "assert 1 == 1")
     path.write_text(text + "\ndef test_new():\n    assert True\n", encoding="utf-8")
     Path("tests/test_extra.py").write_text("def test_extra():\n    pass\n", encoding="utf-8")
-    guard.preserve_tests(base, commit())
+    assert guard.preserve_tests(base, commit()) is None
 
 
 def test_non_test_source_does_not_enter_retention_scan(repo):
     _, base, commit = repo
     Path("feature.py").write_text("not valid Python!", encoding="utf-8")
-    guard.preserve_tests(base, commit())
+    assert guard.preserve_tests(base, commit()) is None
 
 
 def test_duplicate_scope_count_cannot_shrink(repo):
