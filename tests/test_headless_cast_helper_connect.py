@@ -1,7 +1,7 @@
 """The headless cast helper must ride out a reconnect, not fail the LOAD (#7584, #7480)."""
 import pytest
 
-import headless_cast_helper as helper
+import cast_connect_retry as helper
 
 
 class Down(Exception):
