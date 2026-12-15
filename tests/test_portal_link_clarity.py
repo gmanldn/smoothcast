@@ -193,10 +193,11 @@ const $=id=>elements[id],document={createElement:()=>new Node()};
 let youtubeSearchBusy=false,linkCapabilities={youtube:true},linkStorageAvailable=true;
 let csrf="csrf-token";
 const clock=String,updateLinkControls=()=>{},refresh=()=>{};
-const requests=[];let finishAdd;
+const requests=[];let finishAdd,rejectAdd=true;
 const post=(url,body)=>{
   requests.push([url,body]);
   if(url==="/api/search/youtube")return Promise.resolve({results:[{id:"abcdefghijk",title:"Example"}]});
+  if(rejectAdd)return Promise.reject(Error("storage is unavailable"));
   return new Promise(resolve=>{finishAdd=resolve});
 };
 """
@@ -206,25 +207,24 @@ const post=(url,body)=>{
   await $("youtubeSearch").listeners.click();
   const add=$("youtubeResults").children[0].children[1].children[0];
   linkStorageAvailable=false;
-  const blocked=add.listeners.click();
-  assert(requests.length===1,"unavailable storage must not submit");
-  await blocked;
+  await add.listeners.click();
+  assert(requests.length===2 && requests[1][0]==="/api/link-jobs","the server decides storage admission");
   assert($("youtubeSearchStatus").textContent.includes("storage is unavailable"),"explain storage problem");
   assert($("youtubeResults").children.length===1,"preserve search results");
-  linkStorageAvailable=true;
+  rejectAdd=false;
   const pending=add.listeners.click();
   const duplicate=add.listeners.click();
-  assert(requests.length===2,"duplicate result action submitted");
+  assert(requests.length===3,"duplicate result action submitted");
   await duplicate;
   finishAdd({message:"Accepted"});await pending;
   const accepted=add.listeners.click();
-  assert(requests.length===2,"accepted result submitted again");
+  assert(requests.length===3,"accepted result submitted again");
   await accepted;
   await $("youtubeSearch").listeners.click();
   const stale=$("youtubeResults").children[0].children[1].children[0];
   $("findInput").value="new query";$("findInput").listeners.input();
   const staleAttempt=stale.listeners.click();
-  assert(requests.length===3,"stale result submitted");
+  assert(requests.length===4,"stale result submitted");
   await staleAttempt;
 })().catch(error=>{console.error(error);process.exitCode=1});"""
     subprocess.run(["node", "-"], input=harness + render + checks,
