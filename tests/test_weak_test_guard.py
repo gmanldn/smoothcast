@@ -19,6 +19,16 @@ def test_a_test_that_asserts_nothing_is_flagged():
     assert rules("def test_x():\n    value = 1 + 1\n") == ["no-assertion"]
 
 
+def test_assertions_inside_subprocess_source_do_not_count_as_python_checks():
+    source = '''
+        import subprocess
+        def test_node_contract():
+            checks = "assert.equal(actual, expected)"
+            subprocess.run(["node", "-"], input=checks, check=True)
+    '''
+    assert rules(source) == ["no-assertion"]
+
+
 def test_real_checks_count_as_assertions():
     assert rules("def test_a():\n    assert 1 + 1 == 2\n") == []
     assert rules("def test_b(self):\n    self.assertEqual(1, 1)\n") == []
