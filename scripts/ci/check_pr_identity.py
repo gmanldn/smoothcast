@@ -35,6 +35,10 @@ class TestRemoval(VersionHistoryError):
     """Deterministic rejection, unlike timeouts or incomplete object reads."""
 
 
+class InvalidTestSource(VersionHistoryError):
+    """An immutable test blob cannot be parsed."""
+
+
 def _test_blob_batch(read, objects):
     """Read exact immutable test blobs within the existing aggregate byte budget."""
     sizes = []
@@ -121,7 +125,7 @@ def preserve_tests(base: str, head: str) -> None:
             before, after = (_test_nodes(ast.parse(blob, filename=path))
                              for blob in blobs[2 * index:2 * index + 2])
         except (SyntaxError, ValueError) as exc:
-            raise VersionHistoryError(f"invalid test source: {path}") from exc
+            raise InvalidTestSource(f"invalid test source: {path}") from exc
         lost = before - after
         if lost:
             raise TestRemoval(f"test scopes removed: {path}: {', '.join(sorted(lost))}")
