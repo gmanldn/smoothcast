@@ -1216,17 +1216,18 @@ function renderLibraryCopies(state){
     li.append(title,detail);return li;
   }));
 }
-let queueLinkJobs=[],queueLibraryCopies=[];const linkCancelling=new Set(),linkRetrying=new Set();
+let queueLinkJobs=[],queueLibraryCopies=[];const linkCancelling=new Set(),linkRetrying=new Set(),linkRemoving=new Set();
 // Declared before paintIncoming() prunes it: a later top-level const would be in its TDZ if a paint ran during load.
 const transferMeters=new Map();
 // Queue rows are the sole presentation of these owner-checked actions.
 async function actOnQueueLink(job){
-  const {id,verb}=job,pending=verb==="retry"?linkRetrying:linkCancelling;
+  const {id,verb}=job,pending=verb==="retry"?linkRetrying:verb==="remove"?linkRemoving:linkCancelling;
+  if(linkRetrying.has(id)||linkRemoving.has(id)||linkCancelling.has(id))return;
   const say=text=>{showError("linkFeedback",text);const f=$("queueFeedback");if(f)f.textContent=text};
-  pending.add(id);say(verb==="retry"?"Retrying download…":"Cancelling download…");paintIncomingSoon();
+  pending.add(id);say(verb==="retry"?"Retrying download…":verb==="remove"?"Removing failed download…":"Cancelling download…");paintIncomingSoon();
   try{
     const reply=await post("/api/link-jobs/"+verb,{id});
-    say(reply.message||(verb==="retry"?"Retry accepted":"Cancellation requested"));
+    say(reply.message||(verb==="retry"?"Retry accepted":verb==="remove"?"Failed download removed":"Cancellation requested"));
   }catch(error){pending.delete(id);say(error.message)}
   paintIncomingSoon();void refresh();
 }
@@ -1325,7 +1326,8 @@ function paintIncoming(){
       received:Number.isSafeInteger(job.received)?job.received:null,size:Number.isSafeInteger(job.total)?job.total:0,
       rate:job.rate,elapsed:job.elapsed,kind:job.kind,source:job.executor||"Room host",
       note:job.error?type+" · "+job.error:type+" download",
-      cancel:verb?{kind:"link",id:String(job.id),verb}:null,cancelling:!!job.cancelling});
+      cancel:verb?{kind:"link",id:String(job.id),verb}:null,cancelling:!!job.cancelling,
+      remove:job.stage==="failed"&&job.can_remove?{kind:"link",id:String(job.id),verb:"remove"}:null});
     if(job.queueStatus)rows[rows.length-1].status=job.queueStatus;
     if(job.queueAction)rows[rows.length-1].cancel={kind:"link",id:String(job.id),verb:job.queueAction.verb,label:job.queueAction.label};
   }
@@ -1374,7 +1376,9 @@ function paintIncoming(){
         if(target.kind==="link")return actOnQueueLink(target);
         else{$("cancelUpload").click();paintIncomingSoon()}
       });
-      side.append(chip,stop);
+      const remove=document.createElement("button");remove.type="button";remove.className="secondary tiny";remove.hidden=true;
+      remove.addEventListener("click",()=>{if(li._remove&&!remove.disabled)return actOnQueueLink(li._remove)});
+      side.append(chip,stop,remove);
       const inspect=document.createElement("div");inspect.className="queue-row-inspect";
       li.append(text,side,document.createElement("progress"),inspect);li.tabIndex=0;
     }
@@ -1408,9 +1412,18 @@ function paintIncoming(){
       const busyCancel=row.cancel.kind==="link"?(retry?linkRetrying.has(row.cancel.id):row.cancelling||linkCancelling.has(row.cancel.id)):cancelUpload;
       const caption=retry?(busyCancel?"Retrying…":row.cancel.label||"Retry"):(busyCancel?"Cancelling…":row.cancel.label||"Cancel"),name=row.cancel.kind==="link"?"download":batchTotal>1||localUploads.length>1?"upload (this and remaining files in the batch)":"upload";
       if(stop.textContent!==caption)stop.textContent=caption;
-      stop.disabled=busyCancel;
+      stop.disabled=busyCancel||(row.cancel.kind==="link"&&linkRemoving.has(row.cancel.id));
       const aria=(retry?"Retry ":"Cancel ")+name+" of "+row.title;if(stop.getAttribute("aria-label")!==aria)stop.setAttribute("aria-label",aria);
       stop.title=aria+". This does not remove media already accepted into Up Next.";
+    }
+    const remove=side.children[2];
+    li._remove=row.remove||null;remove.hidden=!li._remove;
+    if(li._remove){
+      const id=li._remove.id,busy=linkRemoving.has(id);
+      remove.textContent=busy?"Removing…":"Remove";
+      remove.disabled=busy||linkRetrying.has(id)||linkCancelling.has(id);
+      remove.setAttribute("aria-label","Remove failed download of "+row.title);
+      remove.title="Remove this failed download receipt; does not remove media in Up Next.";
     }
     const total=upload?row.size:row.dur,value=upload?row.received:row.pos;
     meter.title=upload?"Received bytes only; media checks and queue acceptance can follow.":"Playback progress against the known duration.";
@@ -1423,7 +1436,7 @@ function paintIncoming(){
   for(const li of old.values())li.remove();
   for(const id of Array.from(transferMeters.keys()))if(!rows.some(r=>r.id===id||r.id+"|"+(r.source||"")===id))transferMeters.delete(id);
   // A pending cancel lives only while the job can still be cancelled; a retried job (same id) must not stay 'Cancelling…'.
-  for(const [pending,allowed] of [[linkCancelling,"can_cancel"],[linkRetrying,"can_retry"]])for(const id of pending)if(!queueLinkJobs.some(j=>String(j.id)===id&&j[allowed]))pending.delete(id);
+  for(const [pending,allowed] of [[linkCancelling,"can_cancel"],[linkRetrying,"can_retry"],[linkRemoving,"can_remove"]])for(const id of pending)if(!queueLinkJobs.some(j=>String(j.id)===id&&j[allowed]))pending.delete(id);
 }
 function playbackFeedback(state){
   const feedback=state.cast_feedback;
