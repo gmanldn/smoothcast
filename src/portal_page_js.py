@@ -3667,8 +3667,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
         const request_id="yt-"+Date.now()+"-"+Math.random().toString(36).slice(2);
         add.addEventListener("click",async()=>{
           if(add.disabled||current!==generation||csrf!==session)return;
-          if(!linkCapabilities.youtube){status.textContent="No eligible YouTube download worker is currently available.";return}
-          if(linkStorageAvailable===false){status.textContent="Download storage is unavailable. Ask the host to check it and restart the room. Your search results are preserved.";return}
+          // Cached readiness is advisory; the authenticated server admits or rejects the request.
           add.disabled=true;add.textContent="Submitting…";
           try{
             const receipt=await post("/api/link-jobs",{url:"https://www.youtube.com/watch?v="+result.id,request_id});
