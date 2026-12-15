@@ -53,7 +53,7 @@ def capture(browser, rig, out, freeze_css):
                 page = ctx.new_page()
                 errors = []
                 page.on("pageerror", lambda error: errors.append(str(error)))
-                page.route("**/*", lambda route: route.continue_() if route.request.url.startswith(origin + "/") else route.abort())
+                page.route("**/*", lambda route, origin=origin: route.continue_() if route.request.url.startswith(origin + "/") else route.abort())
                 page.goto(origin + "/", wait_until="domcontentloaded")
                 page.locator("#name").fill("Reference " + role)
                 page.locator("#loginForm button").click()

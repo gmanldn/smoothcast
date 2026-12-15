@@ -21,9 +21,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT / "tests"), str(ROOT / "scripts")]
-import visual_diff  # noqa: E402
-import visual_audio_reference  # noqa: E402
-import visual_baseline_integrity  # noqa: E402
+import visual_diff
+import visual_audio_reference
+import visual_baseline_integrity
 
 BASELINES = ROOT / "tests" / "visual_baselines"
 CONTRACT = ROOT / "tests" / "visual_contract.json"
