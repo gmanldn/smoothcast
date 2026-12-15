@@ -12,6 +12,7 @@ import pytest
 import lan_interfaces
 import portal
 from portal_page_js import JS
+from portal_url_contract import SVG_NAMESPACE, assert_no_literal_http_destination
 
 
 @pytest.fixture
@@ -136,3 +137,32 @@ def test_local_session_recovery_category_reuses_same_origin_and_fresh_csrf():
         {"name": "lost reply", "restored": True, "requests": login, "joined": ["fresh-csrf"]},
         {"name": "failed login", "restored": True, "requests": login, "joined": ["guest-csrf"]},
     ]
+
+
+@pytest.fixture(scope="module")
+def assembled_room():
+    return portal._page().decode("utf-8")
+
+
+def test_same_origin_room_has_no_literal_http_destination(assembled_room):
+    assert_no_literal_http_destination(assembled_room)
+    assert 'id="recoveryDirect"' in assembled_room
+
+
+@pytest.mark.parametrize("injection", [
+    '<script>link.href="http://127.0.0.1"+(location.port?":"+location.port:"")+"/#advancedPanel";</script>',
+    '<img src="http://example.invalid/pixel">',
+    '<script>fetch("http://example.invalid/")</script>',
+    '<a href="HTTP://example.invalid/">external</a>',
+    '<svg xmlns="http://example.invalid/">',
+])
+def test_current_url_contract_rejects_legacy_redirect_and_external_literals(assembled_room, injection):
+    assert_no_literal_http_destination(assembled_room)
+    with pytest.raises(AssertionError, match="literal HTTP destination"):
+        assert_no_literal_http_destination(assembled_room + injection)
+
+
+def test_only_the_exact_svg_namespace_is_exempt():
+    assert_no_literal_http_destination(f"<svg {SVG_NAMESPACE}></svg>")
+    with pytest.raises(AssertionError, match="literal HTTP destination"):
+        assert_no_literal_http_destination(f'<svg {SVG_NAMESPACE}></svg><a href="http://www.w3.org/2000/svg">')

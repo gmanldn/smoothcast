@@ -19,6 +19,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import portal
 from gui_source import requires_gui_modules
+from portal_url_contract import assert_no_literal_http_destination
 import portal_cast_upload
 
 
@@ -587,11 +588,10 @@ def test_dashboard_html_is_local_and_contains_no_pin_or_status_data(rig):
     # The inline brand SVG carries the standard SVG XML namespace. It names a
     # namespace, is never fetched, and HTML5 inline SVG does not need it, so
     # strip this one literal before the "no external resource" assertion.
-    svg_ns = 'xmlns="http://www.w3.org/2000/svg"'
-    # The explicit owner recovery action (#5926) builds a fixed loopback link,
-    # not a request to an external resource. Match the entire assignment once;
-    # never exempt a URL prefix, arbitrary hostname or an entire script.
-    _assert_local_http_references(page, svg_ns)
+    # #7598 retired the forced loopback redirect in favour of same-origin
+    # recovery. The legacy fixture above still checks its exact allowlist;
+    # the current page has a stronger contract: no literal HTTP destination.
+    assert_no_literal_http_destination(page)
     assert "https://" not in local
     # Nothing may load an external resource, whatever its scheme spelling.
     for pattern in ('src="//', "href=\"//", "@import", "url(http", "url(//",
