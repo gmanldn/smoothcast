@@ -51,7 +51,7 @@ def test_required_scenario_absent_on_both_sides_fails(tmp_path):
     b, c = tmp_path / "b", tmp_path / "c"
     b.mkdir(), c.mkdir()
     rules = g.contract()
-    expected = len(rules["widths"]) * len(rules["themes"]) * len(rules["panes"])
+    expected = len(rules["widths"]) * len(rules["themes"]) * len(rules["panes"]) + 12  # three reference sizes, two themes, two roles
     ok, lines = g.check_dir(b, c, tmp_path / "d")
     assert not ok and len(lines) == expected
     assert all("missing baseline and render" in line for line in lines)
