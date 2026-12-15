@@ -109,3 +109,17 @@ def test_frozen_upload_fixture_serves_real_portal_without_a_sweep_worker():
         assert uploads.room_transfers() == [row]
     finally:
         rig.close()
+
+
+@pytest.mark.unit
+def test_repository_reviewed_baseline_integrity():
+    g.verify_reviewed_baselines()
+
+
+def test_comparison_checks_approval_before_render(tmp_path, monkeypatch):
+    monkeypatch.setattr(g, "BASELINES", tmp_path / "approved")
+    monkeypatch.setattr(g, "contract", lambda: {"pixel_baseline_status": "approved"})
+    monkeypatch.setattr(g, "room_names", lambda: (NAME,))
+    monkeypatch.setattr(g, "render_web", lambda out: pytest.fail("must reject before render"))
+    with pytest.raises(ValueError, match="inventory mismatch"):
+        g.main(["--out", str(tmp_path / "current")])
