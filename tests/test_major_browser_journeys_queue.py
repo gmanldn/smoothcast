@@ -390,7 +390,8 @@ def test_compact_queue_contribution_preserves_review_and_navigation():
             expect(page.locator("#linkAuthorised")).to_have_count(0)
             expect(page.locator("#linkSubmit")).to_be_disabled()
             expect(page.locator("#openLinkAcquisition")).to_have_attribute("aria-expanded", "true")
-            expect(page.locator("#linkFeedback")).to_be_visible()
+            # Pre-submit status lives in #linkAvailability; #linkFeedback only speaks after a submit (#7513).
+            expect(page.locator("#linkAvailability")).to_contain_text("unavailable in this room")
             # A drop replaces the unsubmitted selection and forces queue intent.
             page.evaluate("""() => {
                 const data = new DataTransfer();
