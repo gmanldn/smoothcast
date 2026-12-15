@@ -94,6 +94,7 @@ STYLE = r"""<style>
 #audioPanel #audioShaping:not([hidden]),#audioPanel #audioShapingRest:not([hidden]){display:contents}
 #audioPanel .audio-settings{grid-area:settings;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,20rem),1fr));gap:var(--sc-space-md);align-items:stretch;min-width:0}
 #audioPanel .audio-console,#audioPanel .audio-card{margin:0;min-width:0;border:1px solid var(--entry-outline);border-radius:var(--sc-radius-md);box-shadow:0 0 .6rem color-mix(in srgb,var(--entry-outline) 18%,transparent);background:linear-gradient(145deg,color-mix(in srgb,var(--entry-outline) 7%,var(--card)),var(--card) 60%)}
+#dashboard #audioPanel .audio-console,#dashboard #audioPanel .audio-card{border-color:var(--entry-outline)}
 #audioPanel .audio-console{grid-area:master;display:flex;flex-direction:column;align-items:stretch;justify-content:space-between}
 #audioPanel .audio-card[aria-labelledby=audioToneHeading]{grid-area:tone}
 #audioPanel .audio-card[aria-labelledby=audioVoiceHeading]{grid-area:voice}
