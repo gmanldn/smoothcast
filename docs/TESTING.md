@@ -284,3 +284,13 @@ Clock: `advance(seconds)`; script `fail`/`drop`/`go_offline`/`delay`; inspect
 SSDP discovery uses loopback; CLI: `python3 tests/fake_receivers.py --help`. See
 the [profile guide](fake_receivers.md); device testing remains required.
 
+## UI action category regression contracts (#7413, #7550)
+
+For each changed control, test the user-visible outcome through the real
+handler/route, not a label, selector or mock call. Use an independent
+state/permission/action matrix: allowed and refused, success, failure, repeat
+clicks, repaint and recovery, for every equivalent pane or provider. Keep
+deterministic action tests in Ring1 (real renderer, fake DOM and providers);
+served-browser and HTTP qualification stays in Rings 2/3. A skipped test is
+UNVERIFIED. Break a binding once to prove the test notices.
+Reference: `tests/test_ring1_queue_actions.py`.

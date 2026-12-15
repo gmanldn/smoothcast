@@ -105,19 +105,7 @@ See [release flow](../RELEASE_FLOW.md). Physical hardware is separate (#208).
 Portable CI is not native playback evidence; verify ownership, playlist,
 subtitles and errors. Retain failing logs, reproducible commands and untested conditions.
 
-## UI action category regression contracts (#7413, #7550)
-
-For every changed interactive control, test the user-visible outcome and the
-real handler/route, not merely the presence of a label, selector or mock call.
-Define an independent state/permission/action matrix covering allowed and
-refused actions, success, failure, repeated clicks, refresh/repaint and recovery.
-Apply the same contract to each equivalent provider or pane variant. Keep
-the deterministic action/authority tests in Ring1 where inexpensive; use
-the real renderer with a fake DOM and fake external providers. Retain actual
-served-browser, HTTP and snapshot qualification in Rings 2/3. A missing runtime
-or skipped test is UNVERIFIED, not proof. For important changes, deliberately
-break a binding or permission and demonstrate that the test detects it.
-Queue acquisition reference: `tests/test_ring1_queue_actions.py`.
+UI action regression contracts (#7413, #7550): see [TESTING](../TESTING.md#ui-action-category-regression-contracts-7413-7550).
 
 ## Focused contributor checks
 
@@ -125,7 +113,6 @@ Run one to three focused test files through the bounded contributor command:
 
 ```sh
 python3 scripts/agent_check.py tests/test_feature.py
-python3 scripts/agent_check.py tests/test_feature.py tests/test_related.py --timeout 180
 ```
 
 Targets are literal `tests/test_*.py` paths (no pytest options); budget 90 s,
