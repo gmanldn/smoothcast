@@ -263,12 +263,12 @@ async function fetchSession(){
           // stay a guest forever. Open-house recovery is a fresh same-origin
           // login, not elevation of the old credential. A PIN house still
           // requires explicit authentication.
-          if(data.local_host===true&&data.room?.can_rename===false&&!PIN_REQUIRED){
+          if(data.local_host===true&&data.room?.can_rename===false&&typeof PIN_REQUIRED!=="undefined"&&!PIN_REQUIRED){
             try{
               const recovered=await post("/api/login",{pin:"",name:data.participant.name});
               if(!matchingBuild(recovered))return true;
-              if(recovered.room?.can_rename===true){enterRoom(recovered);return true}
-            }catch(error){if(stalePage)return true}
+              if(recovered.csrf&&recovered.participant){enterRoom(recovered);return true}
+            }catch(_){if(stalePage)return true}
           }
           enterRoom(data);return true;
         }
@@ -2199,7 +2199,6 @@ window.scSavePictureDefaults=async (entries)=>{
     if(notice.hidden===guest)notice.hidden=!guest;
     if(form.hidden===local)form.hidden=!local;
     link.hidden=local;
-    link.href="http://127.0.0.1"+(location.port?":"+location.port:"")+"/#advancedPanel";
     pin.hidden=!PIN_REQUIRED;pin.required=PIN_REQUIRED;
     $("hostAccessPinLabel").hidden=!PIN_REQUIRED;
   };
@@ -2214,7 +2213,7 @@ window.scSavePictureDefaults=async (entries)=>{
     try{
       const d=await post("/api/login",{pin:pin.value.trim(),name:$("displayName").value.trim()});
       if(!matchingBuild(d))return;
-      if(d.room?.can_rename!==true)throw Error("This connection is not recognised as the host. Open SmoothCast directly on the node.");
+      if(d.room?.can_rename!==true)throw Error("This connection is not recognised as local to the room host. Host access remains locked.");
       pin.value="";
       location.reload();
     }catch(error){status.textContent=error.message||"Host access could not be confirmed."}
