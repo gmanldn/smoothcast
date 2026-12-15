@@ -429,3 +429,92 @@ def test_portal_labels_an_interrupted_row_and_shows_retry_from_can_retry():
     row_rendering = js[paint_start:paint_end]
     assert 'status:job.interrupted?"Interrupted"' in row_rendering
     assert 'job.can_retry?"retry"' in row_rendering
+
+
+@pytest.mark.parametrize("stage", ["failed", "downloading"])
+def test_host_can_retry_restored_failed_receipt_but_guest_cannot(tmp_path, stage):
+    ident = "a" * 24
+    jobs = _restored(tmp_path, [{"id": ident, "kind": "youtube",
+                                 "identity": "abcdefghijk", "stage": stage}])
+    jobs._start_worker = lambda job: None
+    try:
+        guest = jobs.snapshot("guest")[0]
+        assert not guest["can_retry"] and not guest["can_remove"]
+        with pytest.raises(acquisition.LinkError) as exc:
+            jobs.retry("guest", ident)
+        assert exc.value.status == 404
+        host = jobs.snapshot("host", host=True)[0]
+        assert host["can_retry"] and host["can_remove"]
+        new = jobs.retry("host", ident, host=True)
+        assert new != ident
+        assert jobs.retry("host", ident, host=True) == new
+        rows = jobs.snapshot("host", host=True)
+        assert len(rows) == 2 and rows[0]["superseded"] and rows[1]["stage"] == "pending"
+        assert jobs.provider.calls == []
+    finally:
+        jobs.close()
+
+
+def test_failed_receipt_removal_is_durable_and_cannot_remove_uncertain_delivery(tmp_path):
+    failed, uncertain = "a" * 24, "b" * 24
+    jobs = _restored(tmp_path, [
+        {"id": failed, "kind": "youtube", "identity": "abcdefghijk", "stage": "failed"},
+        {"id": uncertain, "kind": "youtube", "identity": "bbbbbbbbbbb", "stage": "delivery_uncertain"},
+    ])
+    try:
+        with pytest.raises(acquisition.LinkError) as exc:
+            jobs.remove_failed("guest", failed)
+        assert exc.value.status == 404
+        with pytest.raises(acquisition.LinkError) as exc:
+            jobs.remove_failed("host", uncertain, host=True)
+        assert exc.value.status == 409
+        revision = jobs.revision()
+        jobs.remove_failed("host", failed, host=True)
+        assert jobs.revision() > revision
+        assert [row["id"] for row in jobs.snapshot()] == [uncertain]
+        with pytest.raises(acquisition.LinkError) as exc:
+            jobs.retry("host", failed, host=True)
+        assert exc.value.status == 404
+        assert not jobs.provider.calls
+    finally:
+        jobs.close()
+    reopened = acquisition.LinkJobs(tmp_path, Provider(), lambda *_: None, lambda _: True)
+    try:
+        assert [row["id"] for row in reopened.snapshot()] == [uncertain]
+    finally:
+        reopened.close()
+
+
+def test_failed_receipt_removal_rolls_back_if_save_fails(tmp_path, monkeypatch):
+    ident = "a" * 24
+    jobs = _restored(tmp_path, [{"id": ident, "kind": "youtube",
+                                 "identity": "abcdefghijk", "stage": "failed"}])
+    try:
+        def fail(_records):
+            raise OSError("disk full")
+        monkeypatch.setattr(jobs._journal, "save", fail)
+        with pytest.raises(acquisition.LinkError) as exc:
+            jobs.remove_failed("host", ident, host=True)
+        assert exc.value.status == 503
+        assert [row["id"] for row in jobs.snapshot()] == [ident]
+        assert json.loads((tmp_path / JOURNAL).read_text())["jobs"][0]["id"] == ident
+        assert not jobs.provider.calls
+    finally:
+        jobs.close()
+
+
+def test_revoked_host_cannot_remove_or_retry_restored_receipt(tmp_path):
+    ident = "a" * 24
+    jobs = _restored(tmp_path, [{"id": ident, "kind": "youtube",
+                                 "identity": "abcdefghijk", "stage": "failed"}])
+    jobs.owner_active = lambda _: False
+    try:
+        row = jobs.snapshot("host", host=True)[0]
+        assert not row["can_retry"] and not row["can_remove"]
+        for action in (jobs.retry, jobs.remove_failed):
+            with pytest.raises(acquisition.LinkError) as exc:
+                action("host", ident, host=True)
+            assert exc.value.status == 401
+        assert jobs.snapshot()[0]["id"] == ident
+    finally:
+        jobs.close()
