@@ -88,9 +88,20 @@ def test_non_test_source_does_not_enter_retention_scan(repo):
 
 def test_duplicate_scope_count_cannot_shrink(repo):
     path, _, commit = repo
+    duplicate = Path("tests/test_duplicate.py")
+    duplicate.write_text("def test_a():\n    assert True\n", encoding="utf-8")
+    base = commit()
+
+    path.write_text(path.read_text(encoding="utf-8").replace("assert True", "assert 1 == 1"), encoding="utf-8")
+    duplicate.write_text("def helper():\n    pass\n", encoding="utf-8")
+    with pytest.raises(guard.VersionHistoryError, match="test scopes removed"):
+        guard.preserve_tests(base, commit())
+
+
+def test_duplicate_test_name_shadowed_in_one_file_counts_once(repo):
+    path, _, commit = repo
     text = path.read_text(encoding="utf-8")
     path.write_text(text + "\ndef test_a():\n    pass\n", encoding="utf-8")
     base = commit()
     path.write_text(text, encoding="utf-8")
-    with pytest.raises(guard.VersionHistoryError, match="test scopes removed"):
-        guard.preserve_tests(base, commit())
+    assert guard.preserve_tests(base, commit()) is None

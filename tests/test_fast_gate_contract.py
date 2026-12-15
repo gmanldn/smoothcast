@@ -51,6 +51,10 @@ def test_fast_gate_retains_queue_action_category_contract():
     assert "tests/test_ring1_queue_actions.py" in fast_gate.EARLY_WARNING_TESTS
 
 
+def test_fast_gate_covers_pr_test_retention_guard():
+    assert "tests/test_pr_test_retention.py" in fast_gate.EARLY_WARNING_TESTS
+
+
 def test_fast_gate_covers_snapshot_browser_wait_and_guest_copy_regressions():
     expected = {"tests/test_fixed_sleep_ratchet.py", "tests/test_guest_copy_plain_words.py"}
     assert expected <= set(fast_gate.EARLY_WARNING_TESTS)
