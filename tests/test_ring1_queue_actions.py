@@ -34,15 +34,15 @@ CASES = [
     ("verifying", OWNER, OWNER, False, False, (True, False, False), ["Cancel"]),
     ("queueing", OWNER, OWNER, False, False, (False, False, False), []),
     ("failed", OWNER, OWNER, False, False, (False, True, True), ["Retry", "Remove"]),
-    ("failed", OWNER, GUEST, False, False, (False, False, False), []),
-    ("failed", OWNER, HOST, True, False, (False, False, False), []),
+    ("failed", OWNER, GUEST, False, False, (False, True, True), ["Retry", "Remove"]),
+    ("failed", OWNER, HOST, True, False, (False, True, True), ["Retry", "Remove"]),
     ("failed", REVOKED, HOST, True, False, (False, True, True), ["Retry", "Remove"]),
-    ("failed", REVOKED, GUEST, False, False, (False, False, False), []),
+    ("failed", REVOKED, GUEST, False, False, (False, True, True), ["Retry", "Remove"]),
     ("failed", REVOKED, REVOKED, True, False, (False, False, False), []),
     ("downloading", REVOKED, HOST, True, False, (False, False, False), []),
     ("delivery_uncertain", REVOKED, HOST, True, False, (False, False, False), []),
     ("failed", "", HOST, True, False, (False, True, True), ["Retry", "Remove"]),
-    ("failed", "", GUEST, False, False, (False, False, False), []),
+    ("failed", "", GUEST, False, False, (False, True, True), ["Retry", "Remove"]),
     ("failed", "", REVOKED, True, False, (False, False, False), []),
     ("downloading", REVOKED, REVOKED, False, False, (False, False, False), []),
     ("ready", OWNER, OWNER, False, False, (False, False, False), None),
@@ -148,21 +148,21 @@ def test_failed_actions_have_real_mutation_and_no_duplicate_admission(room, url,
     jobs, scheduled, delivered = room
     job = _seed(jobs, url, "failed", "")
     with pytest.raises(links.LinkError) as denied:
-        jobs.remove_failed(GUEST, job.id)
-    assert denied.value.status == 404
+        jobs.remove_failed(REVOKED, job.id)
+    assert denied.value.status == 401
     with pytest.raises(links.LinkError) as denied:
-        jobs.retry(GUEST, job.id)
-    assert denied.value.status == 404
+        jobs.retry(REVOKED, job.id)
+    assert denied.value.status == 401
     if order == "remove-first":
-        jobs.remove_failed(HOST, job.id, host=True)
+        jobs.remove_failed(GUEST, job.id)
         with pytest.raises(links.LinkError) as missing:
-            jobs.retry(HOST, job.id, host=True)
+            jobs.retry(GUEST, job.id)
         assert missing.value.status == 404
         assert jobs.snapshot() == [] and not scheduled
     else:
-        new = jobs.retry(HOST, job.id, host=True)
-        assert jobs.retry(HOST, job.id, host=True) == new
-        jobs.remove_failed(HOST, job.id, host=True)
+        new = jobs.retry(GUEST, job.id)
+        assert jobs.retry(GUEST, job.id) == new
+        jobs.remove_failed(GUEST, job.id)
         assert [(row["id"], row["stage"]) for row in jobs.snapshot()] == [(new, "pending")]
         assert [entry.id for entry in scheduled] == [new]
     assert not delivered
@@ -214,7 +214,7 @@ def test_queue_action_click_category_routes_polling_and_error_recovery(room):
     snapshots, expected = [], []
     for url in SOURCES:
         _seed(jobs, url, "failed", "")
-        row = jobs.snapshot(HOST, host=True)[0]
+        row = jobs.snapshot(GUEST)[0]
         snapshots.append(row)
         for verb in ("retry", "remove"):
             request = [["/api/link-jobs/" + verb, {"id": row["id"]}]]
@@ -230,26 +230,24 @@ def test_host_recovers_failed_job_after_session_expiry(room, url, verb):
     jobs, scheduled, delivered = room
     job = _seed(jobs, url, "failed", OWNER)
     action = getattr(jobs, verb)
-    assert not jobs.snapshot(HOST, host=True)[0]["can_retry"]
-    assert not jobs.snapshot(HOST, host=True)[0]["can_remove"]
-    with pytest.raises(links.LinkError) as denied:
-        action(HOST, job.id, host=True)
-    assert denied.value.status == 404
+    for actor, host in [(HOST, True), (GUEST, False)]:
+        row = jobs.snapshot(actor, host=host)[0]
+        assert row["can_retry"] and row["can_remove"]
     jobs.owner_active = lambda actor: actor in {HOST, GUEST}
-    row = jobs.snapshot(HOST, host=True)[0]
-    assert row["can_retry"] and row["can_remove"]
-    for actor, host, status in [(GUEST, False, 404), (OWNER, True, 401)]:
-        with pytest.raises(links.LinkError) as denied:
-            action(actor, job.id, host=host)
-        assert denied.value.status == status
+    for actor, host in [(HOST, True), (GUEST, False)]:
+        row = jobs.snapshot(actor, host=host)[0]
+        assert row["can_retry"] and row["can_remove"]
+    with pytest.raises(links.LinkError) as denied:
+        action(OWNER, job.id, host=True)
+    assert denied.value.status == 401
     if verb == "retry":
-        new = action(HOST, job.id, host=True)
+        new = action(GUEST, job.id)
         assert [entry.id for entry in scheduled] == [new]
-        assert jobs._jobs[new].owner == HOST
+        assert jobs._jobs[new].owner == GUEST
         assert action(HOST, job.id, host=True) == new
         assert len(scheduled) == 1
     else:
-        action(HOST, job.id, host=True)
+        action(GUEST, job.id)
         assert jobs.snapshot() == [] and not scheduled
     assert not delivered
 
@@ -425,3 +423,40 @@ def test_acquisition_action_family_times_out_and_releases_real_queue_controls():
     assert json.loads(result.stdout) == [
         [kind, mode, verb] for kind in ("youtube", "magnet")
         for mode in ("headers", "body") for verb in ("start", "cancel", "retry", "remove")]
+
+
+# Independent product-level oracle: never derive expected guest permissions
+# from the current route table (that would bless accidental host-only changes).
+@pytest.mark.parametrize("method,path", [
+    ("GET", "/api/status"), ("GET", "/api/events"), ("GET", "/api/search"),
+    ("GET", "/api/libraries"), ("GET", "/api/media/item1"),
+    ("GET", "/api/mesh"), ("GET", "/api/network"),
+    ("GET", "/api/screens"), ("POST", "/api/screens/abcdef01/command"),
+    ("POST", "/api/action"), ("POST", "/api/pool"),
+    ("POST", "/api/mix-projects"), ("POST", "/api/profile"),
+    ("POST", "/api/share"), ("POST", "/api/share/pull"),
+    ("POST", "/api/uploads"), ("POST", "/api/uploads/target"),
+    ("PUT", "/api/uploads/fixture"), ("DELETE", "/api/uploads/fixture"),
+    ("POST", "/api/uploads/fixture/complete"),
+    ("POST", "/api/link-jobs"), ("POST", "/api/link-jobs/cancel"),
+    ("POST", "/api/link-jobs/retry"), ("POST", "/api/link-jobs/remove"),
+    ("POST", "/api/search/youtube"), ("POST", "/api/search/magnets"),
+])
+def test_default_guest_shared_routes_do_not_require_host(method, path):
+    import api_spec
+    import room_policy
+
+    required = api_spec.required_capability(path, method)
+    assert required is not None, (method, path, "must remain authenticated")
+    assert required in room_policy.capabilities_for("house_guest"), (method, path)
+    assert required != "room:host"
+
+
+def test_participant_moderation_remains_host_only():
+    import api_spec
+    import room_policy
+
+    required = api_spec.required_capability("/api/room/access", "POST")
+    assert required == "room:host"
+    for preset in room_policy.PRESETS:
+        assert required not in room_policy.capabilities_for(preset)

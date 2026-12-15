@@ -980,7 +980,7 @@ def test_retry_of_a_failed_row_downloads_and_delivers_exactly_once(tmp_path):
         rows = {r["id"]: r for r in jobs.snapshot("owner")}
         assert rows[failed]["can_retry"] is True and rows[failed]["can_cancel"] is False
         assert "worker" in rows[failed]["error"].lower()
-        assert jobs.snapshot("other")[0]["can_retry"] is False
+        assert jobs.snapshot("other")[0]["can_retry"] is True
         attempt = jobs.retry("owner", failed)
         assert attempt != failed
         _wait_for(lambda: any(r["id"] == attempt and r["stage"] == "downloading" for r in jobs.snapshot()))
@@ -1086,10 +1086,10 @@ def test_restart_interrupted_rows_are_not_retryable_by_any_guest(tmp_path):
     jobs = acquisition.LinkJobs(tmp_path, FakeProvider(), lambda *args: None, lambda owner: True)
     try:
         row = jobs.snapshot("some-session")[0]
-        assert row["stage"] == "failed" and row["can_retry"] is False
-        with pytest.raises(acquisition.LinkError) as exc:
-            jobs.retry("some-session", ident)
-        assert exc.value.status == 404
+        assert row["stage"] == "failed" and row["can_retry"] is True
+        assert row["can_remove"] is True
+        jobs._start_worker = lambda job: None
+        assert jobs.retry("some-session", ident) != ident
     finally:
         jobs.close()
 
@@ -1121,11 +1121,13 @@ def test_room_http_retry_is_csrf_protected_owner_bound_and_truthful(tmp_path):
         assert rig.request("POST", "/api/link-jobs/retry", {"id": failed},
                            csrf=csrf, origin=origin)[0] == 403
         _, viewer, other_cookie = login(rig, name="Viewer")
-        assert rig.request("POST", "/api/link-jobs/retry", {"id": failed},
-                           cookie=other_cookie, csrf=viewer["csrf"], origin=origin)[0] == 404
+        status, response, _ = rig.request("POST", "/api/link-jobs/retry", {"id": failed},
+                                          cookie=other_cookie, csrf=viewer["csrf"], origin=origin)
+        assert status == 202 and decode(response)["id"] != failed
+        attempt = decode(response)["id"]
         status, response, _ = rig.request("POST", "/api/link-jobs/retry", {"id": failed},
                                           cookie=cookie, csrf=csrf, origin=origin)
-        assert status == 202 and decode(response)["id"] != failed
+        assert status == 202 and decode(response)["id"] == attempt
         provider.resume.set()
         _wait_for(lambda: any(r["stage"] == "ready" for r in jobs.snapshot()))
         assert len(provider.calls) == 2

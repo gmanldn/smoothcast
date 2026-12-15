@@ -1,6 +1,6 @@
 # SmoothCast — agent essentials
 
-Python 3.10+, Cast/DLNA. Route: `python3 scripts/agent_context.py route <task-or-path>`.
+Python 3.10+, Cast/DLNA. `python3 scripts/agent_context.py route <task-or-path>`.
 [Handbook](docs/agents/README.md) · [Issues](docs/ISSUES.md) ·
 [Reference](docs/AGENT_REFERENCE.md).
 
@@ -9,7 +9,7 @@ Python 3.10+, Cast/DLNA. Route: `python3 scripts/agent_context.py route <task-or
 Ring2 affected integration/browser, Ring3 runner snapshot qualification.
 Pause failing snapshots only; fix on develop, add earliest feasible regression;
 retain higher-ring tests.
-Only passed snapshots certify candidates; owner-authorised runner
+Only passed runner snapshots certify candidates; owner-authorised runner
 `promote.py` cuts MINOR. Legacy latch, `test` and hosted CI are evidence only.
 
 ## Transport and lifecycle (P0)
@@ -38,28 +38,28 @@ and rollback gates, not hosted qualification or `test` (#3829).
 
 SemVer: `src/version.py`. Serial coordinator alone allocates one PATCH per
 integrated ticket and merges source-only `sc-integration-ready` PRs (#3910).
-Builds identify SHA, date and mnemonic; MINOR/MAJOR owner-directed.
+SHA/date/mnemonic identify builds; owner directs MINOR/MAJOR.
 [Journal](docs/CHANGELOG.md).
 
 ## Clean installation (P0, owner #4595)
 
-All agents own `sc.py --clean` (Linux/macOS/Windows): verify latest official
-develop, stop owned workers before locks, rebuild runtime, prove live SHA.
+All agents own `sc.py --clean` (Linux/macOS/Windows): verify official develop,
+stop owned workers before locks, rebuild runtime, prove live SHA.
 No manual uninstall, stale fallback or passive wait. Preserve user data,
 unrelated processes and checkout. [Acceptance](docs/agents/preferences.md#clean-install-and-restart-contract).
 
 ## Product and quality (P0)
 
-UX first: automatic discovery, routing, recovery, cleanup; bounded off-thread I/O,
-coalesce polls. Preserve input, playback, ownership, privacy, consent and security. [UX](docs/agents/preferences.md#ux-and-orchestration) ·
+Guest parity for shared controls; host-only moderation; keep machine security.
+UX first: discovery, routing, recovery, cleanup; bounded off-thread I/O and polls.
+Preserve input, playback, ownership, privacy, consent and security. [UX](docs/agents/preferences.md#ux-and-orchestration) ·
 [Architecture](docs/agents/architecture.md).
 
-Elegance first: simplest coherent design, explicit ownership, bounded work.
+Elegance: simple design, explicit ownership, bounded work.
 [Design principle](docs/GRANITE_1.md#elegance-before-optimisation).
 
-Small PRs; skipped checks UNVERIFIED; integrated is not qualified. Record baseline
-red; new regressions block checked shipments. Never launch the real GUI or control
-real receivers in tests. Use `scripts/test_gui_isolated.py`; run `python3 -m pytest -q tests`. [Granite 1](docs/GRANITE_1.md) · [Testing](docs/agents/testing.md).
+Small PRs; skipped checks UNVERIFIED; integrated ≠ qualified. Record baseline
+red; new regressions block ship. No real GUI or receivers in tests. Use `scripts/test_gui_isolated.py`; run `python3 -m pytest -q tests`. [Granite 1](docs/GRANITE_1.md) · [Testing](docs/agents/testing.md).
 Follow [Ponytail](.kilo/skills/ponytail/SKILL.md) and
 [Caveman](.kilo/skills/caveman/SKILL.md) ([efficiency](docs/agents/efficiency.md)).
 One agent/ticket; no subagents. Safety/evidence first.

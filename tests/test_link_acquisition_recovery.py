@@ -412,10 +412,14 @@ def test_restored_interrupted_row_offers_retry_to_an_active_guest_once(tmp_path)
 def test_only_restart_interrupted_rows_are_adoptable(tmp_path, record):
     jobs = _restored(tmp_path, [{"id": "a" * 24, "kind": "youtube", "identity": "abcdefghijk", **record}])
     try:
-        assert jobs.snapshot("new-session")[0]["can_retry"] is False
-        with pytest.raises(acquisition.LinkError) as exc:
-            jobs.retry("new-session", "a" * 24)
-        assert exc.value.status == 404
+        row = jobs.snapshot("new-session")[0]
+        if record["stage"] == "cancelled":
+            assert row["can_retry"] is False
+            with pytest.raises(acquisition.LinkError) as exc:
+                jobs.retry("new-session", "a" * 24)
+            assert exc.value.status == 404
+        else:
+            assert row["can_retry"] and row["can_remove"]
     finally:
         jobs.close()
 
@@ -439,13 +443,10 @@ def test_host_can_retry_restored_failed_receipt_but_guest_cannot(tmp_path, stage
     jobs._start_worker = lambda job: None
     try:
         guest = jobs.snapshot("guest")[0]
-        assert not guest["can_retry"] and not guest["can_remove"]
-        with pytest.raises(acquisition.LinkError) as exc:
-            jobs.retry("guest", ident)
-        assert exc.value.status == 404
+        assert guest["can_retry"] and guest["can_remove"]
         host = jobs.snapshot("host", host=True)[0]
         assert host["can_retry"] and host["can_remove"]
-        new = jobs.retry("host", ident, host=True)
+        new = jobs.retry("guest", ident)
         assert new != ident
         assert jobs.retry("host", ident, host=True) == new
         rows = jobs.snapshot("host", host=True)
@@ -462,14 +463,12 @@ def test_failed_receipt_removal_is_durable_and_cannot_remove_uncertain_delivery(
         {"id": uncertain, "kind": "youtube", "identity": "bbbbbbbbbbb", "stage": "delivery_uncertain"},
     ])
     try:
-        with pytest.raises(acquisition.LinkError) as exc:
-            jobs.remove_failed("guest", failed)
-        assert exc.value.status == 404
+        assert jobs.snapshot("guest")[0]["can_remove"]
         with pytest.raises(acquisition.LinkError) as exc:
             jobs.remove_failed("host", uncertain, host=True)
         assert exc.value.status == 409
         revision = jobs.revision()
-        jobs.remove_failed("host", failed, host=True)
+        jobs.remove_failed("guest", failed)
         assert jobs.revision() > revision
         assert [row["id"] for row in jobs.snapshot()] == [uncertain]
         with pytest.raises(acquisition.LinkError) as exc:
@@ -541,13 +540,16 @@ def test_http_host_can_retry_and_remove_restored_failures_with_csrf(tmp_path, mo
         assert rig.server.session_is_host(host_cookie.partition("=")[2])
         for verb in ("remove", "retry"):
             assert rig.request("POST", "/api/link-jobs/" + verb, {"id": failed},
-                               cookie=guest_cookie, csrf=guest["csrf"], origin=origin)[0] == 404
+                               cookie=guest_cookie, origin=origin)[0] == 403
             assert rig.request("POST", "/api/link-jobs/" + verb, {"id": failed},
                                cookie=host_cookie, origin=origin)[0] == 403
         status, body, _ = rig.request("GET", "/api/status", cookie=host_cookie)
         assert status == 200
         assert all(row["can_remove"] and row["can_retry"] for row in decode(body)["state"]["link_jobs"])
-        auth = {"cookie": host_cookie, "csrf": host["csrf"], "origin": origin}
+        status, body, _ = rig.request("GET", "/api/status", cookie=guest_cookie)
+        assert status == 200
+        assert all(row["can_remove"] and row["can_retry"] for row in decode(body)["state"]["link_jobs"])
+        auth = {"cookie": guest_cookie, "csrf": guest["csrf"], "origin": origin}
         assert rig.request("POST", "/api/link-jobs/remove", {"id": failed}, **auth)[0] == 200
         status, body, _ = rig.request("POST", "/api/link-jobs/retry", {"id": retryable}, **auth)
         assert status == 202 and decode(body)["id"] != retryable
