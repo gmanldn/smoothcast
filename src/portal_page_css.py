@@ -828,6 +828,7 @@ CSS += r"""
 #queuePanel [data-queue-id]>div:first-child{grid-template-columns:44px minmax(0,1fr);align-items:center}
 #queuePanel [data-queue-id] .queue-select{grid-row:1/3}
 #queuePanel [data-queue-id] .muted{line-height:1.4}
+@media(prefers-color-scheme:light){#queuePanel [data-queue-id] .muted{color:var(--text)}}
 #queuePanel #queue>.queue-item:not(.pinned) .queue-actions{padding:0 0 0 44px;gap:3px}
 #queuePanel .queue-actions button{padding:var(--sc-space-xs) var(--sc-space-sm);font-size:.76rem}
 #queuePanel .queue-actions button[data-queue-action="remove"]{margin-left:0}
