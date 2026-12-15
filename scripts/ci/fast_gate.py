@@ -42,8 +42,10 @@ EARLY_WARNING_TESTS = tuple("tests/" + name for name in (
     # #7558: preserve the immutable changed-test inventory used by PR admission.
     "test_pr_test_retention.py",
     # #7571: agent guide context limits must fail before integration.
-    "test_agent_context.py"))
-MAX_EARLY_WARNING_TESTS = 29
+    "test_agent_context.py",
+    # #7440: virtual-clock identity polling and registry retention.
+    "test_ring1_identity_contract.py"))
+MAX_EARLY_WARNING_TESTS = 30
 REQUIRED_HOSTED_CHECKS = ("Fresh develop and release identity",)
 REQUIRED_CHECK_MAX_MINUTES = 5
 _PROMOTION_WORDS = ("qualify", "promot", "reserv", "ci_blocked")
