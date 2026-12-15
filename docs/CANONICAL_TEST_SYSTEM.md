@@ -70,6 +70,10 @@ ruleset. Until then they keep running as supporting signals.
 
 - **Ring1** gives fast feedback on every ticket: compile, lint, static ratchets
   and deterministic unit tests. Keep cheap assertions separate from expensive fixtures.
+  `agent.py ship` runs the maintained bounded test set in `scripts/ci/fast_gate.py`
+  and tests changed by the author. The inferred `pytest -m unit` selection is broad
+  and has not met the under-60-second budget; keep it outside the ship gate until
+  classification and total wall time are bounded.
 - **Ring2** runs affected integration and browser tests on hosted PRs. Move a
   heavy author check out of local ship only when its hosted PR coverage is wired.
   Use fakes at external boundaries and retain tests of actual browser and protocol behavior.

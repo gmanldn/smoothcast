@@ -389,9 +389,10 @@ _INTEGRATION_HINTS = ("import socket", "http.server", "subprocess", "ThreadingHT
 
 
 def _apply_tiers(items):
-    """Tag every unmarked test: integration when its file touches sockets/subprocesses, else unit (#699).
+    """Tag unmarked tests from file-level I/O hints; this inferred unit set is broad (#699).
 
-    Explicit unit/contract/integration/e2e markers always win. ``pytest -m unit`` is the fast gate.
+    Explicit unit/contract/integration/e2e markers always win. Ring1's bounded ship set is
+    maintained separately in ``scripts/ci/fast_gate.py``; ``pytest -m unit`` is not that gate.
     """
     import pytest
     explicit = {"unit", "contract", "integration", "e2e"}

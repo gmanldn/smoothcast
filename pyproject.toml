@@ -729,7 +729,7 @@ addopts = "-q"
 tmp_path_retention_policy = "failed"
 tmp_path_retention_count = 3
 markers = [
-    "unit: pure and fast, no sockets/subprocess (auto-tagged by tests/conftest.py; the ship gate, #699)",
+    "unit: pure and fast, no sockets/subprocess (auto-tagged by tests/conftest.py; broad candidate selector, #699)",
     "contract: ports exercised against fakes (#699)",
     "integration: loopback HTTP, subprocesses or real ffmpeg on tiny fixtures (#699)",
     "e2e: isolated Xvfb or hardware, opt-in (#699)",
