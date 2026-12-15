@@ -95,11 +95,11 @@ def preserve_tests(base: str, head: str) -> None:
         except (OSError, subprocess.SubprocessError) as exc:
             raise VersionHistoryError("test retention audit incomplete") from exc
 
-    fields = read("diff", "--raw", "--no-abbrev", "-z", "--no-renames", "--diff-filter=DMT",
+    fields = read("diff", "--raw", "--no-abbrev", "-z", "--no-renames", "--diff-filter=ADMT",
                   base, head, "--", "tests/").split(b"\0")
     if fields.pop() != b"" or len(fields) % 2:
         raise VersionHistoryError("invalid test retention diff")
-    paths = []
+    changed = []
     objects = []
     for metadata, raw in zip(fields[::2], fields[1::2]):
         path = raw.decode("utf-8")
@@ -109,26 +109,40 @@ def preserve_tests(base: str, head: str) -> None:
         parts = metadata.split()
         if len(parts) != 5 or not parts[0].startswith(b":"):
             raise VersionHistoryError("invalid test retention diff metadata")
-        if parts[4] != b"M":
+        status = parts[4]
+        if status == b"T":
             raise TestRemoval(f"test module removed or changed type: {path}")
+        if status not in (b"A", b"D", b"M"):
+            raise VersionHistoryError("invalid test retention change type")
         pair = [field.decode("ascii") for field in parts[2:4]]
-        if any(not SHA.fullmatch(oid) for oid in pair):
+        if any(not re.fullmatch(r"[0-9a-f]{40}", oid) for oid in pair):
             raise VersionHistoryError("invalid test blob identity")
-        paths.append(path)
-        objects.extend(pair)
+        before_oid, after_oid = pair
+        if status == b"A":
+            before_oid = None
+        elif status == b"D":
+            after_oid = None
+        changed.append((path, before_oid, after_oid))
+        objects.extend(oid for oid in (before_oid, after_oid) if oid is not None)
 
-    blobs = _test_blob_batch(read, objects)
-    for index, path in enumerate(paths):
+    blobs = iter(_test_blob_batch(read, objects))
+    before_all = Counter()
+    after_all = Counter()
+    for path, before_oid, after_oid in changed:
         if time.monotonic() >= deadline:
             raise VersionHistoryError("test retention audit exceeded time budget")
         try:
-            before, after = (_test_nodes(ast.parse(blob, filename=path))
-                             for blob in blobs[2 * index:2 * index + 2])
+            if before_oid is not None:
+                before_all.update(_test_nodes(ast.parse(next(blobs), filename=path)))
+            if after_oid is not None:
+                after_all.update(_test_nodes(ast.parse(next(blobs), filename=path)))
         except (SyntaxError, ValueError) as exc:
             raise InvalidTestSource(f"invalid test source: {path}") from exc
-        lost = before - after
-        if lost:
-            raise TestRemoval(f"test scopes removed: {path}: {', '.join(sorted(lost))}")
+    lost = before_all - after_all
+    if lost:
+        names = ", ".join(f"{name} (x{count})" if count > 1 else name
+                           for name, count in sorted(lost.items()))
+        raise TestRemoval(f"test scopes removed from changed test files: {names}")
 
 
 def validate(base: str, head: str, branch: str) -> None:
