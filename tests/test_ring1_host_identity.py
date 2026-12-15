@@ -205,3 +205,83 @@ def test_invalid_enumeration_result_fails_closed():
         raise TypeError("malformed interface result")
     assert not lan_interfaces.owns_live_peer_address(
         "192.168.1.5", interface_addrs=unavailable, interface_stats=lambda: {})
+
+
+@pytest.mark.parametrize("role", ["host", "house_guest", "view_only", "revoked", "anonymous"])
+@pytest.mark.parametrize("op", ["list", "select", "scan", "add", "check", "clear_activity", "check_film", "unknown", []])
+def test_receiver_operation_authority_at_execution_boundary(role, op, monkeypatch):
+    import threading
+
+    import config_persistence
+    import portal_host_receivers as receivers
+    from portal_errors import PortalRequestError
+    import room_policy
+
+    calls = []
+    key = "a" * 64 if role != "anonymous" else None
+    session = NS(participant_id="participant", is_host=role == "host")
+    sessions = {} if role in ("anonymous", "revoked") else {key: session}
+    caps = lambda participant, host=False: (
+        set(room_policy.CAPABILITIES) if host else room_policy.capabilities_for(role))
+    server = NS(_sessions=sessions, _lock=threading.RLock(), clock=lambda: 0,
+                _expire_sessions=lambda now: None, participant_capabilities=caps)
+    server.session_key_has_capability = lambda auth, cap: (
+        portal._PortalHTTPServer.session_key_has_capability(server, auth, cap))
+    selector = NS(OPS={"list", "select"}, apply=lambda op, payload: calls.append(op) or {"ok": True})
+    w = NS(_portal=NS(server=server), receivers=selector, cfg={}, devices=[],
+           scan_devices=lambda: calls.append("scan"),
+           _scan_done=lambda devices: calls.append("scan_done"),
+           _poll_device=lambda: calls.append("poll"))
+    monkeypatch.setattr(config_persistence, "save_config", lambda cfg: calls.append("save"))
+    monkeypatch.setattr(receivers.diagnostics, "run", lambda w, server, op: calls.append(op) or {"ok": True})
+    body = {"op": op, "_portal_auth_key": key, "id": "known", "address": "192.168.1.42"}
+    known = op in ("list", "select", "scan", "add", "check", "clear_activity", "check_film")
+    allowed = (role == "host" or (role == "house_guest" and op in ("list", "select", "scan")))
+    if not allowed or not known:
+        with pytest.raises(PortalRequestError) as denied:
+            receivers.apply(w, body)
+        assert denied.value.status == (400 if allowed else 403)
+        assert calls == [] and w.cfg == {}
+    else:
+        result = receivers.apply(w, body)
+        assert isinstance(result, dict)
+        assert calls == (["save", "scan_done", "poll"] if op == "add" else [op])
+
+
+RECEIVER_GATE_CHECKS = r"""
+const roles=[
+ [null,true,true],
+ [{can_rename:false,can_manage_receivers:true},false,true],
+ [{can_rename:false,can_manage_receivers:false},true,true],
+ [{can_rename:true,can_manage_receivers:true},false,false],
+ [{can_rename:false,can_manage_receivers:true},false,true],
+ [null,true,true],
+];
+const box={hidden:true},input={hidden:true},add={hidden:true};
+const admin=Array.from({length:3},()=>({hidden:true}));
+const document={getElementById:id=>admin[["hostReceiverCheck","hostActivityClear","hostFilmCheck"].indexOf(id)]};
+let lastRoom=null;
+"""
+
+
+def test_receiver_visibility_follows_capability_and_never_promotes_guest():
+    import portal_host_receivers as receivers
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js unavailable; receiver gate unverified")
+    page = receivers.panel_html()
+    start = page.index("function gate(){")
+    gate = page[start:page.index("form.addEventListener", start)]
+    checks = """
+const output=[];
+for(const [room] of roles){
+ lastRoom=room;gate();
+ output.push([box.hidden,[input,add,...admin].every(el=>el.hidden)]);
+}
+console.log(JSON.stringify(output));
+"""
+    result = subprocess.run([node, "-"], input=RECEIVER_GATE_CHECKS + gate + checks,
+                            text=True, capture_output=True, check=True, timeout=10)
+    assert json.loads(result.stdout) == [
+        [True, True], [False, True], [True, True], [False, False], [False, True], [True, True]]

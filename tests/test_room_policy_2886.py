@@ -102,11 +102,11 @@ def test_default_guest_workflows_are_direct_and_admin_is_host_only():
     guest = room_policy.capabilities_for()
     for route in ("/api/action", "/api/uploads", "/api/uploads/target",
                   "/api/uploads/announce", "/api/uploads/probe",
-                  "/api/uploads/{id}/complete", "/api/link-jobs"):
+                  "/api/uploads/{id}/complete", "/api/link-jobs", "/api/receivers"):
         assert api_spec.ROUTE_CAPABILITIES[(route, "post")] in guest
     for method in ("put", "delete"):
         assert api_spec.ROUTE_CAPABILITIES[("/api/uploads/{id}", method)] in guest
-    for route in ("/api/room/rename", "/api/room/access", "/api/receivers",
+    for route in ("/api/room/rename", "/api/room/access",
                   "/api/settings", "/api/import"):
         assert api_spec.ROUTE_CAPABILITIES[(route, "post")] == "room:host"
         assert api_spec.ROUTE_CAPABILITIES[(route, "post")] not in guest

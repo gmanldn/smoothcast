@@ -24,7 +24,7 @@ HOSTILE = [None, True, False, 0, -1, 10**400, -(10**400), float("nan"), float("i
 
 
 def _window(home):
-    server = SimpleNamespace(session_key_is_host=lambda key: True)
+    server = SimpleNamespace(session_key_is_host=lambda key: True, session_key_has_capability=lambda key, cap: True)
     return SimpleNamespace(
         cfg={"library_folders": []}, _portal=SimpleNamespace(server=server), queue=[],
         _enqueue=lambda items: None, _set_speed=lambda value: None, _sleep_timer=lambda minutes: None,
