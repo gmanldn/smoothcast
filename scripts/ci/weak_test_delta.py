@@ -1,0 +1,55 @@
+"""Check only changed top-level test files against the pre-change weak-test baseline.
+
+Use the exact Git objects, not the checkout's mutable files. The full repository
+ratchet remains independent. Run before installing test dependencies.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+import re
+import subprocess
+
+import weak_test_guard as guard
+
+TEST_PATH = re.compile(r"tests/test_[^/]+\.py\Z")
+SHA = re.compile(r"[0-9a-f]{40}\Z")
+
+
+def _git(repo: Path, *args: str) -> bytes:
+    return subprocess.check_output(["git", "-C", str(repo), *args])
+
+
+def check_delta(repo: Path, base: str, head: str) -> list[guard.Finding]:
+    if not SHA.fullmatch(base) or not SHA.fullmatch(head):
+        raise ValueError("weak-test delta requires full commit SHAs")
+    names = _git(repo, "diff", "--name-only", "-z", "--no-renames",
+                 "--diff-filter=AM", base, head, "--", "tests/")
+    paths = [name.decode("utf-8") for name in names.split(b"\0") if name]
+    selected = sorted(path for path in paths if TEST_PATH.fullmatch(path))
+    if not selected:
+        return []
+    baseline = json.loads(_git(repo, "show", f"{base}:docs/weak-test-baseline.json"))
+    findings = [finding for path in selected
+                for finding in guard.check_source(_git(repo, "show", f"{head}:{path}").decode("utf-8"), path)]
+    return guard.over_baseline(findings, baseline)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--base", required=True)
+    parser.add_argument("--head", required=True)
+    parser.add_argument("--repo", type=Path, default=Path.cwd())
+    args = parser.parse_args()
+    try:
+        findings = check_delta(args.repo, args.base, args.head)
+    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+        parser.exit(2, f"weak-test delta unavailable: {exc}\n")
+    for finding in findings:
+        print(finding)
+    return 1 if findings else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
