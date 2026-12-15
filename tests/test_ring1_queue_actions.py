@@ -90,7 +90,7 @@ def _run_client(checks, cases):
     node = shutil.which("node")
     if node is None:
         pytest.skip("Node.js unavailable; queue UI contract is unverified")
-    program = _client_program() + "\\nconst CASES=" + json.dumps(cases) + ";\\n" + checks
+    program = _client_program() + "\nconst CASES=" + json.dumps(cases) + ";\n" + checks
     result = subprocess.run([node, "-"], input=program, text=True, capture_output=True,
                             check=True, timeout=10)
     return json.loads(result.stdout)
