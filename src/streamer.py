@@ -1065,8 +1065,8 @@ def _note_termination(role: str, pid: object) -> None:
         chain = " < ".join(f"{f.name}:{f.lineno}" for f in reversed(frames))
         error_log.ErrorLog(str(ROOT / "server.log")).add(
             f"terminating {role} pid={pid} from {chain}")
-    except Exception:  # noqa: BLE001 - diagnostics must never break shutdown
-        pass
+    except Exception as exc:  # noqa: BLE001 - diagnostics must never break shutdown
+        _ATTEMPT_LOG.debug("termination note failed: %s", exc)
 
 
 def _terminate_pid(pid: int | None, role: str, expected_start: float = 0.0) -> None:
