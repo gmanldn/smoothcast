@@ -237,10 +237,46 @@ def test_dlna_copies_compatible_audio_unless_a_delay_needs_a_re_encode(tmp_path)
     assert af(negative) == "atrim=start=0.300,asetpts=PTS-STARTPTS"
 
 
-def test_dlna_start_does_not_play_a_file_as_is_when_a_delay_is_set():
-    source = (ROOT / "src" / "dlna.py").read_text(encoding="utf-8")
-    start = source.split("    def start(self, media", 1)[1].split("def stop", 1)[0]
-    assert "audio_delay.normalize(audio_delay_ms) == 0" in start and "audio_delay_ms=audio_delay_ms" in start
+def test_dlna_start_prepares_compatible_media_when_audio_delay_is_set(tmp_path, monkeypatch):
+    source = tmp_path / "film.mp4"
+    source.write_bytes(b"source")
+    media = streamer.MediaInfo(path=source, vcodec="h264", acodec="aac", pix_fmt="yuv420p",
+                               width=1280, height=720, fps=24, duration=30,
+                               audio_streams=[streamer.AudioTrack(index=0, codec="aac", default=True)])
+    renderer = dlna.Renderer(name="TV", host="192.168.1.20", location="http://192.168.1.20/desc.xml",
+                             transport_url="http://192.168.1.20/upnp/control/av",
+                             transport_service="urn:schemas-upnp-org:service:AVTransport:1")
+    prepared = []
+    output = tmp_path / "prepared.mp4"
+
+    def prepare(_media, **options):
+        prepared.append(options)
+        output.write_bytes(b"prepared")
+        return output
+
+    class Server:
+        def __init__(self, path, **_kwargs):
+            self.path = Path(path)
+
+        def url(self, _local_ip):
+            return "http://127.0.0.1/media/token"
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(dlna, "prepared_or_build", prepare)
+    monkeypatch.setattr(dlna, "ProgressiveFileServer", Server)
+    monkeypatch.setattr(dlna, "set_uri", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(dlna, "play", lambda *_args, **_kwargs: None)
+    session = dlna.Session()
+    session.start(media, renderer=renderer, local_ip="127.0.0.1", offset=0, title="Film",
+                  audio_delay_ms=300)
+    try:
+        assert len(prepared) == 1
+        assert prepared[0]["audio_delay_ms"] == 300
+        assert session.http.path == output
+    finally:
+        session.stop(renderer.key, send_stop=False)
 
 
 # --- live adjustment (the real mixin methods, no GTK) ---------------------------------------
