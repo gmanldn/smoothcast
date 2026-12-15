@@ -26,6 +26,13 @@ def test_the_declaration_names_every_obligation():
         assert needle.lower() in text.lower(), needle
 
 
+def test_ring1_names_its_bounded_ship_tests_and_deferred_unit_selector():
+    text = DOC.read_text(encoding="utf-8")
+    assert "scripts/ci/fast_gate.py" in text
+    assert "pytest -m unit" in text
+    assert "has not met the under-60-second budget" in text
+
+
 @pytest.mark.parametrize("path", LINKERS)
 def test_every_entry_point_links_the_declaration(path):
     assert "CANONICAL_TEST_SYSTEM.md" in (ROOT / path).read_text(), path
