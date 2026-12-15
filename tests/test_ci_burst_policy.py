@@ -125,7 +125,9 @@ class BurstCiWorkflowTests(unittest.TestCase):
         self.assertGreater(len(paths), 5)
         for name in ("'src/portal.py'", "'src/portal_commands.py'", "'src/portal_uploads.py'"):
             self.assertIn(name, paths)
-        self.assertFalse([p for p in paths if p.startswith(("'docs/", "'README"))])
+        # The weak-test baseline is a CI contract input (#5833), not cosmetic prose.
+        cosmetic = [p for p in paths if p.startswith(("'docs/", "'README")) and p != "'docs/weak-test-baseline.json'"]
+        self.assertFalse(cosmetic)
 
     def test_scope_never_reads_main_as_a_development_baseline(self):
         source = workflow("verify.yml")
