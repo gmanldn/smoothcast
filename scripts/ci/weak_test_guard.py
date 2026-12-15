@@ -7,6 +7,7 @@ skip-without-reason. Wiring into ship and the per-file baseline are separate ste
 from __future__ import annotations
 
 import ast
+import re
 import sys
 from pathlib import Path
 from typing import NamedTuple
@@ -45,6 +46,70 @@ def _checks_something(fn: ast.AST) -> bool:
             return True
         if isinstance(node, ast.withitem) and isinstance(node.context_expr, ast.Call) \
                 and any(word in _name(node.context_expr.func).lower() for word in CHECKING):
+            return True
+    return _node_harness_checks(fn)
+
+
+def _node_harness_checks(fn: ast.AST) -> bool:
+    """Recognise assertions in a checked Node harness passed to subprocess.run.
+
+    String literals are inspected without importing or executing the harness.
+    Arbitrary subprocess text that merely contains an ``assert`` word is not a
+    check. The assertion call must be part of Node input, and ``check=True``
+    must propagate a failed process to pytest.
+    """
+    literals = {}
+    for node in ast.walk(fn):
+        if isinstance(node, ast.Assign):
+            names = [target.id for target in node.targets if isinstance(target, ast.Name)]
+            if names:
+                try:
+                    value = ast.literal_eval(node.value)
+                except (ValueError, TypeError, SyntaxError):
+                    continue
+                if isinstance(value, str):
+                    literals.update({name: value for name in names})
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            try:
+                value = ast.literal_eval(node.value)
+            except (ValueError, TypeError, SyntaxError):
+                continue
+            if isinstance(value, str):
+                literals[node.target.id] = value
+
+    for call in (node for node in ast.walk(fn) if isinstance(node, ast.Call)):
+        target = call.func
+        if (not isinstance(target, ast.Attribute) or target.attr != "run"
+                or not isinstance(target.value, ast.Name) or target.value.id != "subprocess"):
+            continue
+        if (not call.args or not isinstance(call.args[0], (ast.List, ast.Tuple))
+                or not call.args[0].elts):
+            continue
+        executable = call.args[0].elts[0]
+        if not isinstance(executable, ast.Constant) or not isinstance(executable.value, str):
+            continue
+        if Path(executable.value).name.lower() not in {"node", "node.exe"}:
+            continue
+        keywords = {kw.arg: kw.value for kw in call.keywords if kw.arg}
+        if (not isinstance(keywords.get("check"), ast.Constant)
+                or keywords["check"].value is not True or "input" not in keywords):
+            continue
+        input_expr = keywords["input"]
+        names = {node.id for node in ast.walk(input_expr) if isinstance(node, ast.Name)}
+        parts = [literals[name] for name in names if name in literals]
+        parts.extend(node.value for node in ast.walk(input_expr)
+                     if isinstance(node, ast.Constant) and isinstance(node.value, str))
+        harness = "\n".join(parts)
+        module = re.search(r"\brequire\(\s*['\"](?:node:)?assert(?:/strict)?['\"]\s*\)", harness)
+        imported_script = any(isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                              and node.func.id == "_script" for node in ast.walk(input_expr))
+        builtin_check = re.search(
+            r"\bassert\.(?:equal|deepEqual|strictEqual|notEqual|notDeepEqual|ok|match|throws|rejects)\s*\(",
+            harness) and (module or imported_script)
+        local_check = (re.search(r"\bconst\s+assert\s*=\s*\([^)]*\)\s*=>\s*\{[^}]*\bthrow\b",
+                                 harness)
+                       and re.search(r"\bassert\s*\(", harness))
+        if builtin_check or local_check:
             return True
     return False
 
