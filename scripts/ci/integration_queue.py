@@ -87,6 +87,10 @@ class HandoffRefused(Refused):
     """An inadmissible initial PR observation, not a delivery attempt."""
 
 
+class VisualApprovalRequired(HandoffRefused):
+    """A protected visual delta requires independent operator approval."""
+
+
 class StaleBase(Refused):
     """A confirmed develop advance: safe to re-fetch and allocate again."""
 
@@ -351,7 +355,7 @@ def prepare(base, head, branch):
     delta = visual_approval.protected_delta(git, base, rebased)
     denial = visual_approval.refusal(delta, os.environ.get(visual_approval.APPROVAL_ENV, ""))
     if denial:
-        raise HandoffRefused(denial)
+        raise VisualApprovalRequired(denial)
     old = git("show", f"{base}:{VERSION_PATH}")
     try:
         recovery = recovery_version(base)
@@ -602,6 +606,35 @@ def post_conflict_notice(number, branch, head, entry):
     return True
 
 
+def visual_approval_notice(number, head, reason, *, path=None):
+    """Best-effort durable, exact-head notice; never grants approval."""
+    if path is None:
+        state = _conflicts_path()
+        if state is None:
+            return
+        path = state.with_name("sc-integration-visual-approval-notices.json")
+    memo = conflicts_load(path)
+    key = str(number)
+    notice = {"head": head, "reason": reason}
+    if memo.get(key) == notice:
+        return
+    body = (
+        f"Integration paused for source head `{head}`: {reason}.\n\n"
+        "The protected visual acceptance oracle cannot be changed by ordinary "
+        "PR approval. Review the exact delta and use the independent coordinator "
+        "approval procedure in docs/VISUAL_ACCEPTANCE.md. A comment or label "
+        "does not grant approval. The PR remains queued for re-evaluation."
+    )
+    try:
+        gh("pr", "comment", key, "--body", body)
+        # Bounded inventory; entries for superseded heads are replaced.
+        memo.pop(key, None)
+        memo[key] = notice
+        conflicts_store(dict(list(memo.items())[-256:]), path)
+    except (Refused, OSError, subprocess.SubprocessError) as exc:
+        print(f"PR #{number}: visual approval notice not recorded ({exc})", flush=True)
+
+
 def retry_conflict_notice(number, branch, head):
     memo = conflicts_load()
     entry = memo.get(str(number))
@@ -717,6 +750,10 @@ def integrate(number, apply, holder=None, *, wait=0.0, while_waiting=None):
         require_current_runtime(base)
     try:
         candidate = prepare(base, head, branch)
+    except VisualApprovalRequired as exc:
+        if apply:
+            visual_approval_notice(number, head, str(exc))
+        raise
     except (InvalidTestSource, TestRemoval) as exc:
         if apply:
             _parked[number] = (base, head, str(exc)[:400])
