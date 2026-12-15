@@ -74,7 +74,7 @@ main{max-width:none;padding:clamp(var(--sc-space-md),3vw,28px)}
 #dashboard nav{position:sticky;top:0;z-index:10;display:flex;flex-wrap:nowrap;overflow-x:auto;gap:6px;margin:0;padding:var(--sc-space-sm) 0;background:var(--bg);scrollbar-width:thin}
 #dashboard nav a{white-space:nowrap;flex:none}
 /* Preserve the compact Queue tab's 104 px pre-typography baseline. */
-@media(max-width:560px){#dashboard nav a[href="#queuePanel"]{min-width:104px}}
+@media(max-width:560px){#dashboard nav a[href="#queuePanel"]{flex:0 0 104px}}
 .welcome{background:var(--card);border:1px solid var(--line);border-radius:var(--sc-radius-md);padding:var(--sc-space-lg) 20px}
 .welcome h2{font-size:1.2rem;margin:6px 0}
 .quick-links{display:flex;gap:var(--sc-space-sm);flex-wrap:wrap;margin-top:var(--sc-space-md)}
