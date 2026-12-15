@@ -1,6 +1,5 @@
 """Fast oracle authorization checks and a real isolated Git object comparison."""
 import subprocess
-from pathlib import Path
 
 import pytest
 
