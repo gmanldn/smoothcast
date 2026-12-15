@@ -211,6 +211,14 @@ def test_native_cast_observes_external_session_without_taking_control():
 LOAD_VERDICT_WAIT = 45.0
 
 
+def _diagnosis(receiver, updates):
+    """Untruncated evidence for a missing LOAD verdict (#7530): pytest elides long lists."""
+    with receiver._lock:
+        calls = [(ns, d.get("type")) for ns, d in receiver.calls]
+        state = (receiver._app_id, receiver._media_state, receiver._content_id)
+    return f"no LOAD verdict; receiver state={state} calls={calls} updates={updates!r}"
+
+
 @pytest.mark.parametrize("profile", PROFILE_IDS)
 def test_native_cast_load_acceptance_matches_every_profile(profile):
     with FakeCastReceiver(profile=profile, advertise=False) as receiver:
@@ -247,13 +255,13 @@ def test_native_cast_load_acceptance_matches_every_profile(profile):
                     status.get("content_id") == "http://127.0.0.1/profile-synthetic.mp4"
                     and status.get("player_state") == "PLAYING"
                     for status in updates
-                ), LOAD_VERDICT_WAIT), updates
+                ), LOAD_VERDICT_WAIT), _diagnosis(receiver, updates)
             else:
                 assert wait_for(lambda: any(
                     status.get("error_code") == MEDIA_SRC_NOT_SUPPORTED
                     and status.get("idle_reason") == "ERROR"
                     for status in updates
-                ), LOAD_VERDICT_WAIT), updates
+                ), LOAD_VERDICT_WAIT), _diagnosis(receiver, updates)
             with receiver._lock:
                 assert receiver._media_state == ("PLAYING" if profile == "generic" else "IDLE")
                 assert receiver._content_id == (
