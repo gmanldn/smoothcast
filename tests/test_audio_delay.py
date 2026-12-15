@@ -17,7 +17,7 @@ import config_control
 import dlna
 import streamer
 from test_restart_settings import run_restart, state, window
-from test_session_engine_characterisation import rig as cast_rig
+from test_session_engine_characterisation import rig as session_rig
 from gui_source import requires_gui_modules
 
 
@@ -407,6 +407,10 @@ def test_restart_passes_the_saved_delay_to_the_new_encode():
 
 
 # --- wiring ---------------------------------------------------------------------------------------
+
+@pytest.fixture
+def cast_rig(tmp_path):
+    yield from session_rig.__wrapped__(tmp_path)
 
 def test_cast_path_forces_a_transcode_and_passes_the_delay_to_every_encoder(cast_rig, monkeypatch):
     from pathlib import Path
