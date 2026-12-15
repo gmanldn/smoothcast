@@ -91,3 +91,22 @@ The legacy latch and `test` qualification path are not release authority or the 
 - **Ring3** qualifies one pinned snapshot at a time. Run independent shards in
   parallel and checkpoint results. Reuse passing evidence only when the applicable
   inputs are proven unchanged. Pending, skipped or incomplete checks do not prove acceptance.
+
+### Permanent regression coverage
+
+These are complementary layers, not separate release authorities. Every regression
+fix and every Ring 2/3 failure must identify the violated invariant and add an
+additional Ring 1 test that detects the underlying defect class wherever feasible.
+Execute real production decisions or handlers; fake external providers, transport,
+devices, clocks or storage as needed. Assert outcomes, state and observable side
+effects, including negative paths. A test that only confirms a mock was called
+is not sufficient evidence. Demonstrate red-before-green or an equivalent targeted
+negative control where reproducible; report unexecuted checks as UNVERIFIED.
+
+Register suitable new or existing deterministic tests in the maintained
+`fast_gate.EARLY_WARNING_TESTS` and demonstrate the added gate cost is bounded.
+Keep expensive tests in their original ring; never remove, weaken or replace
+existing coverage. If a cheap equivalent is not feasible, record a concrete
+reason and the retained check in the ticket and use the existing `Fast-gate:`
+commit declaration for CI_BLOCKED fixes. A missing or unverified result is not
+an exception or a pass. Full qualification retains the complete test inventory.
