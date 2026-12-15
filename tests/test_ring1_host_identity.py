@@ -166,3 +166,42 @@ def test_only_the_exact_svg_namespace_is_exempt():
     assert_no_literal_http_destination(f"<svg {SVG_NAMESPACE}></svg>")
     with pytest.raises(AssertionError, match="literal HTTP destination"):
         assert_no_literal_http_destination(f'<svg {SVG_NAMESPACE}></svg><a href="http://www.w3.org/2000/svg">')
+
+
+@pytest.mark.parametrize("rows,state", [
+    (None, NS(isup=True)),
+    (42, NS(isup=True)),
+    ("192.168.1.5", NS(isup=True)),
+    ({"address": "192.168.1.5"}, NS(isup=True)),
+    ([NS(address="192.168.1.5", family=socket.AF_INET)], NS(isup="true")),
+    ([NS(address="192.168.1.5", family=socket.AF_INET)], NS(isup=1)),
+    ([NS(address="192.168.1.5", family=socket.AF_INET)], None),
+    ([NS(address="192.168.1.5", family=None)], NS(isup=True)),
+])
+def test_malformed_interface_evidence_never_grants_host(rows, state):
+    assert not lan_interfaces.owns_live_peer_address(
+        "192.168.1.5", interface_addrs=lambda: {"bad": rows},
+        interface_stats=lambda: {"bad": state})
+
+
+def test_bad_interface_does_not_hide_independent_valid_interface():
+    row = NS(address="192.168.1.5", family=socket.AF_INET)
+    assert lan_interfaces.owns_live_peer_address(
+        "192.168.1.5", interface_addrs=lambda: {"bad": None, "good": [row]},
+        interface_stats=lambda: {"bad": NS(isup=True), "good": NS(isup=True)})
+
+
+@pytest.mark.parametrize("peer", ["smoothcast.local", "fe80::1%eth0", "127.0.0.2",
+                                  "0.0.0.0", "::", "224.0.0.1"])
+def test_invalid_exact_peer_is_denied_before_enumeration(peer, monkeypatch):
+    def forbidden():
+        raise AssertionError("invalid peer must not enumerate interfaces")
+    monkeypatch.setattr(lan_interfaces, "_load_psutil", forbidden)
+    assert not lan_interfaces.owns_live_peer_address(peer)
+
+
+def test_invalid_enumeration_result_fails_closed():
+    def unavailable():
+        raise TypeError("malformed interface result")
+    assert not lan_interfaces.owns_live_peer_address(
+        "192.168.1.5", interface_addrs=unavailable, interface_stats=lambda: {})
