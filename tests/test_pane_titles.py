@@ -220,6 +220,20 @@ def test_every_pane_header_wears_the_room_name_style(room_page, width, scheme):
     page = room_page(width, scheme)
     ref = page.evaluate(LOOK, "homeHeading")
     assert ref["shadow"] != "none" and int(ref["weight"]) >= 700, ref   # the reference really glows
+    tagline = page.locator("#appBar .site-tagline")
+    assert tagline.count() == 1 and tagline.inner_text() == "Media, Automatically"
+    tag_look = tagline.evaluate("""n => {
+        const s = getComputedStyle(n), heading = getComputedStyle(document.getElementById('homeHeading'));
+        return {weight:s.fontWeight, color:s.color, shadow:s.textShadow,
+                size:parseFloat(s.fontSize), family:s.fontFamily, headingFamily:heading.fontFamily,
+                spacing:s.letterSpacing, headingSpacing:heading.letterSpacing};
+    }""")
+    assert (tag_look["weight"], tag_look["color"], tag_look["shadow"]) == (ref["weight"], ref["color"], ref["shadow"])
+    assert tag_look["family"] == tag_look["headingFamily"]
+    # Letter spacing uses the same em value, so compare size-normalised pixels.
+    assert abs(float(tag_look["spacing"].removesuffix("px")) / tag_look["size"]
+               - float(tag_look["headingSpacing"].removesuffix("px")) / ref["size"]) < .01
+    assert tag_look["size"] < ref["size"]
     for panel in ORDER:
         page.locator(f'#dashboard nav a[href="#{panel}"]').click()
         heading = PANES[panel]
@@ -229,6 +243,9 @@ def test_every_pane_header_wears_the_room_name_style(room_page, width, scheme):
             arg=[heading, ref["weight"]], timeout=5000)
         look = page.evaluate(LOOK, heading)
         assert look["visible"], panel
+        assert page.locator("main .site-tagline").count() == 0
+        assert page.locator(f"#{panel} h2.pane-title").first.get_attribute("id") == heading
+        assert tagline.is_visible(), panel
         assert (look["weight"], look["color"], look["shadow"], look["transform"]) == \
                (ref["weight"], ref["color"], ref["shadow"], ref["transform"]), (panel, look, ref)
         assert abs(look["size"] - ref["size"]) < 0.5, (panel, look, ref)

@@ -214,9 +214,11 @@ def test_bold_room_masthead_preserves_visible_controls_at_phone_and_desktop_widt
                         };
                         const mark = bar.querySelector(".site-mark");
                         const title = bar.querySelector("h1");
-                        const visible = [...bar.querySelectorAll(".site-mark,h1,#scVersion,#homeButton,#updateBtn,#barTransfers")]
+                        const visible = [...bar.querySelectorAll(".site-mark,h1,#scVersion,.site-tagline,#homeButton,#updateBtn,#barTransfers")]
                             .filter(n => !n.hidden && getComputedStyle(n).display !== "none");
                         return {bar:rect(bar), mark:rect(mark), title:rect(title),
+                                tagline:rect(bar.querySelector(".site-tagline")),
+                                taglineFont:parseFloat(getComputedStyle(bar.querySelector(".site-tagline")).fontSize),
                                 emblem:rect(mark.querySelector("svg")),
                                 weight:Number(getComputedStyle(title).fontWeight),
                                 font:parseFloat(getComputedStyle(title).fontSize),
@@ -226,6 +228,11 @@ def test_bold_room_masthead_preserves_visible_controls_at_phone_and_desktop_widt
                                 bodyWidth:document.documentElement.clientWidth};
                     }""")
                     assert result["weight"] >= 800
+                    assert result["taglineFont"] < result["font"]
+                    assert result["tagline"]["left"] >= result["title"]["right"] - 1
+                    assert result["tagline"]["width"] > 0
+                    assert result["tagline"]["top"] >= result["bar"]["top"] - 1
+                    assert result["tagline"]["bottom"] <= result["bar"]["bottom"] + 1
                     # Desktop is the slim 55 px bar (#6850); narrow widths keep the touch layout.
                     assert result["mark"]["width"] >= (40 if width > 760 else 44)
                     assert result["emblem"]["width"] >= (32 if width > 760 else 34)
