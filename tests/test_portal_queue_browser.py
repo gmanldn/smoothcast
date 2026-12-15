@@ -802,3 +802,85 @@ def test_active_queue_details_expand_and_accepted_rows_are_compact(width):
                 browser.close()
     finally:
         rig.close()
+
+
+@pytest.mark.skipif(not OPT_IN, reason="explicit opt-in: installed Playwright Chromium")
+def test_served_browser_retries_and_removes_restored_failed_link_jobs(tmp_path):
+    """A real served page exposes both host actions and sends them to the room."""
+    from playwright.sync_api import sync_playwright
+    import link_acquisition
+
+    class NoNetworkProvider:
+        def capabilities(self):
+            return {"youtube": True, "magnet": True}
+
+        def acquire(self, *_args, **_kwargs):
+            pytest.fail("browser retry must not start an external acquisition")
+
+    rig = PortalRig()
+    rig.server.pin_required = False
+    rig.server.is_host_client = lambda _client: True
+    jobs = link_acquisition.LinkJobs(
+        tmp_path, NoNetworkProvider(),
+        lambda *_args: pytest.fail("browser retry must not deliver media"),
+        rig.server.session_key_active,
+    )
+    jobs._start_worker = lambda _job: None
+    fixtures = (
+        ("a" * 24, "https://www.youtube.com/watch?v=abcdefghijk", "Retry restored video"),
+        ("b" * 24, "magnet:?xt=urn:btih:" + "c" * 40, "Remove restored torrent"),
+    )
+    for job_id, url, title in fixtures:
+        jobs._jobs[job_id] = link_acquisition._Job(
+            job_id, "", "restored", link_acquisition.parse_link(url),
+            stage="failed", title=title, error="Previous attempt failed",
+        )
+    rig.server.link_jobs = jobs
+    origin = f"http://{rig.host}"
+
+    try:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+            context = browser.new_context(viewport={"width": 390, "height": 800}, service_workers="block")
+            page = context.new_page()
+            errors = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.route("**/*", lambda route: route.continue_()
+                       if route.request.url.startswith(origin + "/") else route.abort())
+            try:
+                page.goto(origin + "/", wait_until="domcontentloaded")
+                page.locator("#name").fill("Owner")
+                page.locator("#loginForm button").click()
+                page.locator('nav a[href="#queuePanel"]').click()
+
+                retry_id, remove_id = fixtures[0][0], fixtures[1][0]
+                retry_row = page.locator(f'#queue .queue-item[data-incoming-id="j{retry_id}"]')
+                remove_row = page.locator(f'#queue .queue-item[data-incoming-id="j{remove_id}"]')
+                retry_row.wait_for()
+                remove_row.wait_for()
+                for row, title in ((retry_row, "Retry restored video"),
+                                   (remove_row, "Remove restored torrent")):
+                    assert row.get_by_role("button", name=f"Retry download of {title}").is_visible()
+                    assert row.get_by_role("button", name=f"Remove failed download of {title}").is_visible()
+                retry_row.get_by_role("button", name="Retry download of Retry restored video").click()
+                page.locator("#queueFeedback").filter(has_text="Retry accepted").wait_for(timeout=5000)
+                page.wait_for_function(
+                    """id => !document.querySelector('[data-incoming-id="j'+id+'"]')
+                       && [...document.querySelectorAll('#queue .queue-item')]
+                            .some(row => row.dataset.stage === 'pending')""",
+                    arg=retry_id, timeout=5000,
+                )
+
+                remove_row = page.locator(f'#queue .queue-item[data-incoming-id="j{remove_id}"]')
+                remove_row.get_by_role(
+                    "button", name="Remove failed download of Remove restored torrent"
+                ).click()
+                page.locator("#queueFeedback").filter(has_text="Failed download removed").wait_for(timeout=5000)
+                remove_row.wait_for(state="detached", timeout=5000)
+                assert not errors, errors
+            finally:
+                context.close()
+                browser.close()
+    finally:
+        jobs.close()
+        rig.close()
