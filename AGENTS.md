@@ -20,14 +20,14 @@ others' branches or force-push, except `--force-with-lease` on your own PR branc
 
 ```sh
 python3 scripts/agent.py start --worker-slot N  # stable unique slot 1–40
-# cd into the printed private detached worktree; read brief
+# cd into printed private detached worktree; read brief
 python3 scripts/agent.py ship --message "fix: concrete result"
 python3 scripts/agent.py finish --done "landed" --next "remaining checks" --verification "not run (unverified)"
 ```
 
 One ticket/worktree; 30-min slices; re-read authority after context loss.
 Honour locks/leases; stage named files; release SHA, checks, next action.
-Rerun ship on 5/7; recover pending PRs; no wait for optional CI. Close only on demonstrated acceptance (`finish --defer-close`,
+Rerun ship on 5/7; recover pending PRs; don't await optional CI. Close only on proven acceptance (`finish --defer-close`,
 `reconcile --close-tested`). `scripts/ticket_digest.py --next` skips claims.
 [Workflow](docs/agents/workflow.md) · [Coordination](docs/COORDINATION.md).
 
@@ -59,7 +59,7 @@ Elegance: simple design, explicit ownership, bounded work.
 [Design principle](docs/GRANITE_1.md#elegance-before-optimisation).
 
 Small PRs; skipped checks UNVERIFIED; integrated ≠ qualified. Record baseline
-red; block new regressions. No real GUI or receivers in tests. Use `scripts/test_gui_isolated.py`; run `python3 -m pytest -q tests`. [Granite 1](docs/GRANITE_1.md) · [Testing](docs/agents/testing.md).
+red; block new regressions. No real GUI or receivers in tests. Use `scripts/test_gui_isolated.py`; `python3 -m pytest -q tests`. [Granite 1](docs/GRANITE_1.md) · [Testing](docs/agents/testing.md).
 Use [Ponytail](.kilo/skills/ponytail/SKILL.md) and
 [Caveman](.kilo/skills/caveman/SKILL.md) ([efficiency](docs/agents/efficiency.md)).
-One agent/ticket; no subagents. Safety/evidence first.
+One agent/ticket; no subagents. Correctness, safety and evidence override brevity.
