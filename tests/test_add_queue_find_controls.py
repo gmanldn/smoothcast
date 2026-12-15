@@ -287,7 +287,8 @@ def test_magnet_add_posts_one_link_job_with_the_canonical_magnet(room_page):
     _external_results(page, net)
     button = page.locator("#magnetResultsPanel .queue-actions button.tiny:not(.secondary)")
     button.wait_for()
-    _click_enabled(button)
+    _enable_downloads(page, magnet=False, storage=False)
+    button.click()
     expect(button).to_have_text("Download requested")
     assert net.count("/api/link-jobs") == 1
     assert net.calls[-1][1]["url"] == "magnet:?xt=urn:btih:" + MAGNET_ID
@@ -299,7 +300,7 @@ def test_magnet_add_failure_offers_retry_download(room_page):
     _external_results(page, net)
     button = page.locator("#magnetResultsPanel .queue-actions button.tiny:not(.secondary)")
     button.wait_for()
-    _click_enabled(button)
+    button.click()
     expect(button).to_have_text("Retry download")
     assert button.is_enabled()
 
