@@ -35,7 +35,76 @@ def _skill_policy_problems(text):
             if term not in text]
 
 
+# Independent first-read anchors from the retained token-efficiency, backlog,
+# quality-gates, ticket-efficiency, version, brief and CI2 declaration suites.
+# Keep this pure: the full suites still verify their other obligations.
+_ROOT_POLICY_ANCHORS = (
+    "docs/agents/README.md",
+    "docs/agents/workflow.md",
+    "docs/agents/testing.md",
+    "docs/agents/architecture.md",
+    "docs/agents/efficiency.md",
+    "docs/AGENT_REFERENCE.md",
+    "docs/ISSUES.md",
+    "GitHub Issues",
+    ".kilo/skills/caveman/SKILL.md",
+    ".kilo/skills/ponytail/SKILL.md",
+    "src/version.py",
+    "python3 -m pytest -q tests",
+    "scripts/test_gui_isolated.py",
+    "Never launch the real GUI",
+    "Only `develop` receives agent changes",
+    "`main` is owner-controlled",
+    "auto-promote, tag or publish main",
+    "force-push",
+    "private detached worktree",
+    "stable unique slot",
+    "agent.py start",
+    "agent.py ship",
+    "agent.py finish",
+    "scripts/ticket_digest.py",
+    "CANONICAL_TEST_SYSTEM.md",
+    "Ring1",
+    "Ring2",
+    "Ring3",
+    "earliest feasible regression",
+    "retain higher-ring tests",
+    "Only passed runner snapshots certify candidates",
+    "Legacy latch, `test` and hosted CI are evidence only",
+    "Correctness, safety and evidence override brevity",
+    "Git commit SHA",
+    "--version",
+)
+
+
+def _root_policy_problems(text):
+    problems = [term for term in _ROOT_POLICY_ANCHORS if term not in text]
+    if len(text) >= 3500:
+        problems.append("root guide exceeds context budget")
+    if ("Only `develop` receives agent changes" in text and "## Product and quality" in text
+            and text.index("Only `develop` receives agent changes") >= text.index("## Product and quality")):
+        problems.append("development authority must precede product guidance")
+    return problems
+
+
 class AgentContextTests(unittest.TestCase):
+    def test_first_read_policy_category_survives_compression(self):
+        root = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertEqual(_root_policy_problems(root), [])
+
+    def test_first_read_policy_guard_rejects_each_missing_anchor(self):
+        root = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+        for term in _ROOT_POLICY_ANCHORS:
+            with self.subTest(term=term):
+                self.assertIn(term, _root_policy_problems(root.replace(term, "")))
+        self.assertIn("root guide exceeds context budget",
+                      _root_policy_problems(root + " " * 3500))
+        anchor = "Only `develop` receives agent changes"
+        moved = root.replace(anchor, "") + "\n" + anchor
+        self.assertIn("development authority must precede product guidance",
+                      _root_policy_problems(moved))
+
+
     def test_root_preserves_skill_evidence_priority(self):
         root = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
         self.assertEqual(_skill_policy_problems(root), [])
