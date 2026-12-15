@@ -253,11 +253,21 @@ def test_plan_filters_precede_burned_in_subtitles(tmp_path):
     assert out.index("crop=") < out.index("subtitles=")
 
 
-def test_start_transcode_and_dlna_plan_before_choosing_the_encoder():
-    text = (ROOT / "src" / "streamer.py").read_text(encoding="utf-8")
-    assert text.index("video_policy.make_plan(") < text.index("self.used_software_fallback = True")
-    assert "video_plan=video_plan," in text
-    assert "video_policy.make_plan(" in (ROOT / "src" / "dlna.py").read_text(encoding="utf-8")
+def test_start_transcode_passes_the_detected_plan_to_ffmpeg(tmp_path, monkeypatch):
+    from test_audio_delay import transcode_args
+
+    planned = Plan(crop=LETTERBOX)
+    calls = []
+
+    def make_plan(*args, **kwargs):
+        calls.append((args, kwargs))
+        return planned
+
+    monkeypatch.setattr(vp, "make_plan", make_plan)
+    args, _session = transcode_args(tmp_path)
+
+    assert len(calls) == 1
+    assert args[args.index("-vf") + 1].startswith("crop=640:360:0:60")
 
 
 @pytest.mark.unit
