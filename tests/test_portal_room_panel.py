@@ -21,7 +21,7 @@ def _node(source):
 
 def test_people_label_is_room_everywhere_guests_look():
     panel = HTML[HTML.index('<section id="peoplePanel"'):HTML.index('<section id="advancedPanel"')]
-    assert '<h2 id="peopleHeading" tabindex="-1">Room</h2>' in panel
+    assert '<h2 id="peopleHeading" class="pane-title" tabindex="-1">Room</h2>' in panel
     assert "People in the room" not in HTML and "Participants" not in panel
     nav = room_nav_links(ui_tokens.web_room_nav_html())
     assert [label for attrs, label, _ in nav if attrs.get("href") == "#peoplePanel"] == ["Room"]

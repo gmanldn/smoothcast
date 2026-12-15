@@ -238,12 +238,13 @@ def test_empty_up_next_explains_itself_and_disables_bulk_actions():
                     helpClosed: !document.querySelector('#queueHelp').open && !document.querySelector('#queueTransferDiagnostics').open,
                     // Closed <details> descendants can retain layout boxes without being visible.
                     idleReviewHidden: ['videoFile','uploadQueue','uploadButton','uploadSelectionSummary','musicFolderPick'].every(id=>!document.getElementById(id).checkVisibility({visibilityProperty:true})),
-                    headingVisible: (() => {
+                    headingCompact: (() => {   // visible pane title that leads the pane, above the add toolbar
                       const heading = document.querySelector('#queueHeading');
                       const rect = heading.getBoundingClientRect();
-                      return getComputedStyle(heading).visibility === 'visible' &&
-                        rect.width > 1 && rect.height > 1 &&
-                        rect.bottom <= toolbar.getBoundingClientRect().top;
+                      return heading.classList.contains('pane-title') &&
+                        getComputedStyle(heading).visibility === 'visible' &&
+                        rect.width > 40 && rect.height > 14 &&
+                        rect.bottom <= toolbar.getBoundingClientRect().top + 1;
                     })(),
                     countInToolbar: toolbar.contains(document.querySelector('#queueCount')),
                     usable: links.every(a => {

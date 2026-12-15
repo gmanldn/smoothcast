@@ -515,7 +515,7 @@ def panel_html() -> str:
                     for name, why in NOT_YET)
     return STYLE + (
         '<section id="audioPanel" aria-labelledby="audioHeading">'
-        '<div class="room-heading"><h2 id="audioHeading" tabindex="-1">Audio</h2></div>'
+        '<div class="room-heading"><h2 id="audioHeading" class="pane-title" tabindex="-1">Audio</h2></div>'
         '<p class="section-desc">Everything that changes how the room sounds, in one place.</p>'
         '<div class="audio-workspace">'
         f'<div id="audioShaping" hidden>{_cards()}</div>'
