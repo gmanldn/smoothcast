@@ -267,7 +267,6 @@ main{padding-top:6px}
 .site-intro:focus{outline:none}
 .site-intro{scroll-margin-top:var(--bar-h)}
 .site-intro{margin:14px 2px var(--sc-space-xs);font-size:.95rem}
-.site-tagline{margin:10px 2px var(--sc-space-xs);color:var(--muted);font-size:.8rem;font-weight:600;line-height:1.4;overflow-wrap:break-word}
 #dashboard nav{top:calc(var(--bar-h) + 6px);z-index:20;margin-inline:-10px;padding:var(--sc-space-sm) 10px;border-radius:var(--sc-radius-lg);background:var(--bg);background:color-mix(in srgb,var(--bg) 90%,transparent);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px)}
 #dashboard nav a{min-height:40px;padding:0 15px;border-radius:var(--sc-radius-pill);font-size:.9rem;font-weight:620;border:1px solid var(--line);background:var(--card);color:var(--on-nav)}
 #dashboard nav a:hover{background:var(--nav-hover)}
