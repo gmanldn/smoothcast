@@ -432,19 +432,19 @@ def test_restored_guest_on_owner_computer_can_reauthenticate_settings(pin_requir
             room.server.pin_required = pin_required
             page.reload(wait_until="domcontentloaded")
             guest.open("advancedPanel")
-            page.locator("#hostAccessRecovery").wait_for(state="visible")
-            assert page.locator("#hostSettingsControls").is_hidden()
-            assert page.locator("#hostAccessLogin").is_visible()
             if pin_required:
+                page.locator("#hostAccessRecovery").wait_for(state="visible")
+                assert page.locator("#hostSettingsControls").is_hidden()
+                assert page.locator("#hostAccessLogin").is_visible()
                 page.locator("#hostAccessPin").fill("wrong")
                 page.locator("#hostAccessSubmit").click()
                 page.locator("#hostAccessStatus").filter(has_text="Incorrect PIN").wait_for()
                 assert not room.server.session_is_host(old_cookie)
                 assert page.locator("#hostSettingsControls").is_hidden()
                 page.locator("#hostAccessPin").fill("1234")
-            else:
-                assert page.locator("#hostAccessPin").is_hidden()
-            page.locator("#hostAccessSubmit").click()
+                page.locator("#hostAccessSubmit").click()
+            # Open-house recovery is automatic; PIN rooms still authenticate
+            # explicitly, on the original origin.
             page.locator("#hostSettingsControls").wait_for(state="attached")
             page.wait_for_function(
                 "() => !document.getElementById('hostSettingsControls').hidden")
@@ -453,6 +453,7 @@ def test_restored_guest_on_owner_computer_can_reauthenticate_settings(pin_requir
             assert new_cookie != old_cookie and room.server.session_is_host(new_cookie)
             assert not room.server.session_is_host(old_cookie)
             assert page.locator("#hostAccessRecovery").is_hidden()
+            assert page.url.startswith(room.origin + "/")
             assert room.app.now_playing is None
             assert not guest.errors and not guest.blocked
             assert all(e == "POST /api/login -> 401" for e in guest.http_errors)
@@ -470,8 +471,10 @@ def test_remote_guest_gets_local_settings_guidance_not_a_host_login_form():
             page = guest.page
             page.locator("#hostAccessRecovery").wait_for(state="visible")
             assert page.locator("#hostAccessLogin").is_hidden()
-            assert page.locator("#hostAccessLocal").get_attribute("href") == (
-                f"http://127.0.0.1:{room.port}/#advancedPanel")
+            assert page.locator("#hostAccessLocal").is_visible()
+            assert page.locator("#hostAccessLocal").get_attribute("href") is None
+            assert "not recognised as local" in page.locator("#hostAccessLocal").text_content()
+            assert page.url.startswith(room.origin + "/")
             assert page.locator("#hostSettingsControls").is_hidden()
             guest.assert_clean()
     finally:
