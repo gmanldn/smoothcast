@@ -20,7 +20,7 @@ others' branches or force-push, except `--force-with-lease` on your own PR branc
 
 ```sh
 python3 scripts/agent.py start --worker-slot N  # stable unique slot 1–40
-# cd into the printed private detached worktree; read the task brief
+# cd into the printed private detached worktree; read brief
 python3 scripts/agent.py ship --message "fix: concrete result"
 python3 scripts/agent.py finish --done "landed" --next "remaining checks" --verification "not run (unverified)"
 ```
@@ -36,9 +36,9 @@ and rollback gates, not hosted qualification or `test` (#3829).
 
 ## Version and journal (P0)
 
-SemVer: `src/version.py`. Serial coordinator alone allocates one PATCH per
-integrated ticket and merges source-only `sc-integration-ready` PRs (#3910).
-SHA/date/mnemonic identify builds; owner directs MINOR/MAJOR.
+SemVer: `src/version.py`; `smoothcast --version`. Only the coordinator allocates
+one PATCH per ticket and merges source-only `sc-integration-ready` PRs (#3910).
+Git commit SHA/date/mnemonic identify builds; owner directs MINOR/MAJOR.
 [Journal](docs/CHANGELOG.md).
 
 ## Clean installation (P0, owner #4595)
@@ -59,7 +59,7 @@ Elegance: simple design, explicit ownership, bounded work.
 [Design principle](docs/GRANITE_1.md#elegance-before-optimisation).
 
 Small PRs; skipped checks UNVERIFIED; integrated ≠ qualified. Record baseline
-red; new regressions block ship. No real GUI or receivers in tests. Use `scripts/test_gui_isolated.py`; run `python3 -m pytest -q tests`. [Granite 1](docs/GRANITE_1.md) · [Testing](docs/agents/testing.md).
-Follow [Ponytail](.kilo/skills/ponytail/SKILL.md) and
+red; block new regressions. No real GUI or receivers in tests. Use `scripts/test_gui_isolated.py`; run `python3 -m pytest -q tests`. [Granite 1](docs/GRANITE_1.md) · [Testing](docs/agents/testing.md).
+Use [Ponytail](.kilo/skills/ponytail/SKILL.md) and
 [Caveman](.kilo/skills/caveman/SKILL.md) ([efficiency](docs/agents/efficiency.md)).
 One agent/ticket; no subagents. Safety/evidence first.

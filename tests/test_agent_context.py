@@ -5,6 +5,7 @@ import contextlib
 import importlib.util
 import io
 from pathlib import Path
+import re
 import subprocess
 import sys
 import unittest
@@ -18,7 +19,31 @@ router = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(router)
 
 
+def _build_identity_problems(text):
+    """Pure Ring1 equivalent of the retained version-integrity assertion."""
+    problems = [name for name in ("src/version.py", "--version", "Git commit SHA")
+                if name not in text]
+    if re.search(r"(?im)\bCurrent:\s*[`v]*\d+\.\d+\.\d+", text):
+        problems.append("duplicated current release")
+    return problems
+
+
 class AgentContextTests(unittest.TestCase):
+    def test_agent_guide_build_identity_is_canonical(self):
+        root = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertEqual(_build_identity_problems(root), [])
+
+    def test_build_identity_guard_rejects_missing_authority_and_pinned_release(self):
+        valid = "src/version.py; smoothcast --version; Git commit SHA"
+        self.assertEqual(_build_identity_problems(valid), [])
+        for term in ("src/version.py", "--version", "Git commit SHA"):
+            with self.subTest(term=term):
+                self.assertEqual(_build_identity_problems(valid.replace(term, "")), [term])
+        for suffix in ("Current: v2.8.0", "CURRENT: `2.8.0`"):
+            with self.subTest(suffix=suffix):
+                self.assertEqual(_build_identity_problems(valid + "\n" + suffix),
+                                 ["duplicated current release"])
+
     def test_routes_common_tasks_to_relevant_first_guide(self):
         cases = [
             (["P0", "issue", "worktree", "PR"], "workflow"),
