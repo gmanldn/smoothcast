@@ -17,5 +17,6 @@ def test_every_distinct_three_pane_journey_preserves_active_playback(browser, jo
     room, guest = joined_room(browser, VIEWPORTS["desktop"], "PLAYING")
     try:
         run_walk(room, guest, path)
+        assert guest.page.locator("#dashboard").is_visible()
     finally:
         guest.context.close()

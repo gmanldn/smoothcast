@@ -63,7 +63,7 @@ class PRIdentityTests(unittest.TestCase):
     def test_retention_rejects_deleted_module(self):
         base = self._retention_fixture()
         Path("tests/test_one.py").unlink()
-        with self.assertRaisesRegex(guard.TestRemoval, "removed or changed type"):
+        with self.assertRaisesRegex(guard.TestRemoval, "test_kept"):
             guard.preserve_tests(base, self.commit("delete test module"))
 
     def test_retention_rejects_type_change(self):
