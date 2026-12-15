@@ -400,13 +400,6 @@ CSS += r"""
   box-sizing:border-box;min-height:44px;padding:0 var(--sc-space-xs);
   font-size:.8rem;line-height:1.1;white-space:normal;text-wrap:balance;
 }
-#dashboard #homePanel #playback #quickCastCard #identifyExternal{
-  background:var(--input);color:var(--text);border:var(--hair);
-  border-radius:var(--sc-radius-md);font-weight:650;box-shadow:none;
-}
-#dashboard #homePanel #playback #quickCastCard #identifyExternal:hover:not(:disabled):not([aria-disabled="true"]){
-  background:var(--input);border-color:var(--line);filter:none;
-}
 @media(max-width:480px){
  #dashboard :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action]){font-size:.8rem;line-height:1.1}
 }
