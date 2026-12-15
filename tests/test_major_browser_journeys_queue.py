@@ -105,6 +105,45 @@ def test_keyboard_reorder_keeps_focus_announces_and_every_client_converges():
         room.close()
 
 
+ROW_CONTROLS = r"""() => {
+  const panel = document.getElementById('queuePanel').getBoundingClientRect();
+  return [...document.querySelectorAll('#queue .queue-item:not(.pinned)')].map(li => ({
+    title: li.querySelector('strong').textContent.trim(),
+    controls: [...li.querySelectorAll('.queue-actions button')].map(b => {
+      const box = b.getBoundingClientRect(), css = getComputedStyle(b);
+      return {action: b.dataset.queueAction, label: b.getAttribute('aria-label'),
+              shown: !b.hidden && css.display !== 'none' && css.visibility === 'visible' && css.opacity !== '0'
+                     && box.width > 0 && box.height > 0,
+              inside: box.left >= panel.left - 1 && box.right <= panel.right + 1};
+    }),
+  }));
+}"""
+
+
+def test_every_queue_row_keeps_its_vote_play_move_and_remove_controls_at_every_width():
+    """Remove and the other row controls must never vanish or spill out of a queue row (regression guard)."""
+    room = Room(list(TRACKS))
+    try:
+        with chromium() as browser:
+            for width in (320, 480, 640, 900, 1280, 1920):
+                guest = Guest(browser, room, "Ann", (width, 900))
+                _open(guest)
+                rows = guest.page.evaluate(ROW_CONTROLS)
+                assert len(rows) == len(TRACKS), (width, rows)
+                for row in rows:
+                    actions = [c["action"] for c in row["controls"]]
+                    assert actions == ["vote", "play", "move-earlier", "move-later", "next", "remove"], (width, row)
+                    for control in row["controls"]:
+                        assert control["shown"] and control["inside"], (width, row["title"], control)
+                        assert control["label"], (width, row["title"], control)
+                    remove = next(c for c in row["controls"] if c["action"] == "remove")
+                    assert remove["label"] == f"Remove {row['title']} from Up Next", (width, remove)
+                guest.assert_clean()
+                guest.context.close()
+    finally:
+        room.close()
+
+
 def test_a_move_from_a_stale_view_is_refused_and_the_view_corrects_itself():
     room = Room(list(TRACKS))
     try:
