@@ -1,7 +1,7 @@
 # SmoothCast — agent essentials
 
-Python 3.10+, Cast/DLNA. `python3 scripts/agent_context.py route <task-or-path>`.
-[Handbook](docs/agents/README.md) · [Issues](docs/ISSUES.md) ·
+Python 3.10+, Cast/DLNA. `python3 scripts/agent_context.py route <task>`.
+[Handbook](docs/agents/README.md) · [GitHub Issues](docs/ISSUES.md) ·
 [Reference](docs/AGENT_REFERENCE.md).
 
 ## CI2 — mandatory first read (P0)
@@ -19,7 +19,7 @@ Only `develop` receives agent changes; never push it. Hosted: [connector](docs/a
 others' branches or force-push, except `--force-with-lease` on your own PR branch.
 
 ```sh
-python3 scripts/agent.py start --worker-slot N  # stable unique slot 1–40
+python3 scripts/agent.py start --worker-slot N  # unique slot 1–40
 # cd into printed private detached worktree; read brief
 python3 scripts/agent.py ship --message "fix: concrete result"
 python3 scripts/agent.py finish --done "landed" --next "remaining checks" --verification "not run (unverified)"
@@ -56,10 +56,10 @@ Preserve input, playback, ownership, privacy, consent and security. [UX](docs/ag
 [Architecture](docs/agents/architecture.md).
 
 Elegance: simple design, explicit ownership, bounded work.
-[Design principle](docs/GRANITE_1.md#elegance-before-optimisation).
+[Design](docs/GRANITE_1.md#elegance-before-optimisation).
 
 Small PRs; skipped checks UNVERIFIED; integrated ≠ qualified. Record baseline
-red; block new regressions. No real GUI or receivers in tests. Use `scripts/test_gui_isolated.py`; `python3 -m pytest -q tests`. [Granite 1](docs/GRANITE_1.md) · [Testing](docs/agents/testing.md).
+red; block new regressions. Never launch the real GUI or receivers in tests. Use `scripts/test_gui_isolated.py`; `python3 -m pytest -q tests`. [Granite 1](docs/GRANITE_1.md) · [Testing](docs/agents/testing.md).
 Use [Ponytail](.kilo/skills/ponytail/SKILL.md) and
 [Caveman](.kilo/skills/caveman/SKILL.md) ([efficiency](docs/agents/efficiency.md)).
 One agent/ticket; no subagents. Correctness, safety and evidence override brevity.
