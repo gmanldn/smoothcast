@@ -1896,7 +1896,7 @@ class LinkJobs:
                      "playable": j.playable, "tail_ready": j.tail_ready,
                      "executor": "room host", "interrupted": j.interrupted and j.stage == "cancelled",
                      "cancelling": j.cancel.is_set() and j.stage not in TERMINAL,
-                     "can_cancel": bool(j.owner) and j.owner == owner and j.stage not in TERMINAL | {"queueing"},
+                     "can_cancel": adopter and bool(j.owner) and j.owner == owner and j.stage not in TERMINAL | {"queueing"},
                      "can_retry": adopter and ((j.owner == owner and j.stage in {"failed", "cancelled"})
                                                or _adoptable(j) or (host and not j.owner and j.stage == "failed")),
                      "can_remove": adopter and j.stage == "failed" and (j.owner == owner or (host and not j.owner))}
@@ -1907,6 +1907,8 @@ class LinkJobs:
             return self._revision
 
     def cancel(self, owner, job_id):
+        if not self.owner_active(owner):
+            raise LinkError(401, guest_messages.ACCESS_REMOVED)
         with self._lock:
             job = self._jobs.get(job_id) if isinstance(job_id, str) else None
             if job is None or job.owner != owner:

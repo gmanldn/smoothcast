@@ -1,0 +1,219 @@
+"""Ring1 acquisition action categories: real authority, real renderer, fake boundaries.
+
+One Node process exercises the production snapshot-to-DOM path. No browser, network,
+sleep, receiver or external acquisition. The expected table is independent of the
+implementation; the same category contract applies to YouTube and BitTorrent.
+"""
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+
+import pytest
+
+import link_acquisition as links
+from portal_page_js import JS
+from test_queue_cancel_transferring import DOM, _script
+
+OWNER = "owner"
+HOST = "host"
+GUEST = "guest"
+REVOKED = "revoked"
+SOURCES = [
+    "https://www.youtube.com/watch?v=abcdefghijk",
+    "magnet:?xt=urn:btih:" + "a" * 40,
+]
+
+# stage, recorded owner, current actor, host authority, interrupted,
+# expected server flags (Cancel, Retry, Remove), expected visible controls.
+CASES = [
+    ("pending", OWNER, OWNER, False, False, (True, False, False), ["Cancel"]),
+    ("resolving", OWNER, OWNER, False, False, (True, False, False), ["Cancel"]),
+    ("downloading", OWNER, OWNER, False, False, (True, False, False), ["Cancel"]),
+    ("verifying", OWNER, OWNER, False, False, (True, False, False), ["Cancel"]),
+    ("queueing", OWNER, OWNER, False, False, (False, False, False), []),
+    ("failed", OWNER, OWNER, False, False, (False, True, True), ["Retry", "Remove"]),
+    ("failed", OWNER, GUEST, False, False, (False, False, False), []),
+    ("failed", OWNER, HOST, True, False, (False, False, False), []),
+    ("failed", "", HOST, True, False, (False, True, True), ["Retry", "Remove"]),
+    ("failed", "", GUEST, False, False, (False, False, False), []),
+    ("failed", "", REVOKED, True, False, (False, False, False), []),
+    ("downloading", REVOKED, REVOKED, False, False, (False, False, False), []),
+    ("ready", OWNER, OWNER, False, False, (False, False, False), None),
+    ("delivery_uncertain", OWNER, OWNER, False, False, (False, False, False), []),
+    ("cancelled", OWNER, OWNER, False, False, (False, True, False), None),
+    ("cancelled", "", GUEST, False, True, (False, True, False), ["Retry"]),
+    ("cancelled", "", REVOKED, False, True, (False, False, False), None),
+]
+
+
+class Provider:
+    def capabilities(self):
+        return {"youtube": True, "magnet": True}
+
+    def acquire(self, *_args, **_kwargs):
+        pytest.fail("Ring1 attempted external acquisition")
+
+
+@pytest.fixture
+def room(tmp_path, monkeypatch):
+    delivered, scheduled = [], []
+    jobs = links.LinkJobs(tmp_path, Provider(), lambda *args: delivered.append(args),
+                          lambda owner: owner in {OWNER, HOST, GUEST})
+    monkeypatch.setattr(jobs, "_start_worker", scheduled.append)
+    try:
+        yield jobs, scheduled, delivered
+    finally:
+        jobs.close()
+
+
+def _seed(jobs, url, stage, owner, interrupted=False):
+    job = links._Job("a" * 24, owner, "fixture", links.parse_link(url),
+                     stage=stage, title="Fixture", interrupted=interrupted)
+    jobs._jobs.clear()
+    jobs._requests.clear()
+    jobs._jobs[job.id] = job
+    return job
+
+
+def _client_program():
+    start = JS.index("function renderLinkJobs(")
+    render = JS[start:JS.index("if(linkForm&&", start)]
+    return DOM + _script() + """
+let linkCapabilities={},linkOwnerEnabled=null,linkLocalPrerequisites=null,linkStorageAvailable=null,linkSignature="";
+const updateLinkControls=()=>{};
+""" + render
+
+
+def _run_client(checks, cases):
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js unavailable; queue UI contract is unverified")
+    program = _client_program() + "\nconst CASES=" + json.dumps(cases) + ";\n" + checks
+    result = subprocess.run([node, "-"], input=program, text=True, capture_output=True,
+                            check=True, timeout=10)
+    return json.loads(result.stdout)
+
+
+MATRIX = r"""
+const output=[];
+for(const fixture of CASES){
+  renderLinkJobs({link_jobs:[]});paintIncoming();
+  const snapshot=JSON.stringify(fixture);
+  renderLinkJobs({link_jobs:[fixture]});paintIncoming();
+  const row=queue.children[0];
+  const visible=row?row.children[1].children.filter(b=>b.tagName==="button"&&!b.hidden):[];
+  renderLinkJobs({link_jobs:[fixture]});paintIncoming();
+  output.push({actions:row?visible.map(b=>b.textContent):null,
+    identity:queue.children[0]===row,unchanged:JSON.stringify(fixture)===snapshot,
+    enabled:visible.every(b=>!b.disabled&&!!b.getAttribute("aria-label"))});
+}
+console.log(JSON.stringify(output));
+"""
+
+
+def _category_matrix(jobs):
+    for url in SOURCES:
+        for stage, owner, actor, host, interrupted, flags, controls in CASES:
+            _seed(jobs, url, stage, owner, interrupted)
+            yield jobs.snapshot(actor, host=host)[0], flags, controls
+
+
+def test_queue_server_authority_category_matrix(room):
+    jobs, scheduled, delivered = room
+    for row, flags, _controls in _category_matrix(jobs):
+        assert tuple(row[key] for key in ("can_cancel", "can_retry", "can_remove")) == flags
+    assert not scheduled and not delivered
+
+
+def test_queue_action_category_matrix(room):
+    jobs, scheduled, delivered = room
+    snapshots, expected = [], []
+    for row, _flags, controls in _category_matrix(jobs):
+        snapshots.append(row)
+        expected.append({"actions": controls, "identity": True, "unchanged": True, "enabled": True})
+    assert _run_client(MATRIX, snapshots) == expected
+    assert not scheduled and not delivered
+
+
+@pytest.mark.parametrize("url", SOURCES)
+@pytest.mark.parametrize("order", ["remove-first", "retry-first"])
+def test_failed_actions_have_real_mutation_and_no_duplicate_admission(room, url, order):
+    jobs, scheduled, delivered = room
+    job = _seed(jobs, url, "failed", "")
+    with pytest.raises(links.LinkError) as denied:
+        jobs.remove_failed(GUEST, job.id)
+    assert denied.value.status == 404
+    with pytest.raises(links.LinkError) as denied:
+        jobs.retry(GUEST, job.id)
+    assert denied.value.status == 404
+    if order == "remove-first":
+        jobs.remove_failed(HOST, job.id, host=True)
+        with pytest.raises(links.LinkError) as missing:
+            jobs.retry(HOST, job.id, host=True)
+        assert missing.value.status == 404
+        assert jobs.snapshot() == [] and not scheduled
+    else:
+        new = jobs.retry(HOST, job.id, host=True)
+        assert jobs.retry(HOST, job.id, host=True) == new
+        jobs.remove_failed(HOST, job.id, host=True)
+        assert [(row["id"], row["stage"]) for row in jobs.snapshot()] == [(new, "pending")]
+        assert [entry.id for entry in scheduled] == [new]
+    assert not delivered
+
+
+def test_revoked_owner_cannot_cancel_even_before_transport_check(room):
+    jobs, scheduled, delivered = room
+    job = _seed(jobs, SOURCES[0], "downloading", REVOKED)
+    with pytest.raises(links.LinkError) as denied:
+        jobs.cancel(REVOKED, job.id)
+    assert denied.value.status == 401
+    assert not job.cancel.is_set() and job.stage == "downloading"
+    assert not scheduled and not delivered
+
+
+TRANSITIONS = r"""
+(async()=>{
+  const output=[];
+  for(const fixture of CASES){
+    for(const verb of ["retry","remove"]){
+      renderLinkJobs({link_jobs:[]});paintIncoming();
+      renderLinkJobs({link_jobs:[fixture]});paintIncoming();
+      const row=queue.children[0],buttons=row.children[1].children;
+      const button=buttons[verb==="retry"?1:2],other=buttons[verb==="retry"?2:1];
+      let reject;
+      postImpl=()=>new Promise((_,no)=>{reject=no});
+      const before=posts.length,done=button.click();
+      renderLinkJobs({link_jobs:[{...fixture,error:"New diagnostic"}]});paintIncoming();
+      const preserved=row===queue.children[0]&&button===row.children[1].children[verb==="retry"?1:2];
+      const blocked=button.disabled&&other.disabled;
+      other.click();button.click();
+      const requests=posts.slice(before);
+      reject(Error("Synthetic request failure"));await done;
+      const recovered=!button.disabled&&!other.disabled&&els.queueFeedback.textContent==="Synthetic request failure";
+      postImpl=async()=>({message:"Accepted"});
+      await button.click();
+      const success=posts.slice(before+1);
+      renderLinkJobs({link_jobs:[]});paintIncoming();
+      output.push({preserved,blocked,requests,recovered,success,gone:queue.children.length===0});
+    }
+  }
+  console.log(JSON.stringify(output));
+})().catch(error=>{console.error(error);process.exitCode=1});
+"""
+
+
+def test_queue_action_click_category_routes_polling_and_error_recovery(room):
+    jobs, scheduled, delivered = room
+    snapshots, expected = [], []
+    for url in SOURCES:
+        _seed(jobs, url, "failed", "")
+        row = jobs.snapshot(HOST, host=True)[0]
+        snapshots.append(row)
+        for verb in ("retry", "remove"):
+            request = [["/api/link-jobs/" + verb, {"id": row["id"]}]]
+            expected.append({"preserved": True, "blocked": True, "requests": request,
+                             "recovered": True, "success": request, "gone": True})
+    assert _run_client(TRANSITIONS, snapshots) == expected
+    assert not scheduled and not delivered
