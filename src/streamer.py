@@ -18,6 +18,7 @@ import signal
 import subprocess
 import threading
 import time
+import traceback
 from concurrent.futures import Future
 from collections import OrderedDict
 from collections.abc import Callable, Iterable
@@ -44,6 +45,7 @@ import ffmpeg_compat
 import font_attachments
 import growing_http
 import castctl
+import error_log
 import errors
 import frozen_runtime
 import hw_encoder_state
@@ -1051,8 +1053,25 @@ def _pid_is_ours(pid: int | None, role: str, expected_start: float = 0.0) -> boo
     ) == role
 
 
+def _note_termination(role: str, pid: object) -> None:
+    """Name the caller of every stop signal in server.log (#7480).
+
+    The server only logs that it received SIGTERM; this adds who sent it. Frames
+    are function names and line numbers only, so the line carries no paths.
+    Best-effort: a logging failure never changes what gets signalled.
+    """
+    try:
+        frames = traceback.extract_stack(limit=7)[:-2]
+        chain = " < ".join(f"{f.name}:{f.lineno}" for f in reversed(frames))
+        error_log.ErrorLog(str(ROOT / "server.log")).add(
+            f"terminating {role} pid={pid} from {chain}")
+    except Exception:  # noqa: BLE001 - diagnostics must never break shutdown
+        pass
+
+
 def _terminate_pid(pid: int | None, role: str, expected_start: float = 0.0) -> None:
     """Never use os.kill on an unverified saved PID (especially on Windows)."""
+    _note_termination(role, pid)
     process_identity.stop_verified(
         pid, role, expected_start=expected_start if expected_start > 0 else None,
         server_script=str(SERVER_SCRIPT), progress_file=str(PROGRESS_FILE),
@@ -1084,6 +1103,8 @@ class PidHandle:
 def _signal_group_or_proc(proc, sig: int) -> None:
     """Signal the whole process group of a child we started in its own session."""
     pid = getattr(proc, "pid", 0)
+    if sig == signal.SIGTERM:
+        _note_termination("child", pid)
     killpg = getattr(os, "killpg", None)
     if killpg is not None and type(pid) is int and pid > 1 and isinstance(proc, subprocess.Popen):
         try:
