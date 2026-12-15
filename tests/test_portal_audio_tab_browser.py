@@ -187,6 +187,7 @@ def test_desktop_console_matches_approved_module_order_and_meter_geometry(tab):
 def test_graph_drag_previews_then_saves_one_real_setting(tab):
     page = tab(1440, 1000, "dark")
     graph = page.locator("#audioToneGraph")
+    graph.scroll_into_view_if_needed()
     bounds = graph.bounding_box()
     assert bounds is not None
     x = bounds["x"] + bounds["width"] / 6
@@ -203,6 +204,7 @@ def test_graph_drag_previews_then_saves_one_real_setting(tab):
 def test_graph_does_not_commit_over_a_changed_host_setting(tab):
     page = tab(1440, 1000, "dark")
     graph = page.locator("#audioToneGraph")
+    graph.scroll_into_view_if_needed()
     bounds = graph.bounding_box()
     assert bounds is not None
     x = bounds["x"] + bounds["width"] / 6
@@ -466,3 +468,26 @@ def test_console_measured_bounds_at_reference_1672x941_and_forced_colours(tab):
         sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth};
     }""")
     assert forced["style"] == "solid" and forced["width"] >= 1 and forced["sideways"] <= 0, forced
+
+
+@pytest.mark.parametrize("width,scheme", [(1672, "dark"), (820, "light"), (390, "dark")])
+def test_channel_eq_toolbar_and_primary_plot_follow_reference_order(tab, width, scheme):
+    page = tab(width, 941, scheme)
+    toolbar = page.locator("#audioPanel .audio-eq-view-controls")
+    plot = page.locator("#audioEqPlot")
+    tone = page.locator("#audioToneGraph")
+    for node in (toolbar, plot, tone):
+        assert node.is_visible()
+    controls, primary, legacy = (node.bounding_box() for node in (toolbar, plot, tone))
+    assert controls is not None and primary is not None and legacy is not None
+    assert controls["y"] + controls["height"] <= primary["y"] + 1
+    assert primary["y"] + primary["height"] <= legacy["y"] + 1
+    # Every original control remains reachable in the primary toolbar.
+    for ident in ("audioEqZoom", "audioEqFit", "audioEqExpand", "audioEqQMode"):
+        node = toolbar.locator("#" + ident)
+        assert node.count() == 1 and node.is_visible()
+        assert node.bounding_box()["height"] >= 43.5
+    page.locator("#audioEqZoom").select_option("mid")
+    page.wait_for_function("() => !document.getElementById('audioEqAxis-mid').hasAttribute('hidden')")
+    page.locator("#audioEqFit").click()
+    page.wait_for_function("() => !document.getElementById('audioEqAxis-full').hasAttribute('hidden')")
