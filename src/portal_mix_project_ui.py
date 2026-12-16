@@ -36,7 +36,7 @@ HTML = '''<section id="projectsPanel" aria-labelledby="projectsHeading">
 <p id="projectStatus" class="field-hint" role="status" aria-live="polite">Loading saved projects…</p>
 <button id="projectRetryButton" type="button" class="secondary" hidden>Retry project list</button>
 <button id="projectSaveChoicesButton" type="button" class="secondary" disabled>Save current audio and caption choices</button>
-<p class="field-hint">Copies the host’s saved Audio and Captions settings into this project. It does not change room settings or playback.</p>
+<p class="field-hint">Copies the saved Audio and Captions settings from the SmoothCast computer into this project. It does not change room settings or playback.</p>
 </section>
 </div>
 <section id="projectDetails" aria-labelledby="projectDetailsHeading" hidden>
@@ -46,7 +46,7 @@ HTML = '''<section id="projectsPanel" aria-labelledby="projectsHeading">
 <button id="projectApplyChoicesButton" type="button" class="secondary" disabled>Apply saved audio and caption choices</button>
 <p class="field-hint">Applies validated choices to this computer in one save. Audio and caption processing uses its normal apply timing; it does not restart or change current playback.</p>
 </section>
-<details class="help"><summary>How projects work</summary><div class="help-body"><p>Projects save named media references and mix, subtitle and presentation choices for this room. Save current choices copies the host’s saved Audio and Captions settings into this project. Apply choices saves the project’s validated Audio and Captions settings to the host computer; changes follow each setting’s stated apply timing. Current playback is not restarted or changed.</p><p>Only the room host can create or change projects. A saved message appears only after the SmoothCast computer confirms the current revision. If a save fails, check the connection and retry. Open never starts playback, changes the selected TV or speaker, or adds items to Up Next.</p></div></details>
+<details class="help"><summary>How projects work</summary><div class="help-body"><p>Projects save named media references and mix, subtitle and presentation choices for this room. Save current choices copies the SmoothCast computer’s saved Audio and Captions settings into this project. Apply choices saves the project’s validated Audio and Captions settings on the SmoothCast computer; changes follow each setting’s stated apply timing. Current playback is not restarted or changed.</p><p>Only the person running SmoothCast can create or change projects. A saved message appears only after SmoothCast confirms the current revision. If a save fails, check the connection and retry. Open never starts playback, changes the selected TV or speaker, or adds items to Up Next.</p></div></details>
 </section>'''
 
 CSS = '''
