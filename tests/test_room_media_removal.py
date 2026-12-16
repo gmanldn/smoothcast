@@ -86,6 +86,17 @@ class RoomMediaRemovalTests(unittest.TestCase):
         self.assertEqual(self.catalogue.get(self.ident).state, "published")
         self.assertEqual(len(self.visible("bob")["items"]), 1)
 
+    def test_peer_received_copy_cannot_bypass_queue_pin_or_catalogue_unpublish(self):
+        entry = self.ledger._entries[self.ident]
+        entry["peer_received"] = True
+        self.ledger._save(strict=True)
+        self.assertTrue(self.uploads.pin_queue_paths([str(self.path)]))
+
+        self.assertEqual(self.remove(), 409)
+        self.assertTrue(self.path.exists())
+        self.assertEqual(self.catalogue.get(self.ident).state, "published")
+        self.assertEqual(len(self.visible("bob")["items"]), 1)
+
     def test_unknown_item_and_original_path_cannot_be_deleted(self):
         self.assertEqual(self.remove(str(self.original)), 404)
         self.assertEqual(self.remove("arbitrary-library-key"), 404)

@@ -279,11 +279,10 @@ def post(handler, body: dict) -> None:
             stored = _stored_path(server, entry)
             key = mesh_upload_cache.key_of(stored) if stored is not None else None
             storage_id = entry.get("storage_upload_id") or entry["upload_id"]
-            if entry.get("peer_received") is True:
-                if stored is not None:
-                    stored.unlink(missing_ok=True)
-            else:
-                server.uploads.remove_room_media(storage_id, entry["name"])
+            # Peer-received copies are still managed room media. Route their
+            # deletion through UploadManager so queue/playback pins and the
+            # catalogue's published -> unavailable transition are enforced.
+            server.uploads.remove_room_media(storage_id, entry["name"])
             mesh_upload_cache.forget(server, key)  # the cached mesh copy goes with it
             ledger.remove(item_id)
         except portal_uploads.UploadError as exc:
