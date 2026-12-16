@@ -684,3 +684,95 @@ def test_adaptive_queue_disclosure_css_contract():
     assert "grid-template-rows:1fr" in declarations
     assert "visibility:visible" in declarations
     assert "opacity:1" in declarations
+
+def test_queue_contribution_dialog_has_single_toolbar_entry_and_explained_routes():
+    from test_portal_pane_contract import _tree
+
+    tree = _tree()
+    assert tree.tags["openUploadEntry"] == "button"
+    assert tree.attrs["openUploadEntry"]["aria-haspopup"] == "dialog"
+    assert tree.attrs["openUploadEntry"]["aria-controls"] == "queueAddDialog"
+    assert tree.tags["queueAddDialog"] == "dialog"
+    assert "open" not in tree.attrs["queueAddDialog"]
+    assert tree.attrs["queueAddDialog"]["aria-labelledby"] == "queueAddTitle"
+    assert tree.attrs["queueAddDialog"]["aria-describedby"] == "queueAddIntro"
+    for ident in ("openUploadEntry", "openFindEntry", "queueShareFolder"):
+        assert "queueAddToolbar" in tree.ancestors[ident]
+    for ident, target, description in (
+        ("queueAddNext", "#uploadCard", "queueAddFilesHelp"),
+        ("openLinkAcquisition", "#linkAcquisition", "queueAddLinkHelp"),
+    ):
+        assert tree.ids.count(ident) == 1
+        assert "queueAddDialog" in tree.ancestors[ident]
+        assert "queueAddToolbar" not in tree.ancestors[ident]
+        assert tree.attrs[ident]["href"] == target
+        assert tree.attrs[ident]["aria-describedby"] == description
+        assert "queueAddDialog" in tree.ancestors[description]
+    assert tree.ids.count("videoFile") == tree.ids.count("linkInput") == 1
+    assert "hidden" in tree.attrs["queueShareFolder"]
+    assert tree.attrs["queueAddCancel"]["type"] == "button"
+
+
+def test_queue_contribution_dialog_actions_preserve_review_and_active_transfers():
+    """Ring1: real production handlers against deterministic DOM/transfer fakes."""
+    from portal_page_upload_js import JS as UPLOAD_JS
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js unavailable; contribution dialog contract is unverified")
+    start = JS.index('const linkShortcut=$("openLinkAcquisition");')
+    controls = JS[start:JS.index('$("openFindEntry").addEventListener', start)]
+    start = UPLOAD_JS.index("function chooseQueueUpload(){")
+    upload = UPLOAD_JS[start:UPLOAD_JS.index("function recoverUnstartedCast(", start)]
+    harness = r"""
+const assert=require("node:assert/strict");
+let uploading=false,pendingUpload=null,batchFiles=null,quickCastIntent=true;
+let ended=0,updates=0,errors=0,opens=0,closes=0,picks=0,prevented=0;
+function control(extra={}){
+  return {listeners:{},attrs:{},focused:false,
+    addEventListener(name,fn){this.listeners[name]=fn},
+    setAttribute(name,value){this.attrs[name]=value},
+    focus(){this.focused=true},...extra};
+}
+const elements={
+  openUploadEntry:control(),queueAddCancel:control(),queueAddNext:control(),
+  openLinkAcquisition:control(),homeUpload:control(),linkInput:control(),
+  linkAcquisition:control({hidden:true}),uploadQueue:control({checked:false}),
+  videoFile:control({files:[],click(){picks++}}),
+  queueAddDialog:control({open:false,showModal(){assert(!this.open);this.open=true;opens++},
+    close(){assert(this.open);this.open=false;closes++}})
+};
+const $=id=>elements[id],endQuickCastFlow=()=>ended++,
+  updateUploadControls=()=>updates++,showError=()=>errors++;
+const fire=id=>elements[id].listeners.click({preventDefault(){prevented++}});
+"""
+    checks = r"""
+fire("openUploadEntry");fire("openUploadEntry");
+assert.equal(opens,1);assert(elements.queueAddDialog.open);
+assert.equal(ended,0);assert.equal(picks,0);assert(quickCastIntent);
+fire("queueAddCancel");assert.equal(closes,1);
+assert(!elements.queueAddDialog.open);assert.equal(updates,0);
+fire("openUploadEntry");fire("openLinkAcquisition");
+assert(!elements.queueAddDialog.open);assert(!elements.linkAcquisition.hidden);
+assert(elements.linkInput.focused);assert.equal(ended,0);assert.equal(picks,0);
+fire("openUploadEntry");fire("queueAddNext");
+assert(!elements.queueAddDialog.open);assert(elements.uploadQueue.checked);
+assert(!quickCastIntent);assert.equal(picks,1);assert.equal(updates,1);
+const selected=[{name:"review.mp4"}];elements.videoFile.files=selected;
+elements.uploadQueue.checked=false;quickCastIntent=true;
+fire("openUploadEntry");fire("queueAddNext");
+assert.equal(elements.videoFile.files,selected);assert.equal(picks,1);
+assert(elements.uploadQueue.checked);assert(!quickCastIntent);
+for(const mode of ["uploading","pending","batch"]){
+  uploading=mode==="uploading";pendingUpload=mode==="pending"?{}:null;
+  batchFiles=mode==="batch"?[]:null;
+  elements.uploadQueue.checked=false;quickCastIntent=true;
+  fire("openUploadEntry");fire("queueAddNext");
+  assert(!elements.queueAddDialog.open);assert(!elements.uploadQueue.checked);
+  assert(quickCastIntent);assert.equal(elements.videoFile.files,selected);
+}
+assert.equal(errors,3);assert.equal(prevented,3);assert.equal(ended,2);
+assert.equal(updates,2);assert.equal(picks,1);
+"""
+    subprocess.run([node, "-"], input=harness + controls + upload + checks,
+                   text=True, check=True, timeout=30)
