@@ -1790,7 +1790,8 @@ class UploadManager:
                 self._save_receipt(upload)
 
     def remove_room_media(self, upload_id: str, name: str, *,
-                          before_remove: Callable[[], None] | None = None) -> None:
+                          before_remove: Callable[[], None] | None = None,
+                          verified_stat: tuple[int, int, int] | None = None) -> None:
         """Remove only room-owned, idle published bytes by server-resolved identity."""
         if not isinstance(upload_id, str) or not _UPLOAD_ID.fullmatch(upload_id):
             raise UploadError(404, "That file is not a managed room upload.")
@@ -1808,14 +1809,15 @@ class UploadManager:
                 if (pinned is None or active is None
                         or upload_id in pinned | active | self._pending_queue_pins):
                     raise UploadError(409, "Remove the file from Up Next and stop playback before deleting it.")
-                self._remove_idle_media(upload_id, name, suffix, upload, before_remove)
+                self._remove_idle_media(upload_id, name, suffix, upload, before_remove, verified_stat)
             finally:
                 if upload is not None:
                     upload.lock.release()
 
     def _remove_idle_media(self, upload_id: str, name: str, suffix: str,
                            upload: _Upload | None,
-                           before_remove: Callable[[], None] | None = None) -> None:
+                           before_remove: Callable[[], None] | None = None,
+                           verified_stat: tuple[int, int, int] | None = None) -> None:
         # Caller holds both applicable locks; no new queue pin or upload write can race deletion.
         final = self.root / f"{upload_id}{suffix}"
         # A completed early-cast upload keeps its live source at the partial name
@@ -1828,8 +1830,26 @@ class UploadManager:
             catalogue = self._media_catalogue()
             record = catalogue.get(upload_id)
             if record is None:
-                if any(path.exists() or path.is_symlink() for path in [final, *metadata, *partials]):
-                    raise UploadError(409, "This file has no verified storage record; deletion is not safe.")
+                present = [path for path in [final, *metadata, *partials]
+                           if path.exists() or path.is_symlink()]
+                if present:
+                    try:
+                        verified_peer = (upload is None and verified_stat is not None
+                                         and _content_stat(final) == verified_stat)
+                    except (OSError, ValueError):
+                        verified_peer = False
+                    if not verified_peer:
+                        raise UploadError(
+                            409, "This file has no verified storage record; deletion is not safe.")
+                    if before_remove is not None:
+                        before_remove()
+                    for path in metadata:
+                        path.unlink(missing_ok=True)
+                    self._sync_directory()
+                    for path in [final, *partials]:
+                        path.unlink(missing_ok=True)
+                    self._sync_directory()
+                    return
                 if before_remove is not None:
                     before_remove()
                 return  # Missing historical share: only the ledger row needs removal.

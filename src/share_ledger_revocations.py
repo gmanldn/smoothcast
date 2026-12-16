@@ -53,8 +53,15 @@ def load(owner, raw: dict) -> None:
     peer_rows = raw.get("peer_revocations", [])
     for item in peer_rows if isinstance(peer_rows, list) else ():
         row = clean(item, origin=False)
-        if row is not None and row["received_at"] + PEER_TTL > owner._clock():
-            owner._peer_revocations[key(row)] = row
+        if row is None:
+            continue
+        identity = key(row)
+        retained = any(entry.get("peer_received") is True and
+                       (entry.get("origin_node_id"), entry.get("origin_upload_id"),
+                        entry.get("source_digest")) == identity
+                       for entry in owner._entries.values())
+        if row["received_at"] + PEER_TTL > owner._clock() or retained:
+            owner._peer_revocations[identity] = row
     owner._origin_revocations = dict(list(owner._origin_revocations.items())[-MAX_REVOCATIONS:])
     owner._peer_revocations = dict(list(owner._peer_revocations.items())[-MAX_REVOCATIONS:])
 
@@ -193,10 +200,22 @@ def has_peer(owner, origin_node_id: str, upload_id: str, content_key: str) -> bo
         return identity in owner._peer_revocations
 
 
+def revoked_peer_entries(owner) -> list[dict]:
+    """Return local peer copies still owed cleanup by a durable tombstone."""
+    with owner._lock:
+        return [dict(entry) for entry in owner._entries.values()
+                if entry.get("peer_received") is True
+                and (entry.get("origin_node_id"), entry.get("origin_upload_id"),
+                     entry.get("source_digest")) in owner._peer_revocations]
+
+
 def expire(owner) -> None:
     cutoff = owner._clock() - PEER_TTL
+    retained = {(entry.get("origin_node_id"), entry.get("origin_upload_id"),
+                 entry.get("source_digest"))
+                for entry in owner._entries.values() if entry.get("peer_received") is True}
     expired = [identity for identity, row in owner._peer_revocations.items()
-               if row["received_at"] <= cutoff]
+               if row["received_at"] <= cutoff and identity not in retained]
     if expired:
         for identity in expired:
             del owner._peer_revocations[identity]
