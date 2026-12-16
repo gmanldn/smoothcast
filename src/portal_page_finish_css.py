@@ -1,6 +1,7 @@
 """Final shared branding, queue workspace and update presentation layers."""
 
 from portal_pane_identity_css import CSS as PANE_IDENTITY_CSS
+from portal_page_queue_finish_css import CSS as QUEUE_FINISH_CSS
 
 # Owner queue and update refinement (#4167); preserve pinned transfer rows.
 CSS = """
