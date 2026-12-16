@@ -63,6 +63,10 @@ def test_fast_gate_retains_agent_guide_context_budget_guard():
     assert "tests/test_agent_context.py" in fast_gate.EARLY_WARNING_TESTS
 
 
+def test_fast_gate_retains_local_soundtrack_handover_contract():
+    assert "tests/test_local_soundtrack_switch_5030.py" in fast_gate.EARLY_WARNING_TESTS
+
+
 def test_fast_gate_retains_host_identity_category_contract():
     assert "tests/test_ring1_host_identity.py" in fast_gate.EARLY_WARNING_TESTS
 
