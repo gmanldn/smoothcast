@@ -70,6 +70,13 @@ publish on the basis of this documented flow alone. A disposable positive and
 negative workflow rehearsal and exhaustive exact-SHA qualification remain
 required before the owner can promote.
 
+The earlier PR #7748 Portal Security Regressions failure was three cases in
+`tests/test_portal_guest_ux.py` (stale-tab restart, guest-visible copy and
+rejoin probe). The same required check passed on merged PR #7758 head
+`f976f1e885e726ec148622db5c9e45d4d04bdb29` after intervening portal changes;
+the #7748 failure is historical evidence, not a current red. This does not
+resolve the required identity-gate reconciliation above.
+
 ## Opt-in coordinator promotion handoff (CI2)
 
 The serial coordinator can poll an owner-provisioned same-host mailbox before each sweep
