@@ -97,6 +97,27 @@ def test_room_page_asset_fragments_remain_in_served_order():
     assert 'id="updateBtn"' not in update_js  # JS binds the existing button, not a new one
 
 
+def test_final_queue_css_fragment_preserves_order_and_valid_selector_boundaries():
+    from portal_page_css import CSS
+    from portal_page_finish_css import CSS as finish_css
+    from portal_page_queue_finish_css import CSS as queue_css
+
+    assert finish_css.endswith(queue_css)
+    assert CSS.count(queue_css) == 1
+    markers = (
+        '#queuePanel #queue>.queue-item[data-queue-id]:not(.pinned){',
+        '#queuePanel #queue .queue-thumbnail{',
+        '#queueAddDialog{',
+        '#queueAddDialog .queue-add-option{',
+        '#queuePanel #clearUploadSelection[hidden]{display:none}',
+    )
+    positions = [queue_css.index(marker) for marker in markers]
+    assert positions == sorted(positions)
+    assert all(queue_css[position - 1] == "\n" for position in positions)
+    assert r"\n#queue" not in queue_css
+    assert '"portal_page_queue_finish_css"' in (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+
+
 def test_upload_pipeline_is_present_once_and_in_original_execution_order():
     from portal_page_js import JS
 

@@ -156,7 +156,11 @@ def test_same_origin_image_route_validates_token_and_authentication():
 
 @pytest.mark.skipif(not shutil.which("node"), reason="Node required for queue renderer contract")
 def test_renderer_updates_existing_row_with_image_channel_and_duration():
+    labels = JS[JS.index("function mediaKindLabel("):JS.index("function renderQueue(items")]
+    clock = JS[JS.index("function clock("):JS.index("// Format only recognisable dot-separated")]
     render = JS[JS.index("function renderQueue(items"):JS.index("let statusRequest=null")]
+    dom = DOM.replace('clock=n=>String(n),mediaKindLabel=x=>x||"",', "")
+    assert dom != DOM
     start = JS.index("function appendQueueFacts(")
     facts = JS[start:JS.index("function paintIncoming()", start)]
     setup = r"""
@@ -172,7 +176,7 @@ assert.equal(text.children.length,5);
 renderQueue([{...base,title:"Exact title",channel:"Channel",duration:181,thumbnail:"a".repeat(16)}]);
 assert.equal(queue.children[0],row);assert.equal(row.children[1],actions);
 assert.equal(text.children[0].textContent,"Exact title");
-assert.match(text.children[1].textContent,/Channel.*181/);
+assert.match(text.children[1].textContent,/Channel.*3:01/);
 const image=text.children[5];
 assert.equal(image.src,"/api/link-jobs/thumbnail?id="+base.id+"&v="+"a".repeat(16));
 assert.equal(image.width,64);assert.equal(image.height,36);
@@ -183,5 +187,5 @@ renderQueue([base]);
 assert.equal(text.children.length,5);assert.equal(row.dataset.hasThumbnail,"false");
 assert.equal(queue.children[0],row);
 """
-    subprocess.run(["node", "-"], input=DOM + setup + render + facts + checks,
+    subprocess.run(["node", "-"], input=dom + setup + labels + clock + render + facts + checks,
                    text=True, check=True, capture_output=True, timeout=60)
