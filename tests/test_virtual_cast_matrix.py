@@ -432,9 +432,10 @@ def test_native_cast_recovers_after_delayed_prior_content_status():
                 and status.get("current_time") == 19.0
                 for status in updates[before:]
             )), updates[before:]
-            stale = backend.info("Observer") or {}
-            assert stale.get("media_session_id") == 1
-            assert stale.get("content_id") == prior_url
+            # info() lands just after the update callback, so wait for it (CI load race).
+            assert wait_for(lambda: (backend.info("Observer") or {}).get("media_session_id") == 1
+                            and (backend.info("Observer") or {}).get("content_id") == prior_url), \
+                backend.info("Observer")
 
             # Refresh reads the fake's current session, not the delayed event.
             before = len(updates)
