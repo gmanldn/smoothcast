@@ -49,7 +49,7 @@ def test_release_authority_guard_allows_only_release_branch_minor_bumps():
     assert guard.authority_error((2, 7, 10), (3, 0, 0), "release/v3.0.0") is None
     for ref in ("sc/issue-7-x", "release/v2.8.0-evil", "xrelease/v2.8.0", "", None):
         assert "promote.py" in guard.authority_error((2, 7, 10), (2, 8, 0), ref)
-    assert guard.authority_error((2, 7, 10), (3, 0, 0), "release/v2.8.0") is None   # naming is the runner's job
+    assert "release/v3.0.0" in guard.authority_error((2, 7, 10), (3, 0, 0), "release/v2.8.0")
     assert guard.main(["--before", "2.7.1", "--after", "2.8.0", "--head-ref", "sc/x"]) == 1
     assert guard.main(["--before", "2.7.1", "--after", "2.7.2"]) == 0
 
