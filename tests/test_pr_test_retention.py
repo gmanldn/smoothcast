@@ -215,3 +215,89 @@ def test_release_reconciliation_structure(tmp_path, case):
     else:
         with pytest.raises(ReconciliationError):
             verify_structure(*args, parse_version=parse_fixture_version)
+
+
+@pytest.mark.parametrize("case", ["valid", "wrong-request", "lightweight-tag", "wrong-branch-head",
+                                  "wrong-tag-object", "wrong-peeled-candidate", "partial-refs",
+                                  "extra-ref", "moved-base", "lost-lease", "expired", "changed-ack"])
+def test_published_reconciliation_handoff(tmp_path, case):
+    import promotion_handoff as handoff
+    from release_reconciliation import verify_published_handoff
+
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=tmp_path, text=True).strip()
+
+    git("init", "-q")
+    git("config", "user.name", "Fixture")
+    git("config", "user.email", "fixture@example.invalid")
+    version = tmp_path / "src/version.py"
+    version.parent.mkdir()
+
+    def commit(minor, patch):
+        version.write_text(f"MAJOR = 2\nMINOR = {minor}\nPATCH = {patch}\n")
+        git("add", "-A")
+        git("commit", "-qm", "fixture")
+        return git("rev-parse", "HEAD")
+
+    base = commit(7, 100)
+    git("checkout", "-qb", "candidate")
+    candidate = commit(8, 0)
+    git("tag", "-a", "v2.8.0", candidate, "-m", "fixture release")
+    tag_object = git("rev-parse", "v2.8.0")
+    git("checkout", "-qb", "reconcile", base)
+    git("merge", "--no-ff", "-qm", "merge candidate", candidate)
+    merge = git("rev-parse", "HEAD")
+    head = commit(8, 1)
+    now, observed_base = [1000], [base]
+    request = handoff.make_request(candidate, base, clock=lambda: now[0])
+    lease = ["a" * 40, {"holder": handoff.recipient(request), "expires": 1120}]
+    ack = {"request": request, "lease_sha": lease[0], "lease_expires": 1120}
+    calls = []
+
+    class MailboxBoundary:
+        # Fake transport only; exercise the production live-grant decision.
+        def read_ack(self, request, *, read_lease, read_base):
+            calls.append("ack")
+            handoff.verify(request, ack, read_lease=read_lease,
+                           read_base=read_base, clock=lambda: now[0])
+            return {**ack, "lease_expires": 1119} if case == "changed-ack" and len(calls) > 1 else ack
+
+    def read_refs(names):
+        calls.append("refs")
+        branch, tag, peeled = names
+        assert names == ("refs/heads/release/v2.8.0", "refs/tags/v2.8.0", "refs/tags/v2.8.0^{}")
+        result = {branch: head, tag: tag_object, peeled: candidate}
+        if case == "wrong-branch-head":
+            result[branch] = merge
+        elif case == "wrong-tag-object":
+            result[tag] = "b" * 40
+        elif case == "wrong-peeled-candidate":
+            result[peeled] = base
+        elif case == "partial-refs":
+            del result[peeled]
+        elif case == "extra-ref":
+            result["refs/heads/unexpected"] = head
+        elif case == "moved-base":
+            observed_base[0] = head
+        elif case == "lost-lease":
+            lease[0] = "b" * 40
+        elif case == "expired":
+            now[0] = 1076
+        return result
+
+    if case == "wrong-request":
+        request = {**request, "candidate": base}
+    expected_tag = candidate if case == "lightweight-tag" else tag_object
+
+    def verify():
+        return verify_published_handoff(tmp_path, base, candidate, head, "release/v2.8.0",
+                                        expected_tag, request, mailbox=MailboxBoundary(),
+                                        read_lease=lambda: tuple(lease), read_base=lambda: observed_base[0],
+                                        read_refs=read_refs, parse_version=parse_fixture_version)
+
+    if case == "valid":
+        assert verify() == merge
+        assert calls == ["ack", "refs", "ack"]
+    else:
+        with pytest.raises((ReconciliationError, handoff.HandoffError)):
+            verify()

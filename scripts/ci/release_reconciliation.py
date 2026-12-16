@@ -80,3 +80,31 @@ def verify_structure(repo, base, candidate, head, branch, *, parse_version):
     if read("diff", "--no-ext-diff", "--name-only", "-z", merge, head).stdout != VERSION.encode() + b"\0":
         raise ReconciliationError("PATCH must change only the version file")
     return merge
+
+
+def verify_published_handoff(repo, base, candidate, head, branch, tag_object, request, *,
+                             mailbox, read_lease, read_base, read_refs, parse_version):
+    """Read-only preflight before a protected merge; never authorise it by itself.
+
+    Base, candidate, head and annotated tag object must come from the trusted
+    owner publication receipt. The mailbox authenticates the acknowledgement.
+    Qualification and owner authority must already be verified independently.
+    read_refs returns an exact mapping of the requested remote ref identities.
+    The mutation must still enforce the expected base/head and live lease.
+    """
+    if (type(request) is not dict or request.get("base") != base
+            or request.get("candidate") != candidate):
+        raise ReconciliationError("handoff does not bind publication base and candidate")
+    if not isinstance(tag_object, str) or not SHA.fullmatch(tag_object) or tag_object == candidate:
+        raise ReconciliationError("annotated tag object identity required")
+    merge = verify_structure(repo, base, candidate, head, branch, parse_version=parse_version)
+    tag = "refs/tags/" + branch.removeprefix("release/")
+    expected = {"refs/heads/" + branch: head, tag: tag_object, tag + "^{}": candidate}
+    # Fail closed on missing, partial or moved publication; verify the live grant
+    # after the potentially slow remote observation, not just before it.
+    ack = mailbox.read_ack(request, read_lease=read_lease, read_base=read_base)
+    if read_refs(tuple(expected)) != expected:
+        raise ReconciliationError("exact published branch or tag readback differs")
+    if mailbox.read_ack(request, read_lease=read_lease, read_base=read_base) != ack:
+        raise ReconciliationError("publication grant changed during verification")
+    return merge
