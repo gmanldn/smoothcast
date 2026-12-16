@@ -2716,6 +2716,15 @@ def test_central_split_keeps_author_tests_even_without_static_guards(tmp_path):
         list(own), ["tests/test_importer.py"])
 
 
+def test_ship_refuses_publication_when_central_debt_cannot_be_recorded(monkeypatch, tmp_path):
+    worker, _task, _integrate, _deferred, ran, _ = _ship_rig(monkeypatch, tmp_path, [])
+    commit(worker, "tests/test_author.py", "def test_author():\n    assert True\n")
+    monkeypatch.setattr(agent.ship_impact, "defer_unverified", lambda *a, **k: None)
+    args = agent.build_parser().parse_args(["ship", "--next", "none"])
+    assert agent.cmd_ship(args) == 1
+    assert not ran
+
+
 def test_a_newly_red_guard_still_blocks_the_ship(monkeypatch, tmp_path):
     guards = ["tests/test_guard_a.py"]
     worker, _task, _integrate, _deferred, _ran, outcome = _ship_rig(monkeypatch, tmp_path, guards)
@@ -2744,3 +2753,17 @@ def test_repo_relative_test_keys_use_forward_slashes_even_for_windows_paths():
     from pathlib import PureWindowsPath
     key = agent._repo_rel(PureWindowsPath("C:/repo/tests/test_author.py"), PureWindowsPath("C:/repo"))
     assert key == "tests/test_author.py"       # git reports changed files this way; a backslash key never matches
+
+
+def test_batched_ship_receipts_keep_only_proven_files(monkeypatch):
+    files = [f"tests/test_{letter}.py" for letter in "abcd"]
+
+    def check(cmd, timeout, run):
+        result = subprocess.CompletedProcess(cmd, 0, "", "")
+        result.sc_positive_files = [cmd[-1]] if cmd[-1] in files[:2] else []
+        return result, ""
+
+    monkeypatch.setattr(agent.ship_impact, "receipted_check", check)
+    result, reason = agent.run_headless_check([sys.executable, "-m", "pytest", "-q", "-x", *files])
+    assert result.returncode == 0 and reason == ""
+    assert agent.ship_impact.positive_files(result, files) == files[:2]

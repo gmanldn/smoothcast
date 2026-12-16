@@ -170,7 +170,7 @@ def host(**kw):
 
 def test_status_publishes_receivers_and_host_ops_select_through_apply(isolated_headless_runtime):
     h = host(scan_source=lambda: ([TV], []), port_factory=lambda a: FakePort(a))
-    h._portal = SimpleNamespace(server=SimpleNamespace(session_key_is_host=lambda k: k == KEY, session_key_active=lambda k: True))
+    h._portal = SimpleNamespace(server=SimpleNamespace(session_key_has_capability=lambda k, cap: k == KEY, session_key_active=lambda k: True))
     assert h.status()["receivers"] == []
     out = h._portal_handle("host_receivers", {"op": "scan", "_portal_auth_key": KEY})
     assert out == {"scanning": True}
@@ -192,7 +192,7 @@ def test_add_receiver_by_ip_switches_the_owner_and_refuses_during_a_cast(monkeyp
     import config_persistence
     monkeypatch.setattr(config_persistence, "save_config", lambda cfg: None)
     h = host(port_factory=lambda a: FakePort(a))
-    h._portal = SimpleNamespace(server=SimpleNamespace(session_key_is_host=lambda k: k == KEY, session_key_active=lambda k: True))
+    h._portal = SimpleNamespace(server=SimpleNamespace(session_key_has_capability=lambda k, cap: k == KEY, session_key_active=lambda k: True))
     h._portal_handle("host_receivers", {"op": "add", "address": "192.168.1.40", "_portal_auth_key": KEY})
     assert h.status()["receiver"] == "192.168.1.40:8009"
     h.owner.handle("play", {"media": "/m/a.wav"})
@@ -202,7 +202,7 @@ def test_add_receiver_by_ip_switches_the_owner_and_refuses_during_a_cast(monkeyp
 
 
 def test_gtk_window_without_directory_rejects_list(monkeypatch):
-    w = SimpleNamespace(_portal=SimpleNamespace(server=SimpleNamespace(session_key_is_host=lambda k: True)))
+    w = SimpleNamespace(_portal=SimpleNamespace(server=SimpleNamespace(session_key_has_capability=lambda k, cap: True)))
     with pytest.raises(PortalRequestError) as err:
         phr.apply(w, {"op": "list", "_portal_auth_key": KEY})
     assert err.value.status == 400
@@ -225,7 +225,7 @@ def test_every_host_receivers_op_is_handled_under_the_daemon(monkeypatch):
     import config_persistence
     monkeypatch.setattr(config_persistence, "save_config", lambda cfg: None)
     h = host(port_factory=lambda a: FakePort(a))
-    server = SimpleNamespace(session_key_is_host=lambda k: k == KEY, session_key_active=lambda k: True,
+    server = SimpleNamespace(session_key_has_capability=lambda k, cap: k == KEY, session_key_active=lambda k: True,
                              activity_feed=None)
     h._portal = SimpleNamespace(server=server)
 

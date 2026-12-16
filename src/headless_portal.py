@@ -19,6 +19,8 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 import cast_first_paint
+import native_youtube
+import youtube_queue_metadata
 import encode_pace
 import error_log
 import headless_portal_room
@@ -79,6 +81,11 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
         self._closing = False
         self._portal: object | None = None
         self._preview_scope = None
+        self._youtube_metadata = youtube_queue_metadata.QueueYouTubeMetadata(
+            lambda work: self._preview_submit(work, "network"),
+            lambda: getattr(getattr(self._portal, "server", None), "link_readiness_provider", None),
+            lambda: not self._closing and settings.ExternalLookupSettings.from_config(self.cfg).video,
+            lambda: self._publish_portal_status())
         self._prepared_covers: portal_cover_cache.PreparedCoverCache | None = None
         self.queue_durations: dict = {}
         self.on_queue_change: Callable[[], object] = lambda: None  # the daemon saves its checkpoint
@@ -182,6 +189,8 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
         return state["item"] if state["owner"] == "core" and state["status"] != "idle" else None
 
     def _cast_path(self, path, start: float) -> str | None:
+        if native_youtube.video_id(path) and not getattr(self.owner.bound_port(), "NATIVE_YOUTUBE", False):
+            return "This video needs a compatible Cast TV. Choose one or open it in YouTube."
         reply = self.owner.handle("play", {"media": str(path), "start": start})
         self._publish_portal_status()
         if reply.get("accepted"):
@@ -211,11 +220,13 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
         room = self.owner.room.snapshot()["playback"]
         active = room["owner"] == "core" and room["status"] != "idle"
         confirmed = self.owner.playback_duration(room["item"]) if active else 0.0
-        queue = self._portal_queue_status()
         item = room["item"]
+        self._youtube_metadata.sync(([item] if active and item not in self.queue else []) + self.queue)
+        queue = self._portal_queue_status()
         name = getattr(self, "_portal_queue_display_names", {}).get(item)
         loaded = self.owner.preview_media(item) if active else None
-        title = up_next_title(item, loaded[1] if loaded else None, name) if item else ""
+        youtube = self._youtube_metadata.view(item) if active else {}
+        title = youtube.get("title") or (up_next_title(item, loaded[1] if loaded else None, name) if item else "")
         display = self.owner.playback_display(item) if active else None
         position, rate, observed = display if display is not None else (room["position"], 1.0, None)
         session_id, revision, _owner = self.fence.snapshot()
@@ -227,6 +238,8 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
         # know (host probe first, the browser's provisional length last); never seekable.
         duration, provisional = (confirmed, False) if confirmed > 0 or not active else (
             cast_first_paint.known_duration(self, item))
+        if active and confirmed <= 0 and youtube.get("duration"):
+            duration, provisional = youtube["duration"], True
         # The clock runs from the first starting frame of this LOAD, however the play
         # arrived (page, local socket, recovery); it is forgotten once the LOAD settles.
         load = (item, getattr(self.owner, "_load_generation", None))
@@ -331,6 +344,9 @@ class HostedPortal:
         if host._save is save_config:
             from config_persistence import confirm_room_name
             self.server.confirm_room_name = confirm_room_name
+        self.server.youtube_queue_enabled = host.youtube_queue_enabled
+        self.server.youtube_metadata_seed = host._youtube_metadata.seed
+        self.server.youtube_queue_image = host._youtube_metadata.image
         self.server.status_peek = host._portal_status.peek
         self.server.status_wait = host._portal_status.wait_newer
         self.server.survey_receivers = host.receivers.discovered  # passive catalogue (#710)

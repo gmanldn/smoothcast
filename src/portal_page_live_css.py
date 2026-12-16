@@ -8,7 +8,6 @@ from __future__ import annotations
 LIVE_CSS = r"""
 #dashboard>#homePanel{gap:var(--sc-space-sm)}
 #homePanel>.room-heading{margin:2px 0 0;gap:6px}
-#dashboard #homePanel #homeHeading{font-size:clamp(1.15rem,2.4vw,1.55rem);line-height:1.2}
 #dashboard #homePanel #glance .glance-tile{padding:7px var(--sc-space-md)}
 #dashboard #homePanel #playback{padding:14px;min-width:0}
 #playback .room-heading{margin-bottom:var(--sc-space-sm)}

@@ -9,12 +9,12 @@ controller's weight).
 * ``SMOOTHCAST_PERMIT_HELD`` set (by ``process_budget.run_bounded``/ship/batch_certify):
   a parent already holds the permit, so nothing is acquired (no double counting).
 * ``SMOOTHCAST_PYTEST_PERMIT=0``: opt out, honoured only while the host is healthy. If load1 is above
-  ``SMOOTHCAST_PYTEST_GATE_LOAD`` (default 12) or MemAvailable is below
+  ``SMOOTHCAST_PYTEST_GATE_LOAD`` (default 16) or MemAvailable is below
   ``SMOOTHCAST_PYTEST_GATE_MIN_MEM_MIB`` (default 1024) the run takes a permit anyway (or exits 3
   UNVERIFIED after the wait); ``SMOOTHCAST_PYTEST_GATE=0`` disables the gate. A parent-held permit
   (``SMOOTHCAST_PERMIT_HELD``, nested runs) is never gated. ``CI``/``GITHUB_ACTIONS`` set: skipped.
-* ``SMOOTHCAST_PYTEST_PERMIT_WAIT``: seconds to wait (default 900; 90 for an agent session, one
-  with ``CLAUDECODE`` set, because an agent must never sit blocked on the permit). Timing out aborts
+* ``SMOOTHCAST_PYTEST_PERMIT_WAIT``: seconds to wait (default 900; six hours for an agent session, one
+  with ``CLAUDECODE`` set: it queues fairly, run it in the background; owner decision, #7431). Timing out aborts
   the run with an explicit UNVERIFIED message naming who holds the host; it is never a pass or a
   silent skip.
 Weight: runs whose named test files start a real daemon or browser (``daemon_files``) add
@@ -57,8 +57,8 @@ GATE_LOAD = "SMOOTHCAST_PYTEST_GATE_LOAD"
 GATE_MEM = "SMOOTHCAST_PYTEST_GATE_MIN_MEM_MIB"
 DAEMON_WEIGHT = "SMOOTHCAST_PYTEST_DAEMON_WEIGHT"
 DEFAULT_WAIT = 900.0
-AGENT_WAIT = 90.0
-DEFAULT_GATE_LOAD = 12.0
+AGENT_WAIT = 21600.0  # six hours: agents queue fairly (#7431); finite only so a dead holder cannot hang forever
+DEFAULT_GATE_LOAD = 16.0
 DEFAULT_GATE_MEM_MIB = 1024
 DEFAULT_DAEMON_WEIGHT = 1
 # Test sources that start a real daemon, browser or e2e fixture cost far more than unit tests.
@@ -287,7 +287,7 @@ def weight_for(numprocesses, slots: int) -> int:
 
 
 def wait_seconds(environ=os.environ) -> float:
-    """Explicit setting wins; an agent session fails fast, everything else keeps the long wait."""
+    """Explicit setting wins; an agent session queues for hours, everything else keeps the shorter wait."""
     default = AGENT_WAIT if environ.get("CLAUDECODE", "").strip() not in ("", "0") else DEFAULT_WAIT
     try:
         value = float(environ.get(WAIT, default))
@@ -407,3 +407,25 @@ def pytest_sessionfinish(session) -> None:
         else:
             os.environ[HELD] = previous
         permit.release()
+
+
+def status_report(proc="/proc", load=None, mem_mib=None) -> str:
+    """Read-only host view for ``pytest_permit.py status``: who runs pytest, load, free memory, gate."""
+    holders = busy_report(limit=20, proc=proc)
+    load = _load1() if load is None else load
+    mem = process_budget._mem_available_mib() if mem_mib is None else mem_mib
+    reason = overload_reason(load=load, mem_mib=mem)
+    lines = [f"pytest runs: {holders.replace('; ', chr(10) + '  ') if holders else 'none'}",
+             f"load1: {'unknown' if load is None else f'{load:.1f}'}  "
+             f"free memory: {'unknown' if mem is None else f'{mem} MiB'}  "
+             f"host slots: {process_budget.default_slots()}",
+             f"gate: {reason or 'open'}"]
+    return "\n".join(lines)
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["status"]:
+        print(status_report())
+    else:
+        print("usage: pytest_permit.py status", file=sys.stderr)
+        sys.exit(2)

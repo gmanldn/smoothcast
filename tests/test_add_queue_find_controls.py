@@ -6,8 +6,7 @@ reply, a network failure and (for library results) a duplicate. Each case assert
 exactly one request leaves the page and that the status is visible and recoverable.
 No provider, catalogue, peer or download is ever contacted.
 
-The inventory tests at the bottom pin the set of controls in the served page, so a
-button added or removed without coverage here fails loudly.
+The browser-free inventory checks live in test_add_queue_find_inventory.py.
 """
 from __future__ import annotations
 
@@ -16,10 +15,14 @@ import re
 
 import pytest
 
-import portal
-from playwright.sync_api import expect
+import test_add_queue_find_inventory as inventory
 from test_portal_audio_tab_browser import browser  # noqa: F401
 from test_portal_live_external import ExternalRoom
+
+try:
+    from playwright.sync_api import expect
+except ImportError:  # static compatibility cases still collect on portable lanes
+    expect = None
 
 YT_ID = "dQw4w9WgXcQ"
 MAGNET_ID = "a" * 40
@@ -69,6 +72,8 @@ class Net:
 
 @pytest.fixture()
 def room_page(browser):  # noqa: F811
+    if expect is None:
+        pytest.skip("requires playwright")
     room = ExternalRoom()
     context = browser.new_context(viewport={"width": 1180, "height": 1000})
     page = context.new_page()
@@ -223,7 +228,7 @@ def test_youtube_add_posts_one_link_job_and_reports_requested(room_page):
     _external_results(page, net)
     button = page.get_by_role("button", name="Add A Video to Up Next")
     button.wait_for()
-    _click_enabled(button)
+    button.click()
     expect(button).to_have_text("Download requested")
     assert net.count("/api/link-jobs") == 1
     assert net.calls[-1][1]["url"] == "https://www.youtube.com/watch?v=" + YT_ID
@@ -234,27 +239,36 @@ def test_youtube_add_failure_offers_retry_then_succeeds_once(room_page):
     net.reply("/api/link-jobs", (503, {"error": "Download worker unavailable."}))
     _external_results(page, net)
     button = page.get_by_role("button", name="Add A Video to Up Next")
-    _click_enabled(button)
+    button.click()
     expect(button).to_have_text("Retry add to Up Next")
     assert button.is_enabled()
     net.reply("/api/link-jobs", {"message": "Download requested; follow Queue."})
-    _click_enabled(button)
+    button.click()
     expect(button).to_have_text("Download requested")
     assert net.count("/api/link-jobs") == 2
 
 
 def test_youtube_add_without_a_worker_or_storage_explains_and_sends_nothing(room_page):
+    # Historical ID retained; server rejection means no job is accepted, not no HTTP request.
     page, net = room_page
     _external_results(page, net)
     button = page.get_by_role("button", name="Add A Video to Up Next")
     button.wait_for()
+    # The server, not cached browser capability flags, decides admission.
+    net.reply("/api/link-jobs", (503, {"error": "No eligible YouTube download worker"}))
     _enable_downloads(page, youtube=False)
     button.click()
     page.get_by_text("No eligible YouTube download worker").wait_for()
+    net.reply("/api/link-jobs", (503, {"error": "Download storage is unavailable"}))
     _enable_downloads(page, storage=False)
     button.click()
     page.get_by_text("Download storage is unavailable").wait_for()
-    assert net.count("/api/link-jobs") == 0
+    assert net.count("/api/link-jobs") == 2
+    assert button.is_enabled()
+    net.reply("/api/link-jobs", {"message": "Accepted"})
+    button.click()
+    expect(button).to_have_text("Download requested")
+    assert net.count("/api/link-jobs") == 3
 
 
 def test_youtube_search_failure_is_reported_not_swallowed(room_page):
@@ -274,7 +288,8 @@ def test_magnet_add_posts_one_link_job_with_the_canonical_magnet(room_page):
     _external_results(page, net)
     button = page.locator("#magnetResultsPanel .queue-actions button.tiny:not(.secondary)")
     button.wait_for()
-    _click_enabled(button)
+    _enable_downloads(page, magnet=False, storage=False)
+    button.click()
     expect(button).to_have_text("Download requested")
     assert net.count("/api/link-jobs") == 1
     assert net.calls[-1][1]["url"] == "magnet:?xt=urn:btih:" + MAGNET_ID
@@ -286,7 +301,7 @@ def test_magnet_add_failure_offers_retry_download(room_page):
     _external_results(page, net)
     button = page.locator("#magnetResultsPanel .queue-actions button.tiny:not(.secondary)")
     button.wait_for()
-    _click_enabled(button)
+    button.click()
     expect(button).to_have_text("Retry download")
     assert button.is_enabled()
 
@@ -303,35 +318,14 @@ def test_magnet_copy_button_never_leaves_the_user_without_the_link(room_page):
     assert field.input_value() == "magnet:?xt=urn:btih:" + MAGNET_ID
 
 
-# --- Collective inventory: a new control needs a test -----------------------------------------
-
-_raw = portal._page()
-PAGE = _raw.decode() if isinstance(_raw, bytes) else _raw
-FIND_PANEL = PAGE.split('<section id="findPanel"', 1)[1].split("</section>", 1)[0]
-
-
+# Keep the original node IDs for archived acceptance receipts.
 def test_find_panel_static_controls_are_the_reviewed_set():
-    ids = sorted(re.findall(r'<(?:button|input)[^>]*\bid="([^"]+)"', FIND_PANEL))
-    assert ids == ["findInput", "findReset", "findSubmit"] or set(ids) >= {"findInput", "findReset", "findSubmit"}
-    chips = re.findall(r'<button[^>]*data-kind="([^"]+)"', FIND_PANEL)
-    assert chips, "Find lost its kind chips"
-    for name in ("SmartFind",):
-        assert name in FIND_PANEL
+    inventory.assert_find_panel_static_controls_are_the_reviewed_set()
 
 
 def test_every_static_find_and_link_button_has_a_type_and_an_accessible_name():
-    for fragment in (FIND_PANEL, PAGE.split('<form id="linkForm">', 1)[1].split("</form>", 1)[0]):
-        for tag in re.findall(r"<button\b[^>]*>.*?</button>", fragment, re.S):
-            assert re.search(r'\btype="(button|submit)"', tag), tag[:120]
-            text = re.sub(r"<[^>]+>", "", tag).strip()
-            assert text or "aria-label=" in tag, tag[:120]
+    inventory.assert_every_static_find_and_link_button_has_a_type_and_an_accessible_name()
 
 
 def test_every_dynamic_add_button_sets_type_button_and_an_accessible_name():
-    """The result rows are built in JS: each button must opt out of form submission and be nameable."""
-    from portal_page_js import JS as js  # noqa: PLC0415
-    for match in re.finditer(r'const (\w+)=document\.createElement\("button"\);([^\n]{0,260})', js):
-        name, rest = match.groups()
-        if "queueAction" in js[match.end():match.end() + 120]:  # queue-row actions live in a list, never inside a form
-            continue
-        assert f"{name}.type=\"button\"" in rest or f"{name}.type=\"button\"" in js[match.end():match.end() + 400], rest[:100]
+    inventory.assert_every_dynamic_add_button_sets_type_button_and_an_accessible_name()

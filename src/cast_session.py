@@ -579,7 +579,7 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
                     audio_track_index=audio_track,
                     subtitle_delay_ms=captions.delay_ms,
                     subtitle_preset=subtitle_style.from_config(self.cfg),
-                    audio_delay_ms=audio_delay.get(self.cfg, file_path),
+                    audio_delay_ms=audio_delay.get(self.cfg, file_path, typed.audio.audio_sync_ms),
                     music_autogain=settings.AudioSettings.from_config(self.cfg).music_autogain,
                     picture_config=picture_config,
                     picture_enhancement_filters=enhancement_filters,

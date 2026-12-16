@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from contextlib import contextmanager
 from contextvars import ContextVar
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -20,7 +21,8 @@ import uuid
 
 import conflict_resolver
 import promotion_boundary
-from check_pr_identity import TestRemoval, validate
+import visual_approval
+from check_pr_identity import InvalidTestSource, TestRemoval, validate
 from check_version_history import RECOVERY_SUBJECT, recovery_version, validate_recovery, VersionHistoryError
 from tmp_clean import disk_hint
 from temp_base import configured_temp
@@ -83,6 +85,10 @@ class Refused(RuntimeError):
 
 class HandoffRefused(Refused):
     """An inadmissible initial PR observation, not a delivery attempt."""
+
+
+class VisualApprovalRequired(HandoffRefused):
+    """A protected visual delta requires independent operator approval."""
 
 
 class StaleBase(Refused):
@@ -345,6 +351,11 @@ def prepare(base, head, branch):
         # candidate files. Git refuses real conflicts, including add/add.
         tree = merge_tree(base, source)
         rebased = commit_tree(tree, [base, source], "chore(integration): merge current develop into source")
+    # Trusted coordinator, final rebased source tree; never execute PR code.
+    delta = visual_approval.protected_delta(git, base, rebased)
+    denial = visual_approval.refusal(delta, os.environ.get(visual_approval.APPROVAL_ENV, ""))
+    if denial:
+        raise VisualApprovalRequired(denial)
     old = git("show", f"{base}:{VERSION_PATH}")
     try:
         recovery = recovery_version(base)
@@ -595,6 +606,35 @@ def post_conflict_notice(number, branch, head, entry):
     return True
 
 
+def visual_approval_notice(number, head, reason, *, path=None):
+    """Best-effort durable, exact-head notice; never grants approval."""
+    if path is None:
+        state = _conflicts_path()
+        if state is None:
+            return
+        path = state.with_name("sc-integration-visual-approval-notices.json")
+    memo = conflicts_load(path)
+    key = str(number)
+    notice = {"head": head, "reason": reason}
+    if memo.get(key) == notice:
+        return
+    body = (
+        f"Integration paused for source head `{head}`: {reason}.\n\n"
+        "The protected visual acceptance oracle cannot be changed by ordinary "
+        "PR approval. Review the exact delta and use the independent coordinator "
+        "approval procedure in docs/VISUAL_ACCEPTANCE.md. A comment or label "
+        "does not grant approval. The PR remains queued for re-evaluation."
+    )
+    try:
+        gh("pr", "comment", key, "--body", body)
+        # Bounded inventory; entries for superseded heads are replaced.
+        memo.pop(key, None)
+        memo[key] = notice
+        conflicts_store(dict(list(memo.items())[-256:]), path)
+    except (Refused, OSError, subprocess.SubprocessError) as exc:
+        print(f"PR #{number}: visual approval notice not recorded ({exc})", flush=True)
+
+
 def retry_conflict_notice(number, branch, head):
     memo = conflicts_load()
     entry = memo.get(str(number))
@@ -710,7 +750,11 @@ def integrate(number, apply, holder=None, *, wait=0.0, while_waiting=None):
         require_current_runtime(base)
     try:
         candidate = prepare(base, head, branch)
-    except TestRemoval as exc:
+    except VisualApprovalRequired as exc:
+        if apply:
+            visual_approval_notice(number, head, str(exc))
+        raise
+    except (InvalidTestSource, TestRemoval) as exc:
         if apply:
             _parked[number] = (base, head, str(exc)[:400])
             print(json.dumps(dict(event="repair_required", pr=number, base=base,
@@ -795,13 +839,16 @@ def integrate(number, apply, holder=None, *, wait=0.0, while_waiting=None):
     # executor also joins on exceptional exits; no worker survives this scope.
     run_advisory_reviews()
     started = _stage_elapsed(number, candidate, "identity", started, verdict)
+    # A red or pending identity result can be obsolete if develop advanced
+    # during hosted verification. Retry this PR in the same coordinator slot,
+    # rather than treating stale evidence as a permanent product failure.
+    if remote_base() != base:
+        raise StaleBase("develop advanced during hosted identity verification")
     if verdict == "fail":
         raise Refused("terminal hosted identity check failed; repair or rerun")
     if verdict != "pass":
         print(f"PR #{number}: waiting for exact-head hosted identity; retained {candidate[:12]}", flush=True)
         return False
-    if remote_base() != base:
-        raise StaleBase("develop advanced before merge")
     # No --auto or --admin: only this lane requests the immediate merge.
     # Pending mandatory checks retain this exact head for the next sweep.
     require_lease(holder)
@@ -943,6 +990,28 @@ def _lease_commit(holder, expires):
     return identity(git("commit-tree", EMPTY_TREE, "-m", body, env=env))
 
 
+def _parse_lease_record(message):
+    """Only a complete canonical record can establish ownership or expiry."""
+    if not isinstance(message, str) or len(message) > 4096:
+        return None
+    try:
+        pairs = json.loads(message, object_pairs_hook=list)
+    except (ValueError, RecursionError):
+        return None
+    if (not isinstance(pairs, list) or len(pairs) != 2
+            or any(type(pair) is not tuple or len(pair) != 2 for pair in pairs)):
+        return None
+    data = dict(pairs)
+    if set(data) != {"holder", "expires"}:
+        return None
+    holder, expires = data["holder"], data["expires"]
+    if (not isinstance(holder, str) or not 1 <= len(holder) <= 256
+            or any(not 33 <= ord(ch) <= 126 for ch in holder)
+            or type(expires) is not int or not 0 <= expires <= 2**63 - 1):
+        return None
+    return data
+
+
 def lease_read():
     """Observe the remote lease every time; reuse only its immutable local commit."""
     try:
@@ -963,11 +1032,9 @@ def lease_read():
         # No cached remote observation can grant ownership. An absent or
         # unavailable ref still requires the existing empty-ref CAS to win.
         return None, None
-    try:
-        data = json.loads(message)
-        return sha, {"holder": str(data["holder"]), "expires": int(data["expires"])}
-    except (ValueError, KeyError, TypeError):
-        return sha, {"holder": "", "expires": 0}  # a malformed lease is treated as expired
+    # Retain the observed ref identity even if its contents are unreadable.
+    # An invalid record is not evidence that its owner has expired.
+    return sha, _parse_lease_record(message)
 
 
 def lease_acquire(holder, now=None, ttl=LEASE_TTL):
@@ -979,6 +1046,8 @@ def lease_acquire(holder, now=None, ttl=LEASE_TTL):
     live_clock = now is None
     old, data = lease_read()
     now = time.time() if live_clock else now
+    if old and data is None:
+        return False  # unknown ownership; preserve the ref for operator reconciliation
     if data and data["holder"] != holder and data["expires"] > now:
         return False
     # Ownership is read from the remote ref on every guard. Avoid a new
@@ -1109,9 +1178,13 @@ def integrate_with_retry(number, apply, holder=None, *, wait=0.0, while_waiting=
 _parked = {}
 
 
-def queue_order(rows):
+URGENT_OVERTAKE_SECONDS = 600
+
+
+def queue_order(rows, *, now=None):
     numbers = queue_numbers(rows)
-    active, urgent = set(), set()
+    now = time.time() if now is None else now
+    active, urgent, aged = set(), set(), set()
     for row in rows:
         if not isinstance(row, dict) or type(row.get("number")) is not int:
             continue
@@ -1120,6 +1193,15 @@ def queue_order(rows):
         if parked and parked[:2] == (row.get("baseRefOid"), row.get("headRefOid")):
             continue
         active.add(number)
+        # Creation age is a durable conservative upper bound on ready age.
+        # Missing or malformed timestamps cannot grant indefinite overtaking.
+        try:
+            created = datetime.strptime(row["createdAt"], "%Y-%m-%dT%H:%M:%SZ").replace(
+                tzinfo=timezone.utc).timestamp()
+            if created > now or now - created >= URGENT_OVERTAKE_SECONDS:
+                aged.add(number)
+        except (KeyError, TypeError, ValueError, OverflowError):
+            aged.add(number)
         labels = row.get("labels")
         if isinstance(labels, list) and any(isinstance(item, dict) and
                 item.get("name") == "release-blocker" for item in labels):
@@ -1127,7 +1209,8 @@ def queue_order(rows):
     for number in list(_parked):
         if number not in numbers or number in active:
             del _parked[number]
-    return sorted((n for n in numbers if n in active), key=lambda n: (n not in urgent, n))
+    return sorted((n for n in numbers if n in active),
+                  key=lambda n: (0 if n in aged else 1 if n in urgent else 2, n))
 
 
 def queued_numbers():
@@ -1135,7 +1218,7 @@ def queued_numbers():
     # shared base lookup is only needed when a parked PR is still present.
     rows = _json(gh("pr", "list", "--base", "develop", "--state", "open",
                     "--label", LABEL, "--limit", "1000", "--json",
-                    "number,headRefOid,labels"))
+                    "number,headRefOid,labels,createdAt"))
     if _parked and set(queue_numbers(rows)).intersection(_parked):
         try:
             base = remote_base()
@@ -1342,7 +1425,7 @@ RUNTIME_HELPERS = tuple("scripts/ci/" + name for name in (
     "integration_queue.py", "check_pr_identity.py", "check_version_history.py",
     "ship_patch.py", "tmp_clean.py", "temp_base.py",
     "review_handoff.py", "review_tripwires.py", "test_impact_gate.py",
-    "promotion_boundary.py", "promotion_mailbox.py", "promotion_handoff.py"))
+    "promotion_boundary.py", "promotion_mailbox.py", "promotion_handoff.py", "visual_approval.py"))
 
 
 def require_current_runtime(base):

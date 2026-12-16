@@ -354,7 +354,14 @@ def test_idle_preview_stays_visible_and_playback_precedes_onboarding(pane):
         assert abs(layout["width"] / layout["height"] - 16 / 9) < .08, layout
         if width <= 640:
             assert abs(layout["width"] - layout["overview"]) < 2, layout
-        assert layout["pageWidth"] <= layout["inner"]
+        if layout["pageWidth"] > layout["inner"]:  # name the culprits so a CI-only overflow is actionable
+            layout["overflowing"] = pane.page.evaluate("""() => [...document.querySelectorAll('body *')].filter(e => {
+              if (getComputedStyle(e).position === 'fixed' || e.getBoundingClientRect().right <= innerWidth + .5) return false;
+              for (let a = e.parentElement; a && a !== document.body; a = a.parentElement)
+                if (getComputedStyle(a).overflowX !== 'visible') return false;
+              return true;
+            }).slice(0, 8).map(e => e.tagName + '#' + e.id + '.' + String(e.className).slice(0, 50) + ' right=' + Math.round(e.getBoundingClientRect().right))""")
+        assert layout["pageWidth"] <= layout["inner"], layout
         assert layout["player"] < layout["setup"]
         assert layout["artBottom"] <= layout["timeline"]
     assert widths[-1] > widths[0], widths

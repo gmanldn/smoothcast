@@ -1,6 +1,6 @@
 # SmoothCast vision — one house, one mesh, one queue
 
-**Media Engineered Beautifully - Automatically**
+**Media, Automatically**
 
 Status: **authoritative product direction** (adopted 21 Nov 2026). Where an
 older document, ticket or design disagrees with this page — especially on
@@ -104,6 +104,15 @@ What this means in practice:
   open to every participant. "Roles" exist only as *courtesy* (kids profiles,
   quiet hours, private bedroom speakers) and *tidiness* (guest uploads expire),
   never as security boundaries.
+- **Guest parity (owner reaffirmed 15 December, #7615).** Every admitted guest
+  can operate shared-room controls, including playback, shared media, Queue
+  Retry/Remove, audio and video adjustments. Participant moderation (kick,
+  revoke or sign out others) and access administration remain host-only.
+  This is not authority over private files, credentials or OS administration;
+  preserve CSRF, confinement, explicit room policies and state safety. Test both
+  guest and host for every shared control, with negative cases for revoked and
+  unauthenticated sessions. Host recognition must not be a precondition for
+  ordinary shared-room use.
 - **Identity is recognition, not authentication.** A per-browser random ID lets
   the mesh remember "this is Sam's phone" for resume points and preferences. It
   is not a credential and nothing depends on it being secret.

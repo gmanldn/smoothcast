@@ -105,6 +105,45 @@ def test_keyboard_reorder_keeps_focus_announces_and_every_client_converges():
         room.close()
 
 
+ROW_CONTROLS = r"""() => {
+  const panel = document.getElementById('queuePanel').getBoundingClientRect();
+  return [...document.querySelectorAll('#queue .queue-item:not(.pinned)')].map(li => ({
+    title: li.querySelector('strong').textContent.trim(),
+    controls: [...li.querySelectorAll('.queue-actions button')].map(b => {
+      const box = b.getBoundingClientRect(), css = getComputedStyle(b);
+      return {action: b.dataset.queueAction, label: b.getAttribute('aria-label'),
+              shown: !b.hidden && css.display !== 'none' && css.visibility === 'visible' && css.opacity !== '0'
+                     && box.width > 0 && box.height > 0,
+              inside: box.left >= panel.left - 1 && box.right <= panel.right + 1};
+    }),
+  }));
+}"""
+
+
+def test_every_queue_row_keeps_its_vote_play_move_and_remove_controls_at_every_width():
+    """Remove and the other row controls must never vanish or spill out of a queue row (regression guard)."""
+    room = Room(list(TRACKS))
+    try:
+        with chromium() as browser:
+            for width in (320, 480, 640, 900, 1280, 1920):
+                guest = Guest(browser, room, "Ann", (width, 900))
+                _open(guest)
+                rows = guest.page.evaluate(ROW_CONTROLS)
+                assert len(rows) == len(TRACKS), (width, rows)
+                for row in rows:
+                    actions = [c["action"] for c in row["controls"]]
+                    assert actions == ["vote", "play", "move-earlier", "move-later", "next", "remove"], (width, row)
+                    for control in row["controls"]:
+                        assert control["shown"] and control["inside"], (width, row["title"], control)
+                        assert control["label"], (width, row["title"], control)
+                    remove = next(c for c in row["controls"] if c["action"] == "remove")
+                    assert remove["label"] == f"Remove {row['title']} from Up Next", (width, remove)
+                guest.assert_clean()
+                guest.context.close()
+    finally:
+        room.close()
+
+
 def test_a_move_from_a_stale_view_is_refused_and_the_view_corrects_itself():
     room = Room(list(TRACKS))
     try:
@@ -184,27 +223,28 @@ def test_empty_up_next_explains_itself_and_disables_bulk_actions():
             empty.wait_for()
             # The unified transfer workspace reworded the empty state (#4405).
             assert "Queue is empty. Add media above." in empty.text_content()
-            # The five routes stay ahead of the queue and usable at every width.
+            # The three toolbar routes stay ahead of the queue and usable at every width.
             for width in (320, 768, 1280):
                 ann.page.set_viewport_size({"width": width, "height": 900})
                 layout = ann.page.evaluate("""() => {
                   const toolbar = document.querySelector('#queueAddToolbar');
                   const queue = document.querySelector('#queue');
-                  const links = [...toolbar.querySelectorAll('a')].filter(a => !a.hidden);
+                  const links = [...toolbar.querySelectorAll('a,button')].filter(a => !a.hidden);
                   return {
                     above: toolbar.getBoundingClientRect().bottom <= queue.getBoundingClientRect().top,
                     workspaceAbove: document.querySelector('#queueContribution').getBoundingClientRect().bottom <= queue.getBoundingClientRect().top,
                     framed: getComputedStyle(queue).borderTopWidth === '2px' &&
                       getComputedStyle(queue).borderTopColor === getComputedStyle(document.querySelector('#appBar .brand h1')).color,
-                    helpClosed: !document.querySelector('#queueHelp').open && !document.querySelector('#queueTransferDiagnostics').open && !document.querySelector('#linkAcquisition').open,
+                    helpClosed: !document.querySelector('#queueHelp').open && !document.querySelector('#queueTransferDiagnostics').open,
                     // Closed <details> descendants can retain layout boxes without being visible.
                     idleReviewHidden: ['videoFile','uploadQueue','uploadButton','uploadSelectionSummary','musicFolderPick'].every(id=>!document.getElementById(id).checkVisibility({visibilityProperty:true})),
-                    headingVisible: (() => {
+                    headingCompact: (() => {   // visible pane title that leads the pane, above the add toolbar
                       const heading = document.querySelector('#queueHeading');
                       const rect = heading.getBoundingClientRect();
-                      return getComputedStyle(heading).visibility === 'visible' &&
-                        rect.width > 1 && rect.height > 1 &&
-                        rect.bottom <= toolbar.getBoundingClientRect().top;
+                      return heading.classList.contains('pane-title') &&
+                        getComputedStyle(heading).visibility === 'visible' &&
+                        rect.width > 40 && rect.height > 14 &&
+                        rect.bottom <= toolbar.getBoundingClientRect().top + 1;
                     })(),
                     countInToolbar: toolbar.contains(document.querySelector('#queueCount')),
                     usable: links.every(a => {
@@ -216,15 +256,43 @@ def test_empty_up_next_explains_itself_and_disables_bulk_actions():
                 }""")
                 # Loopback has the local-host share route; do not hard-code a guest count.
                 assert layout == {"above": True, "workspaceAbove": True, "framed": True, "helpClosed": True,
-                                  "idleReviewHidden": True, "headingVisible": True, "countInToolbar": True,
+                                  "idleReviewHidden": True, "headingCompact": True, "countInToolbar": True,
                                   "usable": True, "ids": [
-                                      "openUploadEntry", "queueAddNext", "openLinkAcquisition",
-                                      "openFindEntry", "queueShareFolder"]}, layout
-                # Static heading retains semantic focus without a spurious queue outline.
+                                      "openUploadEntry", "openFindEntry", "queueShareFolder"]}, layout
+                opener = ann.page.locator("#openUploadEntry")
+                dialog = ann.page.locator("#queueAddDialog")
+                expect(dialog).to_be_hidden()
+                expect(ann.page.locator("#queueAddNext")).to_be_hidden()
+                expect(ann.page.locator("#openLinkAcquisition")).to_be_hidden()
+                opener.press("Enter")
+                expect(dialog).to_be_visible()
+                expect(dialog).to_have_accessible_name("Add To Queue")
+                expect(dialog).to_contain_text("Add to Up Next keeps current playback uninterrupted")
+                expect(dialog).to_contain_text("magnet link")
+                assert dialog.evaluate("el => el.matches(':modal') && el.scrollWidth <= el.clientWidth + 1")
+                for choice in ("queueAddNext", "openLinkAcquisition", "queueAddCancel"):
+                    target = ann.page.locator("#" + choice)
+                    expect(target).to_be_visible()
+                    assert target.bounding_box()["height"] >= 44
+                ann.page.keyboard.press("Escape")
+                expect(dialog).to_be_hidden()
+                expect(opener).to_be_focused()
+                opener.click()
+                ann.page.locator("#queueAddCancel").click()
+                expect(dialog).to_be_hidden()
+                expect(opener).to_be_focused()
+                # A browser history/hash navigation must not leave a top-layer blocker.
+                opener.click()
+                ann.page.evaluate("location.hash = '#findPanel'")
+                expect(dialog).to_be_hidden()
+                ann.open("queuePanel")
+                expect(opener).to_be_visible()
+                # Static heading retains semantic focus; the keyboard focus ring is drawn on
+                # the queue it labels (#6850), never on the heading itself.
                 ann.page.keyboard.press("Tab")
                 ann.page.locator("#queueHeading").focus()
                 expect(ann.page.locator("#queueHeading")).to_be_focused()
-                assert ann.page.locator("#queue").evaluate("(el) => getComputedStyle(el).outlineStyle") == "none"
+                assert ann.page.locator("#queue").evaluate("(el) => getComputedStyle(el).outlineStyle") == "solid"
                 assert ann.page.locator("#queueHeading").evaluate(
                     "(el) => getComputedStyle(el).outlineStyle") == "none"
                 # Positive and negative visibility controls: the music-folder route
@@ -312,9 +380,13 @@ def test_compact_queue_contribution_preserves_review_and_navigation():
             expect(page.locator("#uploadQueue")).to_be_hidden()
             expect(page.locator("#musicFolderPick")).to_be_hidden()
             original = list(room.app.queue)
-            # The real toolbar opens the native chooser, and choosing is not uploading.
+            # Entry opens only the explanatory modal. The explicit choice opens the native chooser.
+            page.locator("#openUploadEntry").press("Enter")
+            expect(page.locator("#queueAddDialog")).to_be_visible()
+            assert not reservations
             with page.expect_file_chooser() as chosen:
-                page.locator("#openUploadEntry").press("Enter")
+                page.locator("#queueAddNext").press("Enter")
+            expect(page.locator("#queueAddDialog")).to_be_hidden()
             chosen.value.set_files({"name": "review.mp4", "mimeType": "video/mp4",
                                     "buffer": b"review only"})
             expect(page.locator("#uploadSelectionSummary")).to_contain_text("review.mp4")
@@ -325,7 +397,9 @@ def test_compact_queue_contribution_preserves_review_and_navigation():
             page.locator("#uploadQueue").uncheck()
             expect(page.locator("#uploadButton")).to_have_text("Upload and cast")
             # Queue entry returns to the safe default without discarding the file.
+            page.locator("#openUploadEntry").click()
             page.locator("#queueAddNext").click()
+            expect(page.locator("#queueAddDialog")).to_be_hidden()
             expect(page.locator("#uploadQueue")).to_be_checked()
             expect(page.locator("#uploadButton")).to_have_text("Upload and add")
             guest.open("mediaPanel")
@@ -345,13 +419,16 @@ def test_compact_queue_contribution_preserves_review_and_navigation():
                 assert detail.evaluate("el => el.open")
                 summary.press("Enter")
                 expect(detail.locator(child)).to_be_hidden()
+            page.locator("#openUploadEntry").click()
             page.locator("#openLinkAcquisition").click()
+            expect(page.locator("#queueAddDialog")).to_be_hidden()
             expect(page.locator("#linkInput")).to_be_visible()
             page.locator("#linkInput").fill("https://youtu.be/dQw4w9WgXcQ")
             expect(page.locator("#linkAuthorised")).to_have_count(0)
             expect(page.locator("#linkSubmit")).to_be_disabled()
-            page.locator("#linkHeading").press("Enter")
-            expect(page.locator("#linkInput")).to_be_hidden()
+            expect(page.locator("#openLinkAcquisition")).to_have_attribute("aria-expanded", "true")
+            # Pre-submit status lives in #linkAvailability; #linkFeedback only speaks after a submit (#7513).
+            expect(page.locator("#linkAvailability")).to_contain_text("unavailable in this room")
             # A drop replaces the unsubmitted selection and forces queue intent.
             page.evaluate("""() => {
                 const data = new DataTransfer();
@@ -387,18 +464,18 @@ def test_compact_queue_contribution_expanded_controls_remain_in_view():
             guest = Guest(browser, room, "Responsive review", (320, 800))
             page = guest.page
             guest.open("queuePanel")
+            assert page.locator("#linkAcquisition").is_hidden()
+            page.locator("#openUploadEntry").click()
+            page.locator("#openLinkAcquisition").click()
+            expect(page.locator("#queueAddDialog")).to_be_hidden()
+            assert page.locator("#linkInput").is_visible()
             page.locator("#videoFile").set_input_files({
                 "name": "a-very-long-media-name-" * 8 + ".mp4",
                 "mimeType": "video/mp4", "buffer": b"review",
             })
             for width in (320, 390, 640, 768, 1280, 1920):
                 page.set_viewport_size({"width": width, "height": 900})
-                for expanded in (False, True):
-                    for ident in ("queueHelp", "linkAcquisition"):
-                        detail = page.locator("#" + ident)
-                        if detail.evaluate("el => el.open") != expanded:
-                            detail.locator("summary").first.click()
-                    layout = page.evaluate("""() => {
+                layout = page.evaluate("""() => {
                         const root=document.querySelector('#queueContribution');
                         const shown=e=>e.getClientRects().length && getComputedStyle(e).visibility!=='hidden';
                         const controls=[...root.querySelectorAll('button, input:not([type=checkbox]), summary')].filter(shown);
@@ -412,8 +489,8 @@ def test_compact_queue_contribution_expanded_controls_remain_in_view():
                             before:box.bottom<=document.querySelector('#queue').getBoundingClientRect().top,
                         };
                     }""")
-                    assert layout == {"overflow": False, "workspaceOverflow": False,
-                                      "outside": [], "short": [], "before": True}, (width, expanded, layout)
+                assert layout == {"overflow": False, "workspaceOverflow": False,
+                                  "outside": [], "short": [], "before": True}, (width, layout)
             page.set_viewport_size({"width": 320, "height": 800})
             page.add_style_tag(content="html{font-size:200% !important}")
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
@@ -468,11 +545,85 @@ def test_the_idle_review_oracle_detects_a_visible_open_help_and_an_active_review
             assert page.evaluate(IDLE_REVIEW_HIDDEN) is False
             summary.press("Enter")
             assert page.evaluate(IDLE_REVIEW_HIDDEN) is True
+            page.locator("#openUploadEntry").press("Enter")
             with page.expect_file_chooser() as chosen:  # an active review shows its summary and button
-                page.locator("#openUploadEntry").press("Enter")
+                page.locator("#queueAddNext").press("Enter")
             chosen.value.set_files({"name": "review.mp4", "mimeType": "video/mp4", "buffer": b"review"})
             page.locator("#uploadSelectionSummary").wait_for(state="visible")
             assert page.evaluate(IDLE_REVIEW_HIDDEN) is False
             ann.assert_clean()
+    finally:
+        room.close()
+
+
+def test_queue_rectangle_fill_uses_lighter_brand_blue():
+    room = Room(TRACKS)
+    try:
+        with chromium() as browser:
+            ann = Guest(browser, room, "Ann", (1280, 900))
+            ann.open("queuePanel")
+            ann.page.locator("#queue .queue-item:not(.pinned)").first.wait_for()
+            result = ann.page.evaluate("""() => {
+              const queue = document.querySelector('#queue');
+              const probe = document.createElement('li');
+              const failed = document.createElement('li');
+              failed.className = 'queue-item pinned incoming';
+              failed.dataset.stage = 'failed';
+              failed.dataset.expanded = 'true';
+              queue.prepend(failed, probe);
+              try {
+                const normal = queue.querySelector('.queue-item:not(.pinned)');
+                const colour = el => getComputedStyle(el).backgroundColor;
+                const expected = percent => {
+                  probe.style.backgroundColor = 'color-mix(in srgb,var(--info) ' + percent + '%,var(--input))';
+                  return colour(probe);
+                };
+                const expanded = normal.dataset.expanded === 'true';
+                return {
+                  normal: colour(normal) === expected(expanded ? 30 : 26),
+                  failed: colour(failed) === expected(30),
+                  brighter: colour(failed) !== expected(17),
+                  distinct: colour(failed) !== colour(queue)
+                };
+              } finally {
+                failed.remove();
+                probe.remove();
+              }
+            }""")
+            assert result == {"normal": True, "failed": True, "brighter": True, "distinct": True}, result
+            ann.assert_clean()
+    finally:
+        room.close()
+
+
+@pytest.mark.parametrize("width", [320, 1440])
+def test_queue_add_dialog_releases_update_recovery_focus_without_losing_selection(width):
+    from playwright.sync_api import expect
+
+    room = Room(list(TRACKS))
+    try:
+        with chromium() as browser:
+            guest = Guest(browser, room, "Queue update recovery", (width, 900))
+            page = guest.page
+            guest.open("queuePanel")
+            page.locator("#videoFile").set_input_files({
+                "name": "retained.mp4", "mimeType": "video/mp4", "buffer": b"review only",
+            })
+            expect(page.locator("#uploadSelectionSummary")).to_contain_text("retained.mp4")
+            original = list(room.app.queue)
+            opener = page.locator("#openUploadEntry")
+            opener.click()
+            expect(page.locator("#queueAddDialog")).to_be_visible()
+            page.evaluate("window.scReloadAfterUpdate()")
+            expect(page.locator("#queueAddDialog")).to_be_hidden()
+            expect(page.locator("#updateNotice")).to_be_visible()
+            expect(page.locator("#reloadNow")).to_be_focused()
+            expect(opener).to_be_disabled()
+            expect(page.locator("#uploadSelectionSummary")).to_contain_text("retained.mp4")
+            assert page.locator("#videoFile").evaluate("el => el.files[0].name") == "retained.mp4"
+            assert room.app.queue == original
+            assert "cast_upload" not in room.app.actions
+            assert "queue_add" not in room.app.actions
+            guest.assert_clean()
     finally:
         room.close()

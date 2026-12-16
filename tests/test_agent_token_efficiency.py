@@ -18,6 +18,7 @@ class AgentTokenEfficiencyTests(unittest.TestCase):
             "docs/agents/architecture.md",
             "docs/agents/efficiency.md",
             "docs/AGENT_REFERENCE.md",
+            "GitHub Issues",
             "docs/ISSUES.md",
             ".kilo/skills/caveman/SKILL.md",
             ".kilo/skills/ponytail/SKILL.md",

@@ -20,11 +20,13 @@ from __future__ import annotations
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import batch_certify as bc  # noqa: E402
-import impact_select as imp  # noqa: E402
-import result_cache as rc  # noqa: E402
+import batch_certify as bc
+import fast_gate
+import impact_select as imp
+import result_cache as rc
 
 RESULT_CACHE_NAME = "sc-result-cache.json"
 
@@ -47,14 +49,17 @@ def reuse(chosen: list[str], root: Path = imp.ROOT) -> tuple[list[str], list[str
     qualification, a promotion receipt or batch certification (#4790), and an
     unindexed tree fails open to a full run.
     """
-    if not chosen:
-        return [], [], ""
+    # Ring1 checks repository-wide and non-Python inputs that the import
+    # index cannot prove unchanged (docs, workflow YAML, baselines, inventories).
+    guards = set(fast_gate.EARLY_WARNING_TESTS)
+    if not any(name not in guards for name in chosen):
+        return [], list(chosen), ""
     cache, idx = _shared_cache(root)
     if cache is None or idx is None or idx.broken:
         return [], list(chosen), ""
     proven, run = [], []
     for name in chosen:
-        (proven if cache.hit(name, idx) else run).append(name)
+        (proven if name not in guards and cache.hit(name, idx) else run).append(name)
     if not proven:
         return [], run, ""
     return proven, run, (f"reuse: {len(proven)} of {len(chosen)} selected test file(s) already "
@@ -63,7 +68,8 @@ def reuse(chosen: list[str], root: Path = imp.ROOT) -> tuple[list[str], list[str
 
 def record_passes(files: list[str], root: Path = imp.ROOT) -> int:
     """Remember *files* that just passed so the next slice can reuse them; returns the count."""
-    tests = sorted({f for f in files if f.startswith("tests/") and f.endswith(".py")})
+    tests = sorted({f for f in files if f.startswith("tests/") and f.endswith(".py")}
+                   - set(fast_gate.EARLY_WARNING_TESTS))
     if not tests:
         return 0
     cache, idx = _shared_cache(root)
@@ -73,6 +79,37 @@ def record_passes(files: list[str], root: Path = imp.ROOT) -> int:
         cache.record(name, idx, True)
     cache.save()
     return sum(1 for name in tests if cache.hit(name, idx))
+
+
+def receipted_check(cmd: list[str], timeout: int, run):
+    """Run the same pytest command/permit with private, positive case evidence.
+
+    Receipt absence or ambiguity cannot create cache credit. The ordinary exit
+    status and output still determine the ship check, not this advisory cache.
+    """
+    files = [arg for arg in cmd if arg.startswith("tests/") and arg.endswith(".py")]
+    if cmd[1:3] != ["-m", "pytest"] or not files:
+        return run(cmd, timeout)
+    with tempfile.TemporaryDirectory(prefix="sc-ship-receipt-") as tmp:
+        report, receipt = Path(tmp) / "report.xml", Path(tmp) / "positive.json"
+        wrapped = [*cmd[:3], "-p", "scripts.ci.receipt_plugin.case_receipt_plugin",
+                   "--sc-positive-receipt", str(receipt), "--junitxml", str(report), *cmd[3:]]
+        result, reason = run(wrapped, timeout)
+        if result is not None and result.returncode == 0:
+            try:
+                result.sc_positive_files = bc.positive_cache_files(
+                    report, files, result.stdout or "", receipt)
+            except bc.Incomplete:
+                result.sc_positive_files = []
+        return result, reason
+
+
+def positive_files(result, selected: list[str]) -> list[str]:
+    """Only selected files with independently checked positive evidence are reusable."""
+    if result is None or result.returncode != 0:
+        return []
+    proven = getattr(result, "sc_positive_files", ())
+    return [name for name in selected if name in proven]
 
 
 def _head(root: Path) -> str:

@@ -64,10 +64,16 @@ def test_refuses_to_nest_inside_pytest(monkeypatch):
     assert smoke.main([]) == 2
 
 
+# Cardinality audits that never open a browser stay on the default test path.
+PURE_PYTHON_AUDITS = {"test_major_browser_journeys_navigation_matrix.py"}
+
+
 def test_journey_files_exist_and_every_journey_is_gated():
     files = sorted(ROOT.glob(smoke.JOURNEYS))
     assert files, "the MAJOR gate has no journey files"
     for path in files:
+        if path.name in PURE_PYTHON_AUDITS:
+            continue
         module = importlib.import_module(path.stem)
         marks = {mark.name: mark for mark in module.pytestmark}
         assert {"e2e", "major_browser", "skipif"} <= set(marks), path.name

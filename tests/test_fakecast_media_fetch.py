@@ -297,3 +297,20 @@ def test_catt_backend_contract_uses_only_the_loopback_fake(media_endpoint):
         backend.close()
         receiver.stop()
 
+
+
+def test_cancel_during_real_playlist_read_never_publishes_fetch_evidence(media_endpoint, monkeypatch):
+    cancelled = threading.Event()
+    fetcher = HlsFetcher(cancelled=cancelled)
+    real_open = fetcher._opener.open
+
+    def open_then_cancel(*args, **kwargs):
+        response = real_open(*args, **kwargs)
+        cancelled.set()
+        return response
+
+    monkeypatch.setattr(fetcher._opener, "open", open_then_cancel)
+    with pytest.raises(MediaFetchError, match="HLS fetch was cancelled"):
+        fetcher.fetch(media_endpoint)
+    assert fetcher.requests == [] and fetcher.bytes_received == 0
+    assert fetcher.segment_count == 0 and fetcher.duration == 0.0

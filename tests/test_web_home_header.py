@@ -194,18 +194,22 @@ def test_bold_room_masthead_preserves_visible_controls_at_phone_and_desktop_widt
                 document.getElementById("scBoot").hidden = true;
                 const dashboard = document.getElementById("dashboard");
                 dashboard.hidden = false;
-                dashboard.setAttribute("data-room-blade", "homePanel");
+                // The home pane hides the masthead Now Playing chip (it shows the hero instead); use a pane that keeps it.
+                dashboard.setAttribute("data-room-blade", "queuePanel");
                 document.getElementById("updateBtn").textContent = "Update available";
                 document.getElementById("barTransferCount").textContent = "2 transfers";
                 document.getElementById("barTransferProgress").textContent = "12 MB/s";
+                document.getElementById("barNowTitle").textContent = "A deliberately long currently playing title to exercise truncation";
             }""")
-            for width in (320, 390, 560, 760, 1024, 1440):
+            for width in (320, 360, 361, 390, 559, 560, 561, 759, 760, 761, 1024, 1099, 1100, 1440, 1920):
                 page.set_viewport_size({"width": width, "height": 900})
-                for update, transfer in ((False, False), (True, False), (False, True), (True, True)):
-                    page.evaluate("""([update, transfer]) => {
+                for state in range(8):
+                    update, transfer, playing = (bool(state & bit) for bit in (1, 2, 4))
+                    page.evaluate("""([update, transfer, playing]) => {
                         document.getElementById("updateBtn").hidden = !update;
                         document.getElementById("barTransfers").hidden = !transfer;
-                    }""", [update, transfer])
+                        document.getElementById("barNow").hidden = !playing;
+                    }""", [update, transfer, playing])
                     result = page.locator("#appBar").evaluate("""bar => {
                         const rect = node => {
                             const r = node.getBoundingClientRect();
@@ -214,9 +218,20 @@ def test_bold_room_masthead_preserves_visible_controls_at_phone_and_desktop_widt
                         };
                         const mark = bar.querySelector(".site-mark");
                         const title = bar.querySelector("h1");
-                        const visible = [...bar.querySelectorAll(".site-mark,h1,#scVersion,#homeButton,#updateBtn,#barTransfers")]
+                        const visible = [...bar.querySelectorAll(".site-mark,h1,#scVersion,.site-tagline,#homeButton,#updateBtn,#barTransfers,#barNow")]
                             .filter(n => !n.hidden && getComputedStyle(n).display !== "none");
+                        const tagline = bar.querySelector(".site-tagline");
+                        const text = document.createRange();
+                        text.selectNodeContents(tagline);
                         return {bar:rect(bar), mark:rect(mark), title:rect(title),
+                                taglineText:tagline.textContent,
+                                home:rect(bar.querySelector("#homeButton")),
+                                now:rect(bar.querySelector("#barNow")),
+                                taglineLines:[...text.getClientRects()].map(r=>({
+                                    left:r.left,right:r.right,top:r.top,bottom:r.bottom})),
+                                pageWidth:document.documentElement.scrollWidth,
+                                tagline:rect(bar.querySelector(".site-tagline")),
+                                taglineFont:parseFloat(getComputedStyle(bar.querySelector(".site-tagline")).fontSize),
                                 emblem:rect(mark.querySelector("svg")),
                                 weight:Number(getComputedStyle(title).fontWeight),
                                 font:parseFloat(getComputedStyle(title).fontSize),
@@ -225,7 +240,28 @@ def test_bold_room_masthead_preserves_visible_controls_at_phone_and_desktop_widt
                                 sticky:parseFloat(getComputedStyle(document.querySelector("#dashboard nav")).top),
                                 bodyWidth:document.documentElement.clientWidth};
                     }""")
-                    assert result["weight"] >= 800
+                    case = (scheme, width, update, transfer, playing)
+                    assert result["weight"] >= 800, case
+                    assert result["taglineText"] == "Media, Automatically", case
+                    assert result["taglineLines"], case
+                    assert result["pageWidth"] <= result["bodyWidth"] + 1, case
+                    for line in result["taglineLines"]:
+                        assert line["left"] >= result["tagline"]["left"] - 1, case
+                        assert line["right"] <= result["tagline"]["right"] + 1, case
+                        assert line["top"] >= result["bar"]["top"] - 1, case
+                        assert line["bottom"] <= result["bar"]["bottom"] + 1, case
+                    assert ("barNow" in result["visible"]) == (playing and not
+                            (width <= 760 and (update or transfer))), case
+                    if width <= 760 and playing and not (update or transfer):
+                        assert abs(result["home"]["top"] - result["mark"]["top"]) <= 8, case
+                        assert result["now"]["top"] >= result["home"]["bottom"] - 1, case
+                    if width > 960 or (width > 760 and not (update or transfer)):
+                        assert abs(result["bar"]["height"] - 55) <= 1, case
+                    assert result["taglineFont"] < result["font"]
+                    assert result["tagline"]["left"] >= result["title"]["right"] - 1
+                    assert result["tagline"]["width"] > 0
+                    assert result["tagline"]["top"] >= result["bar"]["top"] - 1
+                    assert result["tagline"]["bottom"] <= result["bar"]["bottom"] + 1
                     # Desktop is the slim 55 px bar (#6850); narrow widths keep the touch layout.
                     assert result["mark"]["width"] >= (40 if width > 760 else 44)
                     assert result["emblem"]["width"] >= (32 if width > 760 else 34)
@@ -237,14 +273,14 @@ def test_bold_room_masthead_preserves_visible_controls_at_phone_and_desktop_widt
                     for box in result["boxes"]:
                         assert box["width"] > 0 and box["height"] > 0
                         assert box["left"] >= -1 and box["right"] <= result["bodyWidth"] + 1
-                        assert box["top"] >= result["bar"]["top"] - 1
-                        assert box["bottom"] <= result["bar"]["bottom"] + 1
+                        assert box["top"] >= result["bar"]["top"] - 1, (case, box, result["bar"])
+                        assert box["bottom"] <= result["bar"]["bottom"] + 1, (case, box, result["bar"])
                     for i, box in enumerate(result["boxes"]):
                         for other in result["boxes"][i+1:]:
                             assert (box["right"] <= other["left"] + 1
                                     or other["right"] <= box["left"] + 1
                                     or box["bottom"] <= other["top"] + 1
-                                    or other["bottom"] <= box["top"] + 1)
+                                    or other["bottom"] <= box["top"] + 1), (case, box, other)
             context.close()
         finally:
             browser.close()

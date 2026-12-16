@@ -93,7 +93,9 @@ def test_grant_stands_by_and_resumes_on_verified_release(remote):
     assert remote.poll()
     remote.lease = (None, None)  # unavailable is not proof of release
     assert remote.poll()
-    remote.lease = ("e" * 40, {"holder": h.recipient(request), "expires": 0})
+    remote.lease = ("e" * 40, {"holder": h.recipient(request), "expires": 1100})
+    assert remote.poll()  # a changed ref with a live lease is still owned
+    remote.lease = ("f" * 40, {"holder": h.recipient(request), "expires": 0})
     assert not remote.poll()
     assert remote.calls.count("transfer") == 1
 
@@ -141,3 +143,28 @@ def test_scan_budget_defers_without_mutation(remote):
         (remote.box.directory / str(n)).touch()
     assert not remote.poll()
     assert remote.calls == []
+
+
+def test_malformed_depth_does_not_starve_valid_promotion_request(remote, monkeypatch):
+    import json
+
+    bad = b'{"mac":"invalid","payload":[]}'
+    path = remote.box.directory / ("0" * 32 + ".request.json")
+    path.write_bytes(bad)
+    path.chmod(0o600)
+    request = {**h.make_request("d" * 40, remote.base, clock=remote.clock),
+               "request_id": "1" * 32}
+    remote.box.submit(request)
+    real_loads = json.loads
+
+    def loads(raw, *args, **kwargs):
+        if raw == bad:
+            raise RecursionError("decoder nesting budget")
+        return real_loads(raw, *args, **kwargs)
+
+    monkeypatch.setattr(json, "loads", loads)
+    assert remote.poll()
+    assert remote.calls.count("transfer") == 1
+    assert remote.box.read_ack(request, read_lease=remote.read_lease,
+                               read_base=remote.read_base)
+    assert not (remote.box.directory / ("0" * 32 + ".claim.json")).exists()

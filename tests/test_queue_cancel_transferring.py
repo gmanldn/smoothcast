@@ -4,6 +4,10 @@ The web queue showed in-flight uploads and link downloads as pinned rows with on
 status chip and a meter, so a mid-transfer item could not be cancelled where it was
 seen. These tests drive the real page script under Node with a minimal DOM, and the
 real link worker/process runner for the backend halves.
+
+The page-script half depends on the interrupted-row rendering in ``src/portal_page_js.py``
+(user-cancelled rows drop, interrupted rows stay retryable), so a snapshot needs those source
+fixes together with this test.
 """
 from __future__ import annotations
 
@@ -65,14 +69,14 @@ def _script():
     return source[source.index("let queueLinkJobs=[]"):source.index("function playbackFeedback(")] + stub
 
 
-def _node(checks: str) -> None:
+def _check_node(checks: str) -> None:
     if not shutil.which("node"):
         pytest.skip("Node.js needed for the headless JS contract")
     subprocess.run(["node", "-"], input=DOM + _script() + checks, check=True, timeout=30, text=True)
 
 
 def test_transferring_link_row_has_cancel_that_says_cancelling_then_goes():
-    _node("""
+    _check_node("""
 (async()=>{
   const job={id:"abc",title:"Clip",stage:"downloading",received:5,total:10,can_cancel:true};
   queueLinkJobs=[job];paintIncoming();
@@ -94,7 +98,7 @@ def test_transferring_link_row_has_cancel_that_says_cancelling_then_goes():
 
 
 def test_failed_link_cancel_is_explained_and_can_be_retried():
-    _node("""
+    _check_node("""
 (async()=>{
   queueLinkJobs=[{id:"abc",title:"Clip",stage:"resolving",can_cancel:true}];paintIncoming();
   const stop=queue.children[0].children[1].children[1];
@@ -107,7 +111,7 @@ def test_failed_link_cancel_is_explained_and_can_be_retried():
 
 
 def test_queue_keeps_failed_download_and_explains_what_to_retry():
-    _node("""
+    _check_node("""
 (async()=>{
   const job={id:"abc",kind:"youtube",title:"Clip",stage:"resolving"};
   queueLinkJobs=[job];paintIncoming();
@@ -127,7 +131,7 @@ def test_queue_keeps_failed_download_and_explains_what_to_retry():
 
 
 def test_own_upload_row_cancels_through_the_upload_flow_but_foreign_and_cast_rows_do_not():
-    _node("""
+    _check_node("""
 const id1="a".repeat(24),id2="b".repeat(24),id3="c".repeat(24);
 localUploads=[{name:"mine.mp4",size:100,received:10,stage:"receiving",transferId:id1}];
 serverTransfers=[
@@ -376,8 +380,11 @@ def test_full_page_pending_link_cancel_survives_progress_repaints_and_polls():
   assert.equal(btn.textContent,"Cancelling\u2026");assert.equal(btn.disabled,true,"reply must not re-enable it");
   poll([job({received:80,cancelling:true})]);
   assert.equal(btn.textContent,"Cancelling\u2026");assert.equal(btn.disabled,true);
-  poll([job({stage:"cancelled",can_cancel:false,can_retry:true})]);
-  assert.equal(run("queueElement.children.length"),0,"row must go once cancelled");
+  poll([job({stage:"cancelled",can_cancel:false,can_retry:true,interrupted:false})]);
+  assert.equal(run("queueElement.children.length"),0,"a user-cancelled row must disappear");
+  poll([job({stage:"cancelled",can_cancel:false,can_retry:true,interrupted:true})]);
+  assert.equal(run("queueElement.children.length"),1,"an interrupted retryable row must remain visible");
+  assert.equal(stop().textContent,"Retry");
   poll([job({stage:"pending",can_cancel:true,can_retry:false,received:0})]);   // retried: same id
   assert.equal(stop().textContent,"Cancel");assert.equal(stop().disabled,false,"retry inherited a stale cancel");
   stop().listeners.click();await tick();
@@ -391,3 +398,47 @@ def test_full_page_pending_link_cancel_survives_progress_repaints_and_polls():
 """
     program = "const SOURCE=" + __import__("json").dumps(source) + ";\n" + prelude + checks
     subprocess.run(["node", "-"], input=program, check=True, timeout=60, text=True)
+
+
+def test_failed_row_has_retry_and_remove_and_blocks_cross_clicks():
+    _check_node("""
+(async()=>{
+  queueLinkJobs=[{id:"abc",kind:"youtube",title:"Clip",stage:"failed",can_retry:true,can_remove:true}];
+  paintIncoming();
+  const [chip,retry,remove]=queue.children[0].children[1].children;
+  assert.equal(chip.textContent,"Failed");
+  assert.equal(retry.hidden,false);assert.equal(retry.textContent,"Retry");
+  assert.equal(remove.hidden,false);assert.equal(remove.textContent,"Remove");
+  assert.equal(remove.getAttribute("aria-label"),"Remove failed download of Clip");
+  let resolve;postImpl=()=>new Promise(r=>{resolve=r});
+  const done=remove.click();
+  assert.equal(remove.textContent,"Removing…");assert.equal(retry.disabled,true);
+  retry.click();remove.click();
+  assert.deepEqual(posts,[["/api/link-jobs/remove",{id:"abc"}]]);
+  resolve({message:"Failed download removed"});await done;
+  queueLinkJobs=[];paintIncoming();assert.equal(queue.children.length,0);
+  queueLinkJobs=[{id:"def",title:"Foreign",stage:"failed",can_retry:false,can_remove:false}];
+  paintIncoming();
+  assert.equal(queue.children[0].children[1].children[1].hidden,true);
+  assert.equal(queue.children[0].children[1].children[2].hidden,true);
+})().catch(e=>{console.error(e);process.exitCode=1});
+""")
+
+
+def test_failed_row_remove_error_restores_both_actions():
+    _check_node("""
+(async()=>{
+  queueLinkJobs=[{id:"abc",title:"Clip",stage:"failed",can_retry:true,can_remove:true}];
+  paintIncoming();
+  const [,retry,remove]=queue.children[0].children[1].children;
+  postImpl=async()=>{throw Error("Failed to save")};
+  await remove.click();
+  assert.equal(els.queueFeedback.textContent,"Failed to save");
+  assert.equal(remove.disabled,false);assert.equal(retry.disabled,false);
+  assert.equal(remove.textContent,"Remove");
+  postImpl=async()=>({message:"Retry accepted"});
+  await retry.click();
+  assert.equal(remove.disabled,true);
+  assert.deepEqual(posts,[["/api/link-jobs/remove",{id:"abc"}],["/api/link-jobs/retry",{id:"abc"}]]);
+})().catch(e=>{console.error(e);process.exitCode=1});
+""")

@@ -237,11 +237,12 @@ HOST_CONTROLS: dict[str, HostControl] = {
     "audio_sync_ms": {
         "group": "Audio",
         "title": "Default lip-sync delay",
-        "description": "Planned default sound delay in ms (-5000 to 5000) for new "
-                       "casts; positive delays the sound, 0 means no delay.",
+        "description": "Default sound delay in ms (-5000 to 5000) for new casts. "
+                       "A saved per-film delay takes precedence; positive delays sound, "
+                       "negative brings it earlier, and 0 adds no default delay.",
         "kind": "number", "default": 0.0,
         "min": -5000.0, "max": 5000.0, "step": 50.0, "unit": "ms",
-        "apply_timing": "Applies to a later cast once encoder support lands; saved only: not yet applied.",
+        "apply_timing": "Applies to the next cast or encoder restart unless that film has a saved delay.",
     },
     "music_autogain": {
         "group": "Audio",
@@ -356,11 +357,11 @@ HOST_CONTROLS: dict[str, HostControl] = {
     },
     "external_title_duration_lookup": {
         "group": "Shared room",
-        "title": "Look up external media details",
+        "title": "Look up media details and artwork",
         "description": "Sends a receiver-reported title and, for songs, artist and album, plus any year or episode to fixed Apple, TVmaze and Wikidata catalogues for exact-match release year, runtime, genres, synopsis and verified information links. "
-                       "Approved artwork uses the existing safe image resolver. Cached and receiver-reported details still work when off. Never sends stream URLs or private paths; IMDb ratings are not scraped.",
+                       "For local and mesh video, sends only a recognised film title/year or series/episode identity for artwork. No private paths, file bytes or stream URLs are sent. Turn off to disable catalogue artwork lookup; local artwork remains available. IMDb ratings are not scraped.",
         "kind": "boolean", "default": True,
-        "apply_timing": "Applies to the next external stream.",
+        "apply_timing": "Applies to media artwork and the next external stream.",
     },
     "burn_subs": {
         "group": "Captions",

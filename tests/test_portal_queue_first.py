@@ -156,8 +156,8 @@ def test_find_and_now_playing_have_exclusive_full_width_blades():
             '#dashboard[data-room-blade]>#meshPanel'
             '{grid-column:1/-1}') in html
     assert '#dashboard[data-room-blade]>#queuePanel{grid-column:1/-1}' in html
-    assert 'id="findHeading" tabindex="-1"' in html
-    assert 'id="roomSettingsHeading" tabindex="-1"' in html
+    assert 'id="findHeading" class="pane-title" tabindex="-1"' in html
+    assert 'id="roomSettingsHeading" class="pane-title" tabindex="-1"' in html
     assert 'id="localLiveHeading" tabindex="-1"' in html
     assert 'syncRoomBlade();\n    lastNavigatedHash=location.hash;\n    window.scrollTo' in html
     if not shutil.which("node"):
@@ -248,7 +248,9 @@ def test_queue_workspace_consolidates_controls_without_losing_routes():
                     "transferJourney", "transferRate", "transferEta", "transferTech",
                     "linkInput", "linkSubmit", "openFindEntry"):
         assert control in page.ids
-    assert page.ids["openUploadEntry"]["href"] == "#uploadCard"
+    assert page.ids["openUploadEntry"]["aria-controls"] == "queueAddDialog"
+    assert page.ids["openUploadEntry"]["aria-haspopup"] == "dialog"
+    assert page.ids["queueAddNext"]["href"] == "#uploadCard"
     assert page.ids["openLinkAcquisition"]["href"] == "#linkAcquisition"
     assert page.ids["openFindEntry"]["href"] == "#findPanel"
     assert page.ids["queueAddToolbar"]["aria-labelledby"] == "contributeHeading"
@@ -272,7 +274,7 @@ def test_queue_feedback_has_no_idle_approval_message():
 def test_queue_adaptive_detail_has_all_contribution_routes():
     page = Layout()
     page.feed(portal._HTML)
-    for ident, target in (("openUploadEntry", "#uploadCard"), ("queueAddNext", "#uploadCard"),
+    for ident, target in (("queueAddNext", "#uploadCard"),
                           ("openLinkAcquisition", "#linkAcquisition"), ("openFindEntry", "#findPanel"),
                           ("queueShareFolder", "#hostFolders")):
         assert page.ids[ident]["href"] == target
@@ -287,3 +289,14 @@ def test_idle_queue_review_is_hidden_until_media_selection():
     assert '#uploadCard[data-review="idle"]>:is(#videoFile,#uploadSelectionHint,#uploadSelectionSummary,.toggle,.actions){display:none}' in portal._HTML
     assert "card.dataset.review=files.length||pendingUpload||batchFiles||uploading" in portal._HTML
     assert 'document.querySelector("#queueHelp .help-body")' in portal._HTML
+
+
+def test_queue_rows_have_lighter_masthead_blue_in_both_states():
+    html = portal._HTML
+    # Check the final shared row rules, not just a token elsewhere in the page.
+    assert ('#queuePanel #queue>.queue-item,#queuePanel #queue>.queue-item:first-child,'
+            '#queuePanel #queue>.queue-item:last-child{border-color:var(--info);'
+            'background:color-mix(in srgb,var(--info) 26%,var(--input))}') in html
+    assert ('#queuePanel #queue>.queue-item[data-expanded="true"]{border-left:3px solid var(--info);'
+            'background:color-mix(in srgb,var(--info) 30%,var(--input))}') in html
+    assert '#queuePanel #queue>.queue-item.now{border-left:3px solid var(--accent)}' in html

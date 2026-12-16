@@ -20,8 +20,10 @@ import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "src"), str(ROOT / "tests")]
-import visual_diff  # noqa: E402
+sys.path[:0] = [str(ROOT / "src"), str(ROOT / "tests"), str(ROOT / "scripts")]
+import visual_diff
+import visual_audio_reference
+import visual_baseline_integrity
 
 BASELINES = ROOT / "tests" / "visual_baselines"
 CONTRACT = ROOT / "tests" / "visual_contract.json"
@@ -34,7 +36,8 @@ def contract():
 def room_names():
     rules = contract()
     return tuple(f"web-{width}px-{theme}-{pane}"
-                 for width in rules["widths"] for theme in rules["themes"] for pane in rules["panes"])
+                 for width in rules["widths"] for theme in rules["themes"] for pane in rules["panes"]) + tuple(
+                     scenario[-1] for scenario in visual_audio_reference.scenarios())
 QUEUE = (("Sintel", "video", 888), ("Tears of Steel", "video", 734), ("Saturday night mix", "audio", 2710))
 FREEZE_CSS = "*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important}"
 
@@ -110,6 +113,10 @@ def pixel_review_required(baselines: Path, rules: dict) -> bool:
         raise ValueError("invalid visual baseline review status")
     # Deleting every PNG cannot disable an already-approved comparison.
     return status == "approved" or any(baselines.glob("*.png"))
+
+
+def verify_reviewed_baselines() -> None:
+    visual_baseline_integrity.verify(BASELINES, contract()["pixel_baseline_status"], room_names())
 
 
 class _StaticUploads:
@@ -210,6 +217,7 @@ def render_web(out: Path) -> None:
                             assert not errors, errors
                         finally:
                             ctx.close()
+                visual_audio_reference.capture(browser, rig, out, FREEZE_CSS)
             finally:
                 browser.close()
     finally:
@@ -223,6 +231,8 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     if args.out.resolve().is_relative_to(BASELINES.resolve()):
         ap.error("output must not overwrite reviewed baselines")
+    if not args.capture:
+        verify_reviewed_baselines()
     render_web(args.out)
     if args.capture:
         print(f"captured candidate images in {args.out}; pixel comparison UNVERIFIED")

@@ -1,8 +1,6 @@
-"""Delete a mesh-cached upload copy when its upload is deleted (#5547).
+"""Delete mesh-cached uploads (#5547); defer in-use or inaccessible copies.
 
-A copy the queue or playback still uses is never pulled: its key is remembered
-(bounded) and ``sweep`` deletes it once the use has ended, called whenever the
-queue is durably saved. No timers or polling.
+Bounded pending keys are retried on durable queue saves, without polling.
 """
 from __future__ import annotations
 
@@ -67,34 +65,35 @@ def unremember(server, key: str | None) -> None:
 
 
 def _remove(server, key: str | None) -> tuple[int, bool]:
-    """(copies removed, whether a copy is still in use or its use is unknown)."""
+    """(copies removed, whether deletion still needs a later attempt)."""
     directory = cache_dir_for(server)
     if directory is None or fingerprint.valid_key(key) is None:
         return 0, False
     held = _in_use(server)
-    removed, busy = 0, held is None
-    if held is not None:
-        try:
-            for path in directory.glob(key[3:] + ".*"):  # type: ignore[index]
-                if path.name.endswith(".part"):
-                    continue
+    if held is None:
+        return 0, True
+    removed, busy = 0, False
+    try:
+        for path in directory.iterdir():
+            if not path.name.startswith(key[3:] + ".") or path.name.endswith(".part"):  # type: ignore[index]
+                continue
+            try:
                 if os.path.realpath(path) in held:
                     busy = True
                     continue
                 path.unlink(missing_ok=True)
                 removed += 1
-        except OSError:
-            pass
+            except OSError:
+                busy = True  # a temporarily inaccessible copy is still owed
+    except FileNotFoundError:
+        pass  # the cache directory is absent
+    except OSError:
+        busy = True  # enumeration failed; absence was not established
     return removed, busy
 
 
 def forget(server, key: str | None) -> int:
-    """Remove this computer's cached copies of ``key``; returns how many went.
-
-    A copy the queue or playback still uses (or whose use cannot be read) is
-    never pulled; its key is remembered and ``sweep`` deletes it once the use
-    ends.
-    """
+    """Remove idle local copies; remember in-use or inaccessible copies for sweep."""
     removed, busy = _remove(server, key)
     if busy:
         remember(server, key)  # type: ignore[arg-type]

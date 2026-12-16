@@ -7,6 +7,8 @@ from __future__ import annotations
 from collections.abc import Callable
 
 import guest_messages
+import link_acquisition
+import native_youtube
 import portal_cast_upload
 import portal_dispatch
 import portal_host_ops
@@ -93,6 +95,37 @@ class HeadlessOpsMixin:
                 raise PortalRequestError(503, "The room could not accept this media. Retry shortly.")
         self.selected_index = self.queue.index(path)
 
+    def youtube_queue_enabled(self) -> bool:
+        return (not self._closing and self.queue_delivery_authorised
+                and self.cfg.get("portal_link_youtube") is True
+                and getattr(self.owner.bound_port(), "NATIVE_YOUTUBE", False) is True)
+
+    def _queue_youtube(self, payload: dict) -> str:
+        if not self.youtube_queue_enabled():
+            raise PortalRequestError(409, "Select a compatible Cast TV and enable YouTube in room settings.")
+        try:
+            source = link_acquisition.parse_link(payload.get("url"))
+        except link_acquisition.LinkError as exc:
+            raise PortalRequestError(exc.status, exc.message) from None
+        if source.kind != "youtube":
+            raise PortalRequestError(400, "Choose a single YouTube video.")
+        item = native_youtube.item(source.identity)
+        controller = PortalQueueController(self)
+        if item not in self.queue:
+            title = payload.get("title")
+            title = (title.strip() if isinstance(title, str) and len(title) <= 120
+                     and all(c.isprintable() for c in title) else "")
+            controller._portal_note_display_name(item, title or "YouTube video")
+            position, revision = controller._portal_next_position({
+                "placement": "next", "queue_revision": controller._portal_observe_queue()})
+            controller._portal_enqueue_contributed(item, controller._portal_contributor(payload),
+                                                  "youtube", position=position, expected_revision=revision)
+        if item not in self.queue:
+            raise PortalRequestError(503, "The room could not accept this video. Retry shortly.")
+        if self.on_queue_delivery is not None and not self.on_queue_delivery(item):
+            raise PortalRequestError(503, "Queue recovery is not saved yet. Retry shortly.")
+        return "Queued next for YouTube playback on the selected TV."
+
     def _portal_handle(self, operation: str, payload: dict) -> object:
         if self._closing:
             raise PortalRequestError(503, "SmoothCast is shutting down")
@@ -100,6 +133,16 @@ class HeadlessOpsMixin:
         server = getattr(self._portal, "server", None)
         if key is not None and (server is None or not server.session_key_active(key)):
             raise PortalRequestError(401, guest_messages.ACCESS_REMOVED)
+        if operation in {"queue_youtube", "youtube_watch"}:
+            if key is None:
+                raise PortalRequestError(401, guest_messages.ACCESS_REMOVED)
+            if operation == "queue_youtube":
+                return self._queue_youtube(payload)
+            index = PortalQueueController(self)._portal_queue_index(payload.get("id"))
+            video = native_youtube.video_id(self.queue[index])
+            if video is None:
+                raise PortalRequestError(404, "That YouTube video is no longer queued.")
+            return native_youtube.watch_url(video)
         if operation in {"settings_read", "settings_update", "room_rename"}:
             portal_host_ops.require_host(server, key, portal_host_ops.HOST_ONLY_SETTINGS)
             if operation == "settings_read":

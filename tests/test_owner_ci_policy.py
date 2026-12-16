@@ -202,12 +202,58 @@ class OwnerCIPolicyTests(unittest.TestCase):
         self.assertIn("  pull_request:", events)
         self.assertIn("  push:", events)
         for path in ("src/portal.py", "src/portal_room.py",
-                     "src/portal_commands.py", "src/portal_uploads.py"):
+                     "src/portal_commands.py", "src/portal_uploads.py",
+                     "tests/test_owner_ci_policy.py"):
             self.assertIn(f"      - '{path}'", events)
         self.assertNotIn("src/design_tokens.py", events)
         self.assertNotIn("gtk-portal-smoke", text)
         self.assertNotIn("Xvfb", text)
         self.assertIn("  cancel-in-progress: true", text)
+
+    def test_portal_named_evidence_comes_from_the_existing_exact_checkout(self):
+        import shlex
+        try:
+            import yaml
+        except ModuleNotFoundError:  # the stdlib-only Fast syntax lane; full regressions install PyYAML
+            self.skipTest("PyYAML is not installed in the stdlib-only fast lane")
+
+        job = yaml.safe_load(workflow("portal-security.yml"))["jobs"]["portal-security"]
+        steps = job["steps"]
+        test_step, = [step for step in steps if step.get("id") == "portal_tests"]
+        args = shlex.split(test_step["run"])
+        self.assertEqual(args[:3], ["python", "-m", "pytest"])
+        self.assertIn("--junitxml=portal-results.xml", args)
+        self.assertIn("tests/test_ring1_mock_torrent.py", args)
+        self.assertIn("tests/test_portal_link_clarity.py", args)
+        node, = [step for step in steps if step.get("name") == "Require Node for the acquisition UI contract"]
+        self.assertEqual(node["run"], "node --version")
+        self.assertLess(steps.index(node), steps.index(test_step))
+        events = triggers(workflow("portal-security.yml"))
+        self.assertIn("      - 'src/portal_page_js.py'", events)
+        self.assertIn("      - 'tests/test_portal_link_clarity.py'", events)
+        self.assertEqual(sum("python -m pytest" in step.get("run", "") for step in steps), 1)
+        bind, = [step for step in steps if step.get("name") == "Bind portal evidence to the actual tested checkout"]
+        upload, = [step for step in steps if step.get("name") == "Preserve named portal test evidence"]
+        condition = "always() && (steps.portal_tests.outcome == 'success' || steps.portal_tests.outcome == 'failure')"
+        self.assertEqual(bind["if"], condition)
+        self.assertEqual(bind["id"], "portal_evidence")
+        self.assertEqual(upload["if"], condition + " && steps.portal_evidence.outcome == 'success'")
+        self.assertEqual(bind["run"], "python3 scripts/ci/portal_receipt.py")
+        clear, = [step for step in steps if step.get("name") == "Clear prior portal receipts"]
+        self.assertEqual(shlex.split(clear["run"]), ["rm", "-f", "--", "portal-results.xml",
+                                                    "portal-identity.txt", "portal-results.sha256"])
+        self.assertLess(steps.index(clear), steps.index(test_step))
+        self.assertLess(steps.index(test_step), steps.index(bind))
+        self.assertLess(steps.index(bind), steps.index(upload))
+        self.assertIn("tests/test_portal_receipt_contract.py", args)
+        for path in ("scripts/ci/portal_receipt.py", "scripts/ci/closure_evidence.py",
+                     "tests/test_portal_receipt_contract.py"):
+            self.assertIn(f"      - '{path}'", events)
+        self.assertIn("${{ github.sha }}", upload["with"]["name"])
+        self.assertIn("${{ github.run_attempt }}", upload["with"]["name"])
+        self.assertEqual(set(upload["with"]["path"].split()),
+                         {"portal-results.xml", "portal-identity.txt", "portal-results.sha256"})
+        self.assertEqual(upload["with"]["if-no-files-found"], "error")
 
     def test_deferred_checks_batch_develop_without_writing_main(self):
         text = workflow("deferred-health.yml")

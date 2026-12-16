@@ -38,9 +38,54 @@ def test_early_warning_set_is_the_ship_gate_and_stays_small_and_static():
         assert not imports & {"playwright", "selenium", "requests"}, f"{rel} is not an early-warning (static) test"
 
 
+def test_fast_gate_retains_masthead_and_pane_category_guard():
+    assert "tests/test_brand_tagline.py" in fast_gate.EARLY_WARNING_TESTS
+
+
 def test_fast_gate_covers_known_import_cycle_escape():
     # #6365/#6368: do not defer the static dependency graph to promotion.
     assert "tests/test_module_import_graph.py" in fast_gate.EARLY_WARNING_TESTS
+
+
+def test_fast_gate_covers_mock_torrent_find_and_queue_contract():
+    assert "tests/test_ring1_mock_torrent.py" in fast_gate.EARLY_WARNING_TESTS
+
+
+def test_fast_gate_retains_queue_action_category_contract():
+    assert "tests/test_ring1_queue_actions.py" in fast_gate.EARLY_WARNING_TESTS
+
+
+def test_fast_gate_covers_pr_test_retention_guard():
+    assert "tests/test_pr_test_retention.py" in fast_gate.EARLY_WARNING_TESTS
+
+
+def test_fast_gate_retains_agent_guide_context_budget_guard():
+    assert "tests/test_agent_context.py" in fast_gate.EARLY_WARNING_TESTS
+
+
+def test_fast_gate_retains_episode_artwork_contract():
+    assert "tests/test_ring1_episode_art.py" in fast_gate.EARLY_WARNING_TESTS
+
+
+def test_fast_gate_retains_track_clock_contract():
+    assert "tests/test_av_track_choice.py" in fast_gate.EARLY_WARNING_TESTS
+
+
+def test_fast_gate_retains_current_audio_meter_window_contract():
+    assert "tests/test_live_levels.py" in fast_gate.EARLY_WARNING_TESTS
+
+
+def test_fast_gate_retains_local_soundtrack_handover_contract():
+    assert "tests/test_local_soundtrack_switch_5030.py" in fast_gate.EARLY_WARNING_TESTS
+
+
+def test_fast_gate_retains_host_identity_category_contract():
+    assert "tests/test_ring1_host_identity.py" in fast_gate.EARLY_WARNING_TESTS
+
+
+def test_fast_gate_covers_snapshot_browser_wait_and_guest_copy_regressions():
+    expected = {"tests/test_fixed_sleep_ratchet.py", "tests/test_guest_copy_plain_words.py"}
+    assert expected <= set(fast_gate.EARLY_WARNING_TESTS)
 
 
 def test_ship_runs_only_the_early_warning_set_plus_the_authors_own_files(tmp_path):

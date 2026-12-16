@@ -209,7 +209,7 @@ def panel_html() -> str:
     """Render Video controls from the host catalogue, with one real source of truth."""
     return STYLE + (
         '<section id="videoPanel" aria-labelledby="videoHeading">'
-        '<div class="room-heading"><h2 id="videoHeading" tabindex="-1">Video</h2></div>'
+        '<div class="room-heading"><h2 id="videoHeading" class="pane-title" tabindex="-1">Video</h2></div>'
         '<p class="section-desc">Local picture tools and video delivery settings.</p>'
         + _local_console() +
         '<section class="video-adjustments" aria-labelledby="videoAdjustmentsHeading">'

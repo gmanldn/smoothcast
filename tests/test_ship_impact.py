@@ -170,3 +170,20 @@ def test_board_shows_pending_deferrals_and_that_consume_is_manual(tmp_path):
     line = bc.board_lines(ledger)[0]
     assert line.startswith("batch certification: 2 pending deferral(s), 1 with ship-UNVERIFIED files")
     assert "batch_certify.py reconcile-hosted" in line  # #3766: hosted evidence, no local pytest
+
+
+def test_ring1_document_guard_cannot_reuse_python_only_key(tmp_path):
+    repo = _git_repo(tmp_path)
+    guard = "tests/test_agent_context.py"
+    (repo / guard).write_text("from pathlib import Path\n")
+    guide = repo / "AGENTS.md"
+    guide.write_text("correct policy\n")
+    cache, idx = si._shared_cache(repo)
+    cache.record(guard, idx, True)
+    cache.save()
+    assert cache.hit(guard, idx)
+    guide.write_text("regressed policy\n")
+    cache, idx = si._shared_cache(repo)
+    assert cache.hit(guard, idx), "demonstrate the incomplete Python-only key"
+    assert si.reuse([guard], root=repo) == ([], [guard], "")
+    assert si.record_passes([guard], root=repo) == 0

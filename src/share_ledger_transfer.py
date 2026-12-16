@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 import secrets
 
+import share_ledger_revocations
 import share_ledger_text as ledger
 
 
@@ -11,9 +12,14 @@ def clean_fields(row: dict, upload_id: str) -> dict:
     """Sanitize transfer metadata while preserving pre-transfer ledger entries."""
     digest = row.get("source_digest")
     stat = row.get("verified_stat")
+    recipients = row.get("issued_to")
+    issued_to = sorted({node for node in recipients
+                        if isinstance(node, str) and re.fullmatch(r"[0-9a-f]{32}", node)})[:64] \
+        if isinstance(recipients, list) else []
     return {
         "storage_only": row.get("storage_only") is True,
         "source_digest": digest if isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest) else "",
+        **share_ledger_revocations.peer_fields(row),
         "storage_upload_id": (ledger._text(row.get("storage_upload_id"), 128)
                               or (upload_id if row.get("state") == "complete"
                                   and row.get("storage_only") is True else "")),
@@ -21,7 +27,35 @@ def clean_fields(row: dict, upload_id: str) -> dict:
         "verified_stat": ([int(value) for value in stat]
                           if isinstance(stat, list) and len(stat) == 3
                           and all(type(value) is int for value in stat) else None),
+        "issued_to": issued_to,
     }
+
+
+def record_recipient(owner, upload_id: str, node_id: str) -> bool:
+    """Durably remember a node before issuing it a room-media source ticket.
+
+    A ticket can produce a complete copy even if the transfer acknowledgement
+    is lost, so recipients are conservatively retained until revocation ack.
+    """
+    if not isinstance(node_id, str) or re.fullmatch(r"[0-9a-f]{32}", node_id) is None:
+        return False
+    with owner._lock:
+        entry = owner._entries.get(upload_id)
+        if (entry is None or not entry["storage_only"]
+                or entry["state"] not in {"complete", "not_local"}):
+            return False
+        issued = entry.setdefault("issued_to", [])
+        if node_id in issued:
+            return True
+        if len(issued) >= 64:
+            return False
+        entry["issued_to"] = sorted([*issued, node_id])
+        try:
+            owner._save(strict=True)
+        except OSError:
+            entry["issued_to"] = issued
+            return False
+        return True
 
 
 def load_tokens(owner, rows: object) -> None:
@@ -39,19 +73,10 @@ def prune_tokens(owner) -> None:
                            if upload_id in live}
 
 
-def note_peer_complete(owner, upload_id: str, verified_stat: tuple[int, int, int]) -> None:
-    """Record a peer SHA-verified file and its cheap mutation identity."""
-    if (not isinstance(verified_stat, tuple) or len(verified_stat) != 3
-            or any(type(value) is not int or value < 0 for value in verified_stat)):
-        raise ValueError("invalid verified file identity")
-    with owner._lock:
-        entry = owner._entries.get(upload_id)
-        if entry is None or not entry["storage_only"] or not entry["source_digest"]:
-            return
-        entry["peer_received"] = True
-        entry["verified_stat"] = list(verified_stat)
-        entry["state"], entry["updated_at"] = "complete", owner._clock()
-        owner._save(strict=True)
+def note_peer_complete(owner, upload_id: str, verified_stat: tuple[int, int, int],
+                       origin_node_id: str = "", origin_upload_id: str = "") -> bool:
+    return share_ledger_revocations.note_peer_complete(
+        owner, upload_id, verified_stat, origin_node_id, origin_upload_id)
 
 
 def note_not_local(owner, name: str, size: int, digest: str,

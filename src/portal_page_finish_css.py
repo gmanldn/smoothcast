@@ -1,5 +1,8 @@
 """Final shared branding, queue workspace and update presentation layers."""
 
+from portal_pane_identity_css import CSS as PANE_IDENTITY_CSS
+from portal_page_queue_finish_css import CSS as QUEUE_FINISH_CSS
+
 # Owner queue and update refinement (#4167); preserve pinned transfer rows.
 CSS = """
 #queuePanel #queue{gap:var(--sc-space-xs);border:0;margin:var(--sc-space-sm) 0}
@@ -14,12 +17,13 @@ CSS = """
 #queuePanel #queue>.queue-item:not(.pinned) .chip{justify-self:start}
 #queuePanel .queue-actions button[data-queue-action="remove"]{color:var(--danger);border-color:var(--line)}
 #queuePanel #queueFeedback{margin:var(--sc-space-xs) 0}
-@container queue-pane (min-width:820px){#queuePanel #queue>.queue-item:not(.pinned){grid-template-columns:minmax(0,1fr) auto}#queuePanel #queue>.queue-item:not(.pinned) .queue-actions{max-width:26rem}}
+@container queue-pane (min-width:820px){#queuePanel #queue>.queue-item:not(.pinned){grid-template-columns:minmax(0,1fr) auto}#queuePanel #queue>.queue-item:not(.pinned) .queue-actions{max-width:none}}
 @container queue-pane (max-width:819px){#queuePanel #queue>.queue-item:not(.pinned){grid-template-columns:minmax(0,1fr)}#queuePanel #queue>.queue-item:not(.pinned) .queue-actions{justify-content:flex-start;padding-left:0}}
 
 #queuePanel .queue-add-meta{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:var(--sc-space-xs);min-width:0}
 #queuePanel #queueCount{font-size:.82rem;font-weight:650;font-variant-numeric:tabular-nums}
 #queuePanel #queueCount:empty{display:none}
+#queuePanel:has(#queueHeading:focus-visible) #queue{outline:3px solid var(--focus);outline-offset:2px}
 #queuePanel [data-queue-id]>div:first-child{grid-template-columns:44px 2.4rem minmax(0,1fr);column-gap:6px}
 #queuePanel [data-queue-id]>div:first-child>strong,#queuePanel [data-queue-id]>div:first-child>.muted,#queuePanel [data-queue-id]>div:first-child>.chip{grid-column:3}
 #queuePanel [data-queue-id] .queue-position{grid-column:2;grid-row:1/3;align-self:center;justify-self:center;margin:0;padding:2px 3px;background:none;font-weight:650;font-size:.8rem}
@@ -141,6 +145,7 @@ CSS += r"""
 #queuePanel .queue-facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,8.5rem),1fr));gap:var(--sc-space-sm);margin:0;min-height:0;overflow:hidden}
 #queuePanel .queue-facts>div{min-width:0;border-top:var(--hair);padding:var(--sc-space-xs) 0;overflow-wrap:anywhere}
 #queuePanel .queue-facts dt{color:var(--muted);font-size:.75rem;font-weight:600}
+@media(prefers-color-scheme:light){#queuePanel .queue-facts dt{color:var(--text)}}
 #queuePanel .queue-facts dd{margin:0;font-size:.88rem;font-weight:650;font-variant-numeric:tabular-nums}
 #queuePanel #queue>.queue-item.pinned progress{height:6px;margin:0}
 #queuePanel #queue>.queue-item:focus-visible{outline:2px solid var(--focus)}
@@ -398,13 +403,6 @@ CSS += r"""
   box-sizing:border-box;min-height:44px;padding:0 var(--sc-space-xs);
   font-size:.8rem;line-height:1.1;white-space:normal;text-wrap:balance;
 }
-#dashboard #homePanel #playback #quickCastCard #identifyExternal{
-  background:var(--input);color:var(--text);border:var(--hair);
-  border-radius:var(--sc-radius-md);font-weight:650;box-shadow:none;
-}
-#dashboard #homePanel #playback #quickCastCard #identifyExternal:hover:not(:disabled):not([aria-disabled="true"]){
-  background:var(--input);border-color:var(--line);filter:none;
-}
 @media(max-width:480px){
  #dashboard :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action]){font-size:.8rem;line-height:1.1}
 }
@@ -429,20 +427,23 @@ CSS += r"""
   padding:var(--sc-space-sm) 0;border:0;background:none;box-shadow:none
 }
 #dashboard #roomIdentityPrefix{flex:none;font-size:1rem;font-weight:400;color:var(--on-nav);white-space:nowrap}
-/* The room name itself carries the highlight: bold letters with a soft green glow, no box. */
-#dashboard #homePanel #homeHeading{margin:0;min-width:0;font-size:clamp(1.15rem,2.8vw,1.75rem);font-weight:850;line-height:1.2;overflow-wrap:anywhere;
-  color:var(--text);text-shadow:0 0 1px var(--room-glow),0 0 6px var(--room-glow),0 0 14px color-mix(in srgb,var(--room-glow) 55%,transparent)}
-/* Keep screen-reader heading focus on join/navigation without painting a box around static text.
-   The interactive rename link retains its own visible keyboard focus indicator. */
-#dashboard #homePanel #homeHeading:focus{outline:none}
-/* Static pane headings are programmatic landmarks, not interactive controls. */
-#dashboard>section h2[tabindex="-1"]:focus{outline:none}
+# Shared title typography applied last. Keep the Live geometry.
+#dashboard #homePanel #homeHeading{margin:0;min-width:0;line-height:1.2;overflow-wrap:anywhere}
+/* One pane-title style: the Live room name is the reference. Every pane header and the
+   navigation labels (smaller) share this weight, colour and glow; only the size differs. */
+:root{--pane-title-glow:0 0 1px var(--room-glow),0 0 6px var(--room-glow),0 0 14px color-mix(in srgb,var(--room-glow) 55%,transparent)}
+#dashboard h2.pane-title{margin:0;min-width:0;font-size:clamp(1.15rem,2.4vw,1.55rem);font-weight:850;line-height:1.2;letter-spacing:normal;text-transform:none;overflow-wrap:anywhere;
+  color:var(--text);text-shadow:var(--pane-title-glow)}
+#dashboard section>.room-heading h2.pane-title{margin:0}
+/* Programmatic headings stay unboxed; the rename link keeps its visible keyboard focus. */
+#dashboard #homePanel #homeHeading:focus,#dashboard>section h2[tabindex="-1"]:focus,#dashboard h2.pane-title:focus{outline:none}
 #dashboard #roomRenameLink{position:absolute;inset:0;display:block;border-radius:inherit;cursor:pointer;text-decoration:none}
 #dashboard #roomRenameLink[hidden]{display:none}
 #dashboard #roomRenameLink:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
 #dashboard #homePanel .home-lead{min-width:0;overflow-wrap:anywhere}
 @media(prefers-contrast:more),(forced-colors:active){
- #dashboard #homePanel #homeHeading{text-shadow:none;text-decoration:underline;text-underline-offset:.2em}
+ #dashboard h2.pane-title,#dashboard nav a{text-shadow:none}
+ #dashboard h2.pane-title{text-decoration:underline;text-underline-offset:.2em}
 }
 """
 
@@ -472,17 +473,44 @@ CSS += r"""
  main:has(#dashboard:not([hidden])){padding-inline-start:calc(136px + clamp(var(--sc-space-md),2vw,28px))}
  #dashboard>nav{position:fixed;top:var(--bar-h);inset-inline-start:0;bottom:0;z-index:20;box-sizing:border-box;width:136px;max-width:136px;margin:0;display:flex;flex-direction:column;flex-wrap:nowrap;align-items:stretch;gap:var(--sc-space-xs);padding:var(--sc-space-sm);overflow-x:hidden;overflow-y:auto;border-radius:0;border-width:0 1px 0 0}
  #dashboard>nav a{flex:1 0 44px;justify-content:flex-start;align-items:center;min-height:44px;padding:var(--sc-space-xs) var(--sc-space-sm);font-size:1rem;white-space:normal;overflow-wrap:anywhere}
+ #dashboard>nav .sc-rail-toggle{display:flex;flex:none;align-items:center;justify-content:flex-start;gap:var(--sc-space-sm);min-width:0;min-height:44px;padding:var(--sc-space-xs) var(--sc-space-sm);border:1px solid var(--line);border-radius:var(--sc-radius-sm);background:var(--card);color:var(--text);font:inherit;cursor:pointer}
+ #dashboard>nav .sc-rail-toggle:hover{border-color:var(--nav-active);background:var(--nav-hover)}
+ #dashboard>nav .sc-rail-toggle:focus-visible{outline:3px solid var(--focus);outline-offset:1px}
+ #dashboard>nav .sc-nav-icon{width:1.12em;height:1.12em;flex:none}
+ #dashboard[data-room-rail-collapsed="true"]>nav{width:56px;max-width:56px;padding-inline:6px}
+ #dashboard[data-room-rail-collapsed="true"]>nav a,#dashboard[data-room-rail-collapsed="true"]>nav .sc-rail-toggle{justify-content:center;padding-inline:0}
+ #dashboard[data-room-rail-collapsed="true"]>nav .sc-nav-label{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+ main:has(#dashboard[data-room-rail-collapsed="true"]:not([hidden])){padding-inline-start:calc(56px + clamp(var(--sc-space-md),2vw,28px))}
 }
+@media(max-width:1099px){#dashboard>nav .sc-rail-toggle{display:none}}
 """
 
 # Queue consolidation: shared masthead blue, one framed list, no duplicate monitor.
 CSS += r"""
 #queuePanel #queue{border:2px solid var(--info);border-radius:var(--sc-radius-md);padding:var(--sc-space-sm);background:color-mix(in srgb,var(--info) 4%,var(--card))}
-#queuePanel #queue>.queue-item,#queuePanel #queue>.queue-item:first-child,#queuePanel #queue>.queue-item:last-child{border-color:var(--info);background:color-mix(in srgb,var(--info) 13%,var(--input))}
-#queuePanel #queue>.queue-item[data-expanded="true"]{border-left:3px solid var(--info);background:color-mix(in srgb,var(--info) 17%,var(--input))}
+#queuePanel #queue>.queue-item,#queuePanel #queue>.queue-item:first-child,#queuePanel #queue>.queue-item:last-child{border-color:var(--info);background:color-mix(in srgb,var(--info) 26%,var(--input))}
+#queuePanel #queue>.queue-item[data-expanded="true"]{border-left:3px solid var(--info);background:color-mix(in srgb,var(--info) 30%,var(--input))}
 #queuePanel #queue>.queue-item[aria-current="true"],#queuePanel #queue>.queue-item.now{border-left:3px solid var(--accent)}
 #queuePanel #queue>.queue-item.incoming{border-style:dashed}
 #queuePanel #queueTransferDiagnostics[hidden]{display:none!important}
 #queuePanel #queueContribution>details>summary{font-weight:750;color:var(--text);border:1px solid var(--pane-rule);border-radius:var(--sc-radius-sm);padding-inline:var(--sc-space-sm)}
 #queuePanel #queue .queue-facts dd{white-space:pre-line}
+/* The blue-tinted rows lower the backdrop luminance: keep the danger text at AA (4.5:1) in light theme. */
+#queuePanel #queue .queue-actions button[data-queue-action="remove"]{color:light-dark(color-mix(in srgb,var(--danger) 72%,black),var(--danger))}
 """
+
+# Shared pane typography after every layout and queue style.
+CSS += PANE_IDENTITY_CSS
+
+
+# Navigation labels wear the same title style, smaller, so every button keeps its size.
+CSS += r"""
+#dashboard nav a{font-size:1.05rem;font-weight:850;letter-spacing:normal;color:var(--text);text-shadow:var(--pane-title-glow)}
+#dashboard nav a:hover,#dashboard nav a[aria-current="page"]{color:var(--text);font-weight:850}
+@media(max-width:760px){#dashboard nav a{font-size:1rem}}
+@media(prefers-contrast:more){#dashboard nav a{text-shadow:none}}
+@media(forced-colors:active){#dashboard nav a{text-shadow:none;color:CanvasText}}
+"""
+
+# Final queue layer retains the exact owner-approved cascade order.
+CSS += QUEUE_FINISH_CSS

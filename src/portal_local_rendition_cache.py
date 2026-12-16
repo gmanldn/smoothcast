@@ -14,7 +14,7 @@ at most an unreferenced job directory, reclaimed on the next start.
 """
 from __future__ import annotations
 
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from contextlib import contextmanager
 from dataclasses import dataclass
 import hashlib
@@ -211,14 +211,14 @@ class RenditionCache:
     def _restore_manifest(self):
         """Adopt verified outputs in LRU order, then bound what a restart retains."""
         recorded = self._read_manifest()
-        adopted: OrderedDict = OrderedDict()
-        referenced = set()
-        for key, record in recorded.items():
-            entry = self._restore(key, record)
-            if entry is None:
-                continue
-            adopted[key] = entry
-            referenced.add(entry.path.parent.name)
+        adopted: OrderedDict = OrderedDict(
+            (key, entry) for key, record in recorded.items()
+            if (entry := self._restore(key, record)) is not None)
+        # One physical job directory must belong to exactly one cache key.
+        owners = Counter(entry.path.parent.name.casefold() for entry in adopted.values())
+        adopted = OrderedDict((key, entry) for key, entry in adopted.items()
+                              if owners[entry.path.parent.name.casefold()] == 1)
+        referenced = {entry.path.parent.name for entry in adopted.values()}
         reclaimed = self._reclaim(referenced)
         self._entries = adopted
         if not recorded and not adopted and not reclaimed:

@@ -48,7 +48,7 @@ def _eventually(page, check, what, seconds=5.0):
             pass
         if waited >= seconds:
             raise AssertionError(what)
-        page.wait_for_timeout(50)
+        page.evaluate("() => new Promise((done) => setTimeout(done, 50))")  # poll step, not a fixed wait
         waited += 0.05
 
 
@@ -113,7 +113,7 @@ def test_every_numeric_slider_has_preview_bounds_step_and_single_commit(tab):  #
         _clear(page)
         slider.focus()
         slider.press("ArrowRight")
-        _eventually(page, lambda: abs(float(box.input_value()) - (low + 2 * step)) < 1e-4, key)
+        _eventually(page, lambda box=box, low=low, step=step: abs(float(box.input_value()) - (low + 2 * step)) < 1e-4, key)
         assert float(box.input_value()) == pytest.approx(low + 2 * step), key
         _saved(page, key, slider.input_value())
         # Typed number entry uses the very same host authority.

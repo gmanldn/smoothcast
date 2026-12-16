@@ -53,6 +53,45 @@ def test_invalid_setting_is_400_and_not_saved():
     assert err.value.status == 400 and saved == []
 
 
+def test_project_audio_and_caption_choices_use_one_validated_save():
+    cfg, saved, fx = _cfg(), [], _Recorder()
+    settings = {"mix": {"audio": "original", "audio_gain": 9},
+                "subtitle": {"preferred_subtitle_languages": ["en", "fr"]}}
+    values = portal_host_ops.settings_update(
+        cfg, {"settings": settings}, save=saved.append, effects=fx)
+    assert cfg["audio"] == "original" and cfg["audio_gain"] == 9
+    assert cfg["preferred_subtitle_languages"] == ["eng", "fra"]
+    assert len(saved) == 1 and saved[0] == cfg
+    assert values["audio"] == "original"
+    assert [call[0] for call in fx.calls] == ["widget", "widget", "widget", "saved"]
+
+
+@pytest.mark.parametrize("settings", [
+    {"mix": {"color_scheme": "force-light"}, "subtitle": {}},
+    {"mix": {"audio": "not-a-profile"}, "subtitle": {}},
+    {"mix": {}, "subtitle": {"storage_folder": "/tmp/secret"}},
+    {"mix": {"audio": "original"}},
+])
+def test_invalid_project_choices_do_not_mutate_or_save(settings):
+    cfg, saved = _cfg(), []
+    before = dict(cfg)
+    with pytest.raises(PortalRequestError) as err:
+        portal_host_ops.settings_update(cfg, {"settings": settings}, save=saved.append)
+    assert err.value.status == 400 and cfg == before and saved == []
+
+
+def test_project_choice_write_failure_leaves_host_config_unchanged():
+    cfg = _cfg()
+    before = dict(cfg)
+    def fail(_candidate):
+        raise OSError("disk full")
+    with pytest.raises(PortalRequestError) as err:
+        portal_host_ops.settings_update(
+            cfg, {"settings": {"mix": {"audio": "original"}, "subtitle": {}}},
+            save=fail)
+    assert err.value.status == 503 and cfg == before
+
+
 @pytest.mark.parametrize("server,key", [
     (None, "k"), (object(), "k"),
     (type("S", (), {"session_key_is_host": lambda self, k: False})(), "k"),

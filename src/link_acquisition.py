@@ -60,6 +60,9 @@ SEARCH_LIMIT = 10
 SEARCH_OUTPUT_LIMIT = 512 * 1024
 SEARCH_SECONDS = 20
 _SEARCH_SLOT = threading.BoundedSemaphore(1)
+# Distinct discovery sources must not starve each other; still one in-flight
+# request per source across all rooms, with existing time/output bounds.
+_MAGNET_SEARCH_SLOT = threading.BoundedSemaphore(1)
 # Live length resolution has its own bounded capacity; guest discovery cannot
 # starve the current playback metadata. All existing isolation gates still apply.
 _DURATION_SLOT = threading.BoundedSemaphore(1)
@@ -664,8 +667,8 @@ def _archive_search_command(launcher: str, curl: str, text: str, cancelled,
                             registry: magnet_sources.Registry | None = None,
                             policy: dict | None = None) -> list[dict]:
     """Search curated films and Archive under one admission slot and deadline."""
-    if not _SEARCH_SLOT.acquire(blocking=False):
-        raise LinkError(429, "External search is busy. Try again shortly.")
+    if not _MAGNET_SEARCH_SLOT.acquire(blocking=False):
+        raise LinkError(429, "Magnet search is busy. Try again shortly.")
     try:
         deadline = time.monotonic() + SEARCH_SECONDS
         results = []
@@ -714,7 +717,7 @@ def _archive_search_command(launcher: str, curl: str, text: str, cancelled,
             raise failure
         return list(unique.values())[:min(ARCHIVE_RESULT_LIMIT, policy["result_limit"])]
     finally:
-        _SEARCH_SLOT.release()
+        _MAGNET_SEARCH_SLOT.release()
 
 
 def _title_duration_result(query: tuple, fetch, cancelled, *, film_fallback=None) -> float | None:
@@ -1038,6 +1041,45 @@ class CommandProvider:
         if not self.search_available():
             raise LinkError(503, guest_messages.YOUTUBE_OFF)
         return _youtube_search_command(self.launcher, str(self.tools["youtube"]), text, cancelled)
+
+    def youtube_metadata(self, video_id: str, cancelled) -> dict | None:
+        """Exact public video display facts; no download or browser credentials."""
+        if not isinstance(video_id, str) or not VIDEO_ID.fullmatch(video_id) or cancelled():
+            return None
+        if self._read_only_verified("yt-dlp", self.tools["youtube"]):
+            try:
+                rows = _youtube_search_command(self.launcher, str(self.tools["youtube"]),
+                                               video_id, cancelled, exact_video=True)
+                if len(rows) == 1 and rows[0]["id"] == video_id and not cancelled():
+                    return rows[0]
+            except (LinkError, OSError, ValueError):
+                # Extraction can be blocked while public oEmbed still answers.
+                pass
+        if cancelled() or not self._read_only_verified("curl", self.archive_curl):
+            return None
+        try:
+            url = ("https://www.youtube.com/oembed?format=json&url="
+                   "https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3D" + video_id)
+            raw = _archive_fetch(self.launcher, str(self.archive_curl), url, 64 * 1024,
+                                 cancelled, time.monotonic() + 6)
+            data = json.loads(raw)
+            if (not isinstance(data, dict) or data.get("provider_name") != "YouTube"
+                    or data.get("type") != "video" or cancelled()):
+                return None
+            title = _search_label(data.get("title"), 200)
+            # Do not accept an oEmbed response naming a different thumbnail identity.
+            thumb = data.get("thumbnail_url")
+            if not isinstance(thumb, str) or thumb not in {
+                f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg",
+                f"https://i.ytimg.com/vi/{video_id}/sddefault.jpg",
+                f"https://i.ytimg.com/vi/{video_id}/maxresdefault.jpg",
+            }:
+                return None
+            return {"id": video_id, "title": title,
+                    "channel": _search_label(data.get("author_name"), 100),
+                    "duration": None} if title else None
+        except (LinkError, OSError, ValueError, RecursionError):
+            return None
 
     def youtube_duration(self, video_id: str, cancelled) -> float | None:
         """Exact public video metadata only, with the existing qualified sandbox."""
@@ -1423,9 +1465,9 @@ class _JobJournal:
                 interrupted, error = True, INTERRUPTED_MESSAGE
             elif stage not in TERMINAL:
                 stage = "failed"
-                error = "Interrupted by a room restart. Submit a new authorised request to retry."
+                error = "Interrupted by a room restart. Any room participant can retry or remove it."
             elif stage == "failed":
-                error = "Previous acquisition failed. Submit a new authorised request to retry."
+                error = "Previous acquisition failed. Any room participant can retry or remove it."
             job = _Job(ident, "", "", source, stage=stage, title=source.label, error=error,
                        interrupted=interrupted)
             size, digest, home = (record.get(k) for k in ("size", "sha256", "home"))
@@ -1574,8 +1616,13 @@ class LinkJobs:
                     return job.id
             return self._enqueue(owner, source, request)
 
+    @staticmethod
+    def _shared_failed(job):
+        """Failed room acquisitions are shared work, not private possessions."""
+        return job.stage == "failed"
+
     @update_admission.shared.wrap(_update_draining)
-    def retry(self, owner: str, job_id: object) -> str:
+    def retry(self, owner: str, job_id: object, *, host: bool = False) -> str:
         """One explicit retry of a failed/cancelled row; never a second download.
 
         The canonical source is already stored privately, so no raw URL is needed.
@@ -1589,13 +1636,54 @@ class LinkJobs:
             if self._journal_error:
                 raise LinkError(503, "The SmoothCast computer could not save the download. Try again shortly.")
             job = self._jobs.get(job_id) if isinstance(job_id, str) else None
-            if job is None or (job.owner != owner and not _adoptable(job)):
+            if job is None or (job.owner != owner and not _adoptable(job)
+                               and not self._shared_failed(job)):
                 raise LinkError(404, "That download is not available to retry.")
             if job.stage not in {"failed", "cancelled"}:
                 raise LinkError(409, "Only a failed or cancelled download can be retried.")
             if not self.capabilities().get(job.source.kind):
                 raise LinkError(503, guest_messages.LINK_DOWNLOADS_UNAVAILABLE)
-            return self._enqueue(owner, job.source, job.request)
+            # A stale retry click must not requeue a successfully superseding attempt.
+            if job.stage == "failed":
+                latest = next(j for j in reversed(self._jobs.values()) if j.source == job.source)
+                if latest.id != job.id:
+                    return latest.id
+            return self._enqueue(owner, job.source, job.request or "retry-" + job.id)
+
+    @update_admission.shared.wrap(_update_draining)
+    def remove_failed(self, owner: str, job_id: object, *, host: bool = False) -> None:
+        """Forget a failed receipt only; never touch files or accepted queue entries."""
+        if not self.owner_active(owner):
+            raise LinkError(401, guest_messages.ACCESS_REMOVED)
+        with self._lock:
+            if self._closed or self._journal_error:
+                raise LinkError(503, "The room cannot save download changes. Try again shortly.")
+            job = self._jobs.get(job_id) if isinstance(job_id, str) else None
+            if job is None or (job.owner != owner and not (host and not job.owner)
+                               and not self._shared_failed(job)):
+                raise LinkError(404, "That download is not available.")
+            if job.stage != "failed":
+                raise LinkError(409, "Only a failed download can be removed here.")
+            previous_jobs = self._jobs.copy()
+            previous_requests = self._requests.copy()
+            # Receipts are insertion-ordered; dismiss this failed attempt and
+            # its older failed predecessors, but never a newer attempt or
+            # a receipt recording successful/uncertain delivery.
+            dismissed = set()
+            for prior in self._jobs.values():
+                if prior.source == job.source and prior.stage == "failed":
+                    dismissed.add(prior.id)
+                if prior.id == job.id:
+                    break
+            for ident in dismissed:
+                del self._jobs[ident]
+            for key, value in tuple(self._requests.items()):
+                if value in dismissed:
+                    del self._requests[key]
+            if not self._save():
+                self._jobs, self._requests = previous_jobs, previous_requests
+                raise LinkError(503, "The failed download could not be removed. Try again shortly.")
+            self._revision += 1
 
     def _enqueue(self, owner: str, source: Source, request: str) -> str:
         """Caller holds _lock: create or join the one attempt for *source*."""
@@ -1850,7 +1938,21 @@ class LinkJobs:
             pass
         return None
 
-    def snapshot(self, owner=None):
+    def watch_url(self, owner: str, job_id: object) -> str:
+        """Explicit official-player handoff; never reveal sources in room snapshots."""
+        if not self.owner_active(owner):
+            raise LinkError(401, guest_messages.ACCESS_REMOVED)
+        with self._lock:
+            job = self._jobs.get(job_id) if isinstance(job_id, str) else None
+            if (self._closed or job is None or job.stage != "failed"
+                    or job.source.kind != "youtube" or not VIDEO_ID.fullmatch(job.source.identity)):
+                raise LinkError(404, "That YouTube playback link is no longer available.")
+            latest = next(j for j in reversed(self._jobs.values()) if j.source == job.source)
+            if latest.id != job.id:
+                raise LinkError(404, "That YouTube playback link is no longer available.")
+            return job.source.url
+
+    def snapshot(self, owner=None, *, host: bool = False):
         # Checked outside _lock: the session authority has its own lock.
         adopter = isinstance(owner, str) and bool(owner) and bool(self.owner_active(owner))
         with self._lock:
@@ -1863,9 +1965,12 @@ class LinkJobs:
                      "playable": j.playable, "tail_ready": j.tail_ready,
                      "executor": "room host", "interrupted": j.interrupted and j.stage == "cancelled",
                      "cancelling": j.cancel.is_set() and j.stage not in TERMINAL,
-                     "can_cancel": bool(j.owner) and j.owner == owner and j.stage not in TERMINAL | {"queueing"},
-                     "can_retry": bool(owner) and ((j.owner == owner and j.stage in {"failed", "cancelled"})
-                                                   or (adopter and _adoptable(j)))}
+                     "can_cancel": adopter and bool(j.owner) and j.owner == owner and j.stage not in TERMINAL | {"queueing"},
+                     "can_retry": adopter and ((j.owner == owner and j.stage in {"failed", "cancelled"})
+                                               or _adoptable(j) or self._shared_failed(j)),
+                     "can_remove": adopter and self._shared_failed(j),
+                     "can_watch": adopter and not self._closed and j.stage == "failed"
+                     and j.source.kind == "youtube" and latest_by_source[j.source] == j.id}
                     for j in self._jobs.values()]
 
     def revision(self):
@@ -1873,6 +1978,8 @@ class LinkJobs:
             return self._revision
 
     def cancel(self, owner, job_id):
+        if not self.owner_active(owner):
+            raise LinkError(401, guest_messages.ACCESS_REMOVED)
         with self._lock:
             job = self._jobs.get(job_id) if isinstance(job_id, str) else None
             if job is None or job.owner != owner:
@@ -1928,14 +2035,25 @@ def diagnostics_main(argv=None) -> int:
                         help="Attack-test the configured launcher (IPv4/IPv6 loopback, LAN, "
                              "cloud metadata, home, leftover processes); saves the result for "
                              "this launcher and its working engine files")
-    parser.add_argument("--setup", action="store_true",
-                        help="Install the reference launcher wrapper (Linux + bubblewrap) "
-                             "and attack-test it; never enables a provider by itself")
+    setup = parser.add_mutually_exclusive_group()
+    setup.add_argument("--setup", action="store_true",
+                       help="Install the reference launcher wrapper and attack-test it")
+    setup.add_argument("--setup-peer", action="store_true",
+                       help="Explicitly select the Linux rootless peer launcher and attack-test it")
+    setup.add_argument("--setup-http", action="store_true",
+                       help="Explicitly return to the HTTP-only reference launcher")
     args = parser.parse_args(argv)
     setup_note = None
-    if args.setup:
+    if args.setup or args.setup_peer or args.setup_http:
         import link_provision
-        ok, setup_note = link_provision.install()
+        if (args.setup_peer or args.setup_http) and os.environ.get("SMOOTHCAST_LINK_SANDBOX"):
+            print(json.dumps({"setup": "custom_launcher_configured",
+                              "repair": "Remove the explicit launcher override before selecting a bundled launcher."}))
+            return 1
+        if args.setup_peer or args.setup_http:
+            ok, setup_note = link_provision.install(peer=args.setup_peer)
+        else:
+            ok, setup_note = link_provision.install()
         if not ok:
             print(json.dumps({"setup": "unsupported_or_failed", "repair": setup_note}, indent=2))
             return 1
@@ -1967,31 +2085,33 @@ def diagnostics_main(argv=None) -> int:
     observed_engines = {}
     import link_sandbox_probe
     if provider.launcher:
-        for name, executable, flag in (
-                ("yt-dlp", provider.tools["youtube"], "--version"),
-                ("aria2c", provider.tools["magnet"], "--version"),
-                ("ffprobe", provider.probe, "-version"),
-                ("curl", provider.archive_curl, "--version")):
-            if executable is None:
-                engines[name] = "missing"
-                continue
-            before = link_sandbox_probe._identity(executable)
-            try:
-                result = subprocess.run([provider.launcher, executable, flag],
-                                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                        stderr=subprocess.DEVNULL, timeout=10, check=False)
-                after = link_sandbox_probe._identity(executable)
-                if result.returncode == 0 and before is not None and before == after:
-                    engines[name] = "executable"
-                    observed_engines[name] = before
-                elif result.returncode == 0:
-                    engines[name] = "changed_during_probe"
-                else:
-                    engines[name] = "launcher_refused"
-            except subprocess.TimeoutExpired:
-                engines[name] = "probe_timed_out"
-            except OSError:
-                engines[name] = "probe_failed"
+        # An isolation launcher treats cwd as its writable staging area.
+        with tempfile.TemporaryDirectory(prefix="smoothcast-engine-check-") as staging:
+            for name, executable, flag in (
+                    ("yt-dlp", provider.tools["youtube"], "--version"),
+                    ("aria2c", provider.tools["magnet"], "--version"),
+                    ("ffprobe", provider.probe, "-version"),
+                    ("curl", provider.archive_curl, "--version")):
+                if executable is None:
+                    engines[name] = "missing"
+                    continue
+                before = link_sandbox_probe._identity(executable)
+                try:
+                    result = subprocess.run([provider.launcher, executable, flag],
+                                            cwd=staging, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                            stderr=subprocess.DEVNULL, timeout=10, check=False)
+                    after = link_sandbox_probe._identity(executable)
+                    if result.returncode == 0 and before is not None and before == after:
+                        engines[name] = "executable"
+                        observed_engines[name] = before
+                    elif result.returncode == 0:
+                        engines[name] = "changed_during_probe"
+                    else:
+                        engines[name] = "launcher_refused"
+                except subprocess.TimeoutExpired:
+                    engines[name] = "probe_timed_out"
+                except OSError:
+                    engines[name] = "probe_failed"
     qualification = None
     qualification_saved = False
     if args.qualify:
@@ -2019,7 +2139,7 @@ def diagnostics_main(argv=None) -> int:
         "javascript_runtime_present": {
             name: bool(shutil.which(name)) for name in ("deno", "node", "qjs")},
         "notes": [
-            "No network or media acquisition was attempted.",
+            "No external media or live provider download was attempted.",
             "The YouTube engine may also need a compatible JavaScript runtime and local EJS package.",
             "Executable presence does not prove supported versions or functioning downloads.",
             "An owner-configured isolation launcher is required; use --qualify to attack-test it.",
@@ -2032,6 +2152,8 @@ def diagnostics_main(argv=None) -> int:
         return 1
     if args.qualify and provider.launcher and not qualification_saved:
         return 1
+    if args.setup_peer:
+        return 0 if provider._isolation_verified("magnet") else 1
     return 0 if ready and (args.tools_only or provider.launcher) else 1
 
 

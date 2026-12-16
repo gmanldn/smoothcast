@@ -1,0 +1,910 @@
+"""Ring1 acquisition action categories: real authority, real renderer, fake boundaries.
+
+One Node process exercises the production snapshot-to-DOM path. No browser, network,
+sleep, receiver or external acquisition. The expected table is independent of the
+implementation; the same category contract applies to YouTube and BitTorrent.
+"""
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+
+import pytest
+
+import link_acquisition as links
+from portal_page_js import JS
+from test_queue_cancel_transferring import DOM, _script
+
+OWNER = "owner"
+HOST = "host"
+GUEST = "guest"
+REVOKED = "revoked"
+SOURCES = [
+    "https://www.youtube.com/watch?v=abcdefghijk",
+    "magnet:?xt=urn:btih:" + "a" * 40,
+]
+
+# stage, recorded owner, current actor, host authority, interrupted,
+# expected server flags (Cancel, Retry, Remove), expected visible controls.
+CASES = [
+    ("pending", OWNER, OWNER, False, False, (True, False, False), ["Cancel"]),
+    ("resolving", OWNER, OWNER, False, False, (True, False, False), ["Cancel"]),
+    ("downloading", OWNER, OWNER, False, False, (True, False, False), ["Cancel"]),
+    ("verifying", OWNER, OWNER, False, False, (True, False, False), ["Cancel"]),
+    ("queueing", OWNER, OWNER, False, False, (False, False, False), []),
+    ("failed", OWNER, OWNER, False, False, (False, True, True), ["Retry", "Remove"]),
+    ("failed", OWNER, GUEST, False, False, (False, True, True), ["Retry", "Remove"]),
+    ("failed", OWNER, HOST, True, False, (False, True, True), ["Retry", "Remove"]),
+    ("failed", REVOKED, HOST, True, False, (False, True, True), ["Retry", "Remove"]),
+    ("failed", REVOKED, GUEST, False, False, (False, True, True), ["Retry", "Remove"]),
+    ("failed", REVOKED, REVOKED, True, False, (False, False, False), []),
+    ("downloading", REVOKED, HOST, True, False, (False, False, False), []),
+    ("delivery_uncertain", REVOKED, HOST, True, False, (False, False, False), []),
+    ("failed", "", HOST, True, False, (False, True, True), ["Retry", "Remove"]),
+    ("failed", "", GUEST, False, False, (False, True, True), ["Retry", "Remove"]),
+    ("failed", "", REVOKED, True, False, (False, False, False), []),
+    ("downloading", REVOKED, REVOKED, False, False, (False, False, False), []),
+    ("ready", OWNER, OWNER, False, False, (False, False, False), None),
+    ("delivery_uncertain", OWNER, OWNER, False, False, (False, False, False), []),
+    ("cancelled", OWNER, OWNER, False, False, (False, True, False), None),
+    ("cancelled", "", GUEST, False, True, (False, True, False), ["Retry"]),
+    ("cancelled", "", REVOKED, False, True, (False, False, False), None),
+]
+
+
+class Provider:
+    def capabilities(self):
+        return {"youtube": True, "magnet": True}
+
+    def acquire(self, *_args, **_kwargs):
+        pytest.fail("Ring1 attempted external acquisition")
+
+
+@pytest.fixture
+def room(tmp_path, monkeypatch):
+    delivered, scheduled = [], []
+    jobs = links.LinkJobs(tmp_path, Provider(), lambda *args: delivered.append(args),
+                          lambda owner: owner in {OWNER, HOST, GUEST})
+    monkeypatch.setattr(jobs, "_start_worker", scheduled.append)
+    try:
+        yield jobs, scheduled, delivered
+    finally:
+        jobs.close()
+
+
+def _seed(jobs, url, stage, owner, interrupted=False):
+    job = links._Job("a" * 24, owner, "fixture", links.parse_link(url),
+                     stage=stage, title="Fixture", interrupted=interrupted)
+    jobs._jobs.clear()
+    jobs._requests.clear()
+    jobs._jobs[job.id] = job
+    return job
+
+
+def _client_program():
+    start = JS.index("function renderLinkJobs(")
+    render = JS[start:JS.index("if(linkForm&&", start)]
+    return DOM + _script() + """
+let linkCapabilities={},linkOwnerEnabled=null,linkLocalPrerequisites=null,linkStorageAvailable=null,linkSignature="";
+const updateLinkControls=()=>{};
+""" + render
+
+
+def _run_client(checks, cases):
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js unavailable; queue UI contract is unverified")
+    program = _client_program() + "\nconst CASES=" + json.dumps(cases) + ";\n" + checks
+    result = subprocess.run([node, "-"], input=program, text=True, capture_output=True,
+                            check=True, timeout=60)  # node start-up alone can exceed 10 s on a loaded Windows runner
+    return json.loads(result.stdout)
+
+
+MATRIX = r"""
+const output=[];
+for(const fixture of CASES){
+  renderLinkJobs({link_jobs:[]});paintIncoming();
+  const snapshot=JSON.stringify(fixture);
+  renderLinkJobs({link_jobs:[fixture]});paintIncoming();
+  const row=queue.children[0];
+  const visible=row?row.children[1].children.filter(b=>b.tagName==="button"&&!b.hidden):[];
+  renderLinkJobs({link_jobs:[fixture]});paintIncoming();
+  output.push({actions:row?visible.map(b=>b.textContent):null,
+    identity:queue.children[0]===row,unchanged:JSON.stringify(fixture)===snapshot,
+    enabled:visible.every(b=>!b.disabled&&!!b.getAttribute("aria-label"))});
+}
+console.log(JSON.stringify(output));
+"""
+
+
+def _category_matrix(jobs):
+    for url in SOURCES:
+        for stage, owner, actor, host, interrupted, flags, controls in CASES:
+            _seed(jobs, url, stage, owner, interrupted)
+            yield jobs.snapshot(actor, host=host)[0], flags, controls
+
+
+def test_queue_server_authority_category_matrix(room):
+    jobs, scheduled, delivered = room
+    for row, flags, _controls in _category_matrix(jobs):
+        assert tuple(row[key] for key in ("can_cancel", "can_retry", "can_remove")) == flags
+    assert not scheduled and not delivered
+
+
+def test_queue_action_category_matrix(room):
+    jobs, scheduled, delivered = room
+    snapshots, expected = [], []
+    for row, _flags, controls in _category_matrix(jobs):
+        snapshots.append(row)
+        expected.append({"actions": controls, "identity": True, "unchanged": True, "enabled": True})
+    assert _run_client(MATRIX, snapshots) == expected
+    assert not scheduled and not delivered
+
+
+@pytest.mark.parametrize("url", SOURCES)
+@pytest.mark.parametrize("order", ["remove-first", "retry-first"])
+def test_failed_actions_have_real_mutation_and_no_duplicate_admission(room, url, order):
+    jobs, scheduled, delivered = room
+    job = _seed(jobs, url, "failed", "")
+    with pytest.raises(links.LinkError) as denied:
+        jobs.remove_failed(REVOKED, job.id)
+    assert denied.value.status == 401
+    with pytest.raises(links.LinkError) as denied:
+        jobs.retry(REVOKED, job.id)
+    assert denied.value.status == 401
+    if order == "remove-first":
+        jobs.remove_failed(GUEST, job.id)
+        with pytest.raises(links.LinkError) as missing:
+            jobs.retry(GUEST, job.id)
+        assert missing.value.status == 404
+        assert jobs.snapshot() == [] and not scheduled
+    else:
+        new = jobs.retry(GUEST, job.id)
+        assert jobs.retry(GUEST, job.id) == new
+        jobs.remove_failed(GUEST, job.id)
+        assert [(row["id"], row["stage"]) for row in jobs.snapshot()] == [(new, "pending")]
+        assert [entry.id for entry in scheduled] == [new]
+    assert not delivered
+
+
+def test_revoked_owner_cannot_cancel_even_before_transport_check(room):
+    jobs, scheduled, delivered = room
+    job = _seed(jobs, SOURCES[0], "downloading", REVOKED)
+    with pytest.raises(links.LinkError) as denied:
+        jobs.cancel(REVOKED, job.id)
+    assert denied.value.status == 401
+    assert not job.cancel.is_set() and job.stage == "downloading"
+    assert not scheduled and not delivered
+
+
+TRANSITIONS = r"""
+(async()=>{
+  const output=[];
+  for(const fixture of CASES){
+    for(const verb of ["retry","remove"]){
+      renderLinkJobs({link_jobs:[]});paintIncoming();
+      renderLinkJobs({link_jobs:[fixture]});paintIncoming();
+      const row=queue.children[0],buttons=row.children[1].children;
+      const button=buttons[verb==="retry"?1:2],other=buttons[verb==="retry"?2:1];
+      let reject;
+      postImpl=()=>new Promise((_,no)=>{reject=no});
+      const before=posts.length,done=button.click();
+      renderLinkJobs({link_jobs:[{...fixture,error:"New diagnostic"}]});paintIncoming();
+      const preserved=row===queue.children[0]&&button===row.children[1].children[verb==="retry"?1:2];
+      const blocked=button.disabled&&other.disabled;
+      other.click();button.click();
+      const requests=posts.slice(before);
+      reject(Error("Synthetic request failure"));await done;
+      const recovered=!button.disabled&&!other.disabled&&els.queueFeedback.textContent==="Synthetic request failure";
+      postImpl=async()=>({message:"Accepted"});
+      await button.click();
+      const success=posts.slice(before+1);
+      renderLinkJobs({link_jobs:[]});paintIncoming();
+      output.push({preserved,blocked,requests,recovered,success,gone:queue.children.length===0});
+    }
+  }
+  console.log(JSON.stringify(output));
+})().catch(error=>{console.error(error);process.exitCode=1});
+"""
+
+
+def test_queue_action_click_category_routes_polling_and_error_recovery(room):
+    jobs, scheduled, delivered = room
+    snapshots, expected = [], []
+    for url in SOURCES:
+        _seed(jobs, url, "failed", "")
+        row = jobs.snapshot(GUEST)[0]
+        snapshots.append(row)
+        for verb in ("retry", "remove"):
+            request = [["/api/link-jobs/" + verb, {"id": row["id"]}]]
+            expected.append({"preserved": True, "blocked": True, "requests": request,
+                             "recovered": True, "success": request, "gone": True})
+    assert _run_client(TRANSITIONS, snapshots) == expected
+    assert not scheduled and not delivered
+
+
+@pytest.mark.parametrize("url", SOURCES)
+@pytest.mark.parametrize("verb", ["retry", "remove_failed"])
+def test_host_recovers_failed_job_after_session_expiry(room, url, verb):
+    jobs, scheduled, delivered = room
+    job = _seed(jobs, url, "failed", OWNER)
+    action = getattr(jobs, verb)
+    for actor, host in [(HOST, True), (GUEST, False)]:
+        row = jobs.snapshot(actor, host=host)[0]
+        assert row["can_retry"] and row["can_remove"]
+    jobs.owner_active = lambda actor: actor in {HOST, GUEST}
+    for actor, host in [(HOST, True), (GUEST, False)]:
+        row = jobs.snapshot(actor, host=host)[0]
+        assert row["can_retry"] and row["can_remove"]
+    with pytest.raises(links.LinkError) as denied:
+        action(OWNER, job.id, host=True)
+    assert denied.value.status == 401
+    if verb == "retry":
+        new = action(GUEST, job.id)
+        assert [entry.id for entry in scheduled] == [new]
+        assert jobs._jobs[new].owner == GUEST
+        assert action(HOST, job.id, host=True) == new
+        assert len(scheduled) == 1
+    else:
+        action(GUEST, job.id)
+        assert jobs.snapshot() == [] and not scheduled
+    assert not delivered
+
+
+@pytest.mark.parametrize("url", SOURCES)
+@pytest.mark.parametrize("stage", ["downloading", "queueing", "delivery_uncertain", "ready", "cancelled"])
+def test_host_recovery_does_not_extend_beyond_failed_receipts(room, url, stage):
+    jobs, scheduled, delivered = room
+    job = _seed(jobs, url, stage, REVOKED)
+    row = jobs.snapshot(HOST, host=True)[0]
+    assert not any(row[k] for k in ("can_cancel", "can_retry", "can_remove"))
+    for action in (jobs.retry, jobs.remove_failed, jobs.cancel):
+        kwargs = {} if action == jobs.cancel else {"host": True}
+        with pytest.raises(links.LinkError) as denied:
+            action(HOST, job.id, **kwargs)
+        assert denied.value.status == 404
+    assert jobs._jobs[job.id].stage == stage and not scheduled and not delivered
+
+
+LIFETIME = r"""
+(async()=>{
+  const output=[];
+  for(const pair of CASES){
+    const [a,b]=pair;
+    const row=id=>queue.children.find(r=>r.dataset.incomingId==="j"+id);
+    const controls=id=>row(id).children[1].children.slice(1);
+    const visible=id=>controls(id).filter(n=>!n.hidden).map(n=>n.textContent);
+    const poll=jobs=>{renderLinkJobs({link_jobs:jobs});paintIncoming()};
+    poll([]);
+    poll([{...a,stage:"downloading",can_cancel:true,can_retry:false,can_remove:false},b]);
+    const first=row(a.id),second=row(b.id),[retry,remove]=controls(a.id);
+    const initial=[visible(a.id),visible(b.id)];
+    poll([b,a]);
+    const failed=[visible(a.id),visible(b.id)];
+    const reordered=queue.children[0]===second&&queue.children[1]===first
+      &&controls(a.id)[0]===retry&&controls(a.id)[1]===remove;
+    poll([b,{...a,can_retry:false,can_remove:false}]);
+    const denied=visible(a.id);
+    const before=posts.length;
+    retry.click();remove.click();
+    const hiddenCannotPost=posts.length===before;
+    poll([a,b]);poll([a,b]);
+    const recovered=visible(a.id);
+    const stable=first===row(a.id)&&second===row(b.id)&&controls(a.id)[1]===remove;
+    const enabled=controls(a.id).every(n=>!n.disabled);
+    postImpl=async()=>({message:"Accepted"});
+    await controls(b.id)[0].click();
+    await controls(a.id)[1].click();
+    const routes=posts.slice(before);
+    poll([{...b,superseded:true},a]);
+    const supersededGone=!row(b.id);
+    poll([]);
+    const cleared=queue.children.length===0;
+    poll([a,b]);
+    const rebuilt=[visible(a.id),visible(b.id)];
+    const fresh=first!==row(a.id)&&second!==row(b.id)
+      &&[...controls(a.id),...controls(b.id)].every(n=>!n.disabled);
+    output.push({initial,failed,reordered,denied,hiddenCannotPost,recovered,stable,
+      enabled,routes,supersededGone,cleared,rebuilt,fresh});
+  }
+  console.log(JSON.stringify(output));
+})().catch(error=>{console.error(error);process.exitCode=1});
+"""
+
+
+def test_queue_actions_survive_state_authority_reorder_and_reconstruction():
+    cases, expected = [], []
+    both = ["Retry", "Remove"]
+    for first, second in [("youtube", "magnet"), ("magnet", "youtube")]:
+        a = {"id": "a" * 24, "kind": first, "title": "Same title", "stage": "failed",
+             "can_retry": True, "can_remove": True, "can_cancel": False}
+        b = {**a, "id": "b" * 24, "kind": second}
+        cases.append([a, b])
+        expected.append({
+            "initial": [["Cancel"], both], "failed": [both, both], "reordered": True,
+            "denied": [], "hiddenCannotPost": True, "recovered": both, "stable": True,
+            "enabled": True, "routes": [["/api/link-jobs/retry", {"id": b["id"]}],
+                                       ["/api/link-jobs/remove", {"id": a["id"]}]],
+            "supersededGone": True, "cleared": True, "rebuilt": [both, both], "fresh": True,
+        })
+    assert _run_client(LIFETIME, cases) == expected
+
+
+# Exercise the real transport as well as the renderer: mocking post() itself
+# would never detect the missing deadline on an acquisition action subroute.
+ACQUISITION_TIMEOUTS = r"""
+let timeoutMode="headers",timers=new Map(),nextTimer=0,refreshes=0;
+const stalePage=false,csrf="fixture-session",clientHeaders={};
+const setTimeout=(fn,ms)=>{timers.set(++nextTimer,{fn,ms});return nextTimer};
+const clearTimeout=id=>timers.delete(id);
+const fetch=async(path,options)=>{
+  posts.push([path,JSON.parse(options.body)]);
+  assert.equal(options.headers["X-CSRF-Token"],csrf);
+  assert.ok(options.signal,"every acquisition action needs a deadline");
+  const hanging=()=>new Promise((_,reject)=>{
+    options.signal.addEventListener("abort",()=>reject(Error("aborted")),{once:true});
+  });
+  if(timeoutMode==="headers")return hanging();
+  if(timeoutMode==="body")return {ok:true,json:hanging};
+  return {ok:true,json:async()=>({message:"Accepted"})};
+};
+async function expire(){
+  await Promise.resolve();await Promise.resolve();
+  assert.equal(timers.size,1);
+  const timer=[...timers.values()][0];
+  assert.equal(timer.ms,10000);
+  timer.fn();
+}
+(async()=>{
+  const output=[];
+  for(const kind of ["youtube","magnet"]){
+    for(const mode of ["headers","body"]){
+      timeoutMode=mode;
+      const body={url:"synthetic-"+kind,request_id:"same-request"};
+      const before=posts.length;
+      const pending=post("/api/link-jobs",body);
+      const rejected=assert.rejects(pending,/check Queue.*may have succeeded/i);
+      await expire();await rejected;
+      assert.equal(timers.size,0);
+      assert.deepEqual(posts.slice(before),[["/api/link-jobs",body]]);
+      timeoutMode="ok";await post("/api/link-jobs",body);
+      assert.deepEqual(posts.slice(before),[["/api/link-jobs",body],["/api/link-jobs",body]]);
+      assert.equal(timers.size,0);
+      output.push([kind,mode,"start"]);
+      for(const verb of ["cancel","retry","remove"]){
+        timeoutMode=mode;
+        const id="a".repeat(24),failed=verb!=="cancel";
+        const job={id,kind,title:"Fixture",stage:failed?"failed":"downloading",
+          can_cancel:!failed,can_retry:failed,can_remove:failed};
+        const poll=jobs=>{renderLinkJobs({link_jobs:jobs});paintIncoming()};
+        poll([]);poll([job]);
+        const row=queue.children[0],buttons=row.children[1].children;
+        const button=buttons[verb==="remove"?2:1],count=posts.length,refreshCount=refreshes;
+        assert.equal(button.hidden,false);
+        const action=button.click();
+        assert.equal(button.disabled,true);
+        button.click();
+        if(failed){assert.ok(buttons[1].disabled&&buttons[2].disabled);buttons[verb==="remove"?1:2].click()}
+        await expire();await action;
+        assert.equal(timers.size,0);
+        assert.equal(refreshes,refreshCount+1);
+        assert.equal(row,queue.children[0]);
+        assert.equal(button.disabled,false);
+        if(failed)assert.ok(!buttons[1].disabled&&!buttons[2].disabled);
+        assert.match(els.queueFeedback.textContent,/check Queue.*may have succeeded/i);
+        assert.deepEqual(posts.slice(count),[["/api/link-jobs/"+verb,{id}]]);
+        // A late authoritative status can confirm the mutation without replay.
+        poll([]);assert.equal(queue.children.length,0);
+        assert.equal(posts.length,count+1);
+        output.push([kind,mode,verb]);
+      }
+    }
+  }
+  console.log(JSON.stringify(output));
+})().catch(error=>{console.error(error);process.exitCode=1});
+"""
+
+
+def test_acquisition_action_family_times_out_and_releases_real_queue_controls():
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js unavailable; transport UI contract is unverified")
+    start = JS.index("async function post(path,body){")
+    transport = JS[start:JS.index("\nconst keepScreenOn=", start)]
+    fake_post = "async function post(path,body){posts.push([path,body]);return postImpl(path,body)}"
+    program = _client_program()
+    assert program.count(fake_post) == 1
+    assert program.count("async function refresh(){}") == 1
+    program = program.replace(fake_post, transport).replace(
+        "async function refresh(){}", "async function refresh(){refreshes++}")
+    result = subprocess.run([node, "-"], input=program + ACQUISITION_TIMEOUTS,
+                            text=True, capture_output=True, check=True, timeout=10)
+    assert json.loads(result.stdout) == [
+        [kind, mode, verb] for kind in ("youtube", "magnet")
+        for mode in ("headers", "body") for verb in ("start", "cancel", "retry", "remove")]
+
+
+# Independent product-level oracle: never derive expected guest permissions
+# from the current route table (that would bless accidental host-only changes).
+@pytest.mark.parametrize("method,path", [
+    ("GET", "/api/status"), ("GET", "/api/events"), ("GET", "/api/search"),
+    ("GET", "/api/libraries"), ("GET", "/api/media/item1"),
+    ("GET", "/api/mesh"), ("GET", "/api/network"),
+    ("GET", "/api/screens"), ("POST", "/api/screens/abcdef01/command"),
+    ("POST", "/api/action"), ("POST", "/api/pool"),
+    ("POST", "/api/mix-projects"), ("POST", "/api/profile"),
+    ("POST", "/api/share"), ("POST", "/api/share/pull"),
+    ("POST", "/api/uploads"), ("POST", "/api/uploads/target"),
+    ("PUT", "/api/uploads/fixture"), ("DELETE", "/api/uploads/fixture"),
+    ("POST", "/api/uploads/fixture/complete"),
+    ("POST", "/api/link-jobs"), ("POST", "/api/link-jobs/cancel"),
+    ("POST", "/api/link-jobs/retry"), ("POST", "/api/link-jobs/remove"),
+    ("POST", "/api/search/youtube"), ("POST", "/api/search/magnets"),
+    ("POST", "/api/receivers"),
+])
+def test_default_guest_shared_routes_do_not_require_host(method, path):
+    import api_spec
+    import room_policy
+
+    required = api_spec.required_capability(path, method)
+    assert required is not None, (method, path, "must remain authenticated")
+    assert required in room_policy.capabilities_for("house_guest"), (method, path)
+    assert required != "room:host"
+
+
+def test_participant_moderation_remains_host_only():
+    import api_spec
+    import room_policy
+
+    required = api_spec.required_capability("/api/room/access", "POST")
+    assert required == "room:host"
+    for preset in room_policy.PRESETS:
+        assert required not in room_policy.capabilities_for(preset)
+
+
+INFLIGHT_SNAPSHOT_LOSS = r"""
+(async()=>{
+  const output=[];
+  for(const fixture of CASES){
+    const {kind,verb,loss}=fixture,id="a".repeat(24);
+    const job={id,kind,title:"Fixture",stage:verb==="cancel"?"downloading":"failed",
+      can_cancel:verb==="cancel",can_retry:verb!=="cancel",can_remove:verb!=="cancel"};
+    const poll=jobs=>{renderLinkJobs({link_jobs:jobs});paintIncoming()};
+    const actions=()=>queue.children[0].children[1].children.slice(1);
+    const visible=()=>actions().filter(b=>!b.hidden);
+    poll([]);poll([job]);
+    let reject;
+    postImpl=()=>new Promise((_,no)=>{reject=no});
+    const before=posts.length,done=actions()[verb==="remove"?1:0].click();
+    const inFlightBefore=visible().every(b=>b.disabled);
+    if(loss==="missing")poll([]);
+    else poll([{...job,can_retry:false,can_remove:false,can_cancel:false}]);
+    poll([job]);
+    const restored=visible(),fenced=restored.length>0&&restored.every(b=>b.disabled);
+    for(const button of restored)button.click();
+    // Even a direct action call may not bypass the renderer's disabled state.
+    const competing=actOnQueueLink({id,verb:verb==="remove"?"retry":"remove"});
+    const requests=posts.slice(before);
+    if(requests.length!==1||!fenced)throw Error("Duplicate or unfenced acquisition action");
+    reject(Error("Synthetic lost response"));await done;await competing;
+    const enabled=visible().length>0&&visible().every(b=>!b.disabled);
+    postImpl=async()=>({message:"Accepted"});
+    await actions()[verb==="remove"?1:0].click();
+    poll([]);
+    output.push({inFlightBefore,fenced,requests,enabled,
+      retried:posts.slice(before+1),gone:queue.children.length===0});
+  }
+  console.log(JSON.stringify(output));
+})().catch(error=>{console.error(error);process.exitCode=1});
+"""
+
+
+def test_inflight_queue_action_fence_survives_snapshot_loss_and_permission_changes():
+    fixtures, expected = [], []
+    for kind in ("youtube", "magnet"):
+        for verb in ("cancel", "retry", "remove"):
+            for loss in ("missing", "permission"):
+                fixtures.append({"kind": kind, "verb": verb, "loss": loss})
+                request = [["/api/link-jobs/" + verb, {"id": "a" * 24}]]
+                expected.append({"inFlightBefore": True, "fenced": True, "requests": request,
+                                 "enabled": True, "retried": request, "gone": True})
+    assert _run_client(INFLIGHT_SNAPSHOT_LOSS, fixtures) == expected
+
+
+@pytest.mark.parametrize("url", SOURCES)
+@pytest.mark.parametrize("target", ["latest", "stale"])
+@pytest.mark.parametrize("save_ok", [True, False])
+def test_remove_failed_chain_never_resurrects_superseded_receipts(room, url, target, save_ok, monkeypatch):
+    jobs, scheduled, delivered = room
+    source = links.parse_link(url)
+    other = links.parse_link(next(candidate for candidate in SOURCES if candidate != url))
+    # Explicit insertion order is the attempt history, not the lexical ID.
+    history = [
+        ("f", source, "failed"),
+        ("b", other, "failed"),
+        ("e", source, "ready"),
+        ("d", source, "failed"),
+        ("c", source, "delivery_uncertain"),
+        ("a", source, "failed"),
+    ]
+    for char, identity, stage in history:
+        job = links._Job(char * 24, OWNER, "request-" + char, identity,
+                         stage=stage, title="Identical title")
+        jobs._jobs[job.id] = job
+        jobs._remember_request(OWNER, job.request, job.id)
+        jobs._remember_request(GUEST, job.request, job.id)
+    selected = ("a" if target == "latest" else "d") * 24
+    before = list(jobs._jobs)
+    requests = dict(jobs._requests)
+    before_revision = jobs.revision()
+    before_visible = [row["id"] for row in jobs.snapshot(GUEST)
+                      if row["stage"] == "failed" and not row["superseded"]]
+    assert before_visible == ["b" * 24, "a" * 24]
+    assert jobs._save()
+    calls = []
+    save = jobs._save
+
+    def save_once():
+        calls.append(tuple(jobs._jobs))
+        return save() if save_ok else False
+
+    monkeypatch.setattr(jobs, "_save", save_once)
+    if save_ok:
+        jobs.remove_failed(GUEST, selected)
+        expected = [char * 24 for char in ("bec" if target == "latest" else "beca")]
+        assert list(jobs._jobs) == expected
+        assert jobs.revision() == before_revision + 1
+        assert calls == [tuple(expected)]
+        assert dict(jobs._requests) == {key: value for key, value in requests.items() if value in expected}
+        visible = [row["id"] for row in jobs.snapshot(GUEST)
+                   if row["stage"] == "failed" and not row["superseded"]]
+        assert visible == (["b" * 24] if target == "latest" else ["b" * 24, "a" * 24])
+    else:
+        with pytest.raises(links.LinkError) as denied:
+            jobs.remove_failed(GUEST, selected)
+        assert denied.value.status == 503
+        assert list(jobs._jobs) == before
+        assert dict(jobs._requests) == requests and jobs.revision() == before_revision
+        assert len(calls) == 1
+    journal = json.loads((jobs.root / "acquisition-journal.json").read_text("utf-8"))
+    assert [entry["id"] for entry in journal["jobs"]] == list(jobs._jobs)
+    assert not scheduled and not delivered
+
+
+@pytest.mark.parametrize("url", SOURCES)
+@pytest.mark.parametrize("stage,expected", [("failed", (False, True, True)),
+                                            ("downloading", (True, False, False)),
+                                            ("delivery_uncertain", (False, False, False))])
+@pytest.mark.parametrize("actor,host,preset", [
+    (OWNER, False, "house_guest"), (OWNER, False, "view_only"),
+    (GUEST, False, "house_guest"), (GUEST, False, "view_only"),
+    (HOST, True, "view_only"), (REVOKED, False, "house_guest"),
+])
+def test_acquisition_projection_matches_effective_room_capability(room, url, stage, expected,
+                                                          actor, host, preset):
+    import portal_queue_http
+    import room_policy
+
+    jobs, scheduled, delivered = room
+    job = _seed(jobs, url, stage, actor if stage == "downloading" else OWNER)
+    capabilities = (set(room_policy.CAPABILITIES) if host else room_policy.capabilities_for(preset))
+    rows = portal_queue_http.acquisition_rows(jobs, actor, capabilities, host=host)
+    assert len(rows) == 1 and rows[0]["id"] == job.id
+    permitted = actor != REVOKED and (host or preset == "house_guest")
+    assert tuple(rows[0][key] for key in ("can_cancel", "can_retry", "can_remove")) == (
+        expected if permitted else (False, False, False))
+    assert rows[0]["stage"] == stage and not scheduled and not delivered
+
+
+def test_acquisition_projection_handles_missing_service_and_policy_changes(room):
+    import portal_queue_http
+
+    jobs, scheduled, delivered = room
+    job = _seed(jobs, SOURCES[0], "failed", OWNER)
+    assert portal_queue_http.acquisition_rows(None, OWNER, {"link:acquire"}) == []
+    for permitted in (True, False, True):
+        rows = portal_queue_http.acquisition_rows(
+            jobs, GUEST, {"link:acquire"} if permitted else {"room:read"})
+        assert len(rows) == 1 and rows[0]["id"] == job.id
+        assert rows[0]["can_retry"] is permitted and rows[0]["can_remove"] is permitted
+    assert not scheduled and not delivered
+
+
+
+def test_clear_queue_file_draft_is_local_and_never_clears_a_transfer():
+    """Ring1: real review state and discard handler, deterministic file/DOM fakes."""
+    from portal_page_upload_js import JS as UPLOAD_JS
+    from test_portal_pane_contract import _tree
+
+    tree = _tree()
+    assert tree.tags["clearUploadSelection"] == "button"
+    assert tree.attrs["clearUploadSelection"]["type"] == "button"
+    assert "hidden" in tree.attrs["clearUploadSelection"]
+    assert "uploadCard" in tree.ancestors["clearUploadSelection"]
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js unavailable; draft review behaviour is unverified")
+    start = UPLOAD_JS.index("function updateUploadControls(){")
+    controls = UPLOAD_JS[start:UPLOAD_JS.index("let batchCastTarget=", start)]
+    start = UPLOAD_JS.index("function clearUploadSelection(){")
+    clear = UPLOAD_JS[start:UPLOAD_JS.index("function announceBatch(", start)]
+    harness = r"""
+const assert=require("node:assert/strict");
+let uploading=false,pendingUpload=null,batchFiles=null,batchIndex=0,cancelUpload=false;
+let quickCastIntent=true,ended=0,views=[],localClears=0,feedbacks=0,focused="";
+const accepted=[{id:"accepted"}],linkDraft={value:"https://youtu.be/abcdefghijk"};
+const picker={files:[],set value(value){assert.equal(value,"");this.files=[]}};
+const elements={videoFile:picker,uploadQueue:{checked:false},uploadButton:{},
+  clearUploadSelection:{hidden:true,disabled:true,addEventListener(name,fn){this.click=fn}},
+  uploadSelectionSummary:{},transferDestination:{},uploadCard:{dataset:{}},
+  pauseUpload:{},cancelUpload:{},queueFeedback:{},linkInput:linkDraft,
+  openUploadEntry:{disabled:false,focus(){focused="opener"}},
+  reloadNow:{focus(){focused="reload"}}};
+const $=id=>elements[id],endQuickCastFlow=()=>ended++,
+  setLocalUploads=files=>{assert.deepEqual(files,[]);localClears++},
+  transferView=(...args)=>views.push(args),showError=(id,msg)=>{assert.equal(id,"uploadStatus");assert.equal(msg,"");feedbacks++};
+const clearButton=elements.clearUploadSelection;
+const file={name:"review.mp4",size:100};
+"""
+    checks = r"""
+updateUploadControls();assert(clearButton.hidden&&clearButton.disabled);
+clearButton.click();assert.equal(localClears,0);
+for(const selection of [[file],[file,{name:"song.mp3",size:4}],[{name:"bad.txt",size:1}]]){
+  picker.files=selection;elements.uploadQueue.checked=false;quickCastIntent=true;
+  updateUploadControls();assert(!clearButton.hidden&&!clearButton.disabled);
+  assert.equal(elements.uploadCard.dataset.review,"active");
+  clearButton.click();assert.deepEqual(picker.files,[]);
+  assert(elements.uploadQueue.checked&&!quickCastIntent);
+  assert(clearButton.hidden&&clearButton.disabled&&elements.uploadButton.disabled);
+  assert.equal(elements.uploadCard.dataset.review,"idle");
+  assert.equal(focused,"opener");assert.match(elements.queueFeedback.textContent,/Nothing was sent/);
+}
+for(const mode of ["uploading","pending","batch"]){
+  uploading=mode==="uploading";pendingUpload=mode==="pending"?{name:file.name,received:1,size:100}:null;
+  batchFiles=mode==="batch"?[file]:null;picker.files=[file];quickCastIntent=true;
+  updateUploadControls();assert(clearButton.hidden&&clearButton.disabled);
+  clearButton.click();assert.equal(picker.files[0],file);assert(quickCastIntent);
+  assert.equal(localClears,3);assert.equal(ended,3);
+}
+uploading=false;pendingUpload=null;batchFiles=null;elements.openUploadEntry.disabled=true;
+updateUploadControls();clearButton.click();assert.equal(focused,"reload");
+assert.equal(localClears,4);assert.equal(ended,4);assert.equal(feedbacks,4);
+assert.deepEqual(views,[["choose"],["choose"],["choose"],["choose"]]);
+assert.deepEqual(accepted,[{id:"accepted"}]);assert.equal(linkDraft.value,"https://youtu.be/abcdefghijk");
+"""
+    result = subprocess.run([node, "-"], input=harness + controls + clear + checks,
+                            text=True, capture_output=True, check=False, timeout=30)
+    assert result.returncode == 0, result.stderr
+
+
+def test_accepted_queue_classic_actions_survive_state_updates():
+    """Ring1: execute the production accepted-row renderer against a fake DOM."""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js unavailable; accepted queue contract is unverified")
+    start = JS.index("function renderQueue(")
+    render = JS[start:JS.index("let statusRequest=", start)]
+    harness = r"""
+let queuePressed=false,deferredQueue=null,queueRevision=0,queueState=[];
+let queuePlayingId=null,queueLimit=100,queueRenderKey=null,queueBulkRemoving=false;
+let pendingQueueAnnouncement=null;
+const selectedQueueIds=new Set();
+const updateQueueBulkControls=()=>{},announceQueueMove=()=>{},paintIncoming=()=>{};
+const appendQueueFacts=()=>{};
+const rows=[{id:"a",title:"First"},{id:"b",title:"Second"},{id:"c",title:"Third"}];
+"""
+    checks = r"""
+renderQueue(rows,1);
+const original=queue.children.slice();
+const actions=["vote","play","move-earlier","move-later","next","remove"];
+for(const row of original){
+  const buttons=row.children[1].children;
+  assert.deepEqual(buttons.map(b=>b.dataset.queueAction),actions);
+  assert(buttons.every(b=>b.getAttribute("data-entry-action")==="true"));
+  assert(buttons.every(b=>b.title&&b.getAttribute("aria-label")&&!b.hidden));
+  assert.equal(buttons[0].getAttribute("aria-pressed"),"false");
+}
+assert.deepEqual(original[0].children[1].children.map(b=>b.disabled),[false,false,true,false,true,false]);
+assert.deepEqual(original[2].children[1].children.map(b=>b.disabled),[false,false,false,true,false,false]);
+selectedQueueIds.add("b");
+rows[1].voted=true;rows[1].votes=1;
+renderQueue(rows,2);
+assert.equal(queue.children[1],original[1]);
+assert.equal(original[1].children[0].children[3].checked,true);
+assert.equal(original[1].children[1].children[0].textContent,"Voted");
+assert.equal(original[1].children[1].children[0].getAttribute("aria-pressed"),"true");
+queuePlayingId="b";
+renderQueue(rows,3);
+assert.equal(original[1].dataset.expanded,"true");
+assert.deepEqual(original[1].children[1].children.map(b=>b.hidden),[false,true,false,false,true,false]);
+assert.equal(original[2].children[1].children[4].disabled,true);
+rows[1].voted=false;rows[1].votes=0;queuePlayingId=null;
+renderQueue(rows,4);
+assert.equal(original[1].children[1].children[0].getAttribute("aria-pressed"),"false");
+assert.equal(original[1].children[1].children[1].hidden,false);
+assert.equal(original[1].dataset.expanded,"false");
+assert(original[1].children[1].children.every(b=>b.getAttribute("data-entry-action")==="true"));
+"""
+    result = subprocess.run([node, "-"], input=DOM + harness + render + checks,
+                            text=True, capture_output=True, check=False, timeout=60)
+    assert result.returncode == 0, result.stderr
+
+
+def test_adaptive_queue_disclosure_css_contract():
+    """Cheap served-page guard; real geometry and pointer events are covered below."""
+    import portal
+
+    page = portal._page().decode()
+    collapsed = '#queuePanel #queue>.queue-item>.queue-row-inspect'
+    active = '#queuePanel #queue>.queue-item[data-expanded="true"]>.queue-row-inspect'
+    hover = '#queuePanel #queue:not([data-dragging="true"])>.queue-item:hover>.queue-row-inspect'
+    focus = '#queuePanel #queue:not([data-dragging="true"])>.queue-item:focus-within>.queue-row-inspect'
+    assert collapsed + "{" in page
+    hidden_rule = page.split(collapsed + "{", 1)[1].split("}", 1)[0]
+    assert "grid-template-rows:0fr" in hidden_rule
+    assert "visibility:hidden" in hidden_rule
+    assert "opacity:0" in hidden_rule
+    expanded_rule = page.split(active + "," + hover + "," + focus + "{", 1)
+    assert len(expanded_rule) == 2
+    declarations = expanded_rule[1].split("}", 1)[0]
+    assert "grid-template-rows:1fr" in declarations
+    assert "visibility:visible" in declarations
+    assert "opacity:1" in declarations
+
+def test_queue_contribution_dialog_has_single_toolbar_entry_and_explained_routes():
+    from test_portal_pane_contract import _tree
+
+    tree = _tree()
+    assert tree.tags["openUploadEntry"] == "button"
+    assert tree.attrs["openUploadEntry"]["aria-haspopup"] == "dialog"
+    assert tree.attrs["openUploadEntry"]["aria-controls"] == "queueAddDialog"
+    assert tree.tags["queueAddDialog"] == "dialog"
+    assert "open" not in tree.attrs["queueAddDialog"]
+    assert tree.attrs["queueAddDialog"]["aria-labelledby"] == "queueAddTitle"
+    assert tree.attrs["queueAddDialog"]["aria-describedby"] == "queueAddIntro"
+    for ident in ("openUploadEntry", "openFindEntry", "queueShareFolder"):
+        assert "queueAddToolbar" in tree.ancestors[ident]
+    for ident, target, description in (
+        ("queueAddNext", "#uploadCard", "queueAddFilesHelp"),
+        ("openLinkAcquisition", "#linkAcquisition", "queueAddLinkHelp"),
+    ):
+        assert tree.ids.count(ident) == 1
+        assert "queueAddDialog" in tree.ancestors[ident]
+        assert "queueAddToolbar" not in tree.ancestors[ident]
+        assert tree.attrs[ident]["href"] == target
+        assert tree.attrs[ident]["aria-describedby"] == description
+        assert "queueAddDialog" in tree.ancestors[description]
+    assert tree.ids.count("videoFile") == tree.ids.count("linkInput") == 1
+    assert "hidden" in tree.attrs["queueShareFolder"]
+    assert tree.attrs["queueAddCancel"]["type"] == "button"
+
+
+def test_queue_contribution_dialog_actions_preserve_review_and_active_transfers():
+    """Ring1: real production handlers against deterministic DOM/transfer fakes."""
+    from portal_page_upload_js import JS as UPLOAD_JS
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js unavailable; contribution dialog contract is unverified")
+    start = JS.index('const linkShortcut=$("openLinkAcquisition");')
+    controls = JS[start:JS.index('$("openFindEntry").addEventListener', start)]
+    start = UPLOAD_JS.index("function chooseQueueUpload(){")
+    upload = UPLOAD_JS[start:UPLOAD_JS.index("function recoverUnstartedCast(", start)]
+    harness = r"""
+const assert=require("node:assert/strict");
+let stalePage=false,uploading=false,pendingUpload=null,batchFiles=null,quickCastIntent=true;
+let ended=0,updates=0,errors=0,opens=0,closes=0,picks=0,prevented=0;
+function control(extra={}){
+  return {listeners:{},attrs:{},focused:false,
+    addEventListener(name,fn){this.listeners[name]=fn},
+    setAttribute(name,value){this.attrs[name]=value},
+    focus(){this.focused=true},...extra};
+}
+const elements={
+  openUploadEntry:control(),queueAddCancel:control(),queueAddNext:control(),
+  openLinkAcquisition:control(),homeUpload:control(),linkInput:control(),
+  linkAcquisition:control({hidden:true}),uploadQueue:control({checked:false}),
+  videoFile:control({files:[],click(){picks++}}),
+  queueAddDialog:control({open:false,showModal(){assert(!this.open);this.open=true;opens++},
+    close(){assert(this.open);this.open=false;closes++}})
+};
+const $=id=>elements[id],endQuickCastFlow=()=>ended++,
+  updateUploadControls=()=>updates++,showError=()=>errors++;
+const fire=id=>elements[id].listeners.click({preventDefault(){prevented++}});
+"""
+    checks = r"""
+fire("openUploadEntry");fire("openUploadEntry");
+assert.equal(opens,1);assert(elements.queueAddDialog.open);
+assert.equal(ended,0);assert.equal(picks,0);assert(quickCastIntent);
+fire("queueAddCancel");assert.equal(closes,1);
+assert(!elements.queueAddDialog.open);assert.equal(updates,0);
+fire("openUploadEntry");fire("openLinkAcquisition");
+assert(!elements.queueAddDialog.open);assert(!elements.linkAcquisition.hidden);
+assert(elements.linkInput.focused);assert.equal(ended,0);assert.equal(picks,0);
+fire("openUploadEntry");fire("queueAddNext");
+assert(!elements.queueAddDialog.open);assert(elements.uploadQueue.checked);
+assert(!quickCastIntent);assert.equal(picks,1);assert.equal(updates,1);
+const selected=[{name:"review.mp4"}];elements.videoFile.files=selected;
+elements.uploadQueue.checked=false;quickCastIntent=true;
+fire("openUploadEntry");fire("queueAddNext");
+assert.equal(elements.videoFile.files,selected);assert.equal(picks,1);
+assert(elements.uploadQueue.checked);assert(!quickCastIntent);
+for(const mode of ["uploading","pending","batch"]){
+  uploading=mode==="uploading";pendingUpload=mode==="pending"?{}:null;
+  batchFiles=mode==="batch"?[]:null;
+  elements.uploadQueue.checked=false;quickCastIntent=true;
+  fire("openUploadEntry");fire("queueAddNext");
+  assert(!elements.queueAddDialog.open);assert(!elements.uploadQueue.checked);
+  assert(quickCastIntent);assert.equal(elements.videoFile.files,selected);
+}
+assert.equal(errors,3);assert.equal(prevented,3);assert.equal(ended,2);
+assert.equal(updates,2);assert.equal(picks,1);
+stalePage=true;const previousOpens=opens;fire("openUploadEntry");
+assert.equal(opens,previousOpens);assert(!elements.queueAddDialog.open);
+"""
+    result = subprocess.run([node, "-"], input=harness + controls + upload + checks,
+                            text=True, capture_output=True, check=False, timeout=30)
+    assert result.returncode == 0, result.stderr
+
+
+def test_queue_dialog_defers_silent_roll_but_releases_incompatible_build_recovery():
+    """Ring1: top-layer focus and reload fences, with virtual timers and real handlers."""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js unavailable; chooser rollover contract is unverified")
+    start = JS.index("function showUpdateNotice(){")
+    lifecycle = JS[start:JS.index("const clientHeaders=", start)]
+    harness = r"""
+const assert=require("node:assert/strict");
+const PAGE_BUILD="old",CLIENT_SCHEMA=1,PAGE_PANES={"*":"shared"};
+let stalePage=false,uploading=false,casting=false,reloads=0,focuses=0,closes=0,drafts=false;
+const watches=[],cleared=[],timers=[];
+const setInterval=fn=>{watches.push(fn);return watches.length},
+  clearInterval=id=>cleared.push(id),setTimeout=fn=>timers.push(fn);
+const dialog={open:true,close(){assert(this.open);this.open=false;closes++}};
+const files={files:[]},opener={disabled:false};
+const elements={queueAddDialog:dialog,videoFile:files,openUploadEntry:opener,
+  updateNotice:{hidden:true,querySelector(){return null}},login:{hidden:false},
+  reloadNow:{addEventListener(){},focus(){if(!dialog.open)focuses++}},
+  dashboard:{getAttribute(){return "queuePanel"}}};
+const document={getElementById:id=>elements[id]},location={reload(){reloads++}},
+  sessionStorage={setItem(){}},window={scHasDrafts:()=>drafts},roomEvents={stop(){}};
+function stopPlayhead(){}
+function syncRemoteWakeLock(){}
+"""
+    checks = r"""
+rollSilently();
+assert.equal(reloads,0);assert(dialog.open);assert.equal(watches.length,1);
+watches[0]();assert.equal(reloads,0);assert(!opener.disabled);
+dialog.close();watches[0]();assert.equal(reloads,1);assert.deepEqual(cleared,[1]);
+timers[0]();assert(elements.updateNotice.hidden);
+// A changed build cannot wait behind a top-layer chooser when recovery is required.
+dialog.open=true;const selection=[{name:"draft.mp4"}];files.files=selection;
+uploading=true;drafts=true;showUpdateNotice();
+assert.equal(closes,2);assert(!dialog.open);assert(opener.disabled);
+assert.equal(focuses,1);assert(!elements.updateNotice.hidden);
+assert.equal(reloads,1);assert.equal(files.files,selection);
+assert.equal(watches.length,2);showUpdateNotice();assert.equal(watches.length,2);
+uploading=false;watches[1]();assert.equal(reloads,1);
+files.files=[];watches[1]();assert.equal(reloads,1);
+drafts=false;watches[1]();assert.equal(reloads,2);assert.deepEqual(cleared,[1,2]);
+"""
+    result = subprocess.run([node, "-"], input=harness + lifecycle + checks,
+                            text=True, capture_output=True, check=False, timeout=30)
+    assert result.returncode == 0, result.stderr
+    # A confirmed incompatible update can arrive while a silent roll is waiting.
+    # Its recovery owns the reload; the earlier timer must not reload or rewrite the notice.
+    overlap = r"""
+rollSilently();assert.equal(watches.length,1);assert.equal(reloads,0);
+files.files=[{name:"draft.mp4"}];showUpdateNotice();
+assert(!dialog.open);assert(opener.disabled);assert.equal(focuses,1);
+assert.equal(watches.length,2);assert.equal(reloads,0);
+watches[0]();assert.deepEqual(cleared,[1]);assert.equal(reloads,0);
+timers[0]();assert.equal(focuses,1);
+files.files=[];watches[1]();assert.equal(reloads,1);assert.deepEqual(cleared,[1,2]);
+rollSilently();assert.equal(reloads,1);assert.equal(watches.length,2);
+"""
+    result = subprocess.run([node, "-"], input=harness + lifecycle + overlap,
+                            text=True, capture_output=True, check=False, timeout=30)
+    assert result.returncode == 0, result.stderr

@@ -237,7 +237,7 @@ the same position. Seeking a converted stream restarts it at the new position.
 
 ### Search YouTube from Find (#593)
 
-Enter a song, artist or video title in **Find something to play** and select
+Enter a song, artist or video title in **Find & Play** and select
 **Search YouTube**. House results remain separate; typing alone does not send
 a query to YouTube. Up to ten single-video results show the title, channel and
 duration when known. Confirm that you are authorised to acquire the media and
@@ -262,7 +262,28 @@ video or BitTorrent v1 magnet, confirm their authority to acquire the media,
 and watch the acquisition in the same room feed as other guests. The network
 view shows the room host's active jobs as well. Pending acquisition is not
 playback: the ordinary queue changes only after the host validates the complete
-file and accepts the queue operation. The current receiver is never taken over.
+file and accepts the queue operation. A newly verified link is inserted immediately
+after the current queued item (or first when the current item is not queued),
+using the live owner revision. The current receiver is never taken over.
+Pending and failed YouTube acquisitions are displayed below committed Up Next
+items. If acquisition fails, an authenticated participant can explicitly choose
+**Open in YouTube** to navigate to the official watch page on their device,
+including any adverts. This is not room playback or automatic queue advance.
+The status feed still contains no source identity or URL; the explicit
+handoff resolves an opaque failed-job receipt and returns a no-store redirect.
+When a compatible Cast receiver is selected and the owner permits YouTube,
+the web Find and pasted-link controls instead submit a canonical video identity
+directly to Up Next (no extractor or download required). A failed YouTube
+acquisition can also be converted to a native queue item via **Queue for TV**.
+The queue persists these typed identities alongside local files. When reached,
+SmoothCast asks the selected TV's installed YouTube app to play that video,
+using the existing PyChromecast MDX integration; adverts are handled by YouTube.
+Only a fresh, exact video and receiver/media session acknowledgement counts as
+playback. Automatic advance requires a matching explicit FINISHED event.
+Some receivers or YouTube videos may not expose that evidence or allow playback;
+in that case the room does not claim success or skip automatically. The queued
+row offers an explicit **Open in YouTube** device/browser handoff instead.
+The legacy isolated acquisition API and other media sources remain available.
 
 The initial executor is the **room host**, not a randomly chosen mesh node.
 One active worker and at most four outstanding jobs per room; the same
@@ -640,3 +661,23 @@ be used (on Debian/Ubuntu, check `libcap2-bin`). A successful live LAN probe is
 still required. To authorise repair explicitly, run the installed helper script
 without `--status` from an interactive terminal; the existing node retains its
 bound port until a safe restart.
+
+
+### YouTube queue metadata (#7795)
+
+Native YouTube queue entries are immediately playable on a compatible Cast
+target. Metadata is independent: the host reuses its trusted Find result
+(title, channel, duration) and resolves pasted or recovered video identities
+on the existing network worker. The qualified read-only extractor can return
+exact public metadata; if unavailable, the isolated YouTube oEmbed endpoint
+can supply title and channel. Missing runtime stays unknown. No credentials,
+arbitrary URLs, download, or encoder are required.
+
+The worker prepares canonical video thumbnails, reuses a bounded room-local
+hot cache, and sends only opaque queue/image tokens in room snapshots. The
+authenticated same-origin thumbnail endpoint serves prepared bytes only.
+Removing an item or disabling external video metadata invalidates its pending
+lookup and image access. Metadata failures do not delay queue acceptance or
+playback. The compact accepted-row layout, theme tokens, existing controls
+and hover/focus inspection are preserved. This hot cache is reconstructible
+after restart; the queue checkpoint retains its original display-name hints.

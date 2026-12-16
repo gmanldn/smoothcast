@@ -1,17 +1,31 @@
 """The product tagline is an owner-controlled branding contract."""
+from html.parser import HTMLParser
 from pathlib import Path
+
+import pytest
 
 import portal
 import smoothcast_assets
+import ui_tokens
 
 ROOT = Path(__file__).resolve().parents[1]
-TAGLINE = "Media Engineered Beautifully - Automatically"
+TAGLINE = "Media, Automatically"
 
 
 def test_canonical_tagline_in_splash_and_web_room():
     assert smoothcast_assets.TAGLINE == TAGLINE
     assert f"<strong>SmoothCast</strong><span>{TAGLINE}</span>" in portal._HTML
-    assert f'<p class="site-tagline">{TAGLINE}</p>' in portal._HTML
+    assert f'<span class="site-tagline">{TAGLINE}</span>' in portal._HTML
+    page = portal._page().decode("utf-8")
+    header = page.split('id="appBar"', 1)[1].split("</header>", 1)[0]
+    main = page.split("<main>", 1)[1].split("</main>", 1)[0]
+    assert header.count(f'<span class="site-tagline">{TAGLINE}</span>') == 1
+    assert header.index('<h1>SmoothCast</h1>') < header.index('class="site-tagline"')
+    assert header.index('id="scVersion"') < header.index('class="site-tagline"')
+    assert 'class="site-tagline"' not in main
+    assert TAGLINE not in main
+    assert page.count('class="site-tagline"') == 1
+    assert "Media Engineered Beautifully - Automatically" not in page
     assert "__SC_TAGLINE__" not in portal._HTML
     assert "Cast beautifully" not in portal._HTML
 
@@ -20,3 +34,195 @@ def test_canonical_tagline_in_product_documentation():
     for path in ("README.md", "docs/PRODUCT.md", "docs/VISION.md",
                  "docs/SmoothCast_Manual.md"):
         assert TAGLINE in (ROOT / path).read_text(encoding="utf-8"), path
+
+
+class _Document(HTMLParser):
+    """Small offline DOM index: element order, attributes, ancestry and text."""
+    VOID = set("area base br col embed hr img input link meta param source track wbr".split())
+
+    def __init__(self, html):
+        super().__init__()
+        self.nodes = []
+        self.stack = []
+        self.feed(html)
+        self.close()
+
+    def handle_starttag(self, tag, attrs):
+        parent = self.stack[-1] if self.stack else None
+        index = len(self.nodes)
+        node = {"tag": tag, "attrs": dict(attrs), "parent": parent, "children": [], "text": ""}
+        self.nodes.append(node)
+        if parent is not None:
+            self.nodes[parent]["children"].append(index)
+        if tag not in self.VOID:
+            self.stack.append(index)
+
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)
+        if tag not in self.VOID:
+            self.handle_endtag(tag)
+
+    def handle_endtag(self, tag):
+        for pos in range(len(self.stack) - 1, -1, -1):
+            if self.nodes[self.stack[pos]]["tag"] == tag:
+                del self.stack[pos:]
+                break
+
+    def handle_data(self, data):
+        if self.stack:
+            self.nodes[self.stack[-1]]["text"] += data
+
+    def one(self, **attrs):
+        found = [i for i, n in enumerate(self.nodes)
+                 if all(n["attrs"].get(k) == v for k, v in attrs.items())]
+        assert len(found) == 1, attrs
+        return found[0]
+
+    def ancestors(self, index):
+        while self.nodes[index]["parent"] is not None:
+            index = self.nodes[index]["parent"]
+            yield index
+
+
+def _assert_masthead_and_pane_contract(html):
+    doc = _Document(html)
+    masthead = doc.one(id="appBar")
+    logo = doc.one(id="homeLogo")
+    version = doc.one(id="scVersion")
+    taglines = [i for i, node in enumerate(doc.nodes)
+                if "site-tagline" in (node["attrs"].get("class") or "").split()]
+    assert len(taglines) == 1, "one persistent tagline"
+    tagline = taglines[0]
+    node = doc.nodes[tagline]
+    assert node["text"].strip() == TAGLINE, "exact tagline"
+    assert masthead in doc.ancestors(tagline), "tagline belongs in masthead"
+    brand = node["parent"]
+    assert brand == doc.nodes[logo]["parent"], "tagline shares logo group"
+    siblings = doc.nodes[brand]["children"]
+    assert siblings.index(logo) < siblings.index(tagline), "tagline follows logo"
+    wordmark = siblings[siblings.index(tagline) - 1]
+    assert version in doc.nodes[wordmark]["children"], "tagline follows version group"
+    assert any(doc.nodes[i]["tag"] == "h1" and doc.nodes[i]["text"].strip() == "SmoothCast"
+               for i in doc.nodes[wordmark]["children"]), "unchanged wordmark"
+    assert "hidden" not in node["attrs"], "visible tagline"
+
+    verified = set()
+    for item in ui_tokens.ROOM_SECTIONS:
+        if not item.get("web") or item.get("web_nav", True) is False:
+            continue
+        pane = doc.one(id=item["web"])
+        panel = doc.nodes[pane]
+        heading_id = panel["attrs"].get("aria-labelledby")
+        assert heading_id, f'{item["web"]}: accessible pane title'
+        heading = doc.one(id=heading_id)
+        title = doc.nodes[heading]
+        assert title["tag"] == "h2" and title["text"].strip(), heading_id
+        assert "pane-title" in (title["attrs"].get("class") or "").split(), heading_id
+        assert pane in doc.ancestors(heading), heading_id
+        # Every ancestor from pane to title must be the first child. The Live
+        # room identity prefix is the sole intentional pre-title sibling.
+        current = heading
+        while current != pane:
+            element = doc.nodes[current]
+            assert "hidden" not in element["attrs"], heading_id
+            assert "sr-only" not in (element["attrs"].get("class") or "").split(), heading_id
+            parent = element["parent"]
+            children = doc.nodes[parent]["children"]
+            before = children[:children.index(current)]
+            assert all(item["web"] == "homePanel" and
+                       doc.nodes[i]["attrs"].get("id") == "roomIdentityPrefix"
+                       for i in before), f'{item["web"]}: pane title must lead'
+            current = parent
+        verified.add(item["web"])
+    return verified
+
+
+@pytest.fixture(scope="module")
+def assembled_page():
+    return portal._page().decode("utf-8")
+
+
+def test_every_catalogued_pane_is_title_first_and_tagline_lives_in_masthead(assembled_page):
+    verified = _assert_masthead_and_pane_contract(assembled_page)
+    assert verified == {item["web"] for item in ui_tokens.ROOM_SECTIONS
+                        if item.get("web") and item.get("web_nav", True) is not False}
+    assert {"homePanel", "queuePanel", "mediaPanel", "audioPanel", "videoPanel",
+            "peoplePanel", "findPanel", "meshPanel", "advancedPanel"} <= verified
+
+
+@pytest.mark.parametrize(("old", "replacement", "reason"), [
+    ('<span class="site-tagline">Media, Automatically</span>',
+     '<span class="site-tagline">Media, Automatically</span>'
+     '<span class="extra site-tagline">Media, Automatically</span>', "one persistent tagline"),
+    ('<span class="site-tagline">Media, Automatically</span>',
+     '<span class="site-tagline" hidden>Media, Automatically</span>', "visible tagline"),
+    ('<span class="site-tagline">Media, Automatically</span>',
+     '<span class="site-tagline">Media Automatically</span>', "exact tagline"),
+    ('<section id="queuePanel" aria-labelledby="queueHeading">',
+     '<section id="queuePanel" aria-labelledby="queueHeading"><button>Before title</button>',
+     "pane title must lead"),
+    ('<h2 id="queueHeading" class="pane-title"',
+     '<h2 id="queueHeading" class="pane-title sr-only"', "queueHeading"),
+    ('<section id="queuePanel" aria-labelledby="queueHeading">',
+     '<section id="queuePanel" aria-labelledby="homeHeading">', "homeHeading"),
+])
+def test_layout_guard_rejects_known_regressions(assembled_page, old, replacement, reason):
+    assert old in assembled_page
+    broken = assembled_page.replace(old, replacement, 1)
+    with pytest.raises(AssertionError, match=reason):
+        _assert_masthead_and_pane_contract(broken)
+
+
+def test_layout_guard_rejects_tagline_moved_back_into_main(assembled_page):
+    tag = '<span class="site-tagline">Media, Automatically</span>'
+    assert assembled_page.count(tag) == 1
+    broken = assembled_page.replace(tag, "", 1).replace("<main>", "<main>" + tag, 1)
+    with pytest.raises(AssertionError, match="tagline belongs in masthead"):
+        _assert_masthead_and_pane_contract(broken)
+
+
+def test_layout_guard_rejects_new_catalogued_pane_without_title(assembled_page, monkeypatch):
+    monkeypatch.setattr(ui_tokens, "ROOM_SECTIONS", (*ui_tokens.ROOM_SECTIONS,
+                        {"key": "future", "web": "futurePanel"}))
+    broken = assembled_page.replace('<section id="queuePanel"',
+                                    '<section id="futurePanel"></section><section id="queuePanel"', 1)
+    with pytest.raises(AssertionError, match="futurePanel: accessible pane title"):
+        _assert_masthead_and_pane_contract(broken)
+
+
+def test_every_navigation_pane_is_title_first_and_masthead_is_unique(assembled_page):
+    verified = _assert_masthead_and_pane_contract(assembled_page)
+    assert "homePanel" in verified
+
+
+@pytest.mark.parametrize("mutation", ["duplicate", "misplaced", "pre-title"])
+def test_room_structure_oracle_rejects_regressions(mutation, assembled_page):
+    page = assembled_page
+    tagline = f'<span class="site-tagline">{TAGLINE}</span>'
+    if mutation == "duplicate":
+        changed = page.replace(tagline, tagline + tagline, 1)
+    elif mutation == "misplaced":
+        changed = page.replace(tagline, "", 1).replace("<main>", "<main>" + tagline, 1)
+    else:
+        marker = '<section id="queuePanel" aria-labelledby="queueHeading">'
+        changed = page.replace(marker, marker + "<button>Unexpected control</button>", 1)
+    assert changed != page
+    with pytest.raises(AssertionError):
+        _assert_masthead_and_pane_contract(changed)
+
+
+def test_extracted_layout_occurs_once_after_identity_typography():
+    from portal_page_finish_css import CSS as finish
+    from portal_pane_identity_css import CSS as identity
+    from portal_pane_layout_css import CSS as layout
+
+    assert identity.endswith(layout) and identity.count(layout) == 1
+    assert finish.count(identity) == 1
+    assert identity.index("font-weight:850") < identity.index(".brand-text{flex-shrink:0}")
+    assert layout.index("@media(max-width:760px)") < layout.index("@media(prefers-contrast:more)")
+
+
+def test_wordmark_group_may_shrink_on_phones_so_the_tagline_cannot_widen_the_page():
+    import portal_pane_layout_css as layout
+    css = layout.CSS.replace(" ", "")
+    assert "@media(max-width:560px){#appBar.brand-text{flex-shrink:1;min-width:0}}" in css

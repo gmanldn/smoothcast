@@ -47,11 +47,12 @@ PATHS: dict[str, dict] = {
                                             auth=False, method_body="LaunchRelease")},
     "/api/session": {"get": _op("Resume an existing session after a reload")},
     "/api/profile": {"post": _op("Rename yourself in the room", csrf=True, method_body="Profile")},
-    "/api/mix-projects": {"post": _op("Named mix projects: list and get for any member; create, save, rename and "
-                                      "switch from the host computer only", csrf=True, method_body="MixProjects")},
+    "/api/mix-projects": {"post": _op("Named mix projects: list and get for any member; create, save, rename, switch "
+                                      "and apply host choices from the host computer only",
+                                      csrf=True, method_body="MixProjects")},
     "/api/room/rename": {"post": _op("Rename the shared room from its host computer",
                                       csrf=True, method_body="RoomName")},
-    "/api/receivers": {"post": _op("Scan for receivers, add a Google Cast receiver by private IPv4, check the route to the selected receiver or clear the activity feed, from the host computer",
+    "/api/receivers": {"post": _op("List, select or scan shared receivers; manual addresses and private diagnostics require host access",
                                     csrf=True, method_body="HostReceiver")},
     "/api/room/access": {"post": _op("Remove one guest or sign everyone out, from the host computer",
                                       csrf=True, method_body="RoomAccess")},
@@ -87,8 +88,23 @@ PATHS: dict[str, dict] = {
                                    csrf=True, method_body="LinkStart", tag="acquisition")},
     "/api/link-jobs/cancel": {"post": _op("Cancel your pending or downloading acquisition",
                                           csrf=True, method_body="LinkCancel", tag="acquisition")},
-    "/api/link-jobs/retry": {"post": _op("Retry a failed or cancelled acquisition you own",
+    "/api/link-jobs/retry": {"post": _op("Retry an authorised failed or cancelled acquisition",
                                          csrf=True, method_body="LinkRetry", tag="acquisition")},
+    "/api/link-jobs/playback": {"post": _op("Queue a YouTube video for native Cast playback without acquisition",
+                                            csrf=True, method_body="YouTubeQueue", tag="acquisition")},
+    "/api/link-jobs/remove": {"post": _op("Remove an authorised failed acquisition receipt",
+                                          csrf=True, method_body="LinkRemove", tag="acquisition")},
+    "/api/link-jobs/thumbnail": {"get": _op("Read prepared YouTube queue artwork",
+        params=[_p("id", required=True, desc="Opaque committed queue item"),
+                _p("v", required=True, desc="Artwork generation token")],
+        content="image/jpeg", tag="acquisition")},
+    "/api/link-jobs/watch": {"get": {
+        **_op("Open the official YouTube player for a failed acquisition",
+              params=[_p("id", desc="Opaque failed acquisition receipt"),
+                      _p("queue_id", desc="Opaque committed queue item")], tag="acquisition"),
+        "responses": {"303": {"description": "Official YouTube watch page",
+                               "headers": {"Location": {"schema": {"type": "string"}}}},
+                      "4XX": ERR}}},
     "/api/action": {"post": _op(
         "Transport and queue commands (play_pause, stop, seek, volume, next, previous, "
         "queue_play, queue_remove, queue_move, queue_next, queue_clear, queue_vote, "
@@ -292,7 +308,7 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str | None] = {
     ("/api/mix-projects", "post"): "room:write",
     ("/api/room/rename", "post"): "room:host",
     ("/api/room/access", "post"): "room:host",
-    ("/api/receivers", "post"): "room:host",
+    ("/api/receivers", "post"): "room:write",
     ("/api/settings", "get"): "room:host",
     ("/api/settings", "post"): "room:host",
     ("/api/import", "post"): "room:host",
@@ -331,6 +347,10 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str | None] = {
     ("/api/link-jobs", "post"): "link:acquire",
     ("/api/link-jobs/cancel", "post"): "link:acquire",
     ("/api/link-jobs/retry", "post"): "link:acquire",
+    ("/api/link-jobs/remove", "post"): "link:acquire",
+    ("/api/link-jobs/playback", "post"): "link:acquire",
+    ("/api/link-jobs/watch", "get"): "link:acquire",
+    ("/api/link-jobs/thumbnail", "get"): "room:read",
     ("/api/search/youtube", "post"): "link:search",
     ("/api/search/magnets", "post"): "link:search",
 }
@@ -370,7 +390,7 @@ SCHEMAS = {
     "LaunchRelease": {"type": "object", "required": ["token"], "properties": {
         "token": {"type": "string", "pattern": "^[0-9a-f]{32}$"}}},
     "MixProjects": {"type": "object", "required": ["op"], "properties": {
-        "op": {"enum": ["list", "get", "create", "save", "rename", "switch"]},
+        "op": {"enum": ["list", "get", "create", "save", "rename", "switch", "apply"]},
         "id": {"type": "string"}, "name": {"type": "string", "maxLength": 80},
         "base_revision": {"type": "integer", "minimum": 1},
         "media": {"type": "array", "items": {"type": "string"}, "maxItems": 500},
@@ -444,9 +464,17 @@ SCHEMAS = {
     "LinkStart": {"type": "object", "required": ["url", "request_id"], "properties": {
         "url": {"type": "string", "maxLength": 1500},
         "request_id": {"type": "string", "maxLength": 80}}},
+    "YouTubeQueue": {"type": "object", "required": ["request_id"], "properties": {
+        "url": {"type": "string", "maxLength": 1500},
+        "id": {"type": "string"},
+        "title": {"type": "string", "maxLength": 120},
+        "request_id": {"type": "string", "maxLength": 80}},
+        "oneOf": [{"required": ["url"]}, {"required": ["id"]}]},
     "LinkCancel": {"type": "object", "required": ["id"], "properties": {
         "id": {"type": "string"}}},
     "LinkRetry": {"type": "object", "required": ["id"], "properties": {
+        "id": {"type": "string"}}},
+    "LinkRemove": {"type": "object", "required": ["id"], "properties": {
         "id": {"type": "string"}}},
     "PoolAction": {"type": "object", "required": ["action", "id"], "properties": {
         "action": {"type": "string", "enum": ["ask", "dismiss", "play", "want", "unwant", "remove"]},

@@ -27,6 +27,7 @@ import headless_pace
 import headless_position
 import reliability_metrics
 import low_end_policy
+import native_youtube
 import streamer
 import settings
 from pychromecast_backend import PyChromecastBackend
@@ -63,6 +64,7 @@ class CastReceiverPort:
     # Every LOAD is a streamer transcode, and the streamer follows an upload that is still
     # arriving, so a guest's film can start before its last byte lands (#5510).
     GROWING_INPUTS = True
+    NATIVE_YOUTUBE = True  # native app request, separately confirmed per video
 
     def __init__(self, address: str, *, cfg: dict | None = None,
                  backend_factory: Callable[[Callable], Any] | None = None,
@@ -84,6 +86,9 @@ class CastReceiverPort:
         self._attach_retry_at = 0.0  # passive observation backs off after a failed connect
         self._session: Any = None
         self._loaded_media: streamer.MediaInfo | None = None
+        self._youtube_item: str | None = None
+        self._youtube_session: tuple[str, str, str] | None = None
+        self._native_unconfirmed = False
         self.clock = headless_position.StreamClock()  # source position of the current stream
         self._lock = threading.RLock()
         self._loaded = threading.Event()  # clear while an accepted play is still loading
@@ -184,8 +189,11 @@ class CastReceiverPort:
         cancel_kw = {"cancel": cancel} if cancel is not None else {}
         if cancel is not None and cancel.is_set():
             return False
+        video = native_youtube.video_id(media)
+        if video is not None:
+            return self._load_youtube(media, video, start, cancel)
         try:
-            live = self._audio_settings() if self._audio_settings is not None else {}
+            live: dict[str, object] = self._audio_settings() if self._audio_settings is not None else {}
             cfg = {**self._cfg, **live}
             audio = settings.AudioSettings.from_config(cfg)
             info = streamer.ffprobe(pathlib.Path(media), **cancel_kw)
@@ -205,6 +213,8 @@ class CastReceiverPort:
             previous, self._session = self._session, None
             replaced, self._metrics = self._metrics, None
             self._loaded_media = None
+            self._youtube_item = self._youtube_session = None
+            self._native_unconfirmed = False
             self.clock.clear()
         self._finish_metrics(replaced, "replaced")
         if previous is not None:
@@ -248,6 +258,46 @@ class CastReceiverPort:
         self.pace.start(session, media, info, quality)
         return True
 
+    def _load_youtube(self, media: str, video: str, start: float, cancel) -> bool:
+        # Do not feed provider identities to ffprobe/FFmpeg. The native YouTube
+        # application handles playback, availability, authentication and adverts.
+        try:
+            device = self._connect()
+            if cancel is not None and cancel.is_set():
+                return False
+            self.retire()  # retire the local HLS generation; never STOP another app
+            self._native_unconfirmed = True
+
+            def read():
+                return self._own_backend("info")(device, timeout=2)
+
+            info = native_youtube.launch(self._cast, video, read, cancel)
+            if info is None or (cancel is not None and cancel.is_set()):
+                return False
+            identity = native_youtube.session(info)
+            if identity is None or identity[0] != video:
+                return False
+            if start > 0:
+                # Resume is an explicit receiver seek, not an FFmpeg offset.
+                if native_youtube.session(read()) != identity:
+                    return False
+                if not castctl.command(device, "seek", str(start), timeout=TRANSPORT_TIMEOUT)[0]:
+                    return False
+            duration = info.get("duration")
+            runtime = float(duration) if type(duration) in (int, float) and math.isfinite(duration) else 0.0
+            with self._lock:
+                self._youtube_item, self._youtube_session = media, identity
+                self._native_unconfirmed = False
+                self.clock.start(0.0, runtime)
+                self.clock.observe(info, True)
+                if start > 0:
+                    self.clock.transport("PLAYING", start)
+            return True
+        except Exception:  # noqa: BLE001 - refused native LOAD follows the normal recovery path
+            error_log.log("Native YouTube playback could not be confirmed", exc_info=True,
+                          code="cast.backend_failure")
+            return False
+
     def _finish_metrics(self, metrics, outcome: str) -> None:
         """Write one privacy-safe session record (#5601); a failed write never matters."""
         if metrics is None:
@@ -262,6 +312,12 @@ class CastReceiverPort:
         # A timeout is not permission to send to an unsettled receiver.
         if not self._loaded.wait(LOAD_SETTLE_TIMEOUT) or not self._device:
             return False
+        if self._native_unconfirmed and args[0] in {"play", "pause", "seek", "stop"}:
+            return False
+        if self._youtube_session is not None and args[0] in {"play", "pause", "seek", "stop"}:
+            info = self._own_backend("info")(self._device, timeout=2)
+            if native_youtube.session(info) != self._youtube_session:
+                return False  # never control a replacement video or unrelated app
         return bool(castctl.command(self._device, *args, timeout=TRANSPORT_TIMEOUT)[0])
 
     def pause(self) -> bool:
@@ -294,6 +350,8 @@ class CastReceiverPort:
         the retained window or ahead of the encoder is not in the playlist, so the
         transcode restarts there, as the desktop always did. Unknown progress
         restarts too: a guessed window would strand the receiver."""
+        if self._youtube_item is not None:
+            return False  # native player seeks directly; never restart an encoder
         stream = self.clock.stream_time(position)
         if stream is None:
             return True
@@ -323,6 +381,8 @@ class CastReceiverPort:
     def playback_display(self, media: str):
         """Only expose the matching loaded generation's observational clock."""
         with self._lock:
+            if self._loaded.is_set() and self._youtube_item == media:
+                return self.clock.display()
             state = getattr(self._session, "state", None)
             if (not self._loaded.is_set() or state is None
                     or state.file != str(pathlib.Path(media))):
@@ -396,6 +456,7 @@ class CastReceiverPort:
             session, self._session = self._session, None
             metrics, self._metrics = self._metrics, None
             self._loaded_media = None
+            self._youtube_item = self._youtube_session = None
             self.clock.clear()
         self._finish_metrics(metrics, "completed")
         if session is not None:
@@ -404,6 +465,13 @@ class CastReceiverPort:
     def stop(self) -> bool:
         if not self.wait_loaded():
             return False  # never clear a session while its LOAD is still preparing
+        if self._native_unconfirmed:
+            return False  # no acknowledged ownership, never send a blind STOP
+        if self._youtube_session is not None:
+            ok = self._command("stop")
+            if ok:
+                self.retire()
+            return ok
         with self._lock:
             session, self._session = self._session, None
             metrics, self._metrics = self._metrics, None
@@ -450,6 +518,8 @@ class CastReceiverPort:
 
     def duration_for(self, media: str) -> float:
         """Duration of the matching loaded source, without querying the receiver."""
+        if self._youtube_item == media and self._loaded.is_set():
+            return self.clock.duration() or 0.0
         state = getattr(self._session, "state", None)
         return state.duration if state is not None and state.file == str(pathlib.Path(media)) else 0.0
 

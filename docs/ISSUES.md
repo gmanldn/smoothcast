@@ -9,7 +9,7 @@ There is intentionally **no root `IMPROVEMENTS.md`**.
 
 **2.8 scope is frozen (owner, 11 Dec 2026, #5617):** new findings take `release-2.9.0`; only `bug`, `regression` or `2.8-must-ship` tickets take `release-2.8.0`.
 
-The owner has lifted release freeze #4787. Use normal backlog prioritization, including approved 2.8 work. Preserve strict exact-SHA qualification and the owner/coordinator release controls described in the [coordinator guide](COORDINATION.md).
+The owner has lifted release freeze #4787, but reaffirmed the 2.8 feature freeze on 16 Dec 2026 (#5056). Qualification and release-critical defects take priority over other approved work. Existing must-ship requirements remain until demonstrated acceptance or explicit owner-approved deferral to 2.9. No automatic relabelling or closure.
 
 See the [coordinator guide](COORDINATION.md). **Finish**, not just claim, tickets; prefer near-complete slices after P0 safety.
 
@@ -38,7 +38,7 @@ read-only fallback: it cannot fully detect structured comment leases. The
 coordinator's labels (`now`, `next`, `later`, `icebox`) prioritise finite,
 unblocked work; `needs-human`, `needs-split` and `epic` are not pickups.
 
-Historical byte counts (113 issues, 18 Nov 2026): metadata ≈36 KB, bodies ≈143 KB, `--limit 30` ≈2.6 KB, `--show N` ≈1.2 KB. These are byte counts, **not** provider-billed tokens. Use `--show N --history K`; see [efficiency](agents/efficiency.md).
+Byte counts, **not** provider-billed tokens ([history](ISSUES_REFERENCE.md#issue-size-history)). Use `--show N --history K`; see [efficiency](agents/efficiency.md).
 
 ### Query budget
 

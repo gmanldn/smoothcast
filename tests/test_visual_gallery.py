@@ -51,7 +51,7 @@ def test_required_scenario_absent_on_both_sides_fails(tmp_path):
     b, c = tmp_path / "b", tmp_path / "c"
     b.mkdir(), c.mkdir()
     rules = g.contract()
-    expected = len(rules["widths"]) * len(rules["themes"]) * len(rules["panes"])
+    expected = len(rules["widths"]) * len(rules["themes"]) * len(rules["panes"]) + 12  # three reference sizes, two themes, two roles
     ok, lines = g.check_dir(b, c, tmp_path / "d")
     assert not ok and len(lines) == expected
     assert all("missing baseline and render" in line for line in lines)
@@ -109,3 +109,17 @@ def test_frozen_upload_fixture_serves_real_portal_without_a_sweep_worker():
         assert uploads.room_transfers() == [row]
     finally:
         rig.close()
+
+
+@pytest.mark.unit
+def test_repository_reviewed_baseline_integrity():
+    g.verify_reviewed_baselines()
+
+
+def test_comparison_checks_approval_before_render(tmp_path, monkeypatch):
+    monkeypatch.setattr(g, "BASELINES", tmp_path / "approved")
+    monkeypatch.setattr(g, "contract", lambda: {"pixel_baseline_status": "approved"})
+    monkeypatch.setattr(g, "room_names", lambda: (NAME,))
+    monkeypatch.setattr(g, "render_web", lambda out: pytest.fail("must reject before render"))
+    with pytest.raises(ValueError, match="inventory mismatch"):
+        g.main(["--out", str(tmp_path / "current")])

@@ -33,7 +33,7 @@ def test_served_room_contains_the_panel_once_inside_the_dashboard():
     page = portal._page().decode("utf-8")
     assert page.count('<section id="audioPanel"') == 1
     assert page.index('id="dashboard"') < page.index('<section id="audioPanel"') < page.index('<dialog id="shortcutsHelp"')
-    assert '<h2 id="audioHeading" tabindex="-1">Audio</h2>' in page
+    assert '<h2 id="audioHeading" class="pane-title" tabindex="-1">Audio</h2>' in page
 
 
 def test_page_build_changes_with_the_panel(monkeypatch):
@@ -102,13 +102,48 @@ def test_styles_use_shared_tokens_and_real_touch_targets():
     assert "min-height:44px" in css and ":focus-visible" in css and "@media(forced-colors:active)" in css
 
 
+# Owner-approved reference #6223, not a snapshot of incidental current CSS.
+@pytest.mark.unit
 def test_audio_cards_share_the_pane_border_and_truncate_on_phones():
+    """Retain the historical node ID; the approved contract restores frames and wrapping."""
     css = audio.STYLE
     tail = css[css.index("One console, using room tokens"):]
     card_rule = next(ln for ln in tail.splitlines() if ln.startswith("#audioPanel .audio-console,#audioPanel .audio-card{margin:0"))
-    assert "entry-outline" not in card_rule
-    assert "border:1px solid var(--line)" in tail and "box-shadow:none" in tail
-    assert "text-overflow:ellipsis" in tail.split("@media(max-width:760px)")[1].split("}")[0]
+    assert "border:1px solid var(--entry-outline)" in card_rule
+    assert "box-shadow:0 0 .6rem color-mix(in srgb,var(--entry-outline)" in card_rule
+    assert "background:linear-gradient(" in card_rule
+    mobile_rule = tail.split("@media(max-width:760px)")[1].split("}")[0]
+    assert "overflow-wrap:anywhere" in mobile_rule and "white-space:normal" in mobile_rule
+    assert "text-overflow:ellipsis" not in mobile_rule
+    assert "border:2px solid CanvasText;box-shadow:none;background:Canvas" in tail
+
+
+@pytest.mark.unit
+def test_audio_reference_module_hierarchy_and_instruments():
+    css = audio.STYLE
+    assert 'grid-template-areas:"tone master" "voice master" "settings settings"' in css
+    assert 'grid-template-areas:"tone" "voice" "master" "settings"' in css
+    assert "grid-area:master" in css
+    assert "grid-area:tone" in css and "grid-area:voice" in css and "grid-area:settings" in css
+    for ident in ("audioToneHeading", "audioVoiceHeading", "audioNowHeading",
+                  "audioEqPlot", "audioDynNeedle", "audioTrackL", "audioTrackR", "audioMeterB"):
+        assert PANEL.count(f'id="{ident}"') == 1, ident
+    assert PANEL.index('id="audioToneHeading"') < PANEL.index('id="audioVoiceHeading"')
+    assert PANEL.index('id="audioVoiceHeading"') < PANEL.index('id="audioNowHeading"')
+    assert PANEL.index('id="audioNowHeading"') < PANEL.index('class="audio-settings"')
+
+
+@pytest.mark.unit
+def test_channel_eq_reference_toolbar_precedes_primary_graph_and_legacy_tone():
+    plot = audio._eq_plot()
+    toolbar_ids = ("audioEqZoom", "audioEqFit", "audioEqExpand", "audioEqQMode")
+    assert all(plot.count(f'id="{ident}"') == 1 for ident in toolbar_ids)
+    plot_start = PANEL.index('id="audioEqPlot"')
+    tone_start = PANEL.index('id="audioToneGraph"')
+    assert all(PANEL.index(f'id="{ident}"') < plot_start for ident in toolbar_ids)
+    assert plot_start < tone_start < PANEL.index('id="audioEqEditor"')
+    assert ".audio-channel-eq>.audio-eq-view-controls{grid-column:1/-1;grid-row:1;" in audio.STYLE
+    assert ".audio-channel-eq>#audioEqPlot{grid-column:2;grid-row:2}" in audio.STYLE
 
 
 HARNESS = r"""
@@ -916,3 +951,10 @@ for(const id of ["InL","InR","OutL","OutR"])assert.equal(lvl(id),"0%");
 paint({...base,in_l:NaN});                                              // a bad field is unavailable, not a number
 assert.equal(nodes.audioDynNeedle.hidden,true);
 """)
+
+
+@pytest.mark.unit
+def test_audio_frames_outrank_the_pane_border_rule():
+    """The pane rule (2,0,2) beat the (1,1,0) frame rule and made the frames translucent (#7614)."""
+    assert ("#dashboard #audioPanel .audio-console,#dashboard #audioPanel .audio-card"
+            "{border-color:var(--entry-outline)}") in audio.STYLE

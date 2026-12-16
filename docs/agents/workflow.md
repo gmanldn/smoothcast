@@ -13,6 +13,8 @@ source-only head and actual merge-base (not a self-SHA commit). Native preflight
 is optional; hosted agents mark unrun checks UNVERIFIED. Never invent evidence.
 Only the coordinator integrates; exact-SHA qualification governs acceptance.
 
+[CI2](../CANONICAL_TEST_SYSTEM.md) is canonical; legacy latch/`test`/hosted status is evidence only.
+
 ## Start and work
 
 1. `python3 scripts/agent.py start [ISSUE]` claims one ready ticket and creates
@@ -34,9 +36,9 @@ Only the coordinator integrates; exact-SHA qualification governs acceptance.
    **Author tests at ship; broader tests centrally (owner, 2026-12-11, #5614)**:
    `ship` runs compile, ruff, mypy where gated, the static guards and the test
    files the author added or edited. Other selected tests are recorded for central
-   certification and reported UNVERIFIED. Author-test failures block shipment.
-   Do not run broad pytest locally to compensate; `SC_SHIP_LOCAL_TESTS=1` opts in
-   to the full selected suite for one invocation.
+   certification and reported UNVERIFIED. If that debt cannot be recorded, ship
+   stops before publishing the PR. Do not run broad pytest locally to compensate;
+   `SC_SHIP_LOCAL_TESTS=1` opts in for one invocation.
    **Lazy, risk-weighted CI**: defer optional checks as UNVERIFIED; retain mandatory
    correctness, safety and integrity checks. Record reproduced baseline failures
    by test ID; they do not block unrelated integration. New/unclassified reds
@@ -67,9 +69,7 @@ contract: [COORDINATION](../COORDINATION.md#fleet-operating-contract).
 
 ## Lazy test-to-close reconciliation
 
-Never hold leases to poll CI. Each qualification sweeps receipts against its
-own snapshot (#3766): named tests passing on every platform close, despite
-unrelated reds. Merged PRs and PATCH checks are not acceptance. On idle cycles use
+Never hold leases to poll CI. Hosted sweeps reconcile named tests (#3766); not CI2 release certification. Merged PRs and PATCH checks are not acceptance. On idle cycles use
 `agent.py reconcile --close-tested --limit 30`.
 
 - Partial implementation: normal `finish --next "specific remaining work"`.
@@ -95,7 +95,7 @@ python3 scripts/agent.py reconcile 123 --tested-sha FULL_TESTED_SHA --close \
 ```
 
 `--check-tests` verifies the named cases in the exact run's Linux, macOS and
-Windows JUnit; missing, skipped or failed cases block closure. Sweep order, selector syntax and receipt invalidation:
+Windows JUnit; missing, skipped or failed cases block closure. Sweep and selector details:
 [COORDINATION](../COORDINATION.md#reconciliation-details).
 
 
@@ -112,8 +112,8 @@ changelog in ticket PRs; journal: `python3 scripts/ci/changelog.py --revision or
 
 ### Serial integration and required identity
 
-See [release flow](../RELEASE_FLOW.md). Queue use is mandatory (#3910),
-including fresh clones and outages. The old queue flag is inert; environment cannot select classic shipment. Source checks do not qualify
+See [CI2](../CANONICAL_TEST_SYSTEM.md). Queue use is mandatory (#3910),
+including fresh clones and outages. The old queue flag is inert. Source checks do not qualify
 the integrated tree. Preserve old unmerged allocated receipts for explicit
 coordinator handoff; never reallocate them independently.
 

@@ -239,7 +239,7 @@
   "link_add.py": 106,
   "link_diagnostics.py": 120,
   "link_egress.py": 209,
-  "link_provision.py": 94,
+  "link_provision.py": 137,
   "link_sandbox_probe.py": 358,
   "link_setup.py": 115,
   "live_levels.py": 308,
@@ -431,6 +431,7 @@
   "portal_page_update_js.py": 304,
   "portal_page_upload_js.py": 1121,
   "portal_pane_builds.py": 55,
+  "portal_pane_identity_css.py": 22,
   "portal_persistent_update.py": 227,
   "portal_picture.py": 18,
   "portal_pool.py": 322,
@@ -646,6 +647,7 @@
   "version_parse.py": 50,
   "video_policy.py": 278,
   "video_settings.py": 35,
+  "video_signal.py": 81,
   "visual_diff.py": 58,
   "volume_ceiling.py": 53,
   "wake_on_lan.py": 113,
@@ -660,6 +662,6 @@
   "win_console.py": 36,
   "zoom_pan.py": 78
  },
- "src_lines": 128833,
- "src_modules": 657
+ "src_lines": 128936,
+ "src_modules": 659
 }

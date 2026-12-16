@@ -27,7 +27,21 @@ class PositiveReceipt:
             self.collection_failed = True
 
     def pytest_collection_finish(self, session):
-        self.collected = [item.nodeid for item in session.items]
+        # Under pytest-xdist the controller collects nothing: its session.items
+        # is empty and the workers report their collection instead.
+        if session.items:
+            self.collected = [item.nodeid for item in session.items]
+
+    def pytest_xdist_node_collection_finished(self, node, ids):
+        """Every worker must collect the identical ordered list, or no receipt.
+
+        Optional: without xdist the hook is unknown and pluggy would reject it.
+        """
+        ids = list(ids)
+        if self.collected is None:
+            self.collected = ids
+        elif self.collected != ids:
+            self.collection_failed = True
 
     def pytest_runtest_logreport(self, report):
         outcome = "xfail-or-xpass" if hasattr(report, "wasxfail") else report.outcome
@@ -63,6 +77,10 @@ class PositiveReceipt:
                                                           "collected": self.collected,
                                                           "phases": cases}}),
                              encoding="utf-8")
+
+
+# Same marker as pytest.hookimpl(optionalhook=True), without importing pytest here.
+PositiveReceipt.pytest_xdist_node_collection_finished.pytest_impl = {"optionalhook": True}
 
 
 def main():

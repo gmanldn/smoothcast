@@ -165,6 +165,45 @@ def test_receiver_change_mid_playback_is_refused_everywhere_then_applies_once_st
         room.close()
 
 
+
+def test_guest_selects_existing_receiver_without_host_privilege_or_queue_damage():
+    songs = [f"/private/up-next/song{i}.mp3" for i in range(2)]
+    room = Room(songs)
+    room.app.receivers = TwoReceivers(room.app)
+    room.app._cast_path(songs[0], 12.0)
+    try:
+        with chromium() as browser:
+            room.server.is_host_client = lambda client: False
+            guest = Guest(browser, room, "Guest", (1280, 900))
+            guest.open("advancedPanel")
+            page = guest.page
+            page.locator('#settingsJump a[href="#roomAccessPanel"]').wait_for(state="visible")
+            page.locator('#settingsJump a[href="#roomAccessPanel"]').click()
+            kitchen = page.locator("#hostReceiverList button").filter(has_text="Kitchen speaker")
+            kitchen.wait_for(timeout=10000)
+            assert page.locator("#hostReceiverAdd").is_hidden()
+            assert page.locator("#roomAccessPanel").is_hidden()
+            kitchen.click()
+            page.locator("#hostReceiverStatus").filter(has_text="Stop this cast before switching receivers.").wait_for()
+            assert room.app.receiver == "Living room TV (test)"
+            assert room.app.queue == songs and room.app.now_playing == songs[0]
+            assert guest.http_errors == ["POST /api/receivers -> 409"]
+            guest.http_errors.clear()
+            guest.open("homePanel")
+            page.get_by_role("button", name="Stop", exact=True).click()
+            wait_until(lambda: room.app.now_playing is None, "guest stop", pump=page)
+            guest.open("advancedPanel")
+            page.locator('#settingsJump a[href="#roomAccessPanel"]').click()
+            kitchen.click()
+            wait_until(lambda: room.app.receiver == "Kitchen speaker (test)", "guest receiver selection", pump=page)
+            page.locator("#hostReceiverList button").filter(has_text="Kitchen speaker (test) (in use)").wait_for()
+            assert room.app.queue == songs and room.app.now_playing is None
+            assert page.locator("#hostReceiverAdd").is_hidden()
+            guest.assert_clean()
+    finally:
+        room.close()
+
+
 def test_a_guest_stops_while_another_is_on_queue_which_keeps_its_rows_and_restarts_from_there():
     songs = [f"/private/up-next/song{i}.mp3" for i in range(2)]
     room = Room(songs)

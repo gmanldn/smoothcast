@@ -122,6 +122,17 @@ def hot_blocked(issue: int, files: set[str], hot: set[str], live: list[dict]) ->
     return bool(mine) and any(c.get("issue") != issue and mine & set(c.get("files") or ()) for c in live)
 
 
+def convergence_bonus(labels: set[str]) -> tuple[int, str]:
+    """Owner's temporary 2.8 qualification-first policy; ranking only."""
+    if not labels & {"release-2.8.0", "2.8-must-ship"}:
+        return 0, ""
+    if "CI_BLOCKED" in labels and "P0" in labels:
+        return 400, "2.8 qualification blocker"
+    if "P0" in labels and labels & {"bug", "regression", "release-blocker"}:
+        return 200, "2.8 release-critical defect"
+    return 0, ""
+
+
 def spread_penalty(files: set[str], hot: set[str], claimed: set[str]) -> int:
     """(d) Prefer disjoint real file sets: penalise hot-file and already-claimed-file overlap."""
     return HOT_PENALTY * len(files & hot) + OVERLAP_PENALTY * len(files & claimed)

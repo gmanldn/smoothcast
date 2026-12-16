@@ -186,6 +186,9 @@ _FETCH = """async ([method, path, body, token]) => {
 
 def test_guest_never_sees_host_settings_and_every_host_route_refuses_them():
     room = Room([])
+    # This case is about authority, not pacing: every host route plus four receiver ops is more than
+    # the 12-token mutation burst, so a fast browser would see 429 where the contract says 403.
+    room.server.request_limiter.retry_after = lambda *_args: 0.0
     try:
         with chromium() as browser:
             _settled_host(browser, room, (1280, 900))
@@ -199,7 +202,7 @@ def test_guest_never_sees_host_settings_and_every_host_route_refuses_them():
                 _select_group(page, link.get_attribute("href")[1:])
                 seen = page.evaluate(_INVENTORY, list(PANELS[1:]))
                 shown = {pid: label for pid, label in seen["panels"].items() if label is not None}
-                assert not shown, f"guest sees host panels: {shown}"
+                assert not (set(shown) - {"#hostReceiversPanel"}), f"guest sees host panels: {shown}"
                 assert not page.locator("#roomNameForm").is_visible(), "guest sees the room rename form"
             token = page.evaluate("() => csrf")
             assert token
@@ -209,6 +212,9 @@ def test_guest_never_sees_host_settings_and_every_host_route_refuses_them():
                 # Attributable: refused for want of host authority, not for a dead session.
                 if status != 403 or not (code == "portal.missing_capability" or "host" in error.lower()):
                     leaks.append(f"{method} {path} {body} -> {status} {code} {error}")
+            for op in ("add", "check", "check_film", "clear_activity"):
+                status, error, code = page.evaluate(_FETCH, ["POST", "/api/receivers", {"op": op}, token])
+                assert status == 403 and "host" in error.lower()
             assert not leaks, "host-only routes answered a guest:\n" + "\n".join(leaks)
             # Every refusal was the guest's (403); nothing else may have failed.
             assert all(e.endswith("-> 403") for e in guest.http_errors), guest.http_errors
@@ -432,19 +438,19 @@ def test_restored_guest_on_owner_computer_can_reauthenticate_settings(pin_requir
             room.server.pin_required = pin_required
             page.reload(wait_until="domcontentloaded")
             guest.open("advancedPanel")
-            page.locator("#hostAccessRecovery").wait_for(state="visible")
-            assert page.locator("#hostSettingsControls").is_hidden()
-            assert page.locator("#hostAccessLogin").is_visible()
             if pin_required:
+                page.locator("#hostAccessRecovery").wait_for(state="visible")
+                assert page.locator("#hostSettingsControls").is_hidden()
+                assert page.locator("#hostAccessLogin").is_visible()
                 page.locator("#hostAccessPin").fill("wrong")
                 page.locator("#hostAccessSubmit").click()
                 page.locator("#hostAccessStatus").filter(has_text="Incorrect PIN").wait_for()
                 assert not room.server.session_is_host(old_cookie)
                 assert page.locator("#hostSettingsControls").is_hidden()
                 page.locator("#hostAccessPin").fill("1234")
-            else:
-                assert page.locator("#hostAccessPin").is_hidden()
-            page.locator("#hostAccessSubmit").click()
+                page.locator("#hostAccessSubmit").click()
+            # Open-house recovery is automatic; PIN rooms still authenticate
+            # explicitly, on the original origin.
             page.locator("#hostSettingsControls").wait_for(state="attached")
             page.wait_for_function(
                 "() => !document.getElementById('hostSettingsControls').hidden")
@@ -453,6 +459,7 @@ def test_restored_guest_on_owner_computer_can_reauthenticate_settings(pin_requir
             assert new_cookie != old_cookie and room.server.session_is_host(new_cookie)
             assert not room.server.session_is_host(old_cookie)
             assert page.locator("#hostAccessRecovery").is_hidden()
+            assert page.url.startswith(room.origin + "/")
             assert room.app.now_playing is None
             assert not guest.errors and not guest.blocked
             assert all(e == "POST /api/login -> 401" for e in guest.http_errors)
@@ -470,9 +477,59 @@ def test_remote_guest_gets_local_settings_guidance_not_a_host_login_form():
             page = guest.page
             page.locator("#hostAccessRecovery").wait_for(state="visible")
             assert page.locator("#hostAccessLogin").is_hidden()
-            assert page.locator("#hostAccessLocal").get_attribute("href") == (
-                f"http://127.0.0.1:{room.port}/#advancedPanel")
+            assert page.locator("#hostAccessLocal").is_visible()
+            assert page.locator("#hostAccessLocal").get_attribute("href") is None
+            assert "not recognised as local" in page.locator("#hostAccessLocal").text_content()
+            assert page.url.startswith(room.origin + "/")
             assert page.locator("#hostSettingsControls").is_hidden()
+            guest.assert_clean()
+    finally:
+        room.close()
+
+
+def test_local_owner_recovers_failed_queue_actions_on_original_origin(tmp_path):
+    """Real guest-to-host cookie recovery must reach the Queue, not just Settings."""
+    import json
+
+    import link_acquisition as acquisition
+    from test_link_acquisition_recovery import JOURNAL, Provider
+
+    first, second = "a" * 24, "b" * 24
+    (tmp_path / JOURNAL).write_text(json.dumps({"schema": acquisition.JOURNAL_SCHEMA, "jobs": [
+        {"id": first, "kind": "youtube", "identity": "abcdefghijk", "stage": "failed"},
+        {"id": second, "kind": "youtube", "identity": "bbbbbbbbbbb", "stage": "failed"},
+    ]}), encoding="utf-8")
+    room = Room([])
+    jobs = acquisition.LinkJobs(tmp_path, Provider(), lambda *_: None, room.server.session_key_active)
+    jobs._start_worker = lambda job: None
+    room.server.link_jobs = jobs
+    try:
+        with chromium() as browser:
+            recognize = room.server.is_host_client
+            guest = _join(browser, room, "Owner", (1280, 900), host=False)
+            guest.open("queuePanel")
+            page = guest.page
+            rows = page.locator('#queue .queue-item[data-stage="failed"]')
+            rows.first.wait_for(state="visible")
+            assert rows.count() == 2
+            # Guest parity: these shared actions work before host recovery too.
+            assert rows.first.get_by_text("Retry", exact=True).is_visible()
+            assert rows.first.get_by_text("Remove", exact=True).is_visible()
+            old = next(c["value"] for c in guest.context.cookies() if c["name"] == "sc_portal_session")
+            room.server.is_host_client = recognize
+            page.reload(wait_until="domcontentloaded")
+            rows.first.get_by_text("Remove", exact=True).wait_for(state="visible")
+            assert rows.first.get_by_text("Retry", exact=True).is_visible()
+            assert page.url.startswith(room.origin + "/")
+            assert not room.server.session_is_host(old)
+            new = next(c["value"] for c in guest.context.cookies() if c["name"] == "sc_portal_session")
+            assert new != old and room.server.session_is_host(new)
+            rows.first.get_by_text("Remove", exact=True).click()
+            page.wait_for_function("() => document.querySelectorAll('#queue .queue-item[data-stage=failed]').length === 1")
+            rows.first.get_by_text("Retry", exact=True).click()
+            page.wait_for_function("() => document.querySelectorAll('#queue .queue-item[data-stage=failed]').length === 0")
+            assert not jobs.provider.calls
+            assert any(row["stage"] == "pending" for row in jobs.snapshot())
             guest.assert_clean()
     finally:
         room.close()

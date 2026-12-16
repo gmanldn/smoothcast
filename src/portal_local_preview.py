@@ -452,7 +452,6 @@ async function prepareLocal(generation,position,audio=null,switchTrack=false){
   cancelTrackDiscovery();
   if(request)request.abort();
   const controller=new AbortController();request=controller;
-  // A soundtrack switch prepares the alternative before disturbing what is playing.
   const live=!!switchTrack&&localReady()&&!video.error;
   if(!live){
     nativeGeneration=null;metadataReady=false;
@@ -482,10 +481,11 @@ async function prepareLocal(generation,position,audio=null,switchTrack=false){
       if(status===200){
         if(!validGeneration(data.rendition)||data.mime!==mime||!video.canPlayType(data.mime))
           throw new Error("Invalid prepared media response.");
-        // The server echoes the soundtrack this rendition carries; it is now what plays.
-        nativeGeneration=null;pathPending=servedPath(data.delivery);
-        // The source is replaced now, so the previous claim is withdrawn until this copy loads.
-        showPath("Preparing");
+        // Sample the old element at handover, not when preparation began.
+        if(live&&localReady()&&metadataReady&&Number.isFinite(video.currentTime))
+          position=Math.max(0,video.currentTime);
+        if(live&&(video.paused||video.ended))wantsPlayback=false;
+        nativeGeneration=null;pathPending=servedPath(data.delivery);showPath("Preparing");
         audioChoice=chosen===null?(data.audio??null):Number.isInteger(data.audio)?data.audio:chosen;
         playingAudio=audioChoice;
         await attachMedia(base+"&generation="+generation+"&rendition="+data.rendition+pick,position,token);

@@ -980,7 +980,7 @@ def test_retry_of_a_failed_row_downloads_and_delivers_exactly_once(tmp_path):
         rows = {r["id"]: r for r in jobs.snapshot("owner")}
         assert rows[failed]["can_retry"] is True and rows[failed]["can_cancel"] is False
         assert "worker" in rows[failed]["error"].lower()
-        assert jobs.snapshot("other")[0]["can_retry"] is False
+        assert jobs.snapshot("other")[0]["can_retry"] is True
         attempt = jobs.retry("owner", failed)
         assert attempt != failed
         _wait_for(lambda: any(r["id"] == attempt and r["stage"] == "downloading" for r in jobs.snapshot()))
@@ -1086,10 +1086,10 @@ def test_restart_interrupted_rows_are_not_retryable_by_any_guest(tmp_path):
     jobs = acquisition.LinkJobs(tmp_path, FakeProvider(), lambda *args: None, lambda owner: True)
     try:
         row = jobs.snapshot("some-session")[0]
-        assert row["stage"] == "failed" and row["can_retry"] is False
-        with pytest.raises(acquisition.LinkError) as exc:
-            jobs.retry("some-session", ident)
-        assert exc.value.status == 404
+        assert row["stage"] == "failed" and row["can_retry"] is True
+        assert row["can_remove"] is True
+        jobs._start_worker = lambda job: None
+        assert jobs.retry("some-session", ident) != ident
     finally:
         jobs.close()
 
@@ -1121,11 +1121,13 @@ def test_room_http_retry_is_csrf_protected_owner_bound_and_truthful(tmp_path):
         assert rig.request("POST", "/api/link-jobs/retry", {"id": failed},
                            csrf=csrf, origin=origin)[0] == 403
         _, viewer, other_cookie = login(rig, name="Viewer")
-        assert rig.request("POST", "/api/link-jobs/retry", {"id": failed},
-                           cookie=other_cookie, csrf=viewer["csrf"], origin=origin)[0] == 404
+        status, response, _ = rig.request("POST", "/api/link-jobs/retry", {"id": failed},
+                                          cookie=other_cookie, csrf=viewer["csrf"], origin=origin)
+        assert status == 202 and decode(response)["id"] != failed
+        attempt = decode(response)["id"]
         status, response, _ = rig.request("POST", "/api/link-jobs/retry", {"id": failed},
                                           cookie=cookie, csrf=csrf, origin=origin)
-        assert status == 202 and decode(response)["id"] != failed
+        assert status == 202 and decode(response)["id"] == attempt
         provider.resume.set()
         _wait_for(lambda: any(r["stage"] == "ready" for r in jobs.snapshot()))
         assert len(provider.calls) == 2
@@ -1216,8 +1218,10 @@ def test_provisioned_wrapper_is_discovered_but_not_trusted(tmp_path, monkeypatch
     monkeypatch.setenv("APPDATA", str(tmp_path))  # the config root on Windows
     monkeypatch.delenv("SMOOTHCAST_LINK_SANDBOX", raising=False)
     body = "#!/bin/sh\nexit 0\n"
-    monkeypatch.setattr(link_provision, "unsupported_reason", lambda: "")
-    monkeypatch.setattr(link_provision, "_wrapper_body", lambda: body)
+    monkeypatch.setattr(link_provision, "unsupported_reason",
+                        lambda *, peer: pytest.fail("unexpected peer selection") if peer else "")
+    monkeypatch.setattr(link_provision, "_wrapper_body",
+                        lambda *, peer: pytest.fail("unexpected peer selection") if peer else body)
     assert acquisition.CommandProvider().launcher == ""
     wrapper = link_provision.wrapper_path()
     wrapper.parent.mkdir(parents=True, exist_ok=True)
@@ -1244,7 +1248,8 @@ def test_setup_and_qualify_reports_unsupported_without_writing(monkeypatch, tmp_
     import link_setup
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     monkeypatch.setenv("APPDATA", str(tmp_path))  # the config root on Windows
-    monkeypatch.setattr(link_provision, "unsupported_reason", lambda: "install bubblewrap")
+    monkeypatch.setattr(link_provision, "unsupported_reason",
+                        lambda *, peer: pytest.fail("unexpected peer selection") if peer else "install bubblewrap")
     ok, text = link_setup.setup_and_qualify()
     assert not ok and "bubblewrap" in text
     assert not link_provision.wrapper_path().exists()
@@ -1277,7 +1282,7 @@ def test_start_setup_scopes_qualification_to_its_process_timeout(monkeypatch):
     runtime = Runtime()
     monkeypatch.setattr(task_runtime, "shared", lambda: runtime)
     link_setup.start_setup(lambda *_: None)
-    assert runtime.deadline == 70.0
+    assert runtime.deadline == 110.0  # two 30s probes, four 10s engine checks, 10s overhead
 
 
 def test_setup_and_qualify_failed_probe_stays_off(monkeypatch, tmp_path):
@@ -1285,8 +1290,19 @@ def test_setup_and_qualify_failed_probe_stays_off(monkeypatch, tmp_path):
     import link_setup
     import link_sandbox_probe
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
-    monkeypatch.setattr(link_provision, "unsupported_reason", lambda: "")
-    monkeypatch.setattr(link_provision, "_wrapper_body", lambda: "#!/bin/sh\nexit 0\n")
+    monkeypatch.setattr(link_provision, "unsupported_reason",
+                        lambda *, peer: pytest.fail("unexpected peer selection") if peer else "")
+    monkeypatch.setattr(link_provision, "_wrapper_body",
+                        lambda *, peer: pytest.fail("unexpected peer selection") if peer else "#!/bin/sh\nexit 0\n")
+    # A qualification refusal must be exercised even on machines with no native media tools.
+    monkeypatch.setattr(link_provision, "wrapper_path", lambda: tmp_path / "wrapper")
+    monkeypatch.setattr(link_sandbox_probe, "cache_path", lambda: tmp_path / "receipt.json")
+    monkeypatch.delenv("SMOOTHCAST_LINK_SANDBOX", raising=False)
+    fake_curl = tmp_path / "curl"
+    fake_curl.write_bytes(b"fake curl")
+    monkeypatch.setattr(acquisition.shutil, "which",
+                        lambda name: str(fake_curl) if name == "curl" else None)
+    monkeypatch.setattr(acquisition.media_tools, "find_media_tool", lambda name: None)
     saved = []
     monkeypatch.setattr(link_sandbox_probe, "qualify",
                         lambda _l, **_kwargs: link_sandbox_probe.Qualification(False, {}, "lan reachable"))
@@ -1511,3 +1527,36 @@ def test_a_provider_without_the_isolation_probe_is_simply_not_isolated(monkeypat
     monkeypatch.setenv("SMOOTHCAST_LINK_SANDBOX", "1")
     assert la.catalogue_title_metadata(("x",), lambda: False, provider=object()) is None      # was AttributeError
     assert la.catalogue_title_duration(("x",), lambda: False, provider=object()) is None
+
+
+@pytest.mark.parametrize("failure", [None, 403, 502])
+def test_magnet_discovery_has_independent_bounded_slot_and_releases_on_failure(monkeypatch, failure):
+    """An active YouTube search never blocks magnets; magnets cannot flood their own slot."""
+    raw, digest, _ = _torrent(_info())
+    calls = []
+
+    def fetch(_launcher, _curl, url, _limit, _cancelled, _deadline):
+        calls.append(url)
+        # Nested admission models a concurrent same-source request without timing races.
+        with pytest.raises(acquisition.LinkError) as busy:
+            acquisition._archive_search_command("launcher", "curl", "Open film", lambda: False)
+        assert busy.value.status == 429
+        if failure is not None:
+            raise acquisition.LinkError(failure, "fixture failure")
+        return _archive_search_rows(1) if "advancedsearch" in url else raw
+
+    monkeypatch.setattr(acquisition, "_archive_fetch", fetch)
+    assert acquisition._SEARCH_SLOT.acquire(blocking=False)
+    try:
+        if failure is None:
+            rows = acquisition._archive_search_command("launcher", "curl", "Open film", lambda: False)
+            assert [row["id"] for row in rows] == [digest]
+        else:
+            with pytest.raises(acquisition.LinkError) as exc:
+                acquisition._archive_search_command("launcher", "curl", "Open film", lambda: False)
+            assert exc.value.status == failure
+        assert calls, "magnet search must reach its provider despite busy YouTube"
+        assert acquisition._MAGNET_SEARCH_SLOT.acquire(blocking=False)
+        acquisition._MAGNET_SEARCH_SLOT.release()
+    finally:
+        acquisition._SEARCH_SLOT.release()

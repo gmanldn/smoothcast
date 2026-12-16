@@ -279,13 +279,27 @@ def post(handler, body: dict) -> None:
             stored = _stored_path(server, entry)
             key = mesh_upload_cache.key_of(stored) if stored is not None else None
             storage_id = entry.get("storage_upload_id") or entry["upload_id"]
-            if entry.get("peer_received") is True:
-                if stored is not None:
-                    stored.unlink(missing_ok=True)
-            else:
-                server.uploads.remove_room_media(storage_id, entry["name"])
+            share_node = getattr(server, "mesh_share_node", None)
+            revocation = bool(entry.get("issued_to"))
+            persisted = False
+
+            def persist_revocation() -> None:
+                nonlocal persisted
+                if share_node is None or not share_node.prepare_removal(item_id, entry):
+                    raise portal_uploads.UploadError(
+                        507, "Could not save the peer-removal record. Retry shortly.")
+                persisted = True
+
+            # Peer-received copies are still managed room media. Route their
+            # deletion through UploadManager so queue/playback pins and the
+            # catalogue's published -> unavailable transition are enforced.
+            server.uploads.remove_room_media(
+                storage_id, entry["name"], before_remove=persist_revocation if revocation else None)
             mesh_upload_cache.forget(server, key)  # the cached mesh copy goes with it
-            ledger.remove(item_id)
+            if not persisted:
+                ledger.remove(item_id)
+            elif share_node is not None:
+                share_node.dispatch_revocations()
         except portal_uploads.UploadError as exc:
             return handler._exception_error(exc)
         except OSError:

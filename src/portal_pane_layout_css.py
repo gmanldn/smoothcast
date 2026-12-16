@@ -1,0 +1,49 @@
+"""Masthead layout and accessible pane identity overrides."""
+
+CSS = r"""/* The tagline is a sibling of the unchanged wordmark/version group. It may
+   wrap at phone widths, never pushing the logo out of the masthead. */
+#appBar .brand-text{flex-shrink:0}
+#appBar .site-tagline{flex:0 1 auto;min-width:0;margin-inline-start:var(--sc-space-xs);
+  font-family:inherit;font-size:clamp(.72rem,2.4vw,1.02rem);line-height:1.15;overflow-wrap:anywhere}
+@media(max-width:360px){#appBar .site-tagline{margin-inline-start:0}}
+/* On phones the wordmark group may shrink so the tagline never pushes the page wider than the viewport. */
+@media(max-width:560px){#appBar .brand-text{flex-shrink:1;min-width:0}}
+/* A two-line version at 361 px must still fit inside the bar (#7621). */
+@media(max-width:560px){#appBar .brand .sc-version{line-height:1.05}}
+/* Keep the visible now-playing control on its own row on narrow screens
+   when there are no update/transfer controls competing for that row. */
+@media(max-width:760px){
+ :root:has(#appBar #barNow:not([hidden])):not(:has(#appBar #updateBtn:not([hidden]),#appBar #barTransfers:not([hidden]))){--bar-h:112px}
+ #appBar:has(#barNow:not([hidden])):not(:has(#updateBtn:not([hidden]),#barTransfers:not([hidden]))){flex-wrap:wrap;align-content:center;row-gap:4px}
+ #appBar:has(#barNow:not([hidden])):not(:has(#updateBtn:not([hidden]),#barTransfers:not([hidden]))) .brand{flex:1 1 calc(100% - 56px);margin-right:0}
+ #appBar:has(#barNow:not([hidden])):not(:has(#updateBtn:not([hidden]),#barTransfers:not([hidden]))) #barNow{order:4;flex:1 1 100%;max-width:none;min-height:40px}
+}
+/* Preserve the wordmark and tagline; truncate playback text instead. */
+@media(min-width:761px){
+ #appBar .brand{min-width:min-content}
+ #appBar .site-tagline{min-width:min-content;overflow-wrap:normal}
+ #appBar #barNow{flex:1 1 0;min-width:48px}
+ #appBar #updateBtn{flex-shrink:0}
+}
+/* Between the phone and wide-desktop layouts the tagline plus Update and Transfers do not fit on one
+   row (#7621): move the status controls to a second row, as phones do, until 960 px. */
+@media(min-width:761px) and (max-width:960px){
+ :root:has(#appBar #updateBtn:not([hidden]),#appBar #barTransfers:not([hidden])){--bar-h:112px}
+ #appBar:has(#updateBtn:not([hidden]),#barTransfers:not([hidden])){flex-wrap:wrap;align-content:center;row-gap:4px}
+ #appBar:has(#updateBtn:not([hidden]),#barTransfers:not([hidden])) .brand{flex:1 1 calc(100% - 56px);margin-right:0}
+ #appBar:has(#updateBtn:not([hidden]),#barTransfers:not([hidden])) #barTransfers{order:4}
+ #appBar:has(#updateBtn:not([hidden]),#barTransfers:not([hidden])) #updateBtn{order:5}
+}
+/* Static pane headings receive programmatic focus; real controls keep their focus rings. */
+#dashboard :is(#homePanel #homeHeading,#queueHeading,#mediaHeading,#audioHeading,#videoHeading,#peopleHeading,#findHeading,#meshTitle,#roomSettingsHeading,#screensPanelHeading):focus{outline:none}
+#dashboard>nav>a:focus-visible{outline:3px solid var(--focus);outline-offset:-3px}
+@media(prefers-contrast:more),(forced-colors:active){
+ #appBar .site-tagline,
+ #dashboard :is(#homePanel #homeHeading,#queueHeading,#mediaHeading,#audioHeading,#videoHeading,#peopleHeading,#findHeading,#meshTitle,#roomSettingsHeading,#screensPanelHeading,#dashboard>nav>a){text-shadow:none}
+ #dashboard :is(#homePanel #homeHeading,#queueHeading,#mediaHeading,#audioHeading,#videoHeading,#peopleHeading,#findHeading,#meshTitle,#roomSettingsHeading,#screensPanelHeading),#dashboard>nav>a[aria-current="page"]{text-decoration:underline;text-underline-offset:.2em}
+}
+@media(forced-colors:active){
+ #appBar .site-tagline{color:CanvasText}
+ #dashboard :is(#homePanel #homeHeading,#dashboard>nav>a):where(a){color:ButtonText}
+}
+"""

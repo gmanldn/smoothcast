@@ -19,6 +19,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import portal
 from gui_source import requires_gui_modules
+from portal_url_contract import assert_no_literal_http_destination
 import portal_cast_upload
 
 
@@ -48,6 +49,12 @@ class PortalRig:
             if action == "settings_read":
                 return dict(self.settings)
             if action == "settings_update":
+                if "settings" in payload:
+                    for entries in payload["settings"].values():
+                        for key, value in entries.items():
+                            checked_key, checked = portal.settings_catalog.validate_host_setting(key, value)
+                            self.settings[checked_key] = checked
+                    return dict(self.settings)
                 key, value = portal.settings_catalog.validate_host_setting(
                     payload.get("key"), payload.get("value"))
                 self.settings[key] = value
@@ -587,11 +594,10 @@ def test_dashboard_html_is_local_and_contains_no_pin_or_status_data(rig):
     # The inline brand SVG carries the standard SVG XML namespace. It names a
     # namespace, is never fetched, and HTML5 inline SVG does not need it, so
     # strip this one literal before the "no external resource" assertion.
-    svg_ns = 'xmlns="http://www.w3.org/2000/svg"'
-    # The explicit owner recovery action (#5926) builds a fixed loopback link,
-    # not a request to an external resource. Match the entire assignment once;
-    # never exempt a URL prefix, arbitrary hostname or an entire script.
-    _assert_local_http_references(page, svg_ns)
+    # #7598 retired the forced loopback redirect in favour of same-origin
+    # recovery. The legacy fixture above still checks its exact allowlist;
+    # the current page has a stronger contract: no literal HTTP destination.
+    assert_no_literal_http_destination(page)
     assert "https://" not in local
     # Nothing may load an external resource, whatever its scheme spelling.
     for pattern in ('src="//', "href=\"//", "@import", "url(http", "url(//",
@@ -1320,6 +1326,8 @@ def test_phone_autogain_toggle_is_authenticated_and_requires_a_boolean(rig):
     {"action": "seek", "value": -(10**400)},
     {"action": "volume", "value": True},
     {"action": "volume", "value": 101},
+    {"action": "picture", "key": [], "value": 0},
+    {"action": "picture", "key": {}, "value": 0},
 ])
 def test_invalid_actions_are_rejected_before_dispatch(rig, payload):
     _, result, cookie = login(rig)
@@ -1385,6 +1393,8 @@ def test_altered_replay_and_stale_generation_are_rejected(rig):
     {"expected_revision": True},
     {"action": "cast"},
     {"payload": {"value": 1}},
+    {"action": "picture", "payload": {"key": [], "value": 0}},
+    {"action": "picture", "payload": {"key": {}, "value": 0}},
 ])
 def test_action_envelope_rejects_invalid_fields_before_dispatch(rig, patch):
     _, result, cookie = login(rig)
@@ -2978,3 +2988,16 @@ def test_room_rename_refuses_concurrent_save_without_dispatch(rig):
         assert status == 409 and rig.calls == before
     finally:
         rig.server._room_rename_lock.release()
+
+
+def test_session_401_says_revoked_only_for_cookies_the_host_ended(tmp_path):
+    rig = PortalRig()
+    try:
+        _, guest, cookie = login(rig, PIN, "Guest")
+        assert rig.server.revoke_participant(guest["participant"]["id"]) == 1
+        status, body, _ = rig.request("GET", "/api/session", cookie=cookie)
+        assert status == 401 and json.loads(body)["revoked"] is True
+        status, body, _ = rig.request("GET", "/api/session", cookie="sc_session=" + "0" * 32)
+        assert status == 401 and json.loads(body)["revoked"] is False
+    finally:
+        rig.close()

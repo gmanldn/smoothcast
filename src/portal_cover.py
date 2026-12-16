@@ -34,6 +34,7 @@ class Cover(NamedTuple):
     year: int | None
     audio: bool
     embedded: bool
+    query: tuple | None = None  # exact catalogue identity, never a private path
 
 
 def parse_title(name: str) -> tuple[str, int | None]:

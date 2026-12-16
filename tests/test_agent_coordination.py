@@ -1536,3 +1536,76 @@ def test_develop_log_reads_utf8_and_treats_absent_output_as_no_history(monkeypat
     monkeypatch.setattr(agent_dispatch.subprocess, "run", fake_run)
     assert agent_dispatch.develop_log(tmp_path) == ({}, {})
     assert seen["encoding"] == "utf-8" and seen["errors"] == "replace"
+
+
+def test_qualification_first_ranking_preserves_own_claim_and_release_boundaries():
+    release = ["P0", "release-2.8.0"]
+    blocker = agent.score(issue("P0", release + ["CI_BLOCKED", "next"]),
+                          set(), set(), False, 0)
+    defect = agent.score(issue("P0", release + ["regression", "now"]),
+                         set(), set(), False, 0)
+    feature = agent.score(issue("P0", release + ["now", "agent-ready"]),
+                          set(), set(), False, 0)
+    other = agent.score(issue("P0", ["P0", "release-2.9.0", "CI_BLOCKED", "now"]),
+                        set(), set(), False, 0)
+    owned = agent.score(issue("P3", ["later"]), set(), set(), True, 0)
+    assert owned[0] > blocker[0] > defect[0] > feature[0] > other[0]
+    assert "2.8 qualification blocker" in blocker[1]
+    assert "2.8 release-critical defect" in defect[1]
+
+
+def test_qualification_first_does_not_dispatch_pending_claimed_or_deferred(monkeypatch):
+    release = ["P0", "release-2.8.0"]
+    labels = {
+        10: release + ["now", "agent-ready"],
+        11: release + ["CI_BLOCKED"],
+        12: release + ["CI_BLOCKED", "awaiting-verification"],
+        13: release + ["CI_BLOCKED"],
+        14: release + ["CI_BLOCKED", "later"],
+        15: release + ["CI_BLOCKED"],
+        16: release + ["CI_BLOCKED", "needs-human"],
+    }
+    rows = [{"number": n, "title": "[P0] Work", "state": "open",
+             "labels": [{"name": label} for label in tags], "body": ""}
+            for n, tags in labels.items()]
+    monkeypatch.setattr(agent, "gh", lambda path:
+                        [_ticket_pr(100, "sc/issue-13-pending")] if "/pulls?" in path else rows)
+    monkeypatch.setattr(agent, "recent_comments",
+                        lambda: [marker_comment(1, 15, 1, "rival", [])])
+    monkeypatch.setattr(agent, "hot_files", lambda: set())
+    monkeypatch.setattr(agent, "agent_id", lambda: "ours")
+    monkeypatch.setattr(agent, "utcnow", lambda: NOW)
+    monkeypatch.setattr(agent.agent_dispatch, "develop_log", lambda root: ({}, {}))
+    ranked, skipped, _, _, _ = agent.ranked_candidates(agent.build_parser().parse_args(["next"]))
+    assert [row[1] for row in ranked] == [11, 10]
+    reasons = dict(skipped)
+    assert "verification queue" in reasons[12]
+    assert "pending PR" in reasons[13]
+    assert "claimed" in reasons[15]
+
+
+def test_ship_plan_prioritises_author_tests_and_ring1_without_losing_impact(monkeypatch):
+    own = "tests/test_z_author.py"
+    guard = "tests/test_z_guard.py"
+    heavy = "tests/test_a_heavy.py"
+    other = "tests/test_b_other.py"
+    reused = "tests/test_reused.py"
+    monkeypatch.setattr(agent, "mypy_gated", lambda: set())
+    monkeypatch.setattr(agent, "STATIC_GUARDS", (guard, reused))
+    monkeypatch.setattr(agent, "tests_for", lambda *args: [heavy, own, other, reused])
+    label, cmd = agent.plan_checks([own], {}, extra=[guard, reused], skip=[reused])[-1]
+    assert label == "pytest (4 files)"
+    assert [name for name in cmd if name.startswith("tests/")] == [own, guard, heavy, other]
+    assert "-n" in cmd and reused not in cmd
+
+
+def test_ship_runs_cheap_files_before_slow_browser_files_after_the_priority_set():
+    """#7653: an overflowing 90s budget must defer browser/daemon files, not unit files."""
+    files = [f"tests/test_near{i}.py" for i in range(agent.PRIORITY_FILES)]
+    files += ["tests/test_x_browser_flow.py", "tests/test_plain_unit.py", "tests/test_headless_e2e_fakecast.py",
+              "tests/test_other_unit.py"]
+    ordered = agent.cheapest_first(files)
+    assert ordered[:agent.PRIORITY_FILES] == files[:agent.PRIORITY_FILES]
+    assert ordered[agent.PRIORITY_FILES:] == ["tests/test_plain_unit.py", "tests/test_other_unit.py",
+                                              "tests/test_x_browser_flow.py", "tests/test_headless_e2e_fakecast.py"]
+    assert sorted(ordered) == sorted(files)

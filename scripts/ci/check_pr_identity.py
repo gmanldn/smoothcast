@@ -35,6 +35,10 @@ class TestRemoval(VersionHistoryError):
     """Deterministic rejection, unlike timeouts or incomplete object reads."""
 
 
+class InvalidTestSource(VersionHistoryError):
+    """An immutable test blob cannot be parsed."""
+
+
 def _test_blob_batch(read, objects):
     """Read exact immutable test blobs within the existing aggregate byte budget."""
     sizes = []
@@ -77,8 +81,66 @@ def _test_blob_batch(read, objects):
     return blobs
 
 
+def playwright_driven(source):
+    """Recognise explicit Playwright imports and literal pytest.importorskip calls."""
+    nodes = list(ast.walk(source if isinstance(source, ast.AST) else ast.parse(source)))
+    pytest_names, require_names = set(), set()
+    for node in nodes:
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name.split('.')[0] == 'playwright':
+                    return True
+                if alias.name == 'pytest':
+                    pytest_names.add(alias.asname or alias.name)
+        elif isinstance(node, ast.ImportFrom) and node.level == 0:
+            if (node.module or '').split('.')[0] == 'playwright':
+                return True
+            if node.module == 'pytest':
+                require_names.update(alias.asname or alias.name for alias in node.names
+                                     if alias.name == 'importorskip')
+    for node in nodes:
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        if not (isinstance(func, ast.Name) and func.id in require_names
+                or isinstance(func, ast.Attribute) and func.attr == 'importorskip'
+                and isinstance(func.value, ast.Name) and func.value.id in pytest_names):
+            continue
+        arg = node.args[0] if node.args else next(
+            (kw.value for kw in node.keywords if kw.arg == 'modname'), None)
+        if (isinstance(arg, ast.Constant) and isinstance(arg.value, str)
+                and arg.value.split('.')[0] == 'playwright'):
+            return True
+    return False
+
+
+def _require_browser_registration(read, head, browser_paths):
+    """Read the literal candidate registry only when an explicit suite needs it."""
+    explicit = {p for p in browser_paths if not p.startswith("tests/test_major_browser_journeys")}
+    if not explicit:
+        return
+    raw = read("show", f"{head}:scripts/ci/major_browser_smoke.py")
+    try:
+        if len(raw) > 256 * 1024:
+            raise ValueError("registry too large")
+        tree = ast.parse(raw)
+        definitions = [node.value for node in tree.body if isinstance(node, ast.Assign)
+                       and any(isinstance(t, ast.Name) and t.id == "EXISTING_BROWSER_SUITES"
+                               for t in node.targets)]
+        if len(definitions) != 1:
+            raise ValueError("missing or ambiguous registry")
+        entries = ast.literal_eval(definitions[0])
+        if type(entries) not in (tuple, list) or not all(isinstance(p, str) for p in entries):
+            raise ValueError("invalid registry entries")
+    except (SyntaxError, ValueError, TypeError, RecursionError) as exc:
+        raise VersionHistoryError("unreadable browser qualification registry") from exc
+    missing = explicit - set(entries)
+    if missing:
+        raise VersionHistoryError("unregistered browser qualification suites: " + ", ".join(sorted(missing)))
+
+
 def preserve_tests(base: str, head: str) -> None:
-    """Bounded immutable-object retention check; no checkout or test execution."""
+    """Bounded immutable-object retention and browser enrollment check."""
     deadline = time.monotonic() + 5
 
     def read(*args, data=None):
@@ -91,11 +153,11 @@ def preserve_tests(base: str, head: str) -> None:
         except (OSError, subprocess.SubprocessError) as exc:
             raise VersionHistoryError("test retention audit incomplete") from exc
 
-    fields = read("diff", "--raw", "--no-abbrev", "-z", "--no-renames", "--diff-filter=DMT",
+    fields = read("diff", "--raw", "--no-abbrev", "-z", "--no-renames", "--diff-filter=ADMT",
                   base, head, "--", "tests/").split(b"\0")
     if fields.pop() != b"" or len(fields) % 2:
         raise VersionHistoryError("invalid test retention diff")
-    paths = []
+    changed = []
     objects = []
     for metadata, raw in zip(fields[::2], fields[1::2]):
         path = raw.decode("utf-8")
@@ -105,26 +167,48 @@ def preserve_tests(base: str, head: str) -> None:
         parts = metadata.split()
         if len(parts) != 5 or not parts[0].startswith(b":"):
             raise VersionHistoryError("invalid test retention diff metadata")
-        if parts[4] != b"M":
+        status = parts[4]
+        if status == b"T":
             raise TestRemoval(f"test module removed or changed type: {path}")
+        if status not in (b"A", b"D", b"M"):
+            raise VersionHistoryError("invalid test retention change type")
         pair = [field.decode("ascii") for field in parts[2:4]]
-        if any(not SHA.fullmatch(oid) for oid in pair):
+        if any(not re.fullmatch(r"[0-9a-f]{40}", oid) for oid in pair):
             raise VersionHistoryError("invalid test blob identity")
-        paths.append(path)
-        objects.extend(pair)
+        before_oid, after_oid = pair
+        if status == b"A":
+            before_oid = None
+        elif status == b"D":
+            after_oid = None
+        changed.append((path, before_oid, after_oid))
+        objects.extend(oid for oid in (before_oid, after_oid) if oid is not None)
 
-    blobs = _test_blob_batch(read, objects)
-    for index, path in enumerate(paths):
+    blobs = iter(_test_blob_batch(read, objects))
+    before_all = Counter()
+    after_all = Counter()
+    browser_paths = set()
+    for path, before_oid, after_oid in changed:
         if time.monotonic() >= deadline:
             raise VersionHistoryError("test retention audit exceeded time budget")
         try:
-            before, after = (_test_nodes(ast.parse(blob, filename=path))
-                             for blob in blobs[2 * index:2 * index + 2])
+            if before_oid is not None:
+                before_all.update(set(_test_nodes(ast.parse(next(blobs), filename=path))))
+            if after_oid is not None:
+                tree = ast.parse(next(blobs), filename=path)
+                after_all.update(set(_test_nodes(tree)))
+                if (path.startswith("tests/test_") and path.count("/") == 1
+                        and playwright_driven(tree)):
+                    browser_paths.add(path)
         except (SyntaxError, ValueError) as exc:
-            raise VersionHistoryError(f"invalid test source: {path}") from exc
-        lost = before - after
-        if lost:
-            raise TestRemoval(f"test scopes removed: {path}: {', '.join(sorted(lost))}")
+            raise InvalidTestSource(f"invalid test source: {path}") from exc
+    # A name counts once per file: a later same-named def shadows the earlier one, so
+    # deleting the dead copy removes no running test. Across files it still counts.
+    lost = before_all - after_all
+    if lost:
+        names = ", ".join(f"{name} (x{count})" if count > 1 else name
+                           for name, count in sorted(lost.items()))
+        raise TestRemoval(f"test scopes removed from changed test files: {names}")
+    _require_browser_registration(read, head, browser_paths)
 
 
 def validate(base: str, head: str, branch: str) -> None:

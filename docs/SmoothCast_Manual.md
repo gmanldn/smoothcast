@@ -1,8 +1,8 @@
 # SmoothCast Manual
 
-**Product guide and technical reference | develop v2.7.138 | 9 December 2026**
+**Product guide and technical reference | develop v2.8.0 | 14 December 2026**
 
-**Media Engineered Beautifully - Automatically**
+**Media, Automatically**
 
 Source snapshot: [916eb0d0c7596db726057fc432fc7fdeaba57d68](https://github.com/gmanldn/smoothcast/commit/916eb0d0c7596db726057fc432fc7fdeaba57d68), build identity `v2.7.138` (SemVer; the linked SHA identifies the exact reviewed source). **Edition status:** this Markdown revision updates the 2.7 manual; the branded PDF and 5 December loopback screenshots (`docs/manual/*.jpg`, capture `63d4e44dd82e`) have not been regenerated. At review, CI-owned `test` is [v2.7.14](https://github.com/gmanldn/smoothcast/commit/7c71b68453f2f6eb1abf4b48dfb381de3fff98cf); newer develop qualification is incomplete (#5019). `main` publication is owner-directed. See [release flow](RELEASE_FLOW.md) and [platform evidence](PLATFORM_STATUS.md). The installed launcher starts or attaches to the GTK-free daemon and opens the web UI. Implemented means code exists; verified means recorded evidence; qualified means the applicable exact-build checks passed. Physical-device results are separate.
 
@@ -164,7 +164,7 @@ Uploads land in private staging with a free-space reserve. A full disk, a change
 
 Sources: docs/WEB_TRANSFER_JOURNEY.md; docs/UPLOAD_ARCHITECTURE.md; src/portal_uploads.py
 
-### Find something to play
+### Find & Play
 
 *Your own shared collection comes first. One explicit search can fall back to external catalogues.*
 

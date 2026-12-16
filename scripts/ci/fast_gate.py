@@ -20,6 +20,8 @@ EARLY_WARNING_TESTS = tuple("tests/" + name for name in (
     "test_no_source_text_tests.py", "test_broad_except_ratchet.py",
     "test_no_silent_swallow.py", "test_complexity_budget.py", "test_mypy_gate_paths.py",
     "test_browser_suite_registry.py",
+    # #7385/#7388: these deterministic guards caught real candidate regressions.
+    "test_fixed_sleep_ratchet.py", "test_guest_copy_plain_words.py",
     # Held-rule ratchets and the Windows portability lint: static, and each was reached
     # only after merge when it was left out (B023 hit, Windows-only breakage).
     "test_ruff_baselines.py", "test_windows_portability_lint.py",
@@ -30,11 +32,55 @@ EARLY_WARNING_TESTS = tuple("tests/" + name for name in (
     # #701: keep user-state app-directory literals inside paths.py.
     "test_no_hardcoded_paths.py",
     # #703: platform encoder ports stay explicit and fake-testable.
-    "test_hw_port.py"))
-MAX_EARLY_WARNING_TESTS = 22
+    "test_hw_port.py",
+    # #7447: synthetic torrent discovery, validation and queue delivery.
+    "test_ring1_mock_torrent.py",
+    # #7550: independent acquisition permissions and real queue control behavior.
+    "test_ring1_queue_actions.py",
+    # #5833: pure-AST weak-test ratchet over the test files; new weak tests fail ship.
+    "test_weak_test_guard.py",
+    # #7558: preserve the immutable changed-test inventory used by PR admission.
+    "test_pr_test_retention.py",
+    # #7571: agent guide context limits must fail before integration.
+    "test_agent_context.py",
+    # #7440: virtual-clock identity polling and registry retention.
+    "test_ring1_identity_contract.py",
+    # #7619: deterministic assembled-page branding and placement contract.
+    "test_brand_tagline.py",
+    # #7598: host identity and same-origin recovery, without a network.
+    "test_ring1_host_identity.py",
+    # #5067: local media handover must preserve the current clock and intent.
+    "test_local_soundtrack_switch_5030.py",
+    # #6226: measured output, peak and clip state must follow the current window.
+    "test_live_levels.py",
+    # #5134: unknown source clocks must never trigger a track-change rewind.
+    "test_av_track_choice.py",
+    # #7781: exact episode artwork survives a failed preferred rendition.
+    "test_ring1_episode_art.py",
+    # #7786: owned and mesh video use catalogue artwork ahead of cached stills.
+    "test_ring1_owned_art.py",
+    # #7788: committed link placement and official YouTube recovery.
+    "test_ring1_youtube_queue_recovery.py",
+    # #7789: typed native-player queue identity and exact completion evidence.
+    "test_ring1_native_youtube.py",
+    # #7795: exact video enrichment, artwork access and compact queue renderer.
+    "test_ring1_youtube_queue_metadata.py",
+    # #7813: immutable paired CodeQL security pins and grouped updates.
+    "test_actions_sha_pinning.py"))
+MAX_EARLY_WARNING_TESTS = 41
 REQUIRED_HOSTED_CHECKS = ("Fresh develop and release identity",)
 REQUIRED_CHECK_MAX_MINUTES = 5
 _PROMOTION_WORDS = ("qualify", "promot", "reserv", "ci_blocked")
+
+
+def ship_order(selected: list[str], changed: list[str], guards=EARLY_WARNING_TESTS) -> list[str]:
+    """Stable schedule: author-edited tests, Ring1, then other impacted tests.
+
+    Selection, cache validity and evidence are separate concerns. Do not
+    drop, add or mark any test passed here, even under a tight budget.
+    """
+    own, early = set(changed), set(guards)
+    return sorted(selected, key=lambda name: 0 if name in own else 1 if name in early else 2)
 
 
 def gate_problems(workflow: Mapping, job_id: str = "fresh-base") -> list[str]:

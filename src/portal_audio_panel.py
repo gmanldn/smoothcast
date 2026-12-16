@@ -93,7 +93,8 @@ STYLE = r"""<style>
 #audioPanel .audio-workspace{display:grid;grid-template-columns:minmax(0,1203fr) minmax(12rem,289fr);grid-template-areas:"tone master" "voice master" "settings settings";gap:var(--sc-space-md);align-items:stretch;margin:var(--sc-space-md) 0 0}
 #audioPanel #audioShaping:not([hidden]),#audioPanel #audioShapingRest:not([hidden]){display:contents}
 #audioPanel .audio-settings{grid-area:settings;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,20rem),1fr));gap:var(--sc-space-md);align-items:stretch;min-width:0}
-#audioPanel .audio-console,#audioPanel .audio-card{margin:0;min-width:0;border:1px solid var(--line);border-radius:var(--sc-radius-md);box-shadow:none;background:var(--card)}
+#audioPanel .audio-console,#audioPanel .audio-card{margin:0;min-width:0;border:1px solid var(--entry-outline);border-radius:var(--sc-radius-md);box-shadow:0 0 .6rem color-mix(in srgb,var(--entry-outline) 18%,transparent);background:linear-gradient(145deg,color-mix(in srgb,var(--entry-outline) 7%,var(--card)),var(--card) 60%)}
+#dashboard #audioPanel .audio-console,#dashboard #audioPanel .audio-card{border-color:var(--entry-outline)}
 #audioPanel .audio-console{grid-area:master;display:flex;flex-direction:column;align-items:stretch;justify-content:space-between}
 #audioPanel .audio-card[aria-labelledby=audioToneHeading]{grid-area:tone}
 #audioPanel .audio-card[aria-labelledby=audioVoiceHeading]{grid-area:voice}
@@ -113,6 +114,11 @@ STYLE = r"""<style>
 #audioPanel #audioEqPlot{width:100%;height:clamp(8rem,15vw,12rem);background:var(--input);border:1px solid var(--line);border-radius:var(--sc-radius-md);color:var(--entry-outline);touch-action:none}
 #audioPanel .audio-eq-gesture-help,#audioPanel .audio-eq-view-controls{grid-column:2}
 #audioPanel .audio-eq-view-controls{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sc-space-xs)}
+#audioPanel .audio-channel-eq>.audio-eq-view-controls{grid-column:1/-1;grid-row:1;min-width:0}
+#audioPanel .audio-channel-eq>.audio-tone-axis{grid-column:1;grid-row:2}
+#audioPanel .audio-channel-eq>#audioEqPlot{grid-column:2;grid-row:2}
+#audioPanel .audio-channel-eq>.audio-tone-labels{grid-column:2;grid-row:3}
+#audioPanel .audio-channel-eq>.audio-eq-gesture-help{grid-column:2;grid-row:4}
 #audioPanel .audio-eq-view-controls button,#audioPanel .audio-eq-view-controls select{min-height:44px}
 #audioPanel #audioEqPlot.eq-expanded{height:clamp(14rem,35vh,26rem)}
 #audioPanel #audioEqNodes{cursor:grab}
@@ -136,9 +142,9 @@ STYLE = r"""<style>
 #audioPanel .audio-meter-peak{inset:auto 0 calc(var(--peak,0%) - 2px);height:2px;width:100%;background:var(--text)}
 #audioPanel .audio-meter-fill.clipping{background:linear-gradient(to top,var(--ok) 0 72%,var(--warn) 72% 92%,var(--danger) 92% 100%) bottom/100% var(--meter-height)}
 #audioPanel .audio-workspace:has(>#audioShaping[hidden]){grid-template-columns:minmax(0,1fr);grid-template-areas:"master" "settings"}
-@media(max-width:760px){#audioPanel .audio-card>h3 :is(span,strong),#audioPanel .audio-row-head strong,#audioPanel .audio-row-head label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#audioPanel .audio-workspace{grid-template-columns:minmax(0,1fr);grid-template-areas:"tone" "voice" "master" "settings"}#audioPanel .audio-meter{--meter-height:12rem}}
+@media(max-width:760px){#audioPanel .audio-card>h3 :is(span,strong),#audioPanel .audio-row-head strong,#audioPanel .audio-row-head label{min-width:0;overflow-wrap:anywhere;white-space:normal}#audioPanel .audio-workspace{grid-template-columns:minmax(0,1fr);grid-template-areas:"tone" "voice" "master" "settings"}#audioPanel .audio-meter{--meter-height:12rem}}
 @media(prefers-reduced-motion:reduce){#audioPanel .audio-meter-fill{transition:none}}
-@media(forced-colors:active){#audioPanel .audio-meter-fill{background:Highlight;mask-image:none}#audioPanel .audio-tone-grid{stroke:CanvasText}#audioPanel #audioToneGraph{color:Highlight}}
+@media(forced-colors:active){#audioPanel .audio-console,#audioPanel .audio-card{border:2px solid CanvasText;box-shadow:none;background:Canvas}#audioPanel .audio-meter-fill{background:Highlight;mask-image:none}#audioPanel .audio-tone-grid{stroke:CanvasText}#audioPanel #audioToneGraph{color:Highlight}}
 
 #audioPanel .audio-dynamics{grid-column:1/-1;display:grid;grid-template-columns:minmax(3rem,1fr) minmax(0,3fr) minmax(3rem,1fr);gap:var(--sc-space-sm);padding:var(--sc-space-sm);border:1px solid var(--line);border-radius:var(--sc-radius-md);background:var(--input);align-items:center;text-align:center}
 #audioPanel .audio-dynamics-bank{min-width:0;display:grid;gap:var(--sc-space-xs);font-size:.75rem}
@@ -391,7 +397,16 @@ def _eq_plot() -> str:
         f'<g id="audioEqNode{i}" hidden><circle r="6"/><text>{i + 1}</text></g>'
         for i in range(parametric_eq.MAX_BANDS))
     return (
-        '<div class="audio-tone-display"><div class="audio-tone-axis" aria-hidden="true">'
+        '<div class="audio-tone-display audio-channel-eq">'
+        '<div class="audio-eq-view-controls">'
+        '<label for="audioEqZoom">Frequency view</label><select id="audioEqZoom">'
+        '<option value="full">100% · 20 Hz–20 kHz</option><option value="low">300% · 20–200 Hz</option>'
+        '<option value="mid">300% · 200 Hz–2 kHz</option><option value="high">300% · 2–20 kHz</option></select>'
+        '<button id="audioEqFit" type="button" class="secondary" title="Fit the whole frequency range">Fit</button>'
+        '<button id="audioEqExpand" type="button" class="secondary" aria-pressed="false" title="Increase graph height">Expand</button>'
+        '<button id="audioEqQMode" type="button" class="secondary" aria-pressed="false" disabled '
+        'title="Drag vertically to adjust Q (bandwidth or resonance) instead of gain">Q drag</button></div>'
+        '<div class="audio-tone-axis" aria-hidden="true">'
         '<span>+15 dB</span><span>0</span><span>−15 dB</span></div>'
         '<svg id="audioEqPlot" viewBox="0 0 600 120" preserveAspectRatio="none" role="img" '
         'aria-label="Calculated channel EQ response at 48 kHz, 20 hertz to 20 kilohertz, including headroom">'
@@ -401,14 +416,6 @@ def _eq_plot() -> str:
         '<path id="audioEqCustomCurve" hidden/><path id="audioEqBypassCurve" d="M0 60H600" hidden/></g>'
         f'<g id="audioEqNodes" aria-hidden="true">{nodes}</g></svg>'
         '<div class="audio-tone-labels"><span>Hz</span><span id="audioEqReadout" role="status">Flat</span><span>48 kHz model · headroom included</span></div>'
-        '<div class="audio-eq-view-controls">'
-        '<label for="audioEqZoom">Frequency view</label><select id="audioEqZoom">'
-        '<option value="full">100% · 20 Hz–20 kHz</option><option value="low">300% · 20–200 Hz</option>'
-        '<option value="mid">300% · 200 Hz–2 kHz</option><option value="high">300% · 2–20 kHz</option></select>'
-        '<button id="audioEqFit" type="button" class="secondary" title="Fit the whole frequency range">Fit</button>'
-        '<button id="audioEqExpand" type="button" class="secondary" aria-pressed="false" title="Increase graph height">Expand</button>'
-        '<button id="audioEqQMode" type="button" class="secondary" aria-pressed="false" disabled '
-        'title="Drag vertically to adjust Q (bandwidth or resonance) instead of gain">Q drag</button></div>'
         '<small class="audio-eq-gesture-help">Drag an enabled numbered band: horizontal changes frequency, vertical changes gain. '
         'Pass filters move horizontally only in gain mode. Q drag changes bandwidth/resonance. '
         'Use the band fields for keyboard entry or Q.</small></div>')
@@ -503,7 +510,7 @@ def _cards(settings: bool = False) -> str:
             extra = (f'<button id="audioToneReset" type="button" class="secondary" disabled '
                      f'data-audio-reset="{" ".join("audioSetting-" + key for key in TONE_FADERS if key in keys)}" '
                      'title="Set bass, mid, top and trim back to 0 dB">Reset to 0</button>')
-        graph = ((_tone_graph() + _eq_plot()) if heading == "audioToneHeading" else
+        graph = ((_eq_plot() + _tone_graph()) if heading == "audioToneHeading" else
                  (_dynamics_display() + _compressor_preset_readout()) if heading == "audioVoiceHeading" else "")
         out.append(f'<section class="audio-card" aria-labelledby="{heading}"><h3 id="{heading}">'
                    f'<span>{escape(title)}</span>{extra}</h3><p>{escape(why)}</p>{graph}{rows}</section>')
@@ -515,7 +522,7 @@ def panel_html() -> str:
                     for name, why in NOT_YET)
     return STYLE + (
         '<section id="audioPanel" aria-labelledby="audioHeading">'
-        '<div class="room-heading"><h2 id="audioHeading" tabindex="-1">Audio</h2></div>'
+        '<div class="room-heading"><h2 id="audioHeading" class="pane-title" tabindex="-1">Audio</h2></div>'
         '<p class="section-desc">Everything that changes how the room sounds, in one place.</p>'
         '<div class="audio-workspace">'
         f'<div id="audioShaping" hidden>{_cards()}</div>'

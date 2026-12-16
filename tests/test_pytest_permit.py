@@ -37,6 +37,7 @@ def test_wait_seconds_rejects_bad_values():
 
 def test_an_agent_session_fails_fast_unless_told_otherwise():
     assert plugin.wait_seconds({"CLAUDECODE": "1"}) == plugin.AGENT_WAIT
+    assert plugin.AGENT_WAIT >= 3600  # agents queue fairly instead of timing out (#7431)
     assert plugin.wait_seconds({"CLAUDECODE": "1", plugin.WAIT: "300"}) == 300
     assert plugin.wait_seconds({"CLAUDECODE": "1", plugin.WAIT: "nan"}) == plugin.AGENT_WAIT
     assert plugin.wait_seconds({"CLAUDECODE": "0"}) == plugin.DEFAULT_WAIT
@@ -325,7 +326,7 @@ def test_opt_out_is_honoured_on_a_healthy_host():
     assert "opted out" in reason
 
 
-@pytest.mark.parametrize("load,mem,needle", [(12.5, 4000, "load1"), (1.0, 500, "MemAvailable")])
+@pytest.mark.parametrize("load,mem,needle", [(16.5, 4000, "load1"), (1.0, 500, "MemAvailable")])
 def test_opt_out_is_ignored_when_the_host_is_overloaded(load, mem, needle):
     plugin._STATE.clear()
     assert plugin.skip_reason({plugin.OPT_OUT: "0"}, load=load, mem_mib=mem) is None
@@ -337,7 +338,7 @@ def test_gate_thresholds_are_tunable_and_can_be_disabled():
     assert plugin.overload_reason(env, load=24.6, mem_mib=214) is None
     assert plugin.overload_reason({plugin.GATE_LOAD: "5"}, load=6, mem_mib=4000)
     assert plugin.overload_reason({plugin.GATE: "0"}, load=99, mem_mib=1) is None
-    assert plugin.overload_reason({plugin.GATE_LOAD: "bad"}, load=13, mem_mib=4000)  # default 12
+    assert plugin.overload_reason({plugin.GATE_LOAD: "bad"}, load=17, mem_mib=4000)  # default 16
     assert plugin.overload_reason({}, load=None, mem_mib=None) is None or isinstance(
         plugin.overload_reason({}, load=None, mem_mib=None), str)  # measured live: never raises
 

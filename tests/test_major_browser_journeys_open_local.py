@@ -439,6 +439,7 @@ def test_entry_action_style_is_identical_and_accessible(viewport):
                   return {styles, heights, wasDisabled, disabledAppearance};
                 }""")
                 first = result["styles"][0]
+                # #7509: all five entry actions (identify included) share one invitation style.
                 assert all(style == first for style in result["styles"]), result
                 assert "linear-gradient" in first[0] and first[3] == "2px" and first[5] != "none"
                 assert all(height >= 44 for height in result["heights"])
@@ -467,10 +468,12 @@ def test_queue_and_smart_upload_share_live_entry_style(viewport):
             for scheme in ("dark", "light"):
                 page.emulate_media(color_scheme=scheme, forced_colors="none")
                 result = page.evaluate("""() => {
+                  // Fill, colour, border, radius, glow and weight must match; the compact
+                  // Live row (#5924) deliberately sets a smaller font size.
                   const style = el => {
                     const s = getComputedStyle(el);
                     return [s.backgroundImage,s.color,s.borderTopColor,s.borderTopWidth,
-                            s.borderRadius,s.boxShadow,s.fontWeight,s.fontSize];
+                            s.borderRadius,s.boxShadow,s.fontWeight];
                   };
                   const share = document.getElementById('queueShareFolder');
                   const start = document.getElementById('smartUploadStart');

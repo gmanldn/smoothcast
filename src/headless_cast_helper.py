@@ -12,6 +12,8 @@ import ipaddress
 import os
 import sys
 
+from cast_connect_retry import retry_while_connecting
+
 DEFAULT_APP = "CC1AD845"
 
 
@@ -56,11 +58,14 @@ def main(argv: list[str]) -> int:
         import pychromecast
         cast = pychromecast.get_chromecast_from_host(
             (host, int(port), None, "SmoothCast receiver", address), tries=1, retry_wait=0.2, timeout=5)
+        from pychromecast.error import NotConnected
         cast.wait(timeout=5)
-        cast.start_app(DEFAULT_APP)
+        retry_while_connecting(lambda: cast.start_app(DEFAULT_APP), not_connected=NotConnected)
         controller = cast.media_controller
         content_type = "application/vnd.apple.mpegurl" if ".m3u8" in url else "video/mp4"
-        controller.play_media(url, content_type, title=title, stream_type=stream_type)
+        retry_while_connecting(
+            lambda: controller.play_media(url, content_type, title=title, stream_type=stream_type),
+            not_connected=NotConnected)
         controller.block_until_active(timeout=10)
         return 0
     except Exception as exc:  # noqa: BLE001 - the helper's contract is an exit status plus one line

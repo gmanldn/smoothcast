@@ -252,6 +252,48 @@ def _never_touch_real_runtime_dir():
 _REAL_FFMPEG_PROBE_MODULES = {"test_ffmpeg_version_guard", "test_streamer_startup_window"}
 
 
+def leak_snapshot() -> tuple[frozenset[str], dict[str, str]]:
+    """Live non-daemon thread names plus the environment, for the opt-in leak check."""
+    import threading
+    return (frozenset(t.name for t in threading.enumerate() if not t.daemon and t.is_alive()),
+            dict(os.environ))
+
+
+def leak_report(before, after) -> list[str]:
+    """Human-readable leaks between two ``leak_snapshot()`` results."""
+    threads = sorted(after[0] - before[0])
+    env = sorted(k for k in set(before[1]) | set(after[1]) if before[1].get(k) != after[1].get(k))
+    return ([f"thread still running: {name}" for name in threads]
+            + [f"environment variable changed: {name}" for name in env])
+
+
+_LEAKS: list[str] = []
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_protocol(item, nextitem):
+    """Opt in with SMOOTHCAST_LEAK_CHECK=1: name the test that leaks threads or env vars.
+
+    Solo-pass / suite-fail order bugs come from state one test leaves for the next; this
+    measures around the whole test, fixtures' teardown included, so it names the polluter
+    rather than the victim. Off by default (#7692).
+    """
+    if os.environ.get("SMOOTHCAST_LEAK_CHECK") != "1":
+        yield
+        return
+    before = leak_snapshot()
+    yield
+    leaks = leak_report(before, leak_snapshot())
+    if leaks:
+        _LEAKS.append(f"{item.nodeid}: " + "; ".join(leaks))
+
+
+def pytest_sessionfinish(session, exitstatus):
+    if _LEAKS:
+        print("\nLEAK CHECK: " + "\n  ".join(["tests leaked state"] + _LEAKS), file=sys.stderr)
+        session.exitstatus = 1
+
+
 @pytest.fixture(autouse=True)
 def _no_real_owner_checkout_sync(monkeypatch):
     """Lifecycle tests must never fast-forward the developer's real checkout (#2961)."""
@@ -312,6 +354,19 @@ def _release_loopback_ingress():
     except ImportError:
         return
     growing_http.shutdown()
+
+
+@pytest.fixture(autouse=True)
+def _agent_start_claim_feed_is_hermetic(monkeypatch):
+    """`agent.py start` reads the live claim feed for the agent cap (#7433).
+
+    Without this, start tests depend on real GitHub state: they fail on hosted
+    runners with no GH_TOKEN and on a host already at the cap (#7469).
+    """
+    agent = sys.modules.get("agent")
+    if agent is not None and hasattr(agent, "live_claims_for_cap"):
+        monkeypatch.setattr(agent, "live_claims_for_cap", lambda: [])
+    yield
 
 
 @pytest.fixture(autouse=True)
@@ -376,9 +431,10 @@ _INTEGRATION_HINTS = ("import socket", "http.server", "subprocess", "ThreadingHT
 
 
 def _apply_tiers(items):
-    """Tag every unmarked test: integration when its file touches sockets/subprocesses, else unit (#699).
+    """Tag unmarked tests from file-level I/O hints; this inferred unit set is broad (#699).
 
-    Explicit unit/contract/integration/e2e markers always win. ``pytest -m unit`` is the fast gate.
+    Explicit unit/contract/integration/e2e markers always win. Ring1's bounded ship set is
+    maintained separately in ``scripts/ci/fast_gate.py``; ``pytest -m unit`` is not that gate.
     """
     import pytest
     explicit = {"unit", "contract", "integration", "e2e"}

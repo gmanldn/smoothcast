@@ -258,12 +258,15 @@ def test_replica_row_cap_does_not_drop_existing_snapshot_updates(tmp_path, monke
 
     updated = {**first, "title": "Updated"}
     extra = {"content_key": "k2", "kind": "video", "title": "Over cap"}
-    store.apply_snapshot_page("o1", "e1", [updated, extra], None, 2, 3.0)
+    with pytest.raises(rs.ReplicaCapacityError):
+        store.apply_snapshot_page("o1", "e1", [updated, extra], None, 2, 3.0)
 
     rows = store.conn.execute(
         "SELECT content_key,title FROM rentries WHERE origin_id='o1'").fetchall()
-    assert rows == [("k1", "Updated")]
-    assert store.origin("o1")["seq"] == 2
+    assert rows == [("k1", "Old")]
+    origin = store.origin("o1")
+    assert origin["seq"] == 0 and origin["snapshot_cursor"] == "next"
+    assert origin["snapshot_active"] == 1
     store.close()
 
 
@@ -275,15 +278,35 @@ def test_replica_row_cap_does_not_drop_existing_change_updates(tmp_path, monkeyp
         "o1", "e1", [{"content_key": "k1", "kind": "video", "title": "Old"}],
         None, 1, 2.0)
 
-    store.apply_changes("o1", "e1", [
-        {"op": "upsert", "entry": {"content_key": "k1", "kind": "video", "title": "Updated"}},
-        {"op": "upsert", "entry": {"content_key": "k2", "kind": "video", "title": "Over cap"}},
-    ], 2, 3.0)
+    with pytest.raises(rs.ReplicaCapacityError):
+        store.apply_changes("o1", "e1", [
+            {"op": "upsert", "entry": {"content_key": "k1", "kind": "video", "title": "Updated"}},
+            {"op": "upsert", "entry": {"content_key": "k2", "kind": "video", "title": "Over cap"}},
+        ], 2, 3.0)
 
     rows = store.conn.execute(
         "SELECT content_key,title FROM rentries WHERE origin_id='o1'").fetchall()
-    assert rows == [("k1", "Updated")]
-    assert store.origin("o1")["seq"] == 2
+    assert rows == [("k1", "Old")]
+    assert store.origin("o1")["seq"] == 1
+    store.close()
+
+
+def test_replica_over_capacity_remains_stale_and_backs_off(tmp_path, monkeypatch):
+    monkeypatch.setattr(rs, "MAX_ENTRIES_PER_ORIGIN", 1)
+    origin = Origin(tmp_path)
+    origin.add(2)
+    now = [1000.0]
+    store, mgr = manager(tmp_path, origin, now)
+    mgr.on_peer_seen("o1", "Study")
+
+    assert not mgr.sync("o1")
+    row = store.origin("o1")
+    assert row["state"] == "stale"
+    assert row["epoch"] is None and row["seq"] == 0
+    assert row["backoff_until"] > now[0]
+    calls = len(origin.calls)
+    assert mgr.tick() == []
+    assert len(origin.calls) == calls
     store.close()
 
 
@@ -356,27 +379,36 @@ def test_replica_page_counts_once_and_preserves_cap_and_search(tmp_path, monkeyp
 
     monkeypatch.setattr(store, "_count", counted)
     try:
-        store.apply_snapshot_page("o", "e", [entry("a", "Old"), entry("a", "Updated"),
-                                           entry("b", "Second"), entry("c", "Rejected")],
-                                  None, 4, 2.0)
+        with pytest.raises(rs.ReplicaCapacityError):
+            store.apply_snapshot_page("o", "e", [entry("a", "Old"), entry("a", "Updated"),
+                                                   entry("b", "Second"), entry("c", "Rejected")],
+                                      None, 4, 2.0)
         assert counts == ["o"]
-        assert store.keys("o") == {"a", "b"}
-        assert store.origin("o")["entry_count"] == 2
+        assert store.keys("o") == set()
+        assert store.origin("o")["entry_count"] == 0
+        store.apply_snapshot_page("o", "e", [entry("a", "Old"), entry("a", "Updated"),
+                                               entry("b", "Second")], None, 3, 2.0)
         counts.clear()
         store.apply_changes("o", "e", [
             {"op": "delete", "content_key": "absent"},
-            {"op": "upsert", "entry": entry("c", "Rejected")},
             {"op": "delete", "content_key": "a"},
             {"op": "delete", "content_key": "a"},
             {"op": "upsert", "entry": entry("c", "New")},
-            {"op": "upsert", "entry": entry("d", "Rejected")},
-        ], 10, 3.0)
+        ], 9, 3.0)
         assert counts == ["o"]
         assert store.keys("o") == {"b", "c"}
         assert store.origin("o")["entry_count"] == 2
-        assert store.origin("o")["seq"] == 10
+        assert store.origin("o")["seq"] == 9
         assert store.conn.execute("SELECT title FROM rentries_fts WHERE rentries_fts MATCH 'new'").fetchall() == [("New",)]
         assert not store.conn.execute("SELECT title FROM rentries_fts WHERE rentries_fts MATCH 'updated'").fetchall()
+        counts.clear()
+        with pytest.raises(rs.ReplicaCapacityError):
+            store.apply_changes("o", "e", [
+                {"op": "upsert", "entry": entry("d", "Over cap")},
+            ], 10, 4.0)
+        assert counts == ["o"]
+        assert store.keys("o") == {"b", "c"}
+        assert store.origin("o")["seq"] == 9
     finally:
         store.close()
 

@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import design_tokens as dt
 import portal
 import portal_page_finish_css as finish
+from portal_pane_identity_css import CSS as IDENTITY
 
 HTML = portal._HTML
 SCRIPT = HTML.split("<script>", 1)[1].split("</script>", 1)[0]
@@ -31,10 +32,14 @@ def test_room_identity_box_has_no_green_box():
 
 
 def test_room_name_is_bold_with_green_glow_around_letters():
-    rule = _rule("#dashboard #homePanel #homeHeading")
+    identity_rule = IDENTITY.split("{", 1)[1].split("}", 1)[0]
+    assert "#homeHeading" in IDENTITY.split("{", 1)[0]
+    assert IDENTITY in finish.CSS
+    rule = _rule("#dashboard h2.pane-title")
+    assert "text-shadow" in identity_rule and "var(--room-glow)" in identity_rule
     weight = int(re.search(r"font-weight:(\d+)", rule).group(1))
     assert weight >= 700
-    assert "text-shadow" in rule and "var(--room-glow)" in rule
+    assert "text-shadow" in rule and "var(--room-glow)" in finish.CSS
 
 
 def test_prefix_stays_plain_and_rename_link_stays_clickable():
@@ -118,5 +123,5 @@ def test_soft_green_composited_text_stays_legible(scheme):
 
 
 def test_static_heading_focus_does_not_draw_a_box_but_rename_focus_does():
-    assert _rule("#dashboard #homePanel #homeHeading:focus") == "outline:none"
+    assert _rule("#dashboard h2.pane-title:focus") == "outline:none"
     assert "outline:3px solid var(--focus)" in _rule("#dashboard #roomRenameLink:focus-visible")

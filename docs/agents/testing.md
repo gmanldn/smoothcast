@@ -1,6 +1,6 @@
 # Agent testing and safety — never focus the user's desktop
 
-**Canonical:** the runner snapshot cycle decides whether a build passed. Fixing a CI_BLOCKED ticket: cite `Refs #N`, add a regression test and a `Fast-gate: added|not-applicable <why>` commit line; never tag `vX.Y.0` or bump MINOR. See [canonical test system](../CANONICAL_TEST_SYSTEM.md).
+**Canonical:** the runner snapshot cycle decides whether a build passed. Every regression: earliest feasible guard; retain higher-ring tests. CI_BLOCKED: `Refs #N`, regression, `Fast-gate: added|not-applicable <why>`; never tag `vX.Y.0` or bump MINOR. See [CI2](../CANONICAL_TEST_SYSTEM.md).
 
 **Non-negotiable:** routine tests never launch SmoothCast, steal focus, alter
 GNOME pins, discover/control the user's TV or touch real media. Never use
@@ -105,13 +105,14 @@ See [release flow](../RELEASE_FLOW.md). Physical hardware is separate (#208).
 Portable CI is not native playback evidence; verify ownership, playlist,
 subtitles and errors. Retain failing logs, reproducible commands and untested conditions.
 
+UI action regression contracts (#7413, #7550): see [TESTING](../TESTING.md#ui-action-category-regression-contracts-7413-7550).
+
 ## Focused contributor checks
 
 Run one to three focused test files through the bounded contributor command:
 
 ```sh
 python3 scripts/agent_check.py tests/test_feature.py
-python3 scripts/agent_check.py tests/test_feature.py tests/test_related.py --timeout 180
 ```
 
 Targets are literal `tests/test_*.py` paths (no pytest options); budget 90 s,

@@ -1,4 +1,4 @@
-# Promotion shield (design, #3697)
+# Legacy promotion shield — compatibility and retirement inventory (#3697, #7074)
 
 > **Canonical system (#7065):** release candidates come from the runner snapshot cycle and only its `promote.py` cuts MINOR releases; the latch/`test` flow below is a supporting signal. See [canonical test system](CANONICAL_TEST_SYSTEM.md).
 
@@ -20,7 +20,7 @@ The latch is not consulted by the `develop` ship or merge path. `tests/test_fast
 | `scripts/ci/promotion_shadow.py` | Imports the legacy state and cycle modules with in-memory state. | Simulates decisions for diagnostics; does not publish state or change refs. |
 | `scripts/ci/promote_release.py` | Reads `develop` and `main` version/tree identities only. | Checks whether verified develop content can be released to owner-controlled `main`; it does not read the latch or `test`. |
 
-The `qualify-test.yml` and branch-ruleset removals remain owner-gated by issue #7074. Until that confirmation is recorded, keep these references explicit and describe the workflow only as a supporting signal.
+Owner direction to retire legacy CI was recorded on #7074 on 15 Dec 2026. CI2 is the only release-candidate authority. Before disabling `qualify-test.yml` or removing a branch ruleset, map every existing lane, test ID, artifact and consumer to its verified successor; keep unique obligations running and do not cancel admitted work. Preserve historical refs, owner-only main and exact-SHA safeguards. The remaining design below is legacy context, not new-agent policy.
 
 **Problem.** `develop` takes dozens of commits an hour and is often red, because the
 cheap repository ratchets are not gated at merge. Qualification pins an immutable SHA,
@@ -48,11 +48,24 @@ branch for longer than the fix takes.
 Goal: a lane whose inputs are unchanged since an authenticated pass is not rerun, so a
 red late in a run costs only the lanes that could have changed. Failures are never reused.
 
-### Reuse key (decision, owner to confirm)
+### Reuse key (decision, owner approved 14 Dec 2026: import-closure keys)
 Python lanes first, keyed per test case by `result_cache.key_for` (test blob + import-closure
 blobs) plus `context_fingerprint` (interpreter, lockfile, workflow, ffmpeg). Browser,
 PyInstaller and native lanes are NOT reused until they have an equally exact input key; they
 rerun in full. Whole-lane skips are never granted from a coarse key such as the branch or version.
+
+### Findings and slice order (14 Dec 2026, first green run 49186549896)
+`hosted_history.load` yields one row per hosted JOB, keyed on the run's head SHA, so it can only
+prove "this exact SHA passed this lane". It cannot prove a per-test-case input key, so the import
+closure key has no hosted evidence to compare against yet. Slices, each a small PR with tests:
+1. Qualify Python lanes upload a per-case JUnit receipt (case id, outcome, complete) with a sha256;
+   `read_hosted_case_receipt` already validates one against the collected case set.
+2. `hosted_history` reads those receipts per run into per-case `HostedObservation` rows whose
+   `input_key` is `result_cache.key_for(case, index_at_run_sha)`, never the head SHA.
+3. Dry run: the run summary prints "would skip N of M cases" for the Python regression lane only.
+4. Compare the dry run with real outcomes for several runs, then enable skipping for that lane.
+5. Bisect-on-red (section 3) and the per-candidate latch follow, as separate workflow PRs.
+Browser, PyInstaller and native lanes stay full runs until they have an exact input key.
 
 ### Evidence rule
 A skip needs an `HostedObservation` from `hosted_history.load` (authentic qualify run, our repo,

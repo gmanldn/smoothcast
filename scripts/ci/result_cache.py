@@ -20,7 +20,7 @@ from typing import Callable
 
 import impact_select as imp
 
-VERSION = 4  # invalidate old exit-code-only pass records
+VERSION = 5  # invalidate exit-code-only ship pass records as well as old batch records
 CONFIG_FILES = ("pyproject.toml", "pytest.ini", ".pytest.ini", "setup.cfg", "tox.ini",
                 "setup.py", "MANIFEST.in", "uv.lock", "poetry.lock", "Pipfile.lock")
 TEST_ENV = ("PYTEST_ADDOPTS", "PYTEST_DISABLE_PLUGIN_AUTOLOAD", "PYTEST_PLUGINS",

@@ -16,7 +16,7 @@ def panel_html() -> str:
 
 
 _PANEL = STYLE + r"""
-<section id="mediaPanel" aria-labelledby="mediaHeading"><div class="room-heading"><h2 id="mediaHeading" tabindex="-1">Media</h2><span id="mediaTotal" class="muted" title="Known media across the room; availability depends on the computers holding it."></span></div>
+<section id="mediaPanel" aria-labelledby="mediaHeading"><div class="room-heading"><h2 id="mediaHeading" class="pane-title" tabindex="-1">Media</h2><span id="mediaTotal" class="muted" title="Known media across the room; availability depends on the computers holding it."></span></div>
 <p class="section-desc">Shared libraries and upload history across your mesh. <a id="mediaBrowseFolders" href="#libraries" title="Open the shared library folder browser in Find.">Browse by folder</a></p>
 <button type="button" id="smartShareOpen" class="secondary" title="Choose any file to store and share by a LAN link or QR code.">Smart Share…</button>
 <div class="smart-share-import"><label for="smartShareImportUrl">Add a LAN share to this computer</label>

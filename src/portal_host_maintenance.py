@@ -134,6 +134,9 @@ def folders_response(handler) -> None:
         handler._error(403, "Only the host computer can use this")
         return
     body = handler._body_cache
+    if not isinstance(body.get("op"), str):
+        handler._error(400, "Unknown folder action.")
+        return
     payload = {k: body[k] for k in ("op", "id", "path", "label", "kind", "shared") if k in body}
     payload["_portal_auth_key"] = handler.server._session_key(handler._cookie_token() or "")
     state = _owner_state(handler, "host_folders", payload)
@@ -169,6 +172,9 @@ def playback_response(handler) -> None:
         return
     from portal_errors import PortalRequestError
     body = handler._body_cache
+    if not isinstance(body.get("op"), str):
+        handler._error(400, "Unknown playback action.")
+        return
     payload = {k: body[k] for k in ("op", "speed", "minutes", "index", "name", "path", "folder") if k in body}
     payload["_portal_auth_key"] = handler.server._session_key(handler._cookie_token() or "")
     try:

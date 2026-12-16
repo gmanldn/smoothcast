@@ -45,12 +45,6 @@ GAPS: dict[str, dict[str, str]] = {
             'Fails on the Windows lane (test assumes POSIX paths, HOME or file semantics, or a networked fixture); cause tracked in #7134.',
         'test_headless_e2e_fakecast.py::test_scenario8_sigterm_mid_play_stops_saves_state_and_restart_offers_checkpoint':
             'Fails on the Windows lane (test assumes POSIX paths, HOME or file semantics, or a networked fixture); cause tracked in #7134.',
-        'test_install_location_guards.py::test_a_typed_destination_is_user_expanded':
-            'Fails on the Windows lane (test assumes POSIX paths, HOME or file semantics, or a networked fixture); cause tracked in #7134.',
-        'test_install_location_guards.py::test_the_home_directory_is_not_an_install_target':
-            'Fails on the Windows lane (test assumes POSIX paths, HOME or file semantics, or a networked fixture); cause tracked in #7134.',
-        'test_install_location_guards.py::test_the_saved_install_path_is_trimmed_and_user_expanded':
-            'Fails on the Windows lane (test assumes POSIX paths, HOME or file semantics, or a networked fixture); cause tracked in #7134.',
         'test_mesh_files.py::test_mesh_origin_generation_changes_on_same_size_replacement':
             'Fails on the Windows lane (test assumes POSIX paths, HOME or file semantics, or a networked fixture); cause tracked in #7134.',
         'test_playlist_line_boundaries_load.py::test_hand_written_crlf_cr_comments_and_padding_still_load':

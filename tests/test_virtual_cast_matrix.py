@@ -52,6 +52,21 @@ def launch_and_wait(cast, app_id):
 
 
 
+def play_when_connected(cast, *args, attempts=3, **kwargs):
+    """play_media, waiting out a socket reconnect (NotConnected) on a loaded runner.
+
+    The client may reconnect after the app launch; the command was never sent, so
+    waiting for the connection and sending it again is safe and bounded.
+    """
+    for attempt in range(attempts):
+        try:
+            return cast.media_controller.play_media(*args, **kwargs)
+        except pychromecast.error.NotConnected:
+            if attempt == attempts - 1:
+                raise
+            await_connected(cast)
+
+
 def test_native_cast_matrix_covers_all_profiles():
     assert set(PROFILE_IDS) == set(PROFILES)
     assert len(PROFILE_IDS) == len(set(PROFILE_IDS))
@@ -166,7 +181,7 @@ def test_native_cast_observes_external_session_without_taking_control():
             )
             await_connected(external_cast)
             launch_and_wait(external_cast, "CC1AD845")
-            external_cast.media_controller.play_media(
+            play_when_connected(external_cast, 
                 FOREIGN_MEDIA, "video/mp4", title="External synthetic session",
             )
 
@@ -211,6 +226,14 @@ def test_native_cast_observes_external_session_without_taking_control():
 LOAD_VERDICT_WAIT = 45.0
 
 
+def _diagnosis(receiver, updates):
+    """Untruncated evidence for a missing LOAD verdict (#7530): pytest elides long lists."""
+    with receiver._lock:
+        calls = [(ns, d.get("type")) for ns, d in receiver.calls]
+        state = (receiver._app_id, receiver._media_state, receiver._content_id)
+    return f"no LOAD verdict; receiver state={state} calls={calls} updates={updates!r}"
+
+
 @pytest.mark.parametrize("profile", PROFILE_IDS)
 def test_native_cast_load_acceptance_matches_every_profile(profile):
     with FakeCastReceiver(profile=profile, advertise=False) as receiver:
@@ -230,7 +253,10 @@ def test_native_cast_load_acceptance_matches_every_profile(profile):
             assert [device.name for device in backend.scan(timeout=0)] == ["Virtual Cast"]
             await_connected(cast)
             unsubscribe = backend.subscribe("Virtual Cast", updates.append)
-            cast.media_controller.play_media(
+            # play_media sends its own LAUNCH when the app is unseen; on a loaded runner
+            # that second state-changing call raced the verdict (#7492).
+            launch_and_wait(cast, "CC1AD845")
+            play_when_connected(cast, 
                 "http://127.0.0.1/profile-synthetic.mp4", "video/mp4",
                 title="Profile synthetic media",
                 media_info={"customData": {"fakeStream": {
@@ -244,13 +270,13 @@ def test_native_cast_load_acceptance_matches_every_profile(profile):
                     status.get("content_id") == "http://127.0.0.1/profile-synthetic.mp4"
                     and status.get("player_state") == "PLAYING"
                     for status in updates
-                ), LOAD_VERDICT_WAIT), updates
+                ), LOAD_VERDICT_WAIT), _diagnosis(receiver, updates)
             else:
                 assert wait_for(lambda: any(
                     status.get("error_code") == MEDIA_SRC_NOT_SUPPORTED
                     and status.get("idle_reason") == "ERROR"
                     for status in updates
-                ), LOAD_VERDICT_WAIT), updates
+                ), LOAD_VERDICT_WAIT), _diagnosis(receiver, updates)
             with receiver._lock:
                 assert receiver._media_state == ("PLAYING" if profile == "generic" else "IDLE")
                 assert receiver._content_id == (
@@ -304,7 +330,7 @@ def test_native_cast_recovers_after_stale_media_session_event():
             )
             await_connected(external_cast)
             launch_and_wait(external_cast, "CC1AD845")
-            external_cast.media_controller.play_media(
+            play_when_connected(external_cast, 
                 media_url, "video/mp4", title="Current synthetic session",
             )
             assert wait_for(lambda: any(
@@ -388,7 +414,7 @@ def test_native_cast_recovers_after_delayed_prior_content_status():
             )
             await_connected(external_cast)
             launch_and_wait(external_cast, "CC1AD845")
-            external_cast.media_controller.play_media(
+            play_when_connected(external_cast, 
                 current_url, "video/mp4", title="Current generation synthetic media",
             )
             assert wait_for(lambda: any(
@@ -421,9 +447,10 @@ def test_native_cast_recovers_after_delayed_prior_content_status():
                 and status.get("current_time") == 19.0
                 for status in updates[before:]
             )), updates[before:]
-            stale = backend.info("Observer") or {}
-            assert stale.get("media_session_id") == 1
-            assert stale.get("content_id") == prior_url
+            # info() lands just after the update callback, so wait for it (CI load race).
+            assert wait_for(lambda: (backend.info("Observer") or {}).get("media_session_id") == 1
+                            and (backend.info("Observer") or {}).get("content_id") == prior_url), \
+                backend.info("Observer")
 
             # Refresh reads the fake's current session, not the delayed event.
             before = len(updates)
@@ -482,7 +509,7 @@ def test_native_cast_observes_seek_capability_change_and_recovers():
             await_connected(cast)
             unsubscribe = backend.subscribe("Observer", updates.append)
             assert unsubscribe is not None
-            cast.media_controller.play_media(
+            play_when_connected(cast, 
                 media_url, "video/mp4", title="Capability change synthetic media",
             )
             assert wait_for(lambda: any(
@@ -567,7 +594,7 @@ def test_a_slow_launch_report_still_means_one_launch_call():
         try:
             await_connected(cast)
             launch_and_wait(cast, "CC1AD845")
-            cast.media_controller.play_media("http://127.0.0.1/slow.mp4", "video/mp4")
+            play_when_connected(cast, "http://127.0.0.1/slow.mp4", "video/mp4")
             assert wait_for(lambda: any(data.get("type") == "LOAD" for _ns, data in receiver.calls))
         finally:
             cast.disconnect(timeout=1)

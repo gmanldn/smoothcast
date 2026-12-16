@@ -81,3 +81,78 @@ def test_a_green_for_one_input_is_reusable_only_while_no_later_red_shadows_it():
     assert len({r.input_key for r in shadowed}) == 1
     got = _reuse(shadowed)
     assert got is None or got.outcome != "passed"
+
+
+# --- shield slice 2 (#7576): per-case rows keyed by import closure, never the head SHA ---
+import hashlib
+import json
+
+CASES = {"tests/test_a.py::test_ok", "tests/test_b.py::test_red"}
+
+
+def case_data(cases=CASES, keys=None):
+    phases = {"tests/test_a.py::test_ok": [["setup", "passed"], ["call", "passed"], ["teardown", "passed"]],
+              "tests/test_b.py::test_red": [["setup", "passed"], ["call", "failed"], ["teardown", "passed"]]}
+    raw = json.dumps({"version": 1, "case_receipt": {
+        "version": 1, "exitstatus": 1, "collected": sorted(cases),
+        "phases": {c: phases[c] for c in cases}}}).encode()
+    keys = keys if keys is not None else {c: hashlib.sha256(c.encode()).hexdigest() for c in cases}
+    return raw, hashlib.sha256(raw).hexdigest(), set(cases), keys.get
+
+
+def test_case_rows_are_keyed_by_import_closure_not_the_run_head_sha():
+    rows = hh.case_rows(run(), job(), case_data())
+    assert {r.case: r.outcome for r in rows} == {
+        "tests/test_a.py::test_ok": "passed", "tests/test_b.py::test_red": "failed"}
+    assert all(r.valid() and r.input_key != hh._key("sha", SHA) for r in rows)
+    assert len({r.input_key for r in rows}) == 2
+
+
+def test_a_case_without_an_import_closure_key_gets_no_row_so_it_is_never_reused():
+    raw, digest, expected, _ = case_data()
+    only_ok = {"tests/test_a.py::test_ok": "c" * 64}
+    rows = hh.case_rows(run(), job(), (raw, digest, expected, only_ok.get))
+    assert [r.case for r in rows] == ["tests/test_a.py::test_ok"]
+
+
+def test_a_receipt_whose_digest_or_collection_does_not_match_means_no_history():
+    raw, digest, expected, keys = case_data()
+    assert hh.case_rows(run(), job(), (raw, "0" * 64, expected, keys)) is None
+    assert hh.case_rows(run(), job(), (raw, digest, expected | {"tests/x.py::t"}, keys)) is None
+
+
+def test_load_adds_case_rows_only_when_a_case_source_is_given_and_fails_closed():
+    feed_ = feed([run()], {1: [job(id_=1)]})
+    plain = hh.load(feed_)
+    assert [r.case for r in plain] == ["Browser shard 1"]
+    both = hh.load(feed_, case_source=lambda r, j: case_data())
+    assert {r.case for r in both} == {"Browser shard 1", *CASES}
+    assert hh.load(feed_, case_source=lambda r, j: None) == plain          # job without a receipt
+    raw, _, expected, keys = case_data()
+    assert hh.load(feed_, case_source=lambda r, j: (raw, "0" * 64, expected, keys)) is None
+
+    def broken(r, j):
+        raise OSError("artifact download failed")
+    assert hh.load(feed_, case_source=broken) is None
+
+
+def test_a_later_red_case_row_shadows_an_older_pass_for_the_same_closure_key():
+    key = "d" * 64
+    same_key = {c: key for c in CASES}.get
+    raw, digest, expected, _ = case_data()
+    old = hh.case_rows(run(1), job(id_=1), (raw, digest, expected, same_key))
+    red = json.dumps({"version": 1, "case_receipt": {
+        "version": 1, "exitstatus": 1, "collected": sorted(CASES),
+        "phases": {c: [["setup", "passed"], ["call", "failed"], ["teardown", "passed"]]
+                   for c in CASES}}}).encode()
+    later_job = dict(job(id_=2), completed_at="2026-12-14T15:00:00Z")
+    new = hh.case_rows(run(2), later_job, (red, hashlib.sha256(red).hexdigest(), expected, same_key))
+    ok = next(r for r in old if r.case == "tests/test_a.py::test_ok")
+
+    def lookup(rows):
+        return rc.reusable_hosted_observation(
+            rows, case=ok.case, input_key=key, environment_key=ok.environment_key,
+            selector_key=ok.selector_key, now=ok.completed_at + 3 * 86400, verify=lambda r: True)
+
+    assert lookup(old).run_id == 1          # the pass alone is reusable
+    assert lookup(old + new) is None        # the later red hides it: rerun

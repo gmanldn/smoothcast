@@ -96,6 +96,40 @@ internet directly, the proxy answers 403 for loopback, metadata, private and
 IPv6 literals and for port 22, and a public site was reachable through it
 (one manual `HEAD https://example.com`). Real YouTube downloads were not run.
 
+## Opt-in peer acquisition (Linux)
+
+The alternative bundled launcher uses a rootless user/network namespace,
+slirp4netns and a deny-by-default nftables policy installed **inside that
+namespace**, before starting a capability-free bubblewrap worker. Public
+IPv4 TCP/UDP peer traffic is permitted for aria2c; private, loopback,
+link-local, reserved and directly connected host networks are denied. IPv6
+is denied. The virtual DNS resolver is the only private-address exception,
+limited to DNS ports. No host firewall change, inbound port mapping or root
+worker is required. This mode is an explicit owner choice, not a guest action.
+
+On Debian/Ubuntu, install the native prerequisites, then run setup as the
+**unprivileged SmoothCast service owner** (not sudo):
+
+```sh
+sudo apt install aria2 bubblewrap slirp4netns nftables iproute2 ffmpeg curl
+smoothcast --link-check --setup-peer
+```
+
+Check that the isolation and engine qualification pass; restart the room
+and check its magnet capability. The owner permission remains unchanged.
+Startup preserves the selected mode and invalidates stale dependency
+identities. To restore the HTTP-only launcher, run
+`smoothcast --link-check --setup-http` and restart the room.
+
+Peer qualification additionally checks host-observed UDP denial, dropped
+capabilities (including raw socket creation), and a distinct network namespace.
+A missing dependency, unsupported user namespace, unavailable TUN device,
+failed nftables installation or failed isolation check is not a success.
+Passing qualification is **not** proof of a working torrent download:
+run the authorised seeded fixture below for that evidence. Native results
+must be recorded on the actual service host; the offline policy tests are
+not substitutes.
+
 ## Not covered (still the launcher's and your responsibility)
 the probe tests IPv4/IPv6 loopback, one private-LAN listener, the cloud metadata
 address and a home canary, but not arbitrary private/link-local IPv6 ranges,

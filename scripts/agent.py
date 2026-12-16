@@ -53,6 +53,7 @@ LEGACY_TTL = 45
 HOT_MINUTES = 45
 WORKER_SLOTS = 40
 WORKER_LOOKAHEAD = 3 * WORKER_SLOTS
+MAX_LIVE_CLAIMS = 3  # owner decision (#7433): the dev host carries three concurrent agents, not forty
 WORKER_ATTEMPTS = 3
 SKIP_LABELS = {"epic", "icebox", "needs-human", "needs-split"}
 TIER_SCORE = {"now": 300, "next": 200, "later": 100}
@@ -216,6 +217,40 @@ def exclusive_paths(claim: dict) -> set[str]:
     return set() if claim.get("phase") == "work" else lease_paths(claim["files"])
 
 
+AGENT_GATE_LOAD = 16.0      # same limits as the pytest permit gate (#7451)
+AGENT_GATE_MEM_MIB = 1024
+
+
+def host_pressure(load: float | None, mem_mib: int | None) -> str:
+    """Why the host cannot take another agent now (empty when healthy or unmeasurable)."""
+    if load is not None and load > AGENT_GATE_LOAD:
+        return f"load1 {load:.1f} > {AGENT_GATE_LOAD:g}"
+    if mem_mib is not None and mem_mib < AGENT_GATE_MEM_MIB:
+        return f"MemAvailable {mem_mib} MiB < {AGENT_GATE_MEM_MIB} MiB"
+    return ""
+
+
+def cap_refusal(claims: list[dict], cap: int = MAX_LIVE_CLAIMS, load: float | None = None,
+                mem_mib: int | None = None) -> str:
+    """Why a new ticket may not start (empty = allowed).
+
+    Only claims still working count: a ship-phase claim waits on integration and costs the
+    host nothing. At the ceiling, or when the host is overloaded and someone is already
+    working, a new agent waits. One agent may always start on a healthy or empty host.
+    """
+    working = [c for c in claims if c.get("phase") != "ship"]
+    held = ", ".join(f"#{c['issue']} ({c['agent']})" for c in sorted(working, key=lambda c: c["issue"]))
+    if len(working) >= cap:
+        return (f"agent cap reached: {len(working)} working claims (max {cap}): {held}. "
+                f"{len(claims) - len(working)} more are shipping and do not count. "
+                "Finish or release one (agent.py finish) or let its lease expire; the laptop cannot carry more.")
+    pressure = host_pressure(load, mem_mib)
+    if working and pressure:
+        return (f"host overloaded ({pressure}) with {len(working)} agent(s) working: {held}. "
+                "Wait for load to fall rather than starting another agent.")
+    return ""
+
+
 def conflicts(issue: int, files: set[str], me: str, claims: list[dict]) -> list[str]:
     """Reasons another live claim blocks this ticket (empty means free)."""
     reasons = []
@@ -246,6 +281,10 @@ def score(issue: dict, files: set[str], hot: set[str], me_claim: bool, slices: i
     why.append(tier or ("untiered release P0" if release_p0 else "untiered"))
     total += PRIORITY_SCORE.get(issue["priority"], 10)
     why.append(issue["priority"])
+    bonus, reason = agent_dispatch.convergence_bonus(labels)
+    if bonus:
+        total += bonus
+        why.append(reason)
     if "agent-ready" in labels:
         total += 60
         why.append("agent-ready")
@@ -1519,6 +1558,14 @@ def create_issue(title: str, labels: str = "P1") -> int:
     return int(match.group(1))
 
 
+def live_claims_for_cap() -> list[dict]:
+    """Live claims for the agent cap; the cap is advisory, so an unreadable feed means no claims."""
+    try:
+        return active_claims(parse_events(recent_comments()), utcnow())
+    except (td.DigestError, OSError):
+        return []
+
+
 def cmd_start(a: argparse.Namespace) -> int:
     """Pick or resume a ticket with a fresh private checkout and durable context."""
     recovery = getattr(a, "recover_pending", False)
@@ -1527,6 +1574,15 @@ def cmd_start(a: argparse.Namespace) -> int:
         raise SystemExit("--recover-pending cannot be combined with explicit issue, --files, --new, --fresh or --lane")
     git("fetch", "-q", "origin", "develop")
     sync_owner_quietly()
+    if not recovery and a.number is None:  # picking or creating a ticket; resuming a named one is allowed
+        try:
+            load = os.getloadavg()[0]
+        except (OSError, AttributeError):
+            load = None
+        refusal = cap_refusal(live_claims_for_cap(), load=load, mem_mib=process_budget._mem_available_mib())
+        if refusal:
+            print(refusal)
+            return 3
     if recovery:
         candidates = pending_recovery_candidates(open_ticket_prs())
         for number, expected in candidates[:WORKER_ATTEMPTS]:
@@ -2430,6 +2486,7 @@ def plan_checks(changed: list[str], tests: dict[str, str], extra: list[str] = ()
     chosen = [t for t in tests_for(changed, tests) if t not in skipped]
     chosen += [t for t in extra if t not in chosen and t not in skipped]
     if chosen:
+        chosen = fast_gate.ship_order(chosen, changed, STATIC_GUARDS)
         xdist = ["-n", "auto"] if len(chosen) > 3 else []
         steps.append((f"pytest ({len(chosen)} files)", [sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", *xdist, *chosen]))
     return steps
@@ -2503,6 +2560,20 @@ def _run_once(cmd: list[str], timeout: int) -> tuple[subprocess.CompletedProcess
     return _budgeted_check(cmd, timeout, ROOT)
 
 
+_HEAVY_TEST = re.compile(r"browser|journey|e2e|headless|visual|playwright|daemon|fakecast|soak", re.I)
+
+
+def cheapest_first(files: list[str], keep: int = PRIORITY_FILES) -> list[str]:
+    """Keep the most relevant ``keep`` files first, then cheap files before slow ones (#7653).
+
+    Browser and real-daemon files dominate ship's 90s budget; running them last means an
+    overflow defers those, not the unit files that would have resolved in a second.
+    Order within each group is preserved, so relevance still breaks ties.
+    """
+    head, tail = files[:keep], files[keep:]
+    return head + [f for f in tail if not _HEAVY_TEST.search(f)] + [f for f in tail if _HEAVY_TEST.search(f)]
+
+
 def _split_pytest(cmd: list[str]) -> tuple[list[str], list[str]] | None:
     """Split a multi-file pytest command into (shared args, test files).
 
@@ -2526,7 +2597,7 @@ def _split_pytest(cmd: list[str]) -> tuple[list[str], list[str]] | None:
             continue
         if token not in files:
             base.append(token)
-    return base, files
+    return base, cheapest_first(files)
 
 
 def _ship_check_seconds() -> int:
@@ -2550,15 +2621,22 @@ def run_headless_check(cmd: list[str], timeout: int = 0
     time is reported as UNVERIFIED instead of silently passing.
     """
     timeout = timeout or _ship_check_seconds()
+    # Canonical ship plans use fail-fast (-x). Other checker invocations keep
+    # their original command and cannot generate local cache credit.
+    def run(check_cmd, budget):
+        if check_cmd[1:3] == ["-m", "pytest"] and "-x" in check_cmd:
+            return ship_impact.receipted_check(check_cmd, budget, _run_once)
+        return _run_once(check_cmd, budget)
+
     split = _split_pytest(cmd)
     if split is None:
-        return _run_once(cmd, timeout)
+        return run(cmd, timeout)
     base, files = split
     workers = pytest_workers(len(files))
     outcomes: dict[str, tuple[subprocess.CompletedProcess | None, str]] = {}
     pool = concurrent.futures.ThreadPoolExecutor(max_workers=workers)
     # Files arrive most-relevant first, so a short budget drops the least relevant importers.
-    pending = {pool.submit(_run_once, [*base, name], timeout): name for name in files}
+    pending = {pool.submit(run, [*base, name], timeout): name for name in files}
     done, waiting = concurrent.futures.wait(pending, timeout=timeout)
     priority = {name for name in files[:PRIORITY_FILES]}
     if any(pending[f] in priority for f in waiting):
@@ -2582,7 +2660,10 @@ def run_headless_check(cmd: list[str], timeout: int = 0
         scope = (f"{len(near)} of the {min(len(files), PRIORITY_FILES)} most relevant files" if near
                  else "only lower-priority importer files")
         return None, (f"{detail}; {len(unresolved)} of {len(files)} test files unresolved ({scope})")
-    return subprocess.CompletedProcess(cmd, 0, stdout="", stderr=""), ""
+    result = subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+    result.sc_positive_files = [name for name in files
+                                if ship_impact.positive_files(outcomes[name][0], [name])]
+    return result, ""
 
 
 _NODE_ID = re.compile(r"(\S+::\S+)")
@@ -3710,7 +3791,10 @@ def _cmd_ship(a: argparse.Namespace) -> int:
                 owed = (ship_impact.defer_unverified(central, changed, issue=(task or {}).get("issue"))
                         if central else None)
                 if central:
-                    where = f"ledger id {owed}" if owed else "no ledger id recorded"
+                    if not owed:
+                        print("Cannot record central test debt; retry ship before publishing the PR.")
+                        return abandon_generated(remote_before, 1)
+                    where = f"ledger id {owed}"
                     print(f"  tests: {len(central)} file(s) left to central certification ({where}); "
                           "not run here (SC_SHIP_LOCAL_TESTS=1 to run)")
                     unverified_checks.append(f"pytest ({len(central)} files) (UNVERIFIED; central certification"
@@ -3740,9 +3824,9 @@ def _cmd_ship(a: argparse.Namespace) -> int:
                 print(f"  {label}: {'ok' if res.returncode == 0 else 'FAIL'} "
                       f"({time.time() - started:.1f}s)")
                 if res.returncode == 0 and label.startswith("pytest"):
-                    # run_headless_check runs every file in its own process, so an exit of
-                    # zero proves each one: remember them for the next slice (#4943).
-                    remembered = ship_impact.record_passes([t for t in cmd if _TEST_FILE.match(t)])
+                    # Zero exit alone does not prove skipped or xfailed cases.
+                    selected_files = [t for t in cmd if _TEST_FILE.match(t)]
+                    remembered = ship_impact.record_passes(ship_impact.positive_files(res, selected_files))
                     if remembered:
                         print(f"  reuse: remembered {remembered} passing test file(s)")
                 if res.returncode:

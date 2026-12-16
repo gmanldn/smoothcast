@@ -361,7 +361,14 @@ def test_restart_on_a_new_interface_address_keeps_the_identity(tmp_path):
     s = make(tmp_path, "mover")
     assert s.start()
     identity = s.node_id
+    # restart() refuses (never blocks) while the previous cache writer or heartbeat is
+    # still winding down; a slow Windows runner can be in that window (#7489), so the
+    # caller's real behaviour, retry, is what the test exercises.
+    deadline = time.monotonic() + 15
     restarted = s.restart(LOOP)
+    while not restarted and "still stopping" in str(s.error) and time.monotonic() < deadline:
+        time.sleep(0.05)
+        restarted = s.restart(LOOP)
     assert restarted, f"restart failed: state={s.state!r} error={s.error!r}"
     assert s.node_id == identity and s.status()["state"] == "running"
     s.stop()
@@ -788,7 +795,12 @@ def test_exited_loop_recovers_same_owner_and_rebinds_portal(tmp_path):
         assert not service.healthy()
         assert cast_mesh.recover(window, service)
         assert wait_for(lambda: service.healthy() and service.feed is not old_feed
-                        and window._portal.server.mesh_feed is service.feed)
+                        and window._portal.server.mesh_feed is service.feed), (
+            "recovery stalled (#7535): healthy=%r error=%r attempts=%r future=%r "
+            "feed_replaced=%r portal_bound=%r" % (
+                service.healthy(), service.error, service._recovery_attempts,
+                service._recovery_future, service.feed is not old_feed,
+                window._portal.server.mesh_feed is service.feed))
         assert service.node_id == identity and service._loop is not old_loop
         assert window._mesh is service and window.session is session
         assert not cast_mesh.recover(window, service)

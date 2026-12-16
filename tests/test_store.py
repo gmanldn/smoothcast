@@ -277,3 +277,78 @@ def test_exclusive_create_without_hard_links_never_leaves_a_torn_target(tmp_path
     monkeypatch.undo()
     store.create_exclusive(target, b"0123456789")
     assert target.read_bytes() == b"0123456789"
+
+
+def test_cache_delete_retries_locked_copy_without_skipping_other_copies(tmp_path, monkeypatch):
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    import mesh_cache_forget as cache
+
+    key = "qh:" + "a" * 32
+    locked, idle, part, other = [tmp_path / name for name in (
+        key[3:] + ".mp4", key[3:] + ".mkv", key[3:] + ".mp4.part", "b" * 32 + ".mp4")]
+    for path in (locked, idle, part, other):
+        path.write_bytes(b"fixture")
+    server = SimpleNamespace(library_browser=SimpleNamespace(cache_dir=tmp_path))
+    real_unlink = Path.unlink
+
+    def deny_one(path, *args, **kwargs):
+        if path == locked:
+            raise PermissionError("locked cache copy")
+        return real_unlink(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "unlink", deny_one)
+        assert cache.forget(server, key) == 1
+        assert locked.is_file() and not idle.exists()
+        assert server.mesh_cache_pending == {key}
+        assert cache.sweep(server) == 0 and server.mesh_cache_pending == {key}
+    assert cache.sweep(server) == 1
+    assert not locked.exists() and server.mesh_cache_pending == set()
+    assert part.read_bytes() == other.read_bytes() == b"fixture"
+
+
+def test_cache_delete_retries_unreadable_directory_after_playback_ends(tmp_path, monkeypatch):
+    import os
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    import mesh_cache_forget as cache
+
+    key = "qh:" + "c" * 32
+    copy = tmp_path / (key[3:] + ".mp4")
+    copy.write_bytes(b"fixture")
+    playing = [str(copy)]
+    server = SimpleNamespace(library_browser=SimpleNamespace(cache_dir=tmp_path),
+                             uploads=SimpleNamespace(_active_playback_path=lambda: playing[0]))
+    assert cache.forget(server, key) == 0
+    assert server.mesh_cache_pending == {key} and copy.is_file()
+    playing[0] = None
+
+    def deny_directory(real):
+        def read(path="."):
+            if not isinstance(path, int) and Path(path) == tmp_path:
+                raise PermissionError("cache directory unreadable")
+            return real(path)
+        return read
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "scandir", deny_directory(os.scandir))
+        patch.setattr(os, "listdir", deny_directory(os.listdir))
+        assert cache.sweep(server) == 0
+        assert server.mesh_cache_pending == {key} and copy.is_file()
+    assert cache.sweep(server) == 1
+    assert server.mesh_cache_pending == set() and not copy.exists()
+    assert cache.sweep(server) == 0
+
+
+def test_cache_delete_does_not_enqueue_missing_directory_or_invalid_key(tmp_path):
+    from types import SimpleNamespace
+
+    import mesh_cache_forget as cache
+
+    server = SimpleNamespace(library_browser=SimpleNamespace(cache_dir=tmp_path / "absent"))
+    assert cache.forget(server, "qh:" + "d" * 32) == 0
+    assert cache.forget(server, "../other") == 0
+    assert not getattr(server, "mesh_cache_pending", set())
