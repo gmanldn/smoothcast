@@ -3952,6 +3952,26 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
   routeWatch.observe(dash,{attributes:true,attributeFilter:["hidden"]});
   syncPill();
 })();
+// #6850: collapse the desktop section rail without removing its links or names.
+(()=>{
+  const dash=$("dashboard"),toggle=$("roomRailToggle");
+  if(!dash||!toggle||!toggle.addEventListener||typeof window.matchMedia!=="function")return;
+  const wide=window.matchMedia("(min-width: 1100px)");
+  const setCollapsed=collapsed=>{
+    if(!wide.matches)collapsed=false;
+    if(collapsed)dash.setAttribute("data-room-rail-collapsed","true");
+    else dash.removeAttribute("data-room-rail-collapsed");
+    const expanded=!collapsed,label=expanded?"Collapse navigation rail":"Expand navigation rail";
+    toggle.setAttribute("aria-expanded",expanded?"true":"false");
+    toggle.setAttribute("aria-label",label);toggle.title=label;
+    const text=toggle.querySelector(".sc-nav-label");if(text)text.textContent=expanded?"Collapse rail":"Expand rail";
+  };
+  toggle.addEventListener("click",()=>setCollapsed(dash.getAttribute("data-room-rail-collapsed")!=="true"));
+  const viewportChange=()=>setCollapsed(false);
+  if(wide.addEventListener)wide.addEventListener("change",viewportChange);
+  else if(wide.addListener)wide.addListener(viewportChange);
+  setCollapsed(false);
+})();
 // Ticket 592: one live server invitation for the QR, visible address and copy link.
 (()=>{
   const img=$("inviteQr"),fallback=$("inviteQrFallback"),link=$("roomLinkText"),copy=$("roomLinkCopy"),hint=$("roomLinkHint");

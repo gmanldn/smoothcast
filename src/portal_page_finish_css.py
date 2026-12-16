@@ -472,7 +472,16 @@ CSS += r"""
  main:has(#dashboard:not([hidden])){padding-inline-start:calc(136px + clamp(var(--sc-space-md),2vw,28px))}
  #dashboard>nav{position:fixed;top:var(--bar-h);inset-inline-start:0;bottom:0;z-index:20;box-sizing:border-box;width:136px;max-width:136px;margin:0;display:flex;flex-direction:column;flex-wrap:nowrap;align-items:stretch;gap:var(--sc-space-xs);padding:var(--sc-space-sm);overflow-x:hidden;overflow-y:auto;border-radius:0;border-width:0 1px 0 0}
  #dashboard>nav a{flex:1 0 44px;justify-content:flex-start;align-items:center;min-height:44px;padding:var(--sc-space-xs) var(--sc-space-sm);font-size:1rem;white-space:normal;overflow-wrap:anywhere}
+ #dashboard>nav .sc-rail-toggle{display:flex;flex:none;align-items:center;justify-content:flex-start;gap:var(--sc-space-sm);min-width:0;min-height:44px;padding:var(--sc-space-xs) var(--sc-space-sm);border:1px solid var(--line);border-radius:var(--sc-radius-sm);background:var(--card);color:var(--text);font:inherit;cursor:pointer}
+ #dashboard>nav .sc-rail-toggle:hover{border-color:var(--nav-active);background:var(--nav-hover)}
+ #dashboard>nav .sc-rail-toggle:focus-visible{outline:3px solid var(--focus);outline-offset:1px}
+ #dashboard>nav .sc-nav-icon{width:1.12em;height:1.12em;flex:none}
+ #dashboard[data-room-rail-collapsed="true"]>nav{width:56px;max-width:56px;padding-inline:6px}
+ #dashboard[data-room-rail-collapsed="true"]>nav a,#dashboard[data-room-rail-collapsed="true"]>nav .sc-rail-toggle{justify-content:center;padding-inline:0}
+ #dashboard[data-room-rail-collapsed="true"]>nav .sc-nav-label{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+ main:has(#dashboard[data-room-rail-collapsed="true"]:not([hidden])){padding-inline-start:calc(56px + clamp(var(--sc-space-md),2vw,28px))}
 }
+@media(max-width:1099px){#dashboard>nav .sc-rail-toggle{display:none}}
 """
 
 # Queue consolidation: shared masthead blue, one framed list, no duplicate monitor.
