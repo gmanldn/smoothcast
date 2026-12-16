@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 import mesh_acquisition_transfer
 import mesh_share_rpc
 import mesh_share_transfer
+import mesh_share_revocation_delivery
 import mesh_model
 import portal_upload_identity
 import portal_pool
@@ -35,8 +36,20 @@ class ShareNode:
 
     def attach(self, bridge) -> None:
         self.bridge = bridge
+        bridge.on_member_up = self.dispatch_revocations
         self.portal_server.mesh_share_bridge = bridge
         self.portal_server.mesh_share_node = self
+
+    def prepare_removal(self, public_id: str, entry: dict) -> bool:
+        """Persist the revocation outbox before UploadManager unpublishes bytes."""
+        ledger = portal_pool.ledger_for(self.portal_server)
+        if ledger is None or self.bridge is None:
+            return False
+        return ledger.remove_with_revocation(
+            public_id, self.bridge.local_node_id(), entry.get("source_digest", "")) is not None
+
+    def dispatch_revocations(self, *_args) -> bool:
+        return mesh_share_revocation_delivery.schedule(self)
 
     def issue(self, share_token: str, recipient_node: str, recipient_ip: str) -> dict | None:
         ledger = portal_pool.ledger_for(self.portal_server)

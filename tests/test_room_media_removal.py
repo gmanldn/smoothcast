@@ -97,6 +97,46 @@ class RoomMediaRemovalTests(unittest.TestCase):
         self.assertEqual(self.catalogue.get(self.ident).state, "published")
         self.assertEqual(len(self.visible("bob")["items"]), 1)
 
+    def test_issued_share_persists_revocation_before_upload_removal(self):
+        peer, digest = "b" * 32, hashlib.sha256(b"room copy").hexdigest()
+        entry = self.ledger._entries[self.ident]
+        entry.update(storage_only=True, source_digest=digest, issued_to=[peer])
+        self.ledger._save(strict=True)
+        origin = "c" * 32
+
+        class ShareNode:
+            def prepare_removal(inner_self, public_id, row):
+                return self.ledger.remove_with_revocation(public_id, origin, row["source_digest"]) is not None
+
+            def dispatch_revocations(inner_self):
+                inner_self.dispatched = True
+
+        node = ShareNode()
+        self.server.mesh_share_node = node
+
+        self.assertEqual(self.remove(), 200)
+        outbox = share_ledger.ShareLedger(self.root).origin_revocation_outbox()
+        self.assertEqual(len(outbox), 1)
+        self.assertEqual(outbox[0]["pending"], [peer])
+        self.assertEqual(outbox[0]["content_key"], digest)
+        self.assertTrue(node.dispatched)
+
+    def test_pinned_removal_never_persists_a_peer_revocation(self):
+        peer, digest = "b" * 32, hashlib.sha256(b"room copy").hexdigest()
+        entry = self.ledger._entries[self.ident]
+        entry.update(storage_only=True, source_digest=digest, issued_to=[peer])
+        self.ledger._save(strict=True)
+        node = SimpleNamespace(
+            prepare_removal=lambda public_id, row: self.ledger.remove_with_revocation(
+                public_id, "c" * 32, row["source_digest"]) is not None,
+            dispatch_revocations=lambda: None)
+        self.server.mesh_share_node = node
+        self.assertTrue(self.uploads.pin_queue_paths([str(self.path)]))
+
+        self.assertEqual(self.remove(), 409)
+        self.assertEqual(self.ledger.origin_revocation_outbox(), [])
+        self.assertTrue(self.path.exists())
+
     def test_unknown_item_and_original_path_cannot_be_deleted(self):
         self.assertEqual(self.remove(str(self.original)), 404)
         self.assertEqual(self.remove("arbitrary-library-key"), 404)

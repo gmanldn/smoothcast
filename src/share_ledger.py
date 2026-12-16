@@ -278,6 +278,9 @@ class ShareLedger:
     def pending_revocations(self, recipient_node_id: str) -> list[dict]:
         return share_ledger_revocations.pending(self, recipient_node_id)
 
+    def origin_revocation_outbox(self) -> list[dict]:
+        return share_ledger_revocations.outbox(self)
+
     def acknowledge_revocation(self, origin_node_id: str, upload_id: str,
                                content_key: str, recipient_node_id: str) -> bool:
         return share_ledger_revocations.acknowledge(
