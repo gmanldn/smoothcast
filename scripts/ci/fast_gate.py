@@ -66,8 +66,10 @@ EARLY_WARNING_TESTS = tuple("tests/" + name for name in (
     # #7795: exact video enrichment, artwork access and compact queue renderer.
     "test_ring1_youtube_queue_metadata.py",
     # #7813: immutable paired CodeQL security pins and grouped updates.
-    "test_actions_sha_pinning.py"))
-MAX_EARLY_WARNING_TESTS = 41
+    "test_actions_sha_pinning.py",
+    # A generated HLS URL, not cached receiver state, establishes LOAD ownership.
+    "test_ring1_cast_load_identity.py"))
+MAX_EARLY_WARNING_TESTS = 42
 REQUIRED_HOSTED_CHECKS = ("Fresh develop and release identity",)
 REQUIRED_CHECK_MAX_MINUTES = 5
 _PROMOTION_WORDS = ("qualify", "promot", "reserv", "ci_blocked")

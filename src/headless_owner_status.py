@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import error_log
 import headless_recovery
+import native_youtube
 
 OWNER_ID = "core"
 
@@ -46,10 +47,20 @@ class ReceiverStatusMixin:
         if self._status is not None:
             self._status.close()
 
-    def _arm(self, item: str) -> None:
+    def _arm(self, item: str, port) -> None:
         self.recovery.clear()  # a new play supersedes the failed one
-        if self._status is not None:
-            self._status.arm(item, generation=self._load_generation)
+        generation = self._load_generation
+        bind = getattr(port, "bind_hls_identity", None)
+        status = self._status
+        exact = (bind is not None and callable(getattr(status, "bind_content", None))
+                 and native_youtube.video_id(item) is None)
+        if status is not None:
+            if exact:
+                status.arm(item, generation=generation, require_content_identity=True)
+            else:
+                status.arm(item, generation=generation)
+        if bind is not None:
+            bind((lambda url: status.bind_content(url, generation=generation)) if exact else None)
 
     def _disarm(self) -> None:
         if self._status is not None:

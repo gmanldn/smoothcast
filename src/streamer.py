@@ -1797,6 +1797,7 @@ class Session:
         self.server = None
         self.caster = None
         self.cancelled_load_stopped = False
+        self.on_receiver_load: Callable[[str], bool] | None = None
         # Let the HardwareEncoder port report platform/device availability;
         # bypassing it here hid the reason in software-encode diagnostics.
         self.used_software_fallback = False
@@ -2813,6 +2814,8 @@ class Session:
             castctl.reset_status_route(device)
             if cancel is not None and cancel.is_set():
                 raise StreamError("Cast cancelled before receiver load")
+            if self.on_receiver_load is not None and not self.on_receiver_load(url):
+                raise StreamError("Cast generation superseded before receiver load")
             self.caster = subprocess.Popen(
                 castctl.catt_command(cast_args),
                 env=process_identity.tagged_environment("caster"),
