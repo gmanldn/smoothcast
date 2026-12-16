@@ -86,3 +86,38 @@ def test_allowlist_entries_still_exist():
     literals += [m.JS for m in (portal_page_js, portal_page_upload_js)]
     for key in SCRIPT_ALLOWED:
         assert any(key in text for text in literals), key
+
+
+def test_queue_contribution_dialog_uses_plain_guest_copy():
+    """Inspect guest-visible contribution controls on the actual rendered room page."""
+    import portal
+    from html.parser import HTMLParser
+
+    class Copy(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.values = {}
+            self.current = None
+
+        def handle_starttag(self, tag, attrs):
+            attrs = dict(attrs)
+            key = attrs.get("id")
+            if key in {"openLinkAcquisition", "queueAddLinkHelp"}:
+                assert key not in self.values, f"duplicate contribution control: {key}"
+                self.current = key
+                self.values[key] = attrs.get("title", "")
+
+        def handle_data(self, data):
+            if self.current:
+                self.values[self.current] += data
+
+        def handle_endtag(self, tag):
+            if tag in {"a", "p"}:
+                self.current = None
+
+    copy = Copy()
+    copy.feed(portal._page().decode("utf-8"))
+    assert set(copy.values) == {"openLinkAcquisition", "queueAddLinkHelp"}
+    jargon = re.compile(r"\b(receivers?|hosts?|acquisitions?|acquire|worker|chunk|offset|advertised)\b", re.I)
+    assert not [value for value in copy.values.values() if jargon.search(value)]
+    assert "permission" in copy.values["queueAddLinkHelp"]

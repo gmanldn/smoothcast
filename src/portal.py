@@ -3074,8 +3074,8 @@ __SC_ROOM_GLANCE__
 <p id="queueAddFilesHelp">Upload audio or video from this device. Add to Up Next keeps current playback uninterrupted; you can choose Play now for video during review. Audio always joins the queue. Already selected files stay in review; replace them or clear the selection before sending.</p>
 </div>
 <div class="queue-add-option">
-<a href="#linkAcquisition" id="openLinkAcquisition" data-entry-action="true" aria-expanded="false" aria-controls="linkAcquisition" aria-describedby="queueAddLinkHelp" title="Open the supported link form to resolve and acquire authorised media into Up Next."><strong>Paste A Link</strong></a>
-<p id="queueAddLinkHelp">Add a supported media URL (such as YouTube) or magnet link. SmoothCast checks availability and shows acquisition options before you submit. Only add media you have permission to access.</p>
+<a href="#linkAcquisition" id="openLinkAcquisition" data-entry-action="true" aria-expanded="false" aria-controls="linkAcquisition" aria-describedby="queueAddLinkHelp" title="Open the link form to add media you have permission to use to Up Next."><strong>Paste A Link</strong></a>
+<p id="queueAddLinkHelp">Add a supported media URL (such as YouTube) or magnet link. SmoothCast checks availability and shows playback or download options before you submit. Only add media you have permission to access.</p>
 </div>
 </div>
 <button type="button" id="queueAddCancel" class="secondary" title="Close this dialog without changing the queue.">Cancel</button>
