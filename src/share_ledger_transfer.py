@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 import secrets
 
+import share_ledger_revocations
 import share_ledger_text as ledger
 
 
@@ -12,12 +13,17 @@ def clean_fields(row: dict, upload_id: str) -> dict:
     digest = row.get("source_digest")
     stat = row.get("verified_stat")
     recipients = row.get("issued_to")
+    origin_node, origin_upload = row.get("origin_node_id"), row.get("origin_upload_id")
     issued_to = sorted({node for node in recipients
                         if isinstance(node, str) and re.fullmatch(r"[0-9a-f]{32}", node)})[:64] \
         if isinstance(recipients, list) else []
     return {
         "storage_only": row.get("storage_only") is True,
         "source_digest": digest if isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest) else "",
+        "origin_node_id": (origin_node if isinstance(origin_node, str)
+                           and re.fullmatch(r"[0-9a-f]{32}", origin_node) else ""),
+        "origin_upload_id": (origin_upload if isinstance(origin_upload, str)
+                             and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", origin_upload) else ""),
         "storage_upload_id": (ledger._text(row.get("storage_upload_id"), 128)
                               or (upload_id if row.get("state") == "complete"
                                   and row.get("storage_only") is True else "")),
@@ -71,19 +77,26 @@ def prune_tokens(owner) -> None:
                            if upload_id in live}
 
 
-def note_peer_complete(owner, upload_id: str, verified_stat: tuple[int, int, int]) -> None:
+def note_peer_complete(owner, upload_id: str, verified_stat: tuple[int, int, int],
+                       origin_node_id: str = "", origin_upload_id: str = "") -> bool:
     """Record a peer SHA-verified file and its cheap mutation identity."""
     if (not isinstance(verified_stat, tuple) or len(verified_stat) != 3
             or any(type(value) is not int or value < 0 for value in verified_stat)):
         raise ValueError("invalid verified file identity")
     with owner._lock:
         entry = owner._entries.get(upload_id)
-        if entry is None or not entry["storage_only"] or not entry["source_digest"]:
-            return
+        if (entry is None or not entry["storage_only"] or not entry["source_digest"]
+                or entry.get("origin_node_id") != origin_node_id
+                or entry.get("origin_upload_id") != origin_upload_id
+                or not origin_node_id or not origin_upload_id
+                or share_ledger_revocations.has_peer(owner, origin_node_id, origin_upload_id,
+                                                     entry["source_digest"])):
+            return False
         entry["peer_received"] = True
         entry["verified_stat"] = list(verified_stat)
         entry["state"], entry["updated_at"] = "complete", owner._clock()
         owner._save(strict=True)
+        return True
 
 
 def note_not_local(owner, name: str, size: int, digest: str,
