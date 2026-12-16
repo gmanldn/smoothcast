@@ -609,12 +609,39 @@ def pytest_make_collect_report(collector):
         report.longrepr = (str(getattr(collector, "path", collector.name)), 0, f"Skipped: {_GTK_SKIP_REASON}")
 
 
+def _run_node_from_file(real_run, args, *a, **kw):
+    """Windows Node stdin workaround; recognise bare and absolute executables."""
+    import ntpath
+    import subprocess as _sp
+
+    is_node = (isinstance(args, (list, tuple)) and bool(args)
+               and isinstance(args[0], (str, bytes, os.PathLike))
+               and ntpath.basename(os.fsdecode(args[0])).casefold() in {"node", "node.exe"})
+    if not is_node:
+        return real_run(args, *a, **kw)
+    if (kw.get("text") or kw.get("universal_newlines")) and "encoding" not in kw:
+        kw["encoding"] = "utf-8"
+    source = None
+    if len(args) >= 2 and args[1] == "-" and kw.get("input") is not None:
+        source = kw.pop("input")
+    elif len(args) == 3 and args[1] == "-e":
+        source = args[2]
+    if source is None:
+        return real_run(args, *a, **kw)
+    if isinstance(source, bytes):
+        source = source.decode("utf-8")
+    with tempfile.TemporaryDirectory() as directory:
+        script = os.path.join(directory, "script.js")
+        with open(script, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(source)
+        kw["stdin"] = _sp.DEVNULL
+        tail = args[2:] if args[1] == "-" else []
+        return real_run([args[0], script, *tail], *a, **kw)
+
+
 @pytest.fixture(autouse=True)
 def _node_scripts_from_files_on_windows(monkeypatch):
-    """Windows runners hang when node reads its program from a pipe (``node -`` / ``-e``).
-
-    Run piped programs from a temp file with stdin closed instead; behaviour is identical.
-    """
+    """Use file-backed Node programs on Windows, including shutil.which paths."""
     if sys.platform != "win32":
         return
     import subprocess as _sp
@@ -622,32 +649,7 @@ def _node_scripts_from_files_on_windows(monkeypatch):
     real_run = _sp.run
 
     def run(args, *a, **kw):
-        # Node writes UTF-8; Windows text mode would decode with cp1252, which
-        # cannot read bytes such as 0x9D (the closing curly quote) and crashes
-        # the reader thread, leaving stdout as None.
-        if (isinstance(args, (list, tuple)) and args and args[0] == "node"
-                and (kw.get("text") or kw.get("universal_newlines")) and "encoding" not in kw):
-            kw["encoding"] = "utf-8"
-        if (isinstance(args, (list, tuple)) and len(args) >= 2 and args[0] == "node"
-                and args[1] == "-" and kw.get("input") is not None):
-            source = kw.pop("input")
-            if isinstance(source, bytes):
-                source = source.decode("utf-8")
-            with tempfile.TemporaryDirectory() as directory:
-                script = os.path.join(directory, "script.js")
-                with open(script, "w", encoding="utf-8", newline="\n") as handle:
-                    handle.write(source)
-                kw["stdin"] = _sp.DEVNULL
-                return real_run(["node", script, *args[2:]], *a, **kw)
-        if (isinstance(args, (list, tuple)) and len(args) == 3 and args[0] == "node"
-                and args[1] == "-e"):
-            with tempfile.TemporaryDirectory() as directory:
-                script = os.path.join(directory, "script.js")
-                with open(script, "w", encoding="utf-8", newline="\n") as handle:
-                    handle.write(args[2])
-                kw["stdin"] = _sp.DEVNULL
-                return real_run(["node", script], *a, **kw)
-        return real_run(args, *a, **kw)
+        return _run_node_from_file(real_run, args, *a, **kw)
 
     monkeypatch.setattr(_sp, "run", run)
 
