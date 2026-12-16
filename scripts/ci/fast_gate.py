@@ -54,8 +54,10 @@ EARLY_WARNING_TESTS = tuple("tests/" + name for name in (
     # #6226: measured output, peak and clip state must follow the current window.
     "test_live_levels.py",
     # #5134: unknown source clocks must never trigger a track-change rewind.
-    "test_av_track_choice.py"))
-MAX_EARLY_WARNING_TESTS = 35
+    "test_av_track_choice.py",
+    # #7781: exact episode artwork survives a failed preferred rendition.
+    "test_ring1_episode_art.py"))
+MAX_EARLY_WARNING_TESTS = 36
 REQUIRED_HOSTED_CHECKS = ("Fresh develop and release identity",)
 REQUIRED_CHECK_MAX_MINUTES = 5
 _PROMOTION_WORDS = ("qualify", "promot", "reserv", "ci_blocked")

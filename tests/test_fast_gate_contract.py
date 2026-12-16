@@ -63,6 +63,10 @@ def test_fast_gate_retains_agent_guide_context_budget_guard():
     assert "tests/test_agent_context.py" in fast_gate.EARLY_WARNING_TESTS
 
 
+def test_fast_gate_retains_episode_artwork_contract():
+    assert "tests/test_ring1_episode_art.py" in fast_gate.EARLY_WARNING_TESTS
+
+
 def test_fast_gate_retains_track_clock_contract():
     assert "tests/test_av_track_choice.py" in fast_gate.EARLY_WARNING_TESTS
 
