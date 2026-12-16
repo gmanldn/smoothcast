@@ -599,3 +599,43 @@ def test_same_origin_owner_recovery_restores_queue_controls_without_elevating_gu
         assert jobs.snapshot() == [] and not jobs.provider.calls
     finally:
         rig.close()
+
+
+def test_queue_status_and_mutation_share_the_live_guest_capability_policy(tmp_path):
+    import room_policy
+    from test_portal import PortalRig, decode
+
+    ident = "a" * 24
+    (tmp_path / JOURNAL).write_text(json.dumps({"schema": acquisition.JOURNAL_SCHEMA, "jobs": [
+        {"id": ident, "kind": "youtube", "identity": "abcdefghijk", "stage": "failed"},
+    ]}), encoding="utf-8")
+    rig = PortalRig()
+    jobs = acquisition.LinkJobs(tmp_path, Provider(), lambda *_: None, rig.server.session_key_active)
+    jobs._start_worker = lambda job: None
+    rig.server.link_jobs = jobs
+    rig.server.capability_policy_path = tmp_path / room_policy.FILE_NAME
+    try:
+        guest, csrf, _ = rig.server.create_session("Guest", is_host=False)
+        host, _, _ = rig.server.create_session("Host", is_host=True)
+        guest_cookie, host_cookie = ("sc_portal_session=" + token for token in (guest, host))
+        origin = "http://" + rig.host
+        for preset in ("house_guest", "view_only", "house_guest"):
+            assert room_policy.save(rig.server.capability_policy_path, preset)
+            for cookie in (guest_cookie, host_cookie):
+                status, body, _ = rig.request("GET", "/api/status", cookie=cookie)
+                assert status == 200
+                row = decode(body)["state"]["link_jobs"][0]
+                assert row["id"] == ident and row["stage"] == "failed"
+                allowed = preset == "house_guest" or cookie == host_cookie
+                assert row["can_retry"] is allowed and row["can_remove"] is allowed
+            if preset == "view_only":
+                for verb in ("retry", "remove", "cancel"):
+                    status, body, _ = rig.request("POST", "/api/link-jobs/" + verb, {"id": ident},
+                                                  cookie=guest_cookie, csrf=csrf, origin=origin)
+                    assert status == 403 and decode(body)["code"] == "portal.missing_capability"
+                assert jobs.snapshot()[0]["id"] == ident
+        assert rig.request("POST", "/api/link-jobs/remove", {"id": ident}, cookie=guest_cookie,
+                           csrf=csrf, origin=origin)[0] == 200
+        assert jobs.snapshot() == [] and not jobs.provider.calls
+    finally:
+        rig.close()
