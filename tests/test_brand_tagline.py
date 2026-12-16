@@ -220,3 +220,9 @@ def test_extracted_layout_occurs_once_after_identity_typography():
     assert finish.count(identity) == 1
     assert identity.index("font-weight:850") < identity.index(".brand-text{flex-shrink:0}")
     assert layout.index("@media(max-width:760px)") < layout.index("@media(prefers-contrast:more)")
+
+
+def test_wordmark_group_may_shrink_on_phones_so_the_tagline_cannot_widen_the_page():
+    import portal_pane_layout_css as layout
+    css = layout.CSS.replace(" ", "")
+    assert "@media(max-width:560px){#appBar.brand-text{flex-shrink:1;min-width:0}}" in css

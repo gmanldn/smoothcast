@@ -6,6 +6,8 @@ CSS = r"""/* The tagline is a sibling of the unchanged wordmark/version group. I
 #appBar .site-tagline{flex:0 1 auto;min-width:0;margin-inline-start:var(--sc-space-xs);
   font-family:inherit;font-size:clamp(.72rem,2.4vw,1.02rem);line-height:1.15;overflow-wrap:anywhere}
 @media(max-width:360px){#appBar .site-tagline{margin-inline-start:0}}
+/* On phones the wordmark group may shrink so the tagline never pushes the page wider than the viewport. */
+@media(max-width:560px){#appBar .brand-text{flex-shrink:1;min-width:0}}
 /* Keep the visible now-playing control on its own row on narrow screens
    when there are no update/transfer controls competing for that row. */
 @media(max-width:760px){
