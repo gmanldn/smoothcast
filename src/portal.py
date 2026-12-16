@@ -3047,10 +3047,10 @@ __SC_ROOM_GLANCE__
 <h3 id="queueAddTitle">Add To Queue</h3>
 <p id="queueAddIntro">Choose how to add media to this room. Nothing is uploaded or downloaded until you confirm your choice in the next step.</p>
 <div class="queue-add-options">
-<a href="#uploadCard" id="queueAddNext" data-entry-action="true" aria-describedby="queueAddFilesHelp" title="Choose or review local audio and video files without interrupting playback."><strong>Choose files</strong></a>
-<p id="queueAddFilesHelp">Upload audio or video from this device. Add to Up Next keeps current playback uninterrupted; you can choose Play now for video during review. Audio always joins the queue.</p>
+<a href="#uploadCard" id="queueAddNext" data-entry-action="true" aria-describedby="queueAddFilesHelp" title="Choose or review local audio and video files without interrupting playback."><strong>Choose or review files</strong></a>
+<p id="queueAddFilesHelp">Upload audio or video from this device. Add to Up Next keeps current playback uninterrupted; you can choose Play now for video during review. Audio always joins the queue. Already selected files stay in review; use the file picker there to replace them.</p>
 <a href="#linkAcquisition" id="openLinkAcquisition" data-entry-action="true" aria-expanded="false" aria-controls="linkAcquisition" aria-describedby="queueAddLinkHelp" title="Open the supported link form to resolve and acquire authorised media into Up Next."><strong>Paste A Link</strong></a>
-<p id="queueAddLinkHelp">Add a supported media URL or magnet link. SmoothCast checks availability and shows acquisition options before you submit. Only add media you have permission to access.</p>
+<p id="queueAddLinkHelp">Add a supported media URL (such as YouTube) or magnet link. SmoothCast checks availability and shows acquisition options before you submit. Only add media you have permission to access.</p>
 </div>
 <button type="button" id="queueAddCancel" class="secondary" title="Close this dialog without changing the queue.">Cancel</button>
 </dialog>
