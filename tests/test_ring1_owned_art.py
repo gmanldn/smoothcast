@@ -167,11 +167,14 @@ def test_owned_bare_title_rejects_unsafe_or_unqualified_alias(tmp_path, name):
     assert host._owned_cover(path, name, False, True).query is None
 
 
-def test_owned_live_rich_metadata_keeps_measured_clock_and_reuses_durable_cache(tmp_path, monkeypatch):
+@pytest.mark.parametrize("sidecar", [False, True])
+def test_owned_live_rich_metadata_keeps_measured_clock_and_reuses_durable_cache(tmp_path, monkeypatch, sidecar):
     from external_metadata_cache import MetadataCache
 
     path = tmp_path / "opaque-mesh-id.mkv"
     path.write_bytes(b"synthetic source")
+    if sidecar:
+        path.with_suffix(".jpg").write_bytes(POSTER.data)
     name = "The King and I"
     query = ("programme", "the king and i", 0, 0)
     calls = []
@@ -207,6 +210,7 @@ def test_owned_live_rich_metadata_keeps_measured_clock_and_reuses_durable_cache(
     while host.jobs:
         host.jobs.pop(0)()
     rich = status(host)
+    assert host._portal.server.cover_bridge.request(rich["cover_id"]) == (POSTER if sidecar else FRAME)
     assert rich["cover_year"] == 1956
     assert rich["rich_metadata"]["genres"] == ["Musical"]
     assert "Synthetic synopsis" in rich["media_details"]
