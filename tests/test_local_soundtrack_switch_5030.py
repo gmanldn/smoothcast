@@ -171,3 +171,37 @@ def test_preparing_a_source_that_never_played_still_reports_the_failure_and_stop
   console.log("ok");
 })().catch(err=>{console.error(err);process.exit(1)});
 """))
+
+
+@pytest.mark.skipif(not NODE, reason="requires Node.js")
+def test_successful_soundtrack_handover_uses_current_clock_and_transport_intent():
+    check(run(r"""
+(async()=>{
+  for(const [name,position,paused,ended,expected,shouldPlay] of [
+    ["playing",73,false,false,73,true],
+    ["seek forward",180,false,false,180,true],
+    ["seek backward",8,false,false,8,true],
+    ["paused while preparing",88,true,false,88,false],
+    ["ended while preparing",600,false,true,600,false],
+    ["unknown clock",NaN,false,false,42,true]
+  ]){
+    live(null,"/api/media/sample?preview=1&generation="+GENERATION);listTracks();
+    nativeGeneration=GENERATION;preparedAttempted=false;wantsPlayback=true;
+    let played=0;
+    video.play=()=>{played++;video.paused=false;return Promise.resolve()};
+    replies.push({status:200,json:async()=>{
+      // Transport changes while the alternative is still being prepared.
+      video.currentTime=position;video.paused=paused;video.ended=ended;
+      return {ok:true,generation:GENERATION,rendition:RENDITION,mime:"video/mp4",audio:1};
+    }});
+    audioChoice=1;
+    await prepareLocal(GENERATION,42,1,true);
+    assert.equal(startAt,expected,name+" position at handover");
+    assert.equal(wantsPlayback,shouldPlay,name+" playback intent");
+    assert.equal(played,shouldPlay?1:0,name+" no unexpected play");
+    assert.ok(video.attrs.src.includes("&audio=1"),name+" selected track");
+    assert.equal(playingAudio,1,name+" actual soundtrack");
+  }
+  console.log("ok");
+})().catch(err=>{console.error(err);process.exit(1)});
+"""))
