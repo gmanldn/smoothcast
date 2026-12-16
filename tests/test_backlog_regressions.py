@@ -21,6 +21,13 @@ from playback_state import playback_ended
 
 
 class BacklogPreservationTests(unittest.TestCase):
+    def test_agent_root_keeps_issue_authority_and_headless_test_boundary(self):
+        agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertIn("GitHub Issues", agents)
+        self.assertIn("docs/ISSUES.md", agents)
+        self.assertIn("Never launch the real GUI", agents)
+        self.assertLess(len(agents), 3500)
+
     def test_issues_are_canonical_and_old_root_backlog_is_absent(self):
         self.assertFalse((ROOT / "IMPROVEMENTS.md").exists())
         workflow = (ROOT / "docs" / "ISSUES.md").read_text(encoding="utf-8")
