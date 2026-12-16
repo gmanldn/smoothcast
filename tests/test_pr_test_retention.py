@@ -490,3 +490,55 @@ def test_release_authority_uses_trusted_event_base(tmp_path, case, allowed):
     assert (result.returncode == 0) == allowed, result.stdout + result.stderr
     if case == "candidate-overrides-guard":
         assert "only the runner's promote.py release PR" in result.stderr
+
+
+@pytest.mark.parametrize("case", ["valid", "allocation", "source-conflict", "allocation-expression",
+                                  "old-merge", "old-patch"])
+def test_release_reconciliation_refuses_lost_version_code_and_old_timestamps(tmp_path, case):
+    import os
+
+    def git(*args, env=None, check=True):
+        return subprocess.run(["git", *args], cwd=tmp_path, text=True, capture_output=True,
+                              check=check, env=env).stdout.strip()
+
+    def version(minor, patch, allocation=None, extra=""):
+        source = f"MAJOR = 2\nMINOR = {minor}\nPATCH = {patch}\n"
+        if allocation:
+            source += f"BUILD_ALLOCATION = {allocation}\n"
+        (tmp_path / "src/version.py").write_text(source + extra, encoding="utf-8")
+
+    def parse(text):
+        parts = {node.targets[0].id: node.value.value for node in ast.parse(text).body
+                 if isinstance(node, ast.Assign) and node.targets[0].id in ("MAJOR", "MINOR", "PATCH")}
+        return tuple(parts[name] for name in ("MAJOR", "MINOR", "PATCH"))
+
+    def commit(stamp=1800000000):
+        git("add", "-A")
+        env = dict(os.environ, GIT_AUTHOR_DATE=f"@{stamp} +0000", GIT_COMMITTER_DATE=f"@{stamp} +0000")
+        git("commit", "-qm", "fixture", env=env)
+        return git("rev-parse", "HEAD")
+
+    git("init", "-q")
+    git("config", "user.name", "Fixture")
+    git("config", "user.email", "fixture@example.invalid")
+    (tmp_path / "src").mkdir()
+    version(7, 100)
+    ancestor = commit()
+    git("checkout", "-qb", "candidate")
+    allocation = '"' + "a" * 40 + '"' if case in ("allocation", "allocation-expression") else None
+    version(8, 0, allocation)
+    candidate = commit()
+    git("checkout", "-qb", "develop", ancestor)
+    newer = '"' + "b" * 40 + '"' if case == "allocation" else "unexpected()" if case == "allocation-expression" else None
+    version(7, 101, newer, "EXTRA = 1\n" if case == "source-conflict" else "")
+    base = commit()
+    git("merge", "--no-ff", "--no-commit", candidate, check=False)
+    version(8, 0, allocation)
+    merge = commit(1799999999 if case == "old-merge" else 1800000000)
+    version(8, 1, allocation)
+    head = commit(1799999999 if case == "old-patch" else 1800000000)
+    if case in ("valid", "allocation"):
+        assert verify_structure(tmp_path, base, candidate, head, "release/v2.8.0", parse_version=parse) == merge
+    else:
+        with pytest.raises(ReconciliationError):
+            verify_structure(tmp_path, base, candidate, head, "release/v2.8.0", parse_version=parse)
