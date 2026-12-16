@@ -2182,9 +2182,15 @@ class _Handler(BaseHTTPRequestHandler):
                     "settings": sections,
                     "_portal_auth_key": self.server._session_key(token or ""),
                 })
+            queue = portal_screens_http._cached_queue(self)
+            available = (None if queue is None else
+                         [item["id"] for item in queue
+                          if isinstance(item, dict) and isinstance(item.get("id"), str)
+                          and item["id"]])
             code, answer = portal_mix_projects.handle(
                 portal_mix_projects.shared_store(), body,
                 host=self.server.session_is_host(self._cookie_token()),
+                available=available,
                 apply_choices=apply_project_choices)
             return self._send(code, answer)
         if handler_name == "login":

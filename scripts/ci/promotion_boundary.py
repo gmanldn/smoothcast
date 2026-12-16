@@ -85,7 +85,17 @@ class Boundary:
                 sha, data = read_lease()
                 if not sha or not data or sha == self.grant_sha:
                     return True
-            except Exception:  # noqa: BLE001 - unreadable lease is not a live grant; fail open to normal admission
+                # A changed ref is not by itself proof that the owner released
+                # the handoff. Another live lease still owns the coordinator;
+                # follow its expiry and keep this process out of admission.
+                expires = data.get("expires") if type(data) is dict else None
+                if type(expires) is not int:
+                    return True
+                if expires > self.clock():
+                    self.grant_sha = sha
+                    self.until = expires + handoff.CLOCK_SKEW
+                    return True
+            except Exception:  # noqa: BLE001 - unreadable lease cannot prove release; keep admission parked
                 return True
             self.until = 0
             self.grant_sha = None

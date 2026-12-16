@@ -93,7 +93,9 @@ def test_grant_stands_by_and_resumes_on_verified_release(remote):
     assert remote.poll()
     remote.lease = (None, None)  # unavailable is not proof of release
     assert remote.poll()
-    remote.lease = ("e" * 40, {"holder": h.recipient(request), "expires": 0})
+    remote.lease = ("e" * 40, {"holder": h.recipient(request), "expires": 1100})
+    assert remote.poll()  # a changed ref with a live lease is still owned
+    remote.lease = ("f" * 40, {"holder": h.recipient(request), "expires": 0})
     assert not remote.poll()
     assert remote.calls.count("transfer") == 1
 
