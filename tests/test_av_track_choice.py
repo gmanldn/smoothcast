@@ -163,3 +163,33 @@ def test_choices_for_other_files_are_preserved(no_save):
     w = Win(cfg={"audio_track_by_file": {"/a.mkv": 5}})
     assert atc.apply_audio_track_choice(w, 1) is True
     assert w.cfg["audio_track_by_file"] == {"/a.mkv": 5, PATH: 1}
+
+
+@pytest.mark.parametrize("choose,index,key,override", [
+    (atc.apply_audio_track_choice, 2, "audio_track_by_file", "audio_track_override"),
+    (atc.apply_subtitle_track_choice, 3, "subtitle_track_by_file", "embedded_subtitle_override"),
+])
+@pytest.mark.parametrize("position", [None, 0.0, 42.5])
+def test_track_change_requires_known_clock_before_mutating_state(choose, index, key, override, position, no_save):
+    w = Win(cfg={"subs": "auto", key: {"/other.mkv": 1}})
+    w.tracker.value = lambda: position
+    assert choose(w, index) is (position is not None)
+    if position is None:
+        assert w.cfg == {"subs": "auto", key: {"/other.mkv": 1}}
+        assert not w.calls and not w.toasts and not no_save and not w.busy
+    else:
+        assert w.cfg[key] == {"/other.mkv": 1, PATH: index}
+        assert restarts(w) == [("restart", position, {override: index})]
+        assert len(no_save) == 1 and w.busy
+
+
+@pytest.mark.parametrize("choose,index,key,state_key", [
+    (atc.apply_audio_track_choice, 2, "audio_track_by_file", "audio_track_index"),
+    (atc.apply_subtitle_track_choice, 3, "subtitle_track_by_file", "embedded_subtitle_index"),
+])
+def test_already_selected_track_is_noop_even_when_clock_is_unknown(choose, index, key, state_key, no_save):
+    w = Win(cfg={key: {PATH: index}})
+    setattr(w.session.state, state_key, index)
+    w.tracker.value = lambda: None
+    assert choose(w, index)
+    assert not w.calls and not no_save and not w.busy
