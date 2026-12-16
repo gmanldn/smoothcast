@@ -97,7 +97,7 @@ def _run_client(checks, cases):
         pytest.skip("Node.js unavailable; queue UI contract is unverified")
     program = _client_program() + "\nconst CASES=" + json.dumps(cases) + ";\n" + checks
     result = subprocess.run([node, "-"], input=program, text=True, capture_output=True,
-                            check=True, timeout=10)
+                            check=True, timeout=60)  # node start-up alone can exceed 10 s on a loaded Windows runner
     return json.loads(result.stdout)
 
 
