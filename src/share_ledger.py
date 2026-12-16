@@ -22,6 +22,7 @@ import time
 from typing import Callable
 
 import store
+import share_ledger_revocations
 from share_ledger_text import MAX_NAME, MAX_PERSON, _text, entry_id
 
 VERSION = 1
@@ -41,6 +42,8 @@ class ShareLedger:
         self._entries: dict[str, dict] = {}
         self._wants: dict[str, dict] = {}
         self._share_tokens: dict[str, str] = {}
+        self._origin_revocations: dict[tuple[str, str, str], dict] = {}
+        self._peer_revocations: dict[tuple[str, str, str], dict] = {}
         self._load()
 
     # -- persistence ------------------------------------------------------
@@ -71,6 +74,7 @@ class ShareLedger:
                 self._wants[key] = clean_want
         import share_ledger_transfer
         share_ledger_transfer.load_tokens(self, raw.get("shares"))
+        share_ledger_revocations.load(self, raw)
 
     @staticmethod
     def _clean_entry(row: object) -> dict | None:
@@ -117,7 +121,7 @@ class ShareLedger:
             keep = sorted(self._wants.items(), key=lambda kv: kv[1]["at"])[-MAX_WANTS:]
             self._wants = dict(keep)
         raw = json.dumps({"version": VERSION, "entries": entries, "wants": self._wants,
-                          "shares": self._share_tokens},
+                          "shares": self._share_tokens, **share_ledger_revocations.serialise(self)},
                          separators=(",", ":")).encode("utf-8")
         try:
             store.replace_bytes(self.path, raw, durable=True)
@@ -256,6 +260,27 @@ class ShareLedger:
         """Persist a potential recipient before issuing a room-media ticket."""
         import share_ledger_transfer
         return share_ledger_transfer.record_recipient(self, upload_id, node_id)
+
+    def remove_with_revocation(self, public_id: str, origin_node_id: str,
+                               content_key: str) -> list[str] | None:
+        """Atomically unpublish a source row and persist its peer revocation outbox."""
+        return share_ledger_revocations.remove(self, public_id, origin_node_id, content_key)
+
+    def accept_peer_revocation(self, origin_node_id: str, upload_id: str,
+                               content_key: str) -> bool:
+        """Persist one bounded identity tombstone before acknowledging its RPC."""
+        return share_ledger_revocations.accept(self, origin_node_id, upload_id, content_key)
+
+    def pending_revocations(self, recipient_node_id: str) -> list[dict]:
+        return share_ledger_revocations.pending(self, recipient_node_id)
+
+    def acknowledge_revocation(self, origin_node_id: str, upload_id: str,
+                               content_key: str, recipient_node_id: str) -> bool:
+        return share_ledger_revocations.acknowledge(
+            self, origin_node_id, upload_id, content_key, recipient_node_id)
+
+    def has_peer_revocation(self, origin_node_id: str, upload_id: str, content_key: str) -> bool:
+        return share_ledger_revocations.has_peer(self, origin_node_id, upload_id, content_key)
 
     def resolve_share(self, token: str) -> str | None:
         """Resolve only an exact bearer token; public callers never see the upload id."""

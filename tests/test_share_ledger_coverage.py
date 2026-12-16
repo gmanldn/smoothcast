@@ -222,6 +222,48 @@ def test_potential_share_recipients_are_bounded_and_durable(ledger, tmp_path, mo
     assert restored.entries()[0]["issued_to"] == recipients
 
 
+def test_revocations_are_atomic_bounded_idempotent_and_durable(ledger, tmp_path, monkeypatch):
+    import share_ledger_revocations
+
+    origin, peer, digest = "a" * 32, "b" * 32, "c" * 64
+    ledger.note_started("upload", "archive.tar", 10, storage_only=True, source_digest=digest)
+    ledger.note_complete("upload")
+    token = ledger.share_token("upload")
+    assert ledger.record_share_recipient("upload", peer)
+
+    assert ledger.remove_with_revocation(entry_id("upload"), origin, digest) == [peer]
+    assert ledger.entries() == []
+    assert ledger.resolve_share(token) is None
+    restored = ShareLedger(tmp_path, clock=Clock())
+    assert restored._origin_revocations == ledger._origin_revocations
+    assert restored.pending_revocations(peer)[0]["upload_id"] == "upload"
+    assert restored.acknowledge_revocation(origin, "upload", digest, peer)
+    assert restored.pending_revocations(peer) == []
+    assert ShareLedger(tmp_path, clock=Clock())._origin_revocations == {}
+
+    assert restored.accept_peer_revocation(origin, "upload", digest)
+    assert restored.accept_peer_revocation(origin, "upload", digest)  # duplicate is idempotent
+    assert restored.has_peer_revocation(origin, "upload", digest)
+    assert not restored.has_peer_revocation(origin, "upload", "d" * 64)
+    again = ShareLedger(tmp_path, clock=Clock())
+    assert again.has_peer_revocation(origin, "upload", digest)
+
+    monkeypatch.setattr(share_ledger_revocations, "MAX_REVOCATIONS", 1)
+    assert again.accept_peer_revocation(origin, "second", digest) is False
+
+
+def test_revocation_capacity_refuses_source_removal_before_mutation(ledger, monkeypatch):
+    import share_ledger_revocations
+
+    monkeypatch.setattr(share_ledger_revocations, "MAX_REVOCATIONS", 0)
+    ledger.note_started("upload", "archive.tar", 10, storage_only=True, source_digest="c" * 64)
+    ledger.note_complete("upload")
+    peer = "b" * 32
+    assert ledger.record_share_recipient("upload", peer)
+    assert ledger.remove_with_revocation(entry_id("upload"), "a" * 32, "c" * 64) is None
+    assert len(ledger.entries()) == 1
+
+
 def test_not_local_share_keeps_only_identity_and_link_across_restart(ledger, tmp_path):
     digest = "a" * 64
     upload_id = ledger.note_not_local("large.bin", 987654321, digest, "Ann", "p1")
