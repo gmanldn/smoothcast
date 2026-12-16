@@ -365,3 +365,54 @@ def test_integrated_minor_reconciliation(tmp_path, monkeypatch, case):
         if case != "wrong-base":
             with pytest.raises(VersionHistoryError):
                 check_integrated_tip(tip)
+
+
+@pytest.mark.parametrize("case,allowed", [
+    ("same-repo-release", True), ("fork-release", False), ("missing-repo", False),
+    ("candidate-overrides-guard", False), ("fork-patch", True), ("wrong-event-head", False),
+])
+def test_release_authority_uses_trusted_event_base(tmp_path, case, allowed):
+    import os
+
+    import yaml
+
+    root = Path(__file__).resolve().parents[1]
+    workflow = yaml.safe_load((root / ".github/workflows/release-authority.yml").read_text(encoding="utf-8"))
+    step = next(s for s in workflow["jobs"]["authority"]["steps"]
+                if s["name"] == "Reject unauthorized MINOR or MAJOR bumps")
+
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=tmp_path, text=True).strip()
+
+    git("init", "-q")
+    git("config", "user.name", "Fixture")
+    git("config", "user.email", "fixture@example.invalid")
+    version = tmp_path / "src/version.py"
+    version.parent.mkdir()
+    script = tmp_path / "scripts/ci/check_release_authority.py"
+    script.parent.mkdir(parents=True)
+    script.write_bytes((root / "scripts/ci/check_release_authority.py").read_bytes())
+
+    def commit(minor, patch):
+        version.write_text(f"MAJOR = 2\nMINOR = {minor}\nPATCH = {patch}\n", encoding="utf-8")
+        git("add", "-A")
+        git("commit", "-qm", "fixture")
+        return git("rev-parse", "HEAD")
+
+    base = commit(7, 100)
+    git("checkout", "-qb", "candidate")
+    if case == "candidate-overrides-guard":
+        script.write_text("raise SystemExit(0)\n", encoding="utf-8")
+    head = commit(7, 101) if case == "fork-patch" else commit(8, 0)
+    git("checkout", "-qb", "base", base)
+    git("merge", "--no-ff", "-qm", "synthetic PR merge", head)
+    env = {**os.environ, "GITHUB_SHA": git("rev-parse", "HEAD"),
+           "HEAD_SHA": base if case == "wrong-event-head" else head,
+           "HEAD_REF": "sc/issue-7-patch" if case in ("fork-patch", "candidate-overrides-guard") else "release/v2.8.0",
+           "BASE_REPO_ID": "123",
+           "HEAD_REPO_ID": "" if case == "missing-repo" else "456" if case in ("fork-release", "fork-patch") else "123"}
+    result = subprocess.run([sys.executable, "-I", "-c", step["run"]], cwd=tmp_path, env=env,
+                            capture_output=True, text=True, timeout=10)
+    assert (result.returncode == 0) == allowed, result.stdout + result.stderr
+    if case == "candidate-overrides-guard":
+        assert "only the runner's promote.py release PR" in result.stderr
