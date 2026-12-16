@@ -12,7 +12,7 @@ import re
 import subprocess
 import time
 
-from release_reconciliation import ReconciliationError, SHA, verify_structure
+from release_reconciliation import ReconciliationError, SHA, reconciliation_tag, verify_structure
 
 LEASE_REF = "refs/sc-integration/lease"
 MIN_BUDGET = 45
@@ -53,7 +53,7 @@ def verify_admission(repo, base, head, branch, raw, *, parse_version, clock=time
             or not re.fullmatch(r"[0-9a-f]{64}", receipt["qualification_sha256"])
             or any(type(receipt[k]) is not int for k in ("issued", "deadline", "lease_expires"))
             or not 0 < receipt["deadline"] - receipt["issued"] <= MAX_WINDOW
-            or not isinstance(branch, str) or not re.fullmatch(r"release/v[0-9]+\.[0-9]+\.0", branch)):
+            or not isinstance(branch, str)):
         raise ReconciliationError("release admission does not bind the exact authorised identities")
 
     def live():
@@ -73,7 +73,8 @@ def verify_admission(repo, base, head, branch, raw, *, parse_version, clock=time
             raise ReconciliationError("release admission Git observation incomplete") from exc
 
     candidate, tag_object, lease_sha = (receipt[k] for k in ("candidate", "tag_object", "lease_sha"))
-    tag = "refs/tags/" + branch.removeprefix("release/")
+    tag_name = reconciliation_tag(branch, base)
+    tag = "refs/tags/" + tag_name
     expected = {"refs/heads/develop": base, "refs/heads/" + branch: head,
                 tag: tag_object, tag + "^{}": candidate, LEASE_REF: lease_sha}
 
@@ -94,7 +95,7 @@ def verify_admission(repo, base, head, branch, raw, *, parse_version, clock=time
     read("fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "origin", tag, LEASE_REF)
     if (read("cat-file", "-t", tag_object) != "tag"
             or read("cat-file", "-p", tag_object).splitlines()[:3]
-            != [f"object {candidate}", "type commit", "tag " + branch.removeprefix("release/")]):
+            != [f"object {candidate}", "type commit", "tag " + tag_name]):
         raise ReconciliationError("release admission annotated tag differs")
     if read("cat-file", "-t", lease_sha) != "commit":
         raise ReconciliationError("release admission lease object is not a commit")

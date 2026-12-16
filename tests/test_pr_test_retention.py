@@ -304,7 +304,8 @@ def test_published_reconciliation_handoff(tmp_path, case):
 
 
 @pytest.mark.parametrize("case", ["valid", "stale-branch", "wrong-tag", "wrong-candidate",
-                                  "lightweight-tag", "non-version-conflict", "wrong-branch"])
+                                  "lightweight-tag", "non-version-conflict", "wrong-branch",
+                                  "recovery", "wrong-recovery-base"])
 def test_reconstruct_tagged_release_preserves_refs_and_newer_develop(tmp_path, case):
     from reconstruct_release import reconstruct
 
@@ -336,7 +337,7 @@ def test_reconstruct_tagged_release_preserves_refs_and_newer_develop(tmp_path, c
     else:
         git("tag", "-a", "v2.8.0", original if case == "wrong-tag" else candidate, "-m", "release")
     tag_object = git("rev-parse", "refs/tags/v2.8.0")
-    if case == "stale-branch":
+    if case in ("stale-branch", "recovery"):
         git("checkout", "-qb", "release/v2.8.0", original)
         git("merge", "--no-ff", "-qm", "old reconciliation", candidate)
         commit(8, 1)
@@ -353,14 +354,18 @@ def test_reconstruct_tagged_release_preserves_refs_and_newer_develop(tmp_path, c
     status = git("status", "--porcelain")
     index = (tmp_path / ".git/index").read_bytes()
 
+    branch = {"wrong-branch": "release/v2.9.0", "recovery": f"release/v2.8.0-reconcile-{base}",
+              "wrong-recovery-base": f"release/v2.8.0-reconcile-{original}"}.get(case, "release/v2.8.0")
+
     def prepare():
         return reconstruct(tmp_path, base, original if case == "wrong-candidate" else candidate,
-                           tag_object, "release/v2.9.0" if case == "wrong-branch" else "release/v2.8.0")
+                           tag_object, branch)
 
-    if case in ("valid", "stale-branch"):
+    if case in ("valid", "stale-branch", "recovery"):
         result = prepare()
         assert result["published"] is False
         assert result["candidate"] == candidate and result["base"] == base
+        assert result["branch"] == branch
         head = result["head"]
         assert git("rev-list", "--parents", "-n", "1", head).split() == [head, result["merge"]]
         assert git("rev-list", "--parents", "-n", "1", result["merge"]).split() == [
@@ -444,6 +449,7 @@ def test_integrated_minor_reconciliation(tmp_path, monkeypatch, case):
 @pytest.mark.parametrize("case,allowed", [
     ("same-repo-release", True), ("fork-release", False), ("missing-repo", False),
     ("candidate-overrides-guard", False), ("fork-patch", True), ("wrong-event-head", False),
+    ("recovery", True), ("wrong-recovery-base", False), ("fork-recovery", False),
 ])
 def test_release_authority_uses_trusted_event_base(tmp_path, case, allowed):
     import os
@@ -477,7 +483,7 @@ def test_release_authority_uses_trusted_event_base(tmp_path, case, allowed):
     git("checkout", "-qb", "candidate")
     if case == "candidate-overrides-guard":
         script.write_text("raise SystemExit(0)\n", encoding="utf-8")
-    head = commit(7, 101) if case == "fork-patch" else commit(8, 0)
+    head = commit(7, 101) if case == "fork-patch" else commit(8, int("recovery" in case))
     git("checkout", "-qb", "base", base)
     git("merge", "--no-ff", "-qm", "synthetic PR merge", head)
     env = {**os.environ, "GITHUB_SHA": git("rev-parse", "HEAD"),
@@ -485,6 +491,10 @@ def test_release_authority_uses_trusted_event_base(tmp_path, case, allowed):
            "HEAD_REF": "sc/issue-7-patch" if case in ("fork-patch", "candidate-overrides-guard") else "release/v2.8.0",
            "BASE_REPO_ID": "123",
            "HEAD_REPO_ID": "" if case == "missing-repo" else "456" if case in ("fork-release", "fork-patch") else "123"}
+    if "recovery" in case:
+        env["HEAD_REF"] += "-reconcile-" + (head if case == "wrong-recovery-base" else base)
+        if case == "fork-recovery":
+            env["HEAD_REPO_ID"] = "456"
     result = subprocess.run([sys.executable, "-I", "-c", step["run"]], cwd=tmp_path, env=env,
                             capture_output=True, text=True, timeout=10)
     assert (result.returncode == 0) == allowed, result.stdout + result.stderr
@@ -571,7 +581,7 @@ def minor_admission_repo(tmp_path, monkeypatch):
     root = Path(__file__).resolve().parents[1]
     Path("scripts/ci").mkdir(parents=True)
     for name in ("check_pr_identity.py", "check_version_history.py", "ship_patch.py",
-                 "release_admission.py", "release_reconciliation.py"):
+                 "release_admission.py", "release_reconciliation.py", "check_release_authority.py"):
         (Path("scripts/ci") / name).write_bytes((root / "scripts/ci" / name).read_bytes())
     ancestor = commit(7, 100)
     git("checkout", "-qb", "candidate")
@@ -682,7 +692,8 @@ def test_authenticated_minor_admission_uses_live_exact_refs(minor_admission_repo
 
 @pytest.mark.skipif(sys.platform == "win32", reason="hosted identity workflow runs on Ubuntu; Python gate cases remain portable")
 @pytest.mark.parametrize("same_repo", [True, False])
-def test_hosted_identity_workflow_enforces_minor_authority(minor_admission_repo, same_repo):
+@pytest.mark.parametrize("recovery", [False, True])
+def test_hosted_identity_workflow_enforces_minor_authority(minor_admission_repo, same_repo, recovery):
     import json
     import os
 
@@ -696,9 +707,41 @@ def test_hosted_identity_workflow_enforces_minor_authority(minor_admission_repo,
     workflow = yaml.safe_load((root / ".github/workflows/pr-identity.yml").read_text(encoding="utf-8"))
     step = next(s for s in workflow["jobs"]["fresh-base"]["steps"]
                 if s["name"] == "Validate the exact PR against the current develop base")
-    env = dict(os.environ, EVENT="pull_request", BASE=base, HEAD=head, BRANCH="release/v2.8.0",
+    branch = f"release/v2.8.0-reconcile-{base}" if recovery else "release/v2.8.0"
+    if recovery:
+        git("push", "-q", "origin", f"{head}:refs/heads/{branch}")
+    env = dict(os.environ, EVENT="pull_request", BASE=base, HEAD=head, BRANCH=branch,
                QUEUE_HEAD="", BASE_REPO_ID="123", HEAD_REPO_ID="123" if same_repo else "456",
                SC_RELEASE_ADMISSION=json.dumps(receipt))
     result = subprocess.run(["bash", "-c", step["run"]], cwd=work, env=env,
                             capture_output=True, text=True, timeout=30)
     assert (result.returncode == 0) == same_repo, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("case", ["valid", "wrong-base", "unpublished", "wrong-tag", "missing-attestation"])
+def test_forward_only_release_recovery_preserves_published_branch(minor_admission_repo, case):
+    import json
+
+    git, receipt, merge, work = minor_admission_repo
+    base, head = receipt["base"], receipt["head"]
+    old_ref = "refs/heads/release/v2.8.0"
+    tag_ref = "refs/tags/v2.8.0"
+    old_branch = git("ls-remote", "origin", old_ref)
+    old_tag = git("ls-remote", "origin", tag_ref, tag_ref + "^{}")
+    branch = f"release/v2.8.0-reconcile-{base}"
+    if case == "wrong-base":
+        branch = f"release/v2.8.0-reconcile-{head}"
+    elif case == "wrong-tag":
+        branch = f"release/v2.9.0-reconcile-{base}"
+    if case != "unpublished":
+        git("push", "-q", "origin", f"{head}:refs/heads/{branch}")
+    raw = None if case == "missing-attestation" else json.dumps(receipt)
+    if case == "valid":
+        assert verify_structure(work, base, receipt["candidate"], head, branch,
+                                parse_version=parse_fixture_version) == merge
+        assert guard.validate(base, head, branch, release_authorization=raw) is None
+    else:
+        with pytest.raises((ReconciliationError, guard.VersionHistoryError)):
+            guard.validate(base, head, branch, release_authorization=raw)
+    assert git("ls-remote", "origin", old_ref) == old_branch
+    assert git("ls-remote", "origin", tag_ref, tag_ref + "^{}") == old_tag

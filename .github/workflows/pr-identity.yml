@@ -111,7 +111,7 @@ jobs:
             test "$EVENT" = pull_request
             [[ "$BASE_REPO_ID" =~ ^[1-9][0-9]*$ ]]
             test "$HEAD_REPO_ID" = "$BASE_REPO_ID"
-            for file in release_admission.py release_reconciliation.py; do
+            for file in release_admission.py release_reconciliation.py check_release_authority.py; do
               git show "$BASE:scripts/ci/$file" > "$guard/$file"
             done
           fi

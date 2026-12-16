@@ -62,6 +62,21 @@ PR must preserve all tests, newer develop content and the exact synthetic merge
 tree. The guard reads the annotated tag and live shared lease from the remote
 before and after the existing structural verifier.
 
+If a previously published reconciliation is stale, do not force-push it or
+move the qualified tag. Reconstruct against the freshly pinned develop base on
+`release/vX.Y.0-reconcile-<full develop SHA>`. This recovery branch is accepted
+only for the next MINOR followed by its first PATCH and the same authenticated
+identity check; the original tag remains `vX.Y.0`. The exact base in the
+branch name must match the event and attestation. The existing
+`reconstruct_release.py` supports this name without changing any refs. Reuse a
+valid already-published attempt for the same base, or refuse conflicting
+objects; never overwrite an attempt. The owner Runner must journal the
+replacement branch/head separately from the original publication, verify the
+same candidate/tag and receipts, and reconcile the superseded PR only after
+the replacement is verified. Existing Runner receipt readers must be updated
+and tested before live adoption; this is not permission to invoke the legacy
+publisher or to change a live ref.
+
 Owner-side adoption is mandatory before attempting the release. The
 repository-admin-controlled Actions variable `SC_RELEASE_ADMISSION` is the
 transport for one short-lived owner attestation, NOT a candidate-supplied PR

@@ -9,12 +9,22 @@ import ast
 import re
 import subprocess
 
+from check_release_authority import release_tag_for
+
 VERSION = "src/version.py"
 SHA = re.compile(r"[0-9a-f]{40}")
 
 
 class ReconciliationError(ValueError):
     """The proposed release history or tree is not the expected reconciliation."""
+
+
+def reconciliation_tag(branch, base):
+    """Use the same ref grammar as the release authority check."""
+    try:
+        return release_tag_for(branch, base)
+    except ValueError as exc:
+        raise ReconciliationError("noncanonical release branch or reconciliation base") from exc
 
 
 def _identity_neutral_source(source):
@@ -63,7 +73,7 @@ def verify_structure(repo, base, candidate, head, branch, *, parse_version):
     before, release, after = (parse_version(source(rev)) for rev in (base, candidate, head))
     if (release != (before[0], before[1] + 1, 0)
             or after != (*release[:2], 1)
-            or branch != f"release/v{release[0]}.{release[1]}.0"):
+            or reconciliation_tag(branch, base) != f"v{release[0]}.{release[1]}.0"):
         raise ReconciliationError("unexpected MINOR reconciliation version or branch")
     parents = read("rev-list", "--parents", "-n", "1", head).stdout.decode("ascii").split()
     if len(parents) != 2 or parents[0] != head or not SHA.fullmatch(parents[1]):
@@ -125,7 +135,7 @@ def verify_published_handoff(repo, base, candidate, head, branch, tag_object, re
     if not isinstance(tag_object, str) or not SHA.fullmatch(tag_object) or tag_object == candidate:
         raise ReconciliationError("annotated tag object identity required")
     merge = verify_structure(repo, base, candidate, head, branch, parse_version=parse_version)
-    tag = "refs/tags/" + branch.removeprefix("release/")
+    tag = "refs/tags/" + reconciliation_tag(branch, base)
     expected = {"refs/heads/" + branch: head, tag: tag_object, tag + "^{}": candidate}
     # Fail closed on missing, partial or moved publication; verify the live grant
     # after the potentially slow remote observation, not just before it.
