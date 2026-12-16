@@ -120,6 +120,57 @@ class HeadlessPreviewMixin:
                 doc["cover_id"] = art.publish(cover)
             doc["cover_title"] = cover.title if cover else None
             doc["cover_year"] = cover.year if cover else None
+        self._publish_owned_metadata(doc, item, published, cover, provider)
+
+    def _publish_owned_metadata(self, doc, item, published, cover, provider):
+        """Use the external catalogue/cache authority without importing its clock."""
+        observer = getattr(self, "_owned_metadata_observer", None)
+        knowledge = getattr(getattr(self.owner, "external", None), "duration_cache", None)
+        cache_path = getattr(knowledge, "path", None)
+        if (self._closing or published is None or not isinstance(cover, portal_cover.Cover)
+                or not cover.query or cache_path is None):
+            if observer is not None:
+                observer.reset()
+            return
+        if (observer is None or observer.provider is not provider
+                or observer.metadata_cache.path != cache_path):
+            from external_duration_observation import Observation
+            from external_metadata_cache import MetadataCache
+
+            if observer is not None:
+                observer.reset()
+            observer = self._owned_metadata_observer = Observation(
+                provider, lambda work: self._preview_submit(work, "network"),
+                metadata_cache=MetadataCache(cache_path))
+        generation, info = published
+        name = getattr(self, "_portal_queue_display_names", {}).get(item) or info.path.name
+        # The item/session tuple is an internal generation fence only. The
+        # provider receives the independently parsed, safe catalogue query.
+        result, epoch = observer.observe(
+            {"title": name, "media_session_id": (item, generation)}, "owned",
+            enabled=False, title_enabled=True)
+        if result is None or result.generation != epoch or not result.rich_metadata:
+            return
+        rich = result.rich_metadata
+        doc["rich_metadata"] = {key: rich[key] for key in
+                                ("kind", "year", "description", "genres", "season", "episode",
+                                 "identity_id", "provenance", "confidence") if key in rich}
+        if not doc.get("cover_year") and rich.get("year"):
+            doc["cover_year"] = rich["year"]
+        details = [doc.get("media_details")]
+        if rich.get("genres"):
+            details.append("Genres: " + ", ".join(rich["genres"]))
+        if rich.get("description"):
+            details.append(rich["description"][:240])
+        doc["media_details"] = " · ".join(part for part in details if part)[:480]
+        links = []
+        if rich.get("imdb_id"):
+            links.append({"label": "IMDb", "href": f"https://www.imdb.com/title/{rich['imdb_id']}/"})
+        if rich.get("provider_id") and rich.get("provider") == "Apple" and rich.get("kind") == "film":
+            links.append({"label": "Apple", "href": f"https://itunes.apple.com/movie/id{rich['provider_id']}"})
+        if rich.get("provider_id") and rich.get("provider") == "TVmaze":
+            links.append({"label": "TVmaze", "href": f"https://www.tvmaze.com/shows/{rich['provider_id']}"})
+        doc["industry_links"] = links
 
     @staticmethod
     def _resolve_external_cover(cover, provider, cancelled):

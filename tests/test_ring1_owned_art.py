@@ -165,3 +165,86 @@ def test_owned_bare_title_rejects_unsafe_or_unqualified_alias(tmp_path, name):
     path = tmp_path / "opaque.mkv"
     host = Host(path, PreparedCoverCache(tmp_path / "cache"))
     assert host._owned_cover(path, name, False, True).query is None
+
+
+def test_owned_live_rich_metadata_keeps_measured_clock_and_reuses_durable_cache(tmp_path, monkeypatch):
+    from external_metadata_cache import MetadataCache
+
+    path = tmp_path / "opaque-mesh-id.mkv"
+    path.write_bytes(b"synthetic source")
+    name = "The King and I"
+    query = ("programme", "the king and i", 0, 0)
+    calls = []
+    record = {"kind": "film", "title": name, "year": 1956, "runtime": 8000,
+              "provider": "Apple", "provider_id": 12345, "confidence": 0.95,
+              "match_basis": "exact_title_unique_provider_id", "imdb_id": "tt0049408",
+              "description": "Synthetic synopsis", "genres": ["Musical"]}
+
+    def lookup(identity, cancelled):
+        assert identity == query and not cancelled()
+        calls.append(identity)
+        return record
+
+    monkeypatch.setattr(portal_catalogue_art, "resolve", lambda *args: None)
+    db = tmp_path / "metadata.sqlite3"
+
+    def make_host():
+        host = Host(path, PreparedCoverCache(tmp_path / "local", generate=lambda _: FRAME))
+        host.owner.external = SimpleNamespace(duration_cache=SimpleNamespace(path=db))
+        host._portal_queue_display_names[str(path)] = name
+        host._portal.server.link_readiness_provider = SimpleNamespace(title_metadata=lookup)
+        return host
+
+    def status(host, item=path):
+        doc = {"duration": 7998, "position": 50, "can_seek": True, "busy": False, "state": "PLAYING"}
+        host._publish_preview(doc, str(item) if item else None)
+        assert (doc["duration"], doc["position"], doc["can_seek"]) == (7998, 50, True)
+        return doc
+
+    host = make_host()
+    assert status(host).get("rich_metadata") is None
+    assert len(host.jobs) == 2
+    while host.jobs:
+        host.jobs.pop(0)()
+    rich = status(host)
+    assert rich["cover_year"] == 1956
+    assert rich["rich_metadata"]["genres"] == ["Musical"]
+    assert "Synthetic synopsis" in rich["media_details"]
+    assert {"label": "IMDb", "href": "https://www.imdb.com/title/tt0049408/"} in rich["industry_links"]
+    assert "artwork" not in rich["rich_metadata"]
+    assert calls == [query]
+    assert MetadataCache(db).get(query)["description"] == "Synthetic synopsis"
+
+    restarted = make_host()
+    status(restarted)
+    while restarted.jobs:
+        restarted.jobs.pop(0)()
+    assert status(restarted)["cover_year"] == 1956
+    assert calls == [query]
+    restarted.cfg["external_title_duration_lookup"] = False
+    assert status(restarted).get("rich_metadata") is None
+    assert status(restarted, None).get("rich_metadata") is None
+
+
+def test_owned_live_metadata_drops_superseded_work(tmp_path, monkeypatch):
+    path = tmp_path / "opaque.mkv"
+    path.write_bytes(b"synthetic source")
+    host = Host(path, PreparedCoverCache(tmp_path / "local", generate=lambda _: FRAME))
+    host.owner.external = SimpleNamespace(duration_cache=SimpleNamespace(path=tmp_path / "metadata.sqlite3"))
+    host._portal_queue_display_names[str(path)] = "The King and I"
+    monkeypatch.setattr(portal_catalogue_art, "resolve", lambda *args: None)
+    calls = []
+
+    def lookup(query, cancelled):
+        calls.append(query)
+        return None
+
+    host._portal.server.link_readiness_provider = SimpleNamespace(title_metadata=lookup)
+    publish(host, path)
+    assert len(host.jobs) == 2
+    doc = {"duration": 0, "can_seek": False, "busy": False, "state": "IDLE"}
+    host._publish_preview(doc, None)
+    while host.jobs:
+        host.jobs.pop(0)()
+    assert calls == []
+    assert doc.get("rich_metadata") is None

@@ -1371,7 +1371,7 @@ class _Handler(BaseHTTPRequestHandler):
             "session_id", "revision", "queue_revision", "queue_total", "music_autogain",
             "preview_id", "can_preview", "cover_id", "cover_title", "cover_year",
             "can_delay_subtitles", "can_toggle_subtitles",
-            "length_label", "media_size", "media_details", "media_kind",
+            "length_label", "media_size", "media_details", "media_kind", "rich_metadata", "industry_links",
             "preparing", "cast_feedback", "cast_recovery", "library_copies",
             "can_stop", "can_play_pause", "audio_tracks", "selected_audio_track",
             "can_select_audio_track", "subtitle_tracks", "selected_subtitle_track",
