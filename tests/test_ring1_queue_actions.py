@@ -510,3 +510,63 @@ def test_inflight_queue_action_fence_survives_snapshot_loss_and_permission_chang
                 expected.append({"inFlightBefore": True, "fenced": True, "requests": request,
                                  "enabled": True, "retried": request, "gone": True})
     assert _run_client(INFLIGHT_SNAPSHOT_LOSS, fixtures) == expected
+
+
+@pytest.mark.parametrize("url", SOURCES)
+@pytest.mark.parametrize("target", ["latest", "stale"])
+@pytest.mark.parametrize("save_ok", [True, False])
+def test_remove_failed_chain_never_resurrects_superseded_receipts(room, url, target, save_ok, monkeypatch):
+    jobs, scheduled, delivered = room
+    source = links.parse_link(url)
+    other = links.parse_link(next(candidate for candidate in SOURCES if candidate != url))
+    # Explicit insertion order is the attempt history, not the lexical ID.
+    history = [
+        ("f", source, "failed"),
+        ("b", other, "failed"),
+        ("e", source, "ready"),
+        ("d", source, "failed"),
+        ("c", source, "delivery_uncertain"),
+        ("a", source, "failed"),
+    ]
+    for char, identity, stage in history:
+        job = links._Job(char * 24, OWNER, "request-" + char, identity,
+                         stage=stage, title="Identical title")
+        jobs._jobs[job.id] = job
+        jobs._remember_request(OWNER, job.request, job.id)
+        jobs._remember_request(GUEST, job.request, job.id)
+    selected = ("a" if target == "latest" else "d") * 24
+    before = list(jobs._jobs)
+    requests = dict(jobs._requests)
+    before_revision = jobs.revision()
+    before_visible = [row["id"] for row in jobs.snapshot(GUEST)
+                      if row["stage"] == "failed" and not row["superseded"]]
+    assert before_visible == ["b" * 24, "a" * 24]
+    assert jobs._save()
+    calls = []
+    save = jobs._save
+
+    def save_once():
+        calls.append(tuple(jobs._jobs))
+        return save() if save_ok else False
+
+    monkeypatch.setattr(jobs, "_save", save_once)
+    if save_ok:
+        jobs.remove_failed(GUEST, selected)
+        expected = [char * 24 for char in ("bec" if target == "latest" else "beca")]
+        assert list(jobs._jobs) == expected
+        assert jobs.revision() == before_revision + 1
+        assert calls == [tuple(expected)]
+        assert dict(jobs._requests) == {key: value for key, value in requests.items() if value in expected}
+        visible = [row["id"] for row in jobs.snapshot(GUEST)
+                   if row["stage"] == "failed" and not row["superseded"]]
+        assert visible == (["b" * 24] if target == "latest" else ["b" * 24, "a" * 24])
+    else:
+        with pytest.raises(links.LinkError) as denied:
+            jobs.remove_failed(GUEST, selected)
+        assert denied.value.status == 503
+        assert list(jobs._jobs) == before
+        assert dict(jobs._requests) == requests and jobs.revision() == before_revision
+        assert len(calls) == 1
+    journal = json.loads((jobs.root / "acquisition-journal.json").read_text("utf-8"))
+    assert [entry["id"] for entry in journal["jobs"]] == list(jobs._jobs)
+    assert not scheduled and not delivered
