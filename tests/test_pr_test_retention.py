@@ -301,3 +301,67 @@ def test_published_reconciliation_handoff(tmp_path, case):
     else:
         with pytest.raises((ReconciliationError, handoff.HandoffError)):
             verify()
+
+
+@pytest.mark.parametrize("case", ["valid", "missing-tag", "lightweight-tag", "wrong-tag", "nested-tag",
+                                  "extra-integrated", "extra-reconciliation", "wrong-base", "refreshed-head"])
+def test_integrated_minor_reconciliation(tmp_path, monkeypatch, case):
+    from release_reconciliation import verify_integrated_structure
+    from check_version_history import check_integrated_tip, VersionHistoryError
+
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=tmp_path, text=True).strip()
+
+    git("init", "-q")
+    git("config", "user.name", "Fixture")
+    git("config", "user.email", "fixture@example.invalid")
+    version = tmp_path / "src/version.py"
+    version.parent.mkdir()
+
+    def commit(minor, patch):
+        version.write_text(f"MAJOR = 2\nMINOR = {minor}\nPATCH = {patch}\n")
+        git("add", "-A")
+        git("commit", "-qm", "fixture")
+        return git("rev-parse", "HEAD")
+
+    base = commit(7, 100)
+    git("checkout", "-qb", "candidate")
+    candidate = commit(8, 0)
+    if case == "lightweight-tag":
+        git("tag", "v2.8.0", candidate)
+    elif case == "nested-tag":
+        git("tag", "-a", "nested", candidate, "-m", "nested")
+        git("tag", "-a", "v2.8.0", "nested", "-m", "outer")
+    elif case != "missing-tag":
+        git("tag", "-a", "v2.8.0", base if case == "wrong-tag" else candidate, "-m", "release")
+    git("checkout", "-qb", "develop", base)
+    git("checkout", "-qb", "reconcile")
+    git("merge", "--no-ff", "-qm", "merge candidate", candidate)
+    if case == "extra-reconciliation":
+        (tmp_path / "unexpected").write_text("not qualified")
+    head = commit(8, 1)
+    if case == "refreshed-head":
+        git("checkout", "-q", "develop")
+        (tmp_path / "newer").write_text("later develop")
+        base = commit(7, 100)
+        git("checkout", "-q", "reconcile")
+        git("merge", "--no-ff", "-qm", "refresh release", base)
+        head = git("rev-parse", "HEAD")
+    git("checkout", "-q", "develop")
+    git("merge", "--no-ff", "-qm", "integrate release", head)
+    if case == "extra-integrated":
+        (tmp_path / "unexpected").write_text("not in PR")
+        git("add", "-A")
+        git("commit", "--amend", "--no-edit", "-q")
+    tip = git("rev-parse", "HEAD")
+    monkeypatch.chdir(tmp_path)
+    if case == "valid":
+        assert verify_integrated_structure(tmp_path, base, tip, parse_version=parse_fixture_version) == head
+        assert check_integrated_tip(tip) is None
+    else:
+        with pytest.raises(ReconciliationError):
+            verify_integrated_structure(tmp_path, candidate if case == "wrong-base" else base, tip,
+                                        parse_version=parse_fixture_version)
+        if case != "wrong-base":
+            with pytest.raises(VersionHistoryError):
+                check_integrated_tip(tip)
