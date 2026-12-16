@@ -80,6 +80,25 @@ def test_ipv6_mirror_is_host_even_if_primary_binds_ipv4_loopback():
         NS(server_address=("127.0.0.1", 666)), "::1")
 
 
+def test_created_session_preserves_the_trusted_host_role():
+    import threading
+
+    server = NS(
+        _lock=threading.RLock(),
+        _sessions={},
+        _session_key=portal._PortalHTTPServer._session_key,
+        _expire_sessions=lambda _now: None,
+        clock=lambda: 0.0,
+        room=NS(expire_inactive=lambda _now: None,
+                join=lambda name, *, now: NS(id="participant")),
+    )
+    token, _csrf, _participant = portal._PortalHTTPServer.create_session(
+        server, "Host", is_host=True)
+
+    session = server._sessions[server._session_key(token)]
+    assert session.is_host is True
+
+
 HARNESS = r"""
 const SESSION_RESTORE_RETRY_MS=[500,1000,2000,3000];
 let PIN_REQUIRED=false,stalePage=false,lastRestoreEpoch="",replies=[],requests=[],joined=[],lost=false;
