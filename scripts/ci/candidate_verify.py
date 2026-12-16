@@ -39,12 +39,51 @@ def verify(candidate: str, tag: str, tag_object: str, read=git) -> None:
     observe()
 
 
+
+def verify_recovery(base, candidate, tag, tag_object, head, *, read=git, structural=None):
+    """Qualify a new reconciliation tree, never substitute it for the historical tag.
+
+    The owner publishes a create-only evidence ref, not a release branch. The
+    trusted dispatch checkout supplies the base and structural oracle.
+    """
+    if not SHA.fullmatch(base) or not SHA.fullmatch(head) or head in (base, candidate):
+        raise ValueError("invalid reconciliation identity")
+    verify(candidate, tag, tag_object, read)
+    ref = "refs/heads/candidates/recovery-" + head
+    tag_ref = "refs/tags/" + tag
+    expected = sorted([f"{base}\trefs/heads/develop", f"{head}\t{ref}",
+                       f"{tag_object}\t{tag_ref}", f"{candidate}\t{tag_ref}^{{}}"])
+
+    def observe():
+        if sorted(read("ls-remote", "--exit-code", "origin", "refs/heads/develop",
+                       ref, tag_ref, tag_ref + "^{}").splitlines()) != expected:
+            raise ValueError("reconciliation evidence ref, base or original tag changed")
+
+    observe()
+    read("fetch", "--no-tags", "--no-recurse-submodules", "origin", ref)
+    if read("rev-parse", "FETCH_HEAD") != head:
+        raise ValueError("fetched reconciliation differs")
+    if structural is None:
+        from check_version_history import parse_version
+        from release_reconciliation import verify_structure
+
+        def structural(b, c, h, r):
+            return verify_structure(".", b, c, h, r, parse_version=parse_version)
+    structural(base, candidate, head, "release/" + tag + "-reconcile-" + base)
+    observe()
+
+
 def main():
     candidate = os.environ["CANDIDATE_SHA"]
     tag = os.environ["CANDIDATE_TAG"]
-    verify(candidate, tag, os.environ["CANDIDATE_TAG_OBJECT"])
+    tag_object = os.environ["CANDIDATE_TAG_OBJECT"]
+    head = os.environ.get("CANDIDATE_RECONCILIATION_HEAD", "")
+    if head:
+        verify_recovery(os.environ["GITHUB_SHA"], candidate, tag, tag_object, head)
+    else:
+        verify(candidate, tag, tag_object)
     from release_qualification import macos_native_advisory
-    print(f"revision={candidate}\ncandidate=true\nlane=full")
+    print(f"revision={head or candidate}\ncandidate=true\nlane=full")
     print("macos_advisory=" + str(macos_native_advisory(tag[1:])).lower())
 
 

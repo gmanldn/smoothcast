@@ -17,6 +17,10 @@ on:
         description: Exact annotated tag object SHA
         type: string
         default: ''
+      candidate_reconciliation_head:
+        description: Optional exact prepared reconciliation SHA on a create-only candidates/recovery ref
+        type: string
+        default: ''
   # Reused by qualify-test.yml, which forces the full lane on an exact develop SHA.
   workflow_call:
     inputs:
@@ -70,9 +74,10 @@ jobs:
           CANDIDATE_SHA: ${{ inputs.candidate_sha }}
           CANDIDATE_TAG: ${{ inputs.candidate_tag }}
           CANDIDATE_TAG_OBJECT: ${{ inputs.candidate_tag_object }}
+          CANDIDATE_RECONCILIATION_HEAD: ${{ inputs.candidate_reconciliation_head }}
         run: |
           set -euo pipefail
-          if [ -n "$CANDIDATE_SHA$CANDIDATE_TAG$CANDIDATE_TAG_OBJECT" ]; then
+          if [ -n "$CANDIDATE_SHA$CANDIDATE_TAG$CANDIDATE_TAG_OBJECT$CANDIDATE_RECONCILIATION_HEAD" ]; then
             test "$GITHUB_REPOSITORY" = gmanldn/smoothcast
             test "$GITHUB_EVENT_NAME" = workflow_dispatch
             test "$GITHUB_REF" = refs/heads/develop
