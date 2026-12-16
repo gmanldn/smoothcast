@@ -662,3 +662,25 @@ assert(original[1].children[1].children.every(b=>b.getAttribute("data-entry-acti
 """
     subprocess.run([node, "-"], input=DOM + harness + render + checks,
                    text=True, check=True, timeout=60)
+
+
+def test_adaptive_queue_disclosure_css_contract():
+    """Cheap served-page guard; real geometry and pointer events are covered below."""
+    import portal
+
+    page = portal._page().decode()
+    collapsed = '#queuePanel #queue>.queue-item>.queue-row-inspect'
+    active = '#queuePanel #queue>.queue-item[data-expanded="true"]>.queue-row-inspect'
+    hover = '#queuePanel #queue:not([data-dragging="true"])>.queue-item:hover>.queue-row-inspect'
+    focus = '#queuePanel #queue:not([data-dragging="true"])>.queue-item:focus-within>.queue-row-inspect'
+    assert collapsed + "{" in page
+    hidden_rule = page.split(collapsed + "{", 1)[1].split("}", 1)[0]
+    assert "grid-template-rows:0fr" in hidden_rule
+    assert "visibility:hidden" in hidden_rule
+    assert "opacity:0" in hidden_rule
+    expanded_rule = page.split(active + "," + hover + "," + focus + "{", 1)
+    assert len(expanded_rule) == 2
+    declarations = expanded_rule[1].split("}", 1)[0]
+    assert "grid-template-rows:1fr" in declarations
+    assert "visibility:visible" in declarations
+    assert "opacity:1" in declarations
