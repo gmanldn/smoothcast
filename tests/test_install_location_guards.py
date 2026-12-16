@@ -52,13 +52,19 @@ def _pointer(tmp_path, text):
     return env
 
 
+def _set_user_home(monkeypatch, home):
+    """Set both POSIX and Windows home variables for pathlib.expanduser()."""
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+
+
 def test_a_relative_saved_install_path_is_ignored(tmp_path):
     env = _pointer(tmp_path, "relative/smoothcast\n")
     assert il.saved_directory("linux", home=tmp_path, env=env) is None
 
 
 def test_the_saved_install_path_is_trimmed_and_user_expanded(tmp_path, monkeypatch):
-    monkeypatch.setenv("HOME", str(tmp_path / "h"))
+    _set_user_home(monkeypatch, tmp_path / "h")
     env = _pointer(tmp_path, "  ~/apps/smoothcast  \n")
     assert il.saved_directory("linux", home=tmp_path, env=env) == tmp_path / "h" / "apps" / "smoothcast"
 
@@ -91,7 +97,7 @@ def test_an_interrupted_prompt_keeps_the_default(tmp_path, monkeypatch):
 
 def test_a_typed_destination_is_user_expanded(tmp_path, monkeypatch):
     monkeypatch.setattr(il.sys.stdin, "isatty", lambda: True)
-    monkeypatch.setenv("HOME", str(tmp_path / "h"))
+    _set_user_home(monkeypatch, tmp_path / "h")
     chosen = il.select_directory("linux", home=tmp_path, env={}, input_fn=lambda _p: " ~/apps ")
     assert chosen == tmp_path / "h" / "apps"
 
@@ -127,7 +133,7 @@ def test_the_filesystem_root_is_not_an_install_target(tmp_path):
 def test_the_home_directory_is_not_an_install_target(tmp_path, monkeypatch):
     home = tmp_path / "home"
     home.mkdir()
-    monkeypatch.setenv("HOME", str(home))
+    _set_user_home(monkeypatch, home)
     with pytest.raises(ValueError):
         il.validate_destination(_source(tmp_path), home)
 
