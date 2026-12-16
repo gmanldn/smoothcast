@@ -54,21 +54,44 @@ moves develop to 2.8.1, so tickets newer than the release continue as the next P
 is never pushed directly (ruleset) and the version guard accepts the range. After the PR lands the
 runner closes the released tickets (`Refs #N` since the previous release).
 
-**Required identity-gate reconciliation is currently blocked (#7741).** The public
-`pr-identity.yml` check validates a PR against the current `develop` tip and its
-version-history guard accepts ordinary ticket PATCHes and the runner's canonical
-release transition, but it does not yet validate the runner's complete
-`release/vX.Y.0` reconciliation head. That head includes the candidate merge and
-the following PATCH, so a 2.7.x base to 2.8.1 head cannot be treated as an ordinary
-single-step ticket transition. A branch name alone is not proof of release
-authority. Until a trusted, exact-candidate reconciliation path verifies owner
-authority, the shared lease, first-parent and version provenance, current base,
-preservation of newer `develop` commits, exact tree and remote readback, and fails
-closed under base advancement, the release PR must not be assumed to pass its
-required identity check. Keep all existing checks and rulesets; do not promote or
-publish on the basis of this documented flow alone. A disposable positive and
-negative workflow rehearsal and exhaustive exact-SHA qualification remain
-required before the owner can promote.
+**Required identity-gate reconciliation (#7741).** The trusted-base guard
+has a separate, fail-closed MINOR admission path for the canonical
+`release/vX.Y.0` head (exact qualified candidate merge followed by one PATCH).
+It does not change ordinary ticket or high-water recovery rules. The same-repo
+PR must preserve all tests, newer develop content and the exact synthetic merge
+tree. The guard reads the annotated tag and live shared lease from the remote
+before and after the existing structural verifier.
+
+Owner-side adoption is mandatory before attempting the release. The
+repository-admin-controlled Actions variable `SC_RELEASE_ADMISSION` is the
+transport for one short-lived owner attestation, NOT a candidate-supplied PR
+body, label or qualification substitute. Restrict its writers and protect the
+required workflow itself from candidate modification. Provision it only after
+authenticating the exact Runner qualification receipt, publication intent and
+coordinator mailbox acknowledgement. Its strict schema is:
+
+- `schema`: integer 1.
+- `base`, `head`, `candidate`, `tag_object`, `lease_sha`: exact 40-character
+  lowercase object IDs; `head` is the reconstructed reconciliation PATCH, not
+  the tagged release; `tag_object` directly annotates `candidate`.
+- `request_id`: the existing mailbox request's 32-character hexadecimal nonce;
+  `issued`, `deadline`, `lease_expires`: the integer timestamps of that
+  request and verified acknowledgement, not a newly invented grant.
+- `qualification_sha256`: the SHA-256 of the independently verified immutable
+  exhaustive candidate evidence. The hosted guard checks its binding as an
+  owner attestation, not the underlying private evidence itself.
+
+Provision before triggering the exact-head check; a missing, stale, malformed,
+fork-supplied or moved grant fails closed. Require at least 45 seconds of live
+budget, including after structural verification. Immediately before protected
+merge the Runner must reauthenticate the same receipt, verify the exact grant
+and remote base/head, and require the exact-head passing check plus strict
+server-side fresh-base/head fencing. Merge-group events do not carry the
+canonical source branch and cannot admit a release. Clear the variable after
+success or refusal; no independent release writer, stale-approval reuse,
+tag movement or bypass. This is not live deployment proof; owner-side wiring,
+strict protection, actual hosted rehearsal and exhaustive candidate evidence
+must still be confirmed.
 
 The earlier PR #7748 Portal Security Regressions failure was three cases in
 `tests/test_portal_guest_ux.py` (stale-tab restart, guest-visible copy and
