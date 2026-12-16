@@ -1,4 +1,4 @@
-"""Check only changed top-level test files against the pre-change weak-test baseline.
+"""Check changed top-level Python tests and guard-policy changes against the weak-test baseline.
 
 Use the exact Git objects, not the checkout's mutable files. The full repository
 ratchet remains independent. Run before installing test dependencies.
@@ -13,7 +13,8 @@ import subprocess
 
 import weak_test_guard as guard
 
-TEST_PATH = re.compile(r"tests/test_[^/]+\.py\Z")
+TEST_PATH = re.compile(r"tests/[^/]+\.py\Z")
+GUARD_PATH = "scripts/ci/weak_test_guard.py"
 SHA = re.compile(r"[0-9a-f]{40}\Z")
 BASELINE_PATH = "docs/weak-test-baseline.json"
 
@@ -36,7 +37,7 @@ def check_delta(repo: Path, base: str, head: str) -> list[guard.Finding]:
     if not SHA.fullmatch(base) or not SHA.fullmatch(head):
         raise ValueError("weak-test delta requires full commit SHAs")
     names = _git(repo, "diff", "--name-only", "-z", "--no-renames",
-                 "--diff-filter=AM", base, head, "--", "tests/")
+                 "--diff-filter=AM", base, head, "--", "tests/", GUARD_PATH)
     paths = [name.decode("utf-8") for name in names.split(b"\0") if name]
     selected = sorted(path for path in paths if TEST_PATH.fullmatch(path))
     baseline = _baseline(repo, base)
@@ -50,10 +51,15 @@ def check_delta(repo: Path, base: str, head: str) -> list[guard.Finding]:
     reduced = {path for path, rules in baseline.items() if TEST_PATH.fullmatch(path)
                and any(candidate.get(path, {}).get(rule, 0) < count
                        for rule, count in rules.items())}
-    if reduced:
+    policy_changed = GUARD_PATH in paths
+    if reduced or policy_changed:
         names = _git(repo, "ls-tree", "-r", "--name-only", "-z", head, "--", "tests/")
         surviving = {name.decode("utf-8") for name in names.split(b"\0") if name}
-        selected = sorted(set(selected) | (reduced & surviving))
+        # A changed checker can affect unchanged sources. Match the full ratchet's
+        # top-level Python inventory; ordinary commits still scan only their delta.
+        affected = ({path for path in surviving if TEST_PATH.fullmatch(path)}
+                    if policy_changed else reduced & surviving)
+        selected = sorted(set(selected) | affected)
     strict = {path: {rule: min(count, candidate.get(path, {}).get(rule, 0))
                      for rule, count in baseline.get(path, {}).items()}
               for path in selected}
