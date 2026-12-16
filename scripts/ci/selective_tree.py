@@ -5,6 +5,7 @@ No checkout, cherry-pick, version allocation, ref update or real device I/O.
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
 import os
 import re
 from pathlib import Path
@@ -13,9 +14,21 @@ import tempfile
 
 from selective_plan import Plan, Ticket, _valid_path, plan
 
+_SUPERSEDES = re.compile(
+    r"^Snapshot-supersedes:\s*([0-9a-f]{40})\s+--\s*(\S[^\r\n]{0,159})\s*$", re.M)
+
 
 class CandidateError(RuntimeError):
     pass
+
+
+@dataclass(frozen=True)
+class RepairSeriesResult:
+    """A private candidate tree plus the exact integrated repairs that formed it."""
+
+    tree: str
+    applied: tuple[str, ...]
+    dispositions: tuple[tuple[str, str, str], ...]
 
 
 def _git(repo: Path, *args: str, env=None, data=None) -> bytes:
@@ -105,6 +118,120 @@ def repair_tree(repo: Path, candidate: str, source: str, reviewed_develop: str, 
         env = dict(os.environ, GIT_INDEX_FILE=str(Path(scratch) / "index"))
         _git(repo, "read-tree", candidate, env=env)
         return _apply_delta(repo, env, previous, source, actual, "repair")
+
+
+def _validate_repair_source(repo: Path, source: str, reviewed_develop: str, paths: frozenset[str],
+                            blocker: int) -> tuple[str, set[str]]:
+    """Validate an immutable, blocker-linked repair source and its exact path scope."""
+    for sha in (source, reviewed_develop):
+        if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}", sha):
+            raise CandidateError("repair series requires full immutable commit identities")
+        if _git(repo, "cat-file", "-t", sha).strip() != b"commit":
+            raise CandidateError("repair series identity is not a commit")
+    if _git(repo, "merge-base", source, reviewed_develop).decode().strip() != source:
+        raise CandidateError("repair series source is not integrated in reviewed develop")
+    if type(blocker) is not int or blocker <= 0:
+        raise CandidateError("repair series requires a valid blocker issue")
+    message = _git(repo, "show", "-s", "--format=%B", source).decode("utf-8", "replace")
+    if not re.search(rf"(?im)^.*\b(?:refs|closes|fixes|resolves)\b[^\r\n]*#{blocker}\b", message):
+        raise CandidateError("repair series source does not reference the blocker")
+    parents = _git(repo, "rev-list", "--parents", "-n", "1", source).decode().split()
+    if len(parents) != 2 or parents[0] != source:
+        raise CandidateError("repair series requires single-parent source commits")
+    previous = parents[1]
+    raw = _git(repo, "diff", "--name-only", "--no-renames", "-z", previous, source, "--")
+    actual = {path.decode("utf-8") for path in raw.split(b"\0") if path}
+    if "src/version.py" in actual:
+        from impact_select import version_stamp_only
+
+        stamp = _git(repo, "diff", "--no-ext-diff", "--no-textconv", "-U0", previous, source,
+                     "--", "src/version.py").decode("utf-8", "replace")
+        if not version_stamp_only(stamp):
+            raise CandidateError("repair series contains a non-stamp version change")
+        actual.remove("src/version.py")
+    if not isinstance(paths, frozenset) or not paths or not all(
+            isinstance(path, str) and _valid_path(path) for path in paths):
+        raise CandidateError("repair series requires explicit valid changed paths")
+    if actual != paths:
+        raise CandidateError("repair series declared paths differ from Git delta")
+    if actual & {"src/version.py", "docs/CHANGELOG.md"}:
+        raise CandidateError("repair series edits canonical release metadata")
+    return previous, actual
+
+
+def repair_tree_series(repo: Path, candidate: str, repairs: tuple[tuple[str, frozenset[str]], ...],
+                       reviewed_develop: str, *, blocker: int) -> RepairSeriesResult:
+    """Apply a blocker-linked source series to a pinned candidate tree.
+
+    Every repair is independently bound to an integrated source commit, exact
+    Git delta and blocker reference. A source may be omitted only when applying
+    it has a stale preimage and an explicit disposition names a later repair in
+    this same series. The returned receipt identifies every applied source and
+    every actual conflict disposition. No checkout or ref is changed.
+    """
+    if not isinstance(candidate, str) or not re.fullmatch(r"[0-9a-f]{40}", candidate):
+        raise CandidateError("repair series requires a full immutable candidate commit")
+    if _git(repo, "cat-file", "-t", candidate).strip() != b"commit":
+        raise CandidateError("repair series candidate is not a commit")
+    if not isinstance(repairs, tuple) or not repairs:
+        raise CandidateError("repair series must be a nonempty ordered tuple")
+    sources = [item[0] for item in repairs if isinstance(item, tuple) and len(item) == 2]
+    if (len(sources) != len(repairs) or any(not isinstance(source, str) for source in sources)
+            or len(set(sources)) != len(sources)):
+        raise CandidateError("repair series sources must be unique source/path pairs")
+    validated = []
+    prior = None
+    for source, paths in repairs:
+        parent, actual = _validate_repair_source(repo, source, reviewed_develop, paths, blocker)
+        if prior is not None and _git(repo, "merge-base", prior, source).decode().strip() != prior:
+            raise CandidateError("repair series is not in integrated source order")
+        prior = source
+        validated.append((source, parent, actual))
+    positions = {source: index for index, (source, _, _) in enumerate(validated)}
+    supersedes = {}
+    for source, _, _ in validated:
+        message = _git(repo, "show", "-s", "--format=%B", source).decode("utf-8", "replace")
+        for skipped, reason in _SUPERSEDES.findall(message):
+            if skipped in supersedes and supersedes[skipped] != (source, reason.strip()):
+                raise CandidateError("repair series contains conflicting supersession trailers")
+            supersedes[skipped] = (source, reason.strip())
+    pending_supersedes = {}
+    for skipped, (replacement, reason) in supersedes.items():
+        if skipped not in positions:
+            if (_git(repo, "cat-file", "-t", skipped).strip() == b"commit"
+                    and _git(repo, "merge-base", skipped, reviewed_develop).decode().strip() == skipped
+                    and _git(repo, "merge-base", skipped, candidate).decode().strip() == skipped):
+                # This pinned base already contains the older repair, so it is
+                # not a pending delta to apply or disposition on this cycle.
+                continue
+            raise CandidateError("superseded source is neither in the repair series nor the pinned base")
+        if (replacement not in positions or positions[replacement] <= positions[skipped]
+                or not reason or len(reason) > 160):
+            raise CandidateError("repair disposition must name an earlier source and a later repair")
+        pending_supersedes[skipped] = (replacement, reason)
+    with tempfile.TemporaryDirectory(prefix="sc-repair-series-") as scratch:
+        env = dict(os.environ, GIT_INDEX_FILE=str(Path(scratch) / "index"))
+        _git(repo, "read-tree", candidate, env=env)
+        applied, dispositions = [], []
+        for source, parent, paths in validated:
+            try:
+                tree = _apply_delta(repo, env, parent, source, paths, f"repair {source[:12]}")
+            except CandidateError as exc:
+                directive = pending_supersedes.get(source)
+                if directive is None or "selected delta has stale preimages" not in str(exc):
+                    raise
+                dispositions.append((source, directive[0], directive[1].strip()))
+                continue
+            _git(repo, "read-tree", tree, env=env)
+            applied.append(source)
+        if not applied:
+            raise CandidateError("repair series applied no compatible sources")
+        if any(replacement not in applied for _, replacement, _ in dispositions):
+            raise CandidateError("a superseding repair was not applied")
+        if set(pending_supersedes) - {skipped for skipped, _, _ in dispositions}:
+            raise CandidateError("declared supersession did not correspond to an actual conflict")
+        return RepairSeriesResult(_git(repo, "write-tree", env=env).decode().strip(),
+                                  tuple(applied), tuple(dispositions))
 
 
 def build(repo: Path, proposed: Plan, inventory: list[Ticket], *,

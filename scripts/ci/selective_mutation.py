@@ -25,19 +25,44 @@ MUTANTS = [
     ("outside-delta-ignored", "path.decode(\"utf-8\") for path in changed.split(b\"\\0\") if path} != paths:",
      "path.decode(\"utf-8\") for path in changed.split(b\"\\0\") if path} == paths:"),
     ("postimage-ignored", "_tree_entries(repo, updated, names) != after", "_tree_entries(repo, updated, names) == after"),
-    ("short-sha-accepted", "{40}", "{4}"),
-    ("non-commit-accepted", "!= b\"commit\"", "== b\"zzz\""),
+    ("short-sha-accepted",
+     "for sha in (candidate, source, reviewed_develop):\n        if not isinstance(sha, str) or not re.fullmatch(r\"[0-9a-f]{40}\", sha):",
+     "for sha in (candidate, source, reviewed_develop):\n        if not isinstance(sha, str) or not re.fullmatch(r\"[0-9a-f]{4}\", sha):"),
+    ("non-commit-accepted",
+     "if _git(repo, \"cat-file\", \"-t\", sha).strip() != b\"commit\":\n            raise CandidateError(\"repair identity is not a commit\")",
+     "if _git(repo, \"cat-file\", \"-t\", sha).strip() == b\"zzz\":\n            raise CandidateError(\"repair identity is not a commit\")"),
     ("unintegrated-source-accepted", ".strip() != source:\n        raise CandidateError(\"repair source",
      ".strip() == source:\n        raise CandidateError(\"repair source"),
-    ("merge-source-accepted", "len(parents) != 2", "len(parents) != 3"),
-    ("repair-paths-unchecked", "if actual != paths:", "if False:"),
-    ("repair-version-edit-accepted", "if actual & {\"src/version.py\", \"docs/CHANGELOG.md\"}:", "if False:"),
+    ("merge-source-accepted",
+     "if len(parents) != 2 or parents[0] != source:\n        raise CandidateError(\"repair requires a single-parent source commit\")",
+     "if len(parents) != 3 or parents[0] != source:\n        raise CandidateError(\"repair requires a single-parent source commit\")"),
+    ("repair-paths-unchecked",
+     "if actual != paths:\n        raise CandidateError(\"repair declared paths differ from Git delta\")",
+     "if actual == paths:\n        raise CandidateError(\"repair declared paths differ from Git delta\")"),
+    ("repair-version-edit-accepted",
+     "if actual & {\"src/version.py\", \"docs/CHANGELOG.md\"}:\n        raise CandidateError(\"repair edits canonical release metadata\")",
+     "if not actual & {\"src/version.py\", \"docs/CHANGELOG.md\"}:\n        raise CandidateError(\"repair edits canonical release metadata\")"),
     ("stale-plan-accepted", "if actual != proposed:", "if False:"),
     ("incomplete-inventory-accepted", "if history != [item.source for item in inventory]:", "if False:"),
     ("selected-version-edit-accepted", "elif item.issue in selected:", "elif False:"),
     ("false-path-scope-accepted", "if paths != item.paths:", "if False:"),
     ("unselected-applied-instead", "if item.issue in selected:\n                _apply_delta",
      "if item.issue not in selected:\n                _apply_delta"),
+    ("repair-series-conflict-skipped-without-disposition",
+     "if directive is None or \"selected delta has stale preimages\" not in str(exc):",
+     "if False:"),
+    ("repair-series-unapplied-replacement-accepted",
+     "if any(replacement not in applied for _, replacement, _ in dispositions):", "if False:"),
+    ("repair-series-blocker-reference-ignored",
+     "if not re.search(rf\"(?im)^.*\\b(?:refs|closes|fixes|resolves)\\b[^\\r\\n]*#{blocker}\\b\", message):",
+     "if False:"),
+    ("repair-series-source-order-ignored",
+     "if prior is not None and _git(repo, \"merge-base\", prior, source).decode().strip() != prior:",
+     "if False:"),
+    ("repair-series-version-source-accepted", "if not version_stamp_only(stamp):", "if False:"),
+    ("repair-series-path-scope-ignored",
+     "if actual != paths:\n        raise CandidateError(\"repair series declared paths differ from Git delta\")",
+     "if actual == paths:\n        raise CandidateError(\"repair series declared paths differ from Git delta\")"),
 ]
 
 
@@ -87,6 +112,8 @@ def run_tests(source: str | None) -> list[str]:
                         kwargs = dict(extra)
                         if "history" in inspect.signature(fn).parameters:
                             kwargs["history"] = history(Path(tmp))
+                        elif "tmp_path" in inspect.signature(fn).parameters:
+                            kwargs["tmp_path"] = Path(tmp)
                         fn(**kwargs)
                     except BaseException:  # noqa: BLE001 - any failure kills the mutant
                         failures.append(f"{file}::{label}")
