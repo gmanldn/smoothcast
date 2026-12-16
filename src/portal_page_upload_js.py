@@ -772,7 +772,7 @@ function endQuickCastFlow(keepFor){
   if(keepFor>0)quickCastLiveTimer=setTimeout(()=>quickCastLive(""),keepFor);
 }
 // Choosing Up Next instead is not a cast: stop repeating its progress on Live.
-for(const id of ["homeUpload","openUploadEntry","queueAddNext"])$(id)?.addEventListener("click",()=>endQuickCastFlow(0));
+for(const id of ["homeUpload","queueAddNext"])$(id)?.addEventListener("click",()=>endQuickCastFlow(0));
 if(typeof MutationObserver!=="undefined"&&typeof document!=="undefined"&&document.getElementById?.("uploadStatus"))
   new MutationObserver(()=>{if(quickCastFlow)quickCastLive(quickCastLiveCopy())})
     .observe(document.getElementById("uploadStatus"),{childList:true,characterData:true,subtree:true});
@@ -788,8 +788,7 @@ function chooseQueueUpload(){
   return true;
 }
 $("homeUpload").addEventListener("click",event=>{if(!chooseQueueUpload())event.preventDefault();else if(!$("videoFile").files?.length)$("videoFile").click?.()});
-$("openUploadEntry").addEventListener("click",()=>{if(chooseQueueUpload())$("videoFile").click();});
-$("queueAddNext")?.addEventListener("click",event=>{if(!chooseQueueUpload())event.preventDefault();else if(!$("videoFile").files?.length)$("videoFile").click()});
+$("queueAddNext")?.addEventListener("click",event=>{closeQueueAddDialog();if(!chooseQueueUpload())event.preventDefault();else if(!$("videoFile").files?.length)$("videoFile").click()});
 function recoverUnstartedCast(error){
   // A target fence can fail after confirmation but before the first upload
   // is created. Retain the file input, discard only the obsolete cast intent.
