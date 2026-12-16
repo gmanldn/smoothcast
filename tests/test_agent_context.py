@@ -304,6 +304,37 @@ class AgentContextTests(unittest.TestCase):
         self.assertNotIn("review the qualified test candidate", release)
         self.assertIn("Preserve all tests", canonical)
 
+    def test_ci2_failure_isolation_and_exhaustive_release_contract(self):
+        canonical = (ROOT / "docs/CANONICAL_TEST_SYSTEM.md").read_text(encoding="utf-8")
+        root = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+
+        def problems(guide, onboarding):
+            required = (
+                "confirmed failure blocks qualification, not independent testing",
+                "Independent tests continue",
+                "no runnable tests remain and failures are unresolved",
+                "Carried passes cannot authorise a MINOR release",
+                "Exhaustive execution on the exact final head",
+                "with no carried passes is mandatory",
+            )
+            missing = [term for term in required if term not in guide]
+            if "continue independent tests" not in onboarding.lower():
+                missing.append("onboarding failure isolation")
+            if "first failure **pauses" in guide or "Pause failing snapshots only" in onboarding:
+                missing.append("obsolete global pause")
+            return missing
+
+        self.assertEqual(problems(canonical, root), [])
+        self.assertIn("obsolete global pause", problems(
+            canonical + "\nThe first failure **pauses", root))
+        self.assertIn("Carried passes cannot authorise a MINOR release", problems(
+            canonical.replace("Carried passes cannot authorise a MINOR release",
+                              "Carried passes authorise a MINOR release"), root))
+        self.assertIn("with no carried passes is mandatory", problems(
+            canonical.replace("with no carried passes is mandatory", ""), root))
+        self.assertIn("onboarding failure isolation", problems(
+            canonical, root.replace("Continue independent tests", "")))
+
     def test_module_import_avoids_network_child_process_and_ui_modules(self):
         code = r'''
 import builtins
