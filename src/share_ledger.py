@@ -27,6 +27,9 @@ from share_ledger_text import MAX_NAME, MAX_PERSON, _text, entry_id
 VERSION = 1
 MAX_ENTRIES = 500
 MAX_WANTS = 200
+MAX_REVOCATIONS = 1024
+MAX_REVOCATION_RECIPIENTS = 64
+PEER_REVOCATION_TTL = 30 * 86400
 STATES = ("receiving", "complete", "incomplete", "not_local")
 FILE_NAME = ".share-ledger.json"
 
@@ -41,6 +44,8 @@ class ShareLedger:
         self._entries: dict[str, dict] = {}
         self._wants: dict[str, dict] = {}
         self._share_tokens: dict[str, str] = {}
+        self._origin_revocations: dict[tuple[str, str, str], dict] = {}
+        self._peer_revocations: dict[tuple[str, str, str], dict] = {}
         self._load()
 
     # -- persistence ------------------------------------------------------
@@ -71,6 +76,46 @@ class ShareLedger:
                 self._wants[key] = clean_want
         import share_ledger_transfer
         share_ledger_transfer.load_tokens(self, raw.get("shares"))
+        self._load_revocations(raw)
+
+    def _load_revocations(self, raw: dict) -> None:
+        for row in raw.get("origin_revocations", []) if isinstance(raw.get("origin_revocations"), list) else ():
+            clean = self._clean_revocation(row, origin=True)
+            if clean is not None:
+                key = (clean["origin_node_id"], clean["upload_id"], clean["content_key"])
+                self._origin_revocations[key] = clean
+        for row in raw.get("peer_revocations", []) if isinstance(raw.get("peer_revocations"), list) else ():
+            clean = self._clean_revocation(row, origin=False)
+            if clean is not None:
+                key = (clean["origin_node_id"], clean["upload_id"], clean["content_key"])
+                if clean["received_at"] + PEER_REVOCATION_TTL > self._clock():
+                    self._peer_revocations[key] = clean
+        self._origin_revocations = dict(list(self._origin_revocations.items())[-MAX_REVOCATIONS:])
+        self._peer_revocations = dict(list(self._peer_revocations.items())[-MAX_REVOCATIONS:])
+
+    @staticmethod
+    def _clean_revocation(row: object, *, origin: bool) -> dict | None:
+        if not isinstance(row, dict):
+            return None
+        node, upload, digest = row.get("origin_node_id"), row.get("upload_id"), row.get("content_key")
+        if (not isinstance(node, str) or re.fullmatch(r"[0-9a-f]{32}", node) is None
+                or not isinstance(upload, str) or re.fullmatch(r"[A-Za-z0-9_-]{1,128}", upload) is None
+                or not isinstance(digest, str) or re.fullmatch(r"[0-9a-f]{64}", digest) is None):
+            return None
+        stamp = row.get("created_at" if origin else "received_at")
+        if not isinstance(stamp, (int, float)) or stamp < 0:
+            return None
+        result = {"origin_node_id": node, "upload_id": upload, "content_key": digest,
+                  "created_at" if origin else "received_at": float(stamp)}
+        if origin:
+            peers = row.get("pending")
+            clean = sorted({peer for peer in peers if isinstance(peer, str)
+                            and re.fullmatch(r"[0-9a-f]{32}", peer)})[:MAX_REVOCATION_RECIPIENTS] \
+                if isinstance(peers, list) else None
+            if clean is None or len(peers) > MAX_REVOCATION_RECIPIENTS:
+                return None
+            result["pending"] = clean
+        return result
 
     @staticmethod
     def _clean_entry(row: object) -> dict | None:
@@ -117,7 +162,9 @@ class ShareLedger:
             keep = sorted(self._wants.items(), key=lambda kv: kv[1]["at"])[-MAX_WANTS:]
             self._wants = dict(keep)
         raw = json.dumps({"version": VERSION, "entries": entries, "wants": self._wants,
-                          "shares": self._share_tokens},
+                          "shares": self._share_tokens,
+                          "origin_revocations": list(self._origin_revocations.values()),
+                          "peer_revocations": list(self._peer_revocations.values())},
                          separators=(",", ":")).encode("utf-8")
         try:
             store.replace_bytes(self.path, raw, durable=True)
@@ -256,6 +303,114 @@ class ShareLedger:
         """Persist a potential recipient before issuing a room-media ticket."""
         import share_ledger_transfer
         return share_ledger_transfer.record_recipient(self, upload_id, node_id)
+
+    def remove_with_revocation(self, public_id: str, origin_node_id: str,
+                               content_key: str) -> list[str] | None:
+        """Atomically unpublish a source row and persist its peer revocation outbox."""
+        if (not isinstance(origin_node_id, str) or re.fullmatch(r"[0-9a-f]{32}", origin_node_id) is None
+                or not isinstance(content_key, str) or re.fullmatch(r"[0-9a-f]{64}", content_key) is None):
+            return None
+        with self._lock:
+            entry = next((e for e in self._entries.values()
+                          if entry_id(e["upload_id"]) == public_id), None)
+            if entry is None or entry.get("source_digest") != content_key:
+                return None
+            pending = entry.get("issued_to", [])
+            if (not isinstance(pending, list) or len(pending) > MAX_REVOCATION_RECIPIENTS
+                    or any(not isinstance(peer, str) or re.fullmatch(r"[0-9a-f]{32}", peer) is None
+                           for peer in pending)):
+                return None
+            key = (origin_node_id, entry["upload_id"], content_key)
+            created = self._origin_revocations.get(key)
+            if created is None and pending and len(self._origin_revocations) >= MAX_REVOCATIONS:
+                return None
+            previous_entry = entry
+            del self._entries[entry["upload_id"]]
+            removed_tokens = {token: upload for token, upload in self._share_tokens.items()
+                              if upload == entry["upload_id"]}
+            for token in removed_tokens:
+                del self._share_tokens[token]
+            if created is None and pending:
+                self._origin_revocations[key] = {
+                    "origin_node_id": origin_node_id, "upload_id": entry["upload_id"],
+                    "content_key": content_key, "created_at": self._clock(),
+                    "pending": sorted(set(pending))}
+            try:
+                self._save(strict=True)
+            except OSError:
+                self._entries[entry["upload_id"]] = previous_entry
+                self._share_tokens.update(removed_tokens)
+                if created is None:
+                    self._origin_revocations.pop(key, None)
+                raise
+            return sorted(set(pending))
+
+    def accept_peer_revocation(self, origin_node_id: str, upload_id: str,
+                               content_key: str) -> bool:
+        """Persist one bounded identity tombstone before acknowledging its RPC."""
+        row = self._clean_revocation({"origin_node_id": origin_node_id, "upload_id": upload_id,
+                                      "content_key": content_key, "received_at": self._clock()},
+                                     origin=False)
+        if row is None:
+            return False
+        key = (origin_node_id, upload_id, content_key)
+        with self._lock:
+            self._expire_peer_revocations_locked()
+            if key in self._peer_revocations:
+                return True
+            if len(self._peer_revocations) >= MAX_REVOCATIONS:
+                return False
+            self._peer_revocations[key] = row
+            try:
+                self._save(strict=True)
+            except OSError:
+                self._peer_revocations.pop(key, None)
+                return False
+            return True
+
+    def pending_revocations(self, recipient_node_id: str) -> list[dict]:
+        if not isinstance(recipient_node_id, str) or re.fullmatch(r"[0-9a-f]{32}", recipient_node_id) is None:
+            return []
+        with self._lock:
+            return [{**row, "pending": list(row["pending"])}
+                    for row in self._origin_revocations.values()
+                    if recipient_node_id in row["pending"]]
+
+    def acknowledge_revocation(self, origin_node_id: str, upload_id: str,
+                               content_key: str, recipient_node_id: str) -> bool:
+        key = (origin_node_id, upload_id, content_key)
+        with self._lock:
+            row = self._origin_revocations.get(key)
+            if row is None or recipient_node_id not in row["pending"]:
+                return False
+            previous = list(row["pending"])
+            row["pending"] = [peer for peer in previous if peer != recipient_node_id]
+            if not row["pending"]:
+                del self._origin_revocations[key]
+            try:
+                self._save(strict=True)
+            except OSError:
+                if row["pending"]:
+                    row["pending"] = previous
+                else:
+                    self._origin_revocations[key] = row
+                    row["pending"] = previous
+                return False
+            return True
+
+    def has_peer_revocation(self, origin_node_id: str, upload_id: str, content_key: str) -> bool:
+        with self._lock:
+            self._expire_peer_revocations_locked()
+            return (origin_node_id, upload_id, content_key) in self._peer_revocations
+
+    def _expire_peer_revocations_locked(self) -> None:
+        cutoff = self._clock() - PEER_REVOCATION_TTL
+        expired = [key for key, row in self._peer_revocations.items()
+                   if row["received_at"] <= cutoff]
+        if expired:
+            for key in expired:
+                del self._peer_revocations[key]
+            self._save()
 
     def resolve_share(self, token: str) -> str | None:
         """Resolve only an exact bearer token; public callers never see the upload id."""
