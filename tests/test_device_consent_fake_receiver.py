@@ -102,6 +102,31 @@ def test_cast_receiver_port_connect_is_passive_for_idle_or_foreign_receiver(
         assert observed <= READ_ONLY, observed - READ_ONLY
 
 
+def test_unreachable_receiver_connect_fails_closed_without_installing_cast_helpers(monkeypatch):
+    """An offline target cannot become the process-wide playback destination."""
+    selected_backends, helpers, closed = [], [], []
+    monkeypatch.setattr(cast_receiver_port.castctl, "set_backend", selected_backends.append)
+    monkeypatch.setattr(cast_receiver_port.castctl, "set_cast_helper", helpers.append)
+
+    class OfflineBackend:
+        def scan(self, *, timeout):
+            assert timeout == 0
+            return []
+
+        def close(self):
+            closed.append(True)
+
+    port = cast_receiver_port.CastReceiverPort(
+        "127.0.0.1:8009", backend_factory=lambda _discover: OfflineBackend(),
+    )
+    with pytest.raises(OSError, match="did not answer"):
+        port.connect()
+
+    assert closed == [True]
+    assert selected_backends == [] and helpers == []
+    assert not port._routing_bound
+
+
 @pytest.mark.parametrize("info", [
     {"app_id": "", "is_stand_by": True},
     {"app_id": "", "is_active_input": False},
