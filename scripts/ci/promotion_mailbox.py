@@ -100,7 +100,7 @@ class Mailbox:
                     or not hmac.compare_digest(envelope["mac"], self._mac(kind, envelope["payload"]))):
                 raise MailboxError("unauthenticated promotion message")
             return envelope["payload"]
-        except (ValueError, TypeError, UnicodeError) as exc:
+        except (ValueError, TypeError, UnicodeError, RecursionError) as exc:
             raise MailboxError("malformed promotion message") from exc
 
     def submit(self, request):
