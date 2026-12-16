@@ -7,7 +7,7 @@ Python 3.10+, Cast/DLNA. `python3 scripts/agent_context.py route <task-or-path>`
 ## CI2 — mandatory first read (P0)
 [Canonical CI2](docs/CANONICAL_TEST_SYSTEM.md): Ring1 fast static/unit/category,
 Ring2 affected integration/browser, Ring3 runner snapshot qualification.
-Pause failing snapshots only; fix on develop, add earliest feasible regression;
+Continue independent tests; fix on develop; earliest feasible regression;
 retain higher-ring tests.
 Only passed runner snapshots certify candidates; owner-directed
 `promote.py` cuts MINOR. Legacy latch, `test` and hosted CI are evidence only.
