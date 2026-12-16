@@ -7,6 +7,7 @@ never be used outside local test traffic.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 import socket
@@ -35,6 +36,12 @@ NS_MEDIA = "urn:x-cast:com.google.cast.media"
 DEFAULT_MEDIA_RECEIVER = "CC1AD845"
 MAX_FRAME_SIZE = 1024 * 1024
 MEDIA_SRC_NOT_SUPPORTED = 104
+MAX_COMMAND_JITTER_MS = 50
+_JITTER_COMMANDS = {
+    NS_HEARTBEAT: frozenset({"PING"}),
+    NS_RECEIVER: frozenset({"LAUNCH", "GET_STATUS", "STOP", "SET_VOLUME"}),
+    NS_MEDIA: frozenset({"LOAD", "GET_STATUS", "PLAY", "PAUSE", "STOP", "SEEK", "SET_VOLUME"}),
+}
 
 
 class FakeCastReceiver:
@@ -81,6 +88,9 @@ class FakeCastReceiver:
         self.unsupported_seek = False
         self.crash_on_commands: set[str] = set()
         self.command_delays: dict[str, float] = {}
+        self._jitter_seed = 0
+        self._jitter_max_ms = 0
+        self._jitter_counts: dict[tuple[str, str], int] = {}
         self.command_errors: dict[str, str] = {}
         self.drop_commands: set[str] = set()
         self.segment_delay = 0.0
@@ -94,6 +104,30 @@ class FakeCastReceiver:
             raise ValueError("command and a delay from 0 to 30 seconds are required")
         with self._lock:
             self.command_delays[command.strip().upper()] = seconds
+
+    def jitter_commands(self, *, seed: int, max_ms: int = 20) -> None:
+        """Opt-in reproducible command latency; zero disables it and resets the trace."""
+        if type(seed) is not int or not 0 <= seed < 2**64:
+            raise ValueError("jitter seed must be an unsigned 64-bit integer")
+        if type(max_ms) is not int or not 0 <= max_ms <= MAX_COMMAND_JITTER_MS:
+            raise ValueError("jitter maximum must be an integer from 0 to 50 ms")
+        with self._lock:
+            self._jitter_seed = seed
+            self._jitter_max_ms = max_ms
+            self._jitter_counts.clear()
+
+    def _command_delay(self, namespace: str, command: str) -> float:
+        """Called under _lock; independent deterministic streams per command family."""
+        if command in self.command_delays:
+            return self.command_delays[command]
+        if not self._jitter_max_ms or command not in _JITTER_COMMANDS.get(namespace, ()):
+            return 0.0
+        key = namespace, command
+        ordinal = self._jitter_counts.get(key, 0)
+        self._jitter_counts[key] = ordinal + 1
+        material = f"{self._jitter_seed}:{namespace}:{command}:{ordinal}".encode("utf-8")
+        sample = int.from_bytes(hashlib.sha256(material).digest()[:8], "big")
+        return (sample % (self._jitter_max_ms + 1)) / 1000
 
     def error_command(self, command: str, message: str) -> None:
         """Return a deterministic protocol error for a named command."""
@@ -285,12 +319,12 @@ class FakeCastReceiver:
         message_type = str(data.get("type", ""))
         with self._lock:
             self.calls.append((namespace, dict(data)))
-            delay = self.command_delays.get(message_type, 0.0)
+            delay = self._command_delay(namespace, message_type)
             error = self.command_errors.get(message_type)
             drop = message_type in self.drop_commands
             crash = message_type in self.crash_on_commands
-        if delay:
-            time.sleep(delay)
+        if delay and self._stopped.wait(delay):
+            return
         if drop:
             try:
                 client.shutdown(socket.SHUT_RDWR)
