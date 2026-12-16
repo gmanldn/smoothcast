@@ -411,7 +411,7 @@ def test_release_authority_uses_trusted_event_base(tmp_path, case, allowed):
            "HEAD_REF": "sc/issue-7-patch" if case in ("fork-patch", "candidate-overrides-guard") else "release/v2.8.0",
            "BASE_REPO_ID": "123",
            "HEAD_REPO_ID": "" if case == "missing-repo" else "456" if case in ("fork-release", "fork-patch") else "123"}
-    result = subprocess.run(["bash", "-c", step["run"]], cwd=tmp_path, env=env,
+    result = subprocess.run([sys.executable, "-I", "-c", step["run"]], cwd=tmp_path, env=env,
                             capture_output=True, text=True, timeout=10)
     assert (result.returncode == 0) == allowed, result.stdout + result.stderr
     if case == "candidate-overrides-guard":
