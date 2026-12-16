@@ -427,6 +427,7 @@ def test_stale_tab_rejoins_silently_after_a_server_restart_but_not_after_an_expi
         pytest.skip("Node.js required to run the page script")
     harness = r"""
 const assert=require("node:assert/strict");
+let projectSessionEnded=0;const window={scProjectSessionEnded(){projectSessionEnded++}};
 let csrf="old",rejoining=false,roomSnapshotEpoch="aaaa",PIN_REQUIRED=false,storage={sc_name:"Gill"};
 const localStorage={getItem:k=>storage[k]??null,setItem:(k,v)=>{storage[k]=v}};
 const elements={};const $=id=>elements[id]||(elements[id]={hidden:true,value:"",textContent:""});
@@ -445,6 +446,7 @@ async function fetchSession(){
 (async()=>{
   assert.equal(rejoinName(),"Gill");
   assert.equal(await rejoinAfterRestart("Gill"),true,"a new server epoch is a restart");
+  assert.equal(projectSessionEnded,1,"a room session ending clears the saved project state");
   assert.deepEqual(entered,["Gill"]);
   assert.deepEqual(loginBody,["/api/login",{pin:"",name:"Gill"}]);
   assert.equal(csrf,"new");
@@ -1726,6 +1728,7 @@ def test_rejoin_probe_defers_to_a_changed_build_and_never_enters_a_mismatched_lo
             break
     harness = r"""
 const assert=require("node:assert/strict");
+const window={scProjectSessionEnded(){}};
 let csrf="old",rejoining=false,roomSnapshotEpoch="aaaa",PIN_REQUIRED=false;
 let changedBuild=false,loginBuildMatches=true,logins=0;const entered=[];
 function enterRoom(d){entered.push(d.participant.name)}
