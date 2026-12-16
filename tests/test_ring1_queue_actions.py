@@ -824,3 +824,17 @@ drafts=false;watches[1]();assert.equal(reloads,2);assert.deepEqual(cleared,[1,2]
 """
     subprocess.run([node, "-"], input=harness + lifecycle + checks,
                    text=True, check=True, timeout=30)
+    # A confirmed incompatible update can arrive while a silent roll is waiting.
+    # Its recovery owns the reload; the earlier timer must not reload or rewrite the notice.
+    overlap = r"""
+rollSilently();assert.equal(watches.length,1);assert.equal(reloads,0);
+files.files=[{name:"draft.mp4"}];showUpdateNotice();
+assert(!dialog.open);assert(opener.disabled);assert.equal(focuses,1);
+assert.equal(watches.length,2);assert.equal(reloads,0);
+watches[0]();assert.deepEqual(cleared,[1]);assert.equal(reloads,0);
+timers[0]();assert.equal(focuses,1);
+files.files=[];watches[1]();assert.equal(reloads,1);assert.deepEqual(cleared,[1,2]);
+rollSilently();assert.equal(reloads,1);assert.equal(watches.length,2);
+"""
+    subprocess.run([node, "-"], input=harness + lifecycle + overlap,
+                   text=True, check=True, timeout=30)
