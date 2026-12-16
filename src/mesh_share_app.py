@@ -25,7 +25,7 @@ class ShareNode:
         self.bind_ip = bind_ip
         self.server = mesh_acquisition_transfer.TransferServer(bind_ip)
         self.sender = mesh_share_transfer.ShareSender(self.server)
-        self.worker = mesh_share_rpc.ShareWorker(self.issue, self.revoke)
+        self.worker = mesh_share_rpc.ShareWorker(self.issue, self.revoke, self.revoke_media)
         self.bridge = None
         self._lock = threading.RLock()
         self._tickets: dict[str, tuple[str, str]] = {}  # job -> (recipient node, source share token)
@@ -46,6 +46,17 @@ class ShareNode:
         entry = next((row for row in ledger.entries() if row["upload_id"] == upload_id), None)
         if entry is None or not entry.get("storage_only"):
             return None
+        if self.bridge is None:
+            return None
+        origin_node_id = self.bridge.local_node_id()
+        content_key = entry.get("source_digest")
+        if (not isinstance(origin_node_id, str) or not isinstance(content_key, str)
+                or re.fullmatch(r"[0-9a-f]{32}", origin_node_id) is None
+                or re.fullmatch(r"[0-9a-f]{64}", content_key) is None):
+            return None
+        if entry.get("origin_node_id") and ledger.has_peer_revocation(
+                entry["origin_node_id"], entry["origin_upload_id"], content_key):
+            return None
         # The source records the potential recipient before it exposes a
         # ticket. If transfer completion is lost, revocation still reaches it.
         if not ledger.record_share_recipient(upload_id, recipient_node):
@@ -58,7 +69,7 @@ class ShareNode:
                 return None
             owner_key, source_id = source
             session = self.portal_server.browser_ranges.get(owner_key, source_id)
-            digest = entry.get("source_digest")
+            digest = content_key
             if (session is None or not isinstance(digest, str) or len(digest) != 64
                     or not session.is_serving(within=2.0)):
                 return None
@@ -69,7 +80,8 @@ class ShareNode:
                 return None
             with self._lock:
                 self._tickets[job] = (recipient_node, share_token)
-            return {**ticket, "name": entry["name"]}
+            return {**ticket, "name": entry["name"], "origin_upload_id": upload_id,
+                    "content_key": digest}
         if entry.get("state") != "complete":
             return None
         try:
@@ -78,7 +90,7 @@ class ShareNode:
             return None
         storage_id = entry.get("storage_upload_id") or upload_id
         upload_record = getattr(self.portal_server.uploads, "_uploads", {}).get(storage_id)
-        digest = entry.get("source_digest") or getattr(upload_record, "media_digest", None)
+        digest = content_key or getattr(upload_record, "media_digest", None)
         verified_stat = (tuple(entry["verified_stat"])
                          if entry.get("peer_received") is True and isinstance(entry.get("verified_stat"), list)
                          else getattr(upload_record, "verified_stat", None))
@@ -92,7 +104,7 @@ class ShareNode:
             return None
         with self._lock:
             self._tickets[job] = (recipient_node, share_token)
-        return {**ticket, "name": name}
+        return {**ticket, "name": name, "origin_upload_id": upload_id, "content_key": digest}
 
     def revoke(self, job: str, recipient_node: str) -> bool:
         with self._lock:
@@ -102,6 +114,12 @@ class ShareNode:
             self._tickets.pop(job, None)
         self.sender.revoke(job)
         return True
+
+    def revoke_media(self, origin_node_id: str, upload_id: str, content_key: str) -> bool:
+        """Persist authenticated room-media revocation before acknowledging it."""
+        ledger = portal_pool.ledger_for(self.portal_server)
+        return ledger is not None and ledger.accept_peer_revocation(
+            origin_node_id, upload_id, content_key)
 
     def browser_ticket(self, upload_id: str, share_token: str, recipient_ip: str) -> dict | None:
         """Serve an owner-held Not local file directly to a LAN browser link."""
@@ -180,8 +198,13 @@ class ShareNode:
         if ledger is None:
             raise RuntimeError("The local pool cannot save this transfer")
         local_token = "mesh:" + local_node_id
+        origin_upload_id, content_key = ticket["origin_upload_id"], ticket["content_key"]
+        if ledger.has_peer_revocation(source_node, origin_upload_id, content_key):
+            coordinator.revoke(source_node, ticket["job"], secrets.token_urlsafe(24))
+            raise RuntimeError("This room share has been removed")
         ledger.note_started(transfer_id, name, ticket["size"], "Another computer", local_token,
-                            storage_only=True, source_digest=ticket["sha256"])
+                            storage_only=True, source_digest=content_key,
+                            origin_node_id=source_node, origin_upload_id=origin_upload_id)
         with self._lock:
             state = {"id": job_id, "name": name, "size": ticket["size"], "received": 0,
                      "committed": 0, "state": "receiving", "note": "Connecting to source computer"}
@@ -200,7 +223,14 @@ class ShareNode:
                                  destination, size=ticket["size"], sha256=ticket["sha256"],
                                  cancelled=cancelled.is_set)
                 identity = portal_upload_identity._content_stat(destination)
-                ledger.note_peer_complete(transfer_id, identity)
+                if not ledger.note_peer_complete(transfer_id, identity,
+                                                 origin_node_id=source_node,
+                                                 origin_upload_id=origin_upload_id):
+                    destination.unlink(missing_ok=True)
+                    ledger.note_stopped(transfer_id)
+                    self._update_pull(job_id, state="incomplete",
+                                      note="The source removed this room share")
+                    return
                 ledger.share_token(transfer_id)
                 self._update_pull(job_id, received=ticket["size"], committed=ticket["size"],
                                   state="complete", note="Verified and added to this computer's pool")

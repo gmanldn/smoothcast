@@ -139,7 +139,8 @@ class ShareLedger:
     # -- upload lifecycle ---------------------------------------------------
     def note_started(self, upload_id: str, name: object, size: object,
                      contributor: object = "", participant: object = "", *,
-                     storage_only: bool = False, source_digest: str = "") -> None:
+                     storage_only: bool = False, source_digest: str = "",
+                     origin_node_id: str = "", origin_upload_id: str = "") -> None:
         clean_name = _text(name, MAX_NAME)
         if not isinstance(upload_id, str) or not upload_id or not clean_name:
             return
@@ -152,6 +153,7 @@ class ShareLedger:
                 "participant": _text(participant, 128),
                 "storage_only": bool(storage_only),
                 "source_digest": source_digest if re.fullmatch(r"[0-9a-f]{64}", source_digest or "") else "",
+                "origin_node_id": origin_node_id, "origin_upload_id": origin_upload_id,
                 "storage_upload_id": upload_id if storage_only else "", "issued_to": [],
                 "peer_received": False, "verified_stat": None,
                 "started_at": now, "updated_at": now, "asked_by": "", "asked_at": 0.0}
@@ -175,10 +177,12 @@ class ShareLedger:
     def note_complete(self, upload_id: str) -> None:
         self._set_state(upload_id, "complete")
 
-    def note_peer_complete(self, upload_id: str, verified_stat: tuple[int, int, int]) -> None:
+    def note_peer_complete(self, upload_id: str, verified_stat: tuple[int, int, int], *,
+                           origin_node_id: str = "", origin_upload_id: str = "") -> bool:
         """Record a peer SHA-verified file and its cheap mutation identity."""
         import share_ledger_transfer
-        share_ledger_transfer.note_peer_complete(self, upload_id, verified_stat)
+        return share_ledger_transfer.note_peer_complete(
+            self, upload_id, verified_stat, origin_node_id, origin_upload_id)
 
     def note_stopped(self, upload_id: str) -> None:
         """Cancelled or abandoned before every byte arrived."""

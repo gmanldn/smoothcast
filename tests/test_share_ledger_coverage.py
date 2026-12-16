@@ -264,6 +264,19 @@ def test_revocation_capacity_refuses_source_removal_before_mutation(ledger, monk
     assert len(ledger.entries()) == 1
 
 
+def test_late_peer_completion_cannot_resurrect_revoked_identity(ledger):
+    origin, origin_upload, digest = "a" * 32, "source-upload", "c" * 64
+    ledger.note_started("local-copy", "archive.tar", 10, storage_only=True,
+                        source_digest=digest, origin_node_id=origin,
+                        origin_upload_id=origin_upload)
+    assert ledger.accept_peer_revocation(origin, origin_upload, digest)
+    assert not ledger.note_peer_complete("local-copy", (1, 2, 3),
+                                         origin_node_id=origin,
+                                         origin_upload_id=origin_upload)
+    row = ledger.entries()[0]
+    assert row["state"] == "receiving" and row["peer_received"] is False
+
+
 def test_not_local_share_keeps_only_identity_and_link_across_restart(ledger, tmp_path):
     digest = "a" * 64
     upload_id = ledger.note_not_local("large.bin", 987654321, digest, "Ann", "p1")
