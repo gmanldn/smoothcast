@@ -204,6 +204,7 @@ def test_all_ring1_guards_run_even_with_cached_passes(monkeypatch):
     assert calls == [ordinary]
     assert si.record_passes(guards) == 0
 
+
 @pytest.mark.parametrize("before,after,branch,allowed", [
     ((2, 7, 9), (2, 8, 0), "release/v2.8.0", True),
     ((2, 7, 9), (2, 8, 1), "release/v2.8.0", True),
