@@ -211,12 +211,9 @@ class RenditionCache:
     def _restore_manifest(self):
         """Adopt verified outputs in LRU order, then bound what a restart retains."""
         recorded = self._read_manifest()
-        adopted: OrderedDict = OrderedDict()
-        for key, record in recorded.items():
-            entry = self._restore(key, record)
-            if entry is None:
-                continue
-            adopted[key] = entry
+        adopted: OrderedDict = OrderedDict(
+            (key, entry) for key, record in recorded.items()
+            if (entry := self._restore(key, record)) is not None)
         # One physical job directory must belong to exactly one cache key.
         owners = Counter(entry.path.parent.name.casefold() for entry in adopted.values())
         adopted = OrderedDict((key, entry) for key, entry in adopted.items()
