@@ -5,7 +5,6 @@ mandatory pre-merge guard; the runner file itself needs a real daemon and stays 
 """
 from __future__ import annotations
 
-import ast
 import importlib.util
 import sys
 from pathlib import Path
@@ -20,37 +19,8 @@ sys.modules[SPEC.name] = smoke  # dataclasses resolve their module
 SPEC.loader.exec_module(smoke)
 
 
-def playwright_driven(source):
-    """Recognise explicit Playwright imports and literal pytest.importorskip calls."""
-    nodes = list(ast.walk(ast.parse(source)))
-    pytest_names, require_names = set(), set()
-    for node in nodes:
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                if alias.name.split('.')[0] == 'playwright':
-                    return True
-                if alias.name == 'pytest':
-                    pytest_names.add(alias.asname or alias.name)
-        elif isinstance(node, ast.ImportFrom) and node.level == 0:
-            if (node.module or '').split('.')[0] == 'playwright':
-                return True
-            if node.module == 'pytest':
-                require_names.update(alias.asname or alias.name for alias in node.names
-                                     if alias.name == 'importorskip')
-    for node in nodes:
-        if not isinstance(node, ast.Call):
-            continue
-        func = node.func
-        if not (isinstance(func, ast.Name) and func.id in require_names
-                or isinstance(func, ast.Attribute) and func.attr == 'importorskip'
-                and isinstance(func.value, ast.Name) and func.value.id in pytest_names):
-            continue
-        arg = node.args[0] if node.args else next(
-            (kw.value for kw in node.keywords if kw.arg == 'modname'), None)
-        if (isinstance(arg, ast.Constant) and isinstance(arg.value, str)
-                and arg.value.split('.')[0] == 'playwright'):
-            return True
-    return False
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+from check_pr_identity import playwright_driven
 
 
 def browser_suite_paths(root):
