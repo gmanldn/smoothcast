@@ -553,9 +553,9 @@ def minor_admission_repo(tmp_path, monkeypatch):
     work.mkdir()
     monkeypatch.chdir(work)
 
-    def git(*args, check=True):
+    def git(*args, check=True, data=None):
         return subprocess.run(["git", *args], cwd=work, capture_output=True,
-                              text=True, check=check).stdout.strip()
+                              input=data, text=True, check=check).stdout.strip()
 
     def commit(minor, patch):
         Path("src/version.py").write_text(f"MAJOR = 2\nMINOR = {minor}\nPATCH = {patch}\n", encoding="utf-8")
@@ -588,7 +588,7 @@ def minor_admission_repo(tmp_path, monkeypatch):
     head = commit(8, 1)
     now = int(time.time())
     nonce = "a" * 32
-    lease = git("commit-tree", git("mktree"), "-m",
+    lease = git("commit-tree", git("mktree", data=""), "-m",
                 json.dumps({"holder": "promotion:" + nonce, "expires": now + 120}))
     remote = tmp_path / "origin.git"
     git("init", "-q", "--bare", str(remote))
