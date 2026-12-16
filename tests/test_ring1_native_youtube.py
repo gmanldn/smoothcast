@@ -1,0 +1,236 @@
+"""Offline native YouTube queue, acknowledgement and finish contracts (#7789)."""
+from __future__ import annotations
+
+import json
+import threading
+from types import SimpleNamespace
+
+import pytest
+
+import cast_receiver_port
+import headless_owner
+import headless_portal
+import native_youtube as yt
+import portal
+import receiver_watch as rw
+import room_checkpoint
+from queue_metadata import portal_queue_id
+from test_headless_owner import FakeReceiver
+from test_ring1_queue_actions import _run_client, _seed, room  # noqa: F401
+
+VIDEO = "abcdefghijk"
+OTHER = "ABCDEFGHIJK"
+ITEM = "sc-youtube:" + VIDEO
+URL = "https://www.youtube.com/watch?v=" + VIDEO
+
+
+def status(state="PLAYING", video=VIDEO, receiver="receiver-1", media=1, **extra):
+    return {"app_id": yt.APP, "content_id": video, "player_state": state,
+            "receiver_session_id": receiver, "media_session_id": media,
+            "current_time": 4.0, "duration": 25.0, **extra}
+
+
+@pytest.mark.parametrize("value", ["https://youtu.be/abcdefghijk", "sc-youtube:../secret",
+                                    "sc-youtube:abcdefghijk?x=1", "sc-youtube:short", None])
+def test_only_canonical_internal_video_tokens_are_recognised(value):
+    assert yt.video_id(value) is None
+    assert yt.video_id(ITEM) == VIDEO and yt.watch_url(VIDEO) == URL
+
+
+def test_native_launch_rejects_stale_wrong_or_app_only_evidence():
+    now, sent = [0.0], []
+    rows = iter([status(), status(), status(video=OTHER), status(app_id="CC1AD845"),
+                 {"app_id": yt.APP, "player_state": "PLAYING"}, status(media=2)])
+    def wait(seconds):
+        now[0] += seconds
+        return False
+    info = yt.launch("tv", VIDEO, lambda: next(rows), threading.Event(),
+                     send=lambda cast, video: sent.append((cast, video)),
+                     clock=lambda: now[0], wait=wait)
+    assert sent == [("tv", VIDEO)]
+    assert yt.session(info) == (VIDEO, "receiver-1", "2")
+    assert now[0] == 1.0
+
+
+def test_native_launch_timeout_and_cancellation_never_claim_playback():
+    now, sent = [0.0], []
+    event = threading.Event()
+    def wait(seconds):
+        now[0] += seconds
+        return False
+    send = lambda cast, video: sent.append((cast, video))
+    assert yt.launch("tv", VIDEO, lambda: status(video=OTHER), event,
+                     send=send, clock=lambda: now[0], wait=wait) is None
+    assert now[0] == yt.CONFIRM_SECONDS and sent == [("tv", VIDEO)]
+    event.set()
+    assert yt.launch("tv", VIDEO, lambda: pytest.fail("cancelled status read"), event,
+                     send=send, clock=lambda: now[0], wait=wait) is None
+    assert sent == [("tv", VIDEO)]
+
+
+def test_native_watch_does_not_advance_on_an_ad_or_unrelated_finish():
+    events = []
+    watch = rw.ReceiverWatch(events.append)
+    watch.feed(status(video=OTHER))
+    watch.arm(ITEM, generation=7)
+    watch.feed(status(video=OTHER))
+    watch.feed(status("IDLE", video=OTHER, idle_reason="FINISHED"))
+    assert not events
+    watch.feed(status(media=2))
+    watch.feed({"app_id": yt.APP, "player_state": "BUFFERING"})
+    assert not events
+    event = watch.feed(status("IDLE", media=2, idle_reason="FINISHED"))
+    assert (event.kind, event.item, event.generation) == (rw.FINISHED, ITEM, 7)
+    assert watch.feed(status("IDLE", media=2, idle_reason="FINISHED")) is None
+    assert events == [event]
+
+
+@pytest.mark.parametrize("ending", [status("IDLE", media=99, idle_reason="FINISHED"),
+                                     status("PLAYING", video=OTHER),
+                                     {"app_id": yt.APP, "player_state": "IDLE", "idle_reason": "FINISHED"},
+                                     {"app_id": "CC1AD845", "player_state": "UNKNOWN"}])
+def test_native_watch_lost_session_cannot_advance(ending):
+    events = []
+    watch = rw.ReceiverWatch(events.append)
+    watch.arm(ITEM)
+    watch.feed(status())
+    event = watch.feed(ending)
+    assert event.kind == rw.LOST and events == [event]
+
+
+class NativeReceiver(FakeReceiver):
+    NATIVE_YOUTUBE = True
+
+
+class Status:
+    def __init__(self, callback):
+        self.watch = rw.ReceiverWatch(callback)
+
+    def arm(self, item, *, generation=None):
+        self.watch.arm(item, generation=generation)
+
+    def disarm(self):
+        self.watch.disarm()
+
+
+def test_exact_native_finish_advances_to_following_local_media():
+    receiver, statuses = NativeReceiver(), []
+    owner = headless_owner.HeadlessOwner(port=receiver, settings=lambda: {"autonext": True},
+        status=lambda cb: statuses.append(Status(cb)) or statuses[-1])
+    for item in (ITEM, "local.mkv"):
+        assert owner.handle("queue.add", {"media": item})["accepted"]
+    assert owner.handle("play", {"media": ITEM})["accepted"]
+    watch = statuses[0].watch
+    watch.feed(status(video=OTHER))
+    watch.feed(status("IDLE", video=OTHER, idle_reason="FINISHED"))
+    assert owner.snapshot()["playback"]["item"] == ITEM
+    watch.feed(status())
+    watch.feed(status("IDLE", idle_reason="FINISHED"))
+    assert owner.snapshot()["playback"]["item"] == "local.mkv"
+    assert receiver.calls == [("load", ITEM), ("load", "local.mkv")]
+
+
+def test_unsupported_receiver_never_probes_youtube_as_file():
+    receiver = FakeReceiver()
+    owner = headless_owner.HeadlessOwner(port=receiver)
+    reply = owner.handle("play", {"media": ITEM})
+    assert not reply["accepted"] and receiver.calls == []
+    assert owner.snapshot()["playback"]["owner"] is None
+
+
+def test_cast_port_native_load_bypasses_encoder_and_fences_transport(monkeypatch):
+    port = cast_receiver_port.CastReceiverPort("127.0.0.1:8009")
+    current, sent = [status()], []
+    port._device = "tv"
+    monkeypatch.setattr(port, "_connect", lambda: "tv")
+    monkeypatch.setattr(port, "_own_backend", lambda _: lambda *a, **k: current[0])
+    monkeypatch.setattr(yt, "launch", lambda cast, video, read, cancel: read())
+    monkeypatch.setattr(cast_receiver_port.streamer, "ffprobe",
+                        lambda *a, **k: pytest.fail("native video was treated as a file"))
+    monkeypatch.setattr(cast_receiver_port.castctl, "command",
+                        lambda device, *args, **kw: (sent.append((device, *args)) or True, ""))
+    assert port.load(ITEM)
+    assert port.duration_for(ITEM) == 25.0
+    assert port.pause() and port.resume() and port.seek(5.0)
+    current[0] = status(video=OTHER)
+    assert not port.stop()
+    assert sent == [("tv", "pause"), ("tv", "play"), ("tv", "seek", "5.0")]
+    current[0] = status()
+    assert port.stop() and sent[-1] == ("tv", "stop")
+    assert port.duration_for(ITEM) == 0.0
+
+
+def test_native_queue_real_owner_placement_dedup_and_checkpoint(tmp_path, monkeypatch):
+    receiver = NativeReceiver()
+    owner = headless_owner.HeadlessOwner(port=receiver)
+    host = headless_portal.HeadlessPortalHost(owner, cfg={"portal_link_youtube": True}, save=lambda _: None)
+    monkeypatch.setattr(host, "_publish_portal_status", lambda: None)
+    host._portal = SimpleNamespace(server=SimpleNamespace(session_key_active=lambda key: key == "guest"))
+    local = tmp_path / "playing.mkv"
+    local.write_bytes(b"fixture")
+    following = tmp_path / "following.mkv"
+    following.write_bytes(b"fixture")
+    for path in (local, following):
+        assert owner.handle("queue.add", {"media": str(path)})["accepted"]
+    assert owner.handle("play", {"media": str(local)})["accepted"]
+    checkpoint = tmp_path / "private" / "queue.json"
+    def save(item):
+        room_checkpoint.write_checkpoint(checkpoint, host.queue,
+            display_names=host._portal_queue_display_names)
+        return item in host.queue
+    host.on_queue_delivery = save
+    payload = {"url": URL, "title": "Fixture video", "_portal_auth_key": "guest"}
+    assert "Queued next" in host._portal_handle("queue_youtube", payload)
+    assert host.queue == [str(local), ITEM, str(following)]
+    assert "Queued next" in host._portal_handle("queue_youtube", payload)
+    assert host.queue.count(ITEM) == 1
+    assert owner.snapshot()["playback"]["item"] == str(local)
+    restored = room_checkpoint.load_checkpoint(checkpoint)
+    assert restored.items == tuple(host.queue) and dict(restored.display_names)[ITEM] == "Fixture video"
+    row = next(r for r in host._portal_queue_status() if r["id"] == portal_queue_id(ITEM))
+    assert row["source_kind"] == "youtube" and row["title"] == "Fixture video"
+    assert VIDEO not in json.dumps(row)
+    assert host._portal_handle("youtube_watch", {"id": row["id"], "_portal_auth_key": "guest"}) == URL
+    with pytest.raises(portal.PortalRequestError) as denied:
+        host._portal_handle("queue_youtube", {**payload, "_portal_auth_key": "revoked"})
+    assert denied.value.status == 401
+    host.cfg["portal_link_youtube"] = False
+    with pytest.raises(portal.PortalRequestError) as disabled:
+        host._portal_handle("queue_youtube", payload)
+    assert disabled.value.status == 409
+
+
+def test_native_http_admission_without_download_worker():
+    calls, responses = [], []
+    handler = SimpleNamespace(
+        server=SimpleNamespace(youtube_queue_enabled=lambda: True, link_jobs=None,
+                               _session_key=lambda _: "guest",
+                               dispatch=lambda action, payload: calls.append((action, payload)) or "Queued"),
+        _cookie_token=lambda: "cookie",
+        _send=lambda status, body: responses.append((status, body)),
+        _error=lambda status, message: responses.append((status, message)),
+    )
+    portal._Handler._queue_native_youtube(handler, {"url": URL, "request_id": "fixture"})
+    assert calls == [("queue_youtube", {"url": URL, "title": None, "_portal_auth_key": "guest"})]
+    assert responses == [(200, {"ok": True, "message": "Queued"})]
+    handler.server.youtube_queue_enabled = lambda: False
+    portal._Handler._queue_native_youtube(handler, {"url": URL, "request_id": "fixture"})
+    assert len(calls) == 1 and responses[-1][0] == 409
+
+
+def test_failed_youtube_row_offers_native_queue_without_reextracting(room):
+    jobs, _, _ = room
+    _seed(jobs, URL, "failed", "owner")
+    row = jobs.snapshot("guest")[0]
+    result = _run_client(r"""
+(async()=>{
+  renderLinkJobs({link_jobs:CASES,youtube_playback_available:true});
+  paintIncoming();
+  const native=queue.children[0].children[1].children[4];
+  await native.click();
+  console.log(JSON.stringify({visible:!native.hidden,caption:native.textContent,posts}));
+})().catch(error=>{console.error(error);process.exitCode=1});
+""", [row])
+    assert result == {"visible": True, "caption": "Queue for TV",
+                      "posts": [["/api/link-jobs/playback", {"id": row["id"],
+                                                           "request_id": "native-" + row["id"]}]]}

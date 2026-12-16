@@ -378,6 +378,7 @@ class _PortalHTTPServer(ThreadingHTTPServer):
         self.dispatch = dispatch
         self.uploads = uploads
         self.link_jobs = None
+        self.youtube_queue_enabled: Callable[[], bool] | None = None
         self.mesh_acquisition_activity = None
         self.room = room or portal_room.PortalRoom(clock=clock)
         if room_name is not None:  # the saved name; a host without a status publish relies on it (#3148)
@@ -1313,6 +1314,8 @@ class _Handler(BaseHTTPRequestHandler):
         state["activity"] = feed.snapshot()[-25:]
         jobs = self.server.link_jobs
         state["link_capabilities"] = jobs.capabilities() if jobs is not None else {"youtube": False, "magnet": False}
+        native = getattr(self.server, "youtube_queue_enabled", None)
+        state["youtube_playback_available"] = bool("link:acquire" in capabilities and callable(native) and native())
         discovery = jobs if jobs is not None else getattr(self.server, "link_readiness_provider", None)
         state["link_search_available"] = (discovery.search_available() if discovery is not None
                                           and callable(getattr(discovery, "search_available", None))
@@ -1872,19 +1875,61 @@ class _Handler(BaseHTTPRequestHandler):
         """Navigate only to a canonical YouTube watch page after an explicit click."""
         if not self._authorized(path, "GET") or self._throttle("read"):
             return
-        jobs = self.server.link_jobs
-        if jobs is None:
-            return self._error(404, "That YouTube playback link is no longer available.")
+        owner = self.server._session_key(self._cookie_token() or "")
         try:
-            ids = parse_qs(urlsplit(self.path).query, max_num_fields=4).get("id", [])
-            if len(ids) != 1 or not link_acquisition.JOB_ID.fullmatch(ids[0]):
-                return self._error(400, "Invalid download identifier.")
-            url = jobs.watch_url(self.server._session_key(self._cookie_token() or ""), ids[0])
+            fields = parse_qs(urlsplit(self.path).query, max_num_fields=4)
+            ids, queued = fields.get("id", []), fields.get("queue_id", [])
+            if queued and not ids and len(queued) == 1 and re.fullmatch(r"[0-9a-f]{12}", queued[0]):
+                url = self.server.dispatch("youtube_watch", {"id": queued[0], "_portal_auth_key": owner})
+            else:
+                if queued or len(ids) != 1 or not link_acquisition.JOB_ID.fullmatch(ids[0]):
+                    return self._error(400, "Invalid download identifier.")
+                jobs = self.server.link_jobs
+                if jobs is None:
+                    return self._error(404, "That YouTube playback link is no longer available.")
+                url = jobs.watch_url(owner, ids[0])
+            source = link_acquisition.parse_link(url)
+            if source.kind != "youtube":
+                return self._error(404, "That YouTube playback link is no longer available.")
         except link_acquisition.LinkError as exc:
             return self._error(exc.status, exc.message)
+        except PortalRequestError as exc:
+            return self._exception_error(exc)
         except ValueError:
             return self._error(400, "Invalid download identifier.")
-        return self._send(303, b"", extra_headers={"Location": url})
+        return self._send(303, b"", extra_headers={"Location": source.url})
+
+    def _queue_native_youtube(self, body: dict) -> None:
+        native = getattr(self.server, "youtube_queue_enabled", None)
+        if not callable(native) or not native():
+            return self._error(409, "Select a compatible Cast TV and enable YouTube in room settings.")
+        request = body.get("request_id")
+        if not isinstance(request, str) or not link_acquisition.REQUEST_ID.fullmatch(request):
+            return self._error(400, "Submission identifier is invalid.")
+        if ("url" in body) == ("id" in body):
+            return self._error(400, "Choose one YouTube link or failed download.")
+        owner = self.server._session_key(self._cookie_token() or "")
+        jobs, ident = self.server.link_jobs, body.get("id")
+        try:
+            if "id" in body:
+                if jobs is None:
+                    return self._error(404, "That failed download is no longer available.")
+                url = jobs.watch_url(owner, ident)
+            else:
+                url = body.get("url")
+            message = self.server.dispatch("queue_youtube", {
+                "url": url, "title": body.get("title"), "_portal_auth_key": owner})
+        except link_acquisition.LinkError as exc:
+            return self._error(exc.status, exc.message)
+        except PortalRequestError as exc:
+            return self._exception_error(exc)
+        if ident is not None and jobs is not None:
+            # Only retire the failed receipt after the queue owner confirms durability.
+            try:
+                jobs.remove_failed(owner, ident, host=self.server.session_key_is_host(owner))
+            except link_acquisition.LinkError:
+                message += " The old failed download receipt may remain."
+        return self._send(200, {"ok": True, "message": message})
 
     def _survey_read(self, path: str) -> None:
         """Passive site survey, redacted by role (#710)."""
@@ -1984,7 +2029,7 @@ class _Handler(BaseHTTPRequestHandler):
             portal_cover.route(self, "POST", path)
             return
         if (handler_name in {"login", "action", "profile", "room_rename", "room_access", "survey_prefs", "host_receivers", "settings_update", "state_import",
-                             "link_jobs", "link_jobs_cancel", "link_jobs_retry", "link_jobs_remove", "magnet_settings_update",
+                             "link_jobs", "link_jobs_cancel", "link_jobs_retry", "link_jobs_remove", "link_jobs_playback", "magnet_settings_update",
                              "search_youtube", "search_magnets"}
                 or path.startswith("/api/uploads")) and not self._client_compatible():
             return
@@ -2345,6 +2390,8 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"results": results})
             except link_acquisition.LinkError as exc:
                 return self._error(exc.status, exc.message)
+        if handler_name == "link_jobs_playback":
+            return self._queue_native_youtube(body)
         if handler_name in {"link_jobs", "link_jobs_cancel", "link_jobs_retry", "link_jobs_remove"}:
             jobs = self.server.link_jobs
             if jobs is None:

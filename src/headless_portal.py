@@ -19,6 +19,7 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 import cast_first_paint
+import native_youtube
 import encode_pace
 import error_log
 import headless_portal_room
@@ -182,6 +183,8 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
         return state["item"] if state["owner"] == "core" and state["status"] != "idle" else None
 
     def _cast_path(self, path, start: float) -> str | None:
+        if native_youtube.video_id(path) and not getattr(self.owner.bound_port(), "NATIVE_YOUTUBE", False):
+            return "This video needs a compatible Cast TV. Choose one or open it in YouTube."
         reply = self.owner.handle("play", {"media": str(path), "start": start})
         self._publish_portal_status()
         if reply.get("accepted"):
@@ -331,6 +334,7 @@ class HostedPortal:
         if host._save is save_config:
             from config_persistence import confirm_room_name
             self.server.confirm_room_name = confirm_room_name
+        self.server.youtube_queue_enabled = host.youtube_queue_enabled
         self.server.status_peek = host._portal_status.peek
         self.server.status_wait = host._portal_status.wait_newer
         self.server.survey_receivers = host.receivers.discovered  # passive catalogue (#710)

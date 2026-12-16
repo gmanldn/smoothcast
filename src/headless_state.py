@@ -18,6 +18,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import paths
+import native_youtube
 import queue_core
 import room_checkpoint
 
@@ -109,7 +110,8 @@ class QueueCheckpoint:
         # The restored queue is what is on disk now: do not rewrite it unchanged.
         self._room_checkpoint_last = tuple(self.queue)
         self.offer = {"restored": restored, "unavailable": saved.unavailable,
-                      "items": [Path(item).name for item in kept], "error": None}
+                      "items": ["YouTube video" if native_youtube.video_id(item) else Path(item).name
+                                for item in kept], "error": None}
         if rejected:
             self.offer["rejected"] = rejected  # refused by the room: reported, never silent
         if rejected or saved.unavailable:
