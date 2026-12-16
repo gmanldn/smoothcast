@@ -59,7 +59,9 @@ Elegance: simplicity, explicit ownership, bounded work.
 [Design](docs/GRANITE_1.md#elegance-before-optimisation).
 
 Small PRs; skipped checks UNVERIFIED; integrated ≠ qualified. Record baseline
-red; block new regressions. Never launch the real GUI or touch real receivers in tests. Use `scripts/test_gui_isolated.py`; `python3 -m pytest -q tests`. [Granite 1](docs/GRANITE_1.md) · [Testing](docs/agents/testing.md).
+red; block new regressions. Never launch the real GUI or touch real receivers
+in tests. Use `scripts/test_gui_isolated.py`; `python3 -m pytest -q tests`.
+[Granite 1](docs/GRANITE_1.md) · [Testing](docs/agents/testing.md).
 Use [Ponytail](.kilo/skills/ponytail/SKILL.md) and
 [Caveman](.kilo/skills/caveman/SKILL.md) ([efficiency](docs/agents/efficiency.md)).
 One agent/ticket; no subagents. Correctness, safety and evidence override brevity.
