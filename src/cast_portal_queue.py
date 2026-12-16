@@ -413,6 +413,11 @@ class PortalQueueController:
             # Queue-only contributions do not own or mutate the receiver.
             # Accept them while cast preparation is in flight.
             source = "link" if payload.get("_portal_source") == "link" else "upload"
+            if source == "link" and "placement" not in payload and str(path) not in w.queue:
+                # Verified background link delivery has no client revision.
+                # Resolve its relative intent on the serialized queue owner.
+                payload = {**payload, "placement": "next",
+                           "queue_revision": w._portal_observe_queue()}
             position, revision = self._portal_next_position(payload)
             if str(path) not in w.queue:
                 w._portal_note_display_name(path, payload.get("name"))

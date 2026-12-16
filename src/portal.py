@@ -1851,6 +1851,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     _ROUTED_GET = {
         "share_download": lambda self, path: portal_share_http.route(self, "GET", path),
+        "link_jobs_watch": lambda self, path: self._watch_link(path),
         "share_pull_status": lambda self, path: portal_share_http.pull_status(self, path),
         "export_bundle": lambda self, path: self._get_export(),
         "libraries": lambda self, path: portal_library_http.libraries(self),
@@ -1866,6 +1867,24 @@ class _Handler(BaseHTTPRequestHandler):
         "network": lambda self, path: self._pool_read(path),
         "survey": lambda self, path: self._survey_read(path),
     }
+
+    def _watch_link(self, path: str) -> None:
+        """Navigate only to a canonical YouTube watch page after an explicit click."""
+        if not self._authorized(path, "GET") or self._throttle("read"):
+            return
+        jobs = self.server.link_jobs
+        if jobs is None:
+            return self._error(404, "That YouTube playback link is no longer available.")
+        try:
+            ids = parse_qs(urlsplit(self.path).query, max_num_fields=4).get("id", [])
+            if len(ids) != 1 or not link_acquisition.JOB_ID.fullmatch(ids[0]):
+                return self._error(400, "Invalid download identifier.")
+            url = jobs.watch_url(self.server._session_key(self._cookie_token() or ""), ids[0])
+        except link_acquisition.LinkError as exc:
+            return self._error(exc.status, exc.message)
+        except ValueError:
+            return self._error(400, "Invalid download identifier.")
+        return self._send(303, b"", extra_headers={"Location": url})
 
     def _survey_read(self, path: str) -> None:
         """Passive site survey, redacted by role (#710)."""

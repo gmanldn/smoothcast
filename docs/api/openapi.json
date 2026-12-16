@@ -1625,6 +1625,52 @@
         ]
       }
     },
+    "/api/link-jobs/watch": {
+      "get": {
+        "parameters": [
+          {
+            "description": "Opaque acquisition receipt",
+            "in": "query",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "303": {
+            "description": "Official YouTube watch page",
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Open the official YouTube player for a failed acquisition",
+        "tags": [
+          "acquisition"
+        ]
+      }
+    },
     "/api/login": {
       "post": {
         "requestBody": {

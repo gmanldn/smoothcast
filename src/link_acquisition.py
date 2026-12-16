@@ -1899,6 +1899,20 @@ class LinkJobs:
             pass
         return None
 
+    def watch_url(self, owner: str, job_id: object) -> str:
+        """Explicit official-player handoff; never reveal sources in room snapshots."""
+        if not self.owner_active(owner):
+            raise LinkError(401, guest_messages.ACCESS_REMOVED)
+        with self._lock:
+            job = self._jobs.get(job_id) if isinstance(job_id, str) else None
+            if (self._closed or job is None or job.stage != "failed"
+                    or job.source.kind != "youtube" or not VIDEO_ID.fullmatch(job.source.identity)):
+                raise LinkError(404, "That YouTube playback link is no longer available.")
+            latest = next(j for j in reversed(self._jobs.values()) if j.source == job.source)
+            if latest.id != job.id:
+                raise LinkError(404, "That YouTube playback link is no longer available.")
+            return job.source.url
+
     def snapshot(self, owner=None, *, host: bool = False):
         # Checked outside _lock: the session authority has its own lock.
         adopter = isinstance(owner, str) and bool(owner) and bool(self.owner_active(owner))
@@ -1915,7 +1929,9 @@ class LinkJobs:
                      "can_cancel": adopter and bool(j.owner) and j.owner == owner and j.stage not in TERMINAL | {"queueing"},
                      "can_retry": adopter and ((j.owner == owner and j.stage in {"failed", "cancelled"})
                                                or _adoptable(j) or self._shared_failed(j)),
-                     "can_remove": adopter and self._shared_failed(j)}
+                     "can_remove": adopter and self._shared_failed(j),
+                     "can_watch": adopter and not self._closed and j.stage == "failed"
+                     and j.source.kind == "youtube" and latest_by_source[j.source] == j.id}
                     for j in self._jobs.values()]
 
     def revision(self):
