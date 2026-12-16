@@ -8,6 +8,8 @@ CSS = r"""/* The tagline is a sibling of the unchanged wordmark/version group. I
 @media(max-width:360px){#appBar .site-tagline{margin-inline-start:0}}
 /* On phones the wordmark group may shrink so the tagline never pushes the page wider than the viewport. */
 @media(max-width:560px){#appBar .brand-text{flex-shrink:1;min-width:0}}
+/* A two-line version at 361 px must still fit inside the bar (#7621). */
+@media(max-width:560px){#appBar .brand .sc-version{line-height:1.05}}
 /* Keep the visible now-playing control on its own row on narrow screens
    when there are no update/transfer controls competing for that row. */
 @media(max-width:760px){
@@ -22,6 +24,15 @@ CSS = r"""/* The tagline is a sibling of the unchanged wordmark/version group. I
  #appBar .site-tagline{min-width:min-content;overflow-wrap:normal}
  #appBar #barNow{flex:1 1 0;min-width:48px}
  #appBar #updateBtn{flex-shrink:0}
+}
+/* Between the phone and wide-desktop layouts the tagline plus Update and Transfers do not fit on one
+   row (#7621): move the status controls to a second row, as phones do, until 960 px. */
+@media(min-width:761px) and (max-width:960px){
+ :root:has(#appBar #updateBtn:not([hidden]),#appBar #barTransfers:not([hidden])){--bar-h:112px}
+ #appBar:has(#updateBtn:not([hidden]),#barTransfers:not([hidden])){flex-wrap:wrap;align-content:center;row-gap:4px}
+ #appBar:has(#updateBtn:not([hidden]),#barTransfers:not([hidden])) .brand{flex:1 1 calc(100% - 56px);margin-right:0}
+ #appBar:has(#updateBtn:not([hidden]),#barTransfers:not([hidden])) #barTransfers{order:4}
+ #appBar:has(#updateBtn:not([hidden]),#barTransfers:not([hidden])) #updateBtn{order:5}
 }
 /* Static pane headings receive programmatic focus; real controls keep their focus rings. */
 #dashboard :is(#homePanel #homeHeading,#queueHeading,#mediaHeading,#audioHeading,#videoHeading,#peopleHeading,#findHeading,#meshTitle,#roomSettingsHeading,#screensPanelHeading):focus{outline:none}
