@@ -745,7 +745,10 @@ def test_global_transfer_badge_persists_on_other_blades(width, tmp_path):
 def test_active_queue_details_expand_and_accepted_rows_are_compact(width):
     from playwright.sync_api import sync_playwright, expect
 
-    rig = PortalRig(queue=[{"id": "accepted", "title": "Accepted film", "media_kind": "video", "duration": 90}])
+    rig = PortalRig(queue=[
+        {"id": "accepted", "title": "Accepted film", "media_kind": "video", "duration": 90},
+        {"id": "neighbour", "title": "Neighbour film", "media_kind": "video", "duration": 90},
+    ])
     rig.server.pin_required = False
     try:
         with sync_playwright() as pw:
@@ -763,6 +766,10 @@ def test_active_queue_details_expand_and_accepted_rows_are_compact(width):
                 details = accepted.locator(".queue-row-inspect")
                 expect(details).to_be_hidden()
                 compact = accepted.bounding_box()["height"]
+                neighbour = page.locator('#queue [data-queue-id="neighbour"]')
+                neighbour_details = neighbour.locator(".queue-row-inspect")
+                expect(neighbour_details).to_be_hidden()
+                neighbour_compact = neighbour.bounding_box()["height"]
                 accepted.focus()
                 expect(details).to_be_visible()
                 assert accepted.bounding_box()["height"] > compact
@@ -770,8 +777,34 @@ def test_active_queue_details_expand_and_accepted_rows_are_compact(width):
                 expect(details).to_be_hidden()
                 accepted.hover()
                 expect(details).to_be_visible()
+                expect(details).to_contain_text("Type")
+                expect(details).to_contain_text("Length")
+                expect(details).to_contain_text("Source")
+                expect(details).to_contain_text("Preparation")
+                assert accepted.bounding_box()["height"] > compact
+                expect(neighbour_details).to_be_hidden()
+                assert abs(neighbour.bounding_box()["height"] - neighbour_compact) <= 1
+                # The detail is part of the row, not a transient tooltip.
+                details.hover()
+                expect(details).to_be_visible()
+                expect(accepted).to_have_attribute("data-expanded", "false")
                 page.mouse.move(0, 0)
                 expect(details).to_be_hidden()
+                assert abs(accepted.bounding_box()["height"] - compact) <= 1
+                # Moving to a different row transfers disclosure, not selection.
+                neighbour.hover()
+                expect(neighbour_details).to_be_visible()
+                expect(details).to_be_hidden()
+                assert neighbour.bounding_box()["height"] > neighbour_compact
+                page.mouse.move(0, 0)
+                expect(neighbour_details).to_be_hidden()
+                assert abs(neighbour.bounding_box()["height"] - neighbour_compact) <= 1
+                accepted.locator('[data-queue-action="play"]').focus()
+                expect(details).to_be_visible()
+                expect(neighbour_details).to_be_hidden()
+                page.locator("#queueHeading").focus()
+                expect(details).to_be_hidden()
+                assert abs(accepted.bounding_box()["height"] - compact) <= 1
                 page.evaluate("""() => renderRoomTransfers({room_transfers:[{id:'transfer', title:'Incoming clip', stage:'receiving', received:5000000, committed:4000000, size:10000000, media_kind:'video', intent:'queue'}]})""")
                 active = page.locator('#queue [data-incoming-id="stransfer"]')
                 # Render and read in one step: a host poll re-render between separate expects
