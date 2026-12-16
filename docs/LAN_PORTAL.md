@@ -262,7 +262,16 @@ video or BitTorrent v1 magnet, confirm their authority to acquire the media,
 and watch the acquisition in the same room feed as other guests. The network
 view shows the room host's active jobs as well. Pending acquisition is not
 playback: the ordinary queue changes only after the host validates the complete
-file and accepts the queue operation. The current receiver is never taken over.
+file and accepts the queue operation. A newly verified link is inserted immediately
+after the current queued item (or first when the current item is not queued),
+using the live owner revision. The current receiver is never taken over.
+Pending and failed YouTube acquisitions are displayed below committed Up Next
+items. If acquisition fails, an authenticated participant can explicitly choose
+**Open in YouTube** to navigate to the official watch page on their device,
+including any adverts. This is not room playback or automatic queue advance.
+The status feed still contains no source identity or URL; the explicit
+handoff resolves an opaque failed-job receipt and returns a no-store redirect.
+Automatic official-player playback on the selected receiver remains #7789.
 
 The initial executor is the **room host**, not a randomly chosen mesh node.
 One active worker and at most four outstanding jobs per room; the same

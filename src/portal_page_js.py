@@ -1355,7 +1355,8 @@ function paintIncoming(){
       rate:job.rate,elapsed:job.elapsed,kind:job.kind,source:job.executor||"Room host",
       note:job.error?type+" · "+job.error:type+" download",
       cancel:verb?{kind:"link",id:String(job.id),verb}:null,cancelling:!!job.cancelling,
-      remove:job.stage==="failed"&&job.can_remove?{kind:"link",id:String(job.id),verb:"remove"}:null});
+      remove:job.stage==="failed"&&job.can_remove?{kind:"link",id:String(job.id),verb:"remove"}:null,
+      watch:job.kind==="youtube"&&job.stage==="failed"&&job.can_watch===true&&/^[0-9a-f]{24}$/.test(String(job.id))?String(job.id):null});
     if(job.queueStatus)rows[rows.length-1].status=job.queueStatus;
     if(job.queueAction)rows[rows.length-1].cancel={kind:"link",id:String(job.id),verb:job.queueAction.verb,label:job.queueAction.label};
   }
@@ -1388,6 +1389,9 @@ function paintIncoming(){
     const copy=count?count+" pending item"+(count===1?"":"s")+(attention?" · Needs attention":" · Progress below"):"No pending items";
     if(summary.textContent!==copy)summary.textContent=copy;
   }
+  // YouTube acquisition is not a playable queue item. Keep it below committed
+  // Up Next rows until the owner has accepted the verified file.
+  rows.sort((a,b)=>Number(a.kind==="youtube")-Number(b.kind==="youtube"));
   const old=new Map(Array.from(q.querySelectorAll(":scope > li.pinned"),li=>[li.dataset.incomingId,li]));
   const empty=q.querySelector(":scope > li.empty");
   if(empty&&empty.hidden!==(rows.length>0))empty.hidden=rows.length>0;
@@ -1406,13 +1410,23 @@ function paintIncoming(){
       });
       const remove=document.createElement("button");remove.type="button";remove.className="secondary tiny";remove.hidden=true;
       remove.addEventListener("click",()=>{if(li._remove&&!remove.disabled)return actOnQueueLink(li._remove)});
-      side.append(chip,stop,remove);
+      const watch=document.createElement("a");watch.className="secondary tiny";watch.hidden=true;
+      watch.target="_blank";watch.rel="noopener noreferrer";watch.textContent="Open in YouTube";
+      watch.title="Open the official YouTube player on this device, including any adverts. This does not cast to the room.";
+      side.append(chip,stop,remove,watch);
       const inspect=document.createElement("div");inspect.className="queue-row-inspect";
       li.append(text,side,document.createElement("progress"),inspect);li.tabIndex=0;
     }
     old.delete(row.id);
     const [text,side,meter,inspect]=li.children,chip=side.firstChild;
     li.dataset.expanded="true";
+    li.dataset.linkTail=row.kind==="youtube"?"1":"0";
+    const watch=side.children[3];
+    watch.hidden=!row.watch;
+    if(row.watch){
+      watch.href="/api/link-jobs/watch?id="+row.watch;
+      watch.setAttribute("aria-label","Open "+row.title+" in YouTube on this device");
+    }else watch.removeAttribute("href");
     const upload=row.cls==="incoming",known=Number.isFinite(row.received)&&row.received>=0&&row.size>0&&row.received<=row.size,pct=known?Math.floor(row.received*100/row.size):null;
     const byteProgress=upload&&["receiving","buffering","paused","retry","downloading","copying"].includes(row.stage);
     const label=upload?(row.status||INCOMING_CHIPS[row.stage]||"Waiting")+(byteProgress&&pct!==null?" "+pct+"%":""):(NOW_CHIPS[row.stage]||"Playing");
@@ -1458,7 +1472,10 @@ function paintIncoming(){
     meter.hidden=upload?!byteProgress&&row.stage!=="resolving":!(total>0);
     if(total>0&&Number.isFinite(value)&&value>=0&&value<=total){if(meter.max!==total)meter.max=total;if(!meter.hasAttribute("value")||meter.value!==value)meter.value=value}
     else if(meter.hasAttribute("value"))meter.removeAttribute("value");
-    const current=q.children[index]||null;
+    const firstTail=rows.findIndex(r=>r.kind==="youtube");
+    const position=row.kind==="youtube"
+      ?Array.from(q.children).filter(node=>node.dataset.linkTail!=="1").length+index-firstTail:index;
+    const current=q.children[position]||null;
     if(current!==li)q.insertBefore(li,current);
   });
   for(const li of old.values())li.remove();
