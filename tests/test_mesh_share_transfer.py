@@ -255,6 +255,7 @@ def test_two_node_share_rpc_pulls_and_registers_verified_pool_entry(tmp_path):
         entry = next(row for row in dest_server.share_ledger.entries()
                      if row["name"] == "bundle.tar")
         assert entry["peer_received"] is True
+        assert source_server.share_ledger.entries()[0]["issued_to"] == [dest_node]
         assert (tmp_path / "destination" / f"{entry['storage_upload_id']}.tar").read_bytes() == payload
         assert not source._tickets
     finally:
