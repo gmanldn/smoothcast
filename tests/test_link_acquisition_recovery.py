@@ -617,6 +617,7 @@ def test_queue_status_and_mutation_share_the_live_guest_capability_policy(tmp_pa
     try:
         guest, csrf, _ = rig.server.create_session("Guest", is_host=False)
         host, _, _ = rig.server.create_session("Host", is_host=True)
+        rig.server._sessions[rig.server._session_key(host)].is_host = True  # as the login path does
         guest_cookie, host_cookie = ("sc_portal_session=" + token for token in (guest, host))
         origin = "http://" + rig.host
         for preset in ("house_guest", "view_only", "house_guest"):
