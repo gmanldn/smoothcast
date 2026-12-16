@@ -471,3 +471,68 @@ def test_fakecast_hls_evidence_belongs_only_to_current_load(monkeypatch, transit
         else:
             assert not receiver.media_fetch_results and len(receiver.media_fetch_errors) == 1
             assert sent[-1]["type"] == "LOAD_FAILED"
+
+
+def test_virtual_cast_command_jitter_replays_independent_bounded_streams(monkeypatch):
+    from types import SimpleNamespace
+    from fakecast import receiver as module
+
+    def trace(seed, interleave=False):
+        receiver = module.FakeCastReceiver()
+        receiver.jitter_commands(seed=seed, max_ms=20)
+        waits = []
+        monkeypatch.setattr(receiver._stopped, "wait", lambda seconds: waits.append(seconds) or False)
+        monkeypatch.setattr(receiver, "_receiver_command", lambda *args: None)
+        monkeypatch.setattr(receiver, "_send", lambda *args: None)
+        values = []
+        for _ in range(16):
+            if interleave:
+                receiver._handle(None, SimpleNamespace(namespace=module.NS_HEARTBEAT), {"type": "PING"})
+            waits.clear()
+            receiver._handle(None, SimpleNamespace(namespace=module.NS_RECEIVER), {"type": "GET_STATUS"})
+            values.append(waits[0] if waits else 0.0)
+        return values
+
+    baseline = trace(7)
+    assert all(0 <= delay <= 0.020 for delay in baseline)
+    assert len(set(baseline)) > 1
+    assert baseline == trace(7) == trace(7, interleave=True)
+    assert baseline != trace(29)
+
+
+def test_virtual_cast_jitter_is_opt_in_overridable_and_interruptible(monkeypatch):
+    from types import SimpleNamespace
+    from fakecast import receiver as module
+
+    receiver = module.FakeCastReceiver()
+    request = SimpleNamespace(namespace=module.NS_MEDIA)
+    waits, dispatched = [], []
+    monkeypatch.setattr(receiver._stopped, "wait", lambda seconds: waits.append(seconds) or False)
+    monkeypatch.setattr(receiver, "_media_command", lambda c, r, data: dispatched.append(data["type"]))
+    receiver._handle(None, request, {"type": "PLAY"})
+    assert not waits and dispatched == ["PLAY"]
+    receiver.jitter_commands(seed=7, max_ms=50)
+    receiver.delay_command("PLAY", 0.0)
+    receiver._handle(None, request, {"type": "PLAY"})
+    receiver._handle(None, request, {"type": "UNKNOWN"})
+    assert not waits and dispatched == ["PLAY", "PLAY", "UNKNOWN"]
+    receiver.delay_command("PLAY", 0.012)
+    receiver._handle(None, request, {"type": "PLAY"})
+    assert waits == [0.012] and dispatched[-1] == "PLAY"
+    monkeypatch.setattr(receiver._stopped, "wait", lambda seconds: True)
+    receiver._handle(None, request, {"type": "PLAY"})
+    assert len(dispatched) == 4  # interrupted wait did not dispatch a command
+    receiver.command_delays.clear()
+    receiver.jitter_commands(seed=7, max_ms=0)
+    receiver._handle(None, request, {"type": "PLAY"})
+    assert len(dispatched) == 5
+
+
+@pytest.mark.parametrize("seed,max_ms", [(-1, 20), (2**64, 20), (True, 20),
+                                         (1, -1), (1, 51), (1, 1.5), (1, True)])
+def test_virtual_cast_jitter_rejects_unbounded_or_malformed_configuration(seed, max_ms):
+    from fakecast import FakeCastReceiver
+
+    receiver = FakeCastReceiver()
+    with pytest.raises(ValueError, match="jitter"):
+        receiver.jitter_commands(seed=seed, max_ms=max_ms)

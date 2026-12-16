@@ -22,8 +22,15 @@ def wait_for(predicate, timeout: float = 3.0) -> bool:
     return bool(predicate())
 
 
-def test_receiver_accepts_tls_castv2_and_answers_backend_cast_command():
+@pytest.mark.parametrize("jitter_seed", [
+    pytest.param(None, id="baseline"),
+    pytest.param(7, id="jitter-seed-7"),
+    pytest.param(29, id="jitter-seed-29"),
+])
+def test_receiver_accepts_tls_castv2_and_answers_backend_cast_command(jitter_seed):
     with FakeCastReceiver() as receiver:
+        if jitter_seed is not None:
+            receiver.jitter_commands(seed=jitter_seed, max_ms=20)
         cast = pychromecast.get_chromecast_from_host(
             (
                 receiver.host,
