@@ -606,7 +606,8 @@ def minor_admission_repo(tmp_path, monkeypatch):
     "valid", "missing", "bad-json", "duplicate", "wrong-base", "wrong-head",
     "wrong-candidate", "wrong-tag", "wrong-nonce", "missing-qualification",
     "expired", "remote-base", "remote-head", "remote-tag", "remote-lease",
-    "wrong-branch", "injected-tree", "changed-during-verification",
+    "wrong-branch", "injected-tree", "changed-during-verification", "lease-float",
+    "expiry-during-verification",
 ])
 def test_authenticated_minor_admission_uses_live_exact_refs(minor_admission_repo, monkeypatch, case):
     import json
@@ -640,12 +641,21 @@ def test_authenticated_minor_admission_uses_live_exact_refs(minor_admission_repo
         git("commit", "-q", "--amend", "--no-edit")
         head = receipt["head"] = git("rev-parse", "HEAD")
         git("push", "-q", "origin", f"+{head}:refs/heads/release/v2.8.0")
-    elif case == "changed-during-verification":
+    elif case == "lease-float":
+        lease = git("commit-tree", git("mktree", data=""), "-m",
+                    json.dumps({"holder": "promotion:" + receipt["request_id"],
+                                "expires": float(receipt["lease_expires"])}))
+        git("push", "-q", "origin", f"+{lease}:refs/sc-integration/lease")
+        receipt["lease_sha"] = lease
+    elif case in {"changed-during-verification", "expiry-during-verification"}:
         original = admission.verify_structure
 
         def changed(*args, **kwargs):
             result = original(*args, **kwargs)
-            git("push", "-q", "origin", f"+{merge}:refs/sc-integration/lease")
+            if case == "changed-during-verification":
+                git("push", "-q", "origin", f"+{merge}:refs/sc-integration/lease")
+            else:
+                monkeypatch.setattr(admission, "MIN_BUDGET", 121)
             return result
 
         monkeypatch.setattr(admission, "verify_structure", changed)
