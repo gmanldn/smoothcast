@@ -22,6 +22,7 @@ def test_portable_job_is_bounded_without_skipping_py310_or_py313():
     assert "GITHUB_RUN_ATTEMPT" in job
     assert "overwrite: true" in job
     assert "python-version: ${{ fromJSON(inputs.skip_native_suite && '[\"3.10\"]' || " \
+           "needs.scope.outputs.candidate == 'true' && '[\"3.10\"]' || " \
            "'[\"3.10\", \"3.13\"]') }}" in job
     assert "python -m pytest -q tests" in job
     # xdist runs the whole suite in parallel; keep both matrix legs and coverage

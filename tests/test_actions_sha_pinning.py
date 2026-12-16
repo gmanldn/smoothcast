@@ -97,3 +97,57 @@ def test_dependabot_groups_codeql_init_and_analyze():
     config = (ROOT / ".github" / "dependabot.yml").read_text(encoding="utf-8")
     actions = config.split("package-ecosystem: github-actions", 1)[1]
     assert re.search(r'(?m)^    groups:\n      codeql:\n        patterns:\n          - "github/codeql-action\*"\s*$', actions)
+
+
+# CI2 #7834: candidate evidence must never silently use the workflow revision.
+def test_candidate_verify_routes_every_checkout_and_keeps_read_only_authority():
+    import yaml
+    flow = yaml.safe_load((WORKFLOWS / "verify.yml").read_text(encoding="utf-8"))
+    assert flow["permissions"] == {"contents": "read"}
+    jobs = flow["jobs"]
+    scope = jobs["scope"]
+    assert scope["outputs"]["revision"] == "${{ steps.scope.outputs.revision }}"
+    scope_run = next(s["run"] for s in scope["steps"] if s.get("id") == "scope")
+    assert "python3 scripts/ci/candidate_verify.py" in scope_run
+    assert "refs/heads/develop" in scope_run and "workflow_dispatch" in scope_run
+    for name, job in jobs.items():
+        if name == "scope":
+            continue
+        assert "scope" in job["needs"], name
+        checkout = next(s for s in job["steps"] if s.get("uses", "").startswith("actions/checkout@"))
+        assert checkout["with"]["ref"] == "${{ needs.scope.outputs.revision }}", name
+        assert checkout["with"]["persist-credentials"] is False, name
+    assert jobs["candidate-native"]["strategy"]["matrix"]["os"] == ["ubuntu-24.04", "macos-15", "windows-2025"]
+    assert jobs["browser-shards"]["strategy"]["matrix"]["shard"] == list(range(1, 9))
+    assert jobs["browser-journeys"]["needs"] == ["scope", "browser-shards"]
+
+
+def test_candidate_verify_refuses_changed_and_lightweight_tag(monkeypatch):
+    import importlib.util
+    import pytest
+    spec = importlib.util.spec_from_file_location("candidate_verify", ROOT / "scripts/ci/candidate_verify.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    candidate, tag_object, tag = "a" * 40, "b" * 40, "v2.8.0"
+    ref = "refs/tags/" + tag
+    remote = f"{tag_object}\t{ref}\n{candidate}\t{ref}^{{}}"
+    answers = {
+        ("ls-remote", "--exit-code", "origin", ref, ref + "^{}"): remote,
+        ("fetch", "--no-tags", "--no-recurse-submodules", "origin", ref): "",
+        ("rev-parse", "FETCH_HEAD"): tag_object,
+        ("cat-file", "-t", tag_object): "tag",
+        ("cat-file", "-p", tag_object): f"object {candidate}\ntype commit\ntag {tag}",
+        ("rev-parse", tag_object + "^{commit}"): candidate,
+    }
+    module.verify(candidate, tag, tag_object, lambda *args: answers[args])
+    answers["cat-file", "-t", tag_object] = "commit"
+    with pytest.raises(ValueError, match="not annotated"):
+        module.verify(candidate, tag, tag_object, lambda *args: answers[args])
+    answers["cat-file", "-t", tag_object] = "tag"
+    reads = iter([remote, remote.replace(candidate, "c" * 40)])
+    def changed(*args):
+        return next(reads) if args[0] == "ls-remote" else answers[args]
+    with pytest.raises(ValueError, match="changed or is missing"):
+        module.verify(candidate, tag, tag_object, changed)
+    with pytest.raises(ValueError, match="invalid"):
+        module.verify(candidate, "../bad", tag_object, lambda *args: pytest.fail("unexpected Git access"))
