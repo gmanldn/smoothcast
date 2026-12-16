@@ -1283,7 +1283,8 @@ class _Handler(BaseHTTPRequestHandler):
                 item["transfer_receipt"] = receipts[item["id"]]
         state["room"] = self.server.room.snapshot(participant_id)
         state["room"]["can_rename"] = host
-        state["room"]["can_manage_receivers"] = "room:write" in self.server.participant_capabilities(participant_id, host=host)
+        capabilities = self.server.participant_capabilities(participant_id, host=host)
+        state["room"]["can_manage_receivers"] = "room:write" in capabilities
         # Role only (#708): which people are the host computer's own browser, never an address.
         host_ids = self.server.host_participant_ids()
         for person in state["room"].get("participants", []):
@@ -1314,7 +1315,8 @@ class _Handler(BaseHTTPRequestHandler):
                        "isolation": bool(provider.launcher)}
                 for kind in ("youtube", "magnet")
             }
-        state["link_jobs"] = jobs.snapshot(self.server._session_key(self._cookie_token() or ""), host=self.server.session_is_host(self._cookie_token())) if jobs is not None else []
+        state["link_jobs"] = portal_queue_http.acquisition_rows(
+            jobs, self.server._session_key(self._cookie_token() or ""), capabilities, host=host)
         activity = getattr(self.server, "mesh_acquisition_activity", None)
         state["mesh_link_activity"] = (activity.snapshot() if activity is not None else
                                        {"available": False, "nodes": [], "omitted_jobs": 0})

@@ -74,3 +74,10 @@ def dispatch_queue_edit(host: PortalHost, participant_id: str, action: str,
         participant_id, body, session_key=session_key)
     return QueueReply(status, message, body.get("queue_command_id"), conflict=status == 409,
                       error_code="room.queue_item_gone" if status == 404 and action != "queue_clear" else None)
+
+
+def acquisition_rows(jobs, session_key: str | None, capabilities: set[str], *, host: bool = False) -> list[dict]:
+    """Project readable receipts without advertising mutations a guest cannot perform."""
+    if jobs is None:
+        return []
+    return jobs.snapshot(session_key if "link:acquire" in capabilities else None, host=host)
