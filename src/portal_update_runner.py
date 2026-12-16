@@ -154,6 +154,7 @@ def build_runner(cfg: dict, *, root: Path, busy: Callable[[], bool],
 
 
 WATCHING_STATES = frozenset({"loading", "playing", "paused", "buffering"})
+IDLE_SCREEN_STATES = frozenset({"idle", "ended", "error"})
 
 
 def room_viewers_active(server) -> bool:
@@ -162,10 +163,11 @@ def room_viewers_active(server) -> bool:
     A room screen says so itself (a paused screen is still somebody's film). Browser
     playback and a mesh peer's read have no such report, so the stream itself is the
     evidence. Unknown or unreadable evidence counts as watching: never restart on a guess."""
-    screens = getattr(server, "screens", None)
     try:
+        screens = getattr(server, "screens", None)
         rows = screens.snapshot() if screens is not None else []
-        if any(not isinstance(row, dict) or row.get("state") in WATCHING_STATES for row in rows):
+        if not isinstance(rows, list) or any(
+                not isinstance(row, dict) or row.get("state") not in IDLE_SCREEN_STATES for row in rows):
             return True
         return media_activity.shared.busy() is not False
     except Exception:  # noqa: BLE001 - unknown activity must not permit a restart
@@ -182,16 +184,20 @@ def room_transfers_active(server) -> bool:
         return True
     try:
         jobs = getattr(server, "link_jobs", None)
-        if jobs is not None and any(row.get("stage") not in link_acquisition.TERMINAL
-                                    for row in jobs.snapshot()):
-            return True
+        if jobs is not None:
+            rows = jobs.snapshot()
+            if not isinstance(rows, list) or any(row.get("stage") not in link_acquisition.TERMINAL for row in rows):
+                return True
         uploads = getattr(server, "uploads", None)
         if uploads is None:
             return False
-        if uploads.transfers_active():
+        if uploads.transfers_active() is not False:
             return True
         pending = getattr(uploads, "room_transfers", None)
-        return bool(pending is not None and pending())
+        if pending is None:
+            return False
+        rows = pending()
+        return not isinstance(rows, list) or bool(rows)
     except Exception:  # noqa: BLE001 - unreadable transfer evidence must never read as idle
         return True
 
@@ -212,10 +218,10 @@ def attach_daemon(hosted, owner, stop, env, *, root=None, build=None):
         def busy():
             # External observation does not own receiver playback. Shutdown
             # stops only the room owner's dispatched LOAD.
-            return owner.update_busy() or room_transfers_active(hosted.server)
+            return owner.update_busy() is not False or room_transfers_active(hosted.server)
 
         def quit_when_idle():
-            if busy() or not owner.reserve_idle_update_shutdown():
+            if busy() or owner.reserve_idle_update_shutdown() is not True:
                 raise RuntimeError("Playback started or owner is busy")
             stop.set()
 
