@@ -193,9 +193,11 @@ class PortalQueueController:
         for path in visible:
             name = display_names.get(path)
             if native_youtube.video_id(path) is not None:
+                metadata = getattr(w, "_youtube_metadata", None)
+                facts = metadata.view(path) if metadata is not None else {}
                 rows.append({"id": portal_queue_id(path), "title": up_next_title(path, None, name),
                              "duration": 0.0, "media_kind": "video", **provenance.get(path, {}),
-                             "source_kind": "youtube"})
+                             **facts, "source_kind": "youtube"})
                 continue
             # The desktop-installed controller never stats files on GTK.
             # The synchronous fallback is for headless tools/tests only.

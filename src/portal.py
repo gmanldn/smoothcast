@@ -1855,6 +1855,7 @@ class _Handler(BaseHTTPRequestHandler):
     _ROUTED_GET = {
         "share_download": lambda self, path: portal_share_http.route(self, "GET", path),
         "link_jobs_watch": lambda self, path: self._watch_link(path),
+        "youtube_queue_image": lambda self, path: self._youtube_queue_image(path),
         "share_pull_status": lambda self, path: portal_share_http.pull_status(self, path),
         "export_bundle": lambda self, path: self._get_export(),
         "libraries": lambda self, path: portal_library_http.libraries(self),
@@ -1870,6 +1871,24 @@ class _Handler(BaseHTTPRequestHandler):
         "network": lambda self, path: self._pool_read(path),
         "survey": lambda self, path: self._survey_read(path),
     }
+
+    def _youtube_queue_image(self, path: str) -> None:
+        """Serve prepared image bytes only, never accept a remote URL from a client."""
+        if not self._authorized(path, "GET") or self._throttle("read"):
+            return
+        try:
+            fields = parse_qs(urlsplit(self.path).query, max_num_fields=4)
+        except ValueError:
+            return self._error(400, "Invalid queue artwork identity.")
+        ids, tokens = fields.get("id", []), fields.get("v", [])
+        if (len(ids) != 1 or len(tokens) != 1 or not re.fullmatch(r"[0-9a-f]{12}", ids[0])
+                or not re.fullmatch(r"[0-9a-f]{16}", tokens[0])):
+            return self._error(400, "Invalid queue artwork identity.")
+        lookup = getattr(self.server, "youtube_queue_image", None)
+        art = lookup(ids[0], tokens[0]) if callable(lookup) else None
+        if art is None:
+            return self._error(404, "Queue artwork is no longer available.")
+        return self._send(200, art.data, content_type=art.mime)
 
     def _watch_link(self, path: str) -> None:
         """Navigate only to a canonical YouTube watch page after an explicit click."""
@@ -2387,6 +2406,9 @@ class _Handler(BaseHTTPRequestHandler):
                            else search(body.get("q"), cancelled))
                 if cancelled():
                     raise link_acquisition.LinkError(403, guest_messages.ACCESS_REMOVED)
+                seed = getattr(self.server, "youtube_metadata_seed", None)
+                if handler_name == "search_youtube" and callable(seed):
+                    seed(results)
                 return self._send(200, {"results": results})
             except link_acquisition.LinkError as exc:
                 return self._error(exc.status, exc.message)

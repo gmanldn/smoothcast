@@ -717,7 +717,7 @@ function renderQueue(items,revision=queueRevision){
   const playingIndex=queuePlayingId===null?-1:rows.findIndex(item=>String(item.id)===queuePlayingId),upNextIndex=playingIndex+1;
   const playbackState=queue.dataset?.playbackState||"";
   const key=queueLimit+"|"+playingIndex+"|"+playbackState+JSON.stringify(rows.map(item=>[
-    item.id,item.title,item.duration,item.votes,item.voted,item.contributor,item.source_kind,item.media_kind,item.crawl&&item.crawl.state,item.transfer_receipt,
+    item.id,item.title,item.duration,item.votes,item.voted,item.contributor,item.source_kind,item.media_kind,item.crawl&&item.crawl.state,item.transfer_receipt,item.channel,item.thumbnail,
   ]));
   if(key===queueRenderKey){announceQueueMove();return}
   const focused=document.activeElement;
@@ -776,12 +776,33 @@ function renderQueue(items,revision=queueRevision){
     titleNode.dataset.queueDrag="1";
     titleNode.draggable=true;
     titleNode.title="Drag this title to reorder Up Next, or use Move up and Move down. "+itemTitle;
-    set(li.children[0].children[1],"textContent",[item.votes?"▲ "+item.votes+" vote"+(item.votes===1?"":"s"):"",mediaKindLabel(item.media_kind),
+    const thumbToken=item.source_kind==="youtube"&&/^[0-9a-f]{12}$/.test(id)&&
+      typeof item.thumbnail==="string"&&/^[0-9a-f]{16}$/.test(item.thumbnail)?item.thumbnail:null;
+    const text=li.children[0];
+    let thumbnail=text.children[5];
+    if(thumbToken){
+      if(!thumbnail){
+        thumbnail=document.createElement("img");thumbnail.className="queue-thumbnail";
+        thumbnail.alt="";thumbnail.loading="lazy";thumbnail.decoding="async";
+        thumbnail.width=64;thumbnail.height=36;
+        thumbnail.addEventListener("error",()=>{thumbnail.hidden=true;li.dataset.hasThumbnail="false"});
+        text.append(thumbnail);
+      }
+      if(thumbnail.dataset.token!==thumbToken){
+        thumbnail.dataset.token=thumbToken;
+        thumbnail.hidden=false;li.dataset.hasThumbnail="true";
+        thumbnail.src="/api/link-jobs/thumbnail?id="+id+"&v="+thumbToken;
+      }
+    }else if(thumbnail){
+      thumbnail.remove();li.dataset.hasThumbnail="false";
+    }
+    set(li.children[0].children[1],"textContent",[item.channel,item.votes?"▲ "+item.votes+" vote"+(item.votes===1?"":"s"):"",mediaKindLabel(item.media_kind),
       item.duration?clock(item.duration):"",item.crawl&&item.crawl.state==="ready"?"Ready":item.crawl&&["indexing","waiting","queued"].includes(item.crawl.state)?"Indexing":"",
       item.contributor?"Added by "+item.contributor:"",
       {upload:"File upload",library:"Shared library",link:"Link download",local:"Local media",youtube:"YouTube player"}[item.source_kind]||""].filter(Boolean).join(" · "));
     const playing=index===playingIndex;
     const facts=[["Type",mediaKindLabel(item.media_kind)||"Unknown"],["Length",item.duration?clock(item.duration):"Unknown"],["Source",({upload:"Upload",library:"Shared library",link:"Link",local:"Local",youtube:"YouTube player"}[item.source_kind]||"Unknown")],["Contributor",item.contributor||"Not recorded"],["Preparation",item.crawl?.state||"Not reported"]];
+    if(item.channel)facts.push(["Channel",item.channel]);
     if(item.transfer_receipt)facts.push(...queueTransferFacts({...item.transfer_receipt,kind:item.media_kind},null,"Accepted by queue").filter(([name])=>name!=="Type"));
     appendQueueFacts(li.children[2],facts);
     if(item.source_kind==="youtube"&&/^[0-9a-f]{12}$/.test(id)){
@@ -790,7 +811,7 @@ function renderQueue(items,revision=queueRevision){
       watch.href="/api/link-jobs/watch?queue_id="+id;watch.target="_blank";watch.rel="noopener noreferrer";
       watch.textContent="Open in YouTube";watch.title="Open on this device; does not cast to the room.";
     }
-    li.dataset.expanded=item.source_kind==="youtube"||playing||["indexing","waiting","queued"].includes(item.crawl?.state)?"true":"false";
+    li.dataset.expanded=playing||["indexing","waiting","queued"].includes(item.crawl?.state)?"true":"false";
     set(li.children[0].children[2],"textContent",playing?({PAUSED:"Paused",BUFFERING:"Buffering",PLAYING:"Playing now"}[playbackState]||"Current item"):index===upNextIndex?"Up next":"Queued");
     set(li.children[0].children[2],"hidden",false);
     set(li.children[0].children[2],"title",playing?"This is the active queue item; playback controls are on Live.":index===upNextIndex?"First in line after current playback ends.":"Waiting in the shared queue until earlier items finish.");

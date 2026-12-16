@@ -1042,6 +1042,45 @@ class CommandProvider:
             raise LinkError(503, guest_messages.YOUTUBE_OFF)
         return _youtube_search_command(self.launcher, str(self.tools["youtube"]), text, cancelled)
 
+    def youtube_metadata(self, video_id: str, cancelled) -> dict | None:
+        """Exact public video display facts; no download or browser credentials."""
+        if not isinstance(video_id, str) or not VIDEO_ID.fullmatch(video_id) or cancelled():
+            return None
+        if self._read_only_verified("yt-dlp", self.tools["youtube"]):
+            try:
+                rows = _youtube_search_command(self.launcher, str(self.tools["youtube"]),
+                                               video_id, cancelled, exact_video=True)
+                if len(rows) == 1 and rows[0]["id"] == video_id and not cancelled():
+                    return rows[0]
+            except (LinkError, OSError, ValueError):
+                # Extraction can be blocked while public oEmbed still answers.
+                pass
+        if cancelled() or not self._read_only_verified("curl", self.archive_curl):
+            return None
+        try:
+            url = ("https://www.youtube.com/oembed?format=json&url="
+                   "https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3D" + video_id)
+            raw = _archive_fetch(self.launcher, str(self.archive_curl), url, 64 * 1024,
+                                 cancelled, time.monotonic() + 6)
+            data = json.loads(raw)
+            if (not isinstance(data, dict) or data.get("provider_name") != "YouTube"
+                    or data.get("type") != "video" or cancelled()):
+                return None
+            title = _search_label(data.get("title"), 200)
+            # Do not accept an oEmbed response naming a different thumbnail identity.
+            thumb = data.get("thumbnail_url")
+            if not isinstance(thumb, str) or thumb not in {
+                f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg",
+                f"https://i.ytimg.com/vi/{video_id}/sddefault.jpg",
+                f"https://i.ytimg.com/vi/{video_id}/maxresdefault.jpg",
+            }:
+                return None
+            return {"id": video_id, "title": title,
+                    "channel": _search_label(data.get("author_name"), 100),
+                    "duration": None} if title else None
+        except (LinkError, OSError, ValueError, RecursionError):
+            return None
+
     def youtube_duration(self, video_id: str, cancelled) -> float | None:
         """Exact public video metadata only, with the existing qualified sandbox."""
         if not isinstance(video_id, str) or not VIDEO_ID.fullmatch(video_id):
