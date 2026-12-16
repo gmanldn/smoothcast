@@ -45,6 +45,7 @@ const assert=require("node:assert/strict");
 const elements={
   openLinkAcquisition:{attrs:{"aria-expanded":"false"},listeners:{},
     addEventListener(name,fn){this.listeners[name]=fn},setAttribute(name,value){this.attrs[name]=value}},
+  queueAddDialog:{open:true,close(){this.open=false}},
   linkAcquisition:{hidden:true},
   linkInput:{focused:false,focus(){this.focused=true}}
 };
@@ -52,6 +53,7 @@ const $=id=>elements[id];
 """
     checks = r"""
 elements.openLinkAcquisition.listeners.click();
+assert.equal(elements.queueAddDialog.open,false);
 assert.equal(elements.linkAcquisition.hidden,false);
 assert.equal(elements.openLinkAcquisition.attrs["aria-expanded"],"true");
 assert.equal(elements.linkInput.focused,true);
