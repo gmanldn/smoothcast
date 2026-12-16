@@ -223,7 +223,7 @@ def test_potential_share_recipients_are_bounded_and_durable(ledger, tmp_path, mo
 
 
 def test_revocations_are_atomic_bounded_idempotent_and_durable(ledger, tmp_path, monkeypatch):
-    import share_ledger
+    import share_ledger_revocations
 
     origin, peer, digest = "a" * 32, "b" * 32, "c" * 64
     ledger.note_started("upload", "archive.tar", 10, storage_only=True, source_digest=digest)
@@ -248,14 +248,14 @@ def test_revocations_are_atomic_bounded_idempotent_and_durable(ledger, tmp_path,
     again = ShareLedger(tmp_path, clock=Clock())
     assert again.has_peer_revocation(origin, "upload", digest)
 
-    monkeypatch.setattr(share_ledger, "MAX_REVOCATIONS", 1)
+    monkeypatch.setattr(share_ledger_revocations, "MAX_REVOCATIONS", 1)
     assert again.accept_peer_revocation(origin, "second", digest) is False
 
 
 def test_revocation_capacity_refuses_source_removal_before_mutation(ledger, monkeypatch):
-    import share_ledger
+    import share_ledger_revocations
 
-    monkeypatch.setattr(share_ledger, "MAX_REVOCATIONS", 0)
+    monkeypatch.setattr(share_ledger_revocations, "MAX_REVOCATIONS", 0)
     ledger.note_started("upload", "archive.tar", 10, storage_only=True, source_digest="c" * 64)
     ledger.note_complete("upload")
     peer = "b" * 32
