@@ -384,6 +384,7 @@ py-modules = [
     "music_folder_order",
     "music_import",
     "name_key",
+    "native_youtube",
     "network_activity",
     "network_conditions",
     "network_recovery",

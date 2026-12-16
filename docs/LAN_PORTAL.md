@@ -271,7 +271,19 @@ items. If acquisition fails, an authenticated participant can explicitly choose
 including any adverts. This is not room playback or automatic queue advance.
 The status feed still contains no source identity or URL; the explicit
 handoff resolves an opaque failed-job receipt and returns a no-store redirect.
-Automatic official-player playback on the selected receiver remains #7789.
+When a compatible Cast receiver is selected and the owner permits YouTube,
+the web Find and pasted-link controls instead submit a canonical video identity
+directly to Up Next (no extractor or download required). A failed YouTube
+acquisition can also be converted to a native queue item via **Queue for TV**.
+The queue persists these typed identities alongside local files. When reached,
+SmoothCast asks the selected TV's installed YouTube app to play that video,
+using the existing PyChromecast MDX integration; adverts are handled by YouTube.
+Only a fresh, exact video and receiver/media session acknowledgement counts as
+playback. Automatic advance requires a matching explicit FINISHED event.
+Some receivers or YouTube videos may not expose that evidence or allow playback;
+in that case the room does not claim success or skip automatically. The queued
+row offers an explicit **Open in YouTube** device/browser handoff instead.
+The legacy isolated acquisition API and other media sources remain available.
 
 The initial executor is the **room host**, not a randomly chosen mesh node.
 One active worker and at most four outstanding jobs per room; the same

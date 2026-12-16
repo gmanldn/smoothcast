@@ -152,7 +152,7 @@ def dispatch(w, operation: str, payload: dict, *,
             # the cached status read that immediately follows it. Other commands
             # keep their existing prompt acknowledgement semantics.
             queue_edit = operation in {"queue_remove", "queue_move", "queue_next", "queue_clear",
-                                       "queue_add_key"}
+                                       "queue_add_key", "queue_youtube"}
             if not queue_edit:
                 completed.set()
             # Republishing the status is a best-effort convenience for HTTP

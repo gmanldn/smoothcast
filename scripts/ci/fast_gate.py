@@ -60,8 +60,10 @@ EARLY_WARNING_TESTS = tuple("tests/" + name for name in (
     # #7786: owned and mesh video use catalogue artwork ahead of cached stills.
     "test_ring1_owned_art.py",
     # #7788: committed link placement and official YouTube recovery.
-    "test_ring1_youtube_queue_recovery.py"))
-MAX_EARLY_WARNING_TESTS = 38
+    "test_ring1_youtube_queue_recovery.py",
+    # #7789: typed native-player queue identity and exact completion evidence.
+    "test_ring1_native_youtube.py"))
+MAX_EARLY_WARNING_TESTS = 39
 REQUIRED_HOSTED_CHECKS = ("Fresh develop and release identity",)
 REQUIRED_CHECK_MAX_MINUTES = 5
 _PROMOTION_WORDS = ("qualify", "promot", "reserv", "ci_blocked")

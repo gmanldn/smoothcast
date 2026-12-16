@@ -779,12 +779,18 @@ function renderQueue(items,revision=queueRevision){
     set(li.children[0].children[1],"textContent",[item.votes?"▲ "+item.votes+" vote"+(item.votes===1?"":"s"):"",mediaKindLabel(item.media_kind),
       item.duration?clock(item.duration):"",item.crawl&&item.crawl.state==="ready"?"Ready":item.crawl&&["indexing","waiting","queued"].includes(item.crawl.state)?"Indexing":"",
       item.contributor?"Added by "+item.contributor:"",
-      {upload:"File upload",library:"Shared library",link:"Link download",local:"Local media"}[item.source_kind]||""].filter(Boolean).join(" · "));
+      {upload:"File upload",library:"Shared library",link:"Link download",local:"Local media",youtube:"YouTube player"}[item.source_kind]||""].filter(Boolean).join(" · "));
     const playing=index===playingIndex;
-    const facts=[["Type",mediaKindLabel(item.media_kind)||"Unknown"],["Length",item.duration?clock(item.duration):"Unknown"],["Source",({upload:"Upload",library:"Shared library",link:"Link",local:"Local"}[item.source_kind]||"Unknown")],["Contributor",item.contributor||"Not recorded"],["Preparation",item.crawl?.state||"Not reported"]];
+    const facts=[["Type",mediaKindLabel(item.media_kind)||"Unknown"],["Length",item.duration?clock(item.duration):"Unknown"],["Source",({upload:"Upload",library:"Shared library",link:"Link",local:"Local",youtube:"YouTube player"}[item.source_kind]||"Unknown")],["Contributor",item.contributor||"Not recorded"],["Preparation",item.crawl?.state||"Not reported"]];
     if(item.transfer_receipt)facts.push(...queueTransferFacts({...item.transfer_receipt,kind:item.media_kind},null,"Accepted by queue").filter(([name])=>name!=="Type"));
     appendQueueFacts(li.children[2],facts);
-    li.dataset.expanded=playing||["indexing","waiting","queued"].includes(item.crawl?.state)?"true":"false";
+    if(item.source_kind==="youtube"&&/^[0-9a-f]{12}$/.test(id)){
+      let watch=li.children[2].children[1];
+      if(!watch){watch=document.createElement("a");watch.className="secondary tiny";li.children[2].append(watch)}
+      watch.href="/api/link-jobs/watch?queue_id="+id;watch.target="_blank";watch.rel="noopener noreferrer";
+      watch.textContent="Open in YouTube";watch.title="Open on this device; does not cast to the room.";
+    }
+    li.dataset.expanded=item.source_kind==="youtube"||playing||["indexing","waiting","queued"].includes(item.crawl?.state)?"true":"false";
     set(li.children[0].children[2],"textContent",playing?({PAUSED:"Paused",BUFFERING:"Buffering",PLAYING:"Playing now"}[playbackState]||"Current item"):index===upNextIndex?"Up next":"Queued");
     set(li.children[0].children[2],"hidden",false);
     set(li.children[0].children[2],"title",playing?"This is the active queue item; playback controls are on Live.":index===upNextIndex?"First in line after current playback ends.":"Waiting in the shared queue until earlier items finish.");
@@ -1169,12 +1175,15 @@ function updateLinkControls(){
   }
   const intent=classify(value),kind=intent.kind;
   const sourceName=kind==="youtube"?"YouTube":"BitTorrent magnets";
-  const sources=[linkCapabilities.youtube?"YouTube":null,linkCapabilities.magnet?"BitTorrent magnets":null].filter(Boolean);
-  const allowed=!!(kind&&linkCapabilities[kind]&&linkStorageAvailable!==false);
+  const native=kind==="youtube"&&linkCapabilities.youtube_playback===true;
+  const sources=[linkCapabilities.youtube||linkCapabilities.youtube_playback?"YouTube":null,linkCapabilities.magnet?"BitTorrent magnets":null].filter(Boolean);
+  const allowed=native||!!(kind&&linkCapabilities[kind]&&linkStorageAvailable!==false);
   input.disabled=linkPosting;
   button.disabled=!allowed||linkPosting;
   button.textContent=linkPosting?"Submitting…":kind==="youtube"?"Add YouTube video to Up Next":kind==="magnet"?"Add torrent media to Up Next":"Download and add to Up Next";
-  if(linkStorageAvailable===false){
+  if(native){
+    label.textContent="Ready to queue for the TV's YouTube player (adverts may play); no download needed.";
+  }else if(linkStorageAvailable===false){
     label.textContent="Download storage is busy or unavailable. Ask whoever runs SmoothCast to check it and restart the room. Existing media is preserved.";
   }else if(value&&!kind){
     label.textContent=intent.message;
@@ -1188,7 +1197,8 @@ function updateLinkControls(){
   return !button.disabled;
 }
 function renderLinkJobs(state){
-  linkCapabilities={...(state.link_capabilities||{}),youtube_search:state.link_search_available,magnet_search:state.magnet_search_available};
+  linkCapabilities={...(state.link_capabilities||{}),youtube_search:state.link_search_available,magnet_search:state.magnet_search_available,
+    youtube_playback:state.youtube_playback_available===true};
   linkOwnerEnabled=state.link_owner_enabled||null;
   linkLocalPrerequisites=state.link_local_prerequisites||null;
   linkStorageAvailable=state.link_storage_available;
@@ -1213,10 +1223,11 @@ if(linkForm&&typeof linkForm.addEventListener==="function"){
   linkForm.addEventListener("submit",async event=>{
     event.preventDefault();if(!updateLinkControls())return;
     const url=$("linkInput").value.trim();if(!url)return;
-    if(!linkAttempt||linkAttempt.url!==url)linkAttempt={url,id:"link-"+Date.now()+"-"+Math.random().toString(36).slice(2)};
+    if(!linkAttempt||linkAttempt.url!==url)linkAttempt={url,id:"link-"+Date.now()+"-"+Math.random().toString(36).slice(2),
+      native:linkCapabilities.youtube_playback===true&&url.startsWith("https://")};
     linkPosting=true;updateLinkControls();showError("linkFeedback","Sending to the SmoothCast computer…");
     try{
-      const result=await post("/api/link-jobs",{url,request_id:linkAttempt.id});
+      const result=await post(linkAttempt.native?"/api/link-jobs/playback":"/api/link-jobs",{url,request_id:linkAttempt.id});
       $("linkInput").value="";linkAttempt=null;
       showError("linkFeedback",result.message||"Download accepted");void refresh();
     }catch(error){showError("linkFeedback",error.message)}
@@ -1413,7 +1424,18 @@ function paintIncoming(){
       const watch=document.createElement("a");watch.className="secondary tiny";watch.hidden=true;
       watch.target="_blank";watch.rel="noopener noreferrer";watch.textContent="Open in YouTube";
       watch.title="Open the official YouTube player on this device, including any adverts. This does not cast to the room.";
-      side.append(chip,stop,remove,watch);
+      const native=document.createElement("button");native.type="button";native.className="secondary tiny";native.hidden=true;
+      native.textContent="Queue for TV";
+      native.addEventListener("click",async()=>{
+        const id=li._native;if(!id||native.disabled||linkInFlight.has(id))return;
+        linkInFlight.add(id);paintIncomingSoon();
+        try{
+          const result=await post("/api/link-jobs/playback",{id,request_id:"native-"+id});
+          showError("queueFeedback",result.message||"Queued for YouTube playback");
+        }catch(error){showError("queueFeedback",error.message)}
+        finally{linkInFlight.delete(id);paintIncomingSoon();void refresh()}
+      });
+      side.append(chip,stop,remove,watch,native);
       const inspect=document.createElement("div");inspect.className="queue-row-inspect";
       li.append(text,side,document.createElement("progress"),inspect);li.tabIndex=0;
     }
@@ -1427,6 +1449,10 @@ function paintIncoming(){
       watch.href="/api/link-jobs/watch?id="+row.watch;
       watch.setAttribute("aria-label","Open "+row.title+" in YouTube on this device");
     }else watch.removeAttribute("href");
+    const native=side.children[4];
+    li._native=row.watch&&typeof linkCapabilities!=="undefined"&&linkCapabilities.youtube_playback===true?row.watch:null;
+    native.hidden=!li._native;native.disabled=!!li._native&&linkInFlight.has(li._native);
+    native.setAttribute("aria-label","Queue "+row.title+" for the TV's YouTube player");
     const upload=row.cls==="incoming",known=Number.isFinite(row.received)&&row.received>=0&&row.size>0&&row.received<=row.size,pct=known?Math.floor(row.received*100/row.size):null;
     const byteProgress=upload&&["receiving","buffering","paused","retry","downloading","copying"].includes(row.stage);
     const label=upload?(row.status||INCOMING_CHIPS[row.stage]||"Waiting")+(byteProgress&&pct!==null?" "+pct+"%":""):(NOW_CHIPS[row.stage]||"Playing");
@@ -3725,8 +3751,10 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
           // Cached readiness is advisory; the authenticated server admits or rejects the request.
           add.disabled=true;add.textContent="Submitting…";
           try{
-            const receipt=await post("/api/link-jobs",{url:"https://www.youtube.com/watch?v="+result.id,request_id});
-            add.textContent="Download requested";
+            const native=typeof linkCapabilities!=="undefined"&&linkCapabilities.youtube_playback===true;
+            const receipt=await post(native?"/api/link-jobs/playback":"/api/link-jobs",{url:"https://www.youtube.com/watch?v="+result.id,request_id,
+              ...(native?{title:title.textContent.slice(0,120)}:{})});
+            add.textContent=native?"Queued":"Download requested";
             if(current===generation&&csrf===session)status.textContent=receipt.message||"Download accepted; follow its progress in Queue.";
             void refresh();
           }catch(err){
@@ -3737,7 +3765,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
         actions.append(add);row.append(info,actions);out.append(row);
       }
       hit=out.children.length>0;
-      status.textContent=hit?out.children.length+" YouTube results. Choose a video to download.":"No YouTube videos found.";
+      status.textContent=hit?out.children.length+" YouTube results. Choose a video to add to Up Next.":"No YouTube videos found.";
     }catch(err){if(current===generation&&csrf===session)status.textContent=err.message||"YouTube search unavailable."}
     finally{
       youtubeSearchBusy=false;updateLinkControls();

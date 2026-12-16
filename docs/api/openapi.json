@@ -794,6 +794,41 @@
         ],
         "type": "object"
       },
+      "YouTubeQueue": {
+        "oneOf": [
+          {
+            "required": [
+              "url"
+            ]
+          },
+          {
+            "required": [
+              "id"
+            ]
+          }
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "request_id": {
+            "maxLength": 80,
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 120,
+            "type": "string"
+          },
+          "url": {
+            "maxLength": 1500,
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id"
+        ],
+        "type": "object"
+      },
       "YouTubeSearch": {
         "properties": {
           "q": {
@@ -1537,6 +1572,50 @@
         ]
       }
     },
+    "/api/link-jobs/playback": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/YouTubeQueue"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "csrf": []
+          }
+        ],
+        "summary": "Queue a YouTube video for native Cast playback without acquisition",
+        "tags": [
+          "acquisition"
+        ]
+      }
+    },
     "/api/link-jobs/remove": {
       "post": {
         "requestBody": {
@@ -1629,10 +1708,19 @@
       "get": {
         "parameters": [
           {
-            "description": "Opaque acquisition receipt",
+            "description": "Opaque failed acquisition receipt",
             "in": "query",
             "name": "id",
-            "required": true,
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Opaque committed queue item",
+            "in": "query",
+            "name": "queue_id",
+            "required": false,
             "schema": {
               "type": "string"
             }

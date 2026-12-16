@@ -11,6 +11,7 @@ import re
 from typing import Iterable, Mapping
 
 import cache_privacy
+import native_youtube
 
 
 SCHEMA_VERSION = 1
@@ -46,9 +47,9 @@ def write_checkpoint(path: Path, items: Iterable[str], *,
     if len(values) > MAX_ITEMS:
         raise ValueError(f"Room queue exceeds the {MAX_ITEMS} item checkpoint limit")
     if any(not isinstance(item, str) or not item or len(item) > MAX_PATH_CHARS
-           or "\x00" in item or not Path(item).is_absolute()
+           or "\x00" in item or (native_youtube.video_id(item) is None and not Path(item).is_absolute())
            for item in values):
-        raise ValueError("Room queue checkpoint accepts absolute local file paths only")
+        raise ValueError("Room queue checkpoint accepts absolute local file paths or canonical YouTube items only")
     payload = {"schema_version": SCHEMA_VERSION, "items": values}
     names = queue_display_names(values, display_names or {})
     if names:
@@ -111,6 +112,13 @@ def load_checkpoint(path: Path) -> LoadResult:
         names = {}
     unavailable = 0
     for value in values:
+        if native_youtube.video_id(value) is not None:
+            if value not in seen:
+                seen.add(value)
+                restored.append(value)
+                if value in names:
+                    restored_names[value] = names[value]
+            continue
         if (not isinstance(value, str) or not value
                 or len(value) > MAX_PATH_CHARS or "\x00" in value
                 or not Path(value).is_absolute()):

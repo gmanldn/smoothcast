@@ -12,6 +12,7 @@ import error_log
 import headless_discovery
 import portal_cover
 import task_runtime
+import native_youtube
 from web_scrub_preview import Source
 
 
@@ -235,7 +236,8 @@ class HeadlessPreviewMixin:
         if crawler is None or self._closing:
             return
         try:
-            seen = (tuple(self.queue), self.now_playing)
+            seen = (tuple(item for item in self.queue if native_youtube.video_id(item) is None),
+                    None if native_youtube.video_id(self.now_playing) else self.now_playing)
             if seen != self._crawl_last:
                 self._crawl_last = seen
                 crawler.sync(*seen)
