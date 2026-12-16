@@ -14,8 +14,13 @@ from pathlib import Path
 _LAUNCHER = Path(__file__).resolve().parents[1] / "batch_pytest_receipt.py"
 
 
+def pytest_addoption(parser):
+    parser.addoption("--sc-positive-receipt", default="", help="Private positive-case receipt path")
+
+
 def pytest_configure(config):
-    target = os.environ.get("SMOOTHCAST_CASE_RECEIPT", "").strip()
+    target = (config.getoption("--sc-positive-receipt")
+              or os.environ.get("SMOOTHCAST_CASE_RECEIPT", "")).strip()
     if not target or hasattr(config, "workerinput"):
         return
     spec = importlib.util.spec_from_file_location("_batch_pytest_receipt", _LAUNCHER)
