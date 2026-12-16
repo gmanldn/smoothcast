@@ -13,6 +13,7 @@ from typing import Any, Callable, Iterable
 from pathlib import Path
 
 from mix_projects import MixProjects, ProjectError, SECTIONS, resolve_media
+from mix_sharing import ShareGrants
 
 _STORE: dict[str, MixProjects] = {}
 
@@ -61,13 +62,58 @@ def _report(result: dict[str, Any]) -> tuple[int, dict[str, Any]]:
     return _STATUS.get(status, 500) if isinstance(status, str) else 500, {"ok": status == "saved", **result}
 
 
+_SHARE_OPS = {"share_preview", "share", "unshare", "shared_get"}
+
+
+def _share(store: MixProjects, shares: ShareGrants | None, payload: dict, op: str, *, host: bool,
+           actor: str, room_permissions: dict[str, str]) -> tuple[int, dict[str, Any]]:
+    """Share ops (#6854). The host and guests holding edit on the project may share; a grant gives
+    the recipient access they would not otherwise have, capped at their room permission and
+    rechecked on every ``shared_get``. Sharing never widens beyond what the sharer can reach."""
+    if shares is None:
+        return _fail(404, "unavailable")
+    project_id = _text(payload, "id")
+    project = store.get(project_id)
+    if project is None:
+        return _fail(404, "missing")
+    held = shares.access(project_id, actor, room_permissions)
+    if op == "shared_get":
+        return 200, {"ok": True, "project": shares.shared_view(project, "edit" if host else held)}
+    if not (host or held == "edit"):
+        return _fail(403, "share_forbidden")
+    if op == "unshare":
+        return 200, {"ok": True, "revoked": shares.revoke(project_id, _text(payload, "participant"))}
+    recipients = payload.get("recipients")
+    if not isinstance(recipients, list) or not recipients or not all(isinstance(r, str) for r in recipients):
+        raise ProjectError("bad_recipients", "recipients must be a list of participants")
+    requested = payload.get("permission", "view")
+    if op == "share_preview":
+        return 200, {"ok": True, **shares.preview(project_id, project["revision"], recipients,
+                                                   requested, room_permissions)}
+    request_id = _text(payload, "request_id")
+    if payload.get("base_revision") != project["revision"]:
+        return 409, {"ok": False, "error": "stale_revision", "revision": project["revision"]}
+    results = [{"participant": r, **shares.grant(f"{request_id}:{r}", project_id, project["revision"], r,
+                                                 requested, room_permissions, actor)}
+               for r in dict.fromkeys(recipients)]
+    return 200, {"ok": True, "results": results}
+
+
 def handle(store: MixProjects, payload: object, *, host: bool,
            available: Iterable[str] | None = None,
-           apply_choices: Callable[[dict[str, Any]], object] | None = None
+           apply_choices: Callable[[dict[str, Any]], object] | None = None,
+           shares: ShareGrants | None = None, actor: str = "",
+           room_permissions: dict[str, str] | None = None
            ) -> tuple[int, dict[str, Any]]:
     if not isinstance(payload, dict) or not isinstance(payload.get("op"), str):
         return _fail(400, "bad_request")
     op = payload["op"]
+    if op in _SHARE_OPS:
+        try:
+            return _share(store, shares, payload, op, host=host, actor=actor,
+                          room_permissions=room_permissions or {})
+        except ProjectError as exc:
+            return _fail(400, exc.code)
     if op in _WRITES and not host:
         return _fail(403, "host_only")
     try:
