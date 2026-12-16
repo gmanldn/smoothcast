@@ -482,3 +482,36 @@ def test_join_records_authoritative_epoch_before_first_status_snapshot():
     assert 'sessionStorage.setItem("sc_room_epoch",d.stream_epoch)' in enter
     assert enter.index("roomSnapshotEpoch=d.stream_epoch") < enter.index("refresh();")
     assert "roomSnapshotVersion=-1" in enter
+
+
+def test_same_run_idle_expiry_rejoins_an_open_room_but_host_revocation_does_not():
+    start = JS.index("let lastRestoreEpoch=")
+    end = JS.index("// An update restarts the portal", start)
+    source = JS[start:end]
+    harness = r"""
+const assert=require("node:assert/strict");
+let csrf="",stalePage=false,PIN_REQUIRED=false,rateDelayUntil=0,attempts=0,revoked=false;
+const SESSION_RESTORE_RETRY_MS=[];
+const localStorage={getItem:()=>"George"},sessionStorage={getItem:()=>"same"};
+const document={hidden:false},login={hidden:true};
+const $=()=>login,window={scBootReady(){}};
+function clearTimeout(){}
+function setTimeout(){return 1}
+function AbortController(){this.signal={}}
+function matchingBuild(){return true}
+function reloadForChangedBuild(){return false}
+function enterRoom(d){csrf=d.csrf}
+function showError(){}
+async function fetch(){return {status:401,ok:false,json:async()=>({stream_epoch:"same",revoked})}}
+async function post(){attempts++;return {csrf:"fresh"}}
+"""
+    checks = r"""
+(async()=>{
+  await new Promise(setImmediate);
+  assert.equal(attempts,1,"idle expiry on the same run rejoins silently");assert(login.hidden);
+  csrf="";revoked=true;window.scRetrySession();await new Promise(setImmediate);
+  assert.equal(attempts,1,"host revocation never autojoins");assert(!login.hidden);
+})().catch(e=>{console.error(e);process.exitCode=1});
+"""
+    subprocess.run(["node", "-"], input=harness + source + checks,
+                   text=True, check=True, timeout=10)
