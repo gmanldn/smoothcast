@@ -25,9 +25,10 @@ Freeze new feature scope; finish existing commitments. Prefer eligible CI_BLOCKE
 ## How a cycle runs
 1. The runner pins a develop SHA as a **snapshot** and runs one test id per `tests/test_*.py` file in
    a separate worktree. Develop carries on and can never disturb the snapshot.
-2. The first failure **pauses that snapshot only**. A new failing test raises one **CI_BLOCKED P0**
-   ticket with agent-ready detail (test, evidence, reproduction, snapshot SHA, obligations). A test
-   with an open blocker reuses it.
+2. A confirmed failure blocks qualification, not independent testing. Independent tests continue;
+   only when no runnable tests remain and failures are unresolved is the snapshot stalled.
+   A new failing test raises one **CI_BLOCKED P0** ticket with agent-ready detail (test, evidence,
+   reproduction, snapshot SHA, obligations). A test with an open blocker reuses it.
 3. The obligations on the fixing agent: fix on develop through the normal ticket flow; add a
    regression test; ask whether a fast gate can catch the **whole class** of bug (add it, or record
    why not); show nothing else regressed.
@@ -36,14 +37,17 @@ Freeze new feature scope; finish existing commitments. Prefer eligible CI_BLOCKE
 5. The runner applies the fix diff to the snapshot (the version file is left alone), re-runs the failed
    test and the test files the fix changed, and resumes only when all five criteria hold: fix in
    develop, regression test, failed test green, fast-gate class checked, no new failures.
-6. When every test has passed the snapshot is a **candidate build**, published as the new branch
-   `candidates/v<version>-<sha8>` (never force-pushed; never deleted automatically).
-   Tickets the runner raises carry the `CI2` label.
+6. When every test has passing evidence the snapshot may become an incremental **candidate build**,
+   published as `candidates/v<version>-<sha8>` (never force-pushed; never deleted automatically).
+   Carried passes cannot authorise a MINOR release. Exhaustive execution on the exact final head
+   with no carried passes is mandatory before owner-authorised promotion. Tickets the runner
+   raises carry the `CI2` label.
 7. Files run in chunks of 20 per pytest process; every failure is re-run alone and a lone failure must
    repeat before it stalls the run. Ticket evidence is redacted and fenced (public repo).
 
 ## Promotion
-The owner runs `promote.py --apply`. It verifies the candidate, tags the exact passed snapshot as the
+After exhaustive exact-head qualification and completion of the required release safeguards,
+the owner alone may run `promote.py --apply`. It verifies the candidate, tags the exact passed snapshot as the
 next MINOR (for example `v2.8.0`) and publishes `release/v2.8.0` plus the tag in one atomic push. It
 opens a PR into develop (merge commit, never squash): the merge carries 2.8.0 and one PATCH commit
 moves develop to 2.8.1, so tickets newer than the release continue as the next PATCH. `develop`
