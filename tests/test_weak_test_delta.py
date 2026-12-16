@@ -155,13 +155,13 @@ def test_top_level_helper_is_checked_but_nested_helper_is_out_of_scope(history):
 def test_rule_change_checks_unchanged_python_inventory(history):
     root, _ = history
     base = _commit(root, {
-        delta.GUARD_PATH: "# previous checker\n",
+        "scripts/ci/weak_test_guard.py": "# previous checker\n",
         "tests/portal_helper.py": "def test_weak():\n    pass\n",
         "tests/nested/test_nested.py": "def test_weak():\n    pass\n",
     })
     # Only policy changes, not test source. Existing unbaselined weak files
     # must be reconsidered under the current checker.
-    head = _commit(root, {delta.GUARD_PATH: "# revised checker\n"})
+    head = _commit(root, {"scripts/ci/weak_test_guard.py": "# revised checker\n"})
     assert [(f.path, f.rule) for f in delta.check_delta(root, base, head)] == [
         ("tests/portal_helper.py", "no-assertion"),
         ("tests/test_deleted.py", "no-assertion"),
