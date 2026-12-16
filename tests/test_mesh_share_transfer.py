@@ -43,11 +43,14 @@ def test_authenticated_share_rpc_carries_only_scoped_ticket_control():
     node = "d" * 32
     issued = []
     revoked = []
+    media_revoked = []
     worker = mesh_share_rpc.ShareWorker(
         lambda token, recipient, address: issued.append((token, recipient, address)) or {
             "job": "sharejob04", "port": 3210, "token": "t" * 32, "size": 7,
-            "sha256": "a" * 64, "recipient_node": recipient},
-        lambda job, recipient: revoked.append((job, recipient)) or True)
+            "sha256": "a" * 64, "recipient_node": recipient,
+            "origin_upload_id": "upload04", "content_key": "a" * 64},
+        lambda job, recipient: revoked.append((job, recipient)) or True,
+        lambda origin, upload, key: media_revoked.append((origin, upload, key)) or True)
     coordinator = mesh_share_rpc.ShareCoordinator(
         lambda target, message: worker.handle(message, sender=node, sender_ip="10.0.0.8"))
     ticket = coordinator.ticket("source", "s" * 43, "r" * 24)
@@ -55,6 +58,11 @@ def test_authenticated_share_rpc_carries_only_scoped_ticket_control():
     assert issued == [("s" * 43, node, "10.0.0.8")]
     assert coordinator.revoke("source", ticket["job"], "q" * 24)
     assert revoked == [(ticket["job"], node)]
+    assert coordinator.revoke_media("source", "upload_01", "b" * 64, "r" * 24)
+    assert media_revoked == [(node, "upload_01", "b" * 64)]
+    with pytest.raises(mesh_share_rpc.ShareWireError):
+        mesh_share_rpc.parse({"v": 1, "t": "media_revoke", "upload": "../secret",
+                              "content_key": "b" * 64, "request": "r" * 24})
     assert portal_routing.match("POST", "/api/share/pull").csrf is True
     assert portal_routing.match("GET", "/api/share/pull/" + "1" * 24).auth is True
     assert portal_routing.match("POST", "/api/share/pull/" + "1" * 24 + "/pause").csrf is True
@@ -231,6 +239,7 @@ def test_two_node_share_rpc_pulls_and_registers_verified_pool_entry(tmp_path):
         share_token = source_ledger.share_token(created["id"])
         source = mesh_share_app.ShareNode(source_server, "127.0.0.1")
         source_node, dest_node = "a" * 32, "b" * 32
+        source.bridge = SimpleNamespace(local_node_id=lambda: source_node)
 
         class FakeBridge:
             def member(self, node):
@@ -277,7 +286,8 @@ def test_resume_capacity_reserves_only_unreceived_bytes(tmp_path, monkeypatch):
     node_id, source_id, token = "b" * 32, "a" * 32, "s" * 43
     ticket = {"port": 1234, "job": "resumejob123", "token": "t" * 32,
               "name": "resume.bin", "size": size, "sha256": "0" * 64,
-              "recipient_node": node_id}
+              "recipient_node": node_id, "origin_upload_id": "origin-upload",
+              "content_key": "0" * 64}
 
     class FakeBridge:
         def member(self, node):
@@ -333,6 +343,7 @@ def test_not_local_owner_browser_source_pulls_directly_into_peer_pool(tmp_path):
         source_server._smart_share_sources[placeholder] = (owner_key, session.id)
         source = mesh_share_app.ShareNode(source_server, "127.0.0.1")
         source_node, dest_node = "f" * 32, "9" * 32
+        source.bridge = SimpleNamespace(local_node_id=lambda: source_node)
 
         class FakeBridge:
             def member(self, node):
