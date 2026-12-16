@@ -203,3 +203,26 @@ def test_all_ring1_guards_run_even_with_cached_passes(monkeypatch):
     assert proven == [ordinary] and run == guards and note
     assert calls == [ordinary]
     assert si.record_passes(guards) == 0
+
+@pytest.mark.parametrize("before,after,branch,allowed", [
+    ((2, 7, 9), (2, 8, 0), "release/v2.8.0", True),
+    ((2, 7, 9), (2, 8, 1), "release/v2.8.0", True),
+    ((2, 7, 9), (2, 8, 9), "release/v2.8.0", True),
+    ((2, 7, 9), (3, 0, 1), "release/v3.0.0", True),
+    ((2, 7, 9), (3, 0, 0), "release/v2.8.0", False),
+    ((2, 7, 9), (2, 8, 1), "release/v2.7.0", False),
+    ((2, 7, 9), (2, 8, 1), "release/v2.08.0", False),
+    ((2, 7, 9), (2, 8, 1), "release/v02.8.0", False),
+    ((2, 7, 9), (2, 8, 1), "release/v2.8.1", False),
+    ((2, 7, 9), (2, 8, 1), "sc/issue-7-x", False),
+    ((2, 7, 9), (2, 8, 1), None, False),
+    ((2, 7, 9), (2, 7, 10), "sc/issue-7-x", True),
+    ((2, 7, 9), (2, 7, 9), None, True),
+])
+def test_release_branch_matches_target_minor_or_major(before, after, branch, allowed):
+    from check_release_authority import authority_error
+
+    result = authority_error(before, after, branch)
+    assert (result is None) == allowed
+    if not allowed:
+        assert f"release/v{after[0]}.{after[1]}.0" in result
