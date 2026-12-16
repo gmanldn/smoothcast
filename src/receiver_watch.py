@@ -68,6 +68,7 @@ class ReceiverWatch:
         self._lock = threading.Lock()
         self._item: str | None = None
         self._generation: int | None = None
+        self._require_content = False
         self._last: tuple[str, str] | None = None  # latest (state, content), armed or not
         self._last_youtube: tuple[str, str, str] | None = None
         self._reset()
@@ -81,6 +82,7 @@ class ReceiverWatch:
         self._idle_since_arm = (self._baseline is None
                                 or self._baseline[0] not in playback_state.PLAYING_STATES)
         self._ours: str | None = None  # our media's content id, once it plays
+        self._expected_content: str | None = None
         self._misses = 0
         self._standby: bool | None = None
         self._active_input: bool | None = None
@@ -89,12 +91,24 @@ class ReceiverWatch:
     def item(self) -> str | None:
         return self._item
 
-    def arm(self, item: str, *, generation: int | None = None) -> None:
+    def arm(self, item: str, *, generation: int | None = None,
+            require_content_identity: bool = False) -> None:
         """Watch the exact LOAD generation, not just the media path."""
         with self._lock:
             self._item = item
             self._generation = generation
+            self._require_content = require_content_identity
             self._reset()
+
+    def bind_content(self, content: str, *, generation: int) -> bool:
+        """Bind the actual HLS URL before LOAD; a superseded worker cannot rebind."""
+        with self._lock:
+            if (self._item is None or not self._require_content
+                    or self._generation != generation or not content
+                    or self._expected_content not in (None, content)):
+                return False
+            self._expected_content = content
+            return True
 
     def disarm(self) -> None:
         """Stop watching (our own stop, release, detach): no outcome is reported."""
@@ -137,7 +151,11 @@ class ReceiverWatch:
                 self._standby = info["is_stand_by"]
             if type(info.get("is_active_input")) is bool:
                 self._active_input = info["is_active_input"]
+        if self._require_content and self._expected_content is None:
+            return None  # preparing, not yet authorised to attribute receiver outcomes
         if state == "OFFLINE":
+            if self._require_content and self._ours is None:
+                return None  # the LOAD confirmation owns initial connection failure
             self._misses += 1
             return (WatchEvent(LOST, item, "The receiver stopped answering.")
                     if self._misses >= self._miss_limit else None)
@@ -150,12 +168,17 @@ class ReceiverWatch:
         self._misses = 0
         content = str((info or {}).get("content_id") or "")
         if self._ours is None:
-            if state == "IDLE":
+            if self._require_content:
+                if content == self._expected_content and state in playback_state.PLAYING_STATES:
+                    self._ours = content
+            elif state == "IDLE":
                 self._idle_since_arm = True
             elif self._idle_since_arm or content != self._baseline[1]:
-                self._ours = content  # our LOAD is playing
+                self._ours = content  # legacy receiver without a generated content identity
             return None
         if content and self._ours and content != self._ours:
+            if self._require_content and state == "IDLE":
+                return None  # completion of a different URL cannot retire our stream
             return WatchEvent(LOST, item, "Another app took over the receiver.")
         if state != "IDLE":
             return None
@@ -279,8 +302,13 @@ class ReceiverStatus:
         self._device: str | None = None
         self._lock = threading.Lock()
 
-    def arm(self, item: str, *, generation: int | None = None) -> None:
-        self.watch.arm(item, generation=generation)
+    def arm(self, item: str, *, generation: int | None = None,
+            require_content_identity: bool = False) -> None:
+        self.watch.arm(item, generation=generation,
+                       require_content_identity=require_content_identity)
+
+    def bind_content(self, content: str, *, generation: int) -> bool:
+        return self.watch.bind_content(content, generation=generation)
 
     def observe_samples(self, on_sample: Callable[[dict | None, bool], None]) -> None:
         """Route our stream's status samples (``ReceiverWatch.on_sample``)."""

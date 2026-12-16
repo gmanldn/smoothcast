@@ -487,7 +487,7 @@ class HeadlessOwner(ReceiverStatusMixin):
                     _record("cast_failed")
                     return _refuse("closing", "play")
             return {"accepted": True, "command": "play"}
-        self._arm(media)
+        self._arm(media, port)
         self._start_status(port)
         self._load_dispatched = True
         if _load(port, media, start, self.settings):
@@ -523,7 +523,7 @@ class HeadlessOwner(ReceiverStatusMixin):
             with self._lock:
                 if port is not self._port or generation != self._load_generation:
                     return
-                self._arm(media)
+                self._arm(media, port)
                 getattr(port, "begin_load", lambda: None)()
                 self._load_dispatched = True
             ok = _load(port, media, start, self.settings)

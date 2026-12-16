@@ -76,6 +76,7 @@ class CastReceiverPort:
         self.name = f"{host}:{port}"
         self._cfg = dict(config_defaults.DEFAULTS if cfg is None else cfg)
         self._audio_settings = None
+        self._hls_identity: Callable[[str], bool] | None = None
         self._session_factory = session_factory
         self._backend_factory = backend_factory
         self._backend: Any = None
@@ -178,6 +179,10 @@ class CastReceiverPort:
         finally:
             self._loaded.set()
 
+    def bind_hls_identity(self, observer: Callable[[str], bool] | None) -> None:
+        """Supply the current owner generation's pre-LOAD identity observer."""
+        self._hls_identity = observer
+
     def bind_audio_settings(self, provider):
         """Read host-owned audio settings on each new encoder, not on every meter tick."""
         self._audio_settings = provider
@@ -224,6 +229,8 @@ class CastReceiverPort:
         session = None
         try:
             session = self._session_factory()
+            if self._hls_identity is not None:
+                session.on_receiver_load = self._hls_identity
             quality = self.pace.quality(media, low_end_policy.starting_quality(cfg, info))  # lighter once stepped down
             session.start_transcode(
                 info, start, device=device, quality=quality, audio_profile=cfg["audio"],
