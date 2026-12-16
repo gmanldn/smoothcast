@@ -61,6 +61,9 @@ jobs:
           HEAD: ${{ github.event.pull_request.head.sha }}
           BRANCH: ${{ github.event.pull_request.head.ref }}
           QUEUE_HEAD: ${{ github.event.merge_group.head_sha }}
+          BASE_REPO_ID: ${{ github.event.pull_request.base.repo.id }}
+          HEAD_REPO_ID: ${{ github.event.pull_request.head.repo.id }}
+          SC_RELEASE_ADMISSION: ${{ vars.SC_RELEASE_ADMISSION }}
         shell: bash
         run: |
           set -euo pipefail
@@ -104,6 +107,14 @@ jobs:
           for file in check_pr_identity.py check_version_history.py ship_patch.py; do
             git show "$BASE:scripts/ci/$file" > "$guard/$file"
           done
+          if [[ "$BRANCH" == release/v* ]]; then
+            test "$EVENT" = pull_request
+            [[ "$BASE_REPO_ID" =~ ^[1-9][0-9]*$ ]]
+            test "$HEAD_REPO_ID" = "$BASE_REPO_ID"
+            for file in release_admission.py release_reconciliation.py; do
+              git show "$BASE:scripts/ci/$file" > "$guard/$file"
+            done
+          fi
           python3 "$guard/check_pr_identity.py" --base "$BASE" --head "$HEAD" --branch "$BRANCH"
           # The candidate already contains BASE. The actual synthetic merge
           # must be byte-identical; no merge resolution may replace version.py

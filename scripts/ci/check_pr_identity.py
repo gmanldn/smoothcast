@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import os
 from collections import Counter
 from pathlib import PurePosixPath
 import re
@@ -211,7 +212,7 @@ def preserve_tests(base: str, head: str) -> None:
     _require_browser_registration(read, head, browser_paths)
 
 
-def validate(base: str, head: str, branch: str) -> None:
+def validate(base: str, head: str, branch: str, *, release_authorization=None) -> None:
     if not SHA.fullmatch(base) or not SHA.fullmatch(head) or base == head:
         raise VersionHistoryError("distinct full base/head SHAs required")
     if subprocess.run(["git", "merge-base", "--is-ancestor", base, head],
@@ -225,7 +226,7 @@ def validate(base: str, head: str, branch: str) -> None:
     recovery = recovery_version(base)
     if recovery is not None:
         parent = git("rev-parse", head + "^")
-        if (branch.startswith("sc/release-") or parent == base
+        if (branch.startswith(("sc/release-", "release/v")) or parent == base
                 or git("rev-parse", parent + "^1") != base
                 or git("show", f"{parent}:{VERSION_FILE}") != old
                 or validate_recovery(head, parent) != recovery or after != recovery):
@@ -233,6 +234,12 @@ def validate(base: str, head: str, branch: str) -> None:
         check_range(base, head)
         if int(git("show", "-s", "--format=%ct", head)) < int(git("show", "-s", "--format=%ct", base)):
             raise VersionHistoryError("recovery head committer date is older than current develop")
+        return
+    if branch.startswith("release/v"):
+        # The normal transition policy is unchanged. Only the owner-attested
+        # canonical MINOR reconciliation can take this separate exact path.
+        from release_admission import verify_admission
+        verify_admission(".", base, head, branch, release_authorization, parse_version=parse_version)
         return
     if not valid_transition(before, after):
         raise VersionHistoryError(f"invalid release transition {before} -> {after}")
@@ -271,7 +278,7 @@ def main(argv=None) -> int:
     parser.add_argument("--branch", required=True)
     args = parser.parse_args(argv)
     try:
-        validate(args.base, args.head, args.branch)
+        validate(args.base, args.head, args.branch, release_authorization=os.environ.get("SC_RELEASE_ADMISSION"))
     except (VersionHistoryError, PatchAllocationError, ValueError, RuntimeError) as exc:
         print(f"PR IDENTITY REFUSED: {exc}", file=sys.stderr)
         return 1

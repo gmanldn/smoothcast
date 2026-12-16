@@ -542,3 +542,163 @@ def test_release_reconciliation_refuses_lost_version_code_and_old_timestamps(tmp
     else:
         with pytest.raises(ReconciliationError):
             verify_structure(tmp_path, base, candidate, head, "release/v2.8.0", parse_version=parse)
+
+
+@pytest.fixture
+def minor_admission_repo(tmp_path, monkeypatch):
+    import json
+    import time
+
+    work = tmp_path / "work"
+    work.mkdir()
+    monkeypatch.chdir(work)
+
+    def git(*args, check=True, data=None):
+        return subprocess.run(["git", *args], cwd=work, capture_output=True,
+                              input=data, text=True, check=check).stdout.strip()
+
+    def commit(minor, patch):
+        Path("src/version.py").write_text(f"MAJOR = 2\nMINOR = {minor}\nPATCH = {patch}\n", encoding="utf-8")
+        git("add", "-A")
+        git("commit", "-qm", "fixture")
+        return git("rev-parse", "HEAD")
+
+    git("init", "-q")
+    git("config", "user.name", "Fixture")
+    git("config", "user.email", "fixture@example.invalid")
+    Path("src").mkdir()
+    # Commit the actual trusted guard at the base, for the workflow rehearsal.
+    root = Path(__file__).resolve().parents[1]
+    Path("scripts/ci").mkdir(parents=True)
+    for name in ("check_pr_identity.py", "check_version_history.py", "ship_patch.py",
+                 "release_admission.py", "release_reconciliation.py"):
+        (Path("scripts/ci") / name).write_bytes((root / "scripts/ci" / name).read_bytes())
+    ancestor = commit(7, 100)
+    git("checkout", "-qb", "candidate")
+    Path("qualified.txt").write_text("candidate", encoding="utf-8")
+    candidate = commit(8, 0)
+    git("tag", "-a", "v2.8.0", candidate, "-m", "fixture release")
+    tag_object = git("rev-parse", "refs/tags/v2.8.0")
+    git("checkout", "-qb", "develop", ancestor)
+    Path("newer.txt").write_text("newer develop", encoding="utf-8")
+    base = commit(7, 101)
+    git("checkout", "-qb", "reconcile")
+    git("merge", "--no-ff", "--no-commit", candidate, check=False)
+    merge = commit(8, 0)
+    head = commit(8, 1)
+    now = int(time.time())
+    nonce = "a" * 32
+    lease = git("commit-tree", git("mktree", data=""), "-m",
+                json.dumps({"holder": "promotion:" + nonce, "expires": now + 120}))
+    remote = tmp_path / "origin.git"
+    git("init", "-q", "--bare", str(remote))
+    git("remote", "add", "origin", str(remote))
+    git("push", "-q", "origin", f"{base}:refs/heads/develop",
+        f"{head}:refs/heads/release/v2.8.0", "refs/tags/v2.8.0", f"{lease}:refs/sc-integration/lease")
+    receipt = {"schema": 1, "base": base, "head": head, "candidate": candidate,
+               "tag_object": tag_object, "lease_sha": lease, "request_id": nonce,
+               "issued": now, "deadline": now + 120, "lease_expires": now + 120,
+               "qualification_sha256": "b" * 64}
+    return git, receipt, merge, work
+
+
+@pytest.mark.parametrize("case", [
+    "valid", "missing", "bad-json", "duplicate", "wrong-base", "wrong-head",
+    "wrong-candidate", "wrong-tag", "wrong-nonce", "missing-qualification",
+    "expired", "remote-base", "remote-head", "remote-tag", "remote-lease",
+    "wrong-branch", "injected-tree", "changed-during-verification", "lease-float",
+    "expiry-during-verification",
+])
+def test_authenticated_minor_admission_uses_live_exact_refs(minor_admission_repo, monkeypatch, case):
+    import json
+
+    import release_admission as admission
+
+    git, receipt, merge, work = minor_admission_repo
+    base, head = receipt["base"], receipt["head"]
+    branch = "release/v2.8.0"
+    raw = None
+    now = [receipt["issued"]]
+    if case in {"wrong-base", "wrong-head", "wrong-candidate", "wrong-tag"}:
+        key = {"wrong-base": "base", "wrong-head": "head", "wrong-candidate": "candidate",
+               "wrong-tag": "tag_object"}[case]
+        receipt[key] = "c" * 40
+    elif case == "wrong-nonce":
+        receipt["request_id"] = "d" * 32
+    elif case == "missing-qualification":
+        del receipt["qualification_sha256"]
+    elif case == "expired":
+        receipt["issued"] -= 120
+        receipt["deadline"] -= 120
+    elif case.startswith("remote-"):
+        ref = {"remote-base": "refs/heads/develop", "remote-head": "refs/heads/release/v2.8.0",
+               "remote-tag": "refs/tags/v2.8.0", "remote-lease": "refs/sc-integration/lease"}[case]
+        git("push", "-q", "origin", f"+{merge}:{ref}")
+    elif case == "wrong-branch":
+        branch = "sc/issue-7-ticket"
+    elif case == "injected-tree":
+        Path("unreviewed").write_text("injected", encoding="utf-8")
+        git("add", "-A")
+        git("commit", "-q", "--amend", "--no-edit")
+        head = receipt["head"] = git("rev-parse", "HEAD")
+        git("push", "-q", "origin", f"+{head}:refs/heads/release/v2.8.0")
+    elif case == "lease-float":
+        lease = git("commit-tree", git("mktree", data=""), "-m",
+                    json.dumps({"holder": "promotion:" + receipt["request_id"],
+                                "expires": float(receipt["lease_expires"])}))
+        git("push", "-q", "origin", f"+{lease}:refs/sc-integration/lease")
+        receipt["lease_sha"] = lease
+    elif case in {"changed-during-verification", "expiry-during-verification"}:
+        original = admission.verify_structure
+
+        def changed(*args, **kwargs):
+            result = original(*args, **kwargs)
+            if case == "changed-during-verification":
+                git("push", "-q", "origin", f"+{merge}:refs/sc-integration/lease")
+            else:
+                now[0] += 76
+            return result
+
+        monkeypatch.setattr(admission, "verify_structure", changed)
+    if case != "missing":
+        raw = json.dumps(receipt)
+    if case == "bad-json":
+        raw = "{"
+    elif case == "duplicate":
+        raw = raw[:-1] + ', "schema": 1}'
+    if case == "valid":
+        assert admission.verify_admission(work, base, head, branch, raw,
+                                          parse_version=parse_fixture_version) == merge
+        assert guard.validate(base, head, branch, release_authorization=raw) is None
+        assert git("show", f"{head}:newer.txt") == "newer develop"
+    elif case == "expiry-during-verification":
+        with pytest.raises(ReconciliationError, match="insufficient live grant budget"):
+            admission.verify_admission(work, base, head, branch, raw,
+                                       parse_version=parse_fixture_version, clock=lambda: now[0])
+    else:
+        with pytest.raises((ReconciliationError, guard.VersionHistoryError)):
+            guard.validate(base, head, branch, release_authorization=raw)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="hosted identity workflow runs on Ubuntu; Python gate cases remain portable")
+@pytest.mark.parametrize("same_repo", [True, False])
+def test_hosted_identity_workflow_enforces_minor_authority(minor_admission_repo, same_repo):
+    import json
+    import os
+
+    import yaml
+
+    git, receipt, _merge, work = minor_admission_repo
+    base, head = receipt["base"], receipt["head"]
+    git("checkout", "-q", "--detach", base)
+    git("merge", "--no-ff", "-qm", "synthetic PR merge", head)
+    root = Path(__file__).resolve().parents[1]
+    workflow = yaml.safe_load((root / ".github/workflows/pr-identity.yml").read_text(encoding="utf-8"))
+    step = next(s for s in workflow["jobs"]["fresh-base"]["steps"]
+                if s["name"] == "Validate the exact PR against the current develop base")
+    env = dict(os.environ, EVENT="pull_request", BASE=base, HEAD=head, BRANCH="release/v2.8.0",
+               QUEUE_HEAD="", BASE_REPO_ID="123", HEAD_REPO_ID="123" if same_repo else "456",
+               SC_RELEASE_ADMISSION=json.dumps(receipt))
+    result = subprocess.run(["bash", "-c", step["run"]], cwd=work, env=env,
+                            capture_output=True, text=True, timeout=30)
+    assert (result.returncode == 0) == same_repo, result.stdout + result.stderr
