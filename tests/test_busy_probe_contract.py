@@ -96,3 +96,88 @@ def test_viewer_gate_treats_unknown_stream_evidence_as_watching(monkeypatch, pro
 def test_room_transfer_gate_treats_unreadable_registries_as_in_flight(monkeypatch, attrs):
     monkeypatch.setattr(media_activity.shared, "busy", lambda: False)
     assert portal_update_runner.room_transfers_active(SimpleNamespace(**attrs)) is True
+
+
+@pytest.mark.parametrize("state", [None, "", "unknown", 0, [], "PLAYING", "loading", "playing",
+                                   "paused", "buffering"])
+def test_screen_activity_requires_explicit_terminal_state(monkeypatch, state):
+    monkeypatch.setattr(media_activity.shared, "busy", lambda: False)
+    server = SimpleNamespace(screens=SimpleNamespace(snapshot=lambda: [{"state": state}]))
+    assert portal_update_runner.room_viewers_active(server) is True
+    assert portal_update_runner.room_transfers_active(server) is True
+
+
+@pytest.mark.parametrize("state", ["idle", "ended", "error"])
+def test_terminal_screen_states_allow_idle_when_streams_are_idle(monkeypatch, state):
+    monkeypatch.setattr(media_activity.shared, "busy", lambda: False)
+    server = SimpleNamespace(screens=SimpleNamespace(snapshot=lambda: [{"state": state}]))
+    assert portal_update_runner.room_viewers_active(server) is False
+    assert portal_update_runner.room_transfers_active(server) is False
+
+
+@pytest.mark.parametrize("value", [None, "", {}, (), 0, False])
+@pytest.mark.parametrize("source", ["screens", "jobs", "pending"])
+def test_empty_invalid_registry_is_not_idle(monkeypatch, source, value):
+    monkeypatch.setattr(media_activity.shared, "busy", lambda: False)
+    server = SimpleNamespace()
+    if source == "screens":
+        server.screens = SimpleNamespace(snapshot=lambda: value)
+    elif source == "jobs":
+        server.link_jobs = SimpleNamespace(snapshot=lambda: value)
+    else:
+        server.uploads = SimpleNamespace(transfers_active=lambda: False, room_transfers=lambda: value)
+    assert portal_update_runner.room_transfers_active(server) is True
+
+
+@pytest.mark.parametrize("probe", UNKNOWN, ids=UNKNOWN_IDS)
+def test_unknown_upload_activity_cannot_admit_restart(monkeypatch, probe):
+    monkeypatch.setattr(media_activity.shared, "busy", lambda: False)
+    server = SimpleNamespace(uploads=SimpleNamespace(transfers_active=probe, room_transfers=lambda: []))
+    assert portal_update_runner.room_transfers_active(server) is True
+
+
+def test_empty_valid_registries_allow_idle(monkeypatch):
+    monkeypatch.setattr(media_activity.shared, "busy", lambda: False)
+    server = SimpleNamespace(screens=SimpleNamespace(snapshot=lambda: []),
+                             link_jobs=SimpleNamespace(snapshot=lambda: []),
+                             uploads=SimpleNamespace(transfers_active=lambda: False, room_transfers=lambda: []))
+    assert portal_update_runner.room_transfers_active(server) is False
+
+
+@pytest.mark.parametrize("probe", UNKNOWN, ids=UNKNOWN_IDS)
+def test_daemon_wiring_never_quits_on_unknown_owner_activity(monkeypatch, tmp_path, probe):
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(media_activity.shared, "busy", lambda: False)
+    calls, wiring = [], {}
+    hosted = SimpleNamespace(host=SimpleNamespace(cfg={}), server=SimpleNamespace())
+    owner = SimpleNamespace(update_busy=probe,
+                            reserve_idle_update_shutdown=lambda: calls.append("reserve") or True)
+    stop = SimpleNamespace(set=lambda: calls.append("quit"))
+
+    def build(_cfg, **kw):
+        wiring.update(kw)
+        return SimpleNamespace()
+
+    portal_update_runner.attach_daemon(hosted, owner, stop, {}, root=tmp_path, build=build)
+    with pytest.raises(RuntimeError):
+        wiring["quit_app"]()
+    assert calls == []
+
+
+@pytest.mark.parametrize("reservation", [None, False, 0, 1, "unknown"])
+def test_daemon_wiring_requires_explicit_reservation(monkeypatch, tmp_path, reservation):
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(media_activity.shared, "busy", lambda: False)
+    quits, wiring = [], {}
+    hosted = SimpleNamespace(host=SimpleNamespace(cfg={}), server=SimpleNamespace())
+    owner = SimpleNamespace(update_busy=lambda: False, reserve_idle_update_shutdown=lambda: reservation)
+
+    def build(_cfg, **kw):
+        wiring.update(kw)
+        return SimpleNamespace()
+
+    portal_update_runner.attach_daemon(hosted, owner, SimpleNamespace(set=lambda: quits.append(1)),
+                                       {}, root=tmp_path, build=build)
+    with pytest.raises(RuntimeError):
+        wiring["quit_app"]()
+    assert not quits
