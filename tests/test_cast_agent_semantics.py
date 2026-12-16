@@ -851,3 +851,45 @@ def test_journal_full_disk_mid_record_leaves_no_partial_line(tmp_path, monkeypat
     monkeypatch.setattr(cast_agent.os, "write", real)
     journal.append(b'{"c":3}\n')
     assert path.read_bytes() == b'{"a":1}\n{"c":3}\n'
+
+
+@pytest.mark.parametrize("case", ["valid", "empty", "bad-peer", "bad-version", "regressed-sequence",
+                                  "duplicate-session", "duplicate-receiver", "unknown-state",
+                                  "missing-url", "zero-generation", "oversized", "missing-list"])
+def test_cast_agent_observation_fails_closed_on_ambiguous_state(rig, case):
+    from cast_agent_client import AgentUnavailable, _observation
+
+    sid = rig.play()
+    hello = rig.agent.hello_result()
+    result = rig.ok("sessions")
+    peer_pid = hello["agent_pid"]
+    row = result["sessions"][0]
+    if case == "empty":
+        result["sessions"] = []
+    elif case == "bad-peer":
+        peer_pid += 1
+    elif case == "bad-version":
+        hello["proto"] += 1
+    elif case == "regressed-sequence":
+        result["seq"] = hello["seq"] - 1
+    elif case == "duplicate-session":
+        result["sessions"].append(dict(row))
+    elif case == "duplicate-receiver":
+        result["sessions"].append({**row, "session": "another"})
+    elif case == "unknown-state":
+        row["state"] = "unknown"
+    elif case == "missing-url":
+        row.pop("stream_url")
+    elif case == "zero-generation":
+        row["generation"] = 0
+    elif case == "oversized":
+        result["sessions"] *= 5
+    elif case == "missing-list":
+        result.pop("sessions")
+    if case in ("valid", "empty"):
+        observed = _observation(hello, result, peer_pid)
+        assert [s["session"] for s in observed["sessions"]] == ([sid] if case == "valid" else [])
+    else:
+        with pytest.raises((AgentUnavailable, proto.ProtocolError)):
+            _observation(hello, result, peer_pid)
+    assert rig.calls(sid) == ["load"]
