@@ -44,7 +44,7 @@ def _observe(receiver):
     unsubscribe = backend.subscribe("Idle TV", updates.append)
     backend._refresh_status(str(cast.uuid))
     assert wait_for(lambda: updates), "no status observed"
-    return backend, unsubscribe, updates
+    return backend, cast, unsubscribe, updates
 
 
 @pytest.mark.parametrize("app_id,state", [(None, "IDLE"), (None, "UNKNOWN"),
@@ -54,7 +54,7 @@ def test_idle_unknown_receivers_get_only_read_only_traffic(app_id, state):
         with receiver._lock:
             receiver._app_id = app_id
             receiver._media_state = state
-        backend, unsubscribe, updates = _observe(receiver)
+        backend, _cast, unsubscribe, updates = _observe(receiver)
         try:
             info = updates[-1]
             # Finish plan with autonext on: nothing armed means nothing is chosen
@@ -70,6 +70,50 @@ def test_idle_unknown_receivers_get_only_read_only_traffic(app_id, state):
         with receiver._lock:
             observed = {(ns, data.get("type")) for ns, data in receiver.calls}
             assert receiver._app_id == app_id
+        assert observed <= READ_ONLY, observed - READ_ONLY
+
+
+def test_foreign_app_takeover_is_lost_and_never_advances_autonext():
+    """The real Cast status path must not treat a takeover as our finish."""
+    own_media = "http://127.0.0.1:5000/ours.mp4"
+    foreign_media = "http://127.0.0.1:5001/foreign.mp4"
+    with FakeCastReceiver(profile="generic", advertise=False) as receiver:
+        with receiver._lock:
+            receiver._app_id = "CC1AD845"
+            receiver._media_state = "PLAYING"
+            receiver._content_id = own_media
+        backend, cast, unsubscribe, updates = _observe(receiver)
+        events = []
+        watch = rw.ReceiverWatch(events.append)
+        try:
+            watch.arm("a")
+            watch.feed(updates[-1])
+            assert events == []
+
+            with receiver._lock:
+                receiver._app_id = "233637DE"
+                receiver._media_state = "PLAYING"
+                receiver._content_id = foreign_media
+            before = len(updates)
+            backend._refresh_status(str(cast.uuid))
+            assert wait_for(lambda: len(updates) > before), "takeover status was not observed"
+            foreign_status = next(
+                update for update in reversed(updates[before:])
+                if update.get("content_id") == foreign_media
+            )
+            event = watch.feed(foreign_status)
+            assert event is not None and event.kind == rw.LOST
+            assert "Another app took over" in event.detail
+            assert [item.kind for item in events] == [rw.LOST]
+            assert rw.next_item("a", QUEUE, CFG_AUTONEXT) == "b"  # plan only; no LOAD
+            unsubscribe()
+        finally:
+            backend.close()
+        assert wait_for(lambda: not receiver._clients), "sender still connected"
+        with receiver._lock:
+            observed = {(namespace, data.get("type")) for namespace, data in receiver.calls}
+            assert receiver._app_id == "233637DE"
+            assert receiver._content_id == foreign_media
         assert observed <= READ_ONLY, observed - READ_ONLY
 
 
