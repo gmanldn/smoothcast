@@ -33,7 +33,7 @@ def test_video_is_next_to_audio_in_room_navigation_and_page():
     sections = {item["key"]: item for item in ui_tokens.ROOM_SECTIONS}
     assert sections["video"]["web"] == "videoPanel"
     nav = ui_tokens.web_room_nav_html()
-    assert '<a href="#audioPanel">' in nav and '<a href="#videoPanel">' in nav
+    assert 'href="#audioPanel"' in nav and 'href="#videoPanel"' in nav
     assert nav.index('href="#audioPanel"') < nav.index('href="#videoPanel"')
     page = portal._page().decode()
     assert page.index('id="audioPanel"') < page.index('id="videoPanel"') < page.index('id="shortcutsHelp"')

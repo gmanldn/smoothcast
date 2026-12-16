@@ -23,7 +23,7 @@ PANEL = audio.panel_html()
 def test_audio_is_a_room_section_with_a_nav_link_and_blade_rules():
     section = next(item for item in ui_tokens.ROOM_SECTIONS if item["key"] == "audio")
     assert section["web"] == "audioPanel" and section["label"] == "Audio"
-    assert '<a href="#audioPanel">' in ui_tokens.web_room_nav_html()
+    assert 'href="#audioPanel"' in ui_tokens.web_room_nav_html()
     assert '#dashboard[data-room-blade="audioPanel"]>:not(nav):not(#errorDash):not(#audioPanel),' in portal._HTML
     assert "#mediaPanel,#audioPanel,#videoPanel,#peoplePanel" in portal_page_js.JS
     assert 'selected==="audioPanel"?"audioHeading":' in portal_page_js.JS

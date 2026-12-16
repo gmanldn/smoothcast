@@ -13,7 +13,8 @@
     "peoplePanel",
     "findPanel",
     "meshPanel",
-    "advancedPanel"
+    "advancedPanel",
+    "projectsPanel"
   ],
   "themes": {
     "dark": {
