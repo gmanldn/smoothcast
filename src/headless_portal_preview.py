@@ -10,6 +10,7 @@ import os
 import cast_first_paint
 import error_log
 import headless_discovery
+from headless_portal_metadata import HeadlessMetadataMixin
 import portal_cover
 import task_runtime
 import native_youtube
@@ -17,7 +18,7 @@ from web_scrub_preview import Source
 from queue_metadata import portal_queue_id
 
 
-class HeadlessPreviewMixin:
+class HeadlessPreviewMixin(HeadlessMetadataMixin):
     """Preview and cover publication plus external-receiver observation."""
 
     def _preview_submit(self, work, lane="media") -> None:
@@ -122,56 +123,6 @@ class HeadlessPreviewMixin:
             doc["cover_year"] = cover.year if cover else None
         self._publish_owned_metadata(doc, item, published, cover, provider)
 
-    def _publish_owned_metadata(self, doc, item, published, cover, provider):
-        """Use the external catalogue/cache authority without importing its clock."""
-        observer = getattr(self, "_owned_metadata_observer", None)
-        knowledge = getattr(getattr(self.owner, "external", None), "duration_cache", None)
-        cache_path = getattr(knowledge, "path", None)
-        if (self._closing or published is None or not isinstance(cover, portal_cover.Cover)
-                or not cover.query or cache_path is None):
-            if observer is not None:
-                observer.reset()
-            return
-        if (observer is None or observer.provider is not provider
-                or observer.metadata_cache.path != cache_path):
-            from external_duration_observation import Observation
-            from external_metadata_cache import MetadataCache
-
-            if observer is not None:
-                observer.reset()
-            observer = self._owned_metadata_observer = Observation(
-                provider, lambda work: self._preview_submit(work, "network"),
-                metadata_cache=MetadataCache(cache_path))
-        generation, info = published
-        name = getattr(self, "_portal_queue_display_names", {}).get(item) or info.path.name
-        # The item/session tuple is an internal generation fence only. The
-        # provider receives the independently parsed, safe catalogue query.
-        result, epoch = observer.observe(
-            {"title": name, "media_session_id": (item, generation)}, "owned",
-            enabled=False, title_enabled=True)
-        if result is None or result.generation != epoch or not result.rich_metadata:
-            return
-        rich = result.rich_metadata
-        doc["rich_metadata"] = {key: rich[key] for key in
-                                ("kind", "year", "description", "genres", "season", "episode",
-                                 "identity_id", "provenance", "confidence") if key in rich}
-        if not doc.get("cover_year") and rich.get("year"):
-            doc["cover_year"] = rich["year"]
-        details = [doc.get("media_details")]
-        if rich.get("genres"):
-            details.append("Genres: " + ", ".join(rich["genres"]))
-        if rich.get("description"):
-            details.append(rich["description"][:240])
-        doc["media_details"] = " · ".join(part for part in details if part)[:480]
-        links = []
-        if rich.get("imdb_id"):
-            links.append({"label": "IMDb", "href": f"https://www.imdb.com/title/{rich['imdb_id']}/"})
-        if rich.get("provider_id") and rich.get("provider") == "Apple" and rich.get("kind") == "film":
-            links.append({"label": "Apple", "href": f"https://itunes.apple.com/movie/id{rich['provider_id']}"})
-        if rich.get("provider_id") and rich.get("provider") == "TVmaze":
-            links.append({"label": "TVmaze", "href": f"https://www.tvmaze.com/shows/{rich['provider_id']}"})
-        doc["industry_links"] = links
-
     @staticmethod
     def _resolve_external_cover(cover, provider, cancelled):
         if cover.url:
@@ -182,39 +133,6 @@ class HeadlessPreviewMixin:
             from portal_catalogue_art import resolve
             return resolve(cover.query, provider, cancelled)
         return None
-
-    def _owned_cover(self, path, name, audio, embedded):
-        from external_identity import external_title_query
-        from settings import ExternalLookupSettings
-
-        original = name or path.name
-        title, year = portal_cover.parse_title(original)
-        query = None
-        if (not audio and self._prepared_covers is not None
-                and ExternalLookupSettings.from_config(self.cfg).title):
-            candidate = external_title_query({"title": original})
-            # A bare title is only a candidate; the catalogue resolver must
-            # independently qualify a unique work before returning artwork.
-            if candidate and candidate[0] in {"film", "episode", "programme"}:
-                query = candidate
-        return portal_cover.Cover(path, title, year, audio, embedded, query)
-
-    def _resolve_owned_cover(self, cover, server, cancelled):
-        from mesh_prepared_art import peer_artwork
-        from portal_catalogue_art import resolve
-        from settings import ExternalLookupSettings
-
-        def stopped():
-            return self._closing or cancelled()
-
-        def catalogue(c, stale):
-            def revoked():
-                return stopped() or stale() or not ExternalLookupSettings.from_config(self.cfg).title
-            return resolve(c.query, getattr(server, "link_readiness_provider", None), revoked)
-
-        return self._prepared_covers.resolve(
-            cover, cancelled=stopped, catalogue_art=catalogue,
-            peer_art=lambda c: peer_artwork(getattr(server, "library_browser", None), c, stopped))
 
     def _starting_cover(self, item: str | None):
         """The artwork we already know while our LOAD prepares (#4000 ruling 1).

@@ -237,6 +237,7 @@ py-modules = [
     "headless_pace",
     "headless_playback_ops",
     "headless_portal",
+    "headless_portal_metadata",
     "headless_portal_ops",
     "headless_portal_preview",
     "headless_portal_room",
