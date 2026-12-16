@@ -908,3 +908,45 @@ rollSilently();assert.equal(reloads,1);assert.equal(watches.length,2);
     result = subprocess.run([node, "-"], input=harness + lifecycle + overlap,
                             text=True, capture_output=True, check=False, timeout=30)
     assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("executable", ["node", "node.exe", r"C:\Program Files\nodejs\node.exe"])
+@pytest.mark.parametrize("mode", ["-", "-e"])
+def test_windows_node_fixture_accepts_absolute_executable_and_preserves_utf8(executable, mode):
+    from pathlib import Path
+
+    from conftest import _run_node_from_file
+
+    source = "console.log('arrow \u2192');"
+    calls = []
+
+    def run(argv, **kwargs):
+        assert argv[0] == executable
+        assert Path(argv[1]).read_text(encoding="utf-8") == source
+        assert kwargs["encoding"] == "utf-8"
+        assert kwargs["stdin"] == subprocess.DEVNULL
+        assert "input" not in kwargs
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, 0, "arrow \u2192", "")
+
+    args = [executable, "-","arg"] if mode == "-" else [executable, "-e", source]
+    options = {"input": source} if mode == "-" else {}
+    result = _run_node_from_file(run, args, text=True, **options)
+    assert result.stdout == "arrow \u2192"
+    assert len(calls) == 1
+    assert calls[0][2:] == (["arg"] if mode == "-" else [])
+    assert not Path(calls[0][1]).exists()
+
+
+def test_windows_node_fixture_does_not_rewrite_other_programs():
+    from conftest import _run_node_from_file
+
+    args = [r"C:\tools\python.exe", "-"]
+    seen = []
+
+    def run(argv, **kwargs):
+        seen.append((argv, kwargs))
+        return subprocess.CompletedProcess(argv, 0)
+
+    _run_node_from_file(run, args, input="print(1)", text=True)
+    assert seen == [(args, {"input": "print(1)", "text": True})]

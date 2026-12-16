@@ -21,6 +21,7 @@ import pathlib
 import subprocess
 import sys
 import traceback
+from contextlib import ExitStack
 from types import SimpleNamespace
 from unittest import mock
 
@@ -269,20 +270,19 @@ def rig(tmp_path):
         mock.patch.object(streamer.subprocess, "Popen", procs.popen),
     ]
     (tmp_path / "config").mkdir()
-    for patcher in patches:
-        patcher.start()
-    cast = FakeCast(cast_dir)
-    cast.__enter__()
-    cast.add_device(DEVICE)
-    host = Host(cfg, films)
-    host.films = films
-    host.async_ = fake_async
-    host.cast = cast
-    host.saved = saved
-    yield host
-    cast.__exit__()
-    for patcher in reversed(patches):
-        patcher.stop()
+    # Setup can fail before yield (e.g. an unsupported receiver fixture).
+    # Global subprocess/media mocks must never survive that failure.
+    with ExitStack() as stack:
+        for patcher in patches:
+            stack.enter_context(patcher)
+        cast = stack.enter_context(FakeCast(cast_dir))
+        cast.add_device(DEVICE)
+        host = Host(cfg, films)
+        host.films = films
+        host.async_ = fake_async
+        host.cast = cast
+        host.saved = saved
+        yield host
 
 
 def cast_film(host: Host, index: int = 0, offset: float = 0.0):
