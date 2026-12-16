@@ -54,6 +54,22 @@ moves develop to 2.8.1, so tickets newer than the release continue as the next P
 is never pushed directly (ruleset) and the version guard accepts the range. After the PR lands the
 runner closes the released tickets (`Refs #N` since the previous release).
 
+**Required identity-gate reconciliation is currently blocked (#7741).** The public
+`pr-identity.yml` check validates a PR against the current `develop` tip and its
+version-history guard accepts ordinary ticket PATCHes and the runner's canonical
+release transition, but it does not yet validate the runner's complete
+`release/vX.Y.0` reconciliation head. That head includes the candidate merge and
+the following PATCH, so a 2.7.x base to 2.8.1 head cannot be treated as an ordinary
+single-step ticket transition. A branch name alone is not proof of release
+authority. Until a trusted, exact-candidate reconciliation path verifies owner
+authority, the shared lease, first-parent and version provenance, current base,
+preservation of newer `develop` commits, exact tree and remote readback, and fails
+closed under base advancement, the release PR must not be assumed to pass its
+required identity check. Keep all existing checks and rulesets; do not promote or
+publish on the basis of this documented flow alone. A disposable positive and
+negative workflow rehearsal and exhaustive exact-SHA qualification remain
+required before the owner can promote.
+
 ## Opt-in coordinator promotion handoff (CI2)
 
 The serial coordinator can poll an owner-provisioned same-host mailbox before each sweep
