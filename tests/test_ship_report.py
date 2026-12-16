@@ -19,7 +19,11 @@ def test_session_records_phases_retries_and_scrubbed_refusal(tmp_path, capsys):
             calls["n"] += 1
 
     def merge_origin_develop():
+        # Windows clocks tick in ~15 ms steps: wait until the clock has visibly advanced.
+        started = time.monotonic()
         time.sleep(0.01)
+        while time.monotonic() - started < 0.03:  # three ticks of the coarsest clock
+            time.sleep(0.005)
 
     ns = {"merge_origin_develop": merge_origin_develop, "ship_patch": Patch}
 
