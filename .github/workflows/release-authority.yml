@@ -1,6 +1,6 @@
 name: Release authority
 
-# A version-only identity bump is valid only on the runner's release PR.
+# The exact-head PR identity gate and owner release transaction remain mandatory.
 on:
   pull_request:
     branches: [develop]
@@ -18,18 +18,38 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          fetch-depth: 0
-          persist-credentials: false
+      - name: Fetch exact event ancestry without checking out source
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init --quiet
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          git fetch --quiet --no-tags --no-recurse-submodules origin "$GITHUB_SHA"
+          test "$(git rev-parse FETCH_HEAD)" = "$GITHUB_SHA"
+          git update-ref --no-deref HEAD "$GITHUB_SHA"
+          test "$(git rev-parse --is-shallow-repository)" = false
       - name: Reject unauthorized MINOR or MAJOR bumps
+        shell: bash
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
-        run: >-
-          python3 scripts/ci/check_release_authority.py
-          --base-sha "$BASE_SHA"
-          --head-sha "$HEAD_SHA"
-          --head-ref "$HEAD_REF"
+          BASE_REPO_ID: ${{ github.event.pull_request.base.repo.id }}
+          HEAD_REPO_ID: ${{ github.event.pull_request.head.repo.id }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-list --parents -n 1 HEAD | wc -w)" = 3
+          BASE_SHA="$(git rev-parse HEAD^1)"
+          test "$(git rev-parse HEAD^2)" = "$HEAD_SHA"
+          # A fork's identically named release branch is not the runner's branch.
+          if [[ "$HEAD_REF" == release/v* ]]; then
+            if ! [[ "$BASE_REPO_ID" =~ ^[1-9][0-9]*$ && "$HEAD_REPO_ID" == "$BASE_REPO_ID" ]]; then
+              echo "Release authority: same repository release branch required" >&2
+              exit 1
+            fi
+          fi
+          # Execute the immutable first-parent policy, not code supplied by the PR.
+          guard="$(mktemp -d)"
+          trap 'rm -rf "$guard"' EXIT
+          git show "$BASE_SHA:scripts/ci/check_release_authority.py" > "$guard/check_release_authority.py"
+          python3 "$guard/check_release_authority.py" --base-sha "$BASE_SHA" --head-sha "$HEAD_SHA" --head-ref "$HEAD_REF"
