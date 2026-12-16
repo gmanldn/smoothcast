@@ -52,6 +52,21 @@ def launch_and_wait(cast, app_id):
 
 
 
+def play_when_connected(cast, *args, attempts=3, **kwargs):
+    """play_media, waiting out a socket reconnect (NotConnected) on a loaded runner.
+
+    The client may reconnect after the app launch; the command was never sent, so
+    waiting for the connection and sending it again is safe and bounded.
+    """
+    for attempt in range(attempts):
+        try:
+            return cast.media_controller.play_media(*args, **kwargs)
+        except pychromecast.error.NotConnected:
+            if attempt == attempts - 1:
+                raise
+            await_connected(cast)
+
+
 def test_native_cast_matrix_covers_all_profiles():
     assert set(PROFILE_IDS) == set(PROFILES)
     assert len(PROFILE_IDS) == len(set(PROFILE_IDS))
@@ -166,7 +181,7 @@ def test_native_cast_observes_external_session_without_taking_control():
             )
             await_connected(external_cast)
             launch_and_wait(external_cast, "CC1AD845")
-            external_cast.media_controller.play_media(
+            play_when_connected(external_cast, 
                 FOREIGN_MEDIA, "video/mp4", title="External synthetic session",
             )
 
@@ -241,7 +256,7 @@ def test_native_cast_load_acceptance_matches_every_profile(profile):
             # play_media sends its own LAUNCH when the app is unseen; on a loaded runner
             # that second state-changing call raced the verdict (#7492).
             launch_and_wait(cast, "CC1AD845")
-            cast.media_controller.play_media(
+            play_when_connected(cast, 
                 "http://127.0.0.1/profile-synthetic.mp4", "video/mp4",
                 title="Profile synthetic media",
                 media_info={"customData": {"fakeStream": {
@@ -315,7 +330,7 @@ def test_native_cast_recovers_after_stale_media_session_event():
             )
             await_connected(external_cast)
             launch_and_wait(external_cast, "CC1AD845")
-            external_cast.media_controller.play_media(
+            play_when_connected(external_cast, 
                 media_url, "video/mp4", title="Current synthetic session",
             )
             assert wait_for(lambda: any(
@@ -399,7 +414,7 @@ def test_native_cast_recovers_after_delayed_prior_content_status():
             )
             await_connected(external_cast)
             launch_and_wait(external_cast, "CC1AD845")
-            external_cast.media_controller.play_media(
+            play_when_connected(external_cast, 
                 current_url, "video/mp4", title="Current generation synthetic media",
             )
             assert wait_for(lambda: any(
@@ -494,7 +509,7 @@ def test_native_cast_observes_seek_capability_change_and_recovers():
             await_connected(cast)
             unsubscribe = backend.subscribe("Observer", updates.append)
             assert unsubscribe is not None
-            cast.media_controller.play_media(
+            play_when_connected(cast, 
                 media_url, "video/mp4", title="Capability change synthetic media",
             )
             assert wait_for(lambda: any(
@@ -579,7 +594,7 @@ def test_a_slow_launch_report_still_means_one_launch_call():
         try:
             await_connected(cast)
             launch_and_wait(cast, "CC1AD845")
-            cast.media_controller.play_media("http://127.0.0.1/slow.mp4", "video/mp4")
+            play_when_connected(cast, "http://127.0.0.1/slow.mp4", "video/mp4")
             assert wait_for(lambda: any(data.get("type") == "LOAD" for _ns, data in receiver.calls))
         finally:
             cast.disconnect(timeout=1)
