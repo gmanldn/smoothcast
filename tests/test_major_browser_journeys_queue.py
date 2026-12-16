@@ -281,6 +281,12 @@ def test_empty_up_next_explains_itself_and_disables_bulk_actions():
                 ann.page.locator("#queueAddCancel").click()
                 expect(dialog).to_be_hidden()
                 expect(opener).to_be_focused()
+                # A browser history/hash navigation must not leave a top-layer blocker.
+                opener.click()
+                ann.page.evaluate("location.hash = '#findPanel'")
+                expect(dialog).to_be_hidden()
+                ann.open("queuePanel")
+                expect(opener).to_be_visible()
                 # Static heading retains semantic focus; the keyboard focus ring is drawn on
                 # the queue it labels (#6850), never on the heading itself.
                 ann.page.keyboard.press("Tab")
