@@ -2560,6 +2560,20 @@ def _run_once(cmd: list[str], timeout: int) -> tuple[subprocess.CompletedProcess
     return _budgeted_check(cmd, timeout, ROOT)
 
 
+_HEAVY_TEST = re.compile(r"browser|journey|e2e|headless|visual|playwright|daemon|fakecast|soak", re.I)
+
+
+def cheapest_first(files: list[str], keep: int = PRIORITY_FILES) -> list[str]:
+    """Keep the most relevant ``keep`` files first, then cheap files before slow ones (#7653).
+
+    Browser and real-daemon files dominate ship's 90s budget; running them last means an
+    overflow defers those, not the unit files that would have resolved in a second.
+    Order within each group is preserved, so relevance still breaks ties.
+    """
+    head, tail = files[:keep], files[keep:]
+    return head + [f for f in tail if not _HEAVY_TEST.search(f)] + [f for f in tail if _HEAVY_TEST.search(f)]
+
+
 def _split_pytest(cmd: list[str]) -> tuple[list[str], list[str]] | None:
     """Split a multi-file pytest command into (shared args, test files).
 
@@ -2583,7 +2597,7 @@ def _split_pytest(cmd: list[str]) -> tuple[list[str], list[str]] | None:
             continue
         if token not in files:
             base.append(token)
-    return base, files
+    return base, cheapest_first(files)
 
 
 def _ship_check_seconds() -> int:
