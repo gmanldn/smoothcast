@@ -8,11 +8,21 @@ from __future__ import annotations
 
 import argparse
 import ast
+import re
 import subprocess
 import sys
 
 
-def authority_error(before: tuple[int, int, int], after: tuple[int, int, int], head_ref: str | None) -> str | None:
+def release_tag_for(branch: str, base: str | None) -> str:
+    """Return the immutable release tag; recovery attempts bind the full base SHA."""
+    match = re.fullmatch(r"release/(v[0-9]+\.[0-9]+\.0)(?:-reconcile-([0-9a-f]{40}))?", branch)
+    if match is None or (match[2] is not None and match[2] != base):
+        raise ValueError("noncanonical release branch or reconciliation base")
+    return match[1]
+
+
+def authority_error(before: tuple[int, int, int], after: tuple[int, int, int],
+                    head_ref: str | None, *, base_sha: str | None = None) -> str | None:
     """Why this version change is not allowed, or None."""
     if after[:2] == before[:2]:
         return None                     # PATCH-only (or unchanged): the normal ticket flow
@@ -20,6 +30,10 @@ def authority_error(before: tuple[int, int, int], after: tuple[int, int, int], h
     expected = f"release/v{after[0]}.{after[1]}.0"
     if head_ref == expected:
         return None
+    if (base_sha and re.fullmatch(r"[0-9a-f]{40}", base_sha)
+            and after == (before[0], before[1] + 1, 1)
+            and head_ref == f"{expected}-reconcile-{base_sha}"):
+        return None  # Exact authenticated admission remains a separate required check.
     return (f"MINOR/MAJOR bump {'.'.join(map(str, before))} -> {'.'.join(map(str, after))} from branch "
             f"{head_ref or '(unknown)'!r}: only the runner's promote.py release PR ({expected}) may do this")
 
@@ -83,7 +97,7 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError:
         print("RELEASE AUTHORITY: version must be MAJOR.MINOR.PATCH", file=sys.stderr)
         return 2
-    error = authority_error(before_version, after_version, args.head_ref)
+    error = authority_error(before_version, after_version, args.head_ref, base_sha=args.base_sha)
     if error:
         print(f"RELEASE AUTHORITY: {error}", file=sys.stderr)
         return 1
