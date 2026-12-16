@@ -356,6 +356,7 @@ async function rejoinAfterRestart(saved){
   finally{rejoining=false}
 }
 function expireSession(){
+  closeQueueAddDialog();
   stopPlayhead();playhead=null;transportRollback=null;
   csrf="";window.scProjectSessionEnded?.();resetSmartUpload();forgetLiveSnapshot();renderRecoveryStrip(true);
   window.scLocalPreview?.reset();
@@ -3949,6 +3950,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     const owner=target&&dash.contains(target)&&target.closest("#homePanel,#projectsPanel,#queuePanel,#findPanel,#mediaPanel,#audioPanel,#videoPanel,#peoplePanel,#meshPanel,#advancedPanel");
     const blade=owner&&owner.parentElement===dash?owner:null;
     const selected=blade?blade.id:"";
+    if(selected!=="queuePanel"&&$("queueAddDialog")?.open)$("queueAddDialog").close();
     const previous=dash.getAttribute("data-room-blade")||"";
     if(selected!==previous){
       if(selected)dash.setAttribute("data-room-blade",selected);
