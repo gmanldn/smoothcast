@@ -359,7 +359,7 @@ HOST_CONTROLS: dict[str, HostControl] = {
         "group": "Shared room",
         "title": "Look up media details and artwork",
         "description": "Sends a receiver-reported title and, for songs, artist and album, plus any year or episode to fixed Apple, TVmaze and Wikidata catalogues for exact-match release year, runtime, genres, synopsis and verified information links. "
-                       "For local and mesh video, sends only a recognised film title/year or series/episode identity for artwork. No private paths, file bytes or stream URLs are sent. Turn off to disable catalogue artwork lookup; local artwork remains available. IMDb ratings are not scraped.",
+                       "For local and mesh video, sends a parsed media title (including titles without a year), release year or series/episode identity for artwork; ambiguous matches are not accepted. No private paths, file bytes or stream URLs are sent. Turn off to disable catalogue artwork lookup; local artwork remains available. IMDb ratings are not scraped.",
         "kind": "boolean", "default": True,
         "apply_timing": "Applies to media artwork and the next external stream.",
     },
