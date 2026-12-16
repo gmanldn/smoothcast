@@ -609,3 +609,56 @@ def test_acquisition_projection_handles_missing_service_and_policy_changes(room)
         assert len(rows) == 1 and rows[0]["id"] == job.id
         assert rows[0]["can_retry"] is permitted and rows[0]["can_remove"] is permitted
     assert not scheduled and not delivered
+
+
+
+def test_accepted_queue_classic_actions_survive_state_updates():
+    """Ring1: execute the production accepted-row renderer against a fake DOM."""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js unavailable; accepted queue contract is unverified")
+    start = JS.index("function renderQueue(")
+    render = JS[start:JS.index("let statusRequest=", start)]
+    harness = r"""
+let queuePressed=false,deferredQueue=null,queueRevision=0,queueState=[];
+let queuePlayingId=null,queueLimit=100,queueRenderKey=null,queueBulkRemoving=false;
+let pendingQueueAnnouncement=null;
+const selectedQueueIds=new Set();
+const updateQueueBulkControls=()=>{},announceQueueMove=()=>{},paintIncoming=()=>{};
+const appendQueueFacts=()=>{};
+const rows=[{id:"a",title:"First"},{id:"b",title:"Second"},{id:"c",title:"Third"}];
+"""
+    checks = r"""
+renderQueue(rows,1);
+const original=queue.children.slice();
+const actions=["vote","play","move-earlier","move-later","next","remove"];
+for(const row of original){
+  const buttons=row.children[1].children;
+  assert.deepEqual(buttons.map(b=>b.dataset.queueAction),actions);
+  assert(buttons.every(b=>b.getAttribute("data-entry-action")==="true"));
+  assert(buttons.every(b=>b.title&&b.getAttribute("aria-label")&&!b.hidden));
+  assert.equal(buttons[0].getAttribute("aria-pressed"),"false");
+}
+assert.deepEqual(original[0].children[1].children.map(b=>b.disabled),[false,false,true,false,true,false]);
+assert.deepEqual(original[2].children[1].children.map(b=>b.disabled),[false,false,false,true,false,false]);
+selectedQueueIds.add("b");
+rows[1].voted=true;rows[1].votes=1;
+renderQueue(rows,2);
+assert.equal(queue.children[1],original[1]);
+assert.equal(original[1].children[0].children[3].checked,true);
+assert.equal(original[1].children[1].children[0].textContent,"Voted");
+assert.equal(original[1].children[1].children[0].getAttribute("aria-pressed"),"true");
+queuePlayingId="b";
+renderQueue(rows,3);
+assert.equal(original[1].dataset.expanded,"true");
+assert.deepEqual(original[1].children[1].children.map(b=>b.hidden),[false,true,false,false,true,false]);
+assert.equal(original[2].children[1].children[4].disabled,true);
+rows[1].voted=false;rows[1].votes=0;queuePlayingId=null;
+renderQueue(rows,4);
+assert.equal(original[1].children[1].children[0].getAttribute("aria-pressed"),"false");
+assert.equal(original[1].children[1].children[1].hidden,false);
+assert.equal(original[1].dataset.expanded,"false");
+assert(original[1].children[1].children.every(b=>b.getAttribute("data-entry-action")==="true"));
+"""
+    subprocess.run([node, "-"], input=DOM + harness + render + checks,
+                   text=True, check=True, timeout=60)

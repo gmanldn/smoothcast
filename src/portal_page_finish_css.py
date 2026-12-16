@@ -16,7 +16,7 @@ CSS = """
 #queuePanel #queue>.queue-item:not(.pinned) .chip{justify-self:start}
 #queuePanel .queue-actions button[data-queue-action="remove"]{color:var(--danger);border-color:var(--line)}
 #queuePanel #queueFeedback{margin:var(--sc-space-xs) 0}
-@container queue-pane (min-width:820px){#queuePanel #queue>.queue-item:not(.pinned){grid-template-columns:minmax(0,1fr) auto}#queuePanel #queue>.queue-item:not(.pinned) .queue-actions{max-width:26rem}}
+@container queue-pane (min-width:820px){#queuePanel #queue>.queue-item:not(.pinned){grid-template-columns:minmax(0,1fr) auto}#queuePanel #queue>.queue-item:not(.pinned) .queue-actions{max-width:none}}
 @container queue-pane (max-width:819px){#queuePanel #queue>.queue-item:not(.pinned){grid-template-columns:minmax(0,1fr)}#queuePanel #queue>.queue-item:not(.pinned) .queue-actions{justify-content:flex-start;padding-left:0}}
 
 #queuePanel .queue-add-meta{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:var(--sc-space-xs);min-width:0}
@@ -509,4 +509,66 @@ CSS += r"""
 @media(max-width:760px){#dashboard nav a{font-size:1rem}}
 @media(prefers-contrast:more){#dashboard nav a{text-shadow:none}}
 @media(forced-colors:active){#dashboard nav a{text-shadow:none;color:CanvasText}}
+"""
+
+
+# Owner P0 #7780: accepted rows only. Keep pinned transfers, inspection and
+# classic entry tokens independent of this layout. Two text lines on desktop;
+# narrow containers and enlarged text retain a wrapping action rail.
+CSS += r"""
+#queuePanel #queue>.queue-item[data-queue-id]:not(.pinned){
+  grid-template-columns:minmax(0,1fr);padding:4px var(--sc-space-xs);
+  gap:4px var(--sc-space-sm);border-color:var(--info);
+  background:color-mix(in srgb,var(--info) 34%,var(--input));
+}
+#queuePanel #queue>.queue-item[data-queue-id]:not(.pinned)[data-expanded="true"]{
+  background:color-mix(in srgb,var(--info) 38%,var(--input));
+}
+#queuePanel #queue>.queue-item[data-queue-id]:not(.pinned):has(.queue-select:checked){
+  border-color:var(--accent);
+}
+#queuePanel #queue>.queue-item[data-queue-id]:not(.pinned)[aria-current="true"]{
+  border-left:3px solid var(--accent);
+}
+#queuePanel #queue>.queue-item[data-queue-id]:not(.pinned) :is(.muted,.queue-position,.queue-facts dt){
+  color:var(--text);
+}
+#queuePanel #queue>.queue-item[data-queue-id]:not(.pinned)>div:first-child{
+  min-width:0;row-gap:0;
+}
+#queuePanel #queue>.queue-item[data-queue-id]:not(.pinned) .chip{margin-top:0}
+#queuePanel #queue>.queue-item[data-queue-id]:not(.pinned)>.queue-actions{
+  max-width:none;min-width:0;padding:0;gap:4px;flex-wrap:wrap;justify-content:flex-start;
+}
+#dashboard #queuePanel #queue>[data-queue-id]:not(.pinned) .queue-actions>[data-entry-action]{
+  box-sizing:border-box;min-width:44px;min-height:44px;padding:4px var(--sc-space-xs);
+  margin:0;white-space:normal;overflow-wrap:anywhere;
+}
+@container queue-pane (min-width:820px) and (min-width:52rem){
+  #queuePanel #queue>.queue-item[data-queue-id]:not(.pinned){grid-template-columns:minmax(0,1fr) auto}
+  #queuePanel #queue>.queue-item[data-queue-id]:not(.pinned)>div:first-child{
+    grid-template-columns:44px 2.4rem minmax(0,1fr) auto;
+  }
+  #queuePanel #queue>.queue-item[data-queue-id]:not(.pinned)>div:first-child>strong{
+    grid-column:3;grid-row:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  }
+  #queuePanel #queue>.queue-item[data-queue-id]:not(.pinned)>div:first-child>.chip{
+    grid-column:4;grid-row:1;
+  }
+  #queuePanel #queue>.queue-item[data-queue-id]:not(.pinned)>div:first-child>.muted{
+    grid-column:3/5;grid-row:2;overflow-wrap:anywhere;
+  }
+  #queuePanel #queue>.queue-item[data-queue-id]:not(.pinned)>.queue-actions{
+    flex-wrap:nowrap;justify-content:flex-end;
+  }
+  #dashboard #queuePanel #queue>[data-queue-id]:not(.pinned) .queue-actions>[data-entry-action]{
+    white-space:nowrap;
+  }
+}
+@media(forced-colors:active){
+  #queuePanel #queue>.queue-item[data-queue-id]:not(.pinned),
+  #queuePanel #queue>.queue-item[data-queue-id]:not(.pinned)[data-expanded="true"]{
+    background:Canvas;border-color:CanvasText;
+  }
+}
 """
