@@ -55,6 +55,16 @@ REQUIRED_CHECK_MAX_MINUTES = 5
 _PROMOTION_WORDS = ("qualify", "promot", "reserv", "ci_blocked")
 
 
+def ship_order(selected: list[str], changed: list[str], guards=EARLY_WARNING_TESTS) -> list[str]:
+    """Stable schedule: author-edited tests, Ring1, then other impacted tests.
+
+    Selection, cache validity and evidence are separate concerns. Do not
+    drop, add or mark any test passed here, even under a tight budget.
+    """
+    own, early = set(changed), set(guards)
+    return sorted(selected, key=lambda name: 0 if name in own else 1 if name in early else 2)
+
+
 def gate_problems(workflow: Mapping, job_id: str = "fresh-base") -> list[str]:
     """Why a required-check workflow could be slowed or blocked by promotion. Pure."""
     problems = []
