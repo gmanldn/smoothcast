@@ -490,3 +490,83 @@ def test_release_authority_uses_trusted_event_base(tmp_path, case, allowed):
     assert (result.returncode == 0) == allowed, result.stdout + result.stderr
     if case == "candidate-overrides-guard":
         assert "only the runner's promote.py release PR" in result.stderr
+
+
+@pytest.mark.parametrize("case", ["clean", "version-conflict", "nonversion-conflict", "missing-tag",
+                                  "lightweight-tag", "moved-tag", "wrong-candidate", "dirty-index",
+                                  "stale-release-branch", "version-source-conflict"])
+def test_reconstruct_release_objects(tmp_path, case):
+    from reconstruct_release import reconstruct
+    from release_reconciliation import ReconciliationError, verify_structure
+
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=tmp_path, text=True).strip()
+
+    git("init", "-q")
+    git("config", "user.name", "Fixture")
+    git("config", "user.email", "fixture@example.invalid")
+    version = tmp_path / "src/version.py"
+    version.parent.mkdir()
+
+    def commit(minor, patch):
+        version.write_text(f"MAJOR = 2\nMINOR = {minor}\nPATCH = {patch}\n", encoding="utf-8")
+        git("add", "-A")
+        git("commit", "-qm", "fixture")
+        return git("rev-parse", "HEAD")
+
+    shared = tmp_path / "shared"
+    shared.write_text("original", encoding="utf-8")
+    ancestor = commit(7, 100)
+    git("checkout", "-qb", "candidate")
+    (tmp_path / "qualified").write_text("candidate content", encoding="utf-8")
+    if case == "nonversion-conflict":
+        shared.write_text("candidate", encoding="utf-8")
+    candidate = commit(8, 0)
+    if case == "lightweight-tag":
+        git("tag", "v2.8.0", candidate)
+    else:
+        git("tag", "-a", "v2.8.0", candidate, "-m", "qualified")
+    tag_object = git("rev-parse", "refs/tags/v2.8.0")
+    git("checkout", "-qb", "develop", ancestor)
+    (tmp_path / "newer").write_text("newer develop content", encoding="utf-8")
+    if case == "nonversion-conflict":
+        shared.write_text("develop", encoding="utf-8")
+    base = commit(7, 100 if case == "clean" else 101)
+    if case == "version-source-conflict":
+        with version.open("a", encoding="utf-8") as stream:
+            stream.write("EXTRA = 1\n")
+        git("add", "-A")
+        git("commit", "-qm", "newer version module behavior")
+        base = git("rev-parse", "HEAD")
+    if case == "missing-tag":
+        git("tag", "-d", "v2.8.0")
+    elif case == "moved-tag":
+        git("tag", "-fa", "v2.8.0", candidate, "-m", "changed tag object")
+    elif case == "stale-release-branch":
+        git("branch", "release/v2.8.0", ancestor)
+    elif case == "dirty-index":
+        (tmp_path / "staged").write_text("uncommitted", encoding="utf-8")
+        git("add", "staged")
+        version.write_text("dirty worktree", encoding="utf-8")
+    refs = git("show-ref")
+    index = (tmp_path / ".git/index").read_bytes()
+    working = version.read_bytes()
+    invalid = case in ("nonversion-conflict", "missing-tag", "lightweight-tag", "moved-tag", "wrong-candidate", "version-source-conflict")
+    if invalid:
+        with pytest.raises(ReconciliationError):
+            reconstruct(tmp_path, base, ancestor if case == "wrong-candidate" else candidate,
+                        tag_object, parse_version=parse_fixture_version)
+    else:
+        result = reconstruct(tmp_path, base, candidate, tag_object, parse_version=parse_fixture_version)
+        head, merge = result["head"], result["merge"]
+        assert verify_structure(tmp_path, base, candidate, head, "release/v2.8.0",
+                                parse_version=parse_fixture_version) == merge
+        assert git("rev-list", "--parents", "-n", "1", merge).split() == [merge, base, candidate]
+        assert git("show", f"{head}:newer") == "newer develop content"
+        assert git("show", f"{head}:qualified") == "candidate content"
+        assert parse_fixture_version(git("show", f"{head}:src/version.py")) == (2, 8, 1)
+        assert int(git("show", "-s", "--format=%ct", merge)) >= int(git("show", "-s", "--format=%ct", base))
+    assert git("show-ref") == refs
+    assert (tmp_path / ".git/index").read_bytes() == index
+    assert version.read_bytes() == working
+    assert git("rev-parse", "HEAD") == base
