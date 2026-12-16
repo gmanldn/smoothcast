@@ -1582,3 +1582,18 @@ def test_qualification_first_does_not_dispatch_pending_claimed_or_deferred(monke
     assert "verification queue" in reasons[12]
     assert "pending PR" in reasons[13]
     assert "claimed" in reasons[15]
+
+
+def test_ship_plan_prioritises_author_tests_and_ring1_without_losing_impact(monkeypatch):
+    own = "tests/test_z_author.py"
+    guard = "tests/test_z_guard.py"
+    heavy = "tests/test_a_heavy.py"
+    other = "tests/test_b_other.py"
+    reused = "tests/test_reused.py"
+    monkeypatch.setattr(agent, "mypy_gated", lambda: set())
+    monkeypatch.setattr(agent, "STATIC_GUARDS", (guard, reused))
+    monkeypatch.setattr(agent, "tests_for", lambda *args: [heavy, own, other, reused])
+    label, cmd = agent.plan_checks([own], {}, extra=[guard, reused], skip=[reused])[-1]
+    assert label == "pytest (4 files)"
+    assert [name for name in cmd if name.startswith("tests/")] == [own, guard, heavy, other]
+    assert "-n" in cmd and reused not in cmd
