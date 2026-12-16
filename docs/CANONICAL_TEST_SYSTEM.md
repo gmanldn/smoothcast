@@ -18,6 +18,10 @@ staging branch remain useful signals but are **not release evidence**. Nothing e
 
 No agent may substitute a hosted green check, `test` branch, legacy promotion marker or merged PR for a passed CI2 snapshot. Preserve all tests and unique hosted/native/browser obligations until equivalent coverage is verified. Installed develop updates remain independently governed by #3829.
 
+## 2.8 release convergence (owner decision 16 Dec 2026, #5056)
+
+Freeze new feature scope; finish existing commitments. Prefer eligible CI_BLOCKED P0 repairs and release-critical defects in agent dispatch; this is ranking, not a bypass of leases, dependencies, pending PRs, explicit deferrals or verification-only work. Review remaining must-ship tickets against evidence; propose individually justified 2.9 deferrals for owner approval. No automatic scope reduction, test removal or release publication. The full exact-SHA qualification and owner promotion gates remain mandatory.
+
 ## How a cycle runs
 1. The runner pins a develop SHA as a **snapshot** and runs one test id per `tests/test_*.py` file in
    a separate worktree. Develop carries on and can never disturb the snapshot.

@@ -1536,3 +1536,49 @@ def test_develop_log_reads_utf8_and_treats_absent_output_as_no_history(monkeypat
     monkeypatch.setattr(agent_dispatch.subprocess, "run", fake_run)
     assert agent_dispatch.develop_log(tmp_path) == ({}, {})
     assert seen["encoding"] == "utf-8" and seen["errors"] == "replace"
+
+
+def test_qualification_first_ranking_preserves_own_claim_and_release_boundaries():
+    release = ["P0", "release-2.8.0"]
+    blocker = agent.score(issue("P0", release + ["CI_BLOCKED", "next"]),
+                          set(), set(), False, 0)
+    defect = agent.score(issue("P0", release + ["regression", "now"]),
+                         set(), set(), False, 0)
+    feature = agent.score(issue("P0", release + ["now", "agent-ready"]),
+                          set(), set(), False, 0)
+    other = agent.score(issue("P0", ["P0", "release-2.9.0", "CI_BLOCKED", "now"]),
+                        set(), set(), False, 0)
+    owned = agent.score(issue("P3", ["later"]), set(), set(), True, 0)
+    assert owned[0] > blocker[0] > defect[0] > feature[0] > other[0]
+    assert "2.8 qualification blocker" in blocker[1]
+    assert "2.8 release-critical defect" in defect[1]
+
+
+def test_qualification_first_does_not_dispatch_pending_claimed_or_deferred(monkeypatch):
+    release = ["P0", "release-2.8.0"]
+    labels = {
+        10: release + ["now", "agent-ready"],
+        11: release + ["CI_BLOCKED"],
+        12: release + ["CI_BLOCKED", "awaiting-verification"],
+        13: release + ["CI_BLOCKED"],
+        14: release + ["CI_BLOCKED", "later"],
+        15: release + ["CI_BLOCKED"],
+        16: release + ["CI_BLOCKED", "needs-human"],
+    }
+    rows = [{"number": n, "title": "[P0] Work", "state": "open",
+             "labels": [{"name": label} for label in tags], "body": ""}
+            for n, tags in labels.items()]
+    monkeypatch.setattr(agent, "gh", lambda path:
+                        [_ticket_pr(100, "sc/issue-13-pending")] if "/pulls?" in path else rows)
+    monkeypatch.setattr(agent, "recent_comments",
+                        lambda: [marker_comment(1, 15, 1, "rival", [])])
+    monkeypatch.setattr(agent, "hot_files", lambda: set())
+    monkeypatch.setattr(agent, "agent_id", lambda: "ours")
+    monkeypatch.setattr(agent, "utcnow", lambda: NOW)
+    monkeypatch.setattr(agent.agent_dispatch, "develop_log", lambda root: ({}, {}))
+    ranked, skipped, _, _, _ = agent.ranked_candidates(agent.build_parser().parse_args(["next"]))
+    assert [row[1] for row in ranked] == [11, 10]
+    reasons = dict(skipped)
+    assert "verification queue" in reasons[12]
+    assert "pending PR" in reasons[13]
+    assert "claimed" in reasons[15]
