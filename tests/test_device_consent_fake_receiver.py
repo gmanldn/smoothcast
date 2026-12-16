@@ -87,7 +87,14 @@ def test_foreign_app_takeover_is_lost_and_never_advances_autonext():
         watch = rw.ReceiverWatch(events.append)
         try:
             watch.arm("a")
-            watch.feed(updates[-1])
+            assert wait_for(lambda: any(
+                update.get("content_id") == own_media for update in updates
+            )), "our initial media status was not observed"
+            own_status = next(
+                update for update in reversed(updates)
+                if update.get("content_id") == own_media
+            )
+            watch.feed(own_status)
             assert events == []
 
             with receiver._lock:
@@ -96,7 +103,9 @@ def test_foreign_app_takeover_is_lost_and_never_advances_autonext():
                 receiver._content_id = foreign_media
             before = len(updates)
             backend._refresh_status(str(cast.uuid))
-            assert wait_for(lambda: len(updates) > before), "takeover status was not observed"
+            assert wait_for(lambda: any(
+                update.get("content_id") == foreign_media for update in updates[before:]
+            )), "takeover media status was not observed"
             foreign_status = next(
                 update for update in reversed(updates[before:])
                 if update.get("content_id") == foreign_media
