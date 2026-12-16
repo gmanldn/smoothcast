@@ -40,8 +40,7 @@ class HeadlessPreviewMixin:
             generation, info = published
             from video_settings import VideoSettings
             name = getattr(self, "_portal_queue_display_names", {}).get(item)
-            title, year = portal_cover.parse_title(name or info.path.name)
-            cover = portal_cover.Cover(info.path, title, year, info.is_audio_only,
+            cover = self._owned_cover(info.path, name, info.is_audio_only,
                                       VideoSettings.from_config(self.cfg).show_cover_art)
             duration = doc["duration"]
             if (info.has_video and type(duration) in (int, float) and math.isfinite(duration)
@@ -97,6 +96,11 @@ class HeadlessPreviewMixin:
                     retry_after=60.0,
                     resolve=lambda c, cancelled: self._resolve_external_cover(
                         c, provider, lambda: self._closing or cancelled()))
+            elif isinstance(cover, portal_cover.Cover) and cover.query:
+                doc["cover_id"] = art.publish(
+                    cover, start=lambda work: self._preview_submit(work, "network"),
+                    retry_after=60.0,
+                    resolve=lambda c, cancelled: self._resolve_owned_cover(c, server, cancelled))
             else:
                 doc["cover_id"] = art.publish(cover)
             doc["cover_title"] = cover.title if cover else None
@@ -113,6 +117,37 @@ class HeadlessPreviewMixin:
             return resolve(cover.query, provider, cancelled)
         return None
 
+    def _owned_cover(self, path, name, audio, embedded):
+        from external_identity import external_title_query
+        from settings import ExternalLookupSettings
+
+        original = name or path.name
+        title, year = portal_cover.parse_title(original)
+        query = None
+        if (not audio and self._prepared_covers is not None
+                and ExternalLookupSettings.from_config(self.cfg).title):
+            candidate = external_title_query({"title": original})
+            if candidate and candidate[0] in {"film", "episode"}:
+                query = candidate
+        return portal_cover.Cover(path, title, year, audio, embedded, query)
+
+    def _resolve_owned_cover(self, cover, server, cancelled):
+        from mesh_prepared_art import peer_artwork
+        from portal_catalogue_art import resolve
+        from settings import ExternalLookupSettings
+
+        def stopped():
+            return self._closing or cancelled()
+
+        def catalogue(c, stale):
+            def revoked():
+                return stopped() or stale() or not ExternalLookupSettings.from_config(self.cfg).title
+            return resolve(c.query, getattr(server, "link_readiness_provider", None), revoked)
+
+        return self._prepared_covers.resolve(
+            cover, cancelled=stopped, catalogue_art=catalogue,
+            peer_art=lambda c: peer_artwork(getattr(server, "library_browser", None), c, stopped))
+
     def _starting_cover(self, item: str | None):
         """The artwork we already know while our LOAD prepares (#4000 ruling 1).
 
@@ -125,13 +160,12 @@ class HeadlessPreviewMixin:
         from video_settings import VideoSettings
         import portal_uploads
         name = getattr(self, "_portal_queue_display_names", {}).get(item)
-        title, year = portal_cover.parse_title(name or path.name)
         crawler = self._queue_crawler
         summary = crawler.summary(str(path)) if crawler is not None else None
         audio = (summary.video_stream is None if summary is not None
                  else path.suffix.lower() in portal_uploads.AUDIO_SUFFIXES)
-        return portal_cover.Cover(path, title, year, audio,
-                                  VideoSettings.from_config(getattr(self, "cfg", {})).show_cover_art)
+        return self._owned_cover(path, name, audio,
+                                 VideoSettings.from_config(getattr(self, "cfg", {})).show_cover_art)
 
     def _external_status(self, active: bool) -> dict | None:
         """The bound receiver's external media, or with none bound, a discovered one's."""
