@@ -64,6 +64,31 @@ def serialise(owner) -> dict:
             "peer_revocations": list(owner._peer_revocations.values())}
 
 
+def peer_fields(row: dict) -> dict:
+    node, upload = row.get("origin_node_id"), row.get("origin_upload_id")
+    return {"origin_node_id": node if isinstance(node, str) and _NODE.fullmatch(node) else "",
+            "origin_upload_id": upload if isinstance(upload, str) and _UPLOAD.fullmatch(upload) else ""}
+
+
+def note_peer_complete(owner, upload_id: str, verified_stat: tuple[int, int, int],
+                       origin_node_id: str, origin_upload_id: str) -> bool:
+    if (not isinstance(verified_stat, tuple) or len(verified_stat) != 3
+            or any(type(value) is not int or value < 0 for value in verified_stat)):
+        raise ValueError("invalid verified file identity")
+    with owner._lock:
+        entry = owner._entries.get(upload_id)
+        if (entry is None or not entry["storage_only"] or not entry["source_digest"]
+                or entry.get("origin_node_id") != origin_node_id
+                or entry.get("origin_upload_id") != origin_upload_id
+                or not origin_node_id or not origin_upload_id
+                or has_peer(owner, origin_node_id, origin_upload_id, entry["source_digest"])):
+            return False
+        entry["peer_received"], entry["verified_stat"] = True, list(verified_stat)
+        entry["state"], entry["updated_at"] = "complete", owner._clock()
+        owner._save(strict=True)
+        return True
+
+
 def remove(owner, public_id: str, origin_node_id: str, content_key: str) -> list[str] | None:
     from share_ledger_text import entry_id
 

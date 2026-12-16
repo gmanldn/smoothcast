@@ -5,13 +5,12 @@ import re
 from typing import Callable
 
 import mesh_model
+import mesh_share_revocation_rpc as revocation_rpc
 
 VERSION = 1
 _SHARE = re.compile(r"[A-Za-z0-9_-]{43}\Z")
 _JOB = re.compile(r"[A-Za-z0-9_-]{8,64}\Z")
 _REQUEST = re.compile(r"[A-Za-z0-9_-]{16,64}\Z")
-_UPLOAD = re.compile(r"[A-Za-z0-9_-]{1,128}\Z")
-_CONTENT_KEY = re.compile(r"[0-9a-f]{64}\Z")
 
 
 class ShareWireError(ValueError):
@@ -27,8 +26,7 @@ def revoke_request(job: str, request: str) -> dict:
 
 
 def media_revocation_request(upload_id: str, content_key: str, request: str) -> dict:
-    return {"v": VERSION, "t": "media_revoke", "upload": upload_id,
-            "content_key": content_key, "request": request}
+    return revocation_rpc.request(upload_id, content_key, request)
 
 
 def parse(message: object) -> dict:
@@ -46,12 +44,10 @@ def parse(message: object) -> dict:
                 or not isinstance(message["request"], str) or not _REQUEST.fullmatch(message["request"])):
             raise ShareWireError("invalid revoke request")
     elif kind == "media_revoke":
-        if (set(message) != {"v", "t", "upload", "content_key", "request"}
-                or not isinstance(message["upload"], str) or not _UPLOAD.fullmatch(message["upload"])
-                or not isinstance(message["content_key"], str)
-                or not _CONTENT_KEY.fullmatch(message["content_key"])
-                or not isinstance(message["request"], str) or not _REQUEST.fullmatch(message["request"])):
-            raise ShareWireError("invalid media revocation request")
+        try:
+            return revocation_rpc.parse(message)
+        except ValueError as exc:
+            raise ShareWireError(str(exc)) from exc
     else:
         raise ShareWireError("unknown share operation")
     return message
@@ -79,10 +75,7 @@ class ShareWorker:
                 return {"ok": False, "verdict": "unavailable", "request": parsed["request"]}
             return {"ok": True, "verdict": "ticket", "request": parsed["request"], **ticket}
         if parsed["t"] == "media_revoke":
-            accepted = (self.revoke_media is not None and
-                        self.revoke_media(sender, parsed["upload"], parsed["content_key"]))
-            return {"ok": bool(accepted), "verdict": "media_revoked" if accepted else "unavailable",
-                    "request": parsed["request"]}
+            return revocation_rpc.worker_reply(self.revoke_media, parsed, sender)
         revoked = self.revoke_ticket(parsed["job"], sender)
         return {"ok": bool(revoked), "verdict": "revoked" if revoked else "unavailable",
                 "request": parsed["request"]}
@@ -104,10 +97,7 @@ class ShareCoordinator:
                 or not re.fullmatch(r"[A-Za-z0-9_-]{16,64}", reply["token"])
                 or type(reply.get("size")) is not int or not 0 < reply["size"] <= (1 << 53) - 1
                 or not isinstance(reply.get("sha256"), str)
-                or not _CONTENT_KEY.fullmatch(reply["sha256"])
-                or not isinstance(reply.get("origin_upload_id"), str)
-                or not _UPLOAD.fullmatch(reply["origin_upload_id"])
-                or reply.get("content_key") != reply["sha256"]):
+                or not revocation_rpc.valid_identity(reply)):
             raise ConnectionError("source did not issue a valid share ticket")
         return reply
 
@@ -118,7 +108,5 @@ class ShareCoordinator:
 
     def revoke_media(self, source_node: str, upload_id: str, content_key: str,
                      request: str) -> bool:
-        message = media_revocation_request(upload_id, content_key, request)
-        reply = self.send(source_node, message)
-        return (isinstance(reply, dict) and reply.get("ok") is True
-                and reply.get("verdict") == "media_revoked" and reply.get("request") == request)
+        return revocation_rpc.coordinator_revoke(
+            self.send, source_node, upload_id, content_key, request)
