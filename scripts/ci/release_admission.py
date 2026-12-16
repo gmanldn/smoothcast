@@ -96,14 +96,12 @@ def verify_admission(repo, base, head, branch, raw, *, parse_version, clock=time
             or read("cat-file", "-p", tag_object).splitlines()[:3]
             != [f"object {candidate}", "type commit", "tag " + branch.removeprefix("release/")]):
         raise ReconciliationError("release admission annotated tag differs")
-    if (read("cat-file", "-t", lease_sha) != "commit"
-            or _object(read("show", "-s", "--format=%B", lease_sha))
-            != {"holder": "promotion:" + receipt["request_id"], "expires": receipt["lease_expires"]}):
-        raise ReconciliationError("release admission lease record differs")
-    # Reject bool/float equality tricks in the immutable lease commit.
+    if read("cat-file", "-t", lease_sha) != "commit":
+        raise ReconciliationError("release admission lease object is not a commit")
     lease = _object(read("show", "-s", "--format=%B", lease_sha))
-    if type(lease["expires"]) is not int:
-        raise ReconciliationError("release admission lease expiry must be an integer")
+    if (lease != {"holder": "promotion:" + receipt["request_id"], "expires": receipt["lease_expires"]}
+            or type(lease.get("expires")) is not int):
+        raise ReconciliationError("release admission lease record differs")
     merge = verify_structure(Path(repo), base, candidate, head, branch, parse_version=parse_version)
     observe_refs()
     return merge
