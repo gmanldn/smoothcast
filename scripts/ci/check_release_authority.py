@@ -11,6 +11,7 @@ import ast
 import subprocess
 import sys
 
+
 def authority_error(before: tuple[int, int, int], after: tuple[int, int, int], head_ref: str | None) -> str | None:
     """Why this version change is not allowed, or None."""
     if after[:2] == before[:2]:
