@@ -59,6 +59,8 @@ def apply(w, payload: dict) -> dict:
     if current is None or key is None or not current.server.session_key_is_host(key):
         raise PortalRequestError(403, "Only the host computer can change playback settings")
     op = payload.get("op")
+    if not isinstance(op, str):
+        raise PortalRequestError(400, "Unknown playback action.")
     try:
         if op == "state":
             pass

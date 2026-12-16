@@ -215,6 +215,9 @@ def apply(w, payload: dict) -> dict:
         from portal_errors import PortalRequestError
         raise PortalRequestError(403, "Only the host computer can change folders")
     op = payload.get("op")
+    if not isinstance(op, str):
+        from portal_errors import PortalRequestError
+        raise PortalRequestError(400, "Unknown folder action.")
     try:
         existing = library_folders.load(w.cfg)
         if op == "state":

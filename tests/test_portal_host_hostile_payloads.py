@@ -90,3 +90,15 @@ def test_receiver_ops_and_host_settings_survive_hostile_fields(host, value):
         settings_catalog.host_setting_values({key: value})
     _assert_safe(lambda: ops.room_rename(host.cfg, {"name": value}, save=lambda c: None), host.cfg)
     _assert_safe(lambda: ops.music_autogain(host.cfg, {"value": value}, save=lambda c: None), host.cfg)
+
+
+@pytest.mark.parametrize("module", [hf, hp], ids=["folders", "playback"])
+@pytest.mark.parametrize("op", [None, True, False, 0, 1.5, [], {}, ["state"], {"op": "state"}])
+@pytest.mark.parametrize("allowed", [False, True])
+def test_owner_rejects_non_text_operation_without_mutation(host, module, op, allowed):
+    host._portal.server.session_key_is_host = lambda key: allowed
+    before = copy.deepcopy(host.cfg)
+    with pytest.raises(PortalRequestError) as error:
+        module.apply(host, {"_portal_auth_key": "k", "op": op})
+    assert error.value.status == (400 if allowed else 403)
+    assert host.cfg == before and host.queue == []
