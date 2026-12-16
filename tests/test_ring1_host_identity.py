@@ -221,8 +221,9 @@ def test_receiver_operation_authority_at_execution_boundary(role, op, monkeypatc
     key = "a" * 64 if role != "anonymous" else None
     session = NS(participant_id="participant", is_host=role == "host")
     sessions = {} if role in ("anonymous", "revoked") else {key: session}
-    caps = lambda participant, host=False: (
-        set(room_policy.CAPABILITIES) if host else room_policy.capabilities_for(role))
+    def caps(participant, host=False):
+        return set(room_policy.CAPABILITIES) if host else room_policy.capabilities_for(role)
+
     server = NS(_sessions=sessions, _lock=threading.RLock(), clock=lambda: 0,
                 _expire_sessions=lambda now: None, participant_capabilities=caps)
     server.session_key_has_capability = lambda auth, cap: (
