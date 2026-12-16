@@ -314,6 +314,7 @@ def preview_frame(source: Path, position: float, *, timeout: int = 12,
 def poster_frame(source: Path, *, timeout: float = 6.0) -> bytes:
     """First sufficiently non-black frame in a bounded local opening scan.
 
+    Reject frames dominated by black, including opening logos and thin lines.
     Select the first real motion-video stream (never an attached picture);
     one low-resolution JPEG, no network input, no continuous decode.
     """
@@ -327,7 +328,7 @@ def poster_frame(source: Path, *, timeout: float = 6.0) -> bytes:
             "-t", "30", "-i", str(source), "-map", "0:V:0", "-an", "-sn", "-dn",
             "-vf", "scale=320:180:force_original_aspect_ratio=decrease,"
                    "blackframe=amount=0:threshold=32,"
-                   "metadata=mode=select:key=lavfi.blackframe.pblack:value=98:function=less",
+                   "metadata=mode=select:key=lavfi.blackframe.pblack:value=85:function=less",
             "-frames:v", "1", "-q:v", "4", "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1",
         ], capture_output=True, timeout=min(6.0, timeout), check=False)
     except (OSError, subprocess.SubprocessError) as exc:

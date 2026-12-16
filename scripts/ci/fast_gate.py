@@ -56,8 +56,10 @@ EARLY_WARNING_TESTS = tuple("tests/" + name for name in (
     # #5134: unknown source clocks must never trigger a track-change rewind.
     "test_av_track_choice.py",
     # #7781: exact episode artwork survives a failed preferred rendition.
-    "test_ring1_episode_art.py"))
-MAX_EARLY_WARNING_TESTS = 36
+    "test_ring1_episode_art.py",
+    # #7786: owned and mesh video use catalogue artwork ahead of cached stills.
+    "test_ring1_owned_art.py"))
+MAX_EARLY_WARNING_TESTS = 37
 REQUIRED_HOSTED_CHECKS = ("Fresh develop and release identity",)
 REQUIRED_CHECK_MAX_MINUTES = 5
 _PROMOTION_WORDS = ("qualify", "promot", "reserv", "ci_blocked")
