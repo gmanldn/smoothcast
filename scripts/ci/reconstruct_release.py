@@ -14,6 +14,7 @@ import subprocess
 import tempfile
 import time
 
+from check_release_authority import release_tag_for
 from check_version_history import parse_version
 from release_reconciliation import ReconciliationError, SHA, VERSION, verify_structure
 
@@ -22,8 +23,10 @@ def reconstruct(repo, base, candidate, tag_object, branch):
     """Return a verified merge/PATCH pair without changing refs or the real index."""
     if not all(isinstance(v, str) and SHA.fullmatch(v) for v in (base, candidate, tag_object)):
         raise ReconciliationError("full immutable identities required")
-    if not re.fullmatch(r"release/v[0-9]+\.[0-9]+\.0", branch):
-        raise ReconciliationError("canonical MINOR release branch required")
+    try:
+        tag_name = release_tag_for(branch, base)
+    except ValueError as exc:
+        raise ReconciliationError("canonical MINOR release branch required") from exc
 
     def git(*args, data=None, env=None, codes=(0,)):
         try:
@@ -41,13 +44,13 @@ def reconstruct(repo, base, candidate, tag_object, branch):
     def source(rev):
         return git("show", f"{rev}:{VERSION}").stdout.decode("utf-8")
 
-    tag = "refs/tags/" + branch.removeprefix("release/")
+    tag = "refs/tags/" + tag_name
     if (tag_object == candidate or read("rev-parse", "--verify", tag + "^{tag}") != tag_object
             or read("rev-parse", "--verify", tag + "^{commit}") != candidate
             or read("cat-file", "-p", tag_object).splitlines()[:2] != [f"object {candidate}", "type commit"]):
         raise ReconciliationError("annotated tag does not bind the authenticated candidate")
     before, release = parse_version(source(base)), parse_version(source(candidate))
-    if release != (before[0], before[1] + 1, 0) or branch != f"release/v{release[0]}.{release[1]}.0":
+    if release != (before[0], before[1] + 1, 0) or tag_name != f"v{release[0]}.{release[1]}.0":
         raise ReconciliationError("candidate is not the next canonical MINOR")
 
     merged = git("merge-tree", "--write-tree", "--name-only", "-z", base, candidate, codes=(0, 1))
