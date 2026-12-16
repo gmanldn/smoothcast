@@ -192,7 +192,95 @@ def test_privileged_dispatch_authenticates_trusted_actor(
     assert auth["env"]["TRIGGERING_ACTOR"] == "${{ github.triggering_actor }}"
     assert auth["env"]["OWNER"] == "${{ github.repository_owner }}"
     env = dict(os.environ, ACTOR=actor, TRIGGERING_ACTOR=trigger, OWNER=owner,
-               RECOVERY_MODE=mode, SEED_BASELINE=seed, CONFIRMED_INFRASTRUCTURE=confirmed)
+               RECOVERY_MODE=mode, SEED_BASELINE=seed, CONFIRMED_INFRASTRUCTURE=confirmed,
+               REQUESTED_VERSION="", EXPECTED_SHA="")
     result = subprocess.run(["bash", "-c", auth["run"]], env=env, capture_output=True,
                             text=True, timeout=5, check=False)
     assert result.returncode == expected
+
+
+@pytest.mark.parametrize("actor,version,sha,expected", [
+    ("gmanldn", "2.8.0", "a" * 40, 0),
+    ("agent", "2.8.0", "a" * 40, 1),
+    ("agent", "", "a" * 40, 1),
+])
+def test_version_request_is_owner_only(actor, version, sha, expected):
+    auth = next(s for s in steps("plan") if s.get("name") == "Authenticate privileged dispatch")
+    env = dict(os.environ, ACTOR=actor, TRIGGERING_ACTOR=actor, OWNER="gmanldn",
+               RECOVERY_MODE="none", SEED_BASELINE="false", CONFIRMED_INFRASTRUCTURE="false",
+               REQUESTED_VERSION=version, EXPECTED_SHA=sha)
+    result = subprocess.run(["bash", "-c", auth["run"]], env=env, capture_output=True,
+                            text=True, timeout=5, check=False)
+    assert result.returncode == expected
+
+
+@pytest.mark.parametrize("version,expected_sha,event_sha,ref,tree_sha,tree_version,remote_sha,expected", [
+    ("", "", "", "", "", "", "", 0),
+    ("2.8.0", "a"*40, "a"*40, "refs/heads/develop", "a"*40, "2.8.0", "a"*40, 0),
+    ("2.8.0", "", "a"*40, "refs/heads/develop", "a"*40, "2.8.0", "a"*40, 1),
+    ("", "a"*40, "a"*40, "refs/heads/develop", "a"*40, "2.8.0", "a"*40, 1),
+    ("2.8.0", "a"*40, "b"*40, "refs/heads/develop", "b"*40, "2.8.0", "a"*40, 1),
+    ("2.8.0", "a"*40, "a"*40, "refs/heads/feature", "a"*40, "2.8.0", "a"*40, 1),
+    ("2.8.0", "a"*40, "a"*40, "refs/heads/develop", "b"*40, "2.8.0", "a"*40, 1),
+    ("2.8.0", "a"*40, "a"*40, "refs/heads/develop", "a"*40, "2.8.1", "a"*40, 1),
+    ("2.8", "a"*40, "a"*40, "refs/heads/develop", "a"*40, "2.8", "a"*40, 1),
+    ("2.8.0", "a"*40, "a"*40, "refs/heads/develop", "a"*40, "2.8.0", "b"*40, 1),
+    ("2.8.0", "a"*40, "a"*40, "refs/heads/develop", "a"*40, "2.8.0", "", 1),
+])
+def test_explicit_version_request_pins_sha_and_version_before_reservation(
+        version, expected_sha, event_sha, ref, tree_sha, tree_version, remote_sha, expected):
+    plan = steps("plan")
+    verify = next(s for s in plan if s.get("name") == "Verify explicit version request before admission")
+    assert plan.index(verify) < next(i for i, s in enumerate(plan) if s.get("id") == "plan")
+    env = dict(os.environ, REQUESTED_VERSION=version, EXPECTED_SHA=expected_sha,
+               GITHUB_SHA=event_sha, GITHUB_REF=ref, TREE_SHA=tree_sha,
+               TREE_VERSION=tree_version, REMOTE_SHA=remote_sha)
+    prefix = r'''git() {
+  case "$1" in
+    rev-parse) printf '%s\n' "$TREE_SHA" ;;
+    ls-remote) printf '%s\trefs/heads/develop\n' "$REMOTE_SHA" ;;
+    *) return 1 ;;
+  esac
+}
+python3() { printf '%s\n' "$TREE_VERSION"; }
+'''
+    result = subprocess.run(["bash", "-c", prefix + verify["run"]], env=env,
+                            capture_output=True, text=True, timeout=5, check=False)
+    assert result.returncode == expected, result.stderr
+
+
+def test_explicit_version_request_refuses_remote_develop_movement(tmp_path):
+    verify = next(s for s in steps("plan") if s.get("name") == "Verify explicit version request before admission")
+    origin = tmp_path / "origin"
+    origin.mkdir()
+
+    def git(*args, cwd=tmp_path):
+        return subprocess.check_output(["git", *args], cwd=cwd, text=True, stderr=subprocess.PIPE).strip()
+
+    git("init", "-q", "-b", "develop", cwd=origin)
+    git("config", "user.name", "Fixture", cwd=origin)
+    git("config", "user.email", "fixture@example.invalid", cwd=origin)
+    git("commit", "--allow-empty", "-qm", "first", cwd=origin)
+    checkout = tmp_path / "checkout"
+    git("clone", "-q", str(origin), str(checkout))
+    sha = git("rev-parse", "HEAD", cwd=checkout)
+    env = dict(os.environ, REQUESTED_VERSION="2.8.0", EXPECTED_SHA=sha,
+               GITHUB_SHA=sha, GITHUB_REF="refs/heads/develop")
+    # Use real Git objects and refs; only the version reader is substituted.
+    script = "python3() { printf '2.8.0\\n'; }\n" + verify["run"]
+
+    def run():
+        return subprocess.run(["bash", "-c", script], cwd=checkout, env=env,
+                              capture_output=True, text=True, timeout=5, check=False)
+
+    assert run().returncode == 0
+    git("commit", "--allow-empty", "-qm", "advance", cwd=origin)
+    assert run().returncode == 1
+    assert git("rev-parse", "HEAD", cwd=checkout) == sha
+    git("remote", "remove", "origin", cwd=checkout)
+    assert run().returncode != 0
+
+def test_explicit_version_request_forces_strict_promotion():
+    assert "inputs.requested_version != ''" in promote_step()["env"]["STRICT"]
+    assert '[ "$series" = "2.8" ]' in promote_step()["run"]
+    assert set(DOC_ON) == {"workflow_dispatch"}

@@ -494,7 +494,7 @@ def test_strict_release_cannot_promote_with_advisory_browser_or_skipped_fake_rec
     assert 'run.get("run_attempt")' in gate
     assert '("REGRESSIONS", "VERIFY", "BROWSER")' in gate
     assert "needs: [plan, regressions, verify, browser-journeys, strict-release]" in promote
-    assert 'if [ "$series" = "2.7" ] || [ "$series" = "2.6" ]; then STRICT=--strict; fi' in promote
+    assert 'if [ "$series" = "2.7" ] || [ "$series" = "2.6" ] || [ "$series" = "2.8" ]; then STRICT=--strict; fi' in promote
     assert promote.index('"$STRICT_RELEASE" != success') < promote.index('promote "${common[@]}"')
     assert '--lane "browser=$BROWSER" --lane "strict-release=$STRICT_RELEASE"' in promote
     assert "strict qualification cannot seed a baseline" in promote
