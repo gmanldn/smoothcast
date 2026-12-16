@@ -186,6 +186,9 @@ _FETCH = """async ([method, path, body, token]) => {
 
 def test_guest_never_sees_host_settings_and_every_host_route_refuses_them():
     room = Room([])
+    # This case is about authority, not pacing: every host route plus four receiver ops is more than
+    # the 12-token mutation burst, so a fast browser would see 429 where the contract says 403.
+    room.server.request_limiter.retry_after = lambda *_args: 0.0
     try:
         with chromium() as browser:
             _settled_host(browser, room, (1280, 900))
