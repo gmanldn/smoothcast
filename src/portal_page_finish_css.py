@@ -144,6 +144,7 @@ CSS += r"""
 #queuePanel .queue-facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,8.5rem),1fr));gap:var(--sc-space-sm);margin:0;min-height:0;overflow:hidden}
 #queuePanel .queue-facts>div{min-width:0;border-top:var(--hair);padding:var(--sc-space-xs) 0;overflow-wrap:anywhere}
 #queuePanel .queue-facts dt{color:var(--muted);font-size:.75rem;font-weight:600}
+@media(prefers-color-scheme:light){#queuePanel .queue-facts dt{color:var(--text)}}
 #queuePanel .queue-facts dd{margin:0;font-size:.88rem;font-weight:650;font-variant-numeric:tabular-nums}
 #queuePanel #queue>.queue-item.pinned progress{height:6px;margin:0}
 #queuePanel #queue>.queue-item:focus-visible{outline:2px solid var(--focus)}
