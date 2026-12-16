@@ -877,15 +877,3 @@ CSS += LIVE_CSS
 from portal_page_finish_css import CSS as FINISH_CSS  # noqa: E402
 
 CSS += FINISH_CSS
-
-# Owner #7794: modal choices reuse the existing contribution actions and theme roles.
-CSS += r"""
-#queueAddDialog{box-sizing:border-box;width:min(92vw,36rem);max-width:calc(100% - 24px);max-height:calc(100dvh - 24px);overflow:auto;background:var(--card);color:var(--text);border:var(--hair);border-radius:var(--sc-radius-md);padding:var(--sc-space-lg);margin:auto}
-#queueAddDialog::backdrop{background:var(--scrim)}
-#queueAddDialog h3{margin:0 0 var(--sc-space-sm);font-size:1.15rem;color:var(--info)}
-#queueAddDialog p{line-height:1.5;overflow-wrap:anywhere}
-#queueAddDialog .queue-add-options{display:grid;gap:var(--sc-space-sm);margin:var(--sc-space-md) 0}\n#queueAddDialog .queue-add-option{display:grid;min-width:0;gap:var(--sc-space-xs);padding:var(--sc-space-sm);border:var(--hair);border-radius:var(--sc-radius-sm);background:var(--input)}
-#queueAddDialog .queue-add-options a{display:flex;align-items:center;justify-content:center;min-height:44px;text-decoration:none;padding:var(--sc-space-sm);white-space:normal;text-align:center}
-#queueAddDialog .queue-add-options p{margin:0;color:var(--text)}
-#queueAddCancel{min-height:44px;width:100%}\n#queuePanel #clearUploadSelection[hidden]{display:none}
-"""
