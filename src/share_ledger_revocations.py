@@ -160,6 +160,12 @@ def pending(owner, recipient_node_id: str) -> list[dict]:
                 if recipient_node_id in row["pending"]]
 
 
+def outbox(owner) -> list[dict]:
+    with owner._lock:
+        return [{**row, "pending": list(row["pending"])}
+                for row in owner._origin_revocations.values()]
+
+
 def acknowledge(owner, origin_node_id: str, upload_id: str, content_key: str,
                 recipient_node_id: str) -> bool:
     identity = origin_node_id, upload_id, content_key

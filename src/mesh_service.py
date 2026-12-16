@@ -553,6 +553,8 @@ class MeshService:
 
     def _on_membership(self, event: mem.MembershipEvent) -> None:
         self.replicator.on_membership_event(event)
+        if self.share_bridge is not None:
+            self.share_bridge.on_membership_event(event)
         self.publisher.changed()
 
     def _on_primary(self, change: mesh_roles.PrimaryChanged) -> None:

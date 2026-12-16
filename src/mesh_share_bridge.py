@@ -10,7 +10,7 @@ import task_runtime
 import mesh_share_rpc
 
 HINT = "share-transfer-v1"
-CAPABILITY = "mesh.share.transfer.v1"
+CAPABILITY = "mesh.share.revocation.v1"
 RPC_KIND = "share_transfer"
 TIMEOUT = 3.0
 
@@ -23,10 +23,15 @@ class ShareBridge:
         self.call_soon, self.on_loop, self.disabled, self.worker = call_soon, on_loop, disabled, worker
         self.hello = protocol.local_handshake(version, caps=(CAPABILITY,))
         self._closed = False
+        self.on_member_up = None
         rpc.register(RPC_KIND, self._answer, protected=True)
 
     def close(self) -> None:
         self._closed = True
+
+    def on_membership_event(self, event) -> None:
+        if isinstance(event, membership.NodeUp) and self.on_member_up is not None:
+            self.on_member_up(event.node_id)
 
     def member(self, node_id: str):
         """Current live membership row, used only to open a ticketed direct pull."""
