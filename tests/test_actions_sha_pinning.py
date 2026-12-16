@@ -77,3 +77,23 @@ def test_contract_detects_new_unpinned_tag_or_missing_version_comment(tmp_path, 
     )
     assert IMMUTABLE_ACTION.fullmatch("actions/checkout@v4") is None
     assert VERSION_COMMENT.fullmatch("v4")
+
+
+def test_codeql_pins_do_not_restore_known_vulnerable_revisions():
+    # GHSA-r4rr-x8p7-qv2x: prevent rollback to the previously used
+    # revision and the superseded Dependabot 4.39.6 revision. This is
+    # a targeted regression guard, not a general vulnerability database.
+    vulnerable = {
+        "915412ff23e8b7659517e607487dbeae018f2934",
+        "819595899d1cfe1cc8699600736abce75d59edb3",
+    }
+    content = (WORKFLOWS / "codeql.yml").read_text(encoding="utf-8")
+    commits = re.findall(r"github/codeql-action/(?:init|analyze)@([0-9a-f]{40})", content)
+    assert len(commits) == 2
+    assert not vulnerable.intersection(commits)
+
+
+def test_dependabot_groups_codeql_init_and_analyze():
+    config = (ROOT / ".github" / "dependabot.yml").read_text(encoding="utf-8")
+    actions = config.split("package-ecosystem: github-actions", 1)[1]
+    assert re.search(r'(?m)^    groups:\n      codeql:\n        patterns:\n          - "github/codeql-action\*"\s*$', actions)

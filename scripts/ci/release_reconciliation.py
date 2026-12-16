@@ -108,3 +108,44 @@ def verify_published_handoff(repo, base, candidate, head, branch, tag_object, re
     if mailbox.read_ack(request, read_lease=read_lease, read_base=read_base) != ack:
         raise ReconciliationError("publication grant changed during verification")
     return merge
+
+
+def verify_integrated_structure(repo, base, tip, *, parse_version):
+    """Check an already-integrated MINOR reconciliation against its annotated tag.
+
+    This is post-merge history evidence only, never PR admission, qualification,
+    owner authentication or permission to move a ref.
+    """
+    if not all(isinstance(v, str) and SHA.fullmatch(v) for v in (base, tip)):
+        raise ReconciliationError("full integrated identities required")
+
+    def read(*args):
+        try:
+            result = subprocess.run(["git", "--no-replace-objects", *args], cwd=repo,
+                                    capture_output=True, check=True, timeout=10)
+            if len(result.stdout) > 1024 * 1024:
+                raise ReconciliationError("integrated Git observation too large")
+            return result.stdout.decode("utf-8").strip()
+        except (OSError, UnicodeError, subprocess.SubprocessError) as exc:
+            raise ReconciliationError("integrated Git observation incomplete") from exc
+
+    parents = read("rev-list", "--parents", "-n", "1", tip).split()
+    if len(parents) != 3 or parents[:2] != [tip, base] or not SHA.fullmatch(parents[2]):
+        raise ReconciliationError("integrated merge must bind exact base and PR head")
+    head = parents[2]
+    release = parse_version(read("show", f"{head}:{VERSION}"))
+    branch = f"release/v{release[0]}.{release[1]}.0"
+    tag = "refs/tags/" + branch.removeprefix("release/")
+    tag_object = read("rev-parse", "--verify", tag + "^{tag}")
+    candidate = read("rev-parse", "--verify", tag + "^{commit}")
+    if not SHA.fullmatch(tag_object) or not SHA.fullmatch(candidate):
+        raise ReconciliationError("invalid annotated release tag identity")
+    if read("cat-file", "-p", tag_object).splitlines()[:2] != [f"object {candidate}", "type commit"]:
+        raise ReconciliationError("release tag must directly annotate the candidate")
+    merge = verify_structure(repo, base, candidate, head, branch, parse_version=parse_version)
+    if read("rev-parse", tip + "^{tree}") != read("rev-parse", head + "^{tree}"):
+        raise ReconciliationError("integrated tree differs from the validated PR head")
+    stamps = [int(read("show", "-s", "--format=%ct", rev)) for rev in (base, candidate, merge, head, tip)]
+    if stamps[2] < max(stamps[:2]) or stamps[3] < stamps[2] or stamps[4] < stamps[3]:
+        raise ReconciliationError("release reconciliation timestamp regressed")
+    return head

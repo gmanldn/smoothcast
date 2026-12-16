@@ -26,6 +26,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 
 import castctl
+import native_youtube
 import playback_state
 import settings
 import task_runtime
@@ -68,12 +69,15 @@ class ReceiverWatch:
         self._item: str | None = None
         self._generation: int | None = None
         self._last: tuple[str, str] | None = None  # latest (state, content), armed or not
+        self._last_youtube: tuple[str, str, str] | None = None
         self._reset()
 
     def _reset(self) -> None:
         # The baseline is what the receiver showed *before* our LOAD; with none known,
         # any playing state is ours (the feed starts once the LOAD has connected).
         self._baseline = self._last
+        self._baseline_youtube = self._last_youtube
+        self._youtube_session: tuple[str, str, str] | None = None
         self._idle_since_arm = (self._baseline is None
                                 or self._baseline[0] not in playback_state.PLAYING_STATES)
         self._ours: str | None = None  # our media's content id, once it plays
@@ -101,6 +105,7 @@ class ReceiverWatch:
         """One status read; returns (and reports) the outcome it settled, if any."""
         with self._lock:
             armed = self._item is not None
+            youtube = native_youtube.video_id(self._item)
             event = self._classify(info) if armed else None
             if event is not None:
                 event = replace(event, generation=self._generation)
@@ -108,10 +113,14 @@ class ReceiverWatch:
             state = castctl.player_state(info)
             if state not in ("OFFLINE", "UNKNOWN"):
                 self._last = (state, str((info or {}).get("content_id") or ""))
+                self._last_youtube = native_youtube.session(info)
             content = str((info or {}).get("content_id") or "")
             # Any outcome freezes our clock; otherwise only our own content counts.
             ours = armed and self._ours is not None and (event is not None or (
                 state != "UNKNOWN" and (not content or not self._ours or content == self._ours)))
+            if youtube is not None:
+                ours = armed and self._youtube_session is not None and (
+                    event is not None or native_youtube.session(info) == self._youtube_session)
             active = ours and event is None and state in ("PLAYING", "PAUSED", "BUFFERING")
             if ours and self.on_sample is not None:
                 self.on_sample(info, active)
@@ -132,6 +141,10 @@ class ReceiverWatch:
             self._misses += 1
             return (WatchEvent(LOST, item, "The receiver stopped answering.")
                     if self._misses >= self._miss_limit else None)
+        youtube = native_youtube.video_id(item)
+        if youtube is not None:
+            self._misses = 0
+            return self._classify_youtube(youtube, info, state)
         if state == "UNKNOWN":
             return None  # a partial payload proves neither life nor an outcome
         self._misses = 0
@@ -146,6 +159,26 @@ class ReceiverWatch:
             return WatchEvent(LOST, item, "Another app took over the receiver.")
         if state != "IDLE":
             return None
+        return self._idle_event(info)
+
+    def _classify_youtube(self, video: str, info: dict | None, state: str) -> WatchEvent | None:
+        identity = native_youtube.session(info)
+        item = self._item
+        if self._youtube_session is None:
+            if state == "IDLE":
+                self._idle_since_arm = True
+            if (identity is not None and identity[0] == video and state in native_youtube.PLAYING
+                    and (identity != self._baseline_youtube or self._idle_since_arm)):
+                self._youtube_session = identity
+            return None
+        if identity != self._youtube_session:
+            if state == "IDLE" or identity is not None or (info or {}).get("app_id") not in (None, native_youtube.APP):
+                return WatchEvent(LOST, item, "YouTube playback ownership or completion was not confirmed.")
+            return None  # incomplete app/ad status never advances the room queue
+        return self._idle_event(info) if state == "IDLE" else None
+
+    def _idle_event(self, info: dict | None) -> WatchEvent | None:
+        item = self._item
         reason = str((info or {}).get("idle_reason") or "").upper()
         if reason == "ERROR":
             code = (info or {}).get("error_code")

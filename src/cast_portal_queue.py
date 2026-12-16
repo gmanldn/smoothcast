@@ -25,6 +25,7 @@ from queue_metadata import portal_queue_id
 import media_names
 from room_events import store_for
 import media_source
+import native_youtube
 
 
 ALREADY_PLAYING = "That item is already the current one; its position is unchanged."
@@ -48,6 +49,8 @@ def _fetch_message(error: object, title: str) -> str:
 
 def up_next_title(path, media: object | None, name: str | None) -> str:
     """Tags win; otherwise the title Media and Now Playing show, never a raw file name (#3568)."""
+    if native_youtube.video_id(path) is not None:
+        return name.strip() if isinstance(name, str) and name.strip() else "YouTube video"
     raw = name.strip() if isinstance(name, str) and name.strip() else pathlib.Path(path).name
     return queue_metadata.media_title(path, media, fallback=media_names.clean_title(raw))
 
@@ -189,6 +192,13 @@ class PortalQueueController:
         verified = self._media_reader.get(cache, visible) if self._media_reader is not None else None
         for path in visible:
             name = display_names.get(path)
+            if native_youtube.video_id(path) is not None:
+                metadata = getattr(w, "_youtube_metadata", None)
+                facts = metadata.view(path) if metadata is not None else {}
+                rows.append({"id": portal_queue_id(path), "title": up_next_title(path, None, name),
+                             "duration": 0.0, "media_kind": "video", **provenance.get(path, {}),
+                             **facts, "source_kind": "youtube"})
+                continue
             # The desktop-installed controller never stats files on GTK.
             # The synchronous fallback is for headless tools/tests only.
             media = verified.get(path) if verified is not None else queue_metadata.cached_media(cache, path)
@@ -382,6 +392,8 @@ class PortalQueueController:
             raise PortalRequestError(
                 403, "The host has turned off screens for this room")
         index = w._portal_queue_index(payload.get("id"))
+        if native_youtube.video_id(w.queue[index]) is not None:
+            raise PortalRequestError(409, "This video uses the YouTube player, not a local media stream.")
         path = pathlib.Path(w.queue[index])
         try:
             info = path.stat()
@@ -413,6 +425,11 @@ class PortalQueueController:
             # Queue-only contributions do not own or mutate the receiver.
             # Accept them while cast preparation is in flight.
             source = "link" if payload.get("_portal_source") == "link" else "upload"
+            if source == "link" and "placement" not in payload and str(path) not in w.queue:
+                # Verified background link delivery has no client revision.
+                # Resolve its relative intent on the serialized queue owner.
+                payload = {**payload, "placement": "next",
+                           "queue_revision": w._portal_observe_queue()}
             position, revision = self._portal_next_position(payload)
             if str(path) not in w.queue:
                 w._portal_note_display_name(path, payload.get("name"))
@@ -549,7 +566,8 @@ class PortalQueueController:
             if w.busy:
                 raise PortalRequestError(409, "SmoothCast is finishing another command")
             require_cast_target(w, payload)
-            reason = w._cast_path(pathlib.Path(w.queue[index]), 0.0)
+            item = w.queue[index]
+            reason = w._cast_path(item if native_youtube.video_id(item) else pathlib.Path(item), 0.0)
             if reason is not None:
                 raise PortalRequestError(409, reason)
             return "Playback requested; waiting for the TV or speaker."

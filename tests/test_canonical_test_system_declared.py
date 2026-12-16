@@ -59,9 +59,10 @@ def test_release_authority_guard_runs_on_develop_pull_requests():
     assert "pull_request:" in workflow
     assert "branches: [develop]" in workflow
     assert "scripts/ci/check_release_authority.py" in workflow
-    assert "--base-sha \"$BASE_SHA\"" in workflow
-    assert "--head-sha \"$HEAD_SHA\"" in workflow
-    assert "--head-ref \"$HEAD_REF\"" in workflow
+    assert '"--base-sha", base, "--head-sha", head, "--head-ref", ref' in workflow
+    assert 'guard.write_bytes(git("show", f"{base}:scripts/ci/check_release_authority.py"))' in workflow
+    assert 'parents[0] != event or parents[2] != head' in workflow
+    assert 'os.environ["HEAD_REPO_ID"] != base_id' in workflow
 
 
 def test_three_rings_and_regression_obligations_remain_visible():

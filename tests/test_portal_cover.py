@@ -130,7 +130,7 @@ def test_video_poster_filters_black_frames_and_bounds_decode(tmp_path, monkeypat
     assert screenshot.poster_frame(path) == jpeg
     cmd, kwargs = calls[0]
     assert "blackframe=amount=0:threshold=32" in cmd[cmd.index("-vf") + 1]
-    assert "function=less" in cmd[cmd.index("-vf") + 1]
+    assert "value=85:function=less" in cmd[cmd.index("-vf") + 1]
     assert cmd[cmd.index("-map") + 1] == "0:V:0"
     assert cmd[cmd.index("-t") + 1] == "30" and kwargs["timeout"] <= 6
     assert cmd[cmd.index("-protocol_whitelist") + 1] == "file,pipe"
@@ -154,7 +154,7 @@ def test_real_ffmpeg_nonblack_opening_fixture(tmp_path, monkeypatch):
     subprocess.run(common + [
         "-f", "lavfi", "-i", "color=black:s=160x90:r=10:d=2",
         "-f", "lavfi", "-i", "color=red:s=160x90:r=10:d=3",
-        "-filter_complex", "[0:v][1:v]concat=n=2:v=1:a=0",
+        "-filter_complex", "[0:v]drawbox=x=0:y=43:w=iw:h=4:color=white:t=fill[line];[line][1:v]concat=n=2:v=1:a=0",
         "-c:v", "ffv1", str(film),
     ], check=True, timeout=10, capture_output=True)
     subprocess.run(common + [

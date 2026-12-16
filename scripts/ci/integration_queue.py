@@ -990,6 +990,28 @@ def _lease_commit(holder, expires):
     return identity(git("commit-tree", EMPTY_TREE, "-m", body, env=env))
 
 
+def _parse_lease_record(message):
+    """Only a complete canonical record can establish ownership or expiry."""
+    if not isinstance(message, str) or len(message) > 4096:
+        return None
+    try:
+        pairs = json.loads(message, object_pairs_hook=list)
+    except (ValueError, RecursionError):
+        return None
+    if (not isinstance(pairs, list) or len(pairs) != 2
+            or any(type(pair) is not tuple or len(pair) != 2 for pair in pairs)):
+        return None
+    data = dict(pairs)
+    if set(data) != {"holder", "expires"}:
+        return None
+    holder, expires = data["holder"], data["expires"]
+    if (not isinstance(holder, str) or not 1 <= len(holder) <= 256
+            or any(not 33 <= ord(ch) <= 126 for ch in holder)
+            or type(expires) is not int or not 0 <= expires <= 2**63 - 1):
+        return None
+    return data
+
+
 def lease_read():
     """Observe the remote lease every time; reuse only its immutable local commit."""
     try:
@@ -1010,11 +1032,9 @@ def lease_read():
         # No cached remote observation can grant ownership. An absent or
         # unavailable ref still requires the existing empty-ref CAS to win.
         return None, None
-    try:
-        data = json.loads(message)
-        return sha, {"holder": str(data["holder"]), "expires": int(data["expires"])}
-    except (ValueError, KeyError, TypeError):
-        return sha, {"holder": "", "expires": 0}  # a malformed lease is treated as expired
+    # Retain the observed ref identity even if its contents are unreadable.
+    # An invalid record is not evidence that its owner has expired.
+    return sha, _parse_lease_record(message)
 
 
 def lease_acquire(holder, now=None, ttl=LEASE_TTL):
@@ -1026,6 +1046,8 @@ def lease_acquire(holder, now=None, ttl=LEASE_TTL):
     live_clock = now is None
     old, data = lease_read()
     now = time.time() if live_clock else now
+    if old and data is None:
+        return False  # unknown ownership; preserve the ref for operator reconciliation
     if data and data["holder"] != holder and data["expires"] > now:
         return False
     # Ownership is read from the remote ref on every guard. Avoid a new

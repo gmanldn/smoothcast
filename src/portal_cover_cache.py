@@ -33,7 +33,7 @@ class PreparedCoverCache:
 
     def _target(self, fingerprint, audio):
         # No file paths, titles or receiver identities in persistent names.
-        key = hashlib.sha256(repr((1, fingerprint, bool(audio))).encode("ascii")).hexdigest()
+        key = hashlib.sha256(repr((1 if audio else 2, fingerprint, bool(audio))).encode("ascii")).hexdigest()
         return self.root / (key + ".art")
 
     def cached_generated(self, cover):
@@ -46,7 +46,7 @@ class PreparedCoverCache:
         hit = portal_cover._read(self._target(fingerprint, cover.audio))
         return hit if queue_metadata.file_fingerprint(cover.path) == fingerprint else None
 
-    def resolve(self, cover, *, cancelled=lambda: False, peer_art=None):
+    def resolve(self, cover, *, cancelled=lambda: False, peer_art=None, catalogue_art=None):
         """Return valid art for the exact current file, never wait for another job."""
         if cancelled():
             return None
@@ -64,6 +64,14 @@ class PreparedCoverCache:
             return None
         if not current():
             return None
+        # A cached or peer-generated opening frame is not catalogue artwork.
+        # The separately keyed catalogue cache is consulted before either.
+        if catalogue_art is not None and not cover.audio:
+            qualified = catalogue_art(cover, lambda: not current())
+            if not current():
+                return None
+            if qualified is not None:
+                return qualified
         target = self._target(fingerprint, cover.audio)
         hit = None if self.root.is_symlink() else portal_cover._read(target)
         if hit is not None:
