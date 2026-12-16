@@ -63,6 +63,10 @@ def test_fast_gate_retains_agent_guide_context_budget_guard():
     assert "tests/test_agent_context.py" in fast_gate.EARLY_WARNING_TESTS
 
 
+def test_fast_gate_retains_current_audio_meter_window_contract():
+    assert "tests/test_live_levels.py" in fast_gate.EARLY_WARNING_TESTS
+
+
 def test_fast_gate_retains_local_soundtrack_handover_contract():
     assert "tests/test_local_soundtrack_switch_5030.py" in fast_gate.EARLY_WARNING_TESTS
 

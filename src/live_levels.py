@@ -1,10 +1,8 @@
 """Live master-output level meters for the web Live pane (#5042). GTK-free.
 
-Turns the existing offline ``audio_monitor`` windows into a small, bounded
-payload the portal publishes on its status document: one pair of stereo levels
-plus a peak-hold mark and a clip latch. Pure and clock-injected so it is
-unit-testable; the caller drives it from the room tick, never from a hot
-playback thread. A missing meter is a normal answer, never a delay.
+Clock-injected, bounded stereo levels, peak hold and clip latch from analysed
+windows. Driven by the room tick, never a hot playback thread. Missing data
+is a normal answer, never a delay.
 """
 from __future__ import annotations
 
@@ -237,7 +235,8 @@ class Sampler:
 
     def sample(self, position: object, now: float | None = None) -> bool:
         """Fold the window at ``position`` into the meter; False when there is none."""
-        if self.monitor is None or isinstance(position, bool) or not isinstance(position, (int, float)):
+        if (self.monitor is None or type(position) not in (int, float)
+                or not 0 <= position < math.inf):
             return False
         try:
             source = hashlib.sha1(repr(self._key).encode()).hexdigest()[:12]
@@ -245,7 +244,7 @@ class Sampler:
                      "generation": self.generation}
             return self.meter.update(self.monitor.sample_at(float(position)), now,
                                      fence=fence, stage=self.stage)
-        except (OSError, ValueError):
+        except (OSError, ValueError, OverflowError):
             return False
 
     def stop(self) -> None:
@@ -279,8 +278,9 @@ class Levels:
         self.meter.reset()
 
     def payload(self, position: object, now: float | None = None) -> dict | None:
-        """Sample the window at ``position`` and return the bounded payload."""
-        self._sampler.sample(position, now)
+        """Publish only a measured window at the current position."""
+        if not self._sampler.sample(position, now):
+            self.meter.reset()  # a gap must not retain another position's peak or clip
         return self.meter.payload(now)
 
     def resting(self, now: float | None = None) -> dict | None:
