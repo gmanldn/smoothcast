@@ -65,7 +65,10 @@ def test_apply_uses_current_revision_and_returns_confirmed_host_settings(tmp_pat
                              "mix": {"audio": "original"},
                              "subtitle": {"subs": "auto"}}, host=True)[1]["project"]
     calls = []
-    apply = lambda sections: calls.append(sections) or {"audio": "original"}
+    def apply(sections):
+        calls.append(sections)
+        return {"audio": "original"}
+
     code, body = ops.handle(s, {"op": "apply", "id": created["id"],
                                 "base_revision": 1}, host=True,
                            apply_choices=apply)
