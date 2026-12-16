@@ -1,12 +1,13 @@
 """Share ops on mix projects: host and edit guests share, grants gate guest access (#6854)."""
-import portal_mix_projects as ops
+import portal_mix_projects as projects
+import portal_mix_share as ops
 from mix_projects import MixProjects
 from mix_sharing import ShareGrants
 
 
 def _rig(tmp_path):
     store = MixProjects(tmp_path / "mix.json")
-    pid = ops.handle(store, {"op": "create", "name": "Night"}, host=True)[1]["project"]["id"]
+    pid = projects.handle(store, {"op": "create", "name": "Night"}, host=True)[1]["project"]["id"]
     return store, ShareGrants(), pid
 
 
