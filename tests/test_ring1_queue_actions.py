@@ -570,3 +570,42 @@ def test_remove_failed_chain_never_resurrects_superseded_receipts(room, url, tar
     journal = json.loads((jobs.root / "acquisition-journal.json").read_text("utf-8"))
     assert [entry["id"] for entry in journal["jobs"]] == list(jobs._jobs)
     assert not scheduled and not delivered
+
+
+@pytest.mark.parametrize("url", SOURCES)
+@pytest.mark.parametrize("stage,expected", [("failed", (False, True, True)),
+                                            ("downloading", (True, False, False)),
+                                            ("delivery_uncertain", (False, False, False))])
+@pytest.mark.parametrize("actor,host,preset", [
+    (OWNER, False, "house_guest"), (OWNER, False, "view_only"),
+    (GUEST, False, "house_guest"), (GUEST, False, "view_only"),
+    (HOST, True, "view_only"), (REVOKED, False, "house_guest"),
+])
+def test_acquisition_projection_matches_effective_room_capability(room, url, stage, expected,
+                                                          actor, host, preset):
+    import portal_queue_http
+    import room_policy
+
+    jobs, scheduled, delivered = room
+    job = _seed(jobs, url, stage, actor if stage == "downloading" else OWNER)
+    capabilities = (set(room_policy.CAPABILITIES) if host else room_policy.capabilities_for(preset))
+    rows = portal_queue_http.acquisition_rows(jobs, actor, capabilities, host=host)
+    assert len(rows) == 1 and rows[0]["id"] == job.id
+    permitted = actor != REVOKED and (host or preset == "house_guest")
+    assert tuple(rows[0][key] for key in ("can_cancel", "can_retry", "can_remove")) == (
+        expected if permitted else (False, False, False))
+    assert rows[0]["stage"] == stage and not scheduled and not delivered
+
+
+def test_acquisition_projection_handles_missing_service_and_policy_changes(room):
+    import portal_queue_http
+
+    jobs, scheduled, delivered = room
+    job = _seed(jobs, SOURCES[0], "failed", OWNER)
+    assert portal_queue_http.acquisition_rows(None, OWNER, {"link:acquire"}) == []
+    for permitted in (True, False, True):
+        rows = portal_queue_http.acquisition_rows(
+            jobs, GUEST, {"link:acquire"} if permitted else {"room:read"})
+        assert len(rows) == 1 and rows[0]["id"] == job.id
+        assert rows[0]["can_retry"] is permitted and rows[0]["can_remove"] is permitted
+    assert not scheduled and not delivered
