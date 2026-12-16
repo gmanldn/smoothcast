@@ -35,12 +35,12 @@ CSS = r"""/* The tagline is a sibling of the unchanged wordmark/version group. I
  #appBar:has(#updateBtn:not([hidden]),#barTransfers:not([hidden])) #updateBtn{order:5}
 }
 /* Static pane headings receive programmatic focus; real controls keep their focus rings. */
-#dashboard :is(#homePanel #homeHeading,#queueHeading,#mediaHeading,#audioHeading,#videoHeading,#peopleHeading,#findHeading,#meshTitle,#roomSettingsHeading,#screensPanelHeading):focus{outline:none}
+#dashboard :is(#homePanel #homeHeading,#queueHeading,#mediaHeading,#audioHeading,#videoHeading,#peopleHeading,#findHeading,#meshTitle,#roomSettingsHeading,#screensPanelHeading,#projectsHeading):focus{outline:none}
 #dashboard>nav>a:focus-visible{outline:3px solid var(--focus);outline-offset:-3px}
 @media(prefers-contrast:more),(forced-colors:active){
  #appBar .site-tagline,
- #dashboard :is(#homePanel #homeHeading,#queueHeading,#mediaHeading,#audioHeading,#videoHeading,#peopleHeading,#findHeading,#meshTitle,#roomSettingsHeading,#screensPanelHeading,#dashboard>nav>a){text-shadow:none}
- #dashboard :is(#homePanel #homeHeading,#queueHeading,#mediaHeading,#audioHeading,#videoHeading,#peopleHeading,#findHeading,#meshTitle,#roomSettingsHeading,#screensPanelHeading),#dashboard>nav>a[aria-current="page"]{text-decoration:underline;text-underline-offset:.2em}
+ #dashboard :is(#homePanel #homeHeading,#queueHeading,#mediaHeading,#audioHeading,#videoHeading,#peopleHeading,#findHeading,#meshTitle,#roomSettingsHeading,#screensPanelHeading,#projectsHeading,#dashboard>nav>a){text-shadow:none}
+ #dashboard :is(#homePanel #homeHeading,#queueHeading,#mediaHeading,#audioHeading,#videoHeading,#peopleHeading,#findHeading,#meshTitle,#roomSettingsHeading,#screensPanelHeading,#projectsHeading),#dashboard>nav>a[aria-current="page"]{text-decoration:underline;text-underline-offset:.2em}
 }
 @media(forced-colors:active){
  #appBar .site-tagline{color:CanvasText}

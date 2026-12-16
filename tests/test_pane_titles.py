@@ -26,7 +26,7 @@ PANES = {
     "homePanel": "homeHeading", "queuePanel": "queueHeading", "mediaPanel": "mediaHeading",
     "audioPanel": "audioHeading", "videoPanel": "videoHeading", "peoplePanel": "peopleHeading",
     "findPanel": "findHeading", "meshPanel": "meshTitle", "advancedPanel": "roomSettingsHeading",
-    "screensPanel": "screensPanelHeading",
+    "screensPanel": "screensPanelHeading", "projectsPanel": "projectsHeading",
 }
 
 
@@ -163,7 +163,7 @@ def test_glow_token_exists_for_both_schemes():
 
 # Menu buttons must keep their own size as panes (and their titles) are shown. The check is
 # self-relative: absolute pixel widths depend on the host's fonts.
-ORDER = ["homePanel", "queuePanel", "mediaPanel", "audioPanel", "videoPanel", "peoplePanel", "findPanel", "meshPanel", "advancedPanel"]
+ORDER = ["homePanel", "queuePanel", "mediaPanel", "audioPanel", "videoPanel", "peoplePanel", "findPanel", "meshPanel", "projectsPanel", "advancedPanel"]
 
 
 @pytest.fixture(scope="module")

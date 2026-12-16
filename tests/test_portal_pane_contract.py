@@ -21,7 +21,7 @@ TRACKED = {"div", "section", "details", "dialog", "nav", "main", "figure", "ul",
 BROWSER_ESSENTIALS = {
     "homePanel": ("homeHeading", "playback", "title", "receiver"),
     "projectsPanel": ("projectsHeading", "projectSelect", "projectOpenButton", "projectStatus",
-                       "projectSaveChoicesButton", "projectApplyChoicesButton"),
+                       "projectSaveChoicesButton"),  # Apply lives in #projectDetails, hidden until a project opens
     "queuePanel": ("queueHeading", "queueAddToolbar", "queue", "clearQueue"),
     "findPanel": ("findHeading", "findInput", "findSubmit"),
     "mediaPanel": ("mediaHeading", "mediaSearch", "mediaTabVideo"),
