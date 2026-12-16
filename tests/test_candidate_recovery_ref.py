@@ -6,8 +6,8 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
-from candidate_verify import verify_recovery  # noqa: E402
-from release_reconciliation import verify_structure, ReconciliationError  # noqa: E402
+from candidate_verify import verify_recovery
+from release_reconciliation import verify_structure, ReconciliationError
 
 
 def parse_version(source):
