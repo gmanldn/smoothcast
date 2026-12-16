@@ -157,19 +157,19 @@ def test_artifact_names_follow_the_regression_workflow_uploads():
     assert qb.artifact_name("Verify / Portable regressions (Python 3.10)", sha) == f"verify-{sha}-py3.10"
     assert qb.artifact_name("Verify / Focused behavioural contracts", sha) == f"verify-{sha}-focused-contracts"
     workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/verify.yml").read_text(encoding="utf-8")
-    assert "name: verify-${{ github.sha }}-py${{ matrix.python-version }}" in workflow
-    assert "name: verify-${{ github.sha }}-focused-contracts" in workflow
+    assert "name: verify-${{ needs.scope.outputs.revision }}-py${{ matrix.python-version }}" in workflow
+    assert "name: verify-${{ needs.scope.outputs.revision }}-focused-contracts" in workflow
     # Setup contract lanes attribute their failures by JUnit too (#3763).
     for os_name in ("ubuntu-24.04", "macos-15", "windows-2025"):
         assert (qb.artifact_name(f"Verify / Setup contract ({os_name})", sha)
                 == f"verify-{sha}-setup-{os_name}")
-    assert "name: verify-${{ github.sha }}-setup-${{ matrix.os }}" in workflow
+    assert "name: verify-${{ needs.scope.outputs.revision }}-setup-${{ matrix.os }}" in workflow
     setup = workflow.split("\n  setup-contract:\n", 1)[1].split("\n  installed-artifact:", 1)[0]
     assert setup.count("--junitxml=setup-junit/") == 4
     assert "if: always()" in setup
     assert (qb.artifact_name("Verify / Search performance gates", sha)
             == f"verify-{sha}-search-performance")
-    assert "name: verify-${{ github.sha }}-search-performance" in workflow
+    assert "name: verify-${{ needs.scope.outputs.revision }}-search-performance" in workflow
     assert "--junitxml=search-performance.xml" in workflow
 
 
@@ -600,7 +600,7 @@ def test_verify_artifacts_publish_attempt_receipts_and_overwrite():
     workflow = (ROOT / ".github/workflows/verify.yml").read_text(encoding="utf-8")
     for artifact in ("focused-contracts", "search-performance", "py${{ matrix.python-version }}",
                      "setup-${{ matrix.os }}"):
-        marker = "name: verify-${{ github.sha }}-" + artifact
+        marker = "name: verify-${{ needs.scope.outputs.revision }}-" + artifact
         upload = workflow.split(marker, 1)[1].split("retention-days:", 1)[0]
         assert "verify-identity.txt" in upload
         assert "overwrite: true" in upload
