@@ -15,8 +15,9 @@ from test_major_browser_journeys_open_local import Journey, media  # noqa: F401 
 pytestmark = [pytest.mark.e2e, pytest.mark.major_browser,
               pytest.mark.skipif(not OPT_IN, reason=SKIP_REASON)]
 
-# What a freshly loaded page posts by itself: presence, upload announce, update status.
-BOOT_POSTS = ("/api/room/access", "/api/uploads/announce", "/api/update")
+# What a freshly loaded page posts by itself: presence, upload announce, update status,
+# and the Projects pane's read-only {op: "list"} query (it is a POST but changes nothing).
+BOOT_POSTS = ("/api/room/access", "/api/uploads/announce", "/api/update", "/api/mix-projects")
 
 ANY_MEDIA_PLAYING = """() => [...document.querySelectorAll('video,audio')]
   .filter(el => !el.paused || el.currentTime > 0 || el.getAttribute('src')).length"""
