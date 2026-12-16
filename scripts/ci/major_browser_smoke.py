@@ -41,6 +41,7 @@ EXISTING_BROWSER_SUITES = (
     "tests/test_live_pane_contract.py",
     "tests/test_portal_live_external.py",
     "tests/test_portal_audio_tab_browser.py",
+    "tests/test_portal_mix_projects_ui.py",
     "tests/test_add_queue_find_controls.py",
     "tests/test_portal_local_listening_6382.py",
     "tests/test_sender_companion.py",
