@@ -227,3 +227,42 @@ def test_release_branch_matches_target_minor_or_major(before, after, branch, all
     assert (result is None) == allowed
     if not allowed:
         assert f"release/v{after[0]}.{after[1]}.0" in result
+
+
+@pytest.mark.parametrize("stage", ["decode", "encode"])
+def test_promotion_mailbox_depth_failure_isolated(tmp_path, monkeypatch, stage):
+    import json
+    import os
+    import promotion_handoff as h
+    from promotion_mailbox import Mailbox, MailboxError
+
+    if not hasattr(os, "O_DIRECTORY"):
+        pytest.skip("POSIX directory descriptors required by mailbox")
+    directory = tmp_path / "mailbox"
+    directory.mkdir(mode=0o700)
+    box = Mailbox(directory, b"x" * 32, clock=lambda: 1000)
+    request = h.make_request("a" * 40, "b" * 40, clock=lambda: 1000)
+    box.submit(request)
+    bad = b'{"mac":"invalid","payload":[]}'
+    bad_id = "0" * 32
+    path = directory / (bad_id + ".request.json")
+    path.write_bytes(bad)
+    path.chmod(0o600)
+    real_loads, real_dumps = json.loads, json.dumps
+
+    def loads(raw, *args, **kwargs):
+        if stage == "decode" and raw == bad:
+            raise RecursionError("decoder nesting budget")
+        return real_loads(raw, *args, **kwargs)
+
+    def dumps(value, *args, **kwargs):
+        if stage == "encode" and value == {"mac": "invalid", "payload": []}:
+            raise RecursionError("encoder nesting budget")
+        return real_dumps(value, *args, **kwargs)
+
+    monkeypatch.setattr(json, "loads", loads)
+    monkeypatch.setattr(json, "dumps", dumps)
+    with pytest.raises(MailboxError, match="malformed promotion message"):
+        box.claim(bad_id)
+    assert not (directory / (bad_id + ".claim.json")).exists()
+    assert box.claim(request["request_id"]) == request
