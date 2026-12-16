@@ -1,0 +1,82 @@
+"""Offline structural preflight for a MINOR reconciliation, not release authority.
+
+Use only with trusted Git configuration. This checks objects, not owner identity,
+qualification, remote refs or lease ownership. Never use it alone to admit a PR.
+"""
+from __future__ import annotations
+
+import re
+import subprocess
+
+VERSION = "src/version.py"
+SHA = re.compile(r"[0-9a-f]{40}")
+
+
+class ReconciliationError(ValueError):
+    """The proposed release history or tree is not the expected reconciliation."""
+
+
+def verify_structure(repo, base, candidate, head, branch, *, parse_version):
+    """Verify base + exact candidate merge + version-only PATCH using Git objects.
+
+    The caller must independently authenticate the candidate and live grant.
+    No refs, working files or remote state are changed by this preflight;
+    merge-tree may create unreachable Git objects.
+    """
+    if not all(isinstance(v, str) and SHA.fullmatch(v) for v in (base, candidate, head)):
+        raise ReconciliationError("full object identities required")
+
+    def read(*args, codes=(0,)):
+        try:
+            result = subprocess.run(["git", "--no-replace-objects", *args], cwd=repo, capture_output=True, timeout=10)
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise ReconciliationError("Git observation incomplete") from exc
+        if result.returncode not in codes or len(result.stdout) > 1024 * 1024:
+            raise ReconciliationError("Git observation refused")
+        return result
+
+    def source(rev):
+        return read("show", f"{rev}:{VERSION}").stdout.decode("utf-8")
+
+    before, release, after = (parse_version(source(rev)) for rev in (base, candidate, head))
+    if (release != (before[0], before[1] + 1, 0)
+            or after != (*release[:2], 1)
+            or branch != f"release/v{release[0]}.{release[1]}.0"):
+        raise ReconciliationError("unexpected MINOR reconciliation version or branch")
+    parents = read("rev-list", "--parents", "-n", "1", head).stdout.decode("ascii").split()
+    if len(parents) != 2 or parents[0] != head or not SHA.fullmatch(parents[1]):
+        raise ReconciliationError("PATCH must have exactly one parent")
+    merge = parents[1]
+    if read("rev-list", "--parents", "-n", "1", merge).stdout.decode("ascii").split() != [merge, base, candidate]:
+        raise ReconciliationError("merge must bind exact base and candidate in order")
+    if parse_version(source(merge)) != release:
+        raise ReconciliationError("merge must carry the pinned release version")
+    # Compute the expected merge, refusing all conflicts except the canonical version file.
+    result = read("merge-tree", "--write-tree", "--name-only", "-z", base, candidate, codes=(0, 1))
+    fields = result.stdout.split(b"\0")
+    tree = fields[0].decode("ascii")
+    if not SHA.fullmatch(tree):
+        raise ReconciliationError("invalid expected merge tree")
+    if result.returncode == 1 and fields[1:3] != [VERSION.encode(), b""]:
+        raise ReconciliationError("non-version merge conflict")
+    if read("diff", "--no-ext-diff", "--quiet", tree, merge, "--", ".", f":(exclude){VERSION}", codes=(0, 1)).returncode:
+        raise ReconciliationError("merge changes non-version content beyond expected merge")
+    # Match the runner's version-file policy without permitting unrelated edits.
+    resolved = candidate if result.returncode else tree
+    expected = source(resolved)
+    modes = [read("ls-tree", rev, "--", VERSION).stdout.split()[:2]
+             for rev in (resolved, merge, head)]
+    if modes[0] != [b"100644", b"blob"] or any(mode != modes[0] for mode in modes[1:]):
+        raise ReconciliationError("version file mode or type changed")
+    for name, value in zip(("MAJOR", "MINOR", "PATCH"), release):
+        expected, count = re.subn(rf"^({name}[ \t]*=[ \t]*)[0-9]+", rf"\g<1>{value}", expected, flags=re.M)
+        if count != 1:
+            raise ReconciliationError("noncanonical version source")
+    if source(merge) != expected:
+        raise ReconciliationError("merge version source differs from expected resolution")
+    expected, count = re.subn(r"^(PATCH[ \t]*=[ \t]*)0\b", r"\g<1>1", expected, flags=re.M)
+    if count != 1 or source(head) != expected:
+        raise ReconciliationError("PATCH changes more than the numeric release increment")
+    if read("diff", "--no-ext-diff", "--name-only", "-z", merge, head).stdout != VERSION.encode() + b"\0":
+        raise ReconciliationError("PATCH must change only the version file")
+    return merge
