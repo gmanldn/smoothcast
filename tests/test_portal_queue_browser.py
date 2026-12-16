@@ -1028,6 +1028,27 @@ def test_accepted_queue_classic_rail_geometry_and_theme(scheme, tmp_path):
                       const toolbar = getComputedStyle(document.querySelector('#openUploadEntry'));
                       const props = ['backgroundImage','borderTopColor','borderTopWidth',
                                      'borderTopLeftRadius','fontWeight','boxShadow'];
+                      const canvas = document.createElement('canvas');
+                      canvas.width = canvas.height = 1;
+                      const ctx = canvas.getContext('2d', {willReadFrequently:true});
+                      function contrast(foreground, background) {
+                        function rgb(color, backdrop) {
+                          ctx.clearRect(0,0,1,1);
+                          if(backdrop) {
+                            ctx.fillStyle = backdrop;
+                            ctx.fillRect(0,0,1,1);
+                          }
+                          ctx.fillStyle = color;
+                          ctx.fillRect(0,0,1,1);
+                          return [...ctx.getImageData(0,0,1,1).data].slice(0,3);
+                        }
+                        function lum(rgb) {
+                          return rgb.map(v => v/255).map(v => v<=.04045 ? v/12.92 :
+                            ((v+.055)/1.055)**2.4).reduce((sum,v,i) => sum+v*[.2126,.7152,.0722][i],0);
+                        }
+                        const a=lum(rgb(foreground,background)), b=lum(rgb(background));
+                        return (Math.max(a,b)+.05)/(Math.min(a,b)+.05);
+                      }
                       return els.map(row => {
                         const bounds = row.getBoundingClientRect();
                         const style = getComputedStyle(row);
@@ -1037,6 +1058,10 @@ def test_accepted_queue_classic_rail_geometry_and_theme(scheme, tmp_path):
                         row.append(probe);
                         const expected = getComputedStyle(probe).backgroundColor;
                         probe.remove();
+                        const textContrast = contrast(getComputedStyle(row.querySelector('strong')).color,
+                                                      style.backgroundColor);
+                        const metadataContrast = contrast(getComputedStyle(row.querySelector('.muted')).color,
+                                                          style.backgroundColor);
                         const buttons = [...rail.querySelectorAll('button')].map(b => {
                           const s = getComputedStyle(b), box = b.getBoundingClientRect();
                           return {action:b.dataset.queueAction, classic:b.dataset.entryAction,
@@ -1047,6 +1072,7 @@ def test_accepted_queue_classic_rail_geometry_and_theme(scheme, tmp_path):
                             styleMatches:props.filter(p => s[p] !== toolbar[p])};
                         });
                         return {height:bounds.height, tint:style.backgroundColor, expected,
+                          textContrast, metadataContrast,
                           wrap:getComputedStyle(rail).flexWrap, buttons,
                           title:row.querySelector('strong').textContent};
                       });
@@ -1055,6 +1081,7 @@ def test_accepted_queue_classic_rail_geometry_and_theme(scheme, tmp_path):
                     for row in layout:
                         buttons = row["buttons"]
                         assert row["tint"] == row["expected"]
+                        assert row["textContrast"] >= 4.5 and row["metadataContrast"] >= 4.5
                         assert [b["action"] for b in buttons] == [
                             "vote", "play", "move-earlier", "move-later", "next", "remove"]
                         assert all(b["classic"] == "true" and b["label"] and b["tip"] for b in buttons)
@@ -1083,6 +1110,8 @@ def test_accepted_queue_classic_rail_geometry_and_theme(scheme, tmp_path):
                 selection.check()
                 expect(selection).to_be_checked()
                 expect(rows.nth(1).locator(".queue-row-inspect")).to_be_visible()
+                selected_tint = rows.nth(1).evaluate("row => getComputedStyle(row).backgroundColor")
+                assert selected_tint == rows.first.evaluate("row => getComputedStyle(row).backgroundColor")
             finally:
                 context.close()
                 browser.close()
