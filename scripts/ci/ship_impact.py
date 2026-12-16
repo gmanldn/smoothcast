@@ -23,10 +23,10 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import batch_certify as bc  # noqa: E402
-import fast_gate  # noqa: E402
-import impact_select as imp  # noqa: E402
-import result_cache as rc  # noqa: E402
+import batch_certify as bc
+import fast_gate
+import impact_select as imp
+import result_cache as rc
 
 RESULT_CACHE_NAME = "sc-result-cache.json"
 
