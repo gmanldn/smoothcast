@@ -29,6 +29,16 @@ def test_assertions_inside_subprocess_source_do_not_count_as_python_checks():
     assert rules(source) == ["no-assertion"]
 
 
+def test_checked_node_assertion_counts_as_a_test_check():
+    source = '''
+        import subprocess
+        def test_node_contract():
+            harness = 'const assert=require("node:assert/strict"); assert.equal(1, 1);'
+            subprocess.run(["node", "-"], input=harness, check=True)
+    '''
+    assert rules(source) == []
+
+
 def test_real_checks_count_as_assertions():
     assert rules("def test_a():\n    assert 1 + 1 == 2\n") == []
     assert rules("def test_b(self):\n    self.assertEqual(1, 1)\n") == []
