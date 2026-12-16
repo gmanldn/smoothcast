@@ -5,6 +5,15 @@ queue, playback target or transport.
 """
 from __future__ import annotations
 
+import json
+
+import settings_catalog
+
+MIX_KEYS = tuple(key for key, item in settings_catalog.HOST_CONTROLS.items()
+                 if item["group"] == "Audio")
+SUBTITLE_KEYS = tuple(key for key, item in settings_catalog.HOST_CONTROLS.items()
+                      if item["group"] == "Captions")
+
 HTML = '''<section id="projectsPanel" aria-labelledby="projectsHeading">
 <h2 id="projectsHeading" class="pane-title" tabindex="-1">Projects</h2>
 <p class="section-desc">Save and reopen named sets of media references and mix choices for this room. Opening a project never starts playback.</p>
@@ -26,6 +35,8 @@ HTML = '''<section id="projectsPanel" aria-labelledby="projectsHeading">
 <button id="projectSaveButton" type="submit" class="secondary" disabled>Save name</button></div></form>
 <p id="projectStatus" class="field-hint" role="status" aria-live="polite">Loading saved projects…</p>
 <button id="projectRetryButton" type="button" class="secondary" hidden>Retry project list</button>
+<button id="projectSaveChoicesButton" type="button" class="secondary" disabled>Save current audio and caption choices</button>
+<p class="field-hint">Copies the host’s saved Audio and Captions settings into this project. It does not change room settings or playback.</p>
 </section>
 </div>
 <section id="projectDetails" aria-labelledby="projectDetailsHeading" hidden>
@@ -33,7 +44,7 @@ HTML = '''<section id="projectsPanel" aria-labelledby="projectsHeading">
 <p id="projectContents" class="field-hint"></p>
 <p id="projectMissing" class="field-hint" role="status" hidden></p>
 </section>
-<details class="help"><summary>How projects work</summary><div class="help-body"><p>Projects save named media references and mix, subtitle and presentation choices for this room. Open loads the saved project record; it never starts playback, changes the selected TV or speaker, or adds items to Up Next.</p><p>Only the room host can create or change projects. A saved message appears only after the SmoothCast computer confirms the current revision. If a save fails, check the connection and retry.</p></div></details>
+<details class="help"><summary>How projects work</summary><div class="help-body"><p>Projects save named media references and mix, subtitle and presentation choices for this room. Save current choices copies the host’s saved Audio and Captions settings into this project. Open never starts playback, changes the selected TV or speaker, or adds items to Up Next.</p><p>Only the room host can create or change projects. A saved message appears only after the SmoothCast computer confirms the current revision. If a save fails, check the connection and retry.</p></div></details>
 </section>'''
 
 CSS = '''
@@ -46,17 +57,18 @@ CSS = '''
 '''
 
 JS = r'''(()=>{
+  const MIX_KEYS=__SC_MIX_KEYS__,SUBTITLE_KEYS=__SC_SUBTITLE_KEYS__;
   const $=id=>document.getElementById(id);
-  const list=$("projectSelect"),open=$("projectOpenButton"),name=$("projectRenameName"),save=$("projectSaveButton");
+  const list=$("projectSelect"),open=$("projectOpenButton"),name=$("projectRenameName"),save=$("projectSaveButton"),saveChoices=$("projectSaveChoicesButton");
   const status=$("projectStatus"),details=$("projectDetails"),contents=$("projectContents"),missing=$("projectMissing"),retry=$("projectRetryButton");
-  if(!list||!status||!open||!name||!save)return;
-  let session="",generation=0,current=null,savedName="",loading=false;
+  if(!list||!status||!open||!name||!save||!saveChoices)return;
+  let session="",generation=0,current=null,currentAvailability=null,savedName="",loading=false;
   const alive=(s,g)=>!!s&&csrf===s&&!stalePage&&generation===g;
-  function dirty(){save.disabled=!current||name.value.trim()===savedName;}
+  function dirty(){save.disabled=!current||name.value.trim()===savedName;saveChoices.disabled=!current||!HOST_CLIENT;}
   function clear(message=""){
-    generation++;session="";current=null;savedName="";loading=false;
+    generation++;session="";current=null;currentAvailability=null;savedName="";loading=false;
     list.replaceChildren(new Option("No saved projects",""));list.disabled=true;open.disabled=true;
-    name.value="";name.disabled=true;save.disabled=true;details.hidden=true;missing.hidden=true;
+    name.value="";name.disabled=true;save.disabled=true;saveChoices.disabled=true;details.hidden=true;missing.hidden=true;
     retry.hidden=true;status.textContent=message;
   }
   function rows(projects,currentId){
@@ -66,15 +78,28 @@ JS = r'''(()=>{
     list.replaceChildren(fragment);list.disabled=!projects.length;open.disabled=!projects.length;
   }
   function paint(project,availability){
-    current=project;savedName=project.name;name.value=project.name;name.disabled=false;dirty();
+    current=project;currentAvailability=availability||null;savedName=project.name;name.value=project.name;name.disabled=false;dirty();
     details.hidden=false;
     const media=Array.isArray(project.media)?project.media:[];
-    const choices=["mix","subtitle","presentation"].filter(key=>project[key]&&Object.keys(project[key]).length);
-    contents.textContent=media.length+" saved media reference"+(media.length===1?"":"s")+"; "+(choices.length?"saved choices: "+choices.join(", "):"no mix, subtitle or presentation choices yet")+". Revision "+project.revision+".";
+    const mixCount=project.mix&&typeof project.mix==="object"?Object.keys(project.mix).length:0;
+    const subtitleCount=project.subtitle&&typeof project.subtitle==="object"?Object.keys(project.subtitle).length:0;
+    const presentationCount=project.presentation&&typeof project.presentation==="object"?Object.keys(project.presentation).length:0;
+    contents.textContent=media.length+" saved media reference"+(media.length===1?"":"s")+"; "+mixCount+" saved audio choices; "+subtitleCount+" saved caption choices; "+presentationCount+" saved presentation choices. Revision "+project.revision+".";
     const absent=availability?.missing;
     if(Array.isArray(absent)&&absent.length){missing.hidden=false;missing.textContent=absent.length+" saved media reference"+(absent.length===1?" is":"s are")+" unavailable in this room. No replacement was selected."}
     else{missing.hidden=true;missing.textContent=""}
   }
+  function settingSnapshot(keys){
+    if(!hostSettingsLoaded||hostSettingsLoading||$("hostSettingsControls")?.hidden)throw Error("settings_not_ready");
+    const values={};
+    for(const key of keys){const input=$("hostSetting-"+key);if(!input||input.disabled)throw Error("settings_not_ready");
+      if(input.type==="checkbox")values[key]=input.checked;
+      else if(input.type==="number"){if(input.value==="")throw Error("settings_not_ready");values[key]=Number(input.value)}
+      else values[key]=input.value;
+    }
+    return values;
+  }
+  function currentChoices(){return {mix:settingSnapshot(MIX_KEYS),subtitle:settingSnapshot(SUBTITLE_KEYS)}}
   async function refreshList(s=session){
     if(!s||csrf!==s||stalePage)return;
     const g=++generation;loading=true;status.textContent="Loading saved projects…";retry.hidden=true;
@@ -93,9 +118,9 @@ JS = r'''(()=>{
     loading=true;open.disabled=true;list.disabled=true;status.textContent="Opening project…";
     try{
       const d=await post("/api/mix-projects",{op:"get",id});if(!alive(s,g))return;
-      const changed=await post("/api/mix-projects",{op:"switch",id});if(!alive(s,g))return;
-      if(!changed.ok)throw Error("switch_failed");
-      paint(d.project,d.media);list.value=id;status.textContent="Opened “"+d.project.name+"” · saved revision "+d.project.revision+". Playback was not changed.";
+      if(HOST_CLIENT){const changed=await post("/api/mix-projects",{op:"switch",id});if(!alive(s,g))return;if(!changed.ok)throw Error("switch_failed")}
+      paint(d.project,d.media);list.value=id;
+      status.textContent=HOST_CLIENT?"Opened “"+d.project.name+"” · saved revision "+d.project.revision+". Playback was not changed.":"Opened “"+d.project.name+"” read-only. Only the room host can select a project for the room.";
     }catch(error){if(!alive(s,g))return;status.textContent=error.status===403?"Only the room host can open a project.":"Project could not be opened. Your current project remains selected; retry.";list.value=current?.id||"";retry.hidden=false}
     finally{if(alive(s,g)){loading=false;open.disabled=!list.value;list.disabled=!list.options.length||!list.options[0].value}}
   }
@@ -116,15 +141,30 @@ JS = r'''(()=>{
     }catch(error){if(!alive(s,g))return;current=previous;status.textContent=error.status===403?"Only the room host can save projects.":error.status===409?"This project changed on another device. Reload the project list before retrying.":"Save not confirmed. Check the connection and retry; the previous saved revision is unchanged."}
     finally{if(alive(s,g)){loading=false;list.disabled=!list.options.length||!list.options[0].value;dirty()}}
   });
+  saveChoices.addEventListener("click",async()=>{
+    if(!current||loading||!HOST_CLIENT)return;
+    let choices;try{choices=currentChoices()}catch(error){status.textContent=error.message==="settings_not_ready"?"Host Audio and Captions settings are not ready yet. Retry in a moment.":"Current choices could not be read. Reload host settings and retry.";return}
+    const s=session,g=++generation,previous=current,revision=current.revision;loading=true;list.disabled=true;saveChoices.disabled=true;status.textContent="Saving current choices…";
+    try{
+      const d=await post("/api/mix-projects",{op:"save",id:current.id,base_revision:revision,media:current.media||[],mix:choices.mix,subtitle:choices.subtitle,presentation:current.presentation||{}});if(!alive(s,g))return;
+      if(!d.ok||!Number.isInteger(d.revision))throw Error("save_unconfirmed");
+      const check=await post("/api/mix-projects",{op:"get",id:current.id});if(!alive(s,g))return;
+      if(!check.ok||check.project?.revision!==d.revision)throw Object.assign(Error("save_readback_mismatch"),{status:409});
+      paint(check.project,currentAvailability);status.textContent="Saved current Audio and Captions choices · revision "+d.revision+". Playback was not changed.";
+    }catch(error){if(!alive(s,g))return;current=previous;status.textContent=error.status===403?"Only the room host can save project choices.":error.status===409?"This project changed on another device. Reload the project list before retrying.":"Save not confirmed. Check the connection and retry; the previous saved revision is unchanged."}
+    finally{if(alive(s,g)){loading=false;list.disabled=!list.options.length||!list.options[0].value;dirty()}}
+  });
   $("projectCreateForm").addEventListener("submit",async event=>{
     event.preventDefault();const field=$("projectCreateName"),projectName=field.value.trim();if(!session||!projectName||loading)return;
     const s=session,g=++generation;loading=true;list.disabled=true;status.textContent="Creating project…";
     try{
-      const d=await post("/api/mix-projects",{op:"create",name:projectName,media:[],mix:{},subtitle:{},presentation:{}});if(!alive(s,g))return;
+      if(!HOST_CLIENT)throw Object.assign(Error("host_only"),{status:403});
+      const choices=currentChoices();
+      const d=await post("/api/mix-projects",{op:"create",name:projectName,media:[],mix:choices.mix,subtitle:choices.subtitle,presentation:{}});if(!alive(s,g))return;
       if(!d.ok||!d.project)throw Error("create_unconfirmed");
       field.value="";rows([...(Array.from(list.options).filter(option=>option.value).map(option=>({id:option.value,name:option.textContent}))),{id:d.project.id,name:d.project.name}],d.project.id);
       paint(d.project,{present:[],missing:[]});status.textContent="Saved “"+d.project.name+"” · revision "+d.project.revision+".";
-    }catch(error){if(!alive(s,g))return;status.textContent=error.status===403?"Only the room host can create projects.":"Project was not saved. Check the name and connection, then retry."}
+    }catch(error){if(!alive(s,g))return;status.textContent=error.status===403?"Only the room host can create projects.":error.message==="settings_not_ready"?"Host Audio and Captions settings are not ready yet. Retry in a moment.":"Project was not saved. Check the name and connection, then retry."}
     finally{if(alive(s,g)){loading=false;list.disabled=!list.options.length||!list.options[0].value;open.disabled=!list.value}}
   });
   retry.addEventListener("click",()=>void refreshList());
@@ -132,3 +172,6 @@ JS = r'''(()=>{
   window.scProjectSessionEnded=()=>clear();
   if(csrf)window.scProjectSessionReady();
 })();'''
+
+JS = (JS.replace("__SC_MIX_KEYS__", json.dumps(MIX_KEYS))
+      .replace("__SC_SUBTITLE_KEYS__", json.dumps(SUBTITLE_KEYS)))
