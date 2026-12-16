@@ -356,6 +356,7 @@ async function rejoinAfterRestart(saved){
   finally{rejoining=false}
 }
 function expireSession(){
+  closeQueueAddDialog();
   stopPlayhead();playhead=null;transportRollback=null;
   csrf="";window.scProjectSessionEnded?.();resetSmartUpload();forgetLiveSnapshot();renderRecoveryStrip(true);
   window.scLocalPreview?.reset();
@@ -979,16 +980,24 @@ function showJoinedRoom(){
 const linkForm=$("linkForm");
 let linkCapabilities={},linkOwnerEnabled=null,linkLocalPrerequisites=null,linkStorageAvailable=null,linkPosting=false,linkAttempt=null,linkSignature="",youtubeSearchBusy=false;
 const linkShortcut=$("openLinkAcquisition");
+function closeQueueAddDialog(){
+  const dialog=$("queueAddDialog");
+  if(dialog?.open)dialog.close();
+}
 function openLinkAcquisition(){
   const panel=$("linkAcquisition");if(panel)panel.hidden=false;
   if(linkShortcut)linkShortcut.setAttribute("aria-expanded","true");
 }
-if(linkShortcut)linkShortcut.addEventListener("click",()=>{openLinkAcquisition();$("linkInput").focus()});
+if(linkShortcut)linkShortcut.addEventListener("click",()=>{closeQueueAddDialog();openLinkAcquisition();$("linkInput").focus()});
 function focusContributionControl(id){
   const control=$(id);
   if(control&&!control.disabled)control.focus({preventScroll:true});
 }
-$("openUploadEntry").addEventListener("click",()=>focusContributionControl("videoFile"));
+$("openUploadEntry").addEventListener("click",()=>{
+  const dialog=$("queueAddDialog");
+  if(!dialog.open)dialog.showModal();
+});
+$("queueAddCancel").addEventListener("click",closeQueueAddDialog);
 $("openFindEntry").addEventListener("click",()=>focusContributionControl("findInput"));
 document.querySelectorAll("[data-home-link]").forEach(link=>link.addEventListener("click",()=>{
   openLinkAcquisition();
@@ -1007,7 +1016,7 @@ if(location.hash==="#linkAcquisition"||location.hash==="#linkInput")openLinkAcqu
   toggle.addEventListener("click",()=>setOpen(group.hidden,group.hidden));
   group.addEventListener("click",event=>{if(event.target.closest(".home-action"))setOpen(false,false)});
   document.addEventListener("keydown",event=>{
-    if(event.key==="Escape"&&!group.hidden){event.preventDefault();setOpen(false,true)}
+    if(event.key==="Escape"&&!group.hidden&&!$("queueAddDialog")?.open){event.preventDefault();setOpen(false,true)}
   });
 })();
 window.addEventListener("hashchange",()=>{if(location.hash==="#linkAcquisition"||location.hash==="#linkInput")openLinkAcquisition()});
@@ -3941,6 +3950,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     const owner=target&&dash.contains(target)&&target.closest("#homePanel,#projectsPanel,#queuePanel,#findPanel,#mediaPanel,#audioPanel,#videoPanel,#peoplePanel,#meshPanel,#advancedPanel");
     const blade=owner&&owner.parentElement===dash?owner:null;
     const selected=blade?blade.id:"";
+    if(selected!=="queuePanel"&&$("queueAddDialog")?.open)$("queueAddDialog").close();
     const previous=dash.getAttribute("data-room-blade")||"";
     if(selected!==previous){
       if(selected)dash.setAttribute("data-room-blade",selected);

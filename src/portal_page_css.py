@@ -134,12 +134,12 @@ main{max-width:none;padding:clamp(var(--sc-space-md),3vw,28px)}
 #queuePanel .contribute{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sc-space-sm);margin:0 0 var(--sc-space-sm);padding:0 0 var(--sc-space-sm);border-bottom:var(--hair);min-width:0}
 #queuePanel #contributeHeading{font-size:.85rem;color:var(--muted);white-space:nowrap}
 #queuePanel .queue-add-links{display:flex;flex:1 1 auto;flex-wrap:wrap;align-items:center;gap:var(--sc-space-xs);min-width:0}
-#queuePanel .queue-add-links a{display:flex;align-items:center;justify-content:center;min-height:44px;max-width:100%;padding:var(--sc-space-xs) var(--sc-space-sm);border:1px solid var(--border);border-radius:var(--sc-radius-sm);background:var(--card);color:var(--text);text-decoration:none;overflow-wrap:anywhere;font-size:.85rem;line-height:1.25;text-align:center}
-#queuePanel .queue-add-links a[hidden]{display:none}
-#queuePanel .queue-add-links a:first-child{border-color:var(--accent)}
-#queuePanel .queue-add-links a:hover{background:var(--nav-hover);border-color:var(--accent)}
-#queuePanel .queue-add-links a:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
-@media(max-width:560px){#queuePanel .queue-add-links{flex-basis:100%}#queuePanel .queue-add-links a{flex:1 1 auto}}
+#queuePanel .queue-add-links :is(a,button){display:flex;align-items:center;justify-content:center;min-height:44px;max-width:100%;padding:var(--sc-space-xs) var(--sc-space-sm);border:1px solid var(--border);border-radius:var(--sc-radius-sm);background:var(--card);color:var(--text);text-decoration:none;overflow-wrap:anywhere;font-size:.85rem;line-height:1.25;text-align:center}
+#queuePanel .queue-add-links :is(a,button)[hidden]{display:none}
+#queuePanel .queue-add-links :is(a,button):first-child{border-color:var(--accent)}
+#queuePanel .queue-add-links :is(a,button):hover{background:var(--nav-hover);border-color:var(--accent)}
+#queuePanel .queue-add-links :is(a,button):focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+@media(max-width:560px){#queuePanel .queue-add-links{flex-basis:100%}#queuePanel .queue-add-links :is(a,button){flex:1 1 auto}}
 #queuePanel #linkAcquisition{margin-top:var(--sc-space-md);min-width:0;box-shadow:none;border:1px solid var(--line);padding:var(--sc-space-md)}
 #linkAcquisition>summary{font-weight:750;cursor:pointer;min-height:44px;align-content:center}
 #linkForm{display:grid;gap:var(--sc-space-sm)}#linkForm label{margin:0}#linkForm input[type="text"]{min-width:0}#linkForm button{justify-self:start;max-width:100%}
@@ -474,7 +474,7 @@ body:has(#dashboard:not([hidden])[data-room-blade]:not([data-room-blade="homePan
 #homePanel .home-action{overflow-wrap:anywhere}
 #queuePanel .contribute{padding:10px;margin-bottom:10px}
 #queuePanel .queue-add-links{grid-template-columns:repeat(auto-fit,minmax(min(100%,100px),1fr));margin-top:6px;gap:6px}
-#queuePanel .queue-add-links a{padding:var(--sc-space-sm);min-height:44px}
+#queuePanel .queue-add-links :is(a,button){padding:var(--sc-space-sm);min-height:44px}
 #queuePanel .queue-add-links span{font-size:.75rem}
 #queuePanel .section-desc{margin-bottom:6px}
 /* Joined room: one compact, scan-safe invitation strip beneath its name. */
@@ -589,8 +589,8 @@ input[type="file"]::file-selector-button{font:inherit;font-weight:650;min-height
 #homeInviteSlot .invite{margin:0;padding:14px var(--sc-space-lg);border:var(--hair);background:var(--card)}
 /* Queue pane. */
 #queuePanel .contribute{padding:14px var(--sc-space-lg)}
-#queuePanel .queue-add-links a{border:var(--hair);border-radius:var(--sc-radius-sm)}
-#queuePanel .queue-add-links a:first-child{border-color:var(--accent)}
+#queuePanel .queue-add-links :is(a,button){border:var(--hair);border-radius:var(--sc-radius-sm)}
+#queuePanel .queue-add-links :is(a,button):first-child{border-color:var(--accent)}
 #queuePanel #queueFeedback{padding:0;background:transparent;font-size:.84rem}
 #queuePanel .queue-toolbar{padding:0;margin:var(--sc-space-md) 0;border:0;background:transparent}
 #queuePanel #queueSelectionCount{flex:1 1 auto}
@@ -631,9 +631,9 @@ input[type="file"]::file-selector-button{font:inherit;font-weight:650;min-height
 #queuePanel .contribute>.field-hint{display:none}
 #queuePanel .contribute h3{font-size:.72rem;font-weight:750;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
 #queuePanel .queue-add-links{grid-template-columns:repeat(3,minmax(0,1fr));margin-top:0;gap:var(--sc-space-sm)}
-#queuePanel .queue-add-links a{min-height:48px;padding:var(--sc-space-sm) var(--sc-space-md)}
+#queuePanel .queue-add-links :is(a,button){min-height:48px;padding:var(--sc-space-sm) var(--sc-space-md)}
 #queuePanel .queue-add-links span{font-size:.74rem;line-height:1.3}
-@media(max-width:560px){#queuePanel .queue-add-links span{display:none}#queuePanel .queue-add-links a{align-items:center;text-align:center;padding:var(--sc-space-sm) 6px}}
+@media(max-width:560px){#queuePanel .queue-add-links span{display:none}#queuePanel .queue-add-links :is(a,button){align-items:center;text-align:center;padding:var(--sc-space-sm) 6px}}
 /* The chooser above is the one way in; the card is the detail of that choice, not a second picker. */
 #queuePanel #uploadCard{padding:var(--sc-space-md) 14px;margin:0 0 10px}
 #queuePanel #uploadCard>h3,#queuePanel #uploadCard>.section-desc,#queuePanel #uploadCard>label[for="videoFile"]{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
@@ -877,3 +877,15 @@ CSS += LIVE_CSS
 from portal_page_finish_css import CSS as FINISH_CSS  # noqa: E402
 
 CSS += FINISH_CSS
+
+# Owner #7794: modal choices reuse the existing contribution actions and theme roles.
+CSS += r"""
+#queueAddDialog{box-sizing:border-box;width:min(92vw,36rem);max-width:calc(100% - 24px);max-height:calc(100dvh - 24px);overflow:auto;background:var(--card);color:var(--text);border:var(--hair);border-radius:var(--sc-radius-md);padding:var(--sc-space-lg);margin:auto}
+#queueAddDialog::backdrop{background:var(--scrim)}
+#queueAddDialog h3{margin:0 0 var(--sc-space-sm);font-size:1.15rem}
+#queueAddDialog p{line-height:1.5;overflow-wrap:anywhere}
+#queueAddDialog .queue-add-options{display:grid;gap:var(--sc-space-xs);margin:var(--sc-space-md) 0}
+#queueAddDialog .queue-add-options a{display:flex;align-items:center;justify-content:center;min-height:44px;text-decoration:none;padding:var(--sc-space-sm);white-space:normal;text-align:center}
+#queueAddDialog .queue-add-options p{margin:0 0 var(--sc-space-sm);color:var(--text)}
+#queueAddCancel{min-height:44px;width:100%}
+"""

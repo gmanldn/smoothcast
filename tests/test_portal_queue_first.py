@@ -248,7 +248,9 @@ def test_queue_workspace_consolidates_controls_without_losing_routes():
                     "transferJourney", "transferRate", "transferEta", "transferTech",
                     "linkInput", "linkSubmit", "openFindEntry"):
         assert control in page.ids
-    assert page.ids["openUploadEntry"]["href"] == "#uploadCard"
+    assert page.ids["openUploadEntry"]["aria-controls"] == "queueAddDialog"
+    assert page.ids["openUploadEntry"]["aria-haspopup"] == "dialog"
+    assert page.ids["queueAddNext"]["href"] == "#uploadCard"
     assert page.ids["openLinkAcquisition"]["href"] == "#linkAcquisition"
     assert page.ids["openFindEntry"]["href"] == "#findPanel"
     assert page.ids["queueAddToolbar"]["aria-labelledby"] == "contributeHeading"
@@ -272,7 +274,7 @@ def test_queue_feedback_has_no_idle_approval_message():
 def test_queue_adaptive_detail_has_all_contribution_routes():
     page = Layout()
     page.feed(portal._HTML)
-    for ident, target in (("openUploadEntry", "#uploadCard"), ("queueAddNext", "#uploadCard"),
+    for ident, target in (("queueAddNext", "#uploadCard"),
                           ("openLinkAcquisition", "#linkAcquisition"), ("openFindEntry", "#findPanel"),
                           ("queueShareFolder", "#hostFolders")):
         assert page.ids[ident]["href"] == target

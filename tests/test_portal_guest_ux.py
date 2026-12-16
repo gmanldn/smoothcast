@@ -1080,7 +1080,9 @@ def test_tiny_buttons_keep_a_44px_touch_target():
 def test_front_page_contribution_links_reuse_existing_controls():
     page = room_html()
     by_id = {a["id"]: (tag, a) for tag, a in page.elements if "id" in a}
-    for entry, target in (("openUploadEntry", "uploadCard"),
+    assert by_id["openUploadEntry"][0] == "button"
+    assert by_id["openUploadEntry"][1]["aria-controls"] == "queueAddDialog"
+    for entry, target in (("queueAddNext", "uploadCard"),
                           ("openLinkAcquisition", "linkAcquisition"),
                           ("openFindEntry", "findPanel")):
         assert by_id[entry][0] == "a"
