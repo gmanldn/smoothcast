@@ -673,8 +673,9 @@ assert.equal(localClears,4);assert.equal(ended,4);assert.equal(feedbacks,4);
 assert.deepEqual(views,[["choose"],["choose"],["choose"],["choose"]]);
 assert.deepEqual(accepted,[{id:"accepted"}]);assert.equal(linkDraft.value,"https://youtu.be/abcdefghijk");
 """
-    subprocess.run([node, "-"], input=harness + controls + clear + checks,
-                   text=True, check=True, timeout=30)
+    result = subprocess.run([node, "-"], input=harness + controls + clear + checks,
+                            text=True, capture_output=True, check=False, timeout=30)
+    assert result.returncode == 0, result.stderr
 
 
 def test_accepted_queue_classic_actions_survive_state_updates():
@@ -725,8 +726,9 @@ assert.equal(original[1].children[1].children[1].hidden,false);
 assert.equal(original[1].dataset.expanded,"false");
 assert(original[1].children[1].children.every(b=>b.getAttribute("data-entry-action")==="true"));
 """
-    subprocess.run([node, "-"], input=DOM + harness + render + checks,
-                   text=True, check=True, timeout=60)
+    result = subprocess.run([node, "-"], input=DOM + harness + render + checks,
+                            text=True, capture_output=True, check=False, timeout=60)
+    assert result.returncode == 0, result.stderr
 
 
 def test_adaptive_queue_disclosure_css_contract():
@@ -841,8 +843,9 @@ assert.equal(updates,2);assert.equal(picks,1);
 stalePage=true;const previousOpens=opens;fire("openUploadEntry");
 assert.equal(opens,previousOpens);assert(!elements.queueAddDialog.open);
 """
-    subprocess.run([node, "-"], input=harness + controls + upload + checks,
-                   text=True, check=True, timeout=30)
+    result = subprocess.run([node, "-"], input=harness + controls + upload + checks,
+                            text=True, capture_output=True, check=False, timeout=30)
+    assert result.returncode == 0, result.stderr
 
 
 def test_queue_dialog_defers_silent_roll_but_releases_incompatible_build_recovery():
@@ -887,8 +890,9 @@ uploading=false;watches[1]();assert.equal(reloads,1);
 files.files=[];watches[1]();assert.equal(reloads,1);
 drafts=false;watches[1]();assert.equal(reloads,2);assert.deepEqual(cleared,[1,2]);
 """
-    subprocess.run([node, "-"], input=harness + lifecycle + checks,
-                   text=True, check=True, timeout=30)
+    result = subprocess.run([node, "-"], input=harness + lifecycle + checks,
+                            text=True, capture_output=True, check=False, timeout=30)
+    assert result.returncode == 0, result.stderr
     # A confirmed incompatible update can arrive while a silent roll is waiting.
     # Its recovery owns the reload; the earlier timer must not reload or rewrite the notice.
     overlap = r"""
@@ -901,5 +905,6 @@ timers[0]();assert.equal(focuses,1);
 files.files=[];watches[1]();assert.equal(reloads,1);assert.deepEqual(cleared,[1,2]);
 rollSilently();assert.equal(reloads,1);assert.equal(watches.length,2);
 """
-    subprocess.run([node, "-"], input=harness + lifecycle + overlap,
-                   text=True, check=True, timeout=30)
+    result = subprocess.run([node, "-"], input=harness + lifecycle + overlap,
+                            text=True, capture_output=True, check=False, timeout=30)
+    assert result.returncode == 0, result.stderr
