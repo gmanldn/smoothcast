@@ -65,9 +65,11 @@ function aheadUnchanged(status){
 }
 let silentRoll=false;
 function rollSilently(){
-  if(silentRoll)return;silentRoll=true;
+  if(silentRoll||stalePage)return;silentRoll=true;
   let rolled=false;
   const tryRoll=()=>{
+    // A confirmed incompatible build owns recovery and reload from this point.
+    if(stalePage)return true;
     if(reloadBlocked())return false;
     rolled=true;
     window.scSaveDrafts?.();
@@ -79,7 +81,7 @@ function rollSilently(){
     // A roll held up by casting, an upload or drafts must never leave an out-of-date tab
     // unsignalled: the fingerprints ignore scripts and styles, so most audio-pane changes
     // arrive here. Offer the reload without freezing the controls (not ``stalePage``).
-    setTimeout(()=>{if(!rolled)showReloadPrompt()},SILENT_ROLL_PROMPT_MS);
+    setTimeout(()=>{if(!rolled&&!stalePage)showReloadPrompt()},SILENT_ROLL_PROMPT_MS);
   }
 }
 const SILENT_ROLL_PROMPT_MS=10000;
