@@ -39,6 +39,7 @@ ROOM_GLANCE_FIELDS = (
 # panel key; None means the surface lacks it, which must be a stated gap.
 ROOM_SECTIONS = (
     {"key": "home", "label": "Live", "icon": "go-home-symbolic", "web": "homePanel", "gtk": None, "gap": "GTK opens on the queue tab, no separate live panel"},
+    {"key": "projects", "label": "Projects", "icon": "folder-music-symbolic", "web": "projectsPanel", "gtk": None, "gap": "GTK has no named mix project pane"},
     {"key": "queue", "label": "Queue", "icon": "view-list-symbolic", "web": "queuePanel", "gtk": "queue"},
     {"key": "find", "label": "Find", "icon": "system-search-symbolic", "web": "findPanel", "gtk": None, "gap": "GTK searches from the queue toolbar, no Find tab"},
     {"key": "media", "label": "Media", "icon": "folder-videos-symbolic", "web": "mediaPanel", "gtk": None, "gap": "GTK has no pooled media view; it plays from the queue and Find"},
@@ -69,6 +70,7 @@ def gtk_panel_tabs() -> tuple[tuple[str, str, str], ...]:
 # Monochrome marks on a shared 24-unit grid, inheriting the text colour.
 _NAV_PATHS = {
     "home": "M8 5l12 7-12 7z",
+    "projects": "M3 5h7l2 2h9v12H3zM7 12h10M7 16h7",
     "queue": "M9 6h12M9 12h12M9 18h12M3 6h2M3 12h2M3 18h2",
     "people": "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M22 21v-2a4 4 0 0 0-3-4M16 3a4 4 0 0 1 0 8",
     "find": "M21 21l-4.5-4.5M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0z",
@@ -91,7 +93,7 @@ def web_room_nav_html() -> str:
     """Generate browser room navigation from the shared room-section model."""
     links = []
     # Browser order is owner-defined; leave the legacy GTK sequence intact.
-    order = ("home", "queue", "media", "audio", "video", "people", "find", "mesh", "devices", "settings")
+    order = ("home", "queue", "media", "audio", "video", "people", "find", "mesh", "projects", "devices", "settings")
     sections = {item["key"]: item for item in ROOM_SECTIONS}
     for key in order:
         item = sections[key]

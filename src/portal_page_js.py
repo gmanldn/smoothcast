@@ -206,6 +206,7 @@ function enterRoom(d){
   if(csrf!==d.csrf)resetSmartUpload();
   window.scSetLocalHostAccess?.(d.local_host===true);
   csrf=d.csrf;
+  window.scProjectSessionReady?.();
   try{localStorage.setItem("sc_name",d.participant.name)}catch(_){}
   // A successful session/login response proves the epoch even before the
   // first status snapshot. Do not depend on the user waiting for that paint.
@@ -335,7 +336,7 @@ function rejoinName(){
 }
 async function rejoinAfterRestart(saved){
   rejoining=true;
-  const held=csrf;csrf="";
+  const held=csrf;csrf="";window.scProjectSessionEnded?.();
   try{
     const {response:probe,data:info}=await fetchSession();
     if(reloadForChangedBuild(info))return true;
@@ -353,7 +354,7 @@ async function rejoinAfterRestart(saved){
 }
 function expireSession(){
   stopPlayhead();playhead=null;transportRollback=null;
-  csrf="";resetSmartUpload();forgetLiveSnapshot();renderRecoveryStrip(true);
+  csrf="";window.scProjectSessionEnded?.();resetSmartUpload();forgetLiveSnapshot();renderRecoveryStrip(true);
   window.scLocalPreview?.reset();
   resetProfileEdit();
   resetRoomNameEdit();
@@ -3887,7 +3888,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
   let lastNavigatedHash=null;
   function syncRoomBlade(navigate=false,focusHeading=navigate){
     const target=$(location.hash.slice(1));
-    const owner=target&&dash.contains(target)&&target.closest("#homePanel,#queuePanel,#findPanel,#mediaPanel,#audioPanel,#videoPanel,#peoplePanel,#meshPanel,#advancedPanel");
+    const owner=target&&dash.contains(target)&&target.closest("#homePanel,#projectsPanel,#queuePanel,#findPanel,#mediaPanel,#audioPanel,#videoPanel,#peoplePanel,#meshPanel,#advancedPanel");
     const blade=owner&&owner.parentElement===dash?owner:null;
     const selected=blade?blade.id:"";
     const previous=dash.getAttribute("data-room-blade")||"";
@@ -3907,7 +3908,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     }
     if(newNavigation&&focusHeading&&blade&&target){
       if((blade===target||["uploadCard","queuePanel","playback","screensPanel"].includes(target.id))&&!target.contains(document.activeElement)){
-        const heading=$(target.id==="queuePanel"?"queueHeading":target.id==="uploadCard"?"uploadHeading":target.id==="playback"?"playbackHeading":selected==="homePanel"?"homeHeading":selected==="findPanel"?"findHeading":selected==="mediaPanel"?"mediaHeading":selected==="peoplePanel"?"peopleHeading":target.id==="screensPanel"?"screensPanelHeading":selected==="audioPanel"?"audioHeading":selected==="videoPanel"?"videoHeading":selected==="meshPanel"?"meshTitle":selected==="advancedPanel"?"roomSettingsHeading":"localLiveHeading");
+        const heading=$(target.id==="queuePanel"?"queueHeading":target.id==="uploadCard"?"uploadHeading":target.id==="playback"?"playbackHeading":selected==="homePanel"?"homeHeading":selected==="projectsPanel"?"projectsHeading":selected==="findPanel"?"findHeading":selected==="mediaPanel"?"mediaHeading":selected==="peoplePanel"?"peopleHeading":target.id==="screensPanel"?"screensPanelHeading":selected==="audioPanel"?"audioHeading":selected==="videoPanel"?"videoHeading":selected==="meshPanel"?"meshTitle":selected==="advancedPanel"?"roomSettingsHeading":"localLiveHeading");
         if(heading&&heading.focus)heading.focus({preventScroll:true});
       }
     }
