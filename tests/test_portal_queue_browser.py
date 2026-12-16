@@ -981,3 +981,110 @@ def test_failed_queue_actions_survive_session_expiry_navigation_and_reload(tmp_p
         if jobs is not None:
             jobs.close()
         rig.close()
+
+
+
+@pytest.mark.skipif(not OPT_IN, reason="explicit opt-in: installed Playwright Chromium")
+@pytest.mark.parametrize("scheme", ["dark", "light"])
+def test_accepted_queue_classic_rail_geometry_and_theme(scheme, tmp_path):
+    """P0 #7780: real served CSS, renderer and responsive geometry, not source strings."""
+    from playwright.sync_api import sync_playwright, expect
+
+    items = [
+        {"id": "first", "title": "First film", "media_kind": "video", "duration": 90},
+        {"id": "middle", "title": "Long media title " * 12, "media_kind": "audio",
+         "duration": 120, "voted": True, "votes": 1},
+        {"id": "last", "title": "Last film", "media_kind": "video"},
+    ]
+    rig = PortalRig(queue=items)
+    rig.server.pin_required = False
+    origin = f"http://{rig.host}"
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(headless=True, args=["--disable-background-networking"])
+            context = browser.new_context(viewport={"width": 1721, "height": 900},
+                                          color_scheme=scheme, service_workers="block",
+                                          reduced_motion="reduce")
+            page = context.new_page()
+            page.route("**/*", lambda route: route.continue_()
+                       if route.request.url.startswith(origin + "/") else route.abort())
+            try:
+                page.goto(origin + "/", wait_until="domcontentloaded")
+                page.locator("#name").fill("Queue style guest")
+                page.locator("#loginForm button").click()
+                page.locator('nav a[href="#queuePanel"]').first.click()
+                rows = page.locator("#queue [data-queue-id]")
+                expect(rows).to_have_count(3)
+                expect(page.locator("#queueHeading")).to_have_text("Queue")
+                for width, enlarged in [(1721, False), (1280, False), (1024, False),
+                                        (320, False), (1280, True)]:
+                    page.set_viewport_size({"width": width, "height": 900})
+                    page.evaluate("(large) => document.documentElement.style.fontSize = large ? '200%' : ''",
+                                  enlarged)
+                    page.locator("#queueHeading").focus()
+                    page.mouse.move(0, 0)
+                    page.evaluate(SETTLED)
+                    layout = rows.evaluate_all("""els => {
+                      const toolbar = getComputedStyle(document.querySelector('#openUploadEntry'));
+                      const props = ['backgroundImage','borderTopColor','borderTopWidth',
+                                     'borderTopLeftRadius','fontWeight','boxShadow'];
+                      return els.map(row => {
+                        const bounds = row.getBoundingClientRect();
+                        const style = getComputedStyle(row);
+                        const rail = row.querySelector('.queue-actions');
+                        const probe = document.createElement('span');
+                        probe.style.backgroundColor = 'color-mix(in srgb,var(--info) 34%,var(--input))';
+                        row.append(probe);
+                        const expected = getComputedStyle(probe).backgroundColor;
+                        probe.remove();
+                        const buttons = [...rail.querySelectorAll('button')].map(b => {
+                          const s = getComputedStyle(b), box = b.getBoundingClientRect();
+                          return {action:b.dataset.queueAction, classic:b.dataset.entryAction,
+                            label:b.getAttribute('aria-label'), tip:b.title, disabled:b.disabled,
+                            pressed:b.getAttribute('aria-pressed'), height:box.height, width:box.width,
+                            y:box.y, left:box.left, right:box.right,
+                            inside:box.left >= bounds.left - 1 && box.right <= bounds.right + 1,
+                            styleMatches:props.filter(p => s[p] !== toolbar[p])};
+                        });
+                        return {height:bounds.height, tint:style.backgroundColor, expected,
+                          wrap:getComputedStyle(rail).flexWrap, buttons,
+                          title:row.querySelector('strong').textContent};
+                      });
+                    }""")
+                    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+                    for row in layout:
+                        buttons = row["buttons"]
+                        assert row["tint"] == row["expected"]
+                        assert [b["action"] for b in buttons] == [
+                            "vote", "play", "move-earlier", "move-later", "next", "remove"]
+                        assert all(b["classic"] == "true" and b["label"] and b["tip"] for b in buttons)
+                        assert all(b["height"] >= 44 and b["width"] >= 44 and b["inside"] for b in buttons)
+                        assert all(not b["styleMatches"] for b in buttons if not b["disabled"])
+                        if row["wrap"] == "nowrap":
+                            assert max(b["y"] for b in buttons) - min(b["y"] for b in buttons) <= 1
+                            assert all(a["right"] <= b["left"] for a, b in zip(buttons, buttons[1:]))
+                        if width in (1721, 1280) and not enlarged:
+                            assert row["wrap"] == "nowrap"
+                            assert 44 <= row["height"] <= 64
+                    assert layout[0]["buttons"][2]["disabled"]
+                    assert layout[0]["buttons"][4]["disabled"]
+                    assert layout[-1]["buttons"][3]["disabled"]
+                    assert layout[1]["title"] == items[1]["title"]
+                    if width == 1721:
+                        page.locator("#queue").screenshot(path=str(tmp_path / f"queue-{scheme}.png"))
+                page.evaluate("document.documentElement.style.fontSize = ''")
+                page.set_viewport_size({"width": 1721, "height": 900})
+                page.reload(wait_until="domcontentloaded")
+                page.locator('nav a[href="#queuePanel"]').first.click()
+                expect(rows).to_have_count(3)
+                expect(rows.nth(1).locator('[data-queue-action="remove"]')).to_have_attribute(
+                    "data-entry-action", "true")
+                selection = rows.nth(1).locator(".queue-select")
+                selection.check()
+                expect(selection).to_be_checked()
+                expect(rows.nth(1).locator(".queue-row-inspect")).to_be_visible()
+            finally:
+                context.close()
+                browser.close()
+    finally:
+        rig.close()
