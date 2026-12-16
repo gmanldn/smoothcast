@@ -90,9 +90,40 @@ def test_baseline_only_commit_cannot_increase_allowances(history):
 
 
 def test_baseline_only_decrease_is_allowed(history):
-    root, base = history
+    root, _ = history
+    base = _commit(root, {"tests/test_old.py": "def test_old(x):\n    assert x == 2\n"})
     head = _commit(root, {delta.BASELINE_PATH: "{}"})
     assert delta.check_delta(root, base, head) == []
+
+
+def test_baseline_only_decrease_rejects_unrepaired_existing_test(history):
+    root, base = history
+    head = _commit(root, {delta.BASELINE_PATH: "{}"})
+    findings = delta.check_delta(root, base, head)
+    assert [(f.path, f.rule) for f in findings] == [("tests/test_old.py", "no-assertion")]
+
+
+@pytest.mark.parametrize("source,expected", [
+    ("def test_old():\n    return 2\n", [("tests/test_old.py", "no-assertion")]),
+    ("def test_old(x):\n    assert x == 2\n", []),
+    (None, []),
+])
+def test_baseline_decrease_with_changed_or_removed_source(history, source, expected):
+    root, base = history
+    head = _commit(root, {delta.BASELINE_PATH: "{}", "tests/test_old.py": source})
+    assert [(f.path, f.rule) for f in delta.check_delta(root, base, head)] == expected
+
+
+def test_baseline_increase_cannot_offset_an_unearned_decrease(history):
+    root, base = history
+    head = _commit(root, {delta.BASELINE_PATH: json.dumps({
+        "tests/test_new.py": {"no-assertion": 1},
+    }), "tests/test_new.py": "def test_new():\n    pass\n"})
+    assert [(f.path, f.rule) for f in delta.check_delta(root, base, head)] == [
+        (delta.BASELINE_PATH, "baseline-increase"),
+        ("tests/test_new.py", "no-assertion"),
+        ("tests/test_old.py", "no-assertion"),
+    ]
 
 
 @pytest.mark.parametrize("value", [True, -1, 1.5, "2"])
