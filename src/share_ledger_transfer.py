@@ -11,6 +11,10 @@ def clean_fields(row: dict, upload_id: str) -> dict:
     """Sanitize transfer metadata while preserving pre-transfer ledger entries."""
     digest = row.get("source_digest")
     stat = row.get("verified_stat")
+    recipients = row.get("issued_to")
+    issued_to = sorted({node for node in recipients
+                        if isinstance(node, str) and re.fullmatch(r"[0-9a-f]{32}", node)})[:64] \
+        if isinstance(recipients, list) else []
     return {
         "storage_only": row.get("storage_only") is True,
         "source_digest": digest if isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest) else "",
@@ -21,7 +25,35 @@ def clean_fields(row: dict, upload_id: str) -> dict:
         "verified_stat": ([int(value) for value in stat]
                           if isinstance(stat, list) and len(stat) == 3
                           and all(type(value) is int for value in stat) else None),
+        "issued_to": issued_to,
     }
+
+
+def record_recipient(owner, upload_id: str, node_id: str) -> bool:
+    """Durably remember a node before issuing it a room-media source ticket.
+
+    A ticket can produce a complete copy even if the transfer acknowledgement
+    is lost, so recipients are conservatively retained until revocation ack.
+    """
+    if not isinstance(node_id, str) or re.fullmatch(r"[0-9a-f]{32}", node_id) is None:
+        return False
+    with owner._lock:
+        entry = owner._entries.get(upload_id)
+        if (entry is None or not entry["storage_only"]
+                or entry["state"] not in {"complete", "not_local"}):
+            return False
+        issued = entry.setdefault("issued_to", [])
+        if node_id in issued:
+            return True
+        if len(issued) >= 64:
+            return False
+        entry["issued_to"] = sorted([*issued, node_id])
+        try:
+            owner._save(strict=True)
+        except OSError:
+            entry["issued_to"] = issued
+            return False
+        return True
 
 
 def load_tokens(owner, rows: object) -> None:

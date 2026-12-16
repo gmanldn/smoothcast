@@ -46,6 +46,10 @@ class ShareNode:
         entry = next((row for row in ledger.entries() if row["upload_id"] == upload_id), None)
         if entry is None or not entry.get("storage_only"):
             return None
+        # The source records the potential recipient before it exposes a
+        # ticket. If transfer completion is lost, revocation still reaches it.
+        if not ledger.record_share_recipient(upload_id, recipient_node):
+            return None
         job = hashlib.sha256((recipient_node + ":" + share_token).encode()).hexdigest()[:32]
         if entry.get("state") == "not_local":
             sources = getattr(self.portal_server, "_smart_share_sources", {})
