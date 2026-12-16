@@ -105,3 +105,25 @@ def test_duplicate_test_name_shadowed_in_one_file_counts_once(repo):
     base = commit()
     path.write_text(text, encoding="utf-8")
     assert guard.preserve_tests(base, commit()) is None
+
+
+@pytest.mark.parametrize("case", ["omitted", "registered", "implicit", "dirty", "malformed"])
+def test_browser_qualification_registration_uses_immutable_candidate(repo, case):
+    path, base, commit = repo
+    registry = Path("scripts/ci/major_browser_smoke.py")
+    registry.parent.mkdir(parents=True)
+    browser = path.with_name("test_major_browser_journeys_demo.py" if case == "implicit"
+                             else "test_browser_demo.py")
+    browser.write_text("import playwright\n\ndef test_browser():\n    assert playwright\n", encoding="utf-8")
+    entries = (browser.as_posix(),) if case == "registered" else ()
+    registry.write_text(f"EXISTING_BROWSER_SUITES = {entries!r}\n", encoding="utf-8")
+    if case == "malformed":
+        registry.write_text("EXISTING_BROWSER_SUITES = load_registry()\n", encoding="utf-8")
+    head = commit()
+    if case == "dirty":
+        registry.write_text(f"EXISTING_BROWSER_SUITES = {(browser.as_posix(),)!r}\n", encoding="utf-8")
+    if case in ("registered", "implicit"):
+        assert guard.preserve_tests(base, head) is None
+    else:
+        with pytest.raises(guard.VersionHistoryError, match="browser qualification"):
+            guard.preserve_tests(base, head)
