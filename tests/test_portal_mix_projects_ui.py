@@ -22,8 +22,10 @@ def test_project_pane_is_in_shared_navigation_and_uses_confirmed_api_states():
     assert "__SC_PROJECT_PANEL__" not in page
     assert "A saved message appears only after the SmoothCast computer confirms" in page
     for operation in ('op:"list"', 'op:"get"', 'op:"switch"',
-                      'op:"create"', 'op:"rename"'):
+                      'op:"create"', 'op:"rename"', 'op:"save"'):
         assert operation in portal_mix_project_ui.JS
+    assert "preferred_subtitle_languages" in portal_mix_project_ui.JS
+    assert "compressor_preset" in portal_mix_project_ui.JS
     assert "No replacement was selected" in portal_mix_project_ui.JS
     assert "Playback was not changed" in portal_mix_project_ui.JS
 
@@ -54,6 +56,7 @@ def test_host_can_create_rename_and_reopen_a_project_without_playback(tmp_path, 
                 page.locator("#dashboard").wait_for(state="visible")
                 page.locator('nav a[href="#projectsPanel"]').click()
                 page.get_by_text("No projects saved yet.").wait_for()
+                page.wait_for_function("document.getElementById('hostSettingsStatus')?.textContent.includes('Saved on this computer')")
                 page.locator("#projectCreateName").fill("Night Mix")
                 page.locator("#projectCreateButton").click()
                 page.get_by_text("Saved “Night Mix” · revision 1.").wait_for()
@@ -69,9 +72,17 @@ def test_host_can_create_rename_and_reopen_a_project_without_playback(tmp_path, 
                 page.locator("#projectStatus").get_by_text("Opened “Morning Mix”", exact=False).wait_for()
                 assert page.locator("#projectSelect option").filter(has_text="Late Night").count() == 1
                 assert page.locator("#projectContents").inner_text().startswith("0 saved media references")
+                assert "saved audio choices" in page.locator("#projectContents").inner_text()
+                assert "saved caption choices" in page.locator("#projectContents").inner_text()
                 page.locator("#projectSelect").select_option(label="Late Night")
                 page.locator("#projectStatus").get_by_text("Opened “Late Night”", exact=False).wait_for()
                 assert "revision 2" in page.locator("#projectStatus").inner_text()
+                page.locator("#projectSaveChoicesButton").click()
+                page.get_by_text("Saved current Audio and Captions choices · revision 3.").wait_for()
+                page.locator("#projectRenameName").fill("Unsaved name")
+                page.once("dialog", lambda dialog: dialog.accept())
+                page.locator("#projectSelect").select_option(label="Morning Mix")
+                page.locator("#projectStatus").get_by_text("Opened “Morning Mix”", exact=False).wait_for()
                 assert not errors, errors
             finally:
                 context.close()
