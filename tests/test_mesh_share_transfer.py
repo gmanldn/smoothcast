@@ -13,12 +13,16 @@ from urllib.parse import urlsplit
 import browser_range_transport
 import mesh_acquisition_transfer
 import mesh_share_app
+import mesh_share_app_transfer
 import mesh_share_rpc
+import mesh_share_revocation_cleanup
+import mesh_share_revocation_delivery
 import mesh_share_transfer as share
 import portal_pool
 import portal_routing
 import portal_share_http
 import portal_uploads
+import share_ledger
 import pytest
 
 
@@ -276,6 +280,90 @@ def test_two_node_share_rpc_pulls_and_registers_verified_pool_entry(tmp_path):
         dest_uploads.close()
 
 
+def test_two_node_share_rpc_pulls_and_revokes_verified_peer_copy(tmp_path, monkeypatch):
+    monkeypatch.setattr(mesh_share_revocation_cleanup, "schedule", lambda _node: True)
+    payload = b"arbitrary archive bytes" * 240000
+    digest = hashlib.sha256(payload).hexdigest()
+    source_uploads = portal_uploads.UploadManager(tmp_path / "source")
+    dest_uploads = portal_uploads.UploadManager(tmp_path / "destination")
+    dest_uploads._disk_usage = lambda _root: SimpleNamespace(free=1 << 50)
+    source_server = SimpleNamespace(uploads=source_uploads)
+    dest_server = SimpleNamespace(uploads=dest_uploads)
+    source = dest = None
+    try:
+        created = source_uploads.create("source-owner", "bundle.tar", len(payload),
+                                        storage_only=True, expected_sha256=digest)
+        source_uploads.append("source-owner", created["id"],
+                              f"bytes 0-{len(payload) - 1}/{len(payload)}", len(payload),
+                              BytesIO(payload))
+        source_uploads.finalize("source-owner", created["id"], storage_only=True)
+        source_ledger = portal_pool.ledger_for(source_server)
+        source_ledger.note_started(created["id"], "bundle.tar", len(payload), "Sender", "source-peer",
+                                   storage_only=True, source_digest=digest)
+        source_ledger.note_complete(created["id"])
+        share_token = source_ledger.share_token(created["id"])
+        source = mesh_share_app.ShareNode(source_server, "127.0.0.1")
+        source_node, dest_node = "a" * 32, "b" * 32
+        source.bridge = SimpleNamespace(local_node_id=lambda: source_node)
+
+        class FakeBridge:
+            def member(self, node):
+                return SimpleNamespace(address="127.0.0.1") if node == source_node else None
+
+            def local_node_id(self):
+                return dest_node
+
+            def send(self, _node, message):
+                return source.worker.handle(message, sender=dest_node, sender_ip="127.0.0.1")
+
+        dest = mesh_share_app.ShareNode(dest_server, "127.0.0.1")
+        dest.bridge = FakeBridge()
+        started = dest.start_pull(source_node, share_token)
+        future = dest._pull_futures[started["id"]]
+        future.result(timeout=20)
+        progress = dest.pull_status(started["id"])
+        assert progress["state"] == "complete" and progress["received"] == len(payload)
+        rows, _asks = portal_pool._shared_rows(dest_server, "")
+        received = next(row for row in rows if row["title"] == "bundle.tar")
+        assert received["state"] == "ready" and received["kind"] == "other"
+        entry = next(row for row in dest_server.share_ledger.entries()
+                     if row["name"] == "bundle.tar")
+        assert entry["peer_received"] is True
+        assert source_server.share_ledger.entries()[0]["issued_to"] == [dest_node]
+        peer_copy = tmp_path / "destination" / f"{entry['storage_upload_id']}.tar"
+        assert peer_copy.read_bytes() == payload
+        assert not source._tickets
+
+        class OriginBridge:
+            def local_node_id(self):
+                return source_node
+
+            def member(self, node):
+                return SimpleNamespace(address="127.0.0.1") if node == dest_node else None
+
+            def send(self, _node, message):
+                return dest.worker.handle(message, sender=source_node, sender_ip="127.0.0.1")
+
+        source.bridge = OriginBridge()
+        source_entry = source_server.share_ledger.entries()[0]
+        assert source_server.share_ledger.remove_with_revocation(
+            share_ledger.entry_id(source_entry["upload_id"]), source_node, digest) == [dest_node]
+        source_uploads.remove_room_media(source_entry["upload_id"], source_entry["name"])
+        assert mesh_share_revocation_delivery.deliver(source) == 1
+        assert source_server.share_ledger.pending_revocations(dest_node) == []
+        assert dest_server.share_ledger.has_peer_revocation(source_node, source_entry["upload_id"], digest)
+        assert portal_pool._shared_rows(dest_server, "")[0] == []
+        assert mesh_share_revocation_cleanup.cleanup(dest) == 1
+        assert not peer_copy.exists()
+    finally:
+        if dest is not None:
+            dest.close()
+        if source is not None:
+            source.close()
+        source_uploads.close()
+        dest_uploads.close()
+
+
 def test_resume_capacity_reserves_only_unreceived_bytes(tmp_path, monkeypatch):
     """A durable partial already occupies disk, so retry only needs its missing tail."""
     size, offset = 10_000, 8_000
@@ -308,7 +396,7 @@ def test_resume_capacity_reserves_only_unreceived_bytes(tmp_path, monkeypatch):
 
     monkeypatch.setattr(share.ShareReceiver, "_load",
                         staticmethod(lambda *_args: {"offset": offset, "chunks": []}))
-    monkeypatch.setattr(mesh_share_app.task_runtime, "shared", lambda: Runtime())
+    monkeypatch.setattr(mesh_share_app_transfer.task_runtime, "shared", lambda: Runtime())
     node = object.__new__(mesh_share_app.ShareNode)
     node.portal_server = server
     node.bridge = FakeBridge()
@@ -316,6 +404,7 @@ def test_resume_capacity_reserves_only_unreceived_bytes(tmp_path, monkeypatch):
     node._pulls = {}
     node._pull_futures = {}
     node._pull_cancel = {}
+    node._pull_uploads = {}
     try:
         started = node.start_pull(source_id, token)
         assert started["state"] == "receiving"

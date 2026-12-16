@@ -97,6 +97,17 @@ class RoomMediaRemovalTests(unittest.TestCase):
         self.assertEqual(self.catalogue.get(self.ident).state, "published")
         self.assertEqual(len(self.visible("bob")["items"]), 1)
 
+    def test_verified_peer_copy_removes_safely_without_catalogue_record(self):
+        entry = self.ledger._entries[self.ident]
+        entry.update(peer_received=True, verified_stat=list(portal_uploads._content_stat(self.path)))
+        self.ledger._save(strict=True)
+        self.uploads._media_catalogue = lambda: SimpleNamespace(get=lambda _media_id: None)
+
+        self.assertEqual(self.remove(), 200)
+        self.assertFalse(self.path.exists())
+        self.assertTrue(self.original.exists())
+        self.assertEqual(self.ledger.entries(), [])
+
     def test_issued_share_persists_revocation_before_upload_removal(self):
         peer, digest = "b" * 32, hashlib.sha256(b"room copy").hexdigest()
         entry = self.ledger._entries[self.ident]
