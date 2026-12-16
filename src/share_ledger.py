@@ -289,6 +289,9 @@ class ShareLedger:
     def has_peer_revocation(self, origin_node_id: str, upload_id: str, content_key: str) -> bool:
         return share_ledger_revocations.has_peer(self, origin_node_id, upload_id, content_key)
 
+    def revoked_peer_entries(self) -> list[dict]:
+        return share_ledger_revocations.revoked_peer_entries(self)
+
     def resolve_share(self, token: str) -> str | None:
         """Resolve only an exact bearer token; public callers never see the upload id."""
         import share_ledger_transfer

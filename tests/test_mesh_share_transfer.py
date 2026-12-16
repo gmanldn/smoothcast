@@ -13,12 +13,16 @@ from urllib.parse import urlsplit
 import browser_range_transport
 import mesh_acquisition_transfer
 import mesh_share_app
+import mesh_share_app_transfer
 import mesh_share_rpc
+import mesh_share_revocation_cleanup
+import mesh_share_revocation_delivery
 import mesh_share_transfer as share
 import portal_pool
 import portal_routing
 import portal_share_http
 import portal_uploads
+import share_ledger
 import pytest
 
 
@@ -216,7 +220,8 @@ def test_peer_receive_rejects_changed_source_sha_before_publish(tmp_path):
         server.close()
 
 
-def test_two_node_share_rpc_pulls_and_registers_verified_pool_entry(tmp_path):
+def test_two_node_share_rpc_pulls_and_revokes_verified_peer_copy(tmp_path, monkeypatch):
+    monkeypatch.setattr(mesh_share_revocation_cleanup, "schedule", lambda _node: True)
     payload = b"arbitrary archive bytes" * 240000
     digest = hashlib.sha256(payload).hexdigest()
     source_uploads = portal_uploads.UploadManager(tmp_path / "source")
@@ -265,8 +270,31 @@ def test_two_node_share_rpc_pulls_and_registers_verified_pool_entry(tmp_path):
                      if row["name"] == "bundle.tar")
         assert entry["peer_received"] is True
         assert source_server.share_ledger.entries()[0]["issued_to"] == [dest_node]
-        assert (tmp_path / "destination" / f"{entry['storage_upload_id']}.tar").read_bytes() == payload
+        peer_copy = tmp_path / "destination" / f"{entry['storage_upload_id']}.tar"
+        assert peer_copy.read_bytes() == payload
         assert not source._tickets
+
+        class OriginBridge:
+            def local_node_id(self):
+                return source_node
+
+            def member(self, node):
+                return SimpleNamespace(address="127.0.0.1") if node == dest_node else None
+
+            def send(self, _node, message):
+                return dest.worker.handle(message, sender=source_node, sender_ip="127.0.0.1")
+
+        source.bridge = OriginBridge()
+        source_entry = source_server.share_ledger.entries()[0]
+        assert source_server.share_ledger.remove_with_revocation(
+            share_ledger.entry_id(source_entry["upload_id"]), source_node, digest) == [dest_node]
+        source_uploads.remove_room_media(source_entry["upload_id"], source_entry["name"])
+        assert mesh_share_revocation_delivery.deliver(source) == 1
+        assert source_server.share_ledger.pending_revocations(dest_node) == []
+        assert dest_server.share_ledger.has_peer_revocation(source_node, source_entry["upload_id"], digest)
+        assert portal_pool._shared_rows(dest_server, "")[0] == []
+        assert mesh_share_revocation_cleanup.cleanup(dest) == 1
+        assert not peer_copy.exists()
     finally:
         if dest is not None:
             dest.close()
@@ -308,7 +336,7 @@ def test_resume_capacity_reserves_only_unreceived_bytes(tmp_path, monkeypatch):
 
     monkeypatch.setattr(share.ShareReceiver, "_load",
                         staticmethod(lambda *_args: {"offset": offset, "chunks": []}))
-    monkeypatch.setattr(mesh_share_app.task_runtime, "shared", lambda: Runtime())
+    monkeypatch.setattr(mesh_share_app_transfer.task_runtime, "shared", lambda: Runtime())
     node = object.__new__(mesh_share_app.ShareNode)
     node.portal_server = server
     node.bridge = FakeBridge()
@@ -316,6 +344,7 @@ def test_resume_capacity_reserves_only_unreceived_bytes(tmp_path, monkeypatch):
     node._pulls = {}
     node._pull_futures = {}
     node._pull_cancel = {}
+    node._pull_uploads = {}
     try:
         started = node.start_pull(source_id, token)
         assert started["state"] == "receiving"

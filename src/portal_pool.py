@@ -81,6 +81,10 @@ def _shared_rows(server, me: str) -> tuple[list[dict], list[dict]]:
     ledger = ledger_for(server)
     if ledger is None:
         return [], []
+    share_node = getattr(server, "mesh_share_node", None)
+    retry_cleanup = getattr(share_node, "retry_revoked_copies", None)
+    if callable(retry_cleanup):
+        retry_cleanup()
     root = Path(server.uploads.root)
     try:
         people = {p["id"]: p for p in server.room.snapshot().get("participants", [])}
@@ -88,6 +92,10 @@ def _shared_rows(server, me: str) -> tuple[list[dict], list[dict]]:
         people = {}
     rows, asks = [], []
     for entry in ledger.entries():
+        if (entry.get("origin_node_id") and entry.get("origin_upload_id")
+                and ledger.has_peer_revocation(entry["origin_node_id"], entry["origin_upload_id"],
+                                               entry.get("source_digest", ""))):
+            continue
         try:
             _name, suffix, audio = portal_uploads._safe_name(
                 entry["name"], allow_other=entry.get("storage_only") is True)
@@ -270,6 +278,10 @@ def post(handler, body: dict) -> None:
         return handler._send(200 if done else 404, {"ok": done})
     entry = next((e for e in ledger.entries()
                   if share_ledger.entry_id(e["upload_id"]) == item_id), None)
+    if (entry is not None and entry.get("origin_node_id") and entry.get("origin_upload_id")
+            and ledger.has_peer_revocation(entry["origin_node_id"], entry["origin_upload_id"],
+                                           entry.get("source_digest", ""))):
+        return handler._error(404, "That file has been removed from the room.")
     if action == "remove":
         if entry is None:
             return handler._error(404, "That file is not a room upload.")
@@ -293,8 +305,13 @@ def post(handler, body: dict) -> None:
             # Peer-received copies are still managed room media. Route their
             # deletion through UploadManager so queue/playback pins and the
             # catalogue's published -> unavailable transition are enforced.
+            raw_stat = entry.get("verified_stat")
+            verified_stat = (tuple(raw_stat) if entry.get("peer_received") is True
+                             and isinstance(raw_stat, list) and len(raw_stat) == 3
+                             and all(type(value) is int for value in raw_stat) else None)
             server.uploads.remove_room_media(
-                storage_id, entry["name"], before_remove=persist_revocation if revocation else None)
+                storage_id, entry["name"], before_remove=persist_revocation if revocation else None,
+                verified_stat=verified_stat)
             mesh_upload_cache.forget(server, key)  # the cached mesh copy goes with it
             if not persisted:
                 ledger.remove(item_id)
