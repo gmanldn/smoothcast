@@ -941,8 +941,10 @@ def test_failed_queue_actions_survive_session_expiry_navigation_and_reload(tmp_p
                 rows = [page.locator(f'#queue [data-incoming-id="j{ident}"]') for ident, _ in fixtures]
                 for row in rows:
                     expect(row).to_be_visible()
-                    expect(row.get_by_role("button", name="Retry download of Same title")).to_have_count(0)
-                    expect(row.get_by_role("button", name="Remove failed download of Same title")).to_have_count(0)
+                    # Failed acquisitions are shared work (#7615): an admitted host sees the
+                    # actions while the original browser session is still active.
+                    expect(row.get_by_role("button", name="Retry download of Same title")).to_have_count(1)
+                    expect(row.get_by_role("button", name="Remove failed download of Same title")).to_have_count(1)
                 assert rig.server.revoke_participant(participant.id) == 1
                 page.evaluate("refresh()")
 
