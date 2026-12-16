@@ -726,7 +726,7 @@ def test_queue_contribution_dialog_actions_preserve_review_and_active_transfers(
     upload = UPLOAD_JS[start:UPLOAD_JS.index("function recoverUnstartedCast(", start)]
     harness = r"""
 const assert=require("node:assert/strict");
-let uploading=false,pendingUpload=null,batchFiles=null,quickCastIntent=true;
+let stalePage=false,uploading=false,pendingUpload=null,batchFiles=null,quickCastIntent=true;
 let ended=0,updates=0,errors=0,opens=0,closes=0,picks=0,prevented=0;
 function control(extra={}){
   return {listeners:{},attrs:{},focused:false,
@@ -773,6 +773,54 @@ for(const mode of ["uploading","pending","batch"]){
 }
 assert.equal(errors,3);assert.equal(prevented,3);assert.equal(ended,2);
 assert.equal(updates,2);assert.equal(picks,1);
+stalePage=true;const previousOpens=opens;fire("openUploadEntry");
+assert.equal(opens,previousOpens);assert(!elements.queueAddDialog.open);
 """
     subprocess.run([node, "-"], input=harness + controls + upload + checks,
+                   text=True, check=True, timeout=30)
+
+
+def test_queue_dialog_defers_silent_roll_but_releases_incompatible_build_recovery():
+    """Ring1: top-layer focus and reload fences, with virtual timers and real handlers."""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js unavailable; chooser rollover contract is unverified")
+    start = JS.index("function showUpdateNotice(){")
+    lifecycle = JS[start:JS.index("const clientHeaders=", start)]
+    harness = r"""
+const assert=require("node:assert/strict");
+const PAGE_BUILD="old",CLIENT_SCHEMA=1,PAGE_PANES={"*":"shared"};
+let stalePage=false,uploading=false,casting=false,reloads=0,focuses=0,closes=0,drafts=false;
+const watches=[],cleared=[],timers=[];
+const setInterval=fn=>{watches.push(fn);return watches.length},
+  clearInterval=id=>cleared.push(id),setTimeout=fn=>timers.push(fn);
+const dialog={open:true,close(){assert(this.open);this.open=false;closes++}};
+const files={files:[]},opener={disabled:false};
+const elements={queueAddDialog:dialog,videoFile:files,openUploadEntry:opener,
+  updateNotice:{hidden:true,querySelector(){return null}},login:{hidden:false},
+  reloadNow:{addEventListener(){},focus(){if(!dialog.open)focuses++}},
+  dashboard:{getAttribute(){return "queuePanel"}}};
+const document={getElementById:id=>elements[id]},location={reload(){reloads++}},
+  sessionStorage={setItem(){}},window={scHasDrafts:()=>drafts},roomEvents={stop(){}};
+function stopPlayhead(){}
+function syncRemoteWakeLock(){}
+"""
+    checks = r"""
+rollSilently();
+assert.equal(reloads,0);assert(dialog.open);assert.equal(watches.length,1);
+watches[0]();assert.equal(reloads,0);assert(!opener.disabled);
+dialog.close();watches[0]();assert.equal(reloads,1);assert.deepEqual(cleared,[1]);
+timers[0]();assert(elements.updateNotice.hidden);
+// A changed build cannot wait behind a top-layer chooser when recovery is required.
+dialog.open=true;const selection=[{name:"draft.mp4"}];files.files=selection;
+uploading=true;drafts=true;showUpdateNotice();
+assert.equal(closes,2);assert(!dialog.open);assert(opener.disabled);
+assert.equal(focuses,1);assert(!elements.updateNotice.hidden);
+assert.equal(reloads,1);assert.equal(files.files,selection);
+assert.equal(watches.length,2);showUpdateNotice();assert.equal(watches.length,2);
+uploading=false;watches[1]();assert.equal(reloads,1);
+files.files=[];watches[1]();assert.equal(reloads,1);
+drafts=false;watches[1]();assert.equal(reloads,2);assert.deepEqual(cleared,[1,2]);
+"""
+    subprocess.run([node, "-"], input=harness + lifecycle + checks,
                    text=True, check=True, timeout=30)
