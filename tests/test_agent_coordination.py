@@ -1597,3 +1597,15 @@ def test_ship_plan_prioritises_author_tests_and_ring1_without_losing_impact(monk
     assert label == "pytest (4 files)"
     assert [name for name in cmd if name.startswith("tests/")] == [own, guard, heavy, other]
     assert "-n" in cmd and reused not in cmd
+
+
+def test_ship_runs_cheap_files_before_slow_browser_files_after_the_priority_set():
+    """#7653: an overflowing 90s budget must defer browser/daemon files, not unit files."""
+    files = [f"tests/test_near{i}.py" for i in range(agent.PRIORITY_FILES)]
+    files += ["tests/test_x_browser_flow.py", "tests/test_plain_unit.py", "tests/test_headless_e2e_fakecast.py",
+              "tests/test_other_unit.py"]
+    ordered = agent.cheapest_first(files)
+    assert ordered[:agent.PRIORITY_FILES] == files[:agent.PRIORITY_FILES]
+    assert ordered[agent.PRIORITY_FILES:] == ["tests/test_plain_unit.py", "tests/test_other_unit.py",
+                                              "tests/test_x_browser_flow.py", "tests/test_headless_e2e_fakecast.py"]
+    assert sorted(ordered) == sorted(files)
