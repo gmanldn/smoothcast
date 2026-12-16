@@ -67,6 +67,15 @@ async function post(path,body){calls.push({path,body});if(fail){fail=false;throw
   assert.equal(calls.length,3);assert.equal(calls[2].body.url,"magnet:?xt=urn:btih:"+"a".repeat(40));
   assert.notEqual(calls[2].body.request_id,calls[0].body.request_id);
   assert.equal(input.value,"");assert.equal(refreshes,2);
+  // Native YouTube does not need an acquisition worker or download storage.
+  linkCapabilities={youtube:false,magnet:false,youtube_playback:true};linkStorageAvailable=false;
+  input.value="https://youtu.be/dQw4w9WgXcQ";
+  assert.equal(updateLinkControls(),true);
+  assert.match($("linkAvailability").textContent,/no download needed/);
+  await linkForm.listeners.submit(event);
+  assert.equal(calls.length,4);assert.equal(calls[3].path,"/api/link-jobs/playback");
+  assert.equal(calls[3].body.url,"https://youtu.be/dQw4w9WgXcQ");
+  assert.equal(input.value,"");assert.equal(refreshes,3);
 })().catch(error=>{console.error(error);process.exitCode=1});
 """
     subprocess.run(["node", "-"], input=harness + controls + submitter + checks,
@@ -164,6 +173,7 @@ def test_pasted_link_pending_row_is_visible_then_becomes_committed_up_next(url, 
             guest = Guest(browser, room, "Pasted link UI", (390, 844))
             guest.open("queuePanel")
             page = guest.page
+            page.locator("#openUploadEntry").click()
             page.locator("#openLinkAcquisition").click()
             page.locator("#linkInput").fill(url)
             add = page.locator("#linkSubmit")

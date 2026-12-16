@@ -2988,3 +2988,16 @@ def test_room_rename_refuses_concurrent_save_without_dispatch(rig):
         assert status == 409 and rig.calls == before
     finally:
         rig.server._room_rename_lock.release()
+
+
+def test_session_401_says_revoked_only_for_cookies_the_host_ended(tmp_path):
+    rig = PortalRig()
+    try:
+        _, guest, cookie = login(rig, PIN, "Guest")
+        assert rig.server.revoke_participant(guest["participant"]["id"]) == 1
+        status, body, _ = rig.request("GET", "/api/session", cookie=cookie)
+        assert status == 401 and json.loads(body)["revoked"] is True
+        status, body, _ = rig.request("GET", "/api/session", cookie="sc_session=" + "0" * 32)
+        assert status == 401 and json.loads(body)["revoked"] is False
+    finally:
+        rig.close()

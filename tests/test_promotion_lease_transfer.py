@@ -122,3 +122,27 @@ def test_moved_base_after_cas_never_returns_success(hosts, monkeypatch):
     with pytest.raises(q.MutationUncertain, match="develop moved"):
         q.lease_transfer("host-a:1", "release-b:2", base, now=1005)
     assert q.lease_read()[1]["holder"] == "release-b:2"
+
+
+@pytest.mark.parametrize("message", [
+    "not json",
+    '{"holder":"host-a:1","expires":"0"}',
+    '{"holder":"host-a:1","expires":false}',
+    '{"holder":"host-a:1","expires":1120,"expires":0}',
+])
+def test_malformed_remote_lease_is_preserved(hosts, monkeypatch, message):
+    origin, a, b, c, base = hosts
+    old, _ = q.lease_read()
+    malformed = git(a, "commit-tree", q.EMPTY_TREE, "-m", message)
+    git(a, "push", "-q", f"--force-with-lease={q.LEASE_REF}:{old}",
+        "origin", f"{malformed}:{q.LEASE_REF}")
+    monkeypatch.chdir(b)
+    assert q.lease_read() == (malformed, None)
+    assert not q.lease_acquire("host-b:2", now=1121)
+    q.lease_release("host-a:1", now=1121)
+    with pytest.raises(q.LeaseLost):
+        q.lease_transfer("host-a:1", "promotion:request", base, now=1121)
+    monkeypatch.chdir(c)
+    assert not q.lease_acquire("host-c:3", now=1122)
+    assert git(origin, "rev-parse", q.LEASE_REF) == malformed
+    assert git(origin, "rev-parse", "develop") == base

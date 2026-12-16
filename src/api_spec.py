@@ -90,8 +90,21 @@ PATHS: dict[str, dict] = {
                                           csrf=True, method_body="LinkCancel", tag="acquisition")},
     "/api/link-jobs/retry": {"post": _op("Retry an authorised failed or cancelled acquisition",
                                          csrf=True, method_body="LinkRetry", tag="acquisition")},
+    "/api/link-jobs/playback": {"post": _op("Queue a YouTube video for native Cast playback without acquisition",
+                                            csrf=True, method_body="YouTubeQueue", tag="acquisition")},
     "/api/link-jobs/remove": {"post": _op("Remove an authorised failed acquisition receipt",
                                           csrf=True, method_body="LinkRemove", tag="acquisition")},
+    "/api/link-jobs/thumbnail": {"get": _op("Read prepared YouTube queue artwork",
+        params=[_p("id", required=True, desc="Opaque committed queue item"),
+                _p("v", required=True, desc="Artwork generation token")],
+        content="image/jpeg", tag="acquisition")},
+    "/api/link-jobs/watch": {"get": {
+        **_op("Open the official YouTube player for a failed acquisition",
+              params=[_p("id", desc="Opaque failed acquisition receipt"),
+                      _p("queue_id", desc="Opaque committed queue item")], tag="acquisition"),
+        "responses": {"303": {"description": "Official YouTube watch page",
+                               "headers": {"Location": {"schema": {"type": "string"}}}},
+                      "4XX": ERR}}},
     "/api/action": {"post": _op(
         "Transport and queue commands (play_pause, stop, seek, volume, next, previous, "
         "queue_play, queue_remove, queue_move, queue_next, queue_clear, queue_vote, "
@@ -335,6 +348,9 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str | None] = {
     ("/api/link-jobs/cancel", "post"): "link:acquire",
     ("/api/link-jobs/retry", "post"): "link:acquire",
     ("/api/link-jobs/remove", "post"): "link:acquire",
+    ("/api/link-jobs/playback", "post"): "link:acquire",
+    ("/api/link-jobs/watch", "get"): "link:acquire",
+    ("/api/link-jobs/thumbnail", "get"): "room:read",
     ("/api/search/youtube", "post"): "link:search",
     ("/api/search/magnets", "post"): "link:search",
 }
@@ -448,6 +464,12 @@ SCHEMAS = {
     "LinkStart": {"type": "object", "required": ["url", "request_id"], "properties": {
         "url": {"type": "string", "maxLength": 1500},
         "request_id": {"type": "string", "maxLength": 80}}},
+    "YouTubeQueue": {"type": "object", "required": ["request_id"], "properties": {
+        "url": {"type": "string", "maxLength": 1500},
+        "id": {"type": "string"},
+        "title": {"type": "string", "maxLength": 120},
+        "request_id": {"type": "string", "maxLength": 80}},
+        "oneOf": [{"required": ["url"]}, {"required": ["id"]}]},
     "LinkCancel": {"type": "object", "required": ["id"], "properties": {
         "id": {"type": "string"}}},
     "LinkRetry": {"type": "object", "required": ["id"], "properties": {

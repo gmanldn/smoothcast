@@ -609,3 +609,302 @@ def test_acquisition_projection_handles_missing_service_and_policy_changes(room)
         assert len(rows) == 1 and rows[0]["id"] == job.id
         assert rows[0]["can_retry"] is permitted and rows[0]["can_remove"] is permitted
     assert not scheduled and not delivered
+
+
+
+def test_clear_queue_file_draft_is_local_and_never_clears_a_transfer():
+    """Ring1: real review state and discard handler, deterministic file/DOM fakes."""
+    from portal_page_upload_js import JS as UPLOAD_JS
+    from test_portal_pane_contract import _tree
+
+    tree = _tree()
+    assert tree.tags["clearUploadSelection"] == "button"
+    assert tree.attrs["clearUploadSelection"]["type"] == "button"
+    assert "hidden" in tree.attrs["clearUploadSelection"]
+    assert "uploadCard" in tree.ancestors["clearUploadSelection"]
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js unavailable; draft review behaviour is unverified")
+    start = UPLOAD_JS.index("function updateUploadControls(){")
+    controls = UPLOAD_JS[start:UPLOAD_JS.index("let batchCastTarget=", start)]
+    start = UPLOAD_JS.index("function clearUploadSelection(){")
+    clear = UPLOAD_JS[start:UPLOAD_JS.index("function announceBatch(", start)]
+    harness = r"""
+const assert=require("node:assert/strict");
+let uploading=false,pendingUpload=null,batchFiles=null,batchIndex=0,cancelUpload=false;
+let quickCastIntent=true,ended=0,views=[],localClears=0,feedbacks=0,focused="";
+const accepted=[{id:"accepted"}],linkDraft={value:"https://youtu.be/abcdefghijk"};
+const picker={files:[],set value(value){assert.equal(value,"");this.files=[]}};
+const elements={videoFile:picker,uploadQueue:{checked:false},uploadButton:{},
+  clearUploadSelection:{hidden:true,disabled:true,addEventListener(name,fn){this.click=fn}},
+  uploadSelectionSummary:{},transferDestination:{},uploadCard:{dataset:{}},
+  pauseUpload:{},cancelUpload:{},queueFeedback:{},linkInput:linkDraft,
+  openUploadEntry:{disabled:false,focus(){focused="opener"}},
+  reloadNow:{focus(){focused="reload"}}};
+const $=id=>elements[id],endQuickCastFlow=()=>ended++,
+  setLocalUploads=files=>{assert.deepEqual(files,[]);localClears++},
+  transferView=(...args)=>views.push(args),showError=(id,msg)=>{assert.equal(id,"uploadStatus");assert.equal(msg,"");feedbacks++};
+const clearButton=elements.clearUploadSelection;
+const file={name:"review.mp4",size:100};
+"""
+    checks = r"""
+updateUploadControls();assert(clearButton.hidden&&clearButton.disabled);
+clearButton.click();assert.equal(localClears,0);
+for(const selection of [[file],[file,{name:"song.mp3",size:4}],[{name:"bad.txt",size:1}]]){
+  picker.files=selection;elements.uploadQueue.checked=false;quickCastIntent=true;
+  updateUploadControls();assert(!clearButton.hidden&&!clearButton.disabled);
+  assert.equal(elements.uploadCard.dataset.review,"active");
+  clearButton.click();assert.deepEqual(picker.files,[]);
+  assert(elements.uploadQueue.checked&&!quickCastIntent);
+  assert(clearButton.hidden&&clearButton.disabled&&elements.uploadButton.disabled);
+  assert.equal(elements.uploadCard.dataset.review,"idle");
+  assert.equal(focused,"opener");assert.match(elements.queueFeedback.textContent,/Nothing was sent/);
+}
+for(const mode of ["uploading","pending","batch"]){
+  uploading=mode==="uploading";pendingUpload=mode==="pending"?{name:file.name,received:1,size:100}:null;
+  batchFiles=mode==="batch"?[file]:null;picker.files=[file];quickCastIntent=true;
+  updateUploadControls();assert(clearButton.hidden&&clearButton.disabled);
+  clearButton.click();assert.equal(picker.files[0],file);assert(quickCastIntent);
+  assert.equal(localClears,3);assert.equal(ended,3);
+}
+uploading=false;pendingUpload=null;batchFiles=null;elements.openUploadEntry.disabled=true;
+updateUploadControls();clearButton.click();assert.equal(focused,"reload");
+assert.equal(localClears,4);assert.equal(ended,4);assert.equal(feedbacks,4);
+assert.deepEqual(views,[["choose"],["choose"],["choose"],["choose"]]);
+assert.deepEqual(accepted,[{id:"accepted"}]);assert.equal(linkDraft.value,"https://youtu.be/abcdefghijk");
+"""
+    result = subprocess.run([node, "-"], input=harness + controls + clear + checks,
+                            text=True, capture_output=True, check=False, timeout=30)
+    assert result.returncode == 0, result.stderr
+
+
+def test_accepted_queue_classic_actions_survive_state_updates():
+    """Ring1: execute the production accepted-row renderer against a fake DOM."""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js unavailable; accepted queue contract is unverified")
+    start = JS.index("function renderQueue(")
+    render = JS[start:JS.index("let statusRequest=", start)]
+    harness = r"""
+let queuePressed=false,deferredQueue=null,queueRevision=0,queueState=[];
+let queuePlayingId=null,queueLimit=100,queueRenderKey=null,queueBulkRemoving=false;
+let pendingQueueAnnouncement=null;
+const selectedQueueIds=new Set();
+const updateQueueBulkControls=()=>{},announceQueueMove=()=>{},paintIncoming=()=>{};
+const appendQueueFacts=()=>{};
+const rows=[{id:"a",title:"First"},{id:"b",title:"Second"},{id:"c",title:"Third"}];
+"""
+    checks = r"""
+renderQueue(rows,1);
+const original=queue.children.slice();
+const actions=["vote","play","move-earlier","move-later","next","remove"];
+for(const row of original){
+  const buttons=row.children[1].children;
+  assert.deepEqual(buttons.map(b=>b.dataset.queueAction),actions);
+  assert(buttons.every(b=>b.getAttribute("data-entry-action")==="true"));
+  assert(buttons.every(b=>b.title&&b.getAttribute("aria-label")&&!b.hidden));
+  assert.equal(buttons[0].getAttribute("aria-pressed"),"false");
+}
+assert.deepEqual(original[0].children[1].children.map(b=>b.disabled),[false,false,true,false,true,false]);
+assert.deepEqual(original[2].children[1].children.map(b=>b.disabled),[false,false,false,true,false,false]);
+selectedQueueIds.add("b");
+rows[1].voted=true;rows[1].votes=1;
+renderQueue(rows,2);
+assert.equal(queue.children[1],original[1]);
+assert.equal(original[1].children[0].children[3].checked,true);
+assert.equal(original[1].children[1].children[0].textContent,"Voted");
+assert.equal(original[1].children[1].children[0].getAttribute("aria-pressed"),"true");
+queuePlayingId="b";
+renderQueue(rows,3);
+assert.equal(original[1].dataset.expanded,"true");
+assert.deepEqual(original[1].children[1].children.map(b=>b.hidden),[false,true,false,false,true,false]);
+assert.equal(original[2].children[1].children[4].disabled,true);
+rows[1].voted=false;rows[1].votes=0;queuePlayingId=null;
+renderQueue(rows,4);
+assert.equal(original[1].children[1].children[0].getAttribute("aria-pressed"),"false");
+assert.equal(original[1].children[1].children[1].hidden,false);
+assert.equal(original[1].dataset.expanded,"false");
+assert(original[1].children[1].children.every(b=>b.getAttribute("data-entry-action")==="true"));
+"""
+    result = subprocess.run([node, "-"], input=DOM + harness + render + checks,
+                            text=True, capture_output=True, check=False, timeout=60)
+    assert result.returncode == 0, result.stderr
+
+
+def test_adaptive_queue_disclosure_css_contract():
+    """Cheap served-page guard; real geometry and pointer events are covered below."""
+    import portal
+
+    page = portal._page().decode()
+    collapsed = '#queuePanel #queue>.queue-item>.queue-row-inspect'
+    active = '#queuePanel #queue>.queue-item[data-expanded="true"]>.queue-row-inspect'
+    hover = '#queuePanel #queue:not([data-dragging="true"])>.queue-item:hover>.queue-row-inspect'
+    focus = '#queuePanel #queue:not([data-dragging="true"])>.queue-item:focus-within>.queue-row-inspect'
+    assert collapsed + "{" in page
+    hidden_rule = page.split(collapsed + "{", 1)[1].split("}", 1)[0]
+    assert "grid-template-rows:0fr" in hidden_rule
+    assert "visibility:hidden" in hidden_rule
+    assert "opacity:0" in hidden_rule
+    expanded_rule = page.split(active + "," + hover + "," + focus + "{", 1)
+    assert len(expanded_rule) == 2
+    declarations = expanded_rule[1].split("}", 1)[0]
+    assert "grid-template-rows:1fr" in declarations
+    assert "visibility:visible" in declarations
+    assert "opacity:1" in declarations
+
+def test_queue_contribution_dialog_has_single_toolbar_entry_and_explained_routes():
+    from test_portal_pane_contract import _tree
+
+    tree = _tree()
+    assert tree.tags["openUploadEntry"] == "button"
+    assert tree.attrs["openUploadEntry"]["aria-haspopup"] == "dialog"
+    assert tree.attrs["openUploadEntry"]["aria-controls"] == "queueAddDialog"
+    assert tree.tags["queueAddDialog"] == "dialog"
+    assert "open" not in tree.attrs["queueAddDialog"]
+    assert tree.attrs["queueAddDialog"]["aria-labelledby"] == "queueAddTitle"
+    assert tree.attrs["queueAddDialog"]["aria-describedby"] == "queueAddIntro"
+    for ident in ("openUploadEntry", "openFindEntry", "queueShareFolder"):
+        assert "queueAddToolbar" in tree.ancestors[ident]
+    for ident, target, description in (
+        ("queueAddNext", "#uploadCard", "queueAddFilesHelp"),
+        ("openLinkAcquisition", "#linkAcquisition", "queueAddLinkHelp"),
+    ):
+        assert tree.ids.count(ident) == 1
+        assert "queueAddDialog" in tree.ancestors[ident]
+        assert "queueAddToolbar" not in tree.ancestors[ident]
+        assert tree.attrs[ident]["href"] == target
+        assert tree.attrs[ident]["aria-describedby"] == description
+        assert "queueAddDialog" in tree.ancestors[description]
+    assert tree.ids.count("videoFile") == tree.ids.count("linkInput") == 1
+    assert "hidden" in tree.attrs["queueShareFolder"]
+    assert tree.attrs["queueAddCancel"]["type"] == "button"
+
+
+def test_queue_contribution_dialog_actions_preserve_review_and_active_transfers():
+    """Ring1: real production handlers against deterministic DOM/transfer fakes."""
+    from portal_page_upload_js import JS as UPLOAD_JS
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js unavailable; contribution dialog contract is unverified")
+    start = JS.index('const linkShortcut=$("openLinkAcquisition");')
+    controls = JS[start:JS.index('$("openFindEntry").addEventListener', start)]
+    start = UPLOAD_JS.index("function chooseQueueUpload(){")
+    upload = UPLOAD_JS[start:UPLOAD_JS.index("function recoverUnstartedCast(", start)]
+    harness = r"""
+const assert=require("node:assert/strict");
+let stalePage=false,uploading=false,pendingUpload=null,batchFiles=null,quickCastIntent=true;
+let ended=0,updates=0,errors=0,opens=0,closes=0,picks=0,prevented=0;
+function control(extra={}){
+  return {listeners:{},attrs:{},focused:false,
+    addEventListener(name,fn){this.listeners[name]=fn},
+    setAttribute(name,value){this.attrs[name]=value},
+    focus(){this.focused=true},...extra};
+}
+const elements={
+  openUploadEntry:control(),queueAddCancel:control(),queueAddNext:control(),
+  openLinkAcquisition:control(),homeUpload:control(),linkInput:control(),
+  linkAcquisition:control({hidden:true}),uploadQueue:control({checked:false}),
+  videoFile:control({files:[],click(){picks++}}),
+  queueAddDialog:control({open:false,showModal(){assert(!this.open);this.open=true;opens++},
+    close(){assert(this.open);this.open=false;closes++}})
+};
+const $=id=>elements[id],endQuickCastFlow=()=>ended++,
+  updateUploadControls=()=>updates++,showError=()=>errors++;
+const fire=id=>elements[id].listeners.click({preventDefault(){prevented++}});
+"""
+    checks = r"""
+fire("openUploadEntry");fire("openUploadEntry");
+assert.equal(opens,1);assert(elements.queueAddDialog.open);
+assert.equal(ended,0);assert.equal(picks,0);assert(quickCastIntent);
+fire("queueAddCancel");assert.equal(closes,1);
+assert(!elements.queueAddDialog.open);assert.equal(updates,0);
+fire("openUploadEntry");fire("openLinkAcquisition");
+assert(!elements.queueAddDialog.open);assert(!elements.linkAcquisition.hidden);
+assert(elements.linkInput.focused);assert.equal(ended,0);assert.equal(picks,0);
+fire("openUploadEntry");fire("queueAddNext");
+assert(!elements.queueAddDialog.open);assert(elements.uploadQueue.checked);
+assert(!quickCastIntent);assert.equal(picks,1);assert.equal(updates,1);
+const selected=[{name:"review.mp4"}];elements.videoFile.files=selected;
+elements.uploadQueue.checked=false;quickCastIntent=true;
+fire("openUploadEntry");fire("queueAddNext");
+assert.equal(elements.videoFile.files,selected);assert.equal(picks,1);
+assert(elements.uploadQueue.checked);assert(!quickCastIntent);
+for(const mode of ["uploading","pending","batch"]){
+  uploading=mode==="uploading";pendingUpload=mode==="pending"?{}:null;
+  batchFiles=mode==="batch"?[]:null;
+  elements.uploadQueue.checked=false;quickCastIntent=true;
+  fire("openUploadEntry");fire("queueAddNext");
+  assert(!elements.queueAddDialog.open);assert(!elements.uploadQueue.checked);
+  assert(quickCastIntent);assert.equal(elements.videoFile.files,selected);
+}
+assert.equal(errors,3);assert.equal(prevented,3);assert.equal(ended,2);
+assert.equal(updates,2);assert.equal(picks,1);
+stalePage=true;const previousOpens=opens;fire("openUploadEntry");
+assert.equal(opens,previousOpens);assert(!elements.queueAddDialog.open);
+"""
+    result = subprocess.run([node, "-"], input=harness + controls + upload + checks,
+                            text=True, capture_output=True, check=False, timeout=30)
+    assert result.returncode == 0, result.stderr
+
+
+def test_queue_dialog_defers_silent_roll_but_releases_incompatible_build_recovery():
+    """Ring1: top-layer focus and reload fences, with virtual timers and real handlers."""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js unavailable; chooser rollover contract is unverified")
+    start = JS.index("function showUpdateNotice(){")
+    lifecycle = JS[start:JS.index("const clientHeaders=", start)]
+    harness = r"""
+const assert=require("node:assert/strict");
+const PAGE_BUILD="old",CLIENT_SCHEMA=1,PAGE_PANES={"*":"shared"};
+let stalePage=false,uploading=false,casting=false,reloads=0,focuses=0,closes=0,drafts=false;
+const watches=[],cleared=[],timers=[];
+const setInterval=fn=>{watches.push(fn);return watches.length},
+  clearInterval=id=>cleared.push(id),setTimeout=fn=>timers.push(fn);
+const dialog={open:true,close(){assert(this.open);this.open=false;closes++}};
+const files={files:[]},opener={disabled:false};
+const elements={queueAddDialog:dialog,videoFile:files,openUploadEntry:opener,
+  updateNotice:{hidden:true,querySelector(){return null}},login:{hidden:false},
+  reloadNow:{addEventListener(){},focus(){if(!dialog.open)focuses++}},
+  dashboard:{getAttribute(){return "queuePanel"}}};
+const document={getElementById:id=>elements[id]},location={reload(){reloads++}},
+  sessionStorage={setItem(){}},window={scHasDrafts:()=>drafts},roomEvents={stop(){}};
+function stopPlayhead(){}
+function syncRemoteWakeLock(){}
+"""
+    checks = r"""
+rollSilently();
+assert.equal(reloads,0);assert(dialog.open);assert.equal(watches.length,1);
+watches[0]();assert.equal(reloads,0);assert(!opener.disabled);
+dialog.close();watches[0]();assert.equal(reloads,1);assert.deepEqual(cleared,[1]);
+timers[0]();assert(elements.updateNotice.hidden);
+// A changed build cannot wait behind a top-layer chooser when recovery is required.
+dialog.open=true;const selection=[{name:"draft.mp4"}];files.files=selection;
+uploading=true;drafts=true;showUpdateNotice();
+assert.equal(closes,2);assert(!dialog.open);assert(opener.disabled);
+assert.equal(focuses,1);assert(!elements.updateNotice.hidden);
+assert.equal(reloads,1);assert.equal(files.files,selection);
+assert.equal(watches.length,2);showUpdateNotice();assert.equal(watches.length,2);
+uploading=false;watches[1]();assert.equal(reloads,1);
+files.files=[];watches[1]();assert.equal(reloads,1);
+drafts=false;watches[1]();assert.equal(reloads,2);assert.deepEqual(cleared,[1,2]);
+"""
+    result = subprocess.run([node, "-"], input=harness + lifecycle + checks,
+                            text=True, capture_output=True, check=False, timeout=30)
+    assert result.returncode == 0, result.stderr
+    # A confirmed incompatible update can arrive while a silent roll is waiting.
+    # Its recovery owns the reload; the earlier timer must not reload or rewrite the notice.
+    overlap = r"""
+rollSilently();assert.equal(watches.length,1);assert.equal(reloads,0);
+files.files=[{name:"draft.mp4"}];showUpdateNotice();
+assert(!dialog.open);assert(opener.disabled);assert.equal(focuses,1);
+assert.equal(watches.length,2);assert.equal(reloads,0);
+watches[0]();assert.deepEqual(cleared,[1]);assert.equal(reloads,0);
+timers[0]();assert.equal(focuses,1);
+files.files=[];watches[1]();assert.equal(reloads,1);assert.deepEqual(cleared,[1,2]);
+rollSilently();assert.equal(reloads,1);assert.equal(watches.length,2);
+"""
+    result = subprocess.run([node, "-"], input=harness + lifecycle + overlap,
+                            text=True, capture_output=True, check=False, timeout=30)
+    assert result.returncode == 0, result.stderr

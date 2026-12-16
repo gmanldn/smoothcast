@@ -1042,6 +1042,45 @@ class CommandProvider:
             raise LinkError(503, guest_messages.YOUTUBE_OFF)
         return _youtube_search_command(self.launcher, str(self.tools["youtube"]), text, cancelled)
 
+    def youtube_metadata(self, video_id: str, cancelled) -> dict | None:
+        """Exact public video display facts; no download or browser credentials."""
+        if not isinstance(video_id, str) or not VIDEO_ID.fullmatch(video_id) or cancelled():
+            return None
+        if self._read_only_verified("yt-dlp", self.tools["youtube"]):
+            try:
+                rows = _youtube_search_command(self.launcher, str(self.tools["youtube"]),
+                                               video_id, cancelled, exact_video=True)
+                if len(rows) == 1 and rows[0]["id"] == video_id and not cancelled():
+                    return rows[0]
+            except (LinkError, OSError, ValueError):
+                # Extraction can be blocked while public oEmbed still answers.
+                pass
+        if cancelled() or not self._read_only_verified("curl", self.archive_curl):
+            return None
+        try:
+            url = ("https://www.youtube.com/oembed?format=json&url="
+                   "https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3D" + video_id)
+            raw = _archive_fetch(self.launcher, str(self.archive_curl), url, 64 * 1024,
+                                 cancelled, time.monotonic() + 6)
+            data = json.loads(raw)
+            if (not isinstance(data, dict) or data.get("provider_name") != "YouTube"
+                    or data.get("type") != "video" or cancelled()):
+                return None
+            title = _search_label(data.get("title"), 200)
+            # Do not accept an oEmbed response naming a different thumbnail identity.
+            thumb = data.get("thumbnail_url")
+            if not isinstance(thumb, str) or thumb not in {
+                f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg",
+                f"https://i.ytimg.com/vi/{video_id}/sddefault.jpg",
+                f"https://i.ytimg.com/vi/{video_id}/maxresdefault.jpg",
+            }:
+                return None
+            return {"id": video_id, "title": title,
+                    "channel": _search_label(data.get("author_name"), 100),
+                    "duration": None} if title else None
+        except (LinkError, OSError, ValueError, RecursionError):
+            return None
+
     def youtube_duration(self, video_id: str, cancelled) -> float | None:
         """Exact public video metadata only, with the existing qualified sandbox."""
         if not isinstance(video_id, str) or not VIDEO_ID.fullmatch(video_id):
@@ -1899,6 +1938,20 @@ class LinkJobs:
             pass
         return None
 
+    def watch_url(self, owner: str, job_id: object) -> str:
+        """Explicit official-player handoff; never reveal sources in room snapshots."""
+        if not self.owner_active(owner):
+            raise LinkError(401, guest_messages.ACCESS_REMOVED)
+        with self._lock:
+            job = self._jobs.get(job_id) if isinstance(job_id, str) else None
+            if (self._closed or job is None or job.stage != "failed"
+                    or job.source.kind != "youtube" or not VIDEO_ID.fullmatch(job.source.identity)):
+                raise LinkError(404, "That YouTube playback link is no longer available.")
+            latest = next(j for j in reversed(self._jobs.values()) if j.source == job.source)
+            if latest.id != job.id:
+                raise LinkError(404, "That YouTube playback link is no longer available.")
+            return job.source.url
+
     def snapshot(self, owner=None, *, host: bool = False):
         # Checked outside _lock: the session authority has its own lock.
         adopter = isinstance(owner, str) and bool(owner) and bool(self.owner_active(owner))
@@ -1915,7 +1968,9 @@ class LinkJobs:
                      "can_cancel": adopter and bool(j.owner) and j.owner == owner and j.stage not in TERMINAL | {"queueing"},
                      "can_retry": adopter and ((j.owner == owner and j.stage in {"failed", "cancelled"})
                                                or _adoptable(j) or self._shared_failed(j)),
-                     "can_remove": adopter and self._shared_failed(j)}
+                     "can_remove": adopter and self._shared_failed(j),
+                     "can_watch": adopter and not self._closed and j.stage == "failed"
+                     and j.source.kind == "youtube" and latest_by_source[j.source] == j.id}
                     for j in self._jobs.values()]
 
     def revision(self):

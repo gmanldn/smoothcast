@@ -378,6 +378,7 @@ class _PortalHTTPServer(ThreadingHTTPServer):
         self.dispatch = dispatch
         self.uploads = uploads
         self.link_jobs = None
+        self.youtube_queue_enabled: Callable[[], bool] | None = None
         self.mesh_acquisition_activity = None
         self.room = room or portal_room.PortalRoom(clock=clock)
         if room_name is not None:  # the saved name; a host without a status publish relies on it (#3148)
@@ -419,6 +420,8 @@ class _PortalHTTPServer(ThreadingHTTPServer):
         self._queue_command_lock = threading.Lock()
         self._queue_command_cache: OrderedDict[tuple[str, str], tuple] = OrderedDict()
         self._sessions: OrderedDict[str, _Session] = OrderedDict()
+        # Keys of cookies the host ended, so a tab can tell revocation from idle expiry (#7029).
+        self._revoked_keys: OrderedDict[str, None] = OrderedDict()
         self.queue_ids: set[str] = set()
         portal_screens_http.attach(self)
         self.update_runner = None   # UpdateRunner, attached by the app (#711)
@@ -714,6 +717,17 @@ class _PortalHTTPServer(ThreadingHTTPServer):
             session = self._sessions.get(key)
             return bool(session and session.is_host)
 
+    def _note_revoked(self, keys) -> None:
+        for key in keys:
+            self._revoked_keys[key] = None
+        while len(self._revoked_keys) > 256:
+            self._revoked_keys.popitem(last=False)
+
+    def was_revoked(self, token: str | None) -> bool:
+        """True when the host ended this cookie; false for idle expiry or a restart."""
+        with self._lock:
+            return bool(token) and self._session_key(token) in self._revoked_keys
+
     def revoke_participant(self, participant_id: str) -> int:
         """Host-only: drop every session for one room identity, not playback."""
         with self._queue_command_lock, self._lock:
@@ -721,6 +735,7 @@ class _PortalHTTPServer(ThreadingHTTPServer):
                     if value.participant_id == participant_id]
             for key in keys:
                 self._sessions.pop(key, None)
+            self._note_revoked(keys)
             if keys:
                 self.room.leave(participant_id)
                 self.room_events.forget(participant_id)
@@ -746,6 +761,7 @@ class _PortalHTTPServer(ThreadingHTTPServer):
             owner_keys = set(self._sessions)
             participants = {session.participant_id for session in self._sessions.values()}
             self._sessions.clear()
+            self._note_revoked(owner_keys)
             self.room_events.clear()
             for participant_id in participants:
                 self.room.leave(participant_id)
@@ -1298,6 +1314,8 @@ class _Handler(BaseHTTPRequestHandler):
         state["activity"] = feed.snapshot()[-25:]
         jobs = self.server.link_jobs
         state["link_capabilities"] = jobs.capabilities() if jobs is not None else {"youtube": False, "magnet": False}
+        native = getattr(self.server, "youtube_queue_enabled", None)
+        state["youtube_playback_available"] = bool("link:acquire" in capabilities and callable(native) and native())
         discovery = jobs if jobs is not None else getattr(self.server, "link_readiness_provider", None)
         state["link_search_available"] = (discovery.search_available() if discovery is not None
                                           and callable(getattr(discovery, "search_available", None))
@@ -1747,7 +1765,8 @@ class _Handler(BaseHTTPRequestHandler):
         if resumed is None:
             # The stream epoch is new per server run, so a tab can tell a restart from an expiry (#2279).
             return self._error(401, "Session expired", build=page_build(), client_schema=CLIENT_SCHEMA,
-                               stream_epoch=self.server.room_events.epoch)
+                               stream_epoch=self.server.room_events.epoch,
+                               revoked=self.server.was_revoked(self._cookie_token()))
         if self._throttle("read"):
             return
         csrf, participant = resumed
@@ -1835,6 +1854,8 @@ class _Handler(BaseHTTPRequestHandler):
 
     _ROUTED_GET = {
         "share_download": lambda self, path: portal_share_http.route(self, "GET", path),
+        "link_jobs_watch": lambda self, path: self._watch_link(path),
+        "youtube_queue_image": lambda self, path: self._youtube_queue_image(path),
         "share_pull_status": lambda self, path: portal_share_http.pull_status(self, path),
         "export_bundle": lambda self, path: self._get_export(),
         "libraries": lambda self, path: portal_library_http.libraries(self),
@@ -1850,6 +1871,84 @@ class _Handler(BaseHTTPRequestHandler):
         "network": lambda self, path: self._pool_read(path),
         "survey": lambda self, path: self._survey_read(path),
     }
+
+    def _youtube_queue_image(self, path: str) -> None:
+        """Serve prepared image bytes only, never accept a remote URL from a client."""
+        if not self._authorized(path, "GET") or self._throttle("read"):
+            return
+        try:
+            fields = parse_qs(urlsplit(self.path).query, max_num_fields=4)
+        except ValueError:
+            return self._error(400, "Invalid queue artwork identity.")
+        ids, tokens = fields.get("id", []), fields.get("v", [])
+        if (len(ids) != 1 or len(tokens) != 1 or not re.fullmatch(r"[0-9a-f]{12}", ids[0])
+                or not re.fullmatch(r"[0-9a-f]{16}", tokens[0])):
+            return self._error(400, "Invalid queue artwork identity.")
+        lookup = getattr(self.server, "youtube_queue_image", None)
+        art = lookup(ids[0], tokens[0]) if callable(lookup) else None
+        if art is None:
+            return self._error(404, "Queue artwork is no longer available.")
+        return self._send(200, art.data, content_type=art.mime)
+
+    def _watch_link(self, path: str) -> None:
+        """Navigate only to a canonical YouTube watch page after an explicit click."""
+        if not self._authorized(path, "GET") or self._throttle("read"):
+            return
+        owner = self.server._session_key(self._cookie_token() or "")
+        try:
+            fields = parse_qs(urlsplit(self.path).query, max_num_fields=4)
+            ids, queued = fields.get("id", []), fields.get("queue_id", [])
+            if queued and not ids and len(queued) == 1 and re.fullmatch(r"[0-9a-f]{12}", queued[0]):
+                url = self.server.dispatch("youtube_watch", {"id": queued[0], "_portal_auth_key": owner})
+            else:
+                if queued or len(ids) != 1 or not link_acquisition.JOB_ID.fullmatch(ids[0]):
+                    return self._error(400, "Invalid download identifier.")
+                jobs = self.server.link_jobs
+                if jobs is None:
+                    return self._error(404, "That YouTube playback link is no longer available.")
+                url = jobs.watch_url(owner, ids[0])
+            source = link_acquisition.parse_link(url)
+            if source.kind != "youtube":
+                return self._error(404, "That YouTube playback link is no longer available.")
+        except link_acquisition.LinkError as exc:
+            return self._error(exc.status, exc.message)
+        except PortalRequestError as exc:
+            return self._exception_error(exc)
+        except ValueError:
+            return self._error(400, "Invalid download identifier.")
+        return self._send(303, b"", extra_headers={"Location": source.url})
+
+    def _queue_native_youtube(self, body: dict) -> None:
+        native = getattr(self.server, "youtube_queue_enabled", None)
+        if not callable(native) or not native():
+            return self._error(409, "Select a compatible Cast TV and enable YouTube in room settings.")
+        request = body.get("request_id")
+        if not isinstance(request, str) or not link_acquisition.REQUEST_ID.fullmatch(request):
+            return self._error(400, "Submission identifier is invalid.")
+        if ("url" in body) == ("id" in body):
+            return self._error(400, "Choose one YouTube link or failed download.")
+        owner = self.server._session_key(self._cookie_token() or "")
+        jobs, ident = self.server.link_jobs, body.get("id")
+        try:
+            if "id" in body:
+                if jobs is None:
+                    return self._error(404, "That failed download is no longer available.")
+                url = jobs.watch_url(owner, ident)
+            else:
+                url = body.get("url")
+            message = self.server.dispatch("queue_youtube", {
+                "url": url, "title": body.get("title"), "_portal_auth_key": owner})
+        except link_acquisition.LinkError as exc:
+            return self._error(exc.status, exc.message)
+        except PortalRequestError as exc:
+            return self._exception_error(exc)
+        if ident is not None and jobs is not None:
+            # Only retire the failed receipt after the queue owner confirms durability.
+            try:
+                jobs.remove_failed(owner, ident, host=self.server.session_key_is_host(owner))
+            except link_acquisition.LinkError:
+                message += " The old failed download receipt may remain."
+        return self._send(200, {"ok": True, "message": message})
 
     def _survey_read(self, path: str) -> None:
         """Passive site survey, redacted by role (#710)."""
@@ -1949,7 +2048,7 @@ class _Handler(BaseHTTPRequestHandler):
             portal_cover.route(self, "POST", path)
             return
         if (handler_name in {"login", "action", "profile", "room_rename", "room_access", "survey_prefs", "host_receivers", "settings_update", "state_import",
-                             "link_jobs", "link_jobs_cancel", "link_jobs_retry", "link_jobs_remove", "magnet_settings_update",
+                             "link_jobs", "link_jobs_cancel", "link_jobs_retry", "link_jobs_remove", "link_jobs_playback", "magnet_settings_update",
                              "search_youtube", "search_magnets"}
                 or path.startswith("/api/uploads")) and not self._client_compatible():
             return
@@ -2307,9 +2406,14 @@ class _Handler(BaseHTTPRequestHandler):
                            else search(body.get("q"), cancelled))
                 if cancelled():
                     raise link_acquisition.LinkError(403, guest_messages.ACCESS_REMOVED)
+                seed = getattr(self.server, "youtube_metadata_seed", None)
+                if handler_name == "search_youtube" and callable(seed):
+                    seed(results)
                 return self._send(200, {"results": results})
             except link_acquisition.LinkError as exc:
                 return self._error(exc.status, exc.message)
+        if handler_name == "link_jobs_playback":
+            return self._queue_native_youtube(body)
         if handler_name in {"link_jobs", "link_jobs_cancel", "link_jobs_retry", "link_jobs_remove"}:
             jobs = self.server.link_jobs
             if jobs is None:
@@ -2961,7 +3065,22 @@ __SC_ROOM_GLANCE__
 
 <section id="queuePanel" aria-labelledby="queueHeading">
 <div class="room-heading"><h2 id="queueHeading" class="pane-title" tabindex="-1" title="Shared playback order and active media transfers. Drag a numbered row or use its move buttons to change the order.">Queue</h2></div>
-<div id="queueAddToolbar" class="contribute" role="group" aria-labelledby="contributeHeading"><div class="queue-add-meta"><strong id="contributeHeading" title="Choose a file, paste a link or find media. Up Next keeps current playback uninterrupted.">Add media</strong><span id="queueCount" class="muted" title="Number of accepted queue items; incoming transfers are shown separately in the list."></span></div><div class="queue-add-links"><a href="#uploadCard" id="openUploadEntry" data-entry-action="true" title="Choose audio or video stored on this device to upload to the room."><strong>Add To Queue</strong></a><a href="#uploadCard" id="queueAddNext" data-entry-action="true" title="Review files and add them to the shared waiting queue without interrupting playback."><strong>Add To Up Next</strong></a><a href="#linkAcquisition" id="openLinkAcquisition" data-entry-action="true" aria-expanded="false" aria-controls="linkAcquisition" title="Open the supported link form to resolve and download authorised media into Up Next."><strong>Paste A Link</strong></a><a href="#findPanel" id="openFindEntry" data-entry-action="true" title="Open Find to search the room libraries and supported external sources."><strong>Find Media</strong></a><a href="#hostFolders" id="queueShareFolder" data-entry-action="true" hidden aria-label="Add a library folder as a mesh shared source" title="Select a library folder on this computer and enable sharing in Settings."><strong>Share Library Folder</strong></a></div></div><div id="queueContribution" class="queue-contribution" role="group" aria-label="Media input and transfer controls">
+<div id="queueAddToolbar" class="contribute" role="group" aria-labelledby="contributeHeading"><div class="queue-add-meta"><strong id="contributeHeading" title="Choose a file, paste a link or find media. Up Next keeps current playback uninterrupted.">Add media</strong><span id="queueCount" class="muted" title="Number of accepted queue items; incoming transfers are shown separately in the list."></span></div><div class="queue-add-links"><button type="button" id="openUploadEntry" data-entry-action="true" aria-haspopup="dialog" aria-controls="queueAddDialog" title="Choose files or paste a supported media link; review before adding to the queue."><strong>Add To Queue</strong></button><a href="#findPanel" id="openFindEntry" data-entry-action="true" title="Open Find to search the room libraries and supported external sources."><strong>Find Media</strong></a><a href="#hostFolders" id="queueShareFolder" data-entry-action="true" hidden aria-label="Add a library folder as a mesh shared source" title="Select a library folder on this computer and enable sharing in Settings."><strong>Share Library Folder</strong></a></div></div><dialog id="queueAddDialog" aria-labelledby="queueAddTitle" aria-describedby="queueAddIntro">
+<h3 id="queueAddTitle">Add To Queue</h3>
+<p id="queueAddIntro">Choose how to add media to this room. Nothing is uploaded or downloaded until you confirm your choice in the next step.</p>
+<div class="queue-add-options">
+<div class="queue-add-option">
+<a href="#uploadCard" id="queueAddNext" data-entry-action="true" aria-describedby="queueAddFilesHelp" title="Choose or review local audio and video files without interrupting playback."><strong>Choose or review files</strong></a>
+<p id="queueAddFilesHelp">Upload audio or video from this device. Add to Up Next keeps current playback uninterrupted; you can choose Play now for video during review. Audio always joins the queue. Already selected files stay in review; replace them or clear the selection before sending.</p>
+</div>
+<div class="queue-add-option">
+<a href="#linkAcquisition" id="openLinkAcquisition" data-entry-action="true" aria-expanded="false" aria-controls="linkAcquisition" aria-describedby="queueAddLinkHelp" title="Open the link form to add media you have permission to use to Up Next."><strong>Paste A Link</strong></a>
+<p id="queueAddLinkHelp">Add a supported media URL (such as YouTube) or magnet link. SmoothCast checks availability and shows playback or download options before you submit. Only add media you have permission to access.</p>
+</div>
+</div>
+<button type="button" id="queueAddCancel" class="secondary" title="Close this dialog without changing the queue.">Cancel</button>
+</dialog>
+<div id="queueContribution" class="queue-contribution" role="group" aria-label="Media input and transfer controls">
 <section id="uploadCard" aria-labelledby="uploadHeading" data-review="idle" hidden><h3 id="uploadHeading" tabindex="-1">Add files from this device</h3>
 <p class="section-desc">Choose music or video stored on your phone or computer; SmoothCast sends it to the SmoothCast computer over your Wi-Fi.</p>
 <label for="videoFile">Audio or video files</label><input id="videoFile" type="file" accept=".mp4,.m4v,.mkv,.mov,.avi,.webm,.ts,.mpeg,.mpg,.wmv,.mp3,.aac,.m4a,.flac,.ogg,.opus,.wav,.aiff,.aif,.m2ts,.mts,.vob,.flv,.ogv,.3gp,.3g2,.wma,.oga,.mka" multiple title="Choose media stored on this device">
@@ -2969,7 +3088,7 @@ __SC_ROOM_GLANCE__
 <p id="uploadSelectionSummary" class="field-hint" aria-live="polite">No files selected. Choose a video or audio file to begin.</p>
 <label class="toggle" for="uploadQueue"><input id="uploadQueue" type="checkbox" checked title="Keep existing playback uninterrupted by adding files to Up Next. Untick to request Play now for video. Audio always goes into Up Next."><span><strong>Add to Up Next</strong><span class="field-hint"> · untick for Play now (video only)</span></span></label>
 <p id="uploadStatus" role="status" aria-live="polite"></p>
-<div class="actions"><button id="uploadButton" type="button" title="Transfer the selected files to the room" aria-describedby="uploadSelectionHint" disabled>Upload and add</button><button id="pauseUpload" class="secondary" type="button" hidden title="Pause sending bytes while retaining the current resumable transfer.">Pause transfer</button><button id="cancelUpload" class="secondary" type="button" hidden title="Cancel your current upload or remaining batch; already accepted media is not removed here.">Cancel upload</button></div>
+<div class="actions"><button id="uploadButton" type="button" title="Transfer the selected files to the room" aria-describedby="uploadSelectionHint" disabled>Upload and add</button><button id="clearUploadSelection" class="secondary" type="button" hidden title="Discard only the files selected on this device before upload. Does not remove any queued media or cancel transfers.">Clear selection</button><button id="pauseUpload" class="secondary" type="button" hidden title="Pause sending bytes while retaining the current resumable transfer.">Pause transfer</button><button id="cancelUpload" class="secondary" type="button" hidden title="Cancel your current upload or remaining batch; already accepted media is not removed here.">Cancel upload</button></div>
 
 <details id="queueTransferDiagnostics" class="help" hidden aria-hidden="true"><summary>Internal transfer monitor</summary><div id="transferJourney" class="transfer-journey" aria-label="File transfer stages">
 <ol id="transferSteps" class="transfer-steps" aria-label="Transfer stages">

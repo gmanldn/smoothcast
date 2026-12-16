@@ -331,6 +331,7 @@ def test_joined_room_and_open_expiry_return_focus_to_visible_content():
 
     joined = _fn("showJoinedRoom")
     expired = _fn("expireSession")
+    close_dialog = _fn("closeQueueAddDialog")
     profile_reset = _fn("resetProfileEdit")
     room_reset = _fn("resetRoomNameEdit")
     recovery = _fn("renderRecoveryStrip") + _fn("cancelRecoveryNotice")
@@ -354,7 +355,8 @@ const elements={dashboard:{hidden:true},uploadCard:{hidden:true},saveRoomName:{d
  login:{hidden:true},loginButton:{disabled:false},
  pin:{focusCount:0,focus(){this.focusCount++}},
  name:{focusCount:0,focus(){this.focusCount++}},
- errorDash:{textContent:""},error:{textContent:""},recoveryStrip:{hidden:false}};
+ errorDash:{textContent:""},error:{textContent:""},recoveryStrip:{hidden:false},
+ queueAddDialog:{open:true,closes:0,close(){this.open=false;this.closes++}}};
 const $=id=>elements[id];
 const location={hash:""};
 const window={};
@@ -382,6 +384,8 @@ showJoinedRoom();
 assert.equal(elements.homeHeading.focusCount,1,"polls must not steal focus");
 const PIN_REQUIRED=false;
 expireSession();
+assert.equal(elements.queueAddDialog.open,false);
+assert.equal(elements.queueAddDialog.closes,1);
 assert.equal(elements.name.focusCount,1);
 assert.equal(elements.pin.focusCount,0);
 assert.match(elements.error.textContent,/name to rejoin/);
@@ -401,7 +405,7 @@ assert.equal(elements.smartUploadProgress.value,0);
 assert.equal(elements.smartUploadStart.disabled,true);
 assert.equal(elements.smartUploadForget.hidden,true);
 """
-    subprocess.run(["node", "-"], input=harness + joined + expired + profile_reset + room_reset + recovery + smart_reset + scenario,
+    subprocess.run(["node", "-"], input=harness + joined + expired + close_dialog + profile_reset + room_reset + recovery + smart_reset + scenario,
                    check=True, text=True, timeout=30)
 
 
@@ -1080,7 +1084,9 @@ def test_tiny_buttons_keep_a_44px_touch_target():
 def test_front_page_contribution_links_reuse_existing_controls():
     page = room_html()
     by_id = {a["id"]: (tag, a) for tag, a in page.elements if "id" in a}
-    for entry, target in (("openUploadEntry", "uploadCard"),
+    assert by_id["openUploadEntry"][0] == "button"
+    assert by_id["openUploadEntry"][1]["aria-controls"] == "queueAddDialog"
+    for entry, target in (("queueAddNext", "uploadCard"),
                           ("openLinkAcquisition", "linkAcquisition"),
                           ("openFindEntry", "findPanel")):
         assert by_id[entry][0] == "a"

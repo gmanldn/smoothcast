@@ -89,7 +89,9 @@ def test_live_status_is_announced_and_the_outcome_outlives_the_transfer():
     finish = _function("finishUpload")
     assert "endQuickCastFlow(pendingUpload||batchFiles?0:30000)" in finish
     # An Up Next choice is not a cast, and a finished cast names its target only while it runs.
-    assert 'for(const id of ["homeUpload","openUploadEntry","queueAddNext"])$(id)?.addEventListener("click",()=>endQuickCastFlow(0))' in JS
+    choose = _function("chooseQueueUpload")
+    assert choose.index("if(uploading||pendingUpload||batchFiles)") < choose.index("endQuickCastFlow(0)")
+    assert choose.index("endQuickCastFlow(0)") < choose.index("quickCastIntent=false")
     assert 'quickCastTarget?"Casting to "+quickCastTarget' in _function("quickCastLiveCopy")
     assert end.index("quickCastLiveCopy()") < end.index('quickCastTarget=""')
 

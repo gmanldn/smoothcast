@@ -7,6 +7,7 @@ from __future__ import annotations
 from collections.abc import Callable
 
 import guest_messages
+from headless_portal_youtube import HeadlessYouTubeMixin
 import portal_cast_upload
 import portal_dispatch
 import portal_host_ops
@@ -20,7 +21,7 @@ from settings import RoomSettings
 TRANSPORT_OPERATIONS = frozenset({"play_pause", "stop", "seek", "volume", "mute"})
 
 
-class HeadlessOpsMixin:
+class HeadlessOpsMixin(HeadlessYouTubeMixin):
     """Operation dispatch, host settings and upload casting."""
 
     def dispatch(self, scheduler) -> Callable[[str, dict], object]:
@@ -100,6 +101,8 @@ class HeadlessOpsMixin:
         server = getattr(self._portal, "server", None)
         if key is not None and (server is None or not server.session_key_active(key)):
             raise PortalRequestError(401, guest_messages.ACCESS_REMOVED)
+        if operation in {"queue_youtube", "youtube_watch"}:
+            return self._portal_youtube_operation(operation, payload, key)
         if operation in {"settings_read", "settings_update", "room_rename"}:
             portal_host_ops.require_host(server, key, portal_host_ops.HOST_ONLY_SETTINGS)
             if operation == "settings_read":

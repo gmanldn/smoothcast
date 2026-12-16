@@ -17,6 +17,7 @@ from typing import Protocol
 
 import error_log
 import headless_external
+import native_youtube
 from headless_owner_status import ReceiverStatusMixin
 from room_service import RoomService
 import task_runtime
@@ -58,6 +59,8 @@ def _record(event_type: str) -> None:
 
 
 def _load(port: ReceiverPort, media: str, start: float, settings=None) -> bool:
+    if native_youtube.video_id(media) is not None and not getattr(port, "NATIVE_YOUTUBE", False):
+        return False
     bind = getattr(port, "bind_audio_settings", None)
     if settings is not None and callable(bind):
         bind(settings)
@@ -492,7 +495,8 @@ class HeadlessOwner(ReceiverStatusMixin):
             return {"accepted": True, "command": "play"}
         self._send("release")  # never leave ownership held for media that did not start
         _record("cast_failed")
-        self.last_error = "The receiver did not accept the media."
+        self.last_error = ("YouTube playback was not confirmed. Choose a compatible Cast TV or open it in YouTube."
+                           if native_youtube.video_id(media) else "The receiver did not accept the media.")
         self._offer_recovery(port, media, start)
         return _refuse("receiver_rejected", "play")
 
@@ -535,7 +539,8 @@ class HeadlessOwner(ReceiverStatusMixin):
                 return
             self._disarm()
             self._pending_status = None
-            self.last_error = "The receiver did not accept the media."
+            self.last_error = ("YouTube playback was not confirmed. Choose a compatible Cast TV or open it in YouTube."
+                           if native_youtube.video_id(media) else "The receiver did not accept the media.")
             self._send("release")
             self._offer_recovery(port, media, start)
         if self.on_load_failed is not None and not self._closing:

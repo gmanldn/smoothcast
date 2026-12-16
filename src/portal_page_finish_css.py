@@ -1,6 +1,7 @@
 """Final shared branding, queue workspace and update presentation layers."""
 
 from portal_pane_identity_css import CSS as PANE_IDENTITY_CSS
+from portal_page_queue_finish_css import CSS as QUEUE_FINISH_CSS
 
 # Owner queue and update refinement (#4167); preserve pinned transfer rows.
 CSS = """
@@ -16,7 +17,7 @@ CSS = """
 #queuePanel #queue>.queue-item:not(.pinned) .chip{justify-self:start}
 #queuePanel .queue-actions button[data-queue-action="remove"]{color:var(--danger);border-color:var(--line)}
 #queuePanel #queueFeedback{margin:var(--sc-space-xs) 0}
-@container queue-pane (min-width:820px){#queuePanel #queue>.queue-item:not(.pinned){grid-template-columns:minmax(0,1fr) auto}#queuePanel #queue>.queue-item:not(.pinned) .queue-actions{max-width:26rem}}
+@container queue-pane (min-width:820px){#queuePanel #queue>.queue-item:not(.pinned){grid-template-columns:minmax(0,1fr) auto}#queuePanel #queue>.queue-item:not(.pinned) .queue-actions{max-width:none}}
 @container queue-pane (max-width:819px){#queuePanel #queue>.queue-item:not(.pinned){grid-template-columns:minmax(0,1fr)}#queuePanel #queue>.queue-item:not(.pinned) .queue-actions{justify-content:flex-start;padding-left:0}}
 
 #queuePanel .queue-add-meta{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:var(--sc-space-xs);min-width:0}
@@ -510,3 +511,6 @@ CSS += r"""
 @media(prefers-contrast:more){#dashboard nav a{text-shadow:none}}
 @media(forced-colors:active){#dashboard nav a{text-shadow:none;color:CanvasText}}
 """
+
+# Final queue layer retains the exact owner-approved cascade order.
+CSS += QUEUE_FINISH_CSS

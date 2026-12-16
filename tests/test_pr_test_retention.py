@@ -301,3 +301,192 @@ def test_published_reconciliation_handoff(tmp_path, case):
     else:
         with pytest.raises((ReconciliationError, handoff.HandoffError)):
             verify()
+
+
+@pytest.mark.parametrize("case", ["valid", "stale-branch", "wrong-tag", "wrong-candidate",
+                                  "lightweight-tag", "non-version-conflict", "wrong-branch"])
+def test_reconstruct_tagged_release_preserves_refs_and_newer_develop(tmp_path, case):
+    from reconstruct_release import reconstruct
+
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=tmp_path, text=True).strip()
+
+    git("init", "-q")
+    git("config", "user.name", "Fixture")
+    git("config", "user.email", "fixture@example.invalid")
+    version = tmp_path / "src/version.py"
+    version.parent.mkdir()
+    shared = tmp_path / "shared.txt"
+    shared.write_text("base\n", encoding="utf-8")
+
+    def commit(minor, patch):
+        version.write_text(f"MAJOR = 2\nMINOR = {minor}\nPATCH = {patch}\n", encoding="utf-8")
+        git("add", "-A")
+        git("commit", "-qm", "fixture")
+        return git("rev-parse", "HEAD")
+
+    original = commit(7, 100)
+    git("checkout", "-qb", "candidate")
+    (tmp_path / "qualified.txt").write_text("qualified\n", encoding="utf-8")
+    if case == "non-version-conflict":
+        shared.write_text("candidate\n", encoding="utf-8")
+    candidate = commit(8, 0)
+    if case == "lightweight-tag":
+        git("tag", "v2.8.0", candidate)
+    else:
+        git("tag", "-a", "v2.8.0", original if case == "wrong-tag" else candidate, "-m", "release")
+    tag_object = git("rev-parse", "refs/tags/v2.8.0")
+    if case == "stale-branch":
+        git("checkout", "-qb", "release/v2.8.0", original)
+        git("merge", "--no-ff", "-qm", "old reconciliation", candidate)
+        commit(8, 1)
+    git("checkout", "-qb", "develop", original)
+    (tmp_path / "newer.txt").write_text("newer develop\n", encoding="utf-8")
+    if case == "non-version-conflict":
+        shared.write_text("develop\n", encoding="utf-8")
+    base = commit(7, 101)
+    # An unrelated staged edit and dirty working file must survive byte-for-byte.
+    (tmp_path / "staged.txt").write_text("do not touch\n", encoding="utf-8")
+    git("add", "staged.txt")
+    shared.write_text("dirty worktree\n", encoding="utf-8")
+    refs = git("show-ref")
+    status = git("status", "--porcelain")
+    index = (tmp_path / ".git/index").read_bytes()
+
+    def prepare():
+        return reconstruct(tmp_path, base, original if case == "wrong-candidate" else candidate,
+                           tag_object, "release/v2.9.0" if case == "wrong-branch" else "release/v2.8.0")
+
+    if case in ("valid", "stale-branch"):
+        result = prepare()
+        assert result["published"] is False
+        assert result["candidate"] == candidate and result["base"] == base
+        head = result["head"]
+        assert git("rev-list", "--parents", "-n", "1", head).split() == [head, result["merge"]]
+        assert git("rev-list", "--parents", "-n", "1", result["merge"]).split() == [
+            result["merge"], base, candidate]
+        assert git("show", f"{head}:newer.txt") == "newer develop"
+        assert git("show", f"{head}:qualified.txt") == "qualified"
+        assert parse_fixture_version(git("show", f"{head}:src/version.py")) == (2, 8, 1)
+    else:
+        with pytest.raises(ReconciliationError):
+            prepare()
+    assert git("show-ref") == refs
+    assert git("status", "--porcelain") == status
+    assert (tmp_path / ".git/index").read_bytes() == index
+    assert shared.read_text(encoding="utf-8") == "dirty worktree\n"
+
+
+@pytest.mark.parametrize("case", ["valid", "missing-tag", "lightweight-tag", "wrong-tag", "nested-tag",
+                                  "extra-integrated", "extra-reconciliation", "wrong-base", "refreshed-head"])
+def test_integrated_minor_reconciliation(tmp_path, monkeypatch, case):
+    from release_reconciliation import verify_integrated_structure
+    from check_version_history import check_integrated_tip, VersionHistoryError
+
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=tmp_path, text=True).strip()
+
+    git("init", "-q")
+    git("config", "user.name", "Fixture")
+    git("config", "user.email", "fixture@example.invalid")
+    version = tmp_path / "src/version.py"
+    version.parent.mkdir()
+
+    def commit(minor, patch):
+        version.write_text(f"MAJOR = 2\nMINOR = {minor}\nPATCH = {patch}\n")
+        git("add", "-A")
+        git("commit", "-qm", "fixture")
+        return git("rev-parse", "HEAD")
+
+    base = commit(7, 100)
+    git("checkout", "-qb", "candidate")
+    candidate = commit(8, 0)
+    if case == "lightweight-tag":
+        git("tag", "v2.8.0", candidate)
+    elif case == "nested-tag":
+        git("tag", "-a", "nested", candidate, "-m", "nested")
+        git("tag", "-a", "v2.8.0", "nested", "-m", "outer")
+    elif case != "missing-tag":
+        git("tag", "-a", "v2.8.0", base if case == "wrong-tag" else candidate, "-m", "release")
+    git("checkout", "-qb", "develop", base)
+    git("checkout", "-qb", "reconcile")
+    git("merge", "--no-ff", "-qm", "merge candidate", candidate)
+    if case == "extra-reconciliation":
+        (tmp_path / "unexpected").write_text("not qualified")
+    head = commit(8, 1)
+    if case == "refreshed-head":
+        git("checkout", "-q", "develop")
+        (tmp_path / "newer").write_text("later develop")
+        base = commit(7, 100)
+        git("checkout", "-q", "reconcile")
+        git("merge", "--no-ff", "-qm", "refresh release", base)
+        head = git("rev-parse", "HEAD")
+    git("checkout", "-q", "develop")
+    git("merge", "--no-ff", "-qm", "integrate release", head)
+    if case == "extra-integrated":
+        (tmp_path / "unexpected").write_text("not in PR")
+        git("add", "-A")
+        git("commit", "--amend", "--no-edit", "-q")
+    tip = git("rev-parse", "HEAD")
+    monkeypatch.chdir(tmp_path)
+    if case == "valid":
+        assert verify_integrated_structure(tmp_path, base, tip, parse_version=parse_fixture_version) == head
+        assert check_integrated_tip(tip) is None
+    else:
+        with pytest.raises(ReconciliationError):
+            verify_integrated_structure(tmp_path, candidate if case == "wrong-base" else base, tip,
+                                        parse_version=parse_fixture_version)
+        if case != "wrong-base":
+            with pytest.raises(VersionHistoryError):
+                check_integrated_tip(tip)
+
+
+@pytest.mark.parametrize("case,allowed", [
+    ("same-repo-release", True), ("fork-release", False), ("missing-repo", False),
+    ("candidate-overrides-guard", False), ("fork-patch", True), ("wrong-event-head", False),
+])
+def test_release_authority_uses_trusted_event_base(tmp_path, case, allowed):
+    import os
+
+    import yaml
+
+    root = Path(__file__).resolve().parents[1]
+    workflow = yaml.safe_load((root / ".github/workflows/release-authority.yml").read_text(encoding="utf-8"))
+    step = next(s for s in workflow["jobs"]["authority"]["steps"]
+                if s["name"] == "Reject unauthorized MINOR or MAJOR bumps")
+
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=tmp_path, text=True).strip()
+
+    git("init", "-q")
+    git("config", "user.name", "Fixture")
+    git("config", "user.email", "fixture@example.invalid")
+    version = tmp_path / "src/version.py"
+    version.parent.mkdir()
+    script = tmp_path / "scripts/ci/check_release_authority.py"
+    script.parent.mkdir(parents=True)
+    script.write_bytes((root / "scripts/ci/check_release_authority.py").read_bytes())
+
+    def commit(minor, patch):
+        version.write_text(f"MAJOR = 2\nMINOR = {minor}\nPATCH = {patch}\n", encoding="utf-8")
+        git("add", "-A")
+        git("commit", "-qm", "fixture")
+        return git("rev-parse", "HEAD")
+
+    base = commit(7, 100)
+    git("checkout", "-qb", "candidate")
+    if case == "candidate-overrides-guard":
+        script.write_text("raise SystemExit(0)\n", encoding="utf-8")
+    head = commit(7, 101) if case == "fork-patch" else commit(8, 0)
+    git("checkout", "-qb", "base", base)
+    git("merge", "--no-ff", "-qm", "synthetic PR merge", head)
+    env = {**os.environ, "GITHUB_SHA": git("rev-parse", "HEAD"),
+           "HEAD_SHA": base if case == "wrong-event-head" else head,
+           "HEAD_REF": "sc/issue-7-patch" if case in ("fork-patch", "candidate-overrides-guard") else "release/v2.8.0",
+           "BASE_REPO_ID": "123",
+           "HEAD_REPO_ID": "" if case == "missing-repo" else "456" if case in ("fork-release", "fork-patch") else "123"}
+    result = subprocess.run([sys.executable, "-I", "-c", step["run"]], cwd=tmp_path, env=env,
+                            capture_output=True, text=True, timeout=10)
+    assert (result.returncode == 0) == allowed, result.stdout + result.stderr
+    if case == "candidate-overrides-guard":
+        assert "only the runner's promote.py release PR" in result.stderr

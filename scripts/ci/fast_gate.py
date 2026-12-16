@@ -54,8 +54,20 @@ EARLY_WARNING_TESTS = tuple("tests/" + name for name in (
     # #6226: measured output, peak and clip state must follow the current window.
     "test_live_levels.py",
     # #5134: unknown source clocks must never trigger a track-change rewind.
-    "test_av_track_choice.py"))
-MAX_EARLY_WARNING_TESTS = 35
+    "test_av_track_choice.py",
+    # #7781: exact episode artwork survives a failed preferred rendition.
+    "test_ring1_episode_art.py",
+    # #7786: owned and mesh video use catalogue artwork ahead of cached stills.
+    "test_ring1_owned_art.py",
+    # #7788: committed link placement and official YouTube recovery.
+    "test_ring1_youtube_queue_recovery.py",
+    # #7789: typed native-player queue identity and exact completion evidence.
+    "test_ring1_native_youtube.py",
+    # #7795: exact video enrichment, artwork access and compact queue renderer.
+    "test_ring1_youtube_queue_metadata.py",
+    # #7813: immutable paired CodeQL security pins and grouped updates.
+    "test_actions_sha_pinning.py"))
+MAX_EARLY_WARNING_TESTS = 41
 REQUIRED_HOSTED_CHECKS = ("Fresh develop and release identity",)
 REQUIRED_CHECK_MAX_MINUTES = 5
 _PROMOTION_WORDS = ("qualify", "promot", "reserv", "ci_blocked")

@@ -692,6 +692,8 @@ function updateUploadControls(){
   $("videoFile").disabled=uploading||!!batchFiles;
   $("videoFile").multiple=!pendingUpload||!!batchFiles;
   $("uploadQueue").disabled=uploading||!!batchFiles||!!pendingUpload||!!audio;
+  const clear=$("clearUploadSelection");
+  if(clear)clear.hidden=clear.disabled=!!(uploading||pendingUpload||batchFiles||!files.length);
   const destination=$("transferDestination");
   if(destination&&file&&!uploading&&!pendingUpload&&!batchFiles)destination.textContent=$("uploadQueue").checked||audio?"Up Next":target?target+" (requested)":"TV or speaker (pending)";
   const pause=$("pauseUpload");if(pause){pause.hidden=!uploading||!pendingUpload;pause.disabled=cancelUpload;}
@@ -771,8 +773,6 @@ function endQuickCastFlow(keepFor){
   quickCastTarget="";
   if(keepFor>0)quickCastLiveTimer=setTimeout(()=>quickCastLive(""),keepFor);
 }
-// Choosing Up Next instead is not a cast: stop repeating its progress on Live.
-for(const id of ["homeUpload","openUploadEntry","queueAddNext"])$(id)?.addEventListener("click",()=>endQuickCastFlow(0));
 if(typeof MutationObserver!=="undefined"&&typeof document!=="undefined"&&document.getElementById?.("uploadStatus"))
   new MutationObserver(()=>{if(quickCastFlow)quickCastLive(quickCastLiveCopy())})
     .observe(document.getElementById("uploadStatus"),{childList:true,characterData:true,subtree:true});
@@ -781,6 +781,8 @@ function chooseQueueUpload(){
     showError("uploadStatus","Finish or cancel your existing transfer first.");
     return false;
   }
+  // Only an accepted queue choice may clear the unstarted cast intent.
+  endQuickCastFlow(0);
   quickCastIntent=false;
   $("uploadQueue").checked=true;
   updateUploadControls();
@@ -788,8 +790,7 @@ function chooseQueueUpload(){
   return true;
 }
 $("homeUpload").addEventListener("click",event=>{if(!chooseQueueUpload())event.preventDefault();else if(!$("videoFile").files?.length)$("videoFile").click?.()});
-$("openUploadEntry").addEventListener("click",()=>{if(chooseQueueUpload())$("videoFile").click();});
-$("queueAddNext")?.addEventListener("click",event=>{if(!chooseQueueUpload())event.preventDefault();else if(!$("videoFile").files?.length)$("videoFile").click()});
+$("queueAddNext")?.addEventListener("click",event=>{closeQueueAddDialog();if(!chooseQueueUpload())event.preventDefault();else if(!$("videoFile").files?.length)$("videoFile").click()});
 function recoverUnstartedCast(error){
   // A target fence can fail after confirmation but before the first upload
   // is created. Retain the file input, discard only the obsolete cast intent.
@@ -816,6 +817,25 @@ function resetUploadBatch(){
   showError("uploadStatus","");
   updateUploadControls();
 }
+function clearUploadSelection(){
+  const picker=$("videoFile");
+  if(uploading||pendingUpload||batchFiles||!picker.files.length)return;
+  // A draft is local only: no upload cancellation, queue edit or link reset.
+  quickCastIntent=false;
+  endQuickCastFlow(0);
+  picker.value="";
+  $("uploadQueue").checked=true;
+  setLocalUploads([]);
+  transferView("choose");
+  showError("uploadStatus","");
+  updateUploadControls();
+  const feedback=$("queueFeedback");
+  if(feedback)feedback.textContent="File selection cleared. Nothing was sent.";
+  const opener=$("openUploadEntry");
+  if(opener&&!opener.disabled)opener.focus({preventScroll:true});
+  else $("reloadNow")?.focus({preventScroll:true});
+}
+$("clearUploadSelection")?.addEventListener("click",clearUploadSelection);
 function announceBatch(files,from){
   // Best effort: lets everyone in the room see the whole batch before each file starts.
   if(!csrf)return;

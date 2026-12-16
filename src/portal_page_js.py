@@ -11,6 +11,12 @@ let stalePage=false,shortcutState=null,rejoining=false;
 function showUpdateNotice(){
   if(stalePage)return;
   stalePage=true;
+  // The native chooser occupies the top layer; recovery controls outside it
+  // cannot be focused until it closes. Preserve all file/link drafts.
+  const queueChooser=document.getElementById("queueAddDialog");
+  if(queueChooser?.open)queueChooser.close();
+  const queueEntry=document.getElementById("openUploadEntry");
+  if(queueEntry)queueEntry.disabled=true;
   // #5600: a guest watching on this device keeps their film; the page moves on when it ends.
   if(!localWatching())window.scLocalPreview?.reset();
   window.scReleaseMediaSession?.();
@@ -28,7 +34,7 @@ function showUpdateNotice(){
   const watch=setInterval(()=>{if(flipForward())clearInterval(watch)},1000);
 }
 function localWatching(){return !!window.scLocalPreview?.active?.()}
-function reloadBlocked(){return !!(uploading||casting||localWatching()||document.getElementById("videoFile")?.files?.length||window.scHasDrafts?.())}
+function reloadBlocked(){return !!(uploading||casting||localWatching()||document.getElementById("queueAddDialog")?.open||document.getElementById("videoFile")?.files?.length||window.scHasDrafts?.())}
 function flipForward(){
   if(reloadBlocked())return false;
   window.scSaveDrafts?.();window.scBootShow?.();location.reload();return true;
@@ -59,9 +65,11 @@ function aheadUnchanged(status){
 }
 let silentRoll=false;
 function rollSilently(){
-  if(silentRoll)return;silentRoll=true;
+  if(silentRoll||stalePage)return;silentRoll=true;
   let rolled=false;
   const tryRoll=()=>{
+    // A confirmed incompatible build owns recovery and reload from this point.
+    if(stalePage)return true;
     if(reloadBlocked())return false;
     rolled=true;
     window.scSaveDrafts?.();
@@ -73,7 +81,7 @@ function rollSilently(){
     // A roll held up by casting, an upload or drafts must never leave an out-of-date tab
     // unsignalled: the fingerprints ignore scripts and styles, so most audio-pane changes
     // arrive here. Offer the reload without freezing the controls (not ``stalePage``).
-    setTimeout(()=>{if(!rolled)showReloadPrompt()},SILENT_ROLL_PROMPT_MS);
+    setTimeout(()=>{if(!rolled&&!stalePage)showReloadPrompt()},SILENT_ROLL_PROMPT_MS);
   }
 }
 const SILENT_ROLL_PROMPT_MS=10000;
@@ -242,7 +250,7 @@ $("loginForm").addEventListener("submit",async e=>{
 // Only an authoritative 401 can resolve to Join Room. Offline, malformed
 // and transient HTTP responses keep the readiness barrier and retry.
 const SESSION_RESTORE_RETRY_MS=[500,1000,2000,3000];
-let lastRestoreEpoch="",restoreInFlight=false,restoreTimer=null,restoreLoginRetries=0;
+let lastRestoreEpoch="",lastRestoreExpired=false,restoreInFlight=false,restoreTimer=null,restoreLoginRetries=0;
 async function fetchSession(){
   const controller=new AbortController(),deadline=setTimeout(()=>controller.abort(),5000);
   try{
@@ -259,6 +267,7 @@ async function fetchSession(){
         if(data&&reloadForChangedBuild(data))return true;
         if(response.status===401&&data){
           lastRestoreEpoch=typeof data.stream_epoch==="string"?data.stream_epoch:"";
+          lastRestoreExpired=data.revoked===false;
           return false;
         }
         if(response.ok&&data?.ok&&data.csrf&&data.participant){
@@ -300,7 +309,7 @@ async function fetchSession(){
       if(!PIN_REQUIRED&&saved&&epoch&&!lastRestoreEpoch){
         restoreTimer=setTimeout(restore,4000);return;
       }
-      if(!PIN_REQUIRED&&saved&&(!epoch||(lastRestoreEpoch&&epoch!==lastRestoreEpoch))){
+      if(!PIN_REQUIRED&&saved&&(!epoch||lastRestoreExpired||(lastRestoreEpoch&&epoch!==lastRestoreEpoch))){
         try{
           const d=await post("/api/login",{pin:"",name:saved});
           if(matchingBuild(d))enterRoom(d);
@@ -344,7 +353,9 @@ async function rejoinAfterRestart(saved){
     if(probe.status!==401||typeof info?.stream_epoch!=="string"||!info.stream_epoch){csrf=held;return null}
     // A valid cookie can survive a control-plane transition even in a PIN room.
     // A new login, however, is only allowed by the existing open-room rule.
-    if(PIN_REQUIRED||!saved||!roomSnapshotEpoch||info.stream_epoch===roomSnapshotEpoch){csrf=held;return false}
+    // A same-run 401 is an idle or lifetime expiry unless the host revoked this cookie; only
+    // revocation (or a PIN) may keep the visitor out of an open room (#7029).
+    if(PIN_REQUIRED||!saved||!roomSnapshotEpoch||(info.stream_epoch===roomSnapshotEpoch&&info.revoked!==false)){csrf=held;return false}
     const d=await post("/api/login",{pin:"",name:saved});
     if(!matchingBuild(d))return true;
     enterRoom(d);
@@ -353,6 +364,7 @@ async function rejoinAfterRestart(saved){
   finally{rejoining=false}
 }
 function expireSession(){
+  closeQueueAddDialog();
   stopPlayhead();playhead=null;transportRollback=null;
   csrf="";window.scProjectSessionEnded?.();resetSmartUpload();forgetLiveSnapshot();renderRecoveryStrip(true);
   window.scLocalPreview?.reset();
@@ -714,7 +726,7 @@ function renderQueue(items,revision=queueRevision){
   const playingIndex=queuePlayingId===null?-1:rows.findIndex(item=>String(item.id)===queuePlayingId),upNextIndex=playingIndex+1;
   const playbackState=queue.dataset?.playbackState||"";
   const key=queueLimit+"|"+playingIndex+"|"+playbackState+JSON.stringify(rows.map(item=>[
-    item.id,item.title,item.duration,item.votes,item.voted,item.contributor,item.source_kind,item.media_kind,item.crawl&&item.crawl.state,item.transfer_receipt,
+    item.id,item.title,item.duration,item.votes,item.voted,item.contributor,item.source_kind,item.media_kind,item.crawl&&item.crawl.state,item.transfer_receipt,item.channel,item.thumbnail,
   ]));
   if(key===queueRenderKey){announceQueueMove();return}
   const focused=document.activeElement;
@@ -773,14 +785,41 @@ function renderQueue(items,revision=queueRevision){
     titleNode.dataset.queueDrag="1";
     titleNode.draggable=true;
     titleNode.title="Drag this title to reorder Up Next, or use Move up and Move down. "+itemTitle;
-    set(li.children[0].children[1],"textContent",[item.votes?"▲ "+item.votes+" vote"+(item.votes===1?"":"s"):"",mediaKindLabel(item.media_kind),
+    const thumbToken=item.source_kind==="youtube"&&/^[0-9a-f]{12}$/.test(id)&&
+      typeof item.thumbnail==="string"&&/^[0-9a-f]{16}$/.test(item.thumbnail)?item.thumbnail:null;
+    const text=li.children[0];
+    let thumbnail=text.children[5];
+    if(thumbToken){
+      if(!thumbnail){
+        thumbnail=document.createElement("img");thumbnail.className="queue-thumbnail";
+        thumbnail.alt="";thumbnail.loading="lazy";thumbnail.decoding="async";
+        thumbnail.width=64;thumbnail.height=36;
+        thumbnail.addEventListener("error",()=>{thumbnail.hidden=true;li.dataset.hasThumbnail="false"});
+        text.append(thumbnail);
+      }
+      if(thumbnail.dataset.token!==thumbToken){
+        thumbnail.dataset.token=thumbToken;
+        thumbnail.hidden=false;li.dataset.hasThumbnail="true";
+        thumbnail.src="/api/link-jobs/thumbnail?id="+id+"&v="+thumbToken;
+      }
+    }else if(thumbnail){
+      thumbnail.remove();li.dataset.hasThumbnail="false";
+    }
+    set(li.children[0].children[1],"textContent",[item.channel,item.votes?"▲ "+item.votes+" vote"+(item.votes===1?"":"s"):"",mediaKindLabel(item.media_kind),
       item.duration?clock(item.duration):"",item.crawl&&item.crawl.state==="ready"?"Ready":item.crawl&&["indexing","waiting","queued"].includes(item.crawl.state)?"Indexing":"",
       item.contributor?"Added by "+item.contributor:"",
-      {upload:"File upload",library:"Shared library",link:"Link download",local:"Local media"}[item.source_kind]||""].filter(Boolean).join(" · "));
+      {upload:"File upload",library:"Shared library",link:"Link download",local:"Local media",youtube:"YouTube player"}[item.source_kind]||""].filter(Boolean).join(" · "));
     const playing=index===playingIndex;
-    const facts=[["Type",mediaKindLabel(item.media_kind)||"Unknown"],["Length",item.duration?clock(item.duration):"Unknown"],["Source",({upload:"Upload",library:"Shared library",link:"Link",local:"Local"}[item.source_kind]||"Unknown")],["Contributor",item.contributor||"Not recorded"],["Preparation",item.crawl?.state||"Not reported"]];
+    const facts=[["Type",mediaKindLabel(item.media_kind)||"Unknown"],["Length",item.duration?clock(item.duration):"Unknown"],["Source",({upload:"Upload",library:"Shared library",link:"Link",local:"Local",youtube:"YouTube player"}[item.source_kind]||"Unknown")],["Contributor",item.contributor||"Not recorded"],["Preparation",item.crawl?.state||"Not reported"]];
+    if(item.channel)facts.push(["Channel",item.channel]);
     if(item.transfer_receipt)facts.push(...queueTransferFacts({...item.transfer_receipt,kind:item.media_kind},null,"Accepted by queue").filter(([name])=>name!=="Type"));
     appendQueueFacts(li.children[2],facts);
+    if(item.source_kind==="youtube"&&/^[0-9a-f]{12}$/.test(id)){
+      let watch=li.children[2].children[1];
+      if(!watch){watch=document.createElement("a");watch.className="secondary tiny";li.children[2].append(watch)}
+      watch.href="/api/link-jobs/watch?queue_id="+id;watch.target="_blank";watch.rel="noopener noreferrer";
+      watch.textContent="Open in YouTube";watch.title="Open on this device; does not cast to the room.";
+    }
     li.dataset.expanded=playing||["indexing","waiting","queued"].includes(item.crawl?.state)?"true":"false";
     set(li.children[0].children[2],"textContent",playing?({PAUSED:"Paused",BUFFERING:"Buffering",PLAYING:"Playing now"}[playbackState]||"Current item"):index===upNextIndex?"Up next":"Queued");
     set(li.children[0].children[2],"hidden",false);
@@ -814,6 +853,8 @@ function renderQueue(items,revision=queueRevision){
     Array.from(buttons).forEach((button,i)=>{
       set(button,"textContent",captions[i]);
       attr(button,"aria-label",labels[i]);
+      attr(button,"data-entry-action","true");
+      if(i===0)attr(button,"aria-pressed",String(!!item.voted));
       set(button,"title",tips[i]);
       set(button,"className","tiny"+(i===0?" vote"+(item.voted?" on":""):"")
         +([2,3,4,5].includes(i)?" secondary":""));
@@ -968,16 +1009,25 @@ function showJoinedRoom(){
 const linkForm=$("linkForm");
 let linkCapabilities={},linkOwnerEnabled=null,linkLocalPrerequisites=null,linkStorageAvailable=null,linkPosting=false,linkAttempt=null,linkSignature="",youtubeSearchBusy=false;
 const linkShortcut=$("openLinkAcquisition");
+function closeQueueAddDialog(){
+  const dialog=$("queueAddDialog");
+  if(dialog?.open)dialog.close();
+}
 function openLinkAcquisition(){
   const panel=$("linkAcquisition");if(panel)panel.hidden=false;
   if(linkShortcut)linkShortcut.setAttribute("aria-expanded","true");
 }
-if(linkShortcut)linkShortcut.addEventListener("click",()=>{openLinkAcquisition();$("linkInput").focus()});
+if(linkShortcut)linkShortcut.addEventListener("click",()=>{closeQueueAddDialog();openLinkAcquisition();$("linkInput").focus()});
 function focusContributionControl(id){
   const control=$(id);
   if(control&&!control.disabled)control.focus({preventScroll:true});
 }
-$("openUploadEntry").addEventListener("click",()=>focusContributionControl("videoFile"));
+$("openUploadEntry").addEventListener("click",()=>{
+  if(stalePage)return;
+  const dialog=$("queueAddDialog");
+  if(!dialog.open)dialog.showModal();
+});
+$("queueAddCancel").addEventListener("click",closeQueueAddDialog);
 $("openFindEntry").addEventListener("click",()=>focusContributionControl("findInput"));
 document.querySelectorAll("[data-home-link]").forEach(link=>link.addEventListener("click",()=>{
   openLinkAcquisition();
@@ -996,7 +1046,7 @@ if(location.hash==="#linkAcquisition"||location.hash==="#linkInput")openLinkAcqu
   toggle.addEventListener("click",()=>setOpen(group.hidden,group.hidden));
   group.addEventListener("click",event=>{if(event.target.closest(".home-action"))setOpen(false,false)});
   document.addEventListener("keydown",event=>{
-    if(event.key==="Escape"&&!group.hidden){event.preventDefault();setOpen(false,true)}
+    if(event.key==="Escape"&&!group.hidden&&!$("queueAddDialog")?.open){event.preventDefault();setOpen(false,true)}
   });
 })();
 window.addEventListener("hashchange",()=>{if(location.hash==="#linkAcquisition"||location.hash==="#linkInput")openLinkAcquisition()});
@@ -1164,12 +1214,15 @@ function updateLinkControls(){
   }
   const intent=classify(value),kind=intent.kind;
   const sourceName=kind==="youtube"?"YouTube":"BitTorrent magnets";
-  const sources=[linkCapabilities.youtube?"YouTube":null,linkCapabilities.magnet?"BitTorrent magnets":null].filter(Boolean);
-  const allowed=!!(kind&&linkCapabilities[kind]&&linkStorageAvailable!==false);
+  const native=kind==="youtube"&&linkCapabilities.youtube_playback===true;
+  const sources=[linkCapabilities.youtube||linkCapabilities.youtube_playback?"YouTube":null,linkCapabilities.magnet?"BitTorrent magnets":null].filter(Boolean);
+  const allowed=native||!!(kind&&linkCapabilities[kind]&&linkStorageAvailable!==false);
   input.disabled=linkPosting;
   button.disabled=!allowed||linkPosting;
   button.textContent=linkPosting?"Submitting…":kind==="youtube"?"Add YouTube video to Up Next":kind==="magnet"?"Add torrent media to Up Next":"Download and add to Up Next";
-  if(linkStorageAvailable===false){
+  if(native){
+    label.textContent="Ready to queue for the TV's YouTube player (adverts may play); no download needed.";
+  }else if(linkStorageAvailable===false){
     label.textContent="Download storage is busy or unavailable. Ask whoever runs SmoothCast to check it and restart the room. Existing media is preserved.";
   }else if(value&&!kind){
     label.textContent=intent.message;
@@ -1183,7 +1236,8 @@ function updateLinkControls(){
   return !button.disabled;
 }
 function renderLinkJobs(state){
-  linkCapabilities={...(state.link_capabilities||{}),youtube_search:state.link_search_available,magnet_search:state.magnet_search_available};
+  linkCapabilities={...(state.link_capabilities||{}),youtube_search:state.link_search_available,magnet_search:state.magnet_search_available,
+    youtube_playback:state.youtube_playback_available===true};
   linkOwnerEnabled=state.link_owner_enabled||null;
   linkLocalPrerequisites=state.link_local_prerequisites||null;
   linkStorageAvailable=state.link_storage_available;
@@ -1208,10 +1262,11 @@ if(linkForm&&typeof linkForm.addEventListener==="function"){
   linkForm.addEventListener("submit",async event=>{
     event.preventDefault();if(!updateLinkControls())return;
     const url=$("linkInput").value.trim();if(!url)return;
-    if(!linkAttempt||linkAttempt.url!==url)linkAttempt={url,id:"link-"+Date.now()+"-"+Math.random().toString(36).slice(2)};
+    if(!linkAttempt||linkAttempt.url!==url)linkAttempt={url,id:"link-"+Date.now()+"-"+Math.random().toString(36).slice(2),
+      native:linkCapabilities.youtube_playback===true&&url.startsWith("https://")};
     linkPosting=true;updateLinkControls();showError("linkFeedback","Sending to the SmoothCast computer…");
     try{
-      const result=await post("/api/link-jobs",{url,request_id:linkAttempt.id});
+      const result=await post(linkAttempt.native?"/api/link-jobs/playback":"/api/link-jobs",{url,request_id:linkAttempt.id});
       $("linkInput").value="";linkAttempt=null;
       showError("linkFeedback",result.message||"Download accepted");void refresh();
     }catch(error){showError("linkFeedback",error.message)}
@@ -1350,7 +1405,8 @@ function paintIncoming(){
       rate:job.rate,elapsed:job.elapsed,kind:job.kind,source:job.executor||"Room host",
       note:job.error?type+" · "+job.error:type+" download",
       cancel:verb?{kind:"link",id:String(job.id),verb}:null,cancelling:!!job.cancelling,
-      remove:job.stage==="failed"&&job.can_remove?{kind:"link",id:String(job.id),verb:"remove"}:null});
+      remove:job.stage==="failed"&&job.can_remove?{kind:"link",id:String(job.id),verb:"remove"}:null,
+      watch:job.kind==="youtube"&&job.stage==="failed"&&job.can_watch===true&&/^[0-9a-f]{24}$/.test(String(job.id))?String(job.id):null});
     if(job.queueStatus)rows[rows.length-1].status=job.queueStatus;
     if(job.queueAction)rows[rows.length-1].cancel={kind:"link",id:String(job.id),verb:job.queueAction.verb,label:job.queueAction.label};
   }
@@ -1383,6 +1439,9 @@ function paintIncoming(){
     const copy=count?count+" pending item"+(count===1?"":"s")+(attention?" · Needs attention":" · Progress below"):"No pending items";
     if(summary.textContent!==copy)summary.textContent=copy;
   }
+  // YouTube acquisition is not a playable queue item. Keep it below committed
+  // Up Next rows until the owner has accepted the verified file.
+  rows.sort((a,b)=>Number(a.kind==="youtube")-Number(b.kind==="youtube"));
   const old=new Map(Array.from(q.querySelectorAll(":scope > li.pinned"),li=>[li.dataset.incomingId,li]));
   const empty=q.querySelector(":scope > li.empty");
   if(empty&&empty.hidden!==(rows.length>0))empty.hidden=rows.length>0;
@@ -1401,13 +1460,38 @@ function paintIncoming(){
       });
       const remove=document.createElement("button");remove.type="button";remove.className="secondary tiny";remove.hidden=true;
       remove.addEventListener("click",()=>{if(li._remove&&!remove.disabled)return actOnQueueLink(li._remove)});
-      side.append(chip,stop,remove);
+      const watch=document.createElement("a");watch.className="secondary tiny";watch.hidden=true;
+      watch.target="_blank";watch.rel="noopener noreferrer";watch.textContent="Open in YouTube";
+      watch.title="Open the official YouTube player on this device, including any adverts. This does not cast to the room.";
+      const native=document.createElement("button");native.type="button";native.className="secondary tiny";native.hidden=true;
+      native.textContent="Queue for TV";
+      native.addEventListener("click",async()=>{
+        const id=li._native;if(!id||native.disabled||linkInFlight.has(id))return;
+        linkInFlight.add(id);paintIncomingSoon();
+        try{
+          const result=await post("/api/link-jobs/playback",{id,request_id:"native-"+id});
+          showError("queueFeedback",result.message||"Queued for YouTube playback");
+        }catch(error){showError("queueFeedback",error.message)}
+        finally{linkInFlight.delete(id);paintIncomingSoon();void refresh()}
+      });
+      side.append(chip,stop,remove,watch,native);
       const inspect=document.createElement("div");inspect.className="queue-row-inspect";
       li.append(text,side,document.createElement("progress"),inspect);li.tabIndex=0;
     }
     old.delete(row.id);
     const [text,side,meter,inspect]=li.children,chip=side.firstChild;
     li.dataset.expanded="true";
+    li.dataset.linkTail=row.kind==="youtube"?"1":"0";
+    const watch=side.children[3];
+    watch.hidden=!row.watch;
+    if(row.watch){
+      watch.href="/api/link-jobs/watch?id="+row.watch;
+      watch.setAttribute("aria-label","Open "+row.title+" in YouTube on this device");
+    }else watch.removeAttribute("href");
+    const native=side.children[4];
+    li._native=row.watch&&typeof linkCapabilities!=="undefined"&&linkCapabilities.youtube_playback===true?row.watch:null;
+    native.hidden=!li._native;native.disabled=!!li._native&&linkInFlight.has(li._native);
+    native.setAttribute("aria-label","Queue "+row.title+" for the TV's YouTube player");
     const upload=row.cls==="incoming",known=Number.isFinite(row.received)&&row.received>=0&&row.size>0&&row.received<=row.size,pct=known?Math.floor(row.received*100/row.size):null;
     const byteProgress=upload&&["receiving","buffering","paused","retry","downloading","copying"].includes(row.stage);
     const label=upload?(row.status||INCOMING_CHIPS[row.stage]||"Waiting")+(byteProgress&&pct!==null?" "+pct+"%":""):(NOW_CHIPS[row.stage]||"Playing");
@@ -1453,7 +1537,10 @@ function paintIncoming(){
     meter.hidden=upload?!byteProgress&&row.stage!=="resolving":!(total>0);
     if(total>0&&Number.isFinite(value)&&value>=0&&value<=total){if(meter.max!==total)meter.max=total;if(!meter.hasAttribute("value")||meter.value!==value)meter.value=value}
     else if(meter.hasAttribute("value"))meter.removeAttribute("value");
-    const current=q.children[index]||null;
+    const firstTail=rows.findIndex(r=>r.kind==="youtube");
+    const position=row.kind==="youtube"
+      ?Array.from(q.children).filter(node=>node.dataset.linkTail!=="1").length+index-firstTail:index;
+    const current=q.children[position]||null;
     if(current!==li)q.insertBefore(li,current);
   });
   for(const li of old.values())li.remove();
@@ -3703,8 +3790,10 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
           // Cached readiness is advisory; the authenticated server admits or rejects the request.
           add.disabled=true;add.textContent="Submitting…";
           try{
-            const receipt=await post("/api/link-jobs",{url:"https://www.youtube.com/watch?v="+result.id,request_id});
-            add.textContent="Download requested";
+            const native=typeof linkCapabilities!=="undefined"&&linkCapabilities.youtube_playback===true;
+            const receipt=await post(native?"/api/link-jobs/playback":"/api/link-jobs",{url:"https://www.youtube.com/watch?v="+result.id,request_id,
+              ...(native?{title:title.textContent.slice(0,120)}:{})});
+            add.textContent=native?"Queued":"Download requested";
             if(current===generation&&csrf===session)status.textContent=receipt.message||"Download accepted; follow its progress in Queue.";
             void refresh();
           }catch(err){
@@ -3715,7 +3804,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
         actions.append(add);row.append(info,actions);out.append(row);
       }
       hit=out.children.length>0;
-      status.textContent=hit?out.children.length+" YouTube results. Choose a video to download.":"No YouTube videos found.";
+      status.textContent=hit?out.children.length+" YouTube results. Choose a video to add to Up Next.":"No YouTube videos found.";
     }catch(err){if(current===generation&&csrf===session)status.textContent=err.message||"YouTube search unavailable."}
     finally{
       youtubeSearchBusy=false;updateLinkControls();
@@ -3891,6 +3980,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     const owner=target&&dash.contains(target)&&target.closest("#homePanel,#projectsPanel,#queuePanel,#findPanel,#mediaPanel,#audioPanel,#videoPanel,#peoplePanel,#meshPanel,#advancedPanel");
     const blade=owner&&owner.parentElement===dash?owner:null;
     const selected=blade?blade.id:"";
+    if(selected!=="queuePanel"&&$("queueAddDialog")?.open)$("queueAddDialog").close();
     const previous=dash.getAttribute("data-room-blade")||"";
     if(selected!==previous){
       if(selected)dash.setAttribute("data-room-blade",selected);

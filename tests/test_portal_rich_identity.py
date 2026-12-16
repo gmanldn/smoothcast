@@ -56,7 +56,7 @@ assert.equal($("title").textContent,"Nothing playing");
 
 @pytest.mark.skipif(os.environ.get("SMOOTHCAST_BROWSER_SMOKE") != "1",
                     reason="browser journey: set SMOOTHCAST_BROWSER_SMOKE=1")
-def test_decoded_portrait_art_adapts_layout_and_resets_for_landscape():
+def test_decoded_portrait_art_adapts_layout_and_resets_for_landscape(tmp_path):
     from PIL import Image
     from playwright.sync_api import sync_playwright
     import portal_live_poster
@@ -102,9 +102,26 @@ def test_decoded_portrait_art_adapts_layout_and_resets_for_landscape():
                 assert abs(result[2] / result[1] - 1.5) < .04
                 assert result[3] <= result[4] + 1
                 assert result[5]
+            # A qualified episode whose preferred rendition fails must still
+            # paint decoded artwork, not the branded fallback card (#7781).
+            import portal_catalogue_art
+            from test_ring1_episode_art import MEDIUM, ORIGINAL, QUERY, metadata
+            from types import SimpleNamespace
             art["bytes"] = jpeg((180, 100))
+            attempts = []
+            def episode_image(url):
+                attempts.append(url)
+                return art["bytes"] if url == MEDIUM else None
+            with pytest.MonkeyPatch.context() as patch:
+                patch.delenv("SMOOTHCAST_LINK_SANDBOX", raising=False)
+                cache = SimpleNamespace(root=tmp_path, _save=lambda *_: None)
+                resolved = portal_catalogue_art.resolve(
+                    QUERY, None, lambda: False, cache=cache, fetch=metadata,
+                    fetch_image=episode_image)
+            assert resolved is not None and attempts == [ORIGINAL, MEDIUM]
+            art["bytes"] = resolved.data
             page.evaluate("""() => scLivePoster.update({active:true,session_id:'b',
-                title:'Different film',cover_id:'d'.repeat(32)},'session',{})""")
+                title:'Curb Your Enthusiasm S06E09',cover_id:'d'.repeat(32)},'session',{})""")
             page.wait_for_function("""() => {
                 const p=document.querySelector('#livePoster');
                 return p.dataset.kind==='art' && p.dataset.portrait==='false';
