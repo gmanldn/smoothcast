@@ -594,3 +594,36 @@ def test_queue_rectangle_fill_uses_lighter_brand_blue():
             ann.assert_clean()
     finally:
         room.close()
+
+
+@pytest.mark.parametrize("width", [320, 1440])
+def test_queue_add_dialog_releases_update_recovery_focus_without_losing_selection(width):
+    from playwright.sync_api import expect
+
+    room = Room(list(TRACKS))
+    try:
+        with chromium() as browser:
+            guest = Guest(browser, room, "Queue update recovery", (width, 900))
+            page = guest.page
+            guest.open("queuePanel")
+            page.locator("#videoFile").set_input_files({
+                "name": "retained.mp4", "mimeType": "video/mp4", "buffer": b"review only",
+            })
+            expect(page.locator("#uploadSelectionSummary")).to_contain_text("retained.mp4")
+            original = list(room.app.queue)
+            opener = page.locator("#openUploadEntry")
+            opener.click()
+            expect(page.locator("#queueAddDialog")).to_be_visible()
+            page.evaluate("window.scReloadAfterUpdate()")
+            expect(page.locator("#queueAddDialog")).to_be_hidden()
+            expect(page.locator("#updateNotice")).to_be_visible()
+            expect(page.locator("#reloadNow")).to_be_focused()
+            expect(opener).to_be_disabled()
+            expect(page.locator("#uploadSelectionSummary")).to_contain_text("retained.mp4")
+            assert page.locator("#videoFile").evaluate("el => el.files[0].name") == "retained.mp4"
+            assert room.app.queue == original
+            assert "cast_upload" not in room.app.actions
+            assert "queue_add" not in room.app.actions
+            guest.assert_clean()
+    finally:
+        room.close()

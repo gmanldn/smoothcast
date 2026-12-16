@@ -11,6 +11,12 @@ let stalePage=false,shortcutState=null,rejoining=false;
 function showUpdateNotice(){
   if(stalePage)return;
   stalePage=true;
+  // The native chooser occupies the top layer; recovery controls outside it
+  // cannot be focused until it closes. Preserve all file/link drafts.
+  const queueChooser=document.getElementById("queueAddDialog");
+  if(queueChooser?.open)queueChooser.close();
+  const queueEntry=document.getElementById("openUploadEntry");
+  if(queueEntry)queueEntry.disabled=true;
   // #5600: a guest watching on this device keeps their film; the page moves on when it ends.
   if(!localWatching())window.scLocalPreview?.reset();
   window.scReleaseMediaSession?.();
@@ -28,7 +34,7 @@ function showUpdateNotice(){
   const watch=setInterval(()=>{if(flipForward())clearInterval(watch)},1000);
 }
 function localWatching(){return !!window.scLocalPreview?.active?.()}
-function reloadBlocked(){return !!(uploading||casting||localWatching()||document.getElementById("videoFile")?.files?.length||window.scHasDrafts?.())}
+function reloadBlocked(){return !!(uploading||casting||localWatching()||document.getElementById("queueAddDialog")?.open||document.getElementById("videoFile")?.files?.length||window.scHasDrafts?.())}
 function flipForward(){
   if(reloadBlocked())return false;
   window.scSaveDrafts?.();window.scBootShow?.();location.reload();return true;
@@ -59,9 +65,11 @@ function aheadUnchanged(status){
 }
 let silentRoll=false;
 function rollSilently(){
-  if(silentRoll)return;silentRoll=true;
+  if(silentRoll||stalePage)return;silentRoll=true;
   let rolled=false;
   const tryRoll=()=>{
+    // A confirmed incompatible build owns recovery and reload from this point.
+    if(stalePage)return true;
     if(reloadBlocked())return false;
     rolled=true;
     window.scSaveDrafts?.();
@@ -73,7 +81,7 @@ function rollSilently(){
     // A roll held up by casting, an upload or drafts must never leave an out-of-date tab
     // unsignalled: the fingerprints ignore scripts and styles, so most audio-pane changes
     // arrive here. Offer the reload without freezing the controls (not ``stalePage``).
-    setTimeout(()=>{if(!rolled)showReloadPrompt()},SILENT_ROLL_PROMPT_MS);
+    setTimeout(()=>{if(!rolled&&!stalePage)showReloadPrompt()},SILENT_ROLL_PROMPT_MS);
   }
 }
 const SILENT_ROLL_PROMPT_MS=10000;
@@ -1015,6 +1023,7 @@ function focusContributionControl(id){
   if(control&&!control.disabled)control.focus({preventScroll:true});
 }
 $("openUploadEntry").addEventListener("click",()=>{
+  if(stalePage)return;
   const dialog=$("queueAddDialog");
   if(!dialog.open)dialog.showModal();
 });
