@@ -11,6 +11,12 @@ let stalePage=false,shortcutState=null,rejoining=false;
 function showUpdateNotice(){
   if(stalePage)return;
   stalePage=true;
+  // The native chooser occupies the top layer; recovery controls outside it
+  // cannot be focused until it closes. Preserve all file/link drafts.
+  const queueChooser=document.getElementById("queueAddDialog");
+  if(queueChooser?.open)queueChooser.close();
+  const queueEntry=document.getElementById("openUploadEntry");
+  if(queueEntry)queueEntry.disabled=true;
   // #5600: a guest watching on this device keeps their film; the page moves on when it ends.
   if(!localWatching())window.scLocalPreview?.reset();
   window.scReleaseMediaSession?.();
@@ -28,7 +34,7 @@ function showUpdateNotice(){
   const watch=setInterval(()=>{if(flipForward())clearInterval(watch)},1000);
 }
 function localWatching(){return !!window.scLocalPreview?.active?.()}
-function reloadBlocked(){return !!(uploading||casting||localWatching()||document.getElementById("videoFile")?.files?.length||window.scHasDrafts?.())}
+function reloadBlocked(){return !!(uploading||casting||localWatching()||document.getElementById("queueAddDialog")?.open||document.getElementById("videoFile")?.files?.length||window.scHasDrafts?.())}
 function flipForward(){
   if(reloadBlocked())return false;
   window.scSaveDrafts?.();window.scBootShow?.();location.reload();return true;
@@ -994,6 +1000,7 @@ function focusContributionControl(id){
   if(control&&!control.disabled)control.focus({preventScroll:true});
 }
 $("openUploadEntry").addEventListener("click",()=>{
+  if(stalePage)return;
   const dialog=$("queueAddDialog");
   if(!dialog.open)dialog.showModal();
 });
