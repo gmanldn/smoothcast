@@ -49,6 +49,12 @@ class PortalRig:
             if action == "settings_read":
                 return dict(self.settings)
             if action == "settings_update":
+                if "settings" in payload:
+                    for entries in payload["settings"].values():
+                        for key, value in entries.items():
+                            checked_key, checked = portal.settings_catalog.validate_host_setting(key, value)
+                            self.settings[checked_key] = checked
+                    return dict(self.settings)
                 key, value = portal.settings_catalog.validate_host_setting(
                     payload.get("key"), payload.get("value"))
                 self.settings[key] = value

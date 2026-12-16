@@ -22,8 +22,10 @@ def test_project_pane_is_in_shared_navigation_and_uses_confirmed_api_states():
     assert "__SC_PROJECT_PANEL__" not in page
     assert "A saved message appears only after the SmoothCast computer confirms" in page
     for operation in ('op:"list"', 'op:"get"', 'op:"switch"',
-                      'op:"create"', 'op:"rename"', 'op:"save"'):
+                      'op:"create"', 'op:"rename"', 'op:"save"', 'op:"apply"'):
         assert operation in portal_mix_project_ui.JS
+    assert "projectApplyChoicesButton" in portal_mix_project_ui.HTML
+    assert "in one save" in portal_mix_project_ui.HTML
     assert "preferred_subtitle_languages" in portal_mix_project_ui.JS
     assert "compressor_preset" in portal_mix_project_ui.JS
     assert "No replacement was selected" in portal_mix_project_ui.JS
@@ -79,6 +81,8 @@ def test_host_can_create_rename_and_reopen_a_project_without_playback(tmp_path, 
                 assert "revision 2" in page.locator("#projectStatus").inner_text()
                 page.locator("#projectSaveChoicesButton").click()
                 page.get_by_text("Saved current Audio and Captions choices · revision 3.").wait_for()
+                page.locator("#projectApplyChoicesButton").click()
+                page.get_by_text("Applied saved Audio and Captions choices · revision 3.").wait_for()
                 page.locator("#projectRenameName").fill("Unsaved name")
                 page.once("dialog", lambda dialog: dialog.accept())
                 page.locator("#projectSelect").select_option(label="Morning Mix")

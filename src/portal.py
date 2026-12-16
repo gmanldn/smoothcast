@@ -2176,9 +2176,16 @@ class _Handler(BaseHTTPRequestHandler):
             return self._send(200, {"ok": True})
         if handler_name == "mix_projects":
             import portal_mix_projects
+            def apply_project_choices(sections):
+                token = self._cookie_token()
+                return self.server.dispatch("settings_update", {
+                    "settings": sections,
+                    "_portal_auth_key": self.server._session_key(token or ""),
+                })
             code, answer = portal_mix_projects.handle(
                 portal_mix_projects.shared_store(), body,
-                host=self.server.session_is_host(self._cookie_token()))
+                host=self.server.session_is_host(self._cookie_token()),
+                apply_choices=apply_project_choices)
             return self._send(code, answer)
         if handler_name == "login":
             pin = body.get("pin")

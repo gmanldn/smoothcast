@@ -43,8 +43,10 @@ HTML = '''<section id="projectsPanel" aria-labelledby="projectsHeading">
 <h3 id="projectDetailsHeading">Saved project contents</h3>
 <p id="projectContents" class="field-hint"></p>
 <p id="projectMissing" class="field-hint" role="status" hidden></p>
+<button id="projectApplyChoicesButton" type="button" class="secondary" disabled>Apply saved audio and caption choices</button>
+<p class="field-hint">Applies validated choices to this computer in one save. Audio and caption processing uses its normal apply timing; it does not restart or change current playback.</p>
 </section>
-<details class="help"><summary>How projects work</summary><div class="help-body"><p>Projects save named media references and mix, subtitle and presentation choices for this room. Save current choices copies the host’s saved Audio and Captions settings into this project. Open never starts playback, changes the selected TV or speaker, or adds items to Up Next.</p><p>Only the room host can create or change projects. A saved message appears only after the SmoothCast computer confirms the current revision. If a save fails, check the connection and retry.</p></div></details>
+<details class="help"><summary>How projects work</summary><div class="help-body"><p>Projects save named media references and mix, subtitle and presentation choices for this room. Save current choices copies the host’s saved Audio and Captions settings into this project. Apply choices saves the project’s validated Audio and Captions settings to the host computer; changes follow each setting’s stated apply timing. Current playback is not restarted or changed.</p><p>Only the room host can create or change projects. A saved message appears only after the SmoothCast computer confirms the current revision. If a save fails, check the connection and retry. Open never starts playback, changes the selected TV or speaker, or adds items to Up Next.</p></div></details>
 </section>'''
 
 CSS = '''
@@ -59,16 +61,16 @@ CSS = '''
 JS = r'''(()=>{
   const MIX_KEYS=__SC_MIX_KEYS__,SUBTITLE_KEYS=__SC_SUBTITLE_KEYS__;
   const $=id=>document.getElementById(id);
-  const list=$("projectSelect"),open=$("projectOpenButton"),name=$("projectRenameName"),save=$("projectSaveButton"),saveChoices=$("projectSaveChoicesButton");
+  const list=$("projectSelect"),open=$("projectOpenButton"),name=$("projectRenameName"),save=$("projectSaveButton"),saveChoices=$("projectSaveChoicesButton"),applyChoices=$("projectApplyChoicesButton");
   const status=$("projectStatus"),details=$("projectDetails"),contents=$("projectContents"),missing=$("projectMissing"),retry=$("projectRetryButton");
-  if(!list||!status||!open||!name||!save||!saveChoices)return;
+  if(!list||!status||!open||!name||!save||!saveChoices||!applyChoices)return;
   let session="",generation=0,current=null,currentAvailability=null,savedName="",loading=false;
   const alive=(s,g)=>!!s&&csrf===s&&!stalePage&&generation===g;
   function dirty(){save.disabled=!current||name.value.trim()===savedName;saveChoices.disabled=!current||!HOST_CLIENT;}
   function clear(message=""){
     generation++;session="";current=null;currentAvailability=null;savedName="";loading=false;
     list.replaceChildren(new Option("No saved projects",""));list.disabled=true;open.disabled=true;
-    name.value="";name.disabled=true;save.disabled=true;saveChoices.disabled=true;details.hidden=true;missing.hidden=true;
+    name.value="";name.disabled=true;save.disabled=true;saveChoices.disabled=true;applyChoices.disabled=true;details.hidden=true;missing.hidden=true;
     retry.hidden=true;status.textContent=message;
   }
   function rows(projects,currentId){
@@ -84,6 +86,7 @@ JS = r'''(()=>{
     const mixCount=project.mix&&typeof project.mix==="object"?Object.keys(project.mix).length:0;
     const subtitleCount=project.subtitle&&typeof project.subtitle==="object"?Object.keys(project.subtitle).length:0;
     const presentationCount=project.presentation&&typeof project.presentation==="object"?Object.keys(project.presentation).length:0;
+    applyChoices.disabled=!HOST_CLIENT||mixCount+subtitleCount===0;
     contents.textContent=media.length+" saved media reference"+(media.length===1?"":"s")+"; "+mixCount+" saved audio choices; "+subtitleCount+" saved caption choices; "+presentationCount+" saved presentation choices. Revision "+project.revision+".";
     const absent=availability?.missing;
     if(Array.isArray(absent)&&absent.length){missing.hidden=false;missing.textContent=absent.length+" saved media reference"+(absent.length===1?" is":"s are")+" unavailable in this room. No replacement was selected."}
@@ -153,6 +156,19 @@ JS = r'''(()=>{
       paint(check.project,currentAvailability);status.textContent="Saved current Audio and Captions choices · revision "+d.revision+". Playback was not changed.";
     }catch(error){if(!alive(s,g))return;current=previous;status.textContent=error.status===403?"Only the room host can save project choices.":error.status===409?"This project changed on another device. Reload the project list before retrying.":"Save not confirmed. Check the connection and retry; the previous saved revision is unchanged."}
     finally{if(alive(s,g)){loading=false;list.disabled=!list.options.length||!list.options[0].value;dirty()}}
+  });
+  applyChoices.addEventListener("click",async()=>{
+    if(!current||loading||!HOST_CLIENT)return;
+    const s=session,g=++generation,id=current.id,revision=current.revision;
+    loading=true;list.disabled=true;save.disabled=true;saveChoices.disabled=true;applyChoices.disabled=true;
+    status.textContent="Applying saved Audio and Captions choices…";
+    try{
+      const d=await post("/api/mix-projects",{op:"apply",id,base_revision:revision});if(!alive(s,g))return;
+      if(!d.ok||d.revision!==revision||!d.settings||typeof d.settings!=="object")throw Error("apply_unconfirmed");
+      if(typeof renderHostSettings==="function")renderHostSettings(d.settings);
+      status.textContent="Applied saved Audio and Captions choices · revision "+revision+". Current playback was not changed.";
+    }catch(error){if(!alive(s,g))return;status.textContent=error.status===403?"Only the room host can apply project choices.":error.status===409?"This project changed on another device. Reload the project list before retrying.":"Apply not confirmed. Check the connection and retry; current playback was not changed."}
+    finally{if(alive(s,g)){loading=false;list.disabled=!list.options.length||!list.options[0].value;dirty();applyChoices.disabled=!HOST_CLIENT||!current||!(Object.keys(current.mix||{}).length+Object.keys(current.subtitle||{}).length)}}
   });
   $("projectCreateForm").addEventListener("submit",async event=>{
     event.preventDefault();const field=$("projectCreateName"),projectName=field.value.trim();if(!session||!projectName||loading)return;

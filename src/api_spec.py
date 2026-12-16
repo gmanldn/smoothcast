@@ -47,8 +47,9 @@ PATHS: dict[str, dict] = {
                                             auth=False, method_body="LaunchRelease")},
     "/api/session": {"get": _op("Resume an existing session after a reload")},
     "/api/profile": {"post": _op("Rename yourself in the room", csrf=True, method_body="Profile")},
-    "/api/mix-projects": {"post": _op("Named mix projects: list and get for any member; create, save, rename and "
-                                      "switch from the host computer only", csrf=True, method_body="MixProjects")},
+    "/api/mix-projects": {"post": _op("Named mix projects: list and get for any member; create, save, rename, switch "
+                                      "and apply host choices from the host computer only",
+                                      csrf=True, method_body="MixProjects")},
     "/api/room/rename": {"post": _op("Rename the shared room from its host computer",
                                       csrf=True, method_body="RoomName")},
     "/api/receivers": {"post": _op("List, select or scan shared receivers; manual addresses and private diagnostics require host access",
@@ -373,7 +374,7 @@ SCHEMAS = {
     "LaunchRelease": {"type": "object", "required": ["token"], "properties": {
         "token": {"type": "string", "pattern": "^[0-9a-f]{32}$"}}},
     "MixProjects": {"type": "object", "required": ["op"], "properties": {
-        "op": {"enum": ["list", "get", "create", "save", "rename", "switch"]},
+        "op": {"enum": ["list", "get", "create", "save", "rename", "switch", "apply"]},
         "id": {"type": "string"}, "name": {"type": "string", "maxLength": 80},
         "base_revision": {"type": "integer", "minimum": 1},
         "media": {"type": "array", "items": {"type": "string"}, "maxItems": 500},

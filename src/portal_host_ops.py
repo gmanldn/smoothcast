@@ -100,6 +100,9 @@ def _restore_eq(cfg: dict, snapshot: dict, *, save: Callable[[dict], object],
 def settings_update(cfg: dict, payload: dict, *, save: Callable[[dict], object],
                     effects: HostSettingsEffects = NO_EFFECTS) -> dict[str, object]:
     """Validate and persist an allowlisted setting or a complete audio snapshot."""
+    if "settings" in payload:
+        return settings_update_project_choices(
+            cfg, payload.get("settings"), save=save, effects=effects)
     try:
         key, value = settings_catalog.validate_host_setting(
             payload.get("key"), payload.get("value"))
@@ -128,6 +131,41 @@ def settings_update(cfg: dict, payload: dict, *, save: Callable[[dict], object],
         cfg["quality_auto"] = False  # a chosen quality ends automatic selection
     effects.widget(key, value)
     save(cfg)
+    effects.saved()
+    return settings_catalog.host_setting_values(cfg)
+
+
+def settings_update_project_choices(cfg: dict, value: object, *,
+                                    save: Callable[[dict], object],
+                                    effects: HostSettingsEffects = NO_EFFECTS
+                                    ) -> dict[str, object]:
+    """Validate and persist a project Audio/Captions snapshot in one write."""
+    if not isinstance(value, dict) or set(value) != {"mix", "subtitle"}:
+        raise PortalRequestError(400, "Project choices must include mix and subtitle objects")
+    updates: dict[str, object] = {}
+    groups = {"mix": "Audio", "subtitle": "Captions"}
+    for section, group in groups.items():
+        entries = value[section]
+        if not isinstance(entries, dict):
+            raise PortalRequestError(400, "Project choices must be objects")
+        for key, raw in entries.items():
+            descriptor = settings_catalog.HOST_CONTROLS.get(key) if isinstance(key, str) else None
+            if descriptor is None or descriptor["group"] != group:
+                raise PortalRequestError(400, "Project contains an unsupported setting")
+            try:
+                checked_key, checked = settings_catalog.validate_host_setting(key, raw)
+            except settings_catalog.HostSettingError as exc:
+                raise PortalRequestError(400, exc.message) from exc
+            updates[checked_key] = checked
+
+    candidate = {**cfg, **updates}
+    try:
+        save(candidate)
+    except OSError as exc:
+        raise PortalRequestError(503, "Project choices could not be saved") from exc
+    cfg.update(updates)
+    for key, setting in updates.items():
+        effects.widget(key, setting)
     effects.saved()
     return settings_catalog.host_setting_values(cfg)
 

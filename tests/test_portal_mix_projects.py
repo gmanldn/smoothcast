@@ -12,7 +12,7 @@ def test_only_the_host_may_change_projects_but_anyone_may_read(tmp_path):
     code, body = ops.handle(s, {"op": "create", "name": "Night"}, host=True)
     assert code == 200 and body["project"]["name"] == "Night"
     pid = body["project"]["id"]
-    for op in ("create", "save", "rename", "switch"):
+    for op in ("create", "save", "rename", "switch", "apply"):
         code, body = ops.handle(s, {"op": op, "id": pid, "base_revision": 1, "name": "x"}, host=False)
         assert (code, body["error"]) == (403, "host_only")
     assert len(s.list()) == 1
@@ -57,3 +57,34 @@ def test_get_reports_which_media_is_missing_without_dropping_it(tmp_path):
     assert code == 200 and body["project"]["media"] == ["m1", "m2"]
     assert body["media"]["missing"] == ["m2"] and body["media"]["present"] == ["m1"]
     assert ops.handle(s, {"op": "get", "id": "nope"}, host=False)[0] == 404
+
+
+def test_apply_uses_current_revision_and_returns_confirmed_host_settings(tmp_path):
+    s = _store(tmp_path)
+    created = ops.handle(s, {"op": "create", "name": "Night",
+                             "mix": {"audio": "original"},
+                             "subtitle": {"subs": "auto"}}, host=True)[1]["project"]
+    calls = []
+    def apply(sections):
+        calls.append(sections)
+        return {"audio": "original"}
+
+    code, body = ops.handle(s, {"op": "apply", "id": created["id"],
+                                "base_revision": 1}, host=True,
+                           apply_choices=apply)
+    assert code == 200 and body == {"ok": True, "revision": 1,
+                                    "settings": {"audio": "original"}}
+    assert calls == [{"mix": {"audio": "original"}, "subtitle": {"subs": "auto"}}]
+    code, body = ops.handle(s, {"op": "apply", "id": created["id"],
+                                "base_revision": 2}, host=True,
+                           apply_choices=apply)
+    assert (code, body["error"]) == (409, "conflict") and len(calls) == 1
+
+
+def test_apply_fails_closed_without_host_setting_owner(tmp_path):
+    s = _store(tmp_path)
+    created = ops.handle(s, {"op": "create", "name": "Night",
+                             "mix": {"audio": "original"}}, host=True)[1]["project"]
+    code, body = ops.handle(s, {"op": "apply", "id": created["id"],
+                                "base_revision": 1}, host=True)
+    assert (code, body["error"]) == (503, "unavailable")
