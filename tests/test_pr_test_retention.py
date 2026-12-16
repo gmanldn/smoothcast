@@ -618,6 +618,7 @@ def test_authenticated_minor_admission_uses_live_exact_refs(minor_admission_repo
     base, head = receipt["base"], receipt["head"]
     branch = "release/v2.8.0"
     raw = None
+    now = [receipt["issued"]]
     if case in {"wrong-base", "wrong-head", "wrong-candidate", "wrong-tag"}:
         key = {"wrong-base": "base", "wrong-head": "head", "wrong-candidate": "candidate",
                "wrong-tag": "tag_object"}[case]
@@ -655,7 +656,7 @@ def test_authenticated_minor_admission_uses_live_exact_refs(minor_admission_repo
             if case == "changed-during-verification":
                 git("push", "-q", "origin", f"+{merge}:refs/sc-integration/lease")
             else:
-                monkeypatch.setattr(admission, "MIN_BUDGET", 121)
+                now[0] += 76
             return result
 
         monkeypatch.setattr(admission, "verify_structure", changed)
@@ -670,11 +671,16 @@ def test_authenticated_minor_admission_uses_live_exact_refs(minor_admission_repo
                                           parse_version=parse_fixture_version) == merge
         assert guard.validate(base, head, branch, release_authorization=raw) is None
         assert git("show", f"{head}:newer.txt") == "newer develop"
+    elif case == "expiry-during-verification":
+        with pytest.raises(ReconciliationError, match="insufficient live grant budget"):
+            admission.verify_admission(work, base, head, branch, raw,
+                                       parse_version=parse_fixture_version, clock=lambda: now[0])
     else:
         with pytest.raises((ReconciliationError, guard.VersionHistoryError)):
             guard.validate(base, head, branch, release_authorization=raw)
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="hosted identity workflow runs on Ubuntu; Python gate cases remain portable")
 @pytest.mark.parametrize("same_repo", [True, False])
 def test_hosted_identity_workflow_enforces_minor_authority(minor_admission_repo, same_repo):
     import json
