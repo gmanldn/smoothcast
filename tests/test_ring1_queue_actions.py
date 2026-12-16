@@ -612,6 +612,71 @@ def test_acquisition_projection_handles_missing_service_and_policy_changes(room)
 
 
 
+def test_clear_queue_file_draft_is_local_and_never_clears_a_transfer():
+    """Ring1: real review state and discard handler, deterministic file/DOM fakes."""
+    from portal_page_upload_js import JS as UPLOAD_JS
+    from test_portal_pane_contract import _tree
+
+    tree = _tree()
+    assert tree.tags["clearUploadSelection"] == "button"
+    assert tree.attrs["clearUploadSelection"]["type"] == "button"
+    assert "hidden" in tree.attrs["clearUploadSelection"]
+    assert "uploadCard" in tree.ancestors["clearUploadSelection"]
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js unavailable; draft review behaviour is unverified")
+    start = UPLOAD_JS.index("function updateUploadControls(){")
+    controls = UPLOAD_JS[start:UPLOAD_JS.index("let batchCastTarget=", start)]
+    start = UPLOAD_JS.index("function clearUploadSelection(){")
+    clear = UPLOAD_JS[start:UPLOAD_JS.index("function announceBatch(", start)]
+    harness = r"""
+const assert=require("node:assert/strict");
+let uploading=false,pendingUpload=null,batchFiles=null,batchIndex=0,cancelUpload=false;
+let quickCastIntent=true,ended=0,views=[],localClears=0,feedbacks=0,focused="";
+const accepted=[{id:"accepted"}],linkDraft={value:"https://youtu.be/abcdefghijk"};
+const picker={files:[],set value(value){assert.equal(value,"");this.files=[]}};
+const elements={videoFile:picker,uploadQueue:{checked:false},uploadButton:{},
+  clearUploadSelection:{hidden:true,disabled:true,addEventListener(name,fn){this.click=fn}},
+  uploadSelectionSummary:{},transferDestination:{},uploadCard:{dataset:{}},
+  pauseUpload:{},cancelUpload:{},queueFeedback:{},linkInput:linkDraft,
+  openUploadEntry:{disabled:false,focus(){focused="opener"}},
+  reloadNow:{focus(){focused="reload"}}};
+const $=id=>elements[id],endQuickCastFlow=()=>ended++,
+  setLocalUploads=files=>{assert.deepEqual(files,[]);localClears++},
+  transferView=(...args)=>views.push(args),showError=(id,msg)=>{assert.equal(id,"uploadStatus");assert.equal(msg,"");feedbacks++};
+const clearButton=elements.clearUploadSelection;
+const file={name:"review.mp4",size:100};
+"""
+    checks = r"""
+updateUploadControls();assert(clearButton.hidden&&clearButton.disabled);
+clearButton.click();assert.equal(localClears,0);
+for(const selection of [[file],[file,{name:"song.mp3",size:4}],[{name:"bad.txt",size:1}]]){
+  picker.files=selection;elements.uploadQueue.checked=false;quickCastIntent=true;
+  updateUploadControls();assert(!clearButton.hidden&&!clearButton.disabled);
+  assert.equal(elements.uploadCard.dataset.review,"active");
+  clearButton.click();assert.deepEqual(picker.files,[]);
+  assert(elements.uploadQueue.checked&&!quickCastIntent);
+  assert(clearButton.hidden&&clearButton.disabled&&elements.uploadButton.disabled);
+  assert.equal(elements.uploadCard.dataset.review,"idle");
+  assert.equal(focused,"opener");assert.match(elements.queueFeedback.textContent,/Nothing was sent/);
+}
+for(const mode of ["uploading","pending","batch"]){
+  uploading=mode==="uploading";pendingUpload=mode==="pending"?{name:file.name,received:1,size:100}:null;
+  batchFiles=mode==="batch"?[file]:null;picker.files=[file];quickCastIntent=true;
+  updateUploadControls();assert(clearButton.hidden&&clearButton.disabled);
+  clearButton.click();assert.equal(picker.files[0],file);assert(quickCastIntent);
+  assert.equal(localClears,3);assert.equal(ended,3);
+}
+uploading=false;pendingUpload=null;batchFiles=null;elements.openUploadEntry.disabled=true;
+updateUploadControls();clearButton.click();assert.equal(focused,"reload");
+assert.equal(localClears,4);assert.equal(ended,4);assert.equal(feedbacks,4);
+assert.deepEqual(views,[["choose"],["choose"],["choose"],["choose"]]);
+assert.deepEqual(accepted,[{id:"accepted"}]);assert.equal(linkDraft.value,"https://youtu.be/abcdefghijk");
+"""
+    subprocess.run([node, "-"], input=harness + controls + clear + checks,
+                   text=True, check=True, timeout=30)
+
+
 def test_accepted_queue_classic_actions_survive_state_updates():
     """Ring1: execute the production accepted-row renderer against a fake DOM."""
     node = shutil.which("node")
