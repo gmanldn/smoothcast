@@ -785,7 +785,7 @@ class _PortalHTTPServer(ThreadingHTTPServer):
             self.room.expire_inactive(now)
             participant = self.room.join(name, now=now)
             self._sessions[self._session_key(token)] = _Session(
-                csrf, now + SESSION_SECONDS, participant.id,
+                csrf, now + SESSION_SECONDS, participant.id, is_host=is_host,
             )
             return participant
 
