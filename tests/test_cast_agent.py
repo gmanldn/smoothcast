@@ -431,3 +431,30 @@ def test_journal_rotation_goes_through_store_and_a_failed_rename_loses_nothing(t
     assert rotated_to == [(path, tmp_path / "j.1")]
     assert path.read_bytes() == before                    # the live journal is untouched
     assert journal.errors == 1                            # counted, never fatal
+
+
+def test_production_observer_reattaches_without_mutating_agent_sessions(agent):
+    from cast_agent_client import observe_sessions
+
+    client = _connect(agent)
+    sid = _play(client)
+    before = client.result("status", {"session": sid})
+    client.close()
+    first = observe_sessions(agent.socket)
+    second = observe_sessions(agent.socket)
+    assert first["agent"]["agent_pid"] == second["agent"]["agent_pid"] == agent.proc.pid
+    assert first["agent"]["started_at"] == second["agent"]["started_at"]
+    assert second["seq"] >= first["seq"]
+    for observed in (first, second):
+        row, = observed["sessions"]
+        assert row["session"] == sid and row["state"] == "playing"
+        assert row["generation"] == before["generation"] and row["stream_url"] == before["stream_url"]
+        assert row["position"] >= before["position"]
+    client = _connect(agent)
+    assert client.result("status", {"session": sid})["receiver_calls"] == ["load"]
+    client.result("pause", {"session": sid})
+    paused = observe_sessions(agent.socket)["sessions"][0]
+    assert paused["state"] == "paused" and paused["generation"] == before["generation"]
+    assert observe_sessions(agent.socket)["sessions"][0]["position"] == paused["position"]
+    assert client.result("status", {"session": sid})["receiver_calls"] == ["load", "pause"]
+    client.close()
