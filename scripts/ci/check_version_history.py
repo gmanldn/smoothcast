@@ -518,8 +518,15 @@ def check_integrated_tip(tip: str) -> None:
         raise VersionHistoryError("invalid integrated commit metadata")
     base = parents[1]
     old, new = revision_version(base), revision_version(tip)
-    if new <= old or not valid_transition(old, new):
-        # The sole exception is a separately verified, source-bound recovery
+    if len(parents) == 3 and new == (old[0], old[1] + 1, 1):
+        # Post-merge diagnostics only; no PR admission or authority is granted.
+        from release_reconciliation import ReconciliationError, verify_integrated_structure
+        try:
+            verify_integrated_structure(Path.cwd(), base, tip, parse_version=parse_version)
+        except (ReconciliationError, ValueError) as exc:
+            raise VersionHistoryError("integrated MINOR reconciliation refused: " + str(exc)) from exc
+    elif new <= old or not valid_transition(old, new):
+        # The existing exception is a separately verified, source-bound recovery
         # allocation that jumps over already-published/reused PATCH numbers.
         if (len(parents) != 3
                 or git("show", "-s", "--format=%s", parents[2]) != RECOVERY_SUBJECT
