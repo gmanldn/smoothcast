@@ -101,3 +101,67 @@ def test_old_generated_video_namespace_is_not_reused(tmp_path):
     cover = pc.Cover(path, NAME, None, False, True)
     assert cache.cached_generated(cover) is None
     assert cache.resolve(cover) == POSTER
+
+
+@pytest.mark.parametrize("case", ["unique", "remakes", "tv_collision"])
+def test_owned_bare_title_uses_real_catalogue_qualification(tmp_path, monkeypatch, case):
+    """A safe display alias may be searched but cannot itself identify a work."""
+    monkeypatch.delenv("SMOOTHCAST_LINK_SANDBOX", raising=False)
+    path = tmp_path / "opaque-mesh-id.mkv"
+    path.write_bytes(b"synthetic source")
+    cache = PreparedCoverCache(tmp_path / "local", generate=lambda _: FRAME)
+    assert cache.resolve(pc.Cover(path, "opaque", None, False, True)) == FRAME
+    host = Host(path, cache)
+    host._portal_queue_display_names[str(path)] = "The King and I"
+    query = ("programme", "the king and i", 0, 0)
+    url = "https://is1-ssl.mzstatic.com/image/thumb/Video123/v4/aa/bb/cc/film.jpg/100x100bb.jpg"
+    movie = {"kind": "feature-movie", "trackName": "The King and I",
+             "releaseDate": "1956-06-28", "artworkUrl100": url}
+    calls = []
+    images = []
+
+    def fetch(endpoint):
+        calls.append(endpoint)
+        if "tvmaze.com" in endpoint:
+            return [{"show": {"name": "The King and I"}}] if case == "tv_collision" else []
+        assert "itunes.apple.com" in endpoint
+        rows = [movie, {**movie, "releaseDate": "1999-03-19"}] if case == "remakes" else [movie]
+        return {"results": rows}
+
+    def fetch_image(endpoint):
+        images.append(endpoint)
+        return POSTER.data
+
+    original_resolve = portal_catalogue_art.resolve
+
+    def resolve(identity, provider, cancelled):
+        assert identity == query
+        return original_resolve(identity, provider, cancelled,
+                                cache=PreparedCoverCache(tmp_path / "catalogue"),
+                                fetch=fetch, fetch_image=fetch_image)
+
+    monkeypatch.setattr(portal_catalogue_art, "resolve", resolve)
+    token = publish(host, path)
+    assert len(host.jobs) == 1
+    host.jobs.pop()()
+    bridge = host._portal.server.cover_bridge
+    assert bridge.request(token) == (POSTER if case == "unique" else FRAME)
+    assert len(calls) == (1 if case == "tv_collision" else 2)
+    assert images == ([url.replace("100x100bb", "600x600bb")] if case == "unique" else [])
+    assert all("opaque-mesh-id" not in endpoint for endpoint in calls)
+    assert publish(host, path) == token and not host.jobs
+
+    host.cfg["external_title_duration_lookup"] = False
+    other = publish(host, path)
+    assert other != token and not bridge.current(token)
+    host.jobs.pop()()
+    assert bridge.request(other) == FRAME
+    assert len(calls) == (1 if case == "tv_collision" else 2)
+
+
+@pytest.mark.parametrize("name", ["/private/The King and I.mkv", "https://example.org/movie",
+                                  "The King and I extended cut"])
+def test_owned_bare_title_rejects_unsafe_or_unqualified_alias(tmp_path, name):
+    path = tmp_path / "opaque.mkv"
+    host = Host(path, PreparedCoverCache(tmp_path / "cache"))
+    assert host._owned_cover(path, name, False, True).query is None

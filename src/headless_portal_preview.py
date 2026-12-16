@@ -142,7 +142,9 @@ class HeadlessPreviewMixin:
         if (not audio and self._prepared_covers is not None
                 and ExternalLookupSettings.from_config(self.cfg).title):
             candidate = external_title_query({"title": original})
-            if candidate and candidate[0] in {"film", "episode"}:
+            # A bare title is only a candidate; the catalogue resolver must
+            # independently qualify a unique work before returning artwork.
+            if candidate and candidate[0] in {"film", "episode", "programme"}:
                 query = candidate
         return portal_cover.Cover(path, title, year, audio, embedded, query)
 
