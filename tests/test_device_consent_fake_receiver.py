@@ -14,6 +14,7 @@ from types import SimpleNamespace
 import pychromecast
 import pytest
 
+import cast_receiver_port
 import idle_slate
 import receiver_watch as rw
 from fakecast import FakeCastReceiver
@@ -69,6 +70,35 @@ def test_idle_unknown_receivers_get_only_read_only_traffic(app_id, state):
         with receiver._lock:
             observed = {(ns, data.get("type")) for ns, data in receiver.calls}
             assert receiver._app_id == app_id
+        assert observed <= READ_ONLY, observed - READ_ONLY
+
+
+@pytest.mark.parametrize("app_id,state", [(None, "IDLE"), ("233637DE", "PLAYING")])
+def test_cast_receiver_port_connect_is_passive_for_idle_or_foreign_receiver(
+    app_id, state, monkeypatch,
+):
+    """The product attach path may observe a TV, but cannot wake or take it over."""
+    selected_backends = []
+    monkeypatch.setattr(cast_receiver_port.castctl, "set_backend", selected_backends.append)
+    monkeypatch.setattr(cast_receiver_port.castctl, "set_cast_helper", lambda _helper: None)
+    with FakeCastReceiver(profile="generic", advertise=False) as receiver:
+        with receiver._lock:
+            receiver._app_id = app_id
+            receiver._media_state = state
+        port = cast_receiver_port.CastReceiverPort(
+            f"{receiver.host}:{receiver.port}",
+            backend_factory=lambda discover: PyChromecastBackend(discover=discover),
+        )
+        try:
+            assert port.connect() == f"{receiver.host}:{receiver.port}"
+            assert len(selected_backends) == 1
+        finally:
+            port.close()
+        assert wait_for(lambda: not receiver._clients), "sender still connected"
+        with receiver._lock:
+            observed = {(namespace, data.get("type")) for namespace, data in receiver.calls}
+            assert receiver._app_id == app_id
+            assert receiver._media_state == state
         assert observed <= READ_ONLY, observed - READ_ONLY
 
 
