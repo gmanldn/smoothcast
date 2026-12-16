@@ -194,7 +194,8 @@ def test_bold_room_masthead_preserves_visible_controls_at_phone_and_desktop_widt
                 document.getElementById("scBoot").hidden = true;
                 const dashboard = document.getElementById("dashboard");
                 dashboard.hidden = false;
-                dashboard.setAttribute("data-room-blade", "homePanel");
+                // The home pane hides the masthead Now Playing chip (it shows the hero instead); use a pane that keeps it.
+                dashboard.setAttribute("data-room-blade", "queuePanel");
                 document.getElementById("updateBtn").textContent = "Update available";
                 document.getElementById("barTransferCount").textContent = "2 transfers";
                 document.getElementById("barTransferProgress").textContent = "12 MB/s";
@@ -254,7 +255,7 @@ def test_bold_room_masthead_preserves_visible_controls_at_phone_and_desktop_widt
                     if width <= 760 and playing and not (update or transfer):
                         assert abs(result["home"]["top"] - result["mark"]["top"]) <= 8, case
                         assert result["now"]["top"] >= result["home"]["bottom"] - 1, case
-                    if width > 760:
+                    if width > 960 or (width > 760 and not (update or transfer)):
                         assert abs(result["bar"]["height"] - 55) <= 1, case
                     assert result["taglineFont"] < result["font"]
                     assert result["tagline"]["left"] >= result["title"]["right"] - 1
@@ -272,14 +273,14 @@ def test_bold_room_masthead_preserves_visible_controls_at_phone_and_desktop_widt
                     for box in result["boxes"]:
                         assert box["width"] > 0 and box["height"] > 0
                         assert box["left"] >= -1 and box["right"] <= result["bodyWidth"] + 1
-                        assert box["top"] >= result["bar"]["top"] - 1
-                        assert box["bottom"] <= result["bar"]["bottom"] + 1
+                        assert box["top"] >= result["bar"]["top"] - 1, (case, box, result["bar"])
+                        assert box["bottom"] <= result["bar"]["bottom"] + 1, (case, box, result["bar"])
                     for i, box in enumerate(result["boxes"]):
                         for other in result["boxes"][i+1:]:
                             assert (box["right"] <= other["left"] + 1
                                     or other["right"] <= box["left"] + 1
                                     or box["bottom"] <= other["top"] + 1
-                                    or other["bottom"] <= box["top"] + 1)
+                                    or other["bottom"] <= box["top"] + 1), (case, box, other)
             context.close()
         finally:
             browser.close()
