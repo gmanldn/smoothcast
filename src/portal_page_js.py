@@ -242,7 +242,7 @@ $("loginForm").addEventListener("submit",async e=>{
 // Only an authoritative 401 can resolve to Join Room. Offline, malformed
 // and transient HTTP responses keep the readiness barrier and retry.
 const SESSION_RESTORE_RETRY_MS=[500,1000,2000,3000];
-let lastRestoreEpoch="",restoreInFlight=false,restoreTimer=null,restoreLoginRetries=0;
+let lastRestoreEpoch="",lastRestoreExpired=false,restoreInFlight=false,restoreTimer=null,restoreLoginRetries=0;
 async function fetchSession(){
   const controller=new AbortController(),deadline=setTimeout(()=>controller.abort(),5000);
   try{
@@ -259,6 +259,7 @@ async function fetchSession(){
         if(data&&reloadForChangedBuild(data))return true;
         if(response.status===401&&data){
           lastRestoreEpoch=typeof data.stream_epoch==="string"?data.stream_epoch:"";
+          lastRestoreExpired=data.revoked===false;
           return false;
         }
         if(response.ok&&data?.ok&&data.csrf&&data.participant){
@@ -300,7 +301,7 @@ async function fetchSession(){
       if(!PIN_REQUIRED&&saved&&epoch&&!lastRestoreEpoch){
         restoreTimer=setTimeout(restore,4000);return;
       }
-      if(!PIN_REQUIRED&&saved&&(!epoch||(lastRestoreEpoch&&epoch!==lastRestoreEpoch))){
+      if(!PIN_REQUIRED&&saved&&(!epoch||lastRestoreExpired||(lastRestoreEpoch&&epoch!==lastRestoreEpoch))){
         try{
           const d=await post("/api/login",{pin:"",name:saved});
           if(matchingBuild(d))enterRoom(d);
@@ -344,7 +345,9 @@ async function rejoinAfterRestart(saved){
     if(probe.status!==401||typeof info?.stream_epoch!=="string"||!info.stream_epoch){csrf=held;return null}
     // A valid cookie can survive a control-plane transition even in a PIN room.
     // A new login, however, is only allowed by the existing open-room rule.
-    if(PIN_REQUIRED||!saved||!roomSnapshotEpoch||info.stream_epoch===roomSnapshotEpoch){csrf=held;return false}
+    // A same-run 401 is an idle or lifetime expiry unless the host revoked this cookie; only
+    // revocation (or a PIN) may keep the visitor out of an open room (#7029).
+    if(PIN_REQUIRED||!saved||!roomSnapshotEpoch||(info.stream_epoch===roomSnapshotEpoch&&info.revoked!==false)){csrf=held;return false}
     const d=await post("/api/login",{pin:"",name:saved});
     if(!matchingBuild(d))return true;
     enterRoom(d);

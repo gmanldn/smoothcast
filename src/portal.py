@@ -419,6 +419,8 @@ class _PortalHTTPServer(ThreadingHTTPServer):
         self._queue_command_lock = threading.Lock()
         self._queue_command_cache: OrderedDict[tuple[str, str], tuple] = OrderedDict()
         self._sessions: OrderedDict[str, _Session] = OrderedDict()
+        # Keys of cookies the host ended, so a tab can tell revocation from idle expiry (#7029).
+        self._revoked_keys: OrderedDict[str, None] = OrderedDict()
         self.queue_ids: set[str] = set()
         portal_screens_http.attach(self)
         self.update_runner = None   # UpdateRunner, attached by the app (#711)
@@ -714,6 +716,17 @@ class _PortalHTTPServer(ThreadingHTTPServer):
             session = self._sessions.get(key)
             return bool(session and session.is_host)
 
+    def _note_revoked(self, keys) -> None:
+        for key in keys:
+            self._revoked_keys[key] = None
+        while len(self._revoked_keys) > 256:
+            self._revoked_keys.popitem(last=False)
+
+    def was_revoked(self, token: str | None) -> bool:
+        """True when the host ended this cookie; false for idle expiry or a restart."""
+        with self._lock:
+            return bool(token) and self._session_key(token) in self._revoked_keys
+
     def revoke_participant(self, participant_id: str) -> int:
         """Host-only: drop every session for one room identity, not playback."""
         with self._queue_command_lock, self._lock:
@@ -721,6 +734,7 @@ class _PortalHTTPServer(ThreadingHTTPServer):
                     if value.participant_id == participant_id]
             for key in keys:
                 self._sessions.pop(key, None)
+            self._note_revoked(keys)
             if keys:
                 self.room.leave(participant_id)
                 self.room_events.forget(participant_id)
@@ -746,6 +760,7 @@ class _PortalHTTPServer(ThreadingHTTPServer):
             owner_keys = set(self._sessions)
             participants = {session.participant_id for session in self._sessions.values()}
             self._sessions.clear()
+            self._note_revoked(owner_keys)
             self.room_events.clear()
             for participant_id in participants:
                 self.room.leave(participant_id)
@@ -1747,7 +1762,8 @@ class _Handler(BaseHTTPRequestHandler):
         if resumed is None:
             # The stream epoch is new per server run, so a tab can tell a restart from an expiry (#2279).
             return self._error(401, "Session expired", build=page_build(), client_schema=CLIENT_SCHEMA,
-                               stream_epoch=self.server.room_events.epoch)
+                               stream_epoch=self.server.room_events.epoch,
+                               revoked=self.server.was_revoked(self._cookie_token()))
         if self._throttle("read"):
             return
         csrf, participant = resumed
