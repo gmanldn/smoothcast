@@ -271,6 +271,7 @@ main{padding-top:6px}
 #dashboard nav a{min-height:40px;padding:0 15px;border-radius:var(--sc-radius-pill);font-size:.9rem;font-weight:620;border:1px solid var(--line);background:var(--card);color:var(--on-nav)}
 #dashboard nav a:hover{background:var(--nav-hover)}
 #dashboard[data-room-blade="homePanel"]>:not(nav):not(#errorDash):not(#homePanel),
+#dashboard[data-room-blade="projectsPanel"]>:not(nav):not(#errorDash):not(#projectsPanel),
 #dashboard[data-room-blade="queuePanel"]>:not(nav):not(#errorDash):not(#queuePanel),
 #dashboard[data-room-blade="peoplePanel"]>:not(nav):not(#errorDash):not(#peoplePanel),
 #dashboard[data-room-blade="meshPanel"]>:not(nav):not(#errorDash):not(#meshPanel),
@@ -280,7 +281,7 @@ main{padding-top:6px}
 #dashboard[data-room-blade="videoPanel"]>:not(nav):not(#errorDash):not(#videoPanel),
 #dashboard[data-room-blade="advancedPanel"]>:not(nav):not(#errorDash):not(#advancedPanel){display:none!important}
 #dashboard:not([data-room-blade])>:not(nav):not(#errorDash):not(#homePanel){display:none!important}
-#dashboard[data-room-blade]>#findPanel,#dashboard[data-room-blade]>#advancedPanel{grid-column:1/-1}
+#dashboard[data-room-blade]>#findPanel,#dashboard[data-room-blade]>#projectsPanel,#dashboard[data-room-blade]>#advancedPanel{grid-column:1/-1}
 #dashboard[data-room-blade]>#queuePanel{grid-column:1/-1}
 #dashboard[data-room-blade]>#homePanel,#dashboard[data-room-blade]>#peoplePanel,#dashboard[data-room-blade]>#meshPanel{grid-column:1/-1}
 #dashboard>#mediaPanel{grid-column:1/-1}
