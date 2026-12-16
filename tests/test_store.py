@@ -310,6 +310,7 @@ def test_cache_delete_retries_locked_copy_without_skipping_other_copies(tmp_path
 
 
 def test_cache_delete_retries_unreadable_directory_after_playback_ends(tmp_path, monkeypatch):
+    import os
     from pathlib import Path
     from types import SimpleNamespace
 
@@ -324,15 +325,17 @@ def test_cache_delete_retries_unreadable_directory_after_playback_ends(tmp_path,
     assert cache.forget(server, key) == 0
     assert server.mesh_cache_pending == {key} and copy.is_file()
     playing[0] = None
-    real_iterdir = Path.iterdir
 
-    def denied(path):
-        if path == tmp_path:
-            raise PermissionError("cache directory unreadable")
-        return real_iterdir(path)
+    def deny_directory(real):
+        def read(path="."):
+            if not isinstance(path, int) and Path(path) == tmp_path:
+                raise PermissionError("cache directory unreadable")
+            return real(path)
+        return read
 
     with monkeypatch.context() as patch:
-        patch.setattr(Path, "iterdir", denied)
+        patch.setattr(os, "scandir", deny_directory(os.scandir))
+        patch.setattr(os, "listdir", deny_directory(os.listdir))
         assert cache.sweep(server) == 0
         assert server.mesh_cache_pending == {key} and copy.is_file()
     assert cache.sweep(server) == 1
