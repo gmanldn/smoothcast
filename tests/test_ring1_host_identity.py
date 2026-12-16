@@ -285,3 +285,82 @@ console.log(JSON.stringify(output));
                             text=True, capture_output=True, check=True, timeout=10)
     assert json.loads(result.stdout) == [
         [True, True], [False, True], [True, True], [False, False], [False, True], [True, True]]
+
+
+@pytest.mark.parametrize("phase", ["before", "first_error", "backoff", "response"])
+def test_loopback_hls_cancellation_fences_network_attempts_and_evidence(monkeypatch, phase):
+    """No socket, real time wait or receiver: exercise the actual HLS fetcher."""
+    import threading
+    from urllib.error import URLError
+    from fakecast.media import HlsFetcher, MediaFetchError
+
+    cancelled = threading.Event()
+    calls = []
+    waits = []
+    fetcher = HlsFetcher(cancelled=cancelled)
+    if phase == "before":
+        cancelled.set()
+
+    class Reply:
+        status = 200
+        headers = {"Content-Type": "video/mp2t"}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self, count):
+            cancelled.set()
+            return b"media"
+
+    def open_resource(request, **kwargs):
+        calls.append(request.full_url)
+        if phase == "response":
+            return Reply()
+        if phase == "first_error":
+            cancelled.set()
+        raise URLError(ConnectionResetError(104, "synthetic reset"))
+
+    def wait(delay):
+        waits.append(delay)
+        cancelled.set()
+        return True
+
+    monkeypatch.setattr(cancelled, "wait", wait)
+    monkeypatch.setattr(fetcher, "_check_url", lambda url: ("loopback", "http://127.0.0.1"))
+    monkeypatch.setattr(fetcher._opener, "open", open_resource)
+    with pytest.raises(MediaFetchError, match="HLS fetch was cancelled"):
+        fetcher._get("http://127.0.0.1/segment.ts")
+    assert len(calls) == (0 if phase == "before" else 1)
+    assert waits == ([0.25] if phase in ("first_error", "backoff") else [])
+    assert fetcher.requests == [] and fetcher.bytes_received == 0
+    assert fetcher.cors_origins == []
+
+
+def test_uncancelled_hls_retry_keeps_exactly_one_attempt_budget(monkeypatch):
+    import threading
+    from urllib.error import URLError
+    from fakecast.media import HlsFetcher, MediaFetchError
+
+    cancelled = threading.Event()
+    fetcher = HlsFetcher(cancelled=cancelled)
+    attempts = []
+    waits = []
+
+    def refuse(request, **kwargs):
+        attempts.append(request.full_url)
+        raise URLError(ConnectionRefusedError(111, "private text"))
+
+    def wait(delay):
+        waits.append(delay)
+        return False
+
+    monkeypatch.setattr(cancelled, "wait", wait)
+    monkeypatch.setattr(fetcher, "_check_url", lambda url: ("loopback", "http://127.0.0.1"))
+    monkeypatch.setattr(fetcher._opener, "open", refuse)
+    with pytest.raises(MediaFetchError, match="ConnectionRefusedError errno=111"):
+        fetcher._get("http://127.0.0.1/segment.ts")
+    assert len(attempts) == 2 and waits == [0.25]
+    assert fetcher.requests == [] and fetcher.bytes_received == 0

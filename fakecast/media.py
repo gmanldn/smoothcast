@@ -108,6 +108,8 @@ class HlsFetcher:
         # still surfaces, so genuine breakage is never hidden.
         attempt = 0
         while True:
+            if self.cancelled and self.cancelled.is_set():
+                raise MediaFetchError("HLS fetch was cancelled")
             request = Request(url, headers=headers)
             try:
                 with self._opener.open(request, timeout=self.timeout) as response:
@@ -125,7 +127,12 @@ class HlsFetcher:
                     # arrives; give the single idempotent retry a short bounded
                     # pause so a refusal in that bind window is not mistaken for
                     # real breakage. A second failure still surfaces.
-                    time.sleep(min(self.timeout, 0.25))
+                    delay = min(self.timeout, 0.25)
+                    if self.cancelled:
+                        if self.cancelled.wait(delay):
+                            raise MediaFetchError("HLS fetch was cancelled") from exc
+                    else:
+                        time.sleep(delay)
                     continue
                 if detail is None:
                     # URLError wraps the actual socket exception. Keep its type and
@@ -136,6 +143,8 @@ class HlsFetcher:
                     if type(errno) is int:
                         detail += f" errno={errno}"
                 raise MediaFetchError(f"HTTP fetch failed ({detail})") from exc
+        if self.cancelled and self.cancelled.is_set():
+            raise MediaFetchError("HLS fetch was cancelled")
         if len(body) > max_bytes:
             raise MediaFetchError("HLS resource exceeds the fake receiver size limit")
         if byte_range is None and status != 200:
