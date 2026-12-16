@@ -284,3 +284,45 @@ def test_picture_command_preserves_valid_legacy_and_fenced_payloads(payload, exp
         "action": "picture", "payload": payload,
     })
     assert legacy.payload == fenced.payload == expected
+
+
+@pytest.mark.parametrize("surface", ["folders", "playback"])
+@pytest.mark.parametrize("op", [None, True, False, 0, 1.5, [], {}, ["state"], {"op": "state"}])
+@pytest.mark.parametrize("host", [False, True])
+def test_host_maintenance_rejects_non_text_operation_before_dispatch(surface, op, host):
+    from types import SimpleNamespace
+    import portal_host_maintenance as maintenance
+
+    errors, sent, dispatches = [], [], []
+    server = SimpleNamespace(session_key_is_host=lambda key: host,
+                             _session_key=lambda token: "k",
+                             dispatch=lambda *args: dispatches.append(args))
+    handler = SimpleNamespace(server=server, _body_cache={"op": op},
+                              _cookie_token=lambda: "t",
+                              _error=lambda status, message: errors.append((status, message)),
+                              _send=lambda status, body: sent.append((status, body)))
+    getattr(maintenance, surface + "_response")(handler)
+    assert len(errors) == 1 and errors[0][0] == (400 if host else 403)
+    assert not sent and not dispatches
+
+
+@pytest.mark.parametrize("surface", ["folders", "playback"])
+def test_host_maintenance_valid_state_operation_still_dispatches(surface):
+    from types import SimpleNamespace
+    import portal_host_maintenance as maintenance
+
+    sent, dispatches = [], []
+
+    def dispatch(operation, payload):
+        dispatches.append((operation, payload))
+        return {"marker": "current"}
+
+    handler = SimpleNamespace(
+        server=SimpleNamespace(session_key_is_host=lambda key: True,
+                               _session_key=lambda token: "k", dispatch=dispatch),
+        _body_cache={"op": "state"}, _cookie_token=lambda: "t",
+        _error=lambda *args: pytest.fail(str(args)),
+        _send=lambda status, body: sent.append((status, body)))
+    getattr(maintenance, surface + "_response")(handler)
+    assert dispatches == [("host_" + surface, {"op": "state", "_portal_auth_key": "k"})]
+    assert sent == [(200, {"ok": True, "marker": "current"})]
