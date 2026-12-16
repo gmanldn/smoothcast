@@ -979,6 +979,10 @@ function showJoinedRoom(){
 const linkForm=$("linkForm");
 let linkCapabilities={},linkOwnerEnabled=null,linkLocalPrerequisites=null,linkStorageAvailable=null,linkPosting=false,linkAttempt=null,linkSignature="",youtubeSearchBusy=false;
 const linkShortcut=$("openLinkAcquisition");
+function closeQueueAddDialog(){
+  const dialog=$("queueAddDialog");
+  if(dialog?.open)dialog.close();
+}
 function openLinkAcquisition(){
   const panel=$("linkAcquisition");if(panel)panel.hidden=false;
   if(linkShortcut)linkShortcut.setAttribute("aria-expanded","true");
@@ -987,10 +991,6 @@ if(linkShortcut)linkShortcut.addEventListener("click",()=>{closeQueueAddDialog()
 function focusContributionControl(id){
   const control=$(id);
   if(control&&!control.disabled)control.focus({preventScroll:true});
-}
-function closeQueueAddDialog(){
-  const dialog=$("queueAddDialog");
-  if(dialog?.open)dialog.close();
 }
 $("openUploadEntry").addEventListener("click",()=>{
   const dialog=$("queueAddDialog");
