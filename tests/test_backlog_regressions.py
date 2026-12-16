@@ -26,6 +26,7 @@ class BacklogPreservationTests(unittest.TestCase):
         self.assertIn("GitHub Issues", agents)
         self.assertIn("docs/ISSUES.md", agents)
         self.assertRegex(agents, r"\[GitHub Issues\]\(docs/ISSUES\.md\)")
+        self.assertLess(agents.index("[GitHub Issues]"), agents.index("## CI2"))
         self.assertIn("Never launch the real GUI", agents)
         self.assertLess(len(agents), 3500)
 
