@@ -384,3 +384,90 @@ def test_uncancelled_hls_retry_keeps_exactly_one_attempt_budget(monkeypatch):
         fetcher._get("http://127.0.0.1/segment.ts")
     assert len(attempts) == 2 and waits == [0.25]
     assert fetcher.requests == [] and fetcher.bytes_received == 0
+
+
+@pytest.mark.parametrize("transition", ["direct", "same_hls", "media_stop", "receiver_stop",
+                                        "crash", "reboot", "current"])
+@pytest.mark.parametrize("outcome", ["ended", "failed"])
+def test_fakecast_hls_evidence_belongs_only_to_current_load(monkeypatch, transition, outcome):
+    """Drive real commands with a deterministic late callback; no sockets or threads."""
+    from types import SimpleNamespace
+    import threading
+    from fakecast import receiver as module
+    from fakecast.media import FetchResult, MediaFetchError
+
+    receiver = module.FakeCastReceiver()
+    client, request = object(), SimpleNamespace(namespace=module.NS_RECEIVER)
+    sent, mirrored, workers = [], [], []
+    monkeypatch.setattr(receiver, "_send", lambda c, r, n, data: sent.append(data))
+    monkeypatch.setattr(receiver, "_broadcast_media_status", lambda c, status: mirrored.append(status))
+
+    class DeferredWorker:
+        def __init__(self, *, target, args, **kwargs):
+            self.target, self.args = target, args
+
+        def start(self):
+            workers.append(self)
+
+        def join(self, timeout):
+            pass
+
+    monkeypatch.setattr(module, "threading", SimpleNamespace(
+        Thread=DeferredWorker, Event=threading.Event, current_thread=threading.current_thread))
+    hls = "http://127.0.0.1/old.m3u8"
+
+    def load(url):
+        receiver._media_command(client, request, {"type": "LOAD", "media": {"contentId": url}})
+
+    load(hls)
+    old = receiver._fetch_cancelled
+    assert len(workers) == 1 and not old.is_set()
+    worker = workers[0]
+    before = []
+
+    class LateFetcher:
+        def __init__(self, *, cancelled, **kwargs):
+            assert cancelled is old
+
+        def fetch(self, url, *, on_segment):
+            assert url == hls
+            if transition == "direct":
+                load("http://127.0.0.1/new.mp4")
+            elif transition == "same_hls":
+                load(hls)
+                assert len(workers) == 2
+            elif transition == "media_stop":
+                receiver._media_command(client, request, {"type": "STOP"})
+            elif transition == "receiver_stop":
+                receiver._receiver_command(client, request, {"type": "STOP"})
+            elif transition == "crash":
+                receiver.crash_on_commands.add("GET_STATUS")
+                receiver._handle(client, request, {"type": "GET_STATUS"})
+            elif transition == "reboot":
+                receiver.reboot(delay=0)
+                receiver._stopped.clear()  # a restarted listener clears only the global event
+            before.extend((receiver._media_state, receiver._current_time, len(sent), len(mirrored)))
+            on_segment(17.0, 1)
+            if outcome == "failed":
+                raise MediaFetchError("synthetic fetch failure")
+            return FetchResult(17.0, 1, 1024, True, (), ())
+
+        def failure_context(self):
+            return "synthetic context"
+
+    monkeypatch.setattr(module, "HlsFetcher", LateFetcher)
+    worker.target(*worker.args)
+    if transition != "current":
+        assert old.is_set()
+        assert [receiver._media_state, receiver._current_time, len(sent), len(mirrored)] == before
+        assert receiver.media_fetch_results == [] and receiver.media_fetch_errors == []
+    else:
+        assert not old.is_set() and receiver._current_time == 17.0
+        assert receiver._media_state == "IDLE"
+        if outcome == "ended":
+            assert len(receiver.media_fetch_results) == 1 and not receiver.media_fetch_errors
+            assert sent[-1]["status"][0]["idleReason"] == "FINISHED"
+            assert mirrored[-1]["currentTime"] == 17.0
+        else:
+            assert not receiver.media_fetch_results and len(receiver.media_fetch_errors) == 1
+            assert sent[-1]["type"] == "LOAD_FAILED"

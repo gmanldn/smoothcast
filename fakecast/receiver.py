@@ -57,6 +57,7 @@ class FakeCastReceiver:
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self._lock = threading.RLock()
         self._stopped = threading.Event()
+        self._fetch_cancelled = threading.Event()
         self._listener: socket.socket | None = None
         self._accept_thread: threading.Thread | None = None
         self._client_threads: set[threading.Thread] = set()
@@ -158,6 +159,8 @@ class FakeCastReceiver:
 
     def stop(self) -> None:
         self._stopped.set()
+        with self._lock:
+            self._fetch_cancelled.set()
         advertiser, self._advertiser = self._advertiser, None
         if advertiser is not None:
             advertiser.stop()
@@ -300,6 +303,7 @@ class FakeCastReceiver:
             return
         if crash:
             with self._lock:
+                self._fetch_cancelled.set()
                 self._app_id = None
                 self._media_state = "IDLE"
                 self._current_time = 0.0
@@ -330,6 +334,7 @@ class FakeCastReceiver:
             self._broadcast_receiver_status(client)
         elif message_type == "STOP":
             with self._lock:
+                self._fetch_cancelled.set()
                 self._app_id = None
                 self._media_state = "IDLE"
             self._send_receiver_status(client, request)
@@ -428,7 +433,11 @@ class FakeCastReceiver:
                 })
                 return
         with self._lock:
+            if self._stopped.is_set():
+                return
             if message_type == "LOAD":
+                self._fetch_cancelled.set()
+                self._fetch_cancelled = threading.Event()
                 self._media_state = "BUFFERING" if fetch_hls else "PLAYING"
                 self._current_time = 0.0
                 if isinstance(media, dict):
@@ -440,6 +449,7 @@ class FakeCastReceiver:
             elif message_type == "PAUSE":
                 self._media_state = "PAUSED"
             elif message_type == "STOP":
+                self._fetch_cancelled.set()
                 self._media_state = "IDLE"
                 self._current_time = 0.0
             elif message_type == "SET_VOLUME":
@@ -469,63 +479,75 @@ class FakeCastReceiver:
             }
             if message_type == "SEEK" and self.unsupported_seek:
                 status["idleReason"] = "ERROR"
-        self._send(client, request, NS_MEDIA, {
-            "type": "MEDIA_STATUS",
-            "status": [status],
-        })
-        self._broadcast_media_status(client, status)
-        if fetch_hls:
-            thread = threading.Thread(
-                target=self._fetch_media, args=(client, request, content_id),
-                name="fakecast-media-fetch", daemon=True,
-            )
-            with self._lock:
+            # Serialize status publication with accepted LOAD/STOP transitions.
+            # The fake's client sockets have a bounded timeout.
+            self._send(client, request, NS_MEDIA, {"type": "MEDIA_STATUS", "status": [status]})
+            self._broadcast_media_status(client, status)
+            if fetch_hls:
+                thread = threading.Thread(
+                    target=self._fetch_media,
+                    args=(client, request, content_id, self._fetch_cancelled),
+                    name="fakecast-media-fetch", daemon=True,
+                )
                 self._fetch_threads.add(thread)
-            thread.start()
+                thread.start()
 
     def _fetch_media(
         self, client: ssl.SSLSocket, request: CastMessage, content_id: str,
+        cancelled: threading.Event,
     ) -> None:
         with self._lock:
             delay, timeout = self.segment_delay, self.fetch_timeout
-        fetcher = HlsFetcher(timeout=timeout, segment_delay=delay, cancelled=self._stopped)
+        fetcher = HlsFetcher(timeout=timeout, segment_delay=delay, cancelled=cancelled)
         try:
             result = fetcher.fetch(
                 content_id,
                 on_segment=lambda duration, _count: self._media_progress(
-                    client, request, duration),
+                    client, request, duration, cancelled),
             )
         except Exception as exc:
             error = (str(exc) if isinstance(exc, MediaFetchError)
                      else f"{type(exc).__name__} while fetching media")
             with self._lock:
+                if not self._fetch_is_current(cancelled):
+                    return
                 self._media_state = "IDLE"
                 self.media_fetch_errors.append(f"{error}; {fetcher.failure_context()}")
-            self._send(client, request, NS_MEDIA, {
-                "type": "LOAD_FAILED",
-                "itemId": 1,
-                "reason": "INVALID_REQUEST",
-            })
+                self._send(client, request, NS_MEDIA, {
+                    "type": "LOAD_FAILED",
+                    "itemId": 1,
+                    "reason": "INVALID_REQUEST",
+                })
         else:
             with self._lock:
+                if not self._fetch_is_current(cancelled):
+                    return
                 self.media_fetch_results.append(result)
                 self._media_state = "IDLE" if result.ended else "PLAYING"
-            status = self._media_status("FINISHED" if result.ended else None)
-            self._send(client, request, NS_MEDIA, {"type": "MEDIA_STATUS", "status": [status]})
-            self._broadcast_media_status(client, status)
+                status = self._media_status("FINISHED" if result.ended else None)
+                self._send(client, request, NS_MEDIA, {"type": "MEDIA_STATUS", "status": [status]})
+                self._broadcast_media_status(client, status)
         finally:
             with self._lock:
                 self._fetch_threads.discard(threading.current_thread())
 
+    def _fetch_is_current(self, cancelled: threading.Event) -> bool:
+        """Called under the receiver lock at the evidence publication boundary."""
+        return (cancelled is self._fetch_cancelled and not cancelled.is_set()
+                and not self._stopped.is_set())
+
     def _media_progress(
         self, client: ssl.SSLSocket, request: CastMessage, duration: float,
+        cancelled: threading.Event,
     ) -> None:
         with self._lock:
+            if not self._fetch_is_current(cancelled):
+                return
             self._current_time = duration
             self._media_state = "PLAYING"
-        status = self._media_status()
-        self._send(client, request, NS_MEDIA, {"type": "MEDIA_STATUS", "status": [status]})
-        self._broadcast_media_status(client, status)
+            status = self._media_status()
+            self._send(client, request, NS_MEDIA, {"type": "MEDIA_STATUS", "status": [status]})
+            self._broadcast_media_status(client, status)
 
     def _media_status(self, idle_reason: str | None = None) -> dict[str, Any]:
         with self._lock:
