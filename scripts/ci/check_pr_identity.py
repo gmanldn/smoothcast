@@ -139,9 +139,8 @@ def _require_browser_registration(read, head, browser_paths):
         raise VersionHistoryError("unregistered browser qualification suites: " + ", ".join(sorted(missing)))
 
 
-
 def preserve_tests(base: str, head: str) -> None:
-    """Bounded immutable-object retention check; no checkout or test execution."""
+    """Bounded immutable-object retention and browser enrollment check."""
     deadline = time.monotonic() + 5
 
     def read(*args, data=None):
