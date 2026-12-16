@@ -86,7 +86,10 @@ The legacy latch and `test` qualification path are not release authority or the 
 - **Ring1** gives fast feedback on every ticket: compile, lint, static ratchets
   and deterministic unit tests. Keep cheap assertions separate from expensive fixtures.
   `agent.py ship` runs the maintained bounded test set in `scripts/ci/fast_gate.py`
-  and tests changed by the author. The inferred `pytest -m unit` selection is broad
+  and tests changed by the author. Selected Ring1 guards are never skipped by the
+  local import-closure pass cache: repository-wide and non-Python inputs are not
+  fully represented by its key. Ordinary test reuse remains subject to positive
+  case evidence. The inferred `pytest -m unit` selection is broad
   and has not met the under-60-second budget; keep it outside the ship gate until
   classification and total wall time are bounded.
 - **Ring2** runs affected integration and browser tests on hosted PRs. Move a

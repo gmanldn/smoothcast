@@ -186,3 +186,20 @@ def test_exit_code_only_local_cache_records_are_invalidated(tmp_path):
     cache.write_text(json.dumps({"version": 4, "passed": {"tests/test_a.py": "old"}}),
                      encoding="utf-8")
     assert rc.ResultCache(cache).passed == {}
+
+
+def test_all_ring1_guards_run_even_with_cached_passes(monkeypatch):
+    from types import SimpleNamespace
+    import ship_impact as si
+
+    guards = list(fast_gate.EARLY_WARNING_TESTS)
+    ordinary = "tests/test_non_guard_example.py"
+    calls = []
+    cache = SimpleNamespace(hit=lambda name, idx: calls.append(name) or True)
+    monkeypatch.setattr(si, "_shared_cache", lambda root: (cache, SimpleNamespace(broken=False)))
+    assert si.reuse(guards) == ([], guards, "")
+    assert not calls
+    proven, run, note = si.reuse([ordinary, *guards])
+    assert proven == [ordinary] and run == guards and note
+    assert calls == [ordinary]
+    assert si.record_passes(guards) == 0

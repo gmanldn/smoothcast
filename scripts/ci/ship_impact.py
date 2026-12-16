@@ -24,6 +24,7 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import batch_certify as bc  # noqa: E402
+import fast_gate  # noqa: E402
 import impact_select as imp  # noqa: E402
 import result_cache as rc  # noqa: E402
 
@@ -48,14 +49,17 @@ def reuse(chosen: list[str], root: Path = imp.ROOT) -> tuple[list[str], list[str
     qualification, a promotion receipt or batch certification (#4790), and an
     unindexed tree fails open to a full run.
     """
-    if not chosen:
-        return [], [], ""
+    # Ring1 checks repository-wide and non-Python inputs that the import
+    # index cannot prove unchanged (docs, workflow YAML, baselines, inventories).
+    guards = set(fast_gate.EARLY_WARNING_TESTS)
+    if not any(name not in guards for name in chosen):
+        return [], list(chosen), ""
     cache, idx = _shared_cache(root)
     if cache is None or idx is None or idx.broken:
         return [], list(chosen), ""
     proven, run = [], []
     for name in chosen:
-        (proven if cache.hit(name, idx) else run).append(name)
+        (proven if name not in guards and cache.hit(name, idx) else run).append(name)
     if not proven:
         return [], run, ""
     return proven, run, (f"reuse: {len(proven)} of {len(chosen)} selected test file(s) already "
@@ -64,7 +68,8 @@ def reuse(chosen: list[str], root: Path = imp.ROOT) -> tuple[list[str], list[str
 
 def record_passes(files: list[str], root: Path = imp.ROOT) -> int:
     """Remember *files* that just passed so the next slice can reuse them; returns the count."""
-    tests = sorted({f for f in files if f.startswith("tests/") and f.endswith(".py")})
+    tests = sorted({f for f in files if f.startswith("tests/") and f.endswith(".py")}
+                   - set(fast_gate.EARLY_WARNING_TESTS))
     if not tests:
         return 0
     cache, idx = _shared_cache(root)
