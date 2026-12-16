@@ -45,9 +45,21 @@ def check_delta(repo: Path, base: str, head: str) -> list[guard.Finding]:
                               f"{path}: {rule} allowance increased from {old} to {count}")
                  for path, rules in sorted(candidate.items()) for rule, count in sorted(rules.items())
                  if count > (old := baseline.get(path, {}).get(rule, 0))]
+    # Reducing debt is only safe when the remaining source earns the reduction.
+    # Check those files even when the diff changed only the baseline.
+    reduced = {path for path, rules in baseline.items() if TEST_PATH.fullmatch(path)
+               and any(candidate.get(path, {}).get(rule, 0) < count
+                       for rule, count in rules.items())}
+    if reduced:
+        names = _git(repo, "ls-tree", "-r", "--name-only", "-z", head, "--", "tests/")
+        surviving = {name.decode("utf-8") for name in names.split(b"\0") if name}
+        selected = sorted(set(selected) | (reduced & surviving))
+    strict = {path: {rule: min(count, candidate.get(path, {}).get(rule, 0))
+                     for rule, count in baseline.get(path, {}).items()}
+              for path in selected}
     findings = [finding for path in selected
                 for finding in guard.check_source(_git(repo, "show", f"{head}:{path}").decode("utf-8"), path)]
-    return increases + guard.over_baseline(findings, baseline)
+    return increases + guard.over_baseline(findings, strict)
 
 
 def main() -> int:
