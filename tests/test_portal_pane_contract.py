@@ -11,7 +11,7 @@ from html.parser import HTMLParser
 import portal
 import portal_page_css
 
-PANES = ("homePanel", "queuePanel", "findPanel", "mediaPanel", "audioPanel", "videoPanel", "meshPanel",
+PANES = ("homePanel", "projectsPanel", "queuePanel", "findPanel", "mediaPanel", "audioPanel", "videoPanel", "meshPanel",
          "peoplePanel", "advancedPanel")
 TRACKED = {"div", "section", "details", "dialog", "nav", "main", "figure", "ul", "ol", "form", "dl", "select"}
 
@@ -20,6 +20,7 @@ TRACKED = {"div", "section", "details", "dialog", "nav", "main", "figure", "ul",
 # quickly instead of causing a KeyError in the browser-only test.
 BROWSER_ESSENTIALS = {
     "homePanel": ("homeHeading", "playback", "title", "receiver"),
+    "projectsPanel": ("projectsHeading", "projectSelect", "projectOpenButton", "projectStatus"),
     "queuePanel": ("queueHeading", "queueAddToolbar", "queue", "clearQueue"),
     "findPanel": ("findHeading", "findInput", "findSubmit"),
     "mediaPanel": ("mediaHeading", "mediaSearch", "mediaTabVideo"),
@@ -96,6 +97,8 @@ REQUIRED = {
     "homePanel": ("playback", "title", "receiver", "livePoster", "nowArt", "progress",
                   "seek", "elapsed", "duration", "volume", "quickCastCard",
                   "subtitlesDialog", "pictureDialog", "streamHealth", "glance"),
+    "projectsPanel": ("projectCreateForm", "projectCreateName", "projectSelect", "projectOpenButton",
+                       "projectRenameForm", "projectSaveButton", "projectStatus", "projectDetails"),
     "queuePanel": ("queue", "queueCount", "queueSelectionCount", "clearQueue",
                    "uploadCard", "videoFile", "uploadButton", "uploadProgress",
                    "transferJourney", "transferBytes", "transferRate", "transferEta",
@@ -197,6 +200,7 @@ def test_nav_has_one_link_per_pane_in_owner_order():
     expected = [
         ("homePanel", "Live"), ("queuePanel", "Queue"), ("mediaPanel", "Media"),
         ("audioPanel", "Audio"), ("videoPanel", "Video"), ("peoplePanel", "Room"), ("findPanel", "Find"), ("meshPanel", "Mesh"),
+        ("projectsPanel", "Projects"),
         ("advancedPanel", "Settings"),
     ]
     assert {target for target, _ in expected} == set(PANES)

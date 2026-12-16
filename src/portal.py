@@ -60,6 +60,7 @@ import portal_brand_scene
 import portal_toasts
 import portal_page_css
 import portal_page_js
+import portal_mix_project_ui
 import portal_update_reload
 import portal_room_access
 import portal_reduce_motion
@@ -2866,6 +2867,7 @@ __SC_PAGE_CSS__
 <div id="dashboard" hidden>
 __SC_ROOM_NAV__
 <p id="errorDash" role="status" aria-live="polite"></p>
+__SC_PROJECT_PANEL__
 <section id="homePanel" aria-labelledby="homeHeading">
 <div class="room-heading"><div class="home-room-title" id="roomIdentityBox"><span id="roomIdentityPrefix">In Room:</span><h2 id="homeHeading" class="pane-title" tabindex="-1">Your room</h2><a id="roomRenameLink" href="#roomNameForm" title="Rename this room" hidden><span class="sr-only">Rename room</span></a></div><span class="home-lead"><span id="joinedAs" aria-live="polite"></span> · <a href="#nameForm">Change my display name</a></span></div>
 <dialog id="subtitlesDialog" aria-labelledby="subtitlesHeading">
@@ -3084,9 +3086,9 @@ def _page_template() -> str:
                 template = (_HTML_RAW.replace("__SC_PAGE_JS__", portal_page_js.JS.strip("\n"))
                          # Its own classic script after the page script: same globals, separate source slice.
                          .replace("</script><!--SC_REDUCE_MOTION-->",
-                                  "</script><script>" + portal_identify_panel.JS + "</script><!--SC_REDUCE_MOTION-->")
+                                  "</script><script>" + portal_identify_panel.JS + "</script><script>" + portal_mix_project_ui.JS + "</script><!--SC_REDUCE_MOTION-->")
                          .replace("<!--SC_IDENTIFY-->", portal_identify_panel.HTML)
-                         .replace("__SC_PAGE_CSS__", portal_page_css.CSS.strip("\n") + portal_identify_panel.CSS)
+                         .replace("__SC_PAGE_CSS__", portal_page_css.CSS.strip("\n") + portal_identify_panel.CSS + portal_mix_project_ui.CSS)
                          .replace("__SC_RELOAD_WHEN_BACK__", portal_update_reload.SCRIPT)
                          .replace("/*TOKENS*/", design_tokens.css() + ui_tokens.web_css())
                          .replace("__SC_SETTINGS_NAV__", settings_catalog.settings_jump_html())
@@ -3100,6 +3102,7 @@ def _page_template() -> str:
                          .replace("__SC_OPEN_LOCAL__", portal_open_local.panel_html())
                          .replace("<!--SC_REDUCE_MOTION-->", portal_reduce_motion.panel_html())
                          .replace("__SC_ROOM_NAV__", ui_tokens.web_room_nav_html())
+                         .replace("__SC_PROJECT_PANEL__", portal_mix_project_ui.HTML)
                          .replace("__SC_ROOM_GLANCE__", ui_tokens.web_glance_html())
                          .replace("__SC_TAGLINE__", smoothcast_assets.TAGLINE)
                          .replace("__SC_BOOT_SCENE__", portal_brand_scene.city_svg("boot"))
