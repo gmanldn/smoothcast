@@ -139,3 +139,37 @@ def test_missing_baseline_is_not_a_clean_delta(history):
     head = _commit(root, {delta.BASELINE_PATH: None})
     with pytest.raises(subprocess.CalledProcessError):
         delta.check_delta(root, base, head)
+
+
+def test_top_level_helper_is_checked_but_nested_helper_is_out_of_scope(history):
+    root, base = history
+    head = _commit(root, {
+        "tests/portal_helper.py": "def test_weak():\n    pass\n",
+        "tests/nested/test_nested.py": "def test_weak():\n    pass\n",
+    })
+    assert [(f.path, f.rule) for f in delta.check_delta(root, base, head)] == [
+        ("tests/portal_helper.py", "no-assertion"),
+    ]
+
+
+def test_rule_change_checks_unchanged_python_inventory(history):
+    root, _ = history
+    base = _commit(root, {
+        "scripts/ci/weak_test_guard.py": "# previous checker\n",
+        "tests/portal_helper.py": "def test_weak():\n    pass\n",
+        "tests/nested/test_nested.py": "def test_weak():\n    pass\n",
+    })
+    # Only policy changes, not test source. Existing unbaselined weak files
+    # must be reconsidered under the current checker.
+    head = _commit(root, {"scripts/ci/weak_test_guard.py": "# revised checker\n"})
+    assert [(f.path, f.rule) for f in delta.check_delta(root, base, head)] == [
+        ("tests/portal_helper.py", "no-assertion"),
+        ("tests/test_deleted.py", "no-assertion"),
+        ("tests/test_untouched.py", "no-assertion"),
+    ]
+    fixed = _commit(root, {
+        "tests/portal_helper.py": "def test_weak(x):\n    assert x == 2\n",
+        "tests/test_deleted.py": None,
+        "tests/test_untouched.py": "def test_untouched(x):\n    assert x == 2\n",
+    })
+    assert delta.check_delta(root, base, fixed) == []
