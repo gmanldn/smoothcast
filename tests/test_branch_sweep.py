@@ -62,6 +62,19 @@ def verdicts(work: Path, **kw) -> dict[str, bs.Verdict]:
     return {v.branch: v for v in bs.sweep(str(work), **kw)}
 
 
+def test_remote_default_branch_symref_is_not_misreported_as_a_branch(world):
+    git(world, "fetch", "-q", "origin")
+    git(world, "remote", "set-head", "origin", "develop")
+
+    heads = bs.remote_heads(str(world))
+
+    assert "origin" not in heads
+    assert heads["HEAD"] == git(world, "rev-parse", "refs/remotes/origin/develop")
+    got = {v.branch: v for v in bs.sweep(str(world))}
+    assert got["HEAD"].kind == "protected"
+    assert bs.delete(str(world), list(got.values()), apply=True) == []
+
+
 def test_merged_branch_is_delete_safe(world):
     branch(world, "sc/issue-1-a", ("a.txt", "1", "feat a"))
     git(world, "merge", "-q", "--ff-only", "sc/issue-1-a")
