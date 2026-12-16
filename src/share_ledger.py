@@ -148,7 +148,7 @@ class ShareLedger:
                 "participant": _text(participant, 128),
                 "storage_only": bool(storage_only),
                 "source_digest": source_digest if re.fullmatch(r"[0-9a-f]{64}", source_digest or "") else "",
-                "storage_upload_id": upload_id if storage_only else "",
+                "storage_upload_id": upload_id if storage_only else "", "issued_to": [],
                 "peer_received": False, "verified_stat": None,
                 "started_at": now, "updated_at": now, "asked_by": "", "asked_at": 0.0}
             self._save()
@@ -251,6 +251,11 @@ class ShareLedger:
         """Return a durable, unguessable bearer token for one completed pool entry."""
         import share_ledger_transfer
         return share_ledger_transfer.share_token(self, upload_id)
+
+    def record_share_recipient(self, upload_id: str, node_id: str) -> bool:
+        """Persist a potential recipient before issuing a room-media ticket."""
+        import share_ledger_transfer
+        return share_ledger_transfer.record_recipient(self, upload_id, node_id)
 
     def resolve_share(self, token: str) -> str | None:
         """Resolve only an exact bearer token; public callers never see the upload id."""

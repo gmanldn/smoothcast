@@ -208,6 +208,20 @@ def test_share_tokens_survive_restart_and_revoke_with_entry(ledger, tmp_path):
     assert restored.resolve_share(token) is None
 
 
+def test_potential_share_recipients_are_bounded_and_durable(ledger, tmp_path, monkeypatch):
+    ledger.note_started("upload", "archive.tar", 10, storage_only=True)
+    ledger.note_complete("upload")
+    recipients = [f"{index:032x}" for index in range(64)]
+    for node in recipients:
+        assert ledger.record_share_recipient("upload", node)
+    assert ledger.record_share_recipient("upload", recipients[0])  # idempotent at capacity
+    assert not ledger.record_share_recipient("upload", "f" * 31)
+    assert not ledger.record_share_recipient("upload", "f" * 32)
+
+    restored = ShareLedger(tmp_path, clock=Clock())
+    assert restored.entries()[0]["issued_to"] == recipients
+
+
 def test_not_local_share_keeps_only_identity_and_link_across_restart(ledger, tmp_path):
     digest = "a" * 64
     upload_id = ledger.note_not_local("large.bin", 987654321, digest, "Ann", "p1")
