@@ -24,6 +24,17 @@ ROLE_STATE = """() => {
 }"""
 
 
+def _error_sink(errors):
+    """Playwright inspects handler arity, so bind via a closure, not lambda defaults."""
+    return lambda error: errors.append(str(error))
+
+
+def _same_origin_only(origin):
+    """Route handler: allow only requests to ``origin``; closure keeps arity at one."""
+    return lambda route: (route.continue_() if route.request.url.startswith(origin + "/")
+                          else route.abort())
+
+
 def scenarios():
     return tuple((width, height, theme, role,
                   f"web-{width}x{height}-{theme}-audioPanel-{role}")
@@ -52,8 +63,8 @@ def capture(browser, rig, out, freeze_css):
             try:
                 page = ctx.new_page()
                 errors = []
-                page.on("pageerror", lambda error, errors=errors: errors.append(str(error)))
-                page.route("**/*", lambda route, origin=origin: route.continue_() if route.request.url.startswith(origin + "/") else route.abort())
+                page.on("pageerror", _error_sink(errors))
+                page.route("**/*", _same_origin_only(origin))
                 page.goto(origin + "/", wait_until="domcontentloaded")
                 page.locator("#name").fill("Reference " + role)
                 page.locator("#loginForm button").click()
