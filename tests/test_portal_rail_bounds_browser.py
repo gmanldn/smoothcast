@@ -56,7 +56,8 @@ def room_page(browser):
 
 @pytest.mark.parametrize("width,height", [(1672, 941), (1280, 720)])
 def test_wide_rail_is_136px_column_beside_the_pane(room_page, width, height):
-    seen = room_page(width, height).evaluate(MEASURE)
+    page = room_page(width, height)
+    seen = page.evaluate(MEASURE)
     nav, bar, pane = seen["nav"], seen["bar"], seen["pane"]
     assert seen["position"] == "fixed" and abs(nav["width"] - 136) <= 1, seen
     assert abs(bar["height"] - 55) <= 2, seen
@@ -64,9 +65,27 @@ def test_wide_rail_is_136px_column_beside_the_pane(room_page, width, height):
     assert pane["left"] >= nav["right"] - 1, seen
     assert seen["links"] >= 8 and seen["hidden"] == 0 and seen["sideways"] <= 0, seen
 
+    toggle = page.locator("#roomRailToggle")
+    assert toggle.get_attribute("aria-expanded") == "true"
+    toggle.click()
+    collapsed = page.evaluate(MEASURE)
+    assert collapsed["position"] == "fixed" and abs(collapsed["nav"]["width"] - 56) <= 1, collapsed
+    assert collapsed["pane"]["left"] >= collapsed["nav"]["right"] - 1, collapsed
+    assert collapsed["links"] == seen["links"] and collapsed["hidden"] == 0, collapsed
+    assert collapsed["sideways"] <= 0, collapsed
+    assert toggle.get_attribute("aria-expanded") == "false"
+    assert toggle.get_attribute("aria-label") == "Expand navigation rail"
+
+    toggle.click()
+    restored = page.evaluate(MEASURE)
+    assert abs(restored["nav"]["width"] - 136) <= 1, restored
+    assert toggle.get_attribute("aria-expanded") == "true"
+
 
 @pytest.mark.parametrize("width,height", [(768, 1024), (320, 640)])
 def test_narrow_widths_keep_every_link_without_sideways_scroll(room_page, width, height):
-    seen = room_page(width, height).evaluate(MEASURE)
+    page = room_page(width, height)
+    seen = page.evaluate(MEASURE)
     assert seen["position"] != "fixed" and seen["sideways"] <= 0, seen
     assert seen["links"] >= 8 and seen["hidden"] == 0, seen
+    assert page.locator("#roomRailToggle").is_hidden()
