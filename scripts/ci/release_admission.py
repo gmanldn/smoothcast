@@ -12,8 +12,7 @@ import re
 import subprocess
 import time
 
-from check_release_authority import release_tag_for
-from release_reconciliation import ReconciliationError, SHA, verify_structure
+from release_reconciliation import ReconciliationError, SHA, reconciliation_tag, verify_structure
 
 LEASE_REF = "refs/sc-integration/lease"
 MIN_BUDGET = 45
@@ -74,7 +73,7 @@ def verify_admission(repo, base, head, branch, raw, *, parse_version, clock=time
             raise ReconciliationError("release admission Git observation incomplete") from exc
 
     candidate, tag_object, lease_sha = (receipt[k] for k in ("candidate", "tag_object", "lease_sha"))
-    tag_name = release_tag_for(branch, base)
+    tag_name = reconciliation_tag(branch, base)
     tag = "refs/tags/" + tag_name
     expected = {"refs/heads/develop": base, "refs/heads/" + branch: head,
                 tag: tag_object, tag + "^{}": candidate, LEASE_REF: lease_sha}
