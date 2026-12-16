@@ -346,3 +346,31 @@ def test_peak_ticks_are_measured_per_channel_with_independent_holds():
     assert meter.payload(now=2.0)["peak_l"] == -24.0       # L hold (t=0) expired
     assert meter.payload(now=2.0)["peak_r"] == -9.0        # R hold restarted at t=0.5
     assert meter.payload(now=0.6)["clip"] is False
+
+
+def test_unanalysed_seek_withdraws_old_meter_and_latches_until_fresh_window():
+    levels = live_levels.Levels(monitor_factory=_FakeMonitor)
+    assert levels.start("fixture.mkv", [])
+    monitor = levels._sampler.monitor
+    monitor.sample = _sample(-3, -4, peak=-0.1)
+    assert levels.payload(1, now=0)["clip"] is True
+    monitor.sample = None
+    assert levels.payload(90, now=0.1) is None
+    assert levels.resting(now=0.2) is None
+    monitor.sample = _sample(-40, -50, peak=-20)
+    fresh = levels.payload(90, now=0.3)
+    assert (fresh["l"], fresh["r"], fresh["peak_l"], fresh["clip"]) == (-40, -50, -20, False)
+    assert monitor.sample_calls == [1, 90, 90]
+
+
+def test_invalid_playhead_never_samples_or_republishes_old_window():
+    levels = live_levels.Levels(monitor_factory=_FakeMonitor)
+    assert levels.start("fixture.mkv", [])
+    monitor = levels._sampler.monitor
+    monitor.sample = _sample(-8, -9)
+    for invalid in (None, True, "2", -1, float("nan"), float("inf"), float("-inf"), 10**400):
+        assert levels.payload(2, now=0)["l"] == -8
+        calls = monitor.sample_calls.copy()
+        assert levels.payload(invalid, now=0.1) is None
+        assert monitor.sample_calls == calls
+    assert levels.payload(3, now=0.2)["l"] == -8

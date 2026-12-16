@@ -50,8 +50,10 @@ EARLY_WARNING_TESTS = tuple("tests/" + name for name in (
     # #7598: host identity and same-origin recovery, without a network.
     "test_ring1_host_identity.py",
     # #5067: local media handover must preserve the current clock and intent.
-    "test_local_soundtrack_switch_5030.py"))
-MAX_EARLY_WARNING_TESTS = 33
+    "test_local_soundtrack_switch_5030.py",
+    # #6226: measured output, peak and clip state must follow the current window.
+    "test_live_levels.py"))
+MAX_EARLY_WARNING_TESTS = 34
 REQUIRED_HOSTED_CHECKS = ("Fresh develop and release identity",)
 REQUIRED_CHECK_MAX_MINUTES = 5
 _PROMOTION_WORDS = ("qualify", "promot", "reserv", "ci_blocked")
