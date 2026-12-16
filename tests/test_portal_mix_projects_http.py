@@ -27,11 +27,17 @@ def test_mix_project_route_enforces_session_csrf_and_host_authority(tmp_path, mo
         assert post({"op": "list"})[0] in (401, 403)  # no session or token
         assert post({"op": "list"}, host, "wrong")[0] == 403  # CSRF
         assert post({"op": "create", "name": "Night"}, guest, guest_csrf) == (403, {"ok": False, "error": "host_only"})
-        status, body = post({"op": "create", "name": "Night", "media": ["m1"],
+        status, body = post({"op": "create", "name": "Night", "media": ["m1", "missing"],
                              "mix": {"audio": "original"},
                              "subtitle": {"subs": "auto"}}, host, host_csrf)
         assert status == 200 and body["project"]["name"] == "Night"
         pid = body["project"]["id"]
+        rig.server.status_snapshot = lambda: {"queue": [{"id": "m1"}, {"id": "m2"}, {"id": None}]}
+        status, body = post({"op": "get", "id": pid}, guest, guest_csrf)
+        assert status == 200 and body["media"] == {"present": ["m1"], "missing": ["missing"]}
+        rig.server.status_snapshot = lambda: None
+        status, body = post({"op": "get", "id": pid}, guest, guest_csrf)
+        assert status == 200 and "media" not in body  # unknown availability is not reported as missing
         status, body = post({"op": "list"}, guest, guest_csrf)  # guests may read
         assert status == 200 and body["current"] == pid
         status, body = post({"op": "save", "id": pid, "base_revision": 1, "media": ["m2"],
