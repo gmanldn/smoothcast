@@ -1,4 +1,4 @@
-# SmoothCast — agent essentials
+# SmoothCast — agent essentials / GitHub Issues
 
 Python 3.10+, Cast/DLNA. `python3 scripts/agent_context.py route <task-or-path>`.
 [Guide](docs/agents/README.md) · [GitHub Issues](docs/ISSUES.md) ·
@@ -9,7 +9,7 @@ Python 3.10+, Cast/DLNA. `python3 scripts/agent_context.py route <task-or-path>`
 Ring2 affected integration/browser, Ring3 runner snapshot qualification.
 Pause failing snapshots only; fix on develop, add earliest feasible regression;
 retain higher-ring tests.
-Only passed runner snapshots certify candidates; owner-authorised runner
+Only passed runner snapshots certify candidates; owner-directed
 `promote.py` cuts MINOR. Legacy latch, `test` and hosted CI are evidence only.
 
 ## Transport and lifecycle (P0)
