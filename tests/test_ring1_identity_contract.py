@@ -266,3 +266,43 @@ def test_promotion_mailbox_depth_failure_isolated(tmp_path, monkeypatch, stage):
         box.claim(bad_id)
     assert not (directory / (bad_id + ".claim.json")).exists()
     assert box.claim(request["request_id"]) == request
+
+
+@pytest.mark.parametrize("message", [
+    "not json", "null", '[]', '[["holder","host-a:1"],["expires",0]]',
+    '{"holder":"host-a:1","expires":"0"}',
+    '{"holder":"host-a:1","expires":false}',
+    '{"holder":"host-a:1","expires":0.5}',
+    '{"holder":"host-a:1","expires":-1}',
+    '{"holder":"host-a:1","expires":9223372036854775808}',
+    '{"holder":"host-a:1","holder":"host-b:2","expires":0}',
+    '{"holder":"host-a:1","expires":1000,"expires":0}',
+    '{"holder":"","expires":0}',
+    '{"holder":"host a","expires":0}',
+    '{"holder":7,"expires":0}',
+    '{"holder":"host-a:1","expires":0,"extra":1}',
+    '{"holder":"host-a:1"}',
+    "[" * 2000 + "]" * 2000,
+])
+def test_malformed_lease_cannot_authorise_mutation(monkeypatch, message):
+    def git(*args, **kwargs):
+        if args[0] == "ls-remote":
+            return f"{SHA}\t{q.LEASE_REF}"
+        if args[0] == "show":
+            return message
+        pytest.fail(f"unexpected lease mutation: {args}")
+
+    monkeypatch.setattr(q, "git", git)
+    assert q.lease_read() == (SHA, None)
+    assert not q.lease_acquire("host-b:2", now=1000)
+    q.lease_release("host-a:1", now=1000)
+    with pytest.raises(q.LeaseLost):
+        q.lease_transfer("host-a:1", "promotion:request", SHA, now=1000)
+
+
+@pytest.mark.parametrize("expires", [0, 999, 1120])
+def test_canonical_lease_record_retains_exact_expiry(expires):
+    import json
+
+    data = {"holder": "host-a:1", "expires": expires}
+    assert q._parse_lease_record(json.dumps(data)) == data
