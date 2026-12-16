@@ -230,7 +230,7 @@ if(recoverUnstartedCast({status:409}))throw Error("queue-only intent reset");
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node.js unavailable")
 def test_home_queue_shortcut_clears_cast_intent_without_touching_active_transfer():
     start = "function chooseQueueUpload(){"
-    helper = start + SOURCE.split(start, 1)[1].split('$("openUploadEntry").addEventListener', 1)[0]
+    helper = start + SOURCE.split(start, 1)[1].split('$("queueAddNext")?.addEventListener', 1)[0]
     start = "function quickCastDestinationCopy(receiver){"
     helper += start + SOURCE.split(start, 1)[1].split("function renderQueueDestination", 1)[0]
     scenario = r"""
