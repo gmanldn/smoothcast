@@ -281,6 +281,10 @@ def score(issue: dict, files: set[str], hot: set[str], me_claim: bool, slices: i
     why.append(tier or ("untiered release P0" if release_p0 else "untiered"))
     total += PRIORITY_SCORE.get(issue["priority"], 10)
     why.append(issue["priority"])
+    bonus, reason = agent_dispatch.convergence_bonus(labels)
+    if bonus:
+        total += bonus
+        why.append(reason)
     if "agent-ready" in labels:
         total += 60
         why.append("agent-ready")

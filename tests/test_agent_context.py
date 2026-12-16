@@ -88,6 +88,26 @@ def _root_policy_problems(text):
 
 
 class AgentContextTests(unittest.TestCase):
+    def test_release_convergence_policy_matrix(self):
+        with mock.patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
+            import agent_dispatch
+        cases = (
+            ({"P0", "release-2.8.0", "CI_BLOCKED"}, (400, "2.8 qualification blocker")),
+            ({"P0", "2.8-must-ship", "CI_BLOCKED"}, (400, "2.8 qualification blocker")),
+            ({"P0", "release-2.8.0", "regression"}, (200, "2.8 release-critical defect")),
+            ({"P0", "release-2.8.0", "bug"}, (200, "2.8 release-critical defect")),
+            ({"P0", "release-2.8.0", "release-blocker"}, (200, "2.8 release-critical defect")),
+            ({"P0", "release-2.8.0", "CI2", "enhancement"}, (0, "")),
+            ({"P0", "release-2.9.0", "CI_BLOCKED"}, (0, "")),
+            ({"P1", "release-2.8.0", "CI_BLOCKED"}, (0, "")),
+            ({"P0", "CI_BLOCKED"}, (0, "")),
+            (set(), (0, "")),
+        )
+        for labels, expected in cases:
+            with self.subTest(labels=labels):
+                self.assertEqual(agent_dispatch.convergence_bonus(labels), expected)
+
+
     def test_first_read_policy_category_survives_compression(self):
         root = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
         self.assertEqual(_root_policy_problems(root), [])
