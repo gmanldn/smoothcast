@@ -58,7 +58,8 @@ def test_native_launch_timeout_and_cancellation_never_claim_playback():
     def wait(seconds):
         now[0] += seconds
         return False
-    send = lambda cast, video: sent.append((cast, video))
+    def send(cast, video):
+        sent.append((cast, video))
     assert yt.launch("tv", VIDEO, lambda: status(video=OTHER), event,
                      send=send, clock=lambda: now[0], wait=wait) is None
     assert now[0] == yt.CONFIRM_SECONDS and sent == [("tv", VIDEO)]

@@ -88,6 +88,7 @@ class CastReceiverPort:
         self._loaded_media: streamer.MediaInfo | None = None
         self._youtube_item: str | None = None
         self._youtube_session: tuple[str, str, str] | None = None
+        self._native_unconfirmed = False
         self.clock = headless_position.StreamClock()  # source position of the current stream
         self._lock = threading.RLock()
         self._loaded = threading.Event()  # clear while an accepted play is still loading
@@ -213,6 +214,7 @@ class CastReceiverPort:
             replaced, self._metrics = self._metrics, None
             self._loaded_media = None
             self._youtube_item = self._youtube_session = None
+            self._native_unconfirmed = False
             self.clock.clear()
         self._finish_metrics(replaced, "replaced")
         if previous is not None:
@@ -264,7 +266,11 @@ class CastReceiverPort:
             if cancel is not None and cancel.is_set():
                 return False
             self.retire()  # retire the local HLS generation; never STOP another app
-            read = lambda: self._own_backend("info")(device, timeout=2)
+            self._native_unconfirmed = True
+
+            def read():
+                return self._own_backend("info")(device, timeout=2)
+
             info = native_youtube.launch(self._cast, video, read, cancel)
             if info is None or (cancel is not None and cancel.is_set()):
                 return False
@@ -281,6 +287,7 @@ class CastReceiverPort:
             runtime = float(duration) if type(duration) in (int, float) and math.isfinite(duration) else 0.0
             with self._lock:
                 self._youtube_item, self._youtube_session = media, identity
+                self._native_unconfirmed = False
                 self.clock.start(0.0, runtime)
                 self.clock.observe(info, True)
                 if start > 0:
@@ -304,6 +311,8 @@ class CastReceiverPort:
     def _command(self, *args: str) -> bool:
         # A timeout is not permission to send to an unsettled receiver.
         if not self._loaded.wait(LOAD_SETTLE_TIMEOUT) or not self._device:
+            return False
+        if self._native_unconfirmed and args[0] in {"play", "pause", "seek", "stop"}:
             return False
         if self._youtube_session is not None and args[0] in {"play", "pause", "seek", "stop"}:
             info = self._own_backend("info")(self._device, timeout=2)
@@ -456,6 +465,8 @@ class CastReceiverPort:
     def stop(self) -> bool:
         if not self.wait_loaded():
             return False  # never clear a session while its LOAD is still preparing
+        if self._native_unconfirmed:
+            return False  # no acknowledged ownership, never send a blind STOP
         if self._youtube_session is not None:
             ok = self._command("stop")
             if ok:
