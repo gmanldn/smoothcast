@@ -20,7 +20,8 @@ JARGON = re.compile(r"\breceivers?\b", re.IGNORECASE)
 
 # Server modules whose string literals reach guests as reply text, 409 reasons or cast feedback.
 SERVER_MODULES = ("cast_path.py", "portal_host_ops.py", "portal_cast_upload.py",
-                  "portal_commands.py", "cast_portal_queue.py", "headless_portal_ops.py")
+                  "portal_commands.py", "cast_portal_queue.py", "headless_portal_ops.py",
+                  "headless_portal_youtube.py")
 
 # Script literals that may keep the word, with the reason.
 SCRIPT_ALLOWED = {
