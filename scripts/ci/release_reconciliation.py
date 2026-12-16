@@ -5,6 +5,7 @@ qualification, remote refs or lease ownership. Never use it alone to admit a PR.
 """
 from __future__ import annotations
 
+import ast
 import re
 import subprocess
 
@@ -14,6 +15,27 @@ SHA = re.compile(r"[0-9a-f]{40}")
 
 class ReconciliationError(ValueError):
     """The proposed release history or tree is not the expected reconciliation."""
+
+
+def _identity_neutral_source(source):
+    """Mask only literal, top-level shipment identity values, never executable edits."""
+    lines = source.splitlines(keepends=True)
+    seen = set()
+    for node in ast.parse(source).body:
+        if not isinstance(node, ast.Assign) or len(node.targets) != 1:
+            continue
+        target = node.targets[0]
+        if not isinstance(target, ast.Name) or target.id not in {"MAJOR", "MINOR", "PATCH", "BUILD_ALLOCATION"}:
+            continue
+        if target.id in seen:
+            raise ReconciliationError("ambiguous version identity assignment")
+        seen.add(target.id)
+        if node.lineno != node.end_lineno or not isinstance(node.value, ast.Constant):
+            continue
+        literal = r'"[0-9a-f]{40}"' if target.id == "BUILD_ALLOCATION" else r"[0-9]+"
+        pattern = rf"^({target.id}[ \t]*=[ \t]*){literal}([ \t]*)(\n?)$"
+        lines[node.lineno - 1] = re.sub(pattern, r"\g<1><identity>\g<2>\g<3>", lines[node.lineno - 1])
+    return "".join(lines)
 
 
 def verify_structure(repo, base, candidate, head, branch, *, parse_version):
@@ -62,6 +84,8 @@ def verify_structure(repo, base, candidate, head, branch, *, parse_version):
     if read("diff", "--no-ext-diff", "--quiet", tree, merge, "--", ".", f":(exclude){VERSION}", codes=(0, 1)).returncode:
         raise ReconciliationError("merge changes non-version content beyond expected merge")
     # Match the runner's version-file policy without permitting unrelated edits.
+    if result.returncode and _identity_neutral_source(source(base)) != _identity_neutral_source(source(candidate)):
+        raise ReconciliationError("version conflict includes nonidentity source changes")
     resolved = candidate if result.returncode else tree
     expected = source(resolved)
     modes = [read("ls-tree", rev, "--", VERSION).stdout.split()[:2]
@@ -79,6 +103,9 @@ def verify_structure(repo, base, candidate, head, branch, *, parse_version):
         raise ReconciliationError("PATCH changes more than the numeric release increment")
     if read("diff", "--no-ext-diff", "--name-only", "-z", merge, head).stdout != VERSION.encode() + b"\0":
         raise ReconciliationError("PATCH must change only the version file")
+    stamps = [int(read("show", "-s", "--format=%ct", rev).stdout) for rev in (base, candidate, merge, head)]
+    if stamps[2] < max(stamps[:2]) or stamps[3] < stamps[2]:
+        raise ReconciliationError("release reconciliation timestamp regressed")
     return merge
 
 
