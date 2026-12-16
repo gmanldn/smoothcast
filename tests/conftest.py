@@ -252,6 +252,48 @@ def _never_touch_real_runtime_dir():
 _REAL_FFMPEG_PROBE_MODULES = {"test_ffmpeg_version_guard", "test_streamer_startup_window"}
 
 
+def leak_snapshot() -> tuple[frozenset[str], dict[str, str]]:
+    """Live non-daemon thread names plus the environment, for the opt-in leak check."""
+    import threading
+    return (frozenset(t.name for t in threading.enumerate() if not t.daemon and t.is_alive()),
+            dict(os.environ))
+
+
+def leak_report(before, after) -> list[str]:
+    """Human-readable leaks between two ``leak_snapshot()`` results."""
+    threads = sorted(after[0] - before[0])
+    env = sorted(k for k in set(before[1]) | set(after[1]) if before[1].get(k) != after[1].get(k))
+    return ([f"thread still running: {name}" for name in threads]
+            + [f"environment variable changed: {name}" for name in env])
+
+
+_LEAKS: list[str] = []
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_protocol(item, nextitem):
+    """Opt in with SMOOTHCAST_LEAK_CHECK=1: name the test that leaks threads or env vars.
+
+    Solo-pass / suite-fail order bugs come from state one test leaves for the next; this
+    measures around the whole test, fixtures' teardown included, so it names the polluter
+    rather than the victim. Off by default (#7692).
+    """
+    if os.environ.get("SMOOTHCAST_LEAK_CHECK") != "1":
+        yield
+        return
+    before = leak_snapshot()
+    yield
+    leaks = leak_report(before, leak_snapshot())
+    if leaks:
+        _LEAKS.append(f"{item.nodeid}: " + "; ".join(leaks))
+
+
+def pytest_sessionfinish(session, exitstatus):
+    if _LEAKS:
+        print("\nLEAK CHECK: " + "\n  ".join(["tests leaked state"] + _LEAKS), file=sys.stderr)
+        session.exitstatus = 1
+
+
 @pytest.fixture(autouse=True)
 def _no_real_owner_checkout_sync(monkeypatch):
     """Lifecycle tests must never fast-forward the developer's real checkout (#2961)."""
