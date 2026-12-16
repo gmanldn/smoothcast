@@ -12,6 +12,8 @@ np = pytest.importorskip("numpy")  # absent on the portable CI images
 FFMPEG = shutil.which("ffmpeg")
 RATE, WIDTH, HEIGHT = 16000, 320, 180
 MARKERS = (1, 3, 5, 7)
+# These source onsets lie on the output frame grid at both 25/50 fps and 1x/2x.
+ALIGNED_MARKERS = (0.96, 2.96, 4.96, 6.96)
 
 
 def ffmpeg(folder, *args):
@@ -22,17 +24,31 @@ def ffmpeg(folder, *args):
 
 @pytest.fixture(scope="module", params=(25, 50))
 def sync_media(tmp_path_factory, request):
-    fps = request.param
+    return build_sync_media(tmp_path_factory, request.param, MARKERS)
+
+
+@pytest.fixture(scope="module", params=(25, 50))
+def aligned_sync_media(tmp_path_factory, request):
+    return build_sync_media(tmp_path_factory, request.param, ALIGNED_MARKERS)
+
+
+def cue_timestamp(seconds):
+    millis = round(seconds * 1000)
+    whole, fraction = divmod(millis, 1000)
+    return f"00:00:{whole:02d},{fraction:03d}"
+
+
+def build_sync_media(tmp_path_factory, fps, markers):
     if not FFMPEG:
         pytest.skip("FFmpeg is required")
     filters = ffmpeg(tmp_path_factory.getbasetemp(), "-filters")
     if b" subtitles " not in filters:
         pytest.skip("FFmpeg with libass is required")
     folder = tmp_path_factory.mktemp("sync-markers")
-    active = "+".join(f"gte(t,{t})*lt(t,{t + .4})" for t in MARKERS)
+    active = "+".join(f"gte(t,{t})*lt(t,{t + .4})" for t in markers)
     (folder / "cue.srt").write_text("\n\n".join(
-        f"{i}\n00:00:0{t},000 --> 00:00:0{t},400\nSYNC"
-        for i, t in enumerate(MARKERS, 1)) + "\n", encoding="utf-8")
+        f"{i}\n{cue_timestamp(t)} --> {cue_timestamp(t + .4)}\nSYNC"
+        for i, t in enumerate(markers, 1)) + "\n", encoding="utf-8")
     ffmpeg(folder, "-f", "lavfi", "-i",
            f"color=black:s={WIDTH}x{HEIGHT}:r={fps}:d=8,"
            f"drawbox=x=0:y=0:w=80:h=40:color=white:t=fill:enable='{active}'",
@@ -135,3 +151,18 @@ def test_signed_delay_domains_after_seek_and_speed_change(sync_media, fast_seek_
         np.testing.assert_array_equal(sound, base_sound)
         np.testing.assert_allclose(cues - base_cues, cue_ms / 2000,
                                    atol=1 / fps + 1e-8, rtol=0)
+
+
+@pytest.mark.parametrize("seek,speed", [(0, 1), (2, 1), (0, 2), (2, 2)])
+def test_frame_aligned_decoded_markers_meet_strict_av_budget(aligned_sync_media, seek, speed):
+    """Remove fixture phase ambiguity without weakening the off-grid oracle."""
+    folder, fps = aligned_sync_media
+    expected = np.asarray([(t - seek) / speed for t in ALIGNED_MARKERS if t >= seek])
+    # Prove the marker design is aligned before measuring the actual decoded output.
+    np.testing.assert_allclose(expected * fps, np.round(expected * fps), atol=1e-8, rtol=0)
+    picture, sound, cues = measure(folder, fps, seek, speed, 0, 0)
+    assert len(picture) == len(sound) == len(cues) == len(expected)
+    np.testing.assert_allclose(picture, expected, atol=1e-8, rtol=0)
+    np.testing.assert_allclose(sound, expected, atol=.04 + 1e-8, rtol=0)
+    np.testing.assert_allclose(sound, picture, atol=.04 + 1e-8, rtol=0)
+    np.testing.assert_allclose(cues, picture, atol=.1, rtol=0)
