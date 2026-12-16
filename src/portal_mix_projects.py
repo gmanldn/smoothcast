@@ -2,13 +2,13 @@
 
 One pure function maps a decoded request onto ``MixProjects`` and returns
 ``(http_status, body)``. Reads are open to any joined session; changes are
-host-only because a project is room-level state. Stale saves are a typed 409
-and a failed write is a typed 503, so the UI never shows ``saved`` for either.
-Route, schema and UI wiring land in later slices.
+host-only because a project is room-level state. Stale writes are a typed 409
+and failed saves are a typed 503, so the UI never shows ``saved`` for either.
+The HTTP adapter injects the host-settings writer for ``apply``.
 """
 from __future__ import annotations
 
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 
 from pathlib import Path
 
@@ -30,7 +30,7 @@ def shared_store() -> MixProjects:
         _STORE[key] = MixProjects(path)
     return _STORE[key]
 
-_WRITES = {"create", "save", "rename", "switch"}
+_WRITES = {"create", "save", "rename", "switch", "apply"}
 _STATUS = {"saved": 200, "conflict": 409, "refused": 409, "missing": 404, "failed": 503}
 
 
@@ -62,7 +62,9 @@ def _report(result: dict[str, Any]) -> tuple[int, dict[str, Any]]:
 
 
 def handle(store: MixProjects, payload: object, *, host: bool,
-           available: Iterable[str] | None = None) -> tuple[int, dict[str, Any]]:
+           available: Iterable[str] | None = None,
+           apply_choices: Callable[[dict[str, Any]], object] | None = None
+           ) -> tuple[int, dict[str, Any]]:
     if not isinstance(payload, dict) or not isinstance(payload.get("op"), str):
         return _fail(400, "bad_request")
     op = payload["op"]
@@ -89,6 +91,22 @@ def handle(store: MixProjects, payload: object, *, host: bool,
             return _report(store.rename(_text(payload, "id"), _revision(payload), payload.get("name")))
         if op == "switch":
             return _report(store.switch(_text(payload, "id")))
+        if op == "apply":
+            project = store.get(_text(payload, "id"))
+            if project is None:
+                return _fail(404, "missing")
+            revision = _revision(payload)
+            if project["revision"] != revision:
+                return _fail(409, "conflict")
+            if apply_choices is None:
+                return _fail(503, "unavailable")
+            settings = apply_choices({
+                "mix": project.get("mix", {}),
+                "subtitle": project.get("subtitle", {}),
+            })
+            if not isinstance(settings, dict):
+                return _fail(503, "unavailable")
+            return 200, {"ok": True, "revision": revision, "settings": settings}
     except ProjectError as exc:
         return _fail(400, exc.code)
     return _fail(400, "unknown_op")

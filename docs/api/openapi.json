@@ -358,7 +358,8 @@
               "create",
               "save",
               "rename",
-              "switch"
+              "switch",
+              "apply"
             ]
           },
           "presentation": {
@@ -1898,7 +1899,7 @@
             "csrf": []
           }
         ],
-        "summary": "Named mix projects: list and get for any member; create, save, rename and switch from the host computer only",
+        "summary": "Named mix projects: list and get for any member; create, save, rename, switch and apply host choices from the host computer only",
         "tags": [
           "room"
         ]
