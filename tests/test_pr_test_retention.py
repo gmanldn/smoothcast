@@ -303,6 +303,80 @@ def test_published_reconciliation_handoff(tmp_path, case):
             verify()
 
 
+@pytest.mark.parametrize("case", ["valid", "stale-branch", "wrong-tag", "wrong-candidate",
+                                  "lightweight-tag", "non-version-conflict", "wrong-branch"])
+def test_reconstruct_tagged_release_preserves_refs_and_newer_develop(tmp_path, case):
+    from reconstruct_release import reconstruct
+
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=tmp_path, text=True).strip()
+
+    git("init", "-q")
+    git("config", "user.name", "Fixture")
+    git("config", "user.email", "fixture@example.invalid")
+    version = tmp_path / "src/version.py"
+    version.parent.mkdir()
+    shared = tmp_path / "shared.txt"
+    shared.write_text("base\n", encoding="utf-8")
+
+    def commit(minor, patch):
+        version.write_text(f"MAJOR = 2\nMINOR = {minor}\nPATCH = {patch}\n", encoding="utf-8")
+        git("add", "-A")
+        git("commit", "-qm", "fixture")
+        return git("rev-parse", "HEAD")
+
+    original = commit(7, 100)
+    git("checkout", "-qb", "candidate")
+    (tmp_path / "qualified.txt").write_text("qualified\n", encoding="utf-8")
+    if case == "non-version-conflict":
+        shared.write_text("candidate\n", encoding="utf-8")
+    candidate = commit(8, 0)
+    if case == "lightweight-tag":
+        git("tag", "v2.8.0", candidate)
+    else:
+        git("tag", "-a", "v2.8.0", original if case == "wrong-tag" else candidate, "-m", "release")
+    tag_object = git("rev-parse", "refs/tags/v2.8.0")
+    if case == "stale-branch":
+        git("checkout", "-qb", "release/v2.8.0", original)
+        git("merge", "--no-ff", "-qm", "old reconciliation", candidate)
+        commit(8, 1)
+    git("checkout", "-qb", "develop", original)
+    (tmp_path / "newer.txt").write_text("newer develop\n", encoding="utf-8")
+    if case == "non-version-conflict":
+        shared.write_text("develop\n", encoding="utf-8")
+    base = commit(7, 101)
+    # An unrelated staged edit and dirty working file must survive byte-for-byte.
+    (tmp_path / "staged.txt").write_text("do not touch\n", encoding="utf-8")
+    git("add", "staged.txt")
+    shared.write_text("dirty worktree\n", encoding="utf-8")
+    refs = git("show-ref")
+    status = git("status", "--porcelain")
+    index = (tmp_path / ".git/index").read_bytes()
+
+    def prepare():
+        return reconstruct(tmp_path, base, original if case == "wrong-candidate" else candidate,
+                           tag_object, "release/v2.9.0" if case == "wrong-branch" else "release/v2.8.0")
+
+    if case in ("valid", "stale-branch"):
+        result = prepare()
+        assert result["published"] is False
+        assert result["candidate"] == candidate and result["base"] == base
+        head = result["head"]
+        assert git("rev-list", "--parents", "-n", "1", head).split() == [head, result["merge"]]
+        assert git("rev-list", "--parents", "-n", "1", result["merge"]).split() == [
+            result["merge"], base, candidate]
+        assert git("show", f"{head}:newer.txt") == "newer develop"
+        assert git("show", f"{head}:qualified.txt") == "qualified"
+        assert parse_fixture_version(git("show", f"{head}:src/version.py")) == (2, 8, 1)
+    else:
+        with pytest.raises(ReconciliationError):
+            prepare()
+    assert git("show-ref") == refs
+    assert git("status", "--porcelain") == status
+    assert (tmp_path / ".git/index").read_bytes() == index
+    assert shared.read_text(encoding="utf-8") == "dirty worktree\n"
+
+
 @pytest.mark.parametrize("case", ["valid", "missing-tag", "lightweight-tag", "wrong-tag", "nested-tag",
                                   "extra-integrated", "extra-reconciliation", "wrong-base", "refreshed-head"])
 def test_integrated_minor_reconciliation(tmp_path, monkeypatch, case):
