@@ -32,8 +32,9 @@ def test_host_shares_and_guest_gets_only_the_granted_view(tmp_path):
 def test_grant_is_capped_at_room_permission_and_dropped_when_member_leaves(tmp_path):
     store, shares, pid = _rig(tmp_path)
     _share(store, shares, pid, payload={"recipients": ["g2"]})
-    got = lambda rooms: ops.handle(store, {"op": "shared_get", "id": pid}, host=False, shares=shares,
-                                   actor="g2", room_permissions=rooms)
+    def got(rooms):
+        return ops.handle(store, {"op": "shared_get", "id": pid}, host=False, shares=shares,
+                          actor="g2", room_permissions=rooms)
     assert got({"g2": "view"})[1]["project"]["permission"] == "view"
     assert got({})[0] == 400  # removed from the room: access gone on the next fetch
 
