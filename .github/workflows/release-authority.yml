@@ -29,27 +29,38 @@ jobs:
           git update-ref --no-deref HEAD "$GITHUB_SHA"
           test "$(git rev-parse --is-shallow-repository)" = false
       - name: Reject unauthorized MINOR or MAJOR bumps
-        shell: bash
+        shell: python
         env:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
           BASE_REPO_ID: ${{ github.event.pull_request.base.repo.id }}
           HEAD_REPO_ID: ${{ github.event.pull_request.head.repo.id }}
         run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-list --parents -n 1 HEAD | wc -w)" = 3
-          BASE_SHA="$(git rev-parse HEAD^1)"
-          test "$(git rev-parse HEAD^2)" = "$HEAD_SHA"
-          # A fork's identically named release branch is not the runner's branch.
-          if [[ "$HEAD_REF" == release/v* ]]; then
-            if ! [[ "$BASE_REPO_ID" =~ ^[1-9][0-9]*$ && "$HEAD_REPO_ID" == "$BASE_REPO_ID" ]]; then
-              echo "Release authority: same repository release branch required" >&2
-              exit 1
-            fi
-          fi
+          import os
+          from pathlib import Path
+          import re
+          import subprocess
+          import sys
+          import tempfile
+
+          def git(*args):
+              return subprocess.check_output(["git", "--no-replace-objects", *args])
+
+          event = os.environ["GITHUB_SHA"]
+          head = os.environ["HEAD_SHA"]
+          ref = os.environ["HEAD_REF"]
+          parents = git("rev-list", "--parents", "-n", "1", "HEAD").decode("ascii").split()
+          if len(parents) != 3 or parents[0] != event or parents[2] != head:
+              sys.exit("Release authority: event merge identity differs")
+          base = parents[1]
+          if ref.startswith("release/v"):
+              base_id = os.environ["BASE_REPO_ID"]
+              if not re.fullmatch(r"[1-9][0-9]*", base_id) or os.environ["HEAD_REPO_ID"] != base_id:
+                  sys.exit("Release authority: same repository release branch required")
           # Execute the immutable first-parent policy, not code supplied by the PR.
-          guard="$(mktemp -d)"
-          trap 'rm -rf "$guard"' EXIT
-          git show "$BASE_SHA:scripts/ci/check_release_authority.py" > "$guard/check_release_authority.py"
-          python3 "$guard/check_release_authority.py" --base-sha "$BASE_SHA" --head-sha "$HEAD_SHA" --head-ref "$HEAD_REF"
+          with tempfile.TemporaryDirectory() as directory:
+              guard = Path(directory) / "check_release_authority.py"
+              guard.write_bytes(git("show", f"{base}:scripts/ci/check_release_authority.py"))
+              result = subprocess.run([sys.executable, "-I", str(guard),
+                                       "--base-sha", base, "--head-sha", head, "--head-ref", ref])
+              sys.exit(result.returncode)
