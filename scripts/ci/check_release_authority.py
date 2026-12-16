@@ -8,21 +8,19 @@ from __future__ import annotations
 
 import argparse
 import ast
-import re
 import subprocess
 import sys
-
-RELEASE_BRANCH = re.compile(r"release/v\d+\.\d+\.0")
-
 
 def authority_error(before: tuple[int, int, int], after: tuple[int, int, int], head_ref: str | None) -> str | None:
     """Why this version change is not allowed, or None."""
     if after[:2] == before[:2]:
         return None                     # PATCH-only (or unchanged): the normal ticket flow
-    if RELEASE_BRANCH.fullmatch(head_ref or ""):
+    # A release reconciliation head may already carry the next PATCH.
+    expected = f"release/v{after[0]}.{after[1]}.0"
+    if head_ref == expected:
         return None
     return (f"MINOR/MAJOR bump {'.'.join(map(str, before))} -> {'.'.join(map(str, after))} from branch "
-            f"{head_ref or '(unknown)'!r}: only the runner's promote.py release PR (release/vX.Y.0) may do this")
+            f"{head_ref or '(unknown)'!r}: only the runner's promote.py release PR ({expected}) may do this")
 
 
 def _parse(text: str) -> tuple[int, int, int]:
