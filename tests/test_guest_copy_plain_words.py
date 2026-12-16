@@ -89,7 +89,8 @@ def test_allowlist_entries_still_exist():
 
 
 def test_queue_contribution_dialog_uses_plain_guest_copy():
-    """Early guard for the contribution controls, without assembling or serving a room."""
+    """Inspect guest-visible contribution controls on the actual rendered room page."""
+    import portal
     from html.parser import HTMLParser
 
     class Copy(HTMLParser):
@@ -102,6 +103,7 @@ def test_queue_contribution_dialog_uses_plain_guest_copy():
             attrs = dict(attrs)
             key = attrs.get("id")
             if key in {"openLinkAcquisition", "queueAddLinkHelp"}:
+                assert key not in self.values, f"duplicate contribution control: {key}"
                 self.current = key
                 self.values[key] = attrs.get("title", "")
 
@@ -113,11 +115,8 @@ def test_queue_contribution_dialog_uses_plain_guest_copy():
             if tag in {"a", "p"}:
                 self.current = None
 
-    source = (SRC / "portal.py").read_text(encoding="utf-8")
-    start = source.index('<a href="#linkAcquisition" id="openLinkAcquisition"')
-    end = source.index("</p>", source.index('id="queueAddLinkHelp"', start)) + 4
     copy = Copy()
-    copy.feed(source[start:end])
+    copy.feed(portal._page().decode("utf-8"))
     assert set(copy.values) == {"openLinkAcquisition", "queueAddLinkHelp"}
     jargon = re.compile(r"\b(receivers?|hosts?|acquisitions?|acquire|worker|chunk|offset|advertised)\b", re.I)
     assert not [value for value in copy.values.values() if jargon.search(value)]
