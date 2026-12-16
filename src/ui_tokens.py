@@ -100,8 +100,16 @@ def web_room_nav_html() -> str:
             continue
         label = escape(item.get("web_label", item["label"]))
         link_id = ' id="meshNavLink"' if item["key"] == "mesh" else ""
-        links.append(f'<a{link_id} href="#{escape(target, quote=True)}">{_nav_icon(key)}{label}</a>')
-    return '<nav aria-label="Jump to room section">' + "".join(links) + "</nav>"
+        links.append(f'<a{link_id} href="#{escape(target, quote=True)}" aria-label="{label}" '
+                     f'title="{label}">{_nav_icon(key)}<span class="sc-nav-label">{label}</span></a>')
+    toggle = ('<button type="button" id="roomRailToggle" class="sc-rail-toggle" '
+              'aria-controls="dashboard" aria-expanded="true" '
+              'aria-label="Collapse navigation rail" title="Collapse navigation rail">'
+              '<svg class="sc-nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" '
+              'fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" '
+              'stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>'
+              '<span class="sc-nav-label">Collapse rail</span></button>')
+    return '<nav aria-label="Jump to room section">' + toggle + "".join(links) + "</nav>"
 
 
 def web_css() -> str:
