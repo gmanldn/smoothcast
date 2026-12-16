@@ -14,6 +14,7 @@ import portal_cover
 import task_runtime
 import native_youtube
 from web_scrub_preview import Source
+from queue_metadata import portal_queue_id
 
 
 class HeadlessPreviewMixin:
@@ -52,6 +53,15 @@ class HeadlessPreviewMixin:
                                 key=crawler.known_key(str(info.path)) if crawler else None)
         if published is None and doc.get("starting") and not getattr(self, "_closing", False):
             cover = self._starting_cover(item)
+        native_art = None
+        metadata = getattr(self, "_youtube_metadata", None)
+        video = native_youtube.video_id(item)
+        if video is not None and metadata is not None and not self._closing:
+            token = metadata.view(item).get("thumbnail")
+            if token:
+                native_art = (portal_queue_id(item), token)
+                cover = portal_cover.ExternalCover(
+                    f"https://i.ytimg.com/vi/{video}/hqdefault.jpg", doc["title"], None, token)
         external = doc.get("external")
         provider = getattr(server, "link_readiness_provider", None)
         if cover is None and isinstance(external, dict) and not self._closing:
@@ -91,7 +101,11 @@ class HeadlessPreviewMixin:
                 doc["can_seek"] and not doc["busy"] and doc["state"] in {"PLAYING", "PAUSED"}))
             doc["can_preview"] = doc["preview_id"] is not None
         if art is not None:
-            if isinstance(cover, portal_cover.ExternalCover):
+            if native_art is not None:
+                # The queue worker already verified and cached these exact bytes.
+                doc["cover_id"] = art.publish(
+                    cover, resolve=lambda _c, cancelled: None if cancelled() else metadata.image(*native_art))
+            elif isinstance(cover, portal_cover.ExternalCover):
                 doc["cover_id"] = art.publish(
                     cover, start=lambda work: self._preview_submit(work, "network"),
                     retry_after=60.0,

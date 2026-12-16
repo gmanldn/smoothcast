@@ -1704,6 +1704,57 @@
         ]
       }
     },
+    "/api/link-jobs/thumbnail": {
+      "get": {
+        "parameters": [
+          {
+            "description": "Opaque committed queue item",
+            "in": "query",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Artwork generation token",
+            "in": "query",
+            "name": "v",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/jpeg": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Read prepared YouTube queue artwork",
+        "tags": [
+          "acquisition"
+        ]
+      }
+    },
     "/api/link-jobs/watch": {
       "get": {
         "parameters": [

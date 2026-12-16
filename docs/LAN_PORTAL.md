@@ -661,3 +661,23 @@ be used (on Debian/Ubuntu, check `libcap2-bin`). A successful live LAN probe is
 still required. To authorise repair explicitly, run the installed helper script
 without `--status` from an interactive terminal; the existing node retains its
 bound port until a safe restart.
+
+
+### YouTube queue metadata (#7795)
+
+Native YouTube queue entries are immediately playable on a compatible Cast
+target. Metadata is independent: the host reuses its trusted Find result
+(title, channel, duration) and resolves pasted or recovered video identities
+on the existing network worker. The qualified read-only extractor can return
+exact public metadata; if unavailable, the isolated YouTube oEmbed endpoint
+can supply title and channel. Missing runtime stays unknown. No credentials,
+arbitrary URLs, download, or encoder are required.
+
+The worker prepares canonical video thumbnails, reuses a bounded room-local
+hot cache, and sends only opaque queue/image tokens in room snapshots. The
+authenticated same-origin thumbnail endpoint serves prepared bytes only.
+Removing an item or disabling external video metadata invalidates its pending
+lookup and image access. Metadata failures do not delay queue acceptance or
+playback. The compact accepted-row layout, theme tokens, existing controls
+and hover/focus inspection are preserved. This hot cache is reconstructible
+after restart; the queue checkpoint retains its original display-name hints.

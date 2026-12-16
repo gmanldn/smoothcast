@@ -62,8 +62,10 @@ EARLY_WARNING_TESTS = tuple("tests/" + name for name in (
     # #7788: committed link placement and official YouTube recovery.
     "test_ring1_youtube_queue_recovery.py",
     # #7789: typed native-player queue identity and exact completion evidence.
-    "test_ring1_native_youtube.py"))
-MAX_EARLY_WARNING_TESTS = 39
+    "test_ring1_native_youtube.py",
+    # #7795: exact video enrichment, artwork access and compact queue renderer.
+    "test_ring1_youtube_queue_metadata.py"))
+MAX_EARLY_WARNING_TESTS = 40
 REQUIRED_HOSTED_CHECKS = ("Fresh develop and release identity",)
 REQUIRED_CHECK_MAX_MINUTES = 5
 _PROMOTION_WORDS = ("qualify", "promot", "reserv", "ci_blocked")
