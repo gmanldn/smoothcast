@@ -140,73 +140,77 @@ class ExactReleaseSourceTests(unittest.TestCase):
         cases = ("manual-exact", "not-main", "missing-tag", "push-mismatch",
                  "push-exact", "dry-run", "moved-tag", "retag-same-commit", "changed-head")
         for case in cases:
-            with self.subTest(case=case), tempfile.TemporaryDirectory() as work:
-                root = Path(work)
-                origin = root / "origin"
-                origin.mkdir()
+            with self.subTest(case=case):
+                self._check_source_case(case, prepare, recheck)
 
-                def git(repo, *args):
-                    return subprocess.check_output(["git", *args], cwd=repo, text=True,
-                                                   stderr=subprocess.PIPE).strip()
+    def _check_source_case(self, case, prepare, recheck):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            origin = root / "origin"
+            origin.mkdir()
 
-                git(origin, "init", "-q", "-b", "main")
-                git(origin, "config", "user.name", "Fixture")
-                git(origin, "config", "user.email", "fixture@example.invalid")
-                (origin / "version").write_text("2.8.0", encoding="utf-8")
-                git(origin, "add", ".")
-                git(origin, "commit", "-qm", "base")
-                base = git(origin, "rev-parse", "HEAD")
-                git(origin, "checkout", "-qb", "candidate")
-                (origin / "source").write_text("qualified", encoding="utf-8")
-                git(origin, "add", ".")
-                git(origin, "commit", "-qm", "qualified")
-                candidate = git(origin, "rev-parse", "HEAD")
-                if case != "missing-tag":
-                    git(origin, "tag", "-a", "v2.8.0", "-m", "release", candidate)
-                git(origin, "checkout", "-q", "main")
-                if case != "not-main":
-                    git(origin, "merge", "--ff-only", candidate)
-                git(origin, "checkout", "-qb", "develop")
-                (origin / "source").write_text("different same-version source", encoding="utf-8")
-                git(origin, "add", ".")
-                git(origin, "commit", "-qm", "different source")
-                checkout = root / "checkout"
-                git(root, "clone", "-q", "--no-local", str(origin), str(checkout))
-                if case == "push-exact":
-                    git(checkout, "checkout", "--detach", candidate)
-                event = git(checkout, "rev-parse", "HEAD")
-                env_path = root / "env"
-                env = {**os.environ, "TAG": "v2.8.0", "GITHUB_SHA": event,
-                       "GITHUB_EVENT_NAME": "push" if case.startswith("push-") else "workflow_dispatch",
-                       "PUBLISH": "false" if case == "dry-run" else "true",
-                       "GITHUB_ENV": str(env_path)}
+            def git(repo, *args):
+                return subprocess.check_output(["git", *args], cwd=repo, text=True,
+                                               stderr=subprocess.PIPE).strip()
 
-                def run(code):
-                    return subprocess.run([sys.executable, "-I", "-c", code], cwd=checkout,
-                                          env=env, capture_output=True, text=True, timeout=30)
+            git(origin, "init", "-q", "-b", "main")
+            git(origin, "config", "user.name", "Fixture")
+            git(origin, "config", "user.email", "fixture@example.invalid")
+            (origin / "version").write_text("2.8.0", encoding="utf-8")
+            git(origin, "add", ".")
+            git(origin, "commit", "-qm", "base")
+            base = git(origin, "rev-parse", "HEAD")
+            git(origin, "checkout", "-qb", "candidate")
+            (origin / "source").write_text("qualified", encoding="utf-8")
+            git(origin, "add", ".")
+            git(origin, "commit", "-qm", "qualified")
+            candidate = git(origin, "rev-parse", "HEAD")
+            if case != "missing-tag":
+                git(origin, "tag", "-a", "v2.8.0", "-m", "release", candidate)
+            git(origin, "checkout", "-q", "main")
+            if case != "not-main":
+                git(origin, "merge", "--ff-only", candidate)
+            git(origin, "checkout", "-qb", "develop")
+            (origin / "source").write_text("different same-version source", encoding="utf-8")
+            git(origin, "add", ".")
+            git(origin, "commit", "-qm", "different source")
+            checkout = root / "checkout"
+            git(root, "clone", "-q", "--no-local", str(origin), str(checkout))
+            if case == "push-exact":
+                git(checkout, "checkout", "--detach", candidate)
+            event = git(checkout, "rev-parse", "HEAD")
+            env_path = root / "env"
+            env = {**os.environ, "TAG": "v2.8.0", "GITHUB_SHA": event,
+                   "GITHUB_EVENT_NAME": "push" if case.startswith("push-") else "workflow_dispatch",
+                   "PUBLISH": "false" if case == "dry-run" else "true",
+                   "GITHUB_ENV": str(env_path)}
 
-                result = run(prepare)
-                if case in ("not-main", "missing-tag", "push-mismatch"):
-                    self.assertNotEqual(result.returncode, 0)
-                    self.assertFalse(env_path.exists())
-                    self.assertEqual(git(checkout, "rev-parse", "HEAD"), event)
-                    continue
-                self.assertEqual(result.returncode, 0, result.stderr)
-                env.update(line.split("=", 1) for line in env_path.read_text().splitlines())
-                expected = event if case == "dry-run" else candidate
-                self.assertEqual(env["RELEASE_SHA"], expected)
-                self.assertEqual(git(checkout, "rev-parse", "HEAD"), expected)
-                if case == "dry-run":
-                    self.assertEqual(env["RELEASE_TAG_OBJECT"], "")
-                    continue
-                if case in ("moved-tag", "retag-same-commit"):
-                    target = base if case == "moved-tag" else candidate
-                    git(origin, "tag", "-fa", "v2.8.0", target, "-m", "different annotation")
-                elif case == "changed-head":
-                    git(checkout, "checkout", "--detach", event)
-                result = run(recheck)
-                self.assertEqual(result.returncode == 0,
-                                 case not in ("moved-tag", "retag-same-commit", "changed-head"), result.stderr)
+            def run(code):
+                return subprocess.run([sys.executable, "-I", "-c", code], cwd=checkout,
+                                      env=env, capture_output=True, text=True, timeout=30)
+
+            result = run(prepare)
+            if case in ("not-main", "missing-tag", "push-mismatch"):
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse(env_path.exists())
+                self.assertEqual(git(checkout, "rev-parse", "HEAD"), event)
+                return
+            self.assertEqual(result.returncode, 0, result.stderr)
+            env.update(line.split("=", 1) for line in env_path.read_text().splitlines())
+            expected = event if case == "dry-run" else candidate
+            self.assertEqual(env["RELEASE_SHA"], expected)
+            self.assertEqual(git(checkout, "rev-parse", "HEAD"), expected)
+            if case == "dry-run":
+                self.assertEqual(env["RELEASE_TAG_OBJECT"], "")
+                return
+            if case in ("moved-tag", "retag-same-commit"):
+                target = base if case == "moved-tag" else candidate
+                git(origin, "tag", "-fa", "v2.8.0", target, "-m", "different annotation")
+            elif case == "changed-head":
+                git(checkout, "checkout", "--detach", event)
+            result = run(recheck)
+            self.assertEqual(result.returncode == 0,
+                             case not in ("moved-tag", "retag-same-commit", "changed-head"), result.stderr)
 
 
 if __name__ == "__main__":
