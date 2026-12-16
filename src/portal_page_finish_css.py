@@ -572,3 +572,32 @@ CSS += r"""
   }
 }
 """
+
+# YouTube queue artwork: one 16:9 thumbnail, no added action row or colour.
+CSS += r"""
+#queuePanel #queue>.queue-item[data-has-thumbnail="true"]:not(.pinned)>div:first-child{
+  grid-template-columns:44px 2.4rem 64px minmax(0,1fr);
+}
+#queuePanel #queue>.queue-item[data-has-thumbnail="true"]:not(.pinned)>div:first-child>:is(strong,.chip,.muted){grid-column:4}
+#queuePanel #queue .queue-thumbnail{
+  grid-column:3;grid-row:1/4;align-self:center;display:block;
+  width:64px;height:36px;object-fit:cover;border-radius:var(--sc-radius-sm);
+  background:var(--media-surface);
+}
+#queuePanel #queue .queue-thumbnail[hidden]{display:none}
+@container queue-pane (min-width:820px) and (min-width:52rem){
+  #queuePanel #queue>.queue-item[data-has-thumbnail="true"]:not(.pinned)>div:first-child{
+    grid-template-columns:44px 2.4rem 64px minmax(0,1fr) auto;
+  }
+  #queuePanel #queue>.queue-item[data-has-thumbnail="true"]:not(.pinned)>div:first-child>strong{grid-column:4}
+  #queuePanel #queue>.queue-item[data-has-thumbnail="true"]:not(.pinned)>div:first-child>.chip{grid-column:5}
+  #queuePanel #queue>.queue-item[data-has-thumbnail="true"]:not(.pinned)>div:first-child>.muted{grid-column:4/6}
+  #queuePanel #queue .queue-thumbnail{grid-row:1/3}
+}
+@container queue-pane (max-width:360px){
+  #queuePanel #queue>.queue-item[data-has-thumbnail="true"]:not(.pinned)>div:first-child{
+    grid-template-columns:44px 2.4rem 48px minmax(0,1fr);
+  }
+  #queuePanel #queue .queue-thumbnail{width:48px;height:27px}
+}
+"""
