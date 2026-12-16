@@ -86,3 +86,39 @@ def test_allowlist_entries_still_exist():
     literals += [m.JS for m in (portal_page_js, portal_page_upload_js)]
     for key in SCRIPT_ALLOWED:
         assert any(key in text for text in literals), key
+
+
+def test_queue_contribution_dialog_uses_plain_guest_copy():
+    """Early guard for the contribution controls, without assembling or serving a room."""
+    from html.parser import HTMLParser
+
+    class Copy(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.values = {}
+            self.current = None
+
+        def handle_starttag(self, tag, attrs):
+            attrs = dict(attrs)
+            key = attrs.get("id")
+            if key in {"openLinkAcquisition", "queueAddLinkHelp"}:
+                self.current = key
+                self.values[key] = attrs.get("title", "")
+
+        def handle_data(self, data):
+            if self.current:
+                self.values[self.current] += data
+
+        def handle_endtag(self, tag):
+            if tag in {"a", "p"}:
+                self.current = None
+
+    source = (SRC / "portal.py").read_text(encoding="utf-8")
+    start = source.index('<a href="#linkAcquisition" id="openLinkAcquisition"')
+    end = source.index("</p>", source.index('id="queueAddLinkHelp"', start)) + 4
+    copy = Copy()
+    copy.feed(source[start:end])
+    assert set(copy.values) == {"openLinkAcquisition", "queueAddLinkHelp"}
+    jargon = re.compile(r"\b(receivers?|hosts?|acquisitions?|acquire|worker|chunk|offset|advertised)\b", re.I)
+    assert not [value for value in copy.values.values() if jargon.search(value)]
+    assert "permission" in copy.values["queueAddLinkHelp"]
