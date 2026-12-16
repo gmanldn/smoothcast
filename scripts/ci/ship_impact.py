@@ -20,6 +20,7 @@ from __future__ import annotations
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import batch_certify as bc  # noqa: E402
@@ -73,6 +74,37 @@ def record_passes(files: list[str], root: Path = imp.ROOT) -> int:
         cache.record(name, idx, True)
     cache.save()
     return sum(1 for name in tests if cache.hit(name, idx))
+
+
+def receipted_check(cmd: list[str], timeout: int, run):
+    """Run the same pytest command/permit with private, positive case evidence.
+
+    Receipt absence or ambiguity cannot create cache credit. The ordinary exit
+    status and output still determine the ship check, not this advisory cache.
+    """
+    files = [arg for arg in cmd if arg.startswith("tests/") and arg.endswith(".py")]
+    if cmd[1:3] != ["-m", "pytest"] or not files:
+        return run(cmd, timeout)
+    with tempfile.TemporaryDirectory(prefix="sc-ship-receipt-") as tmp:
+        report, receipt = Path(tmp) / "report.xml", Path(tmp) / "positive.json"
+        wrapped = [*cmd[:3], "-p", "scripts.ci.receipt_plugin.case_receipt_plugin",
+                   "--sc-positive-receipt", str(receipt), "--junitxml", str(report), *cmd[3:]]
+        result, reason = run(wrapped, timeout)
+        if result is not None and result.returncode == 0:
+            try:
+                result.sc_positive_files = bc.positive_cache_files(
+                    report, files, result.stdout or "", receipt)
+            except bc.Incomplete:
+                result.sc_positive_files = []
+        return result, reason
+
+
+def positive_files(result, selected: list[str]) -> list[str]:
+    """Only selected files with independently checked positive evidence are reusable."""
+    if result is None or result.returncode != 0:
+        return []
+    proven = getattr(result, "sc_positive_files", ())
+    return [name for name in selected if name in proven]
 
 
 def _head(root: Path) -> str:

@@ -2753,3 +2753,17 @@ def test_repo_relative_test_keys_use_forward_slashes_even_for_windows_paths():
     from pathlib import PureWindowsPath
     key = agent._repo_rel(PureWindowsPath("C:/repo/tests/test_author.py"), PureWindowsPath("C:/repo"))
     assert key == "tests/test_author.py"       # git reports changed files this way; a backslash key never matches
+
+
+def test_batched_ship_receipts_keep_only_proven_files(monkeypatch):
+    files = [f"tests/test_{letter}.py" for letter in "abcd"]
+
+    def check(cmd, timeout, run):
+        result = subprocess.CompletedProcess(cmd, 0, "", "")
+        result.sc_positive_files = [cmd[-1]] if cmd[-1] in files[:2] else []
+        return result, ""
+
+    monkeypatch.setattr(agent.ship_impact, "receipted_check", check)
+    result, reason = agent.run_headless_check([sys.executable, "-m", "pytest", "-q", "-x", *files])
+    assert result.returncode == 0 and reason == ""
+    assert agent.ship_impact.positive_files(result, files) == files[:2]

@@ -130,3 +130,59 @@ def test_ship_order_prioritises_author_and_ring1_without_changing_selection(sele
     assert result == expected
     assert Counter(result) == Counter(original)
     assert selected == original
+
+
+@pytest.mark.parametrize("mode,expected", [
+    ("complete", ["tests/test_a.py", "tests/test_b.py"]),
+    ("skip", ["tests/test_a.py"]),
+    ("missing", []),
+    ("contradiction", []),
+    ("deselected", []),
+    ("failed", []),
+    ("timeout", []),
+])
+def test_ship_cache_requires_positive_case_and_junit_evidence(tmp_path, mode, expected):
+    import json
+    import subprocess
+    import ship_impact as si
+
+    files = ["tests/test_a.py", "tests/test_b.py"]
+    command = [sys.executable, "-m", "pytest", "-q", "-x", *files]
+    calls = []
+
+    def run(cmd, timeout):
+        calls.append(cmd)
+        assert cmd[:3] == command[:3] and cmd[-2:] == files and timeout == 12
+        report = Path(cmd[cmd.index("--junitxml") + 1])
+        receipt = Path(cmd[cmd.index("--sc-positive-receipt") + 1])
+        if mode == "timeout":
+            return None, "budget"
+        if mode != "missing":
+            a = '<testcase classname="tests.test_a" name="test_a"/>'
+            b = '<testcase classname="tests.test_b" name="test_b"/>'
+            if mode in ("skip", "contradiction"):
+                b = b.replace("/>", "><skipped/></testcase>")
+            report.write_text("<testsuite>" + a + b + "</testsuite>", encoding="utf-8")
+            claims = files[:1] if mode == "skip" else files
+            receipt.write_text(json.dumps({"version": 1, "passed": dict.fromkeys(claims, 1)}),
+                               encoding="utf-8")
+        output = "2 passed, 1 deselected" if mode == "deselected" else "2 passed"
+        return subprocess.CompletedProcess(cmd, int(mode == "failed"), output, ""), ""
+
+    result, reason = si.receipted_check(command, 12, run)
+    assert len(calls) == 1
+    assert si.positive_files(result, files) == expected
+    assert reason == ("budget" if mode == "timeout" else "")
+    if result is not None:
+        assert result.returncode == int(mode == "failed")
+    assert not Path(calls[0][calls[0].index("--sc-positive-receipt") + 1]).exists()
+
+
+def test_exit_code_only_local_cache_records_are_invalidated(tmp_path):
+    import json
+    import result_cache as rc
+
+    cache = tmp_path / "cache.json"
+    cache.write_text(json.dumps({"version": 4, "passed": {"tests/test_a.py": "old"}}),
+                     encoding="utf-8")
+    assert rc.ResultCache(cache).passed == {}

@@ -2621,15 +2621,22 @@ def run_headless_check(cmd: list[str], timeout: int = 0
     time is reported as UNVERIFIED instead of silently passing.
     """
     timeout = timeout or _ship_check_seconds()
+    # Canonical ship plans use fail-fast (-x). Other checker invocations keep
+    # their original command and cannot generate local cache credit.
+    def run(check_cmd, budget):
+        if check_cmd[1:3] == ["-m", "pytest"] and "-x" in check_cmd:
+            return ship_impact.receipted_check(check_cmd, budget, _run_once)
+        return _run_once(check_cmd, budget)
+
     split = _split_pytest(cmd)
     if split is None:
-        return _run_once(cmd, timeout)
+        return run(cmd, timeout)
     base, files = split
     workers = pytest_workers(len(files))
     outcomes: dict[str, tuple[subprocess.CompletedProcess | None, str]] = {}
     pool = concurrent.futures.ThreadPoolExecutor(max_workers=workers)
     # Files arrive most-relevant first, so a short budget drops the least relevant importers.
-    pending = {pool.submit(_run_once, [*base, name], timeout): name for name in files}
+    pending = {pool.submit(run, [*base, name], timeout): name for name in files}
     done, waiting = concurrent.futures.wait(pending, timeout=timeout)
     priority = {name for name in files[:PRIORITY_FILES]}
     if any(pending[f] in priority for f in waiting):
@@ -2653,7 +2660,10 @@ def run_headless_check(cmd: list[str], timeout: int = 0
         scope = (f"{len(near)} of the {min(len(files), PRIORITY_FILES)} most relevant files" if near
                  else "only lower-priority importer files")
         return None, (f"{detail}; {len(unresolved)} of {len(files)} test files unresolved ({scope})")
-    return subprocess.CompletedProcess(cmd, 0, stdout="", stderr=""), ""
+    result = subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+    result.sc_positive_files = [name for name in files
+                                if ship_impact.positive_files(outcomes[name][0], [name])]
+    return result, ""
 
 
 _NODE_ID = re.compile(r"(\S+::\S+)")
@@ -3814,9 +3824,9 @@ def _cmd_ship(a: argparse.Namespace) -> int:
                 print(f"  {label}: {'ok' if res.returncode == 0 else 'FAIL'} "
                       f"({time.time() - started:.1f}s)")
                 if res.returncode == 0 and label.startswith("pytest"):
-                    # run_headless_check runs every file in its own process, so an exit of
-                    # zero proves each one: remember them for the next slice (#4943).
-                    remembered = ship_impact.record_passes([t for t in cmd if _TEST_FILE.match(t)])
+                    # Zero exit alone does not prove skipped or xfailed cases.
+                    selected_files = [t for t in cmd if _TEST_FILE.match(t)]
+                    remembered = ship_impact.record_passes(ship_impact.positive_files(res, selected_files))
                     if remembered:
                         print(f"  reuse: remembered {remembered} passing test file(s)")
                 if res.returncode:
