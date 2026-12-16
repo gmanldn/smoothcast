@@ -771,8 +771,6 @@ function endQuickCastFlow(keepFor){
   quickCastTarget="";
   if(keepFor>0)quickCastLiveTimer=setTimeout(()=>quickCastLive(""),keepFor);
 }
-// Choosing Up Next instead is not a cast: stop repeating its progress on Live.
-for(const id of ["homeUpload","queueAddNext"])$(id)?.addEventListener("click",()=>endQuickCastFlow(0));
 if(typeof MutationObserver!=="undefined"&&typeof document!=="undefined"&&document.getElementById?.("uploadStatus"))
   new MutationObserver(()=>{if(quickCastFlow)quickCastLive(quickCastLiveCopy())})
     .observe(document.getElementById("uploadStatus"),{childList:true,characterData:true,subtree:true});
@@ -781,6 +779,8 @@ function chooseQueueUpload(){
     showError("uploadStatus","Finish or cancel your existing transfer first.");
     return false;
   }
+  // Only an accepted queue choice may clear the unstarted cast intent.
+  endQuickCastFlow(0);
   quickCastIntent=false;
   $("uploadQueue").checked=true;
   updateUploadControls();
