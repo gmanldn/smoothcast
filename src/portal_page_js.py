@@ -983,12 +983,20 @@ function openLinkAcquisition(){
   const panel=$("linkAcquisition");if(panel)panel.hidden=false;
   if(linkShortcut)linkShortcut.setAttribute("aria-expanded","true");
 }
-if(linkShortcut)linkShortcut.addEventListener("click",()=>{openLinkAcquisition();$("linkInput").focus()});
+if(linkShortcut)linkShortcut.addEventListener("click",()=>{closeQueueAddDialog();openLinkAcquisition();$("linkInput").focus()});
 function focusContributionControl(id){
   const control=$(id);
   if(control&&!control.disabled)control.focus({preventScroll:true});
 }
-$("openUploadEntry").addEventListener("click",()=>focusContributionControl("videoFile"));
+function closeQueueAddDialog(){
+  const dialog=$("queueAddDialog");
+  if(dialog?.open)dialog.close();
+}
+$("openUploadEntry").addEventListener("click",()=>{
+  const dialog=$("queueAddDialog");
+  if(!dialog.open)dialog.showModal();
+});
+$("queueAddCancel").addEventListener("click",closeQueueAddDialog);
 $("openFindEntry").addEventListener("click",()=>focusContributionControl("findInput"));
 document.querySelectorAll("[data-home-link]").forEach(link=>link.addEventListener("click",()=>{
   openLinkAcquisition();
