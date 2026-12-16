@@ -1627,9 +1627,19 @@ class LinkJobs:
                 raise LinkError(409, "Only a failed download can be removed here.")
             previous_jobs = self._jobs.copy()
             previous_requests = self._requests.copy()
-            del self._jobs[job.id]
+            # Receipts are insertion-ordered; dismiss this failed attempt and
+            # its older failed predecessors, but never a newer attempt or
+            # a receipt recording successful/uncertain delivery.
+            dismissed = set()
+            for prior in self._jobs.values():
+                if prior.source == job.source and prior.stage == "failed":
+                    dismissed.add(prior.id)
+                if prior.id == job.id:
+                    break
+            for ident in dismissed:
+                del self._jobs[ident]
             for key, value in tuple(self._requests.items()):
-                if value == job.id:
+                if value in dismissed:
                     del self._requests[key]
             if not self._save():
                 self._jobs, self._requests = previous_jobs, previous_requests
