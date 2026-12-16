@@ -461,3 +461,37 @@ def test_unpublished_output_removal_outlasts_a_slow_sharing_violation(tmp_path, 
     monkeypatch.setattr(module.time, "sleep", lambda s: None)
     module._discard_unpublished(directory)
     assert not directory.exists() and len(attempts) == 5
+
+
+@pytest.mark.parametrize("aliases", [2, 3])
+def test_restore_rejects_all_keys_aliasing_one_output(tmp_path, aliases):
+    import json
+
+    root = tmp_path / "cache"
+    root.mkdir()
+    shared = _unique_output(root, b"shared")
+    distinct = _unique_output(root, b"distinct")
+    sources = [source(tmp_path, f"source-{i}.avi", str(i).encode())
+               for i in range(aliases + 1)]
+
+    def record(path):
+        return {"dir": path.parent.name, "generation": worker._generation(path),
+                "size": path.stat().st_size}
+
+    keys = [worker.rendition_key(args[2], args[3]) for args in sources]
+    entries = {key: record(shared) for key in keys[:-1]}
+    entries[keys[-1]] = record(distinct)
+    manifest = root / "renditions.json"
+    manifest.write_text(json.dumps({"version": 1, "entries": entries}), encoding="utf-8")
+    cache = RenditionCache(root, budget=3 * LIMIT, job_bytes=LIMIT, max_entries=4,
+                           prepare=lambda *a, **kw: pytest.fail("unexpected preparation"))
+    try:
+        for args in sources[:-1]:
+            with cache.lease(*args) as hit:
+                assert hit is None
+        assert not shared.parent.exists()
+        with cache.lease(*sources[-1]) as hit:
+            assert hit and hit[0].read_bytes() == b"distinct"
+        assert set(json.loads(manifest.read_text(encoding="utf-8"))["entries"]) == {keys[-1]}
+    finally:
+        cache.close()
