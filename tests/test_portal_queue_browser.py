@@ -1150,3 +1150,95 @@ def test_accepted_queue_classic_rail_geometry_and_theme(scheme, tmp_path):
                 browser.close()
     finally:
         rig.close()
+
+
+@pytest.mark.skipif(not OPT_IN, reason="explicit opt-in: installed Playwright Chromium")
+@pytest.mark.parametrize("width,scheme", [(320, "light"), (1440, "dark")])
+def test_queue_chooser_groups_and_clear_file_review_without_submitting(width, scheme):
+    from playwright.sync_api import expect, sync_playwright
+
+    rig = PortalRig(queue=[{"id": "accepted", "title": "Accepted film", "media_kind": "video"}])
+    rig.server.pin_required = False
+    origin = f"http://{rig.host}"
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(headless=True, args=["--disable-background-networking"])
+            context = browser.new_context(viewport={"width": width, "height": 900},
+                                          color_scheme=scheme, reduced_motion="reduce",
+                                          service_workers="block")
+            page = context.new_page()
+            page.route("**/*", lambda route: route.continue_()
+                       if route.request.url.startswith(origin + "/") else route.abort())
+            mutations = []
+            page.on("request", lambda req: mutations.append(req.url)
+                    if req.method in ("POST", "PUT", "DELETE")
+                    and ("/api/uploads" in req.url or "/api/link-jobs" in req.url) else None)
+            try:
+                page.goto(origin + "/", wait_until="domcontentloaded")
+                page.locator("#name").fill("Queue draft guest")
+                page.locator("#loginForm button").click()
+                page.locator('nav a[href="#queuePanel"]').first.click()
+                opener = page.locator("#openUploadEntry")
+                dialog = page.locator("#queueAddDialog")
+                clear = page.locator("#clearUploadSelection")
+                expect(page.locator('#queue [data-queue-id="accepted"]')).to_be_visible()
+                expect(clear).to_be_hidden()
+                opener.click()
+                expect(dialog).to_be_visible()
+                groups = dialog.locator(".queue-add-option")
+                expect(groups).to_have_count(2)
+                for group, choice, help_id in ((groups.nth(0), "queueAddNext", "queueAddFilesHelp"),
+                                               (groups.nth(1), "openLinkAcquisition", "queueAddLinkHelp")):
+                    expect(group.locator("#" + choice)).to_be_visible()
+                    expect(group.locator("#" + help_id)).to_be_visible()
+                    assert group.evaluate("""el => {
+                      const rect=el.getBoundingClientRect(), style=getComputedStyle(el);
+                      const children=[...el.children].map(c=>c.getBoundingClientRect());
+                      return style.borderTopStyle!=='none' && rect.left>=0 && rect.right<=innerWidth+1 &&
+                        children.every(c=>c.left>=rect.left-1 && c.right<=rect.right+1) &&
+                        children[0].height>=44 && children[0].bottom<=children[1].top+1;
+                    }""")
+                assert dialog.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+                page.locator("#openLinkAcquisition").click()
+                link = page.locator("#linkInput")
+                expect(link).to_be_visible()
+                link.fill("https://youtu.be/abcdefghijk")
+                picker = page.locator("#videoFile")
+                picker.set_input_files({"name": "draft.mp4", "mimeType": "video/mp4",
+                                        "buffer": b"review only"})
+                expect(clear).to_be_visible()
+                expect(clear).to_be_enabled()
+                assert clear.bounding_box()["height"] >= 44
+                page.locator("#uploadQueue").uncheck()
+                expect(page.locator("#uploadButton")).to_have_text("Upload and cast")
+                clear.click()
+                expect(clear).to_be_hidden()
+                expect(opener).to_be_focused()
+                expect(page.locator("#uploadCard")).to_have_attribute("data-review", "idle")
+                expect(page.locator("#uploadButton")).to_be_disabled()
+                expect(page.locator("#uploadQueue")).to_be_checked()
+                expect(link).to_have_value("https://youtu.be/abcdefghijk")
+                expect(page.locator("#queueFeedback")).to_contain_text("Nothing was sent")
+                expect(page.locator('#queue [data-queue-id="accepted"]')).to_be_visible()
+                expect(page.locator("#queue [data-incoming-id]")).to_have_count(0)
+                assert picker.evaluate("el => el.files.length") == 0
+                # Clear also works for an invalid file, then the normal chooser can start again.
+                picker.set_input_files({"name": "invalid.txt", "mimeType": "text/plain", "buffer": b"x"})
+                expect(page.locator("#uploadButton")).to_be_disabled()
+                expect(clear).to_be_visible()
+                clear.click()
+                expect(clear).to_be_hidden()
+                opener.click()
+                with page.expect_file_chooser() as chosen:
+                    page.locator("#queueAddNext").click()
+                chosen.value.set_files({"name": "new.mp4", "mimeType": "video/mp4", "buffer": b"x"})
+                expect(page.locator("#uploadSelectionSummary")).to_contain_text("new.mp4")
+                expect(page.locator("#uploadButton")).to_be_enabled()
+                expect(page.locator("#uploadQueue")).to_be_checked()
+                assert not mutations, mutations
+                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+            finally:
+                context.close()
+                browser.close()
+    finally:
+        rig.close()

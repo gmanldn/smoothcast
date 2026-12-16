@@ -692,6 +692,8 @@ function updateUploadControls(){
   $("videoFile").disabled=uploading||!!batchFiles;
   $("videoFile").multiple=!pendingUpload||!!batchFiles;
   $("uploadQueue").disabled=uploading||!!batchFiles||!!pendingUpload||!!audio;
+  const clear=$("clearUploadSelection");
+  if(clear)clear.hidden=clear.disabled=!!(uploading||pendingUpload||batchFiles||!files.length);
   const destination=$("transferDestination");
   if(destination&&file&&!uploading&&!pendingUpload&&!batchFiles)destination.textContent=$("uploadQueue").checked||audio?"Up Next":target?target+" (requested)":"TV or speaker (pending)";
   const pause=$("pauseUpload");if(pause){pause.hidden=!uploading||!pendingUpload;pause.disabled=cancelUpload;}
@@ -815,6 +817,25 @@ function resetUploadBatch(){
   showError("uploadStatus","");
   updateUploadControls();
 }
+function clearUploadSelection(){
+  const picker=$("videoFile");
+  if(uploading||pendingUpload||batchFiles||!picker.files.length)return;
+  // A draft is local only: no upload cancellation, queue edit or link reset.
+  quickCastIntent=false;
+  endQuickCastFlow(0);
+  picker.value="";
+  $("uploadQueue").checked=true;
+  setLocalUploads([]);
+  transferView("choose");
+  showError("uploadStatus","");
+  updateUploadControls();
+  const feedback=$("queueFeedback");
+  if(feedback)feedback.textContent="File selection cleared. Nothing was sent.";
+  const opener=$("openUploadEntry");
+  if(opener&&!opener.disabled)opener.focus({preventScroll:true});
+  else $("reloadNow")?.focus({preventScroll:true});
+}
+$("clearUploadSelection")?.addEventListener("click",clearUploadSelection);
 function announceBatch(files,from){
   // Best effort: lets everyone in the room see the whole batch before each file starts.
   if(!csrf)return;
