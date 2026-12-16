@@ -161,11 +161,8 @@ def test_glow_token_exists_for_both_schemes():
 
 # ---------------------------------------------------------------- browser
 
-# Menu buttons measured on develop before the change (width, height), 900 px tall viewport.
-STRIP = {
-    390: [84, 104, 101, 98, 96, 98, 86, 95, 117],
-    768: [88, 109, 106, 103, 101, 102, 89, 99, 123],
-}
+# Menu buttons must keep their own size as panes (and their titles) are shown. The check is
+# self-relative: absolute pixel widths depend on the host's fonts.
 ORDER = ["homePanel", "queuePanel", "mediaPanel", "audioPanel", "videoPanel", "peoplePanel", "findPanel", "meshPanel", "advancedPanel"]
 
 
@@ -287,25 +284,38 @@ def test_selected_menu_label_keeps_the_title_colour(room_page, scheme):
     assert page.evaluate(MENU_LOOK, "#audioPanel")["color"] == ref["color"]
 
 
+MENU_BOXES = """() => [...document.querySelectorAll('#dashboard nav a')].filter(a => a.getClientRects().length)
+    .map(a => { const r = a.getBoundingClientRect(); return [a.getAttribute('href').slice(1), r.width, r.height]; })"""
+
+
+def _show_pane(page, panel):
+    page.evaluate("id => { location.hash = id; }", panel)
+    page.wait_for_function("id => document.getElementById(id).getClientRects().length > 0", arg=PANES[panel])
+
+
 @pytest.mark.parametrize("width", [390, 768, 1100, 1180, 1440])
 def test_menu_buttons_do_not_change_size(room_page, width):
     page = room_page(width)
-    boxes = page.evaluate("""() => [...document.querySelectorAll('#dashboard nav a')].filter(a => a.getClientRects().length)
-        .map(a => { const r = a.getBoundingClientRect(); return [a.getAttribute('href').slice(1), r.width, r.height]; })""")
-    assert [b[0] for b in boxes] == ORDER
-    if width in STRIP:
-        for (panel, w, h), was in zip(boxes, STRIP[width]):
-            assert abs(w - was) <= 2 and abs(h - 44) < 0.5, (panel, w, h, was)
+    first = page.evaluate(MENU_BOXES)
+    assert [b[0] for b in first] == ORDER
+    if width <= 768:   # strip: 44 px tall; width follows the label only
+        assert all(abs(h - 44) < 0.5 for _, _, h in first), first
     else:   # side rail: fixed 136 px column, buttons fill it exactly as before
-        for panel, w, h in boxes:
+        for panel, w, h in first:
             assert abs(w - 119) < 1.5 and abs(h - 89) < 1.5, (panel, w, h)
+    for panel in ORDER:   # showing a pane and its title must not resize any button
+        _show_pane(page, panel)
+        for (name, w, h), (_, w0, h0) in zip(page.evaluate(MENU_BOXES), first):
+            assert abs(w - w0) <= 1 and abs(h - h0) <= 1, (panel, name, w, h, w0, h0)
 
 
 def test_mobile_queue_menu_button_keeps_its_baseline_width(room_page):
     page = room_page(390)
-    queue = page.locator('#dashboard nav a[href="#queuePanel"]').bounding_box()
-    assert queue is not None
-    assert abs(queue["width"] - STRIP[390][1]) <= 2, queue
+    before = page.locator('#dashboard nav a[href="#queuePanel"]').bounding_box()
+    _show_pane(page, "queuePanel")
+    after = page.locator('#dashboard nav a[href="#queuePanel"]').bounding_box()
+    assert before is not None and after is not None
+    assert abs(after["width"] - before["width"]) <= 1, (before, after)
 
 
 @pytest.mark.parametrize("width", [390, 1180])
