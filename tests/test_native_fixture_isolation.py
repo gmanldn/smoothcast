@@ -36,7 +36,8 @@ def test_session_fixture_restores_globals_if_setup_fails(tmp_path, monkeypatch, 
                  (engine.cast_path, "Async"), (engine.cast_session, "save_config"),
                  (engine.cast_path, "CONFIG_DIR"), (engine.install_store, "record_event"),
                  (engine.hdr_tonemap, "require_available"), (streamer, "_save_session"),
-                 (streamer, "clear_session"), (streamer, "load_session")]
+                 (streamer, "clear_session"), (streamer, "load_session"),
+                 (castctl, "CATT"), (castctl.frozen_runtime, "catt_command")]
     saved = [(owner, attr, getattr(owner, attr)) for owner, attr in originals]
     for owner, attr, value in saved:
         monkeypatch.setattr(owner, attr, value)
