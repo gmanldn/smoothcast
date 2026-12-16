@@ -2486,6 +2486,7 @@ def plan_checks(changed: list[str], tests: dict[str, str], extra: list[str] = ()
     chosen = [t for t in tests_for(changed, tests) if t not in skipped]
     chosen += [t for t in extra if t not in chosen and t not in skipped]
     if chosen:
+        chosen = fast_gate.ship_order(chosen, changed, STATIC_GUARDS)
         xdist = ["-n", "auto"] if len(chosen) > 3 else []
         steps.append((f"pytest ({len(chosen)} files)", [sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", *xdist, *chosen]))
     return steps

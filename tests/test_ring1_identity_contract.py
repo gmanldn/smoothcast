@@ -113,3 +113,20 @@ def test_visual_approval_refusal_notifies_only_live_coordinator(monkeypatch, app
     with pytest.raises(q.VisualApprovalRequired, match="owner approval required"):
         q.integrate(42, apply, "holder")
     assert notices == ([(42, SHA, reason)] if apply else [])
+
+
+@pytest.mark.parametrize("selected,changed,expected", [
+    (["heavy", "guard-b", "own", "guard-a", "other"], ["own"],
+     ["own", "guard-b", "guard-a", "heavy", "other"]),
+    (["heavy", "guard-a", "guard-b"], ["guard-b"],
+     ["guard-b", "guard-a", "heavy"]),
+    (["other", "heavy"], ["unselected"], ["other", "heavy"]),
+    ([], ["own"], []),
+])
+def test_ship_order_prioritises_author_and_ring1_without_changing_selection(selected, changed, expected):
+    from collections import Counter
+    original = selected.copy()
+    result = fast_gate.ship_order(selected, changed, ("guard-a", "guard-b"))
+    assert result == expected
+    assert Counter(result) == Counter(original)
+    assert selected == original
