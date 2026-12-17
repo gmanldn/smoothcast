@@ -268,7 +268,7 @@ def test_default_storefront_exact_match_avoids_unnecessary_retry():
     assert not any("country=GB" in url for url in calls)
 
 
-def test_unavailable_catalogue_is_not_a_no_match_and_invalidates_previous_choices(room, monkeypatch):
+def test_unavailable_catalogue_is_not_a_no_match_and_invalidates_previous_choices(room, monkeypatch):  # noqa: F811
     import portal_external_identify
 
     server = room.rig.server
