@@ -271,7 +271,7 @@ def test_bold_room_masthead_preserves_visible_controls_at_phone_and_desktop_widt
                     # Desktop is the slim 55 px bar (#6850); narrow widths keep the touch layout.
                     assert result["mark"]["width"] >= (40 if width > 760 else 44)
                     assert result["emblem"]["width"] >= (32 if width > 760 else 34)
-                    assert result["font"] >= (20 if width > 760 else 18)
+                    assert result["font"] >= (30 if width >= 1200 else 24 if width > 760 else 18)
                     assert "homeButton" in result["visible"]
                     assert ("updateBtn" in result["visible"]) == update
                     assert ("barTransfers" in result["visible"]) == transfer
@@ -288,5 +288,92 @@ def test_bold_room_masthead_preserves_visible_controls_at_phone_and_desktop_widt
                                     or box["bottom"] <= other["top"] + 1
                                     or other["bottom"] <= box["top"] + 1), (case, box, other)
             context.close()
+        finally:
+            browser.close()
+
+
+@pytest.mark.skipif(os.environ.get("SMOOTHCAST_BROWSER_SMOKE") != "1",
+                    reason="explicit opt-in: installed Playwright Chromium")
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+@pytest.mark.parametrize("width", [390, 760, 1024, 1440])
+def test_room_cast_target_dialog_is_centred_and_does_not_resize_masthead(server, scheme, width):
+    from playwright.sync_api import expect, sync_playwright
+    from portal_receiver_chip import SCRIPT
+
+    origin = f"http://127.0.0.1:{server.server_address[1]}"
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+        try:
+            page = browser.new_page(viewport={"width": width, "height": 680},
+                                    color_scheme=scheme, java_script_enabled=False,
+                                    service_workers="block", reduced_motion="reduce")
+            page.route("**/*", lambda route: route.continue_()
+                       if route.request.url.startswith(origin + "/") else route.abort())
+            page.goto(origin + "/", wait_until="domcontentloaded")
+            # Actual served markup/CSS and production chooser; only the external
+            # status and receiver command transport are fake.
+            page.evaluate("""() => {
+                document.documentElement.classList.remove("sc-boot");
+                document.getElementById("scBoot").hidden = true;
+                window.receiverCalls = [];
+                window.receiverRoom = {can_manage_receivers:true};
+                const lastRoom = window.receiverRoom;
+                const post = async (url, body) => {window.receiverCalls.push([url, body]);};
+                """ + SCRIPT + """
+                window.receiverState = {receiver:"Lounge TV", receivers:[
+                    {id:"current",name:"Lounge TV",selectable:true,selected:true},
+                    {id:"next",name:"W".repeat(100),selectable:true},
+                    {id:"unavailable",name:"Unavailable TV",selectable:false}
+                ]};
+                window.scSyncReceiverChip(window.receiverState);
+            }""")
+            bar = page.locator("#appBar")
+            chip = page.locator("#receiverChip")
+            dialog = page.get_by_role("dialog", name="Room cast target")
+            original = bar.bounding_box()
+            assert original is not None
+            if width > 760:
+                assert abs(original["height"] - 55) <= 1
+                title = bar.locator("h1")
+                assert title.evaluate("e => parseFloat(getComputedStyle(e).fontSize)") >= (30 if width >= 1200 else 24)
+            chip.click()
+            expect(dialog).to_be_visible()
+            expect(chip).to_have_attribute("aria-expanded", "true")
+            expect(dialog.get_by_role("button", name="Close")).to_be_focused()
+            expect(dialog.get_by_role("button", name="In use: Lounge TV")).to_be_disabled()
+            expect(dialog.get_by_role("button", name="Unavailable TV")).to_be_disabled()
+            geometry = dialog.evaluate("""e => {
+                const r=e.getBoundingClientRect();
+                return {cx:r.x+r.width/2,cy:r.y+r.height/2,w:innerWidth,h:innerHeight,
+                        fits:r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight,
+                        modal:e.matches(':modal'),overflow:e.scrollWidth>e.clientWidth+1,
+                        outsideHeader:!document.getElementById('appBar').contains(e)};
+            }""")
+            assert geometry["modal"] and geometry["outsideHeader"] and geometry["fits"]
+            assert not geometry["overflow"]
+            assert abs(geometry["cx"] - geometry["w"]/2) <= 2
+            assert abs(geometry["cy"] - geometry["h"]/2) <= 2
+            assert bar.bounding_box() == original
+            page.keyboard.press("Escape")
+            expect(dialog).not_to_be_visible()
+            expect(chip).to_have_attribute("aria-expanded", "false")
+            expect(chip).to_be_focused()
+            chip.click()
+            dialog.get_by_role("button", name="Scan again").click()
+            expect(dialog).to_be_visible()
+            dialog.get_by_role("button", name="W" * 100).click()
+            expect(dialog).not_to_be_visible()
+            expect(chip).to_have_attribute("aria-expanded", "false")
+            assert page.evaluate("window.receiverCalls") == [
+                ["/api/receivers", {"op": "scan"}],
+                ["/api/receivers", {"op": "scan"}],
+                ["/api/receivers", {"op": "scan"}],
+                ["/api/receivers", {"op": "select", "id": "next"}],
+            ]
+            page.evaluate("window.receiverRoom.can_manage_receivers=false")
+            chip.click()
+            expect(dialog).not_to_be_visible()
+            assert len(page.evaluate("window.receiverCalls")) == 4
+            assert bar.bounding_box() == original
         finally:
             browser.close()
