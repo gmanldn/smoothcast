@@ -338,6 +338,8 @@ class HostedPortal:
         if match_path is not None:
             from portal_external_memory import ConfirmedMatches
             self.server.external_matches = ConfirmedMatches(match_path)
+        host.owner.external.sender_confirmed_lookup = self.server.external_matches.find_qualified
+        host.owner.external.sender_confirmed_epoch = lambda: self.server.external_matches.epoch
         # http://localhost:PORT reaches this same room, unless another program holds it (#4075).
         self.loopback, self.loopback_notice = portal_loopback.open_mirrors(self.server)
         host.loopback_notice = self.loopback_notice
