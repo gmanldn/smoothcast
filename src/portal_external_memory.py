@@ -43,10 +43,19 @@ def _record(row):
     runtime = row.get("runtime")
     if type(runtime) not in (int, float) or not math.isfinite(runtime) or not 0 < runtime <= 7 * 86400:
         runtime = None
+    provider = row.get("provider")
+    provider = provider if isinstance(provider, str) and provider in {"Apple", "TVmaze", "Wikidata"} else None
+    provider_id = row.get("provider_id")
+    provider_id = provider_id if type(provider_id) is int and 0 < provider_id <= 2**53 - 1 else None
+    imdb_id = row.get("imdb_id")
+    imdb_id = imdb_id if isinstance(imdb_id, str) and re.fullmatch(r"tt[0-9]{7,10}", imdb_id) else None
+    season, episode = row.get("season"), row.get("episode")
+    season = season if type(season) is int and 0 <= season <= 99 else None
+    episode = episode if type(episode) is int and 1 <= episode <= 999 else None
     record = {"kind": kind, "title": title, "year": year, "runtime": runtime,
-              "provider": row.get("provider"), "provider_id": row.get("provider_id"),
-              "imdb_id": row.get("imdb_id"), "season": row.get("season"),
-              "episode": row.get("episode"), "artwork": canonical_external_art(row.get("artwork"))}
+              "provider": provider, "provider_id": provider_id,
+              "imdb_id": imdb_id, "season": season, "episode": episode,
+              "artwork": canonical_external_art(row.get("artwork"))}
     identity = external_identify.canonical_identity(record)
     if not identity:
         return None
@@ -59,7 +68,8 @@ def _record(row):
         original = row.get("query")
         if (not isinstance(original, (tuple, list)) or len(original) != 4
                 or original[0] != "episode" or not isinstance(original[1], str)
-                or not query or query[0] != "episode" or tuple(original[2:]) != query[2:]):
+                or not query or query[0] != "episode" or tuple(original[2:]) != query[2:]
+                or original[1].split(" (", 1)[0] != query[1].split(" (", 1)[0]):
             return None
         from media_identity import identity_key
         query = tuple(original)
