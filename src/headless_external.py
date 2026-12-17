@@ -352,7 +352,9 @@ class ExternalPlayback:
             start = (float(position) if type(position) in (int, float) and runtime
                      and 0 <= position <= runtime else elapsed or 0.0)
             self._manual = dict(key=key, title=title, query=query, runtime=runtime, artwork=artwork,
-                                at=start, since=self._clock() if self._state == "PLAYING" else None)
+                                at=start, since=self._clock() if self._state == "PLAYING" else None,
+                                explicit_position=type(position) in (int, float) and bool(runtime)
+                                and 0 <= position <= runtime)
         if self.on_change is not None:
             self.on_change()
         return True
@@ -648,6 +650,8 @@ class ExternalPlayback:
                 "industry_links": industry_links,
                 "identified": rich is not None,
             }
+            if playback_state.external_is_mirroring(info):
+                view["cast_elapsed"] = round(position, 3) if position is not None else None
             source = self._sender.view(sender_metadata.mirror_key(self._receiver, info))
             if source is not None:
                 # Explicitly paired sender clock, not cast elapsed or receiver seek authority.
@@ -662,7 +666,8 @@ class ExternalPlayback:
                             buffering=False, rate=source["rate"], can_seek=False)
             manual = self._manual if source is None else None
             if manual is not None:
-                view.update(title=manual["title"], catalogue_identity=manual["query"], identified=True)
+                view.update(title=manual["title"], catalogue_identity=manual["query"], identified=True,
+                            manual_position_explicit=manual["explicit_position"])
                 if manual["artwork"]:
                     view["artwork"] = manual["artwork"]
                 runtime = manual["runtime"]
@@ -679,7 +684,7 @@ class ExternalPlayback:
 
 def _stable(snapshot: dict | None) -> dict | None:
     """The snapshot without the moving playhead: a clock tick is not a change."""
-    return None if snapshot is None else {k: v for k, v in snapshot.items() if k != "position"}
+    return None if snapshot is None else {k: v for k, v in snapshot.items() if k not in {"position", "cast_elapsed"}}
 
 
 def _submit_background(work: Callable[[], None], *, done: Callable[[], None]) -> bool:
