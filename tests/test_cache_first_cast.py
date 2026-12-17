@@ -81,7 +81,7 @@ def test_miss_without_any_copy_is_honestly_unavailable(tmp_path):
     assert caught.value.status == 404
     with pytest.raises(PortalRequestError) as caught:
         host._portal_queue_action("play_key", {"key": "qh:" + "c" * 32})
-    assert caught.value.status == 409 and not host.cast
+    assert caught.value.status == 404 and not host.cast  # same honest answer as queue_add_key (#7893)
 
 
 def test_corrupt_stale_cache_copy_is_removed_and_resolution_falls_through(tmp_path):
