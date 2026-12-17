@@ -1114,6 +1114,11 @@ def dependency_pressure(ranked: list) -> dict[int, int]:
 
 def cmd_next(a: argparse.Namespace) -> int:
     ranked, skipped, claims, hot, me = ranked_candidates(a)
+    if getattr(a, "owner_queue", False):
+        # (c) done-but-open, decision-needed and hardware-only tickets (#3270).
+        queue = [f"#{n} {why}" for n, why in skipped if why.startswith("needs owner:")]
+        print("\n".join(queue) or "owner queue empty")
+        return 0
     pressure = dependency_pressure(ranked)
     for _base, n, issue, files, wait in ranked[: a.limit]:
         # Older issue comments can span multiple pages. Showing only page
@@ -5097,6 +5102,7 @@ def build_parser() -> argparse.ArgumentParser:
     n.add_argument("--later", action="store_true", help="also consider the `later` tier")
     n.add_argument("--include-skipped", action="store_true")
     n.add_argument("--explain", action="store_true", help="list every skipped ticket with its reason")
+    n.add_argument("--owner-queue", action="store_true", help="list done-but-open, decision and hardware-only tickets")
     n.set_defaults(fn=cmd_next)
     c = sub.add_parser("claim")
     c.add_argument("number", type=int)
