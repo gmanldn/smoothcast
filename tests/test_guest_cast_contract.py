@@ -10,6 +10,8 @@ import portal_cast_upload
 from test_headless_cast_upload import Port, served, upload  # noqa: F401 - shared daemon fixture
 
 GOAL = pytest.mark.xfail(strict=True, reason="guest direct-cast goal, not built yet (#7920)")
+NO_QUEUE_JOURNAL = pytest.mark.xfail(
+    strict=True, reason="the daemon queue is memory-only: room_journal.py exists but is not wired into headless_portal")
 
 
 def test_a_play_now_cast_names_the_item_with_the_guests_title_in_the_queue(served):  # noqa: F811
@@ -20,9 +22,9 @@ def test_a_play_now_cast_names_the_item_with_the_guests_title_in_the_queue(serve
     assert status["title"] == "Holiday film"
 
 
-@GOAL
 def test_the_queued_guest_item_carries_a_duration_from_the_guests_file(served):  # noqa: F811
     # Rich metadata: today the row shows duration 0.0 until the host probes the upload.
+    served.port_fake.GROWING_INPUTS = True
     path, payload = upload(served, early=True, duration=95.0)
     served.server.dispatch("cast_upload", payload)
     assert served.host.status()["queue"][0]["duration"] == 95.0
@@ -54,7 +56,7 @@ def test_a_dead_background_copy_never_stops_playback(served):  # noqa: F811
     assert served.host.now_playing == path
 
 
-@GOAL
+@NO_QUEUE_JOURNAL
 def test_a_live_guest_cast_is_recovered_after_a_host_restart(served):  # noqa: F811
     served.port_fake.GROWING_INPUTS = True
     path, payload = upload(served, early=True)
