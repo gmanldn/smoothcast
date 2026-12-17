@@ -1,12 +1,12 @@
 # SmoothCast Manual
 
-**Product guide and technical reference | develop v2.8.0 | 14 December 2026**
+**Product guide and technical reference | develop v2.8.x, release v2.8.0 | 17 December 2026**
 
 **Media, Automatically**
 
-Source snapshot: [916eb0d0c7596db726057fc432fc7fdeaba57d68](https://github.com/gmanldn/smoothcast/commit/916eb0d0c7596db726057fc432fc7fdeaba57d68), build identity `v2.7.138` (SemVer; the linked SHA identifies the exact reviewed source). **Edition status:** this Markdown revision updates the 2.7 manual; the branded PDF and 5 December loopback screenshots (`docs/manual/*.jpg`, capture `63d4e44dd82e`) have not been regenerated. At review, CI-owned `test` is [v2.7.14](https://github.com/gmanldn/smoothcast/commit/7c71b68453f2f6eb1abf4b48dfb381de3fff98cf); newer develop qualification is incomplete (#5019). `main` publication is owner-directed. See [release flow](RELEASE_FLOW.md) and [platform evidence](PLATFORM_STATUS.md). The installed launcher starts or attaches to the GTK-free daemon and opens the web UI. Implemented means code exists; verified means recorded evidence; qualified means the applicable exact-build checks passed. Physical-device results are separate.
+Source snapshot: [c6112848ed8f](https://github.com/gmanldn/smoothcast/commit/c6112848ed8f), the reconciliation of the annotated tag `v2.8.0` into develop (SemVer; the linked SHA identifies the reviewed source). **Edition status:** the stamp is 2.9, the edition now in development; the text below describes the released 2.8.0; the branded PDF and 5 December loopback screenshots (`docs/manual/*.jpg`, capture `63d4e44dd82e`) have not been regenerated. The `v2.8.0` tag carries the exhaustive qualification receipt (1592 tests); later develop commits are covered by the CI2 snapshot cycle. `main` publication is owner-directed. See [release flow](RELEASE_FLOW.md) and [platform evidence](PLATFORM_STATUS.md). The installed launcher starts or attaches to the GTK-free daemon and opens the web UI. Implemented means code exists; verified means recorded evidence; qualified means the applicable exact-build checks passed. Physical-device results are separate.
 
-The 2.8.0 programme (#5056) is active development, not a released version. Its goals include transfer recovery, seamless audio/subtitle synchronisation, richer media identity and artwork, receiver simulation, more capable mesh routing and reliable native packages. Individual source changes already on develop are distinguished from unqualified end-to-end outcomes.
+The 2.8.0 programme (#5056) is released as the annotated tag `v2.8.0`; 2.9.0 is now in development. Its goals include transfer recovery, seamless audio/subtitle synchronisation, richer media identity and artwork, receiver simulation, more capable mesh routing and reliable native packages. Individual source changes already on develop are distinguished from unqualified end-to-end outcomes.
 
 ## PART I — The experience
 
@@ -411,7 +411,7 @@ Sources: README.md; docs/ERRORS.md; docs/WEB_TRANSFER_JOURNEY.md; docs/UPDATE_AR
 | Headless web player, Google Cast casting, audio processing, subtitles | Implemented on Linux, the working reference platform; physical receiver evidence separate |
 | Shared web room, uploads, Up Next, browser screens, Room survey, Settings navigation | Implemented; verified by loopback tests and an opt-in headless-browser journey |
 | Portless `smoothcast.local`, automatic 666-series ports | Implemented on Linux with an explicit-consent helper; native check from a second device pending; macOS and Windows unqualified |
-| Headless daemon as the default launch, GTK removal | Implemented (#2007); exact reviewed v2.7.138 qualification not established |
+| Headless daemon as the default launch, GTK removal | Implemented (#2007); qualified in the `v2.8.0` tag receipt |
 | DLNA / UPnP playback | Beta; automated protocol tests only |
 | Mesh discovery, shared library, range streaming | Implemented; on by default on a private LAN |
 | YouTube and open-torrent acquisition | Implemented; off by default; live provider qualification open (#588) |
@@ -425,7 +425,7 @@ Sources: README.md; docs/ERRORS.md; docs/WEB_TRANSFER_JOURNEY.md; docs/UPDATE_AR
 | Multi-node rooms, handoff, synchronised rooms | Designed for 3.0.0; not shipped |
 | Physical receivers | No verified device rows are recorded yet (#208) |
 
-At this review develop is v2.7.138 and the last promoted test candidate is v2.7.14; later strict qualification is incomplete (#5019). The 2.8.0 engineering programme is in progress. Automated checks use fake receivers, synthetic media and loopback networking. They establish only the exercised behaviour, not your television. This guide is not a release certificate or a benchmark ranking.
+At this review develop is v2.8.x and `v2.8.0` is the qualified release tag. The 2.9.0 engineering programme is in progress. Automated checks use fake receivers, synthetic media and loopback networking. They establish only the exercised behaviour, not your television. This guide is not a release certificate or a benchmark ranking.
 
 Sources: docs/PLATFORM_STATUS.md; docs/DEVICE_COMPATIBILITY.md; docs/PACKAGING.md; docs/VISION.md
 
@@ -950,7 +950,7 @@ PyInstaller is the canonical packager and builds on the target operating system:
 | macOS 15 runner | Portable regression, setup contract, installed artefact | Unverified |
 | Windows 2025 runner | Portable regression, setup contract, installed artefact | Unverified |
 
-The matrix is a historical capability/evidence map, not an exact-head verdict. The last promoted candidate at this review is v2.7.14; consult the live qualification runs and platform evidence for the exact version and environment. Passing package or protocol tests does not qualify physical playback.
+The matrix is a historical capability/evidence map, not an exact-head verdict. The last qualified release tag at this review is v2.8.0; consult the live qualification runs and platform evidence for the exact version and environment. Passing package or protocol tests does not qualify physical playback.
 
 #### Devices
 
@@ -1017,7 +1017,7 @@ Sources: docs/GRANITE_1.md; docs/TESTING.md; docs/agents/testing.md; docs/RELEAS
 
 #### Snapshot
 
-This 9 December 2026 text revision describes the reviewed `develop` snapshot v2.7.138 (commit `916eb0d0c7596db726057fc432fc7fdeaba57d68`). The promoted candidate at review is v2.7.14; later qualification remains incomplete. The 2.8.0 programme is development, not release status. The committed PDF and earlier loopback screenshots have not been regenerated for this revision. Source and live evidence remain authoritative.
+This 9 December 2026 text revision describes the reviewed `develop` snapshot c6112848ed8f, which contains the `v2.8.0` tag. 2.8.0 is released; the 2.9.0 programme is development, not release status. The committed PDF and earlier loopback screenshots have not been regenerated for this revision. Source and live evidence remain authoritative.
 
 #### Licence
 
