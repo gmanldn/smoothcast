@@ -45,6 +45,10 @@ def test_pasted_link_hydrates_exact_row_without_blocking_and_reuses_image(monkey
     def art(cover, provider, cancelled):
         assert not cancelled()
         requested.append(cover.url)
+        # Text must already be visible and notified before the image request.
+        assert cache.view(ITEM) == {"title": "Verified title", "channel": "Verified channel",
+                                    "duration": 181.0}
+        assert changes == [True]
         return ART
 
     monkeypatch.setattr(portal_cover, "fetch_external", art)
@@ -61,16 +65,82 @@ def test_pasted_link_hydrates_exact_row_without_blocking_and_reuses_image(monkey
     assert cache.image(portal_queue_id(yt.item(OTHER)), facts["thumbnail"]) is None
     assert cache.image(portal_queue_id(ITEM), "bad-token") is None
     cache.sync([ITEM])
-    assert not jobs and calls == [VIDEO] and changes == [True]
+    assert not jobs and calls == [VIDEO] and changes == [True, True]
 
 
-def test_find_seed_has_title_channel_and_duration_before_network():
-    cache, calls, jobs, _, _, _ = fixture()
+def test_find_seed_has_title_channel_and_duration_before_network(monkeypatch):
+    cache, calls, jobs, changes, clock, _ = fixture()
+    monkeypatch.setattr(portal_cover, "fetch_external", lambda *a: ART)
     cache.seed([{"id": VIDEO, "title": "Find title", "channel": "Find channel",
                  "duration": 65, "url": "https://private.example/secret"}])
     cache.sync([ITEM])
     assert cache.view(ITEM) == {"title": "Find title", "channel": "Find channel", "duration": 65.0}
     assert len(jobs) == 1 and not calls
+    jobs.pop()()
+    assert not calls and changes == [True]
+    assert cache.view(ITEM)["title"] == "Find title"
+    assert cache.image(portal_queue_id(ITEM), cache.view(ITEM)["thumbnail"]) == ART
+    clock[0] += qm.TTL
+    cache.sync([ITEM])
+    assert len(jobs) == 1
+    jobs.pop()()
+    assert calls == [VIDEO] and cache.view(ITEM)["title"] == "Verified title"
+
+
+def test_partial_find_seed_still_resolves_missing_facts(monkeypatch):
+    cache, calls, jobs, _, _, _ = fixture()
+    monkeypatch.setattr(portal_cover, "fetch_external", lambda *a: ART)
+    cache.seed([{"id": VIDEO, "title": "Find title"}])
+    cache.sync([ITEM])
+    jobs.pop()()
+    assert calls == [VIDEO]
+    assert cache.view(ITEM)["duration"] == 181.0
+    assert cache.view(ITEM)["channel"] == "Verified channel"
+
+
+def test_artwork_failure_retains_already_published_metadata(monkeypatch):
+    cache, calls, jobs, changes, clock, _ = fixture()
+
+    def fail_image(*args):
+        assert cache.view(ITEM)["title"] == "Verified title" and changes == [True]
+        raise RuntimeError("fixture image outage")
+
+    monkeypatch.setattr(portal_cover, "fetch_external", fail_image)
+    cache.sync([ITEM])
+    jobs.pop()()
+    assert cache.view(ITEM) == {"title": "Verified title", "channel": "Verified channel",
+                                "duration": 181.0}
+    cache.sync([ITEM])
+    assert not jobs and calls == [VIDEO]
+    clock[0] += qm.RETRY
+    monkeypatch.setattr(portal_cover, "fetch_external", lambda *a: ART)
+    cache.sync([ITEM])
+    jobs.pop()()
+    assert cache.image(portal_queue_id(ITEM), cache.view(ITEM)["thumbnail"]) == ART
+
+
+@pytest.mark.parametrize("cancel", ["remove", "consent"])
+def test_cancel_during_artwork_never_publishes_image(cancel, monkeypatch):
+    cache, _, jobs, changes, _, enabled = fixture()
+
+    def revoke(cover, provider, cancelled):
+        assert cache.view(ITEM)["title"] == "Verified title"
+        assert changes == [True]
+        if cancel == "consent":
+            enabled[0] = False
+            cache.sync([ITEM])
+        else:
+            cache.sync([])
+        assert cancelled()
+        return ART
+
+    monkeypatch.setattr(portal_cover, "fetch_external", revoke)
+    cache.sync([ITEM])
+    jobs.pop()()
+    assert "thumbnail" not in cache.view(ITEM)
+    assert cache.image(portal_queue_id(ITEM), "a" * 16) is None
+    if cancel == "consent":
+        assert not cache.view(ITEM)
 
 
 @pytest.mark.parametrize("cancel", ["remove", "consent"])
@@ -172,6 +242,11 @@ const selectedQueueIds=new Set(),updateQueueBulkControls=()=>{},announceQueueMov
 const base={id:"0123456789ab",title:"YouTube video",duration:0,source_kind:"youtube",media_kind:"video"};
 renderQueue([base]);
 const row=queue.children[0],text=row.children[0],actions=row.children[1];
+assert.equal(text.children.length,5);
+renderQueue([{...base,title:"Exact title",channel:"Channel",duration:181}]);
+assert.equal(queue.children[0],row);assert.equal(row.children[1],actions);
+assert.equal(text.children[0].textContent,"Exact title");
+assert.match(text.children[1].textContent,/Channel.*3:01/);
 assert.equal(text.children.length,5);
 renderQueue([{...base,title:"Exact title",channel:"Channel",duration:181,thumbnail:"a".repeat(16)}]);
 assert.equal(queue.children[0],row);assert.equal(row.children[1],actions);
