@@ -22,6 +22,10 @@ PROVISIONING = re.compile(
 ALLOWED = {
     (".github/workflows/develop-regressions.yml", "PyGObject must be absent"),
     (".github/workflows/develop-regressions.yml", "has no PyGObject"),
+    (".github/workflows/verify.yml", "- name: Verify the portable interpreter has no PyGObject"),
+    (".github/workflows/verify.yml", 'run: python -c "import importlib.util; import sys; '
+     "sys.exit('PyGObject must be absent from the portable regression lane' "
+     "if importlib.util.find_spec('gi') else 0)" + '"'),
     (".github/workflows/package.yml", "python -m venv --system-site-packages .packaging-venv"),
 }
 GUARDED = ("packaging/SmoothCast.spec", "packaging/windows/Product.wxs",
@@ -94,6 +98,10 @@ def test_preflight_does_not_import_gi():
 def test_gtk_absence_guards_remain():
     regressions = (ROOT / ".github/workflows/develop-regressions.yml").read_text("utf-8")
     assert "PyGObject must be absent" in regressions
+    verify = (ROOT / ".github/workflows/verify.yml").read_text("utf-8")
+    native = verify.split("\n  candidate-native:\n", 1)[1].split("\n  browser-shards:", 1)[0]
+    assert "sys.exit('PyGObject must be absent from the portable regression lane' " \
+           "if importlib.util.find_spec('gi') else 0)" in native
     assert "find_spec('gi') is None" in (ROOT / ".github/workflows/headless-acceptance.yml").read_text("utf-8")
     assert 'assert "gi" not in sys.modules' in (
         ROOT / "scripts/ci/verify_installed_artifact.py").read_text("utf-8")
