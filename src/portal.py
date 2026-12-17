@@ -771,6 +771,9 @@ class _PortalHTTPServer(ThreadingHTTPServer):
     def revoke_all(self) -> str:
         """Host-only: sign out everyone and rotate the room PIN atomically."""
         with self._queue_command_lock, self._lock:
+            with self.external_candidates_lock:
+                self.external_matches.reset()
+                self.external_candidates.clear()
             owner_keys = set(self._sessions)
             participants = {session.participant_id for session in self._sessions.values()}
             self._sessions.clear()
@@ -781,9 +784,6 @@ class _PortalHTTPServer(ThreadingHTTPServer):
             # A new PIN starts a new room: previous participants and titles
             # must never appear in a new guest's activity feed.
             self.room.reset_history()
-            with self.external_candidates_lock:
-                self.external_candidates.clear()
-                self.external_matches.reset()
             self._queue_command_cache.clear()
             old_pin = self.pin
             new_pin_value = new_pin()
