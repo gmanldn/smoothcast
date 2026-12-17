@@ -258,3 +258,53 @@ def test_failed_youtube_row_offers_native_queue_without_reextracting(room):
     assert result == {"visible": True, "caption": "Queue for TV",
                       "posts": [["/api/link-jobs/playback", {"id": row["id"],
                                                            "request_id": "native-" + row["id"]}]]}
+
+
+def test_queue_watch_url_reveal_requires_exact_authenticated_queue_identity():
+    responses, calls = [], []
+    identity = portal_queue_id(ITEM)
+    path = "/api/link-jobs/watch"
+    handler = SimpleNamespace(
+        path=path + "?queue_id=" + identity + "&format=url",
+        server=SimpleNamespace(_session_key=lambda _: "guest",
+                               dispatch=lambda action, payload: calls.append((action, payload)) or URL),
+        _cookie_token=lambda: "cookie",
+        _authorized=lambda p, m: (p, m) == (path, "GET"),
+        _throttle=lambda _: False,
+        _send=lambda status, payload, **kw: responses.append((status, payload, kw)),
+        _error=lambda status, message: responses.append((status, message)),
+        _exception_error=lambda exc: responses.append((exc.status, exc.message)),
+    )
+    portal._Handler._watch_link(handler, path)
+    assert responses == [(200, {"url": URL}, {})]
+    assert calls == [("youtube_watch", {"id": identity, "_portal_auth_key": "guest"})]
+    handler.path = path + "?queue_id=" + identity
+    portal._Handler._watch_link(handler, path)
+    assert responses[-1] == (303, b"", {"extra_headers": {"Location": URL}})
+    for query in ("id=" + "a"*24 + "&format=url",
+                  "queue_id=" + identity + "&format=url&format=url",
+                  "queue_id=" + identity + "&format=invalid",
+                  "queue_id=invalid&format=url",
+                  "queue_id=" + identity + "&format=url&extra=1"):
+        handler.path = path + "?" + query
+        portal._Handler._watch_link(handler, path)
+        assert responses[-1][0] == 400
+    assert len(calls) == 2
+    handler.path = path + "?queue_id=" + identity + "&format=url"
+    handler._authorized = lambda *_: False
+    before = list(responses)
+    portal._Handler._watch_link(handler, path)
+    assert responses == before and len(calls) == 2
+    handler._authorized = lambda *_: True
+    handler._throttle = lambda _: True
+    portal._Handler._watch_link(handler, path)
+    assert responses == before and len(calls) == 2
+    handler._throttle = lambda _: False
+    def removed(*_):
+        raise portal.PortalRequestError(404, "Removed")
+    handler.server.dispatch = removed
+    portal._Handler._watch_link(handler, path)
+    assert responses[-1][0] == 404
+    handler.server.dispatch = lambda *_: "https://untrusted.example/private"
+    portal._Handler._watch_link(handler, path)
+    assert responses[-1][0] >= 400

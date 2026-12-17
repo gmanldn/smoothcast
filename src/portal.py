@@ -1913,8 +1913,12 @@ class _Handler(BaseHTTPRequestHandler):
             return
         owner = self.server._session_key(self._cookie_token() or "")
         try:
-            fields = parse_qs(urlsplit(self.path).query, max_num_fields=4)
+            fields = parse_qs(urlsplit(self.path).query, max_num_fields=4, keep_blank_values=True)
             ids, queued = fields.get("id", []), fields.get("queue_id", [])
+            reveal = "format" in fields
+            if reveal and (set(fields) != {"queue_id", "format"} or fields["format"] != ["url"]
+                           or len(queued) != 1 or not re.fullmatch(r"[0-9a-f]{12}", queued[0])):
+                return self._error(400, "Invalid queue link request.")
             if queued and not ids and len(queued) == 1 and re.fullmatch(r"[0-9a-f]{12}", queued[0]):
                 url = self.server.dispatch("youtube_watch", {"id": queued[0], "_portal_auth_key": owner})
             else:
@@ -1933,6 +1937,8 @@ class _Handler(BaseHTTPRequestHandler):
             return self._exception_error(exc)
         except ValueError:
             return self._error(400, "Invalid download identifier.")
+        if reveal:
+            return self._send(200, {"url": source.url})
         return self._send(303, b"", extra_headers={"Location": source.url})
 
     def _queue_native_youtube(self, body: dict) -> None:

@@ -211,7 +211,10 @@ function configureOpenJoin(){
 if(!PIN_REQUIRED)configureOpenJoin();
 else $("loginHint").textContent="Your device must be on the same Wi-Fi. Joining needs the House PIN.";
 function enterRoom(d){
-  if(csrf!==d.csrf)resetSmartUpload();
+  if(csrf!==d.csrf){
+    resetSmartUpload();
+    if(typeof clearQueueWatchLinks==="function")clearQueueWatchLinks();
+  }
   window.scSetLocalHostAccess?.(d.local_host===true);
   csrf=d.csrf;
   window.scProjectSessionReady?.();
@@ -365,6 +368,7 @@ async function rejoinAfterRestart(saved){
 }
 function expireSession(){
   closeQueueAddDialog();
+  if(typeof clearQueueWatchLinks==="function")clearQueueWatchLinks();
   stopPlayhead();playhead=null;transportRollback=null;
   csrf="";window.scProjectSessionEnded?.();resetSmartUpload();forgetLiveSnapshot();renderRecoveryStrip(true);
   window.scLocalPreview?.reset();
@@ -713,6 +717,9 @@ function releaseQueuePointer(){
 document.addEventListener("pointerup",()=>setTimeout(releaseQueuePointer,0));
 document.addEventListener("pointercancel",releaseQueuePointer);
 function mediaKindLabel(kind){return kind==="audio"?"Audio":kind==="video"?"Video":""}
+function clearQueueWatchLinks(){
+  for(const row of queueElement.children)row._resetWatchLink?.();
+}
 function renderQueue(items,revision=queueRevision){
   const queue=queueElement,rows=Array.isArray(items)?items:[];
   if(queuePressed){deferredQueue={rows,revision};return}
@@ -818,10 +825,50 @@ function renderQueue(items,revision=queueRevision){
     if(item.transfer_receipt)facts.push(...queueTransferFacts({...item.transfer_receipt,kind:item.media_kind},null,"Accepted by queue").filter(([name])=>name!=="Type"));
     appendQueueFacts(li.children[2],facts);
     if(item.source_kind==="youtube"&&/^[0-9a-f]{12}$/.test(id)){
-      let watch=li.children[2].children[1];
-      if(!watch){watch=document.createElement("a");watch.className="secondary tiny";li.children[2].append(watch)}
-      watch.href="/api/link-jobs/watch?queue_id="+id;watch.target="_blank";watch.rel="noopener noreferrer";
-      watch.textContent="Open in YouTube";watch.title="Open on this device; does not cast to the room.";
+      if(!li._resetWatchLink){
+        const links=document.createElement("div");links.className="queue-watch-links";
+        const watch=document.createElement("a"),reveal=document.createElement("button");
+        watch.className="secondary tiny queue-watch-link";
+        watch.href="/api/link-jobs/watch?queue_id="+id;watch.target="_blank";watch.rel="noopener noreferrer";
+        watch.title="Open on this device; does not cast to the room.";
+        reveal.type="button";reveal.className="secondary tiny";
+        let active=null;
+        const reset=()=>{
+          active?.abort();active=null;
+          watch.textContent="Open in YouTube";
+          reveal.textContent="Show link";reveal.disabled=false;reveal.hidden=false;
+        };
+        li._resetWatchLink=reset;
+        reset();
+        reveal.addEventListener("click",async()=>{
+          if(active||!csrf||stalePage||reveal.hidden)return;
+          const session=csrf,controller=new AbortController();active=controller;
+          const current=()=>active===controller&&csrf===session&&!stalePage&&
+            li._resetWatchLink===reset&&Array.from(queue.children).includes(li)&&
+            queueState.some(row=>String(row.id)===id&&row.source_kind==="youtube");
+          reveal.disabled=true;reveal.textContent="Showing link…";
+          const deadline=setTimeout(()=>controller.abort(),5000);
+          try{
+            const response=await fetch(watch.href+"&format=url",{credentials:"same-origin",cache:"no-store",
+              redirect:"error",signal:controller.signal});
+            if(!response.ok)throw Error("Link unavailable");
+            const data=await response.json();
+            if(typeof data.url!=="string"||!/^https:\/\/www\.youtube\.com\/watch\?v=[A-Za-z0-9_-]{11}$/.test(data.url))
+              throw Error("Invalid link");
+            if(!current())return;
+            watch.textContent=data.url;
+            reveal.hidden=true;
+          }catch(_){
+            if(current())reveal.textContent="Retry link";
+          }finally{
+            clearTimeout(deadline);
+            if(active===controller){active=null;reveal.disabled=false}
+          }
+        });
+        links.append(watch,reveal);li.children[2].append(links);
+      }
+    }else if(li._resetWatchLink){
+      li._resetWatchLink();delete li._resetWatchLink;li.children[2].children[1]?.remove();
     }
     li.dataset.expanded=playing||["indexing","waiting","queued"].includes(item.crawl?.state)?"true":"false";
     set(li.children[0].children[2],"textContent",playing?({PAUSED:"Paused",BUFFERING:"Buffering",PLAYING:"Playing now"}[playbackState]||"Current item"):index===upNextIndex?"Up next":"Queued");
