@@ -15,6 +15,7 @@ HTML = (
     '<button id="identifyFind" type="submit" class="secondary" '
     'title="Search film and TV catalogues for this name">Find it</button></form>\n'
     '<div id="identifyGuess" class="identify" role="group" aria-labelledby="identifyLabel" hidden>'
+    '<div id="identifyChoices" role="group" aria-label="Ranked catalogue matches"></div>'
     '<p><strong id="identifyLabel"></strong> <span id="identifyLength" class="muted" '
     'title="Catalogue running time; the version on screen can differ"></span></p>'
     '<label for="identifyAt">Now at <span class="muted">(optional)</span></label>'
@@ -39,6 +40,9 @@ CSS = (
     "#playback .identify button{flex:0 0 auto;width:auto;min-height:36px;margin:0;padding:.3rem .9rem}"
     "#playback #identifyStatus,#playback #identifyDone{font-size:.78rem}"
     "#playback #identifyDone span{flex:1 1 12rem}"
+    "#playback #identifyChoices{display:flex;flex-wrap:wrap;gap:var(--sc-space-xs);flex:1 1 100%}"
+    "#playback #identifyChoices button{flex:1 1 10rem;text-align:left;white-space:normal}"
+    "#playback #identifyChoices button[aria-pressed=true]{border-color:var(--accent)}"
 )
 
 JS = r"""
@@ -48,12 +52,15 @@ function identifySay(text){const n=$("identifyStatus");n.textContent=text||"";n.
 // "1:02:30", "62:30" or whole minutes; null when empty, NaN when unreadable.
 function identifyClock(text){const t=String(text||"").trim();if(!t)return null;if(!/^\d{1,3}(:[0-5]?\d){0,2}$/.test(t))return NaN;const p=t.split(":").map(Number);return p.length===1?p[0]*60:p.reduce((a,b)=>a*60+b,0)}
 function identifyShow(){const row=identifyRows[identifyIndex];$("identifyGuess").hidden=!row;$("identifyBox").hidden=!!row;
+  const choices=$("identifyChoices");choices.replaceChildren(...identifyRows.map((candidate,i)=>{const button=document.createElement("button");
+    button.type="button";button.className="secondary";button.textContent=String(candidate.label||"")+(candidate.runtime>0?" · "+clock(candidate.runtime):"");
+    button.setAttribute("aria-pressed",String(i===identifyIndex));button.disabled=identifyBusy;button.addEventListener("click",()=>{identifyIndex=i;identifyShow();choices.children[i]?.focus()});return button}));
   if(row){$("identifyLabel").textContent=String(row.label||"")+"?";$("identifyLength").textContent=row.runtime>0?clock(row.runtime):""}}
 function identifyRender(d){const s=d&&d.state&&typeof d.state==="object"?d.state:d,x=s&&s.external&&typeof s.external==="object"?s.external:null,need=!!(x&&x.needs_identity);
   if(!need){identifyRows=[];$("identifyGuess").hidden=true;$("identifyBox").hidden=true;if(!identifyBusy)identifySay("")}
   else if(!identifyRows.length)$("identifyBox").hidden=false;
   $("identifyDone").hidden=!(x&&x.identified)}
-function identifyWorking(on){identifyBusy=on;for(const id of ["identifyFind","identifyYes","identifyNo"])$(id).disabled=on}
+function identifyWorking(on){identifyBusy=on;for(const id of ["identifyFind","identifyYes","identifyNo"])$(id).disabled=on;for(const button of $("identifyChoices").children)button.disabled=on}
 $("identifyBox").addEventListener("submit",async event=>{event.preventDefault();if(identifyBusy)return;
   const query=$("identifyTitle").value.trim();if(query.length<2){identifySay("Type the name of the film or show.");return}
   identifyWorking(true);identifySay("Searching film and TV catalogues…");
