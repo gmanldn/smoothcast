@@ -1,0 +1,62 @@
+"""Peer copies in flight, kept on disk so an update restart resumes them (#7903). GTK-free.
+
+``house_fetch`` already resumes from ``<file>.part``; this remembers *which* copies were
+wanted and where they should land, so a restart re-queues them instead of dropping them.
+Bounded (8 entries), atomic writes, entries expire after an hour, never raises.
+"""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import time
+
+NAME = "pending-copies.json"
+MAX_ENTRIES = 8
+MAX_AGE_S = 3600.0
+_PLACEMENTS = {"append", "next", "now"}
+
+
+def _file(directory: object) -> Path | None:
+    return Path(directory) / NAME if directory else None
+
+
+def load(directory: object, *, now: float | None = None) -> list[dict]:
+    path = _file(directory)
+    if path is None:
+        return []
+    try:
+        rows = json.loads(path.read_text("utf-8"))
+    except (OSError, ValueError):
+        return []
+    now = time.time() if now is None else now
+    keep = []
+    for row in rows if isinstance(rows, list) else []:
+        if (isinstance(row, dict) and isinstance(row.get("key"), str)
+                and row.get("placement") in _PLACEMENTS
+                and isinstance(row.get("at"), (int, float)) and now - row["at"] < MAX_AGE_S):
+            keep.append({"key": row["key"], "placement": row["placement"], "at": row["at"],
+                         "contributor": row.get("contributor") if isinstance(row.get("contributor"), str) else None})
+    return keep[-MAX_ENTRIES:]
+
+
+def _save(directory: object, rows: list[dict]) -> None:
+    path = _file(directory)
+    if path is None:
+        return
+    try:
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps(rows[-MAX_ENTRIES:]), "utf-8")
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
+def add(directory: object, key: str, placement: str, contributor: str | None) -> None:
+    rows = [r for r in load(directory) if r["key"] != key]
+    rows.append({"key": key, "placement": placement, "contributor": contributor, "at": time.time()})
+    _save(directory, rows)
+
+
+def remove(directory: object, key: str) -> None:
+    _save(directory, [r for r in load(directory) if r["key"] != key])
