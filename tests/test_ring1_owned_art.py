@@ -217,6 +217,29 @@ def test_owned_live_rich_metadata_keeps_measured_clock_and_reuses_durable_cache(
     assert {"label": "IMDb", "href": "https://www.imdb.com/title/tt0049408/"} in rich["industry_links"]
     assert "artwork" not in rich["rich_metadata"]
     assert calls == [query]
+
+    # The actual room change detector must wake for either metadata field
+    # independently, but not for a mere advancing playback clock.
+    import portal
+
+    fields = ("rich_metadata", "industry_links")
+    state = [{key: value for key, value in rich.items() if key not in fields}]
+    handler = SimpleNamespace(server=SimpleNamespace(
+        status_peek=lambda: (1, state[0]), uploads=None, link_jobs=None,
+        room=SimpleNamespace(seq=1)))
+    def event_key():
+        return portal._Handler._event_key(handler)
+    original = event_key()
+    for field in fields:
+        state[0][field] = rich[field]
+        assert event_key() != original, field
+        del state[0][field]
+        assert event_key() == original
+    state[0].update({field: rich[field] for field in fields})
+    enriched = event_key()
+    state[0]["position"] += 1
+    assert event_key() == enriched
+    assert enriched != original
     assert MetadataCache(db).get(query)["description"] == "Synthetic synopsis"
 
     restarted = make_host()
