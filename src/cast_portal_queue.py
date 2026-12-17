@@ -348,8 +348,8 @@ class PortalQueueController:
 
         def done(path):
             pending.discard(key)
-            forget()
             if cancelled():
+                forget()
                 receipt["stage"] = "cancelled"
                 return
             try:
@@ -374,12 +374,20 @@ class PortalQueueController:
                                                       position=position, expected_revision=revision)
                 else:
                     w._portal_enqueue_contributed(str(path), contributor, "library")
-                if str(path) in w.queue and placement == "now":
-                    self._portal_cast_fetched_now(path, receipt)
-                if str(path) in w.queue:
-                    receipt.update(stage="ready", queue_id=portal_queue_id(str(path)))
-                else:
+                if str(path) not in w.queue:
                     receipt["stage"] = "failed"
+                    return
+                # The file is local, but the accepted intent is not recoverable
+                # until the queue owner confirms its checkpoint (if available).
+                delivery = getattr(w, "on_queue_delivery", None)
+                if delivery is not None and not delivery(str(path)):
+                    receipt["stage"] = "uncertain"
+                    w.toast("Library copy saved; queue recovery is not confirmed.", error=True)
+                    return
+                forget()
+                if placement == "now":
+                    self._portal_cast_fetched_now(path, receipt)
+                receipt.update(stage="ready", queue_id=portal_queue_id(str(path)))
             except Exception:  # noqa: BLE001 - queue acceptance unconfirmed is reported as uncertain
                 receipt["stage"] = "uncertain"
                 w.toast("Library copy finished but queue acceptance could not be confirmed.", error=True)
@@ -714,8 +722,10 @@ class PortalQueueController:
             if row["key"] in getattr(self, "_resumed", ()):
                 continue
             placement = row["placement"]
-            if placement == "now" and (getattr(w, "now_playing", None) or getattr(w, "busy", False)):
-                placement = "next"  # never cut in on playback that began since the restart
+            if placement == "now":
+                # A recovered copy can finish after playback has started, even
+                # if the room was idle at attach. Never replay an old Cast Now.
+                placement = "next"
             try:
                 self._portal_fetch_remote(row["key"], row["contributor"], None, placement=placement)
                 self.__dict__.setdefault("_resumed", set()).add(row["key"])
