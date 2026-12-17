@@ -346,6 +346,7 @@ class PortalQueueController:
             try:
                 w._portal_queue_display_names = getattr(w, "_portal_queue_display_names", {})
                 w._portal_queue_display_names[str(path)] = title
+                cast_first_paint.note(w, path, source.get("duration"))  # length known before the probe (#7895)
                 if placement == "now":
                     w._portal_enqueue_contributed(str(path), contributor, "library")
                 elif placement == "next":
