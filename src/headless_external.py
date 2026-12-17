@@ -311,6 +311,8 @@ class ExternalPlayback:
         with self._lock:
             key = sender_metadata.mirror_key(self._receiver, self._info)
             accepted = self._sender.accept(token, key, sequence, payload)
+            if accepted and self._manual is not None and self._manual["key"] != self._stream_key(self._receiver, self._info):
+                self._manual = None
         if accepted:
             self._schedule_sender_catalogue(token)
             if self.on_change is not None:
@@ -409,8 +411,9 @@ class ExternalPlayback:
     def _stream_key(self, receiver: str, info: dict | None) -> tuple | None:
         if not isinstance(info, dict) or not receiver:
             return None
+        source = self._sender.view(sender_metadata.mirror_key(receiver, info))
         return (receiver, info.get("app_id"), info.get("receiver_session_id"),
-                info.get("media_session_id"), info.get("content_id"))
+                info.get("media_session_id"), info.get("content_id"), source.get("title") if source else None)
 
     def identity_session(self) -> str | None:
         """Opaque name of the stream a confirmed identity would attach to, else None."""
@@ -734,12 +737,14 @@ class ExternalPlayback:
                 "year": (rich.get("year") if rich and type(rich.get("year")) is int else receiver_year),
                 "industry_links": industry_links,
                 "identified": rich is not None,
+                "identity_session": self.identity_session(),
             }
             if playback_state.external_is_mirroring(info):
                 view["cast_elapsed"] = round(position, 3) if position is not None else None
             source = self._sender.view(sender_metadata.mirror_key(self._receiver, info))
             if source is not None:
                 # Explicitly paired sender clock, not cast elapsed or receiver seek authority.
+                view["sender_identification_available"] = self._sender_catalogue_enabled()
                 duration = source["duration"]
                 view.update(title=source["title"] or title or None,
                             catalogue_identity=playback_state.external_title_query(
@@ -760,14 +765,17 @@ class ExternalPlayback:
                     record = self._sender_catalogue_record
                     view.update(rich_metadata=dict(record), year=record.get("year"),
                                 artwork=record.get("artwork"), identified=True)
-            manual = self._manual if source is None else None
-            if manual is not None:
-                view.update(title=manual["title"], catalogue_identity=manual["query"], identified=True,
-                            manual_position_explicit=manual["explicit_position"])
+            manual = self._manual
+            if manual is not None and manual["key"] == self._stream_key(self._receiver, info):
+                query = manual["query"]
+                view.update(title=manual["title"], catalogue_identity=query, identified=True,
+                            manual_identified=True, manual_position_explicit=manual["explicit_position"],
+                            rich_metadata=None, industry_links=[],
+                            year=query[2] if query and query[0] == "film" else None)
                 if manual["artwork"]:
                     view["artwork"] = manual["artwork"]
                 runtime = manual["runtime"]
-                if runtime and not (self._provenance == "receiver" and self._total > 0):
+                if source is None and runtime and not (self._provenance == "receiver" and self._total > 0):
                     # The receiver's clock (cast elapsed for mirroring) plus the person's
                     # correction: an estimate that cannot see a pause in the source tab.
                     view.update(duration=runtime, position=round(self._manual_position(self._clock()), 3),
