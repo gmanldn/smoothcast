@@ -129,6 +129,8 @@ def post(handler, name: str, body: dict) -> None:
         if name == "external_identify":
             import external_identify
             if external_identify.parse(body.get("query")) is None:
+                with lock:
+                    kept.pop(key, None)
                 raise PortalRequestError(400, "Type the name of the film or show.")
             begun = server.dispatch("external_identify_begin", {"_portal_auth_key": key})
             deadline = time.monotonic() + SEARCH_SECONDS
@@ -144,7 +146,6 @@ def post(handler, name: str, body: dict) -> None:
             def cancelled():
                 with lock:
                     return time.monotonic() >= deadline or kept.get(key) is not pending
-
 
             failed = False
             if search is not None:
