@@ -151,3 +151,20 @@ def test_candidate_verify_refuses_changed_and_lightweight_tag(monkeypatch):
         module.verify(candidate, tag, tag_object, changed)
     with pytest.raises(ValueError, match="invalid"):
         module.verify(candidate, "../bad", tag_object, lambda *args: pytest.fail("unexpected Git access"))
+
+
+def test_hosted_regression_priority_is_a_job_level_mapping():
+    """#7845: order-independent early warning for the owner priority contract."""
+    import yaml
+
+    for filename, job_id, runner in (
+        ("verify.yml", "portable-tests", "ubuntu-24.04"),
+        ("develop-regressions.yml", "portable", "${{ matrix.os }}"),
+    ):
+        flow = yaml.safe_load((WORKFLOWS / filename).read_text(encoding="utf-8"))
+        job = flow["jobs"][job_id]
+        assert job["runs-on"] == runner
+        assert job["env"]["SMOOTHCAST_TEST_PRIORITY"] == "normal"
+        assert "self-hosted" not in str(job["runs-on"])
+        assert all("SMOOTHCAST_TEST_PRIORITY" not in other.get("env", {})
+                   for name, other in flow["jobs"].items() if name != job_id)

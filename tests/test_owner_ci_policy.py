@@ -21,7 +21,31 @@ def triggers(text: str) -> str:
     return match.group(1)
 
 
+def job_has_normal_priority(block: str) -> bool:
+    """Inspect a job-level env mapping, never a step-level or nested setting."""
+    env = re.search(r"(?m)^    env:[ \t]*\n((?:^ {6,}[^\n]*\n|^[ \t]*\n)*)", block)
+    if env is None:
+        return False
+    values = re.findall(r"(?m)^      SMOOTHCAST_TEST_PRIORITY:[ \t]*([^\n]*)$", env.group(1))
+    return values == ["normal"]
+
+
 class OwnerCIPolicyTests(unittest.TestCase):
+    def test_job_priority_ignores_env_order_but_not_scope_or_value(self):
+        good = "    env:\n      SC_EVIDENCE_SHA: exact\n      SMOOTHCAST_TEST_PRIORITY: normal\n"
+        self.assertTrue(job_has_normal_priority(good))
+        self.assertTrue(job_has_normal_priority(
+            "    env:\n      SMOOTHCAST_TEST_PRIORITY: normal\n      SC_EVIDENCE_SHA: exact\n"))
+        for invalid in (
+            "    env:\n      SC_EVIDENCE_SHA: exact\n",
+            good.replace("normal", "idle"),
+            "    steps:\n      - env:\n          SMOOTHCAST_TEST_PRIORITY: normal\n",
+            "    env:\n      OTHER:\n        SMOOTHCAST_TEST_PRIORITY: normal\n",
+            good + "      SMOOTHCAST_TEST_PRIORITY: idle\n",
+        ):
+            with self.subTest(invalid=invalid):
+                self.assertFalse(job_has_normal_priority(invalid))
+
     def test_verify_only_runs_on_explicit_request(self):
         text = triggers(workflow("verify.yml"))
         self.assertIn("  workflow_dispatch:", text)
@@ -95,7 +119,7 @@ class OwnerCIPolicyTests(unittest.TestCase):
                 self.assertIsNotNone(match)
                 block = match.group(1)
                 self.assertIn(f"    runs-on: {runner}\n", block)
-                self.assertIn("    env:\n      SMOOTHCAST_TEST_PRIORITY: normal\n", block)
+                self.assertTrue(job_has_normal_priority(block), f"{name}: job-level normal priority missing")
                 self.assertNotIn("self-hosted", block)
                 self.assertEqual(content.count("SMOOTHCAST_TEST_PRIORITY: normal"), 1)
                 self.assertIn(" -n logical ", block)

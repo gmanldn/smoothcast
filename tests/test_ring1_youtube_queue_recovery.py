@@ -9,7 +9,10 @@ import pytest
 import link_acquisition as links
 import portal
 from test_portal_queue import _next_host, _uploaded
-from test_ring1_queue_actions import _run_client, _seed, room  # noqa: F401
+from test_ring1_queue_actions import _run_client, _seed, room as _room
+
+# Register the shared fixture under its original pytest name without import shadowing.
+room = _room
 
 YOUTUBE = "https://www.youtube.com/watch?v=abcdefghijk"
 MAGNET = "magnet:?xt=urn:btih:" + "a" * 40
