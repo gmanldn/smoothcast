@@ -1752,7 +1752,7 @@ function applyStatus(d){
     window.scRenderMeshRoom&&window.scRenderMeshRoom(raw);window.scRenderNetwork&&window.scRenderNetwork(raw);renderNetworkActivity(raw.network_activity);
     if(busy)return true;
     clearLiveSnapshotMarker();
-    applyAccentPreset(s.accent);shortcutState=s;window.scSyncGetStarted&&window.scSyncGetStarted();renderExtraTransport(s);
+    applyAccentPreset(s.accent);shortcutState=s;window.scSyncGetStarted&&window.scSyncGetStarted();window.scSyncReceiverChip&&window.scSyncReceiverChip(s);renderExtraTransport(s);
     renderPlaybackToggle(s.state);
     $("subtitlesToggle").disabled=!s.can_toggle_subtitles;
     document.querySelectorAll("[data-subtitle-delay]").forEach(b=>b.disabled=!s.can_delay_subtitles);
@@ -4147,3 +4147,7 @@ JS += portal_music_folder.SCRIPT  # folder import with order review (#3063)
 import portal_first_run  # noqa: E402
 
 JS += portal_first_run.SCRIPT  # first-run Get started card (#2007, #211)
+
+import portal_receiver_chip  # noqa: E402
+
+JS += portal_receiver_chip.SCRIPT  # masthead default-TV chip (#7884)
