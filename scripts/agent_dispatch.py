@@ -116,6 +116,28 @@ def in_cooldown(released_at: dict[int, float], issue: int, now: float, minutes: 
     return when is not None and now - when < minutes * 60
 
 
+def load_released(path, now: float, minutes: int = 10) -> dict[int, float]:
+    """Release times still inside the cooldown window; a missing or damaged file is empty."""
+    import json
+    try:
+        raw = json.loads(open(path, encoding="utf-8").read())
+        return {int(k): float(v) for k, v in raw.items() if now - float(v) < minutes * 60}
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
+def note_released(path, issue: int, now: float, minutes: int = 10) -> None:
+    """Remember a release so the dispatcher skips the ticket briefly; best effort."""
+    import json
+    rows = load_released(path, now, minutes)
+    rows[int(issue)] = now
+    try:
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump({str(k): v for k, v in rows.items()}, handle)
+    except OSError:
+        pass
+
+
 def hot_blocked(issue: int, files: set[str], hot: set[str], live: list[dict]) -> bool:
     """(e) At most one live ticket may edit any single hot file; others wait before work starts."""
     mine = files & hot

@@ -100,3 +100,12 @@ def test_explain_lists_each_reason():
 def test_next_parser_accepts_owner_queue_flag():
     import agent
     assert agent.build_parser().parse_args(["next", "--owner-queue"]).owner_queue is True
+
+
+def test_release_log_round_trips_and_expires(tmp_path):
+    log = tmp_path / "released.json"
+    d.note_released(log, 7, now=1000.0)
+    assert d.load_released(log, now=1100.0) == {7: 1000.0}
+    assert d.load_released(log, now=1000.0 + 601) == {}
+    log.write_text("not json")
+    assert d.load_released(log, now=1.0) == {}
