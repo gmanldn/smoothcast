@@ -227,7 +227,7 @@ def test_live_box_asks_proposes_and_applies_the_confirmed_film(journey):  # noqa
     assert room.model.snapshot()["catalogue_identity"] == ("film", "field of dreams", 1989, 0)
 
     live.locator("#identifyForget").click()
-    expect(live.locator("#title")).to_have_text("Title unavailable")
+    expect(live.locator("#title")).to_have_text("External Stream")
     expect(live.locator("#identifyBox")).to_be_visible()
     expect(live.locator("#identifyDone")).to_be_hidden()
     assert live.evaluate("window.identifyJourney === document.querySelector('#playback')")  # no reload
@@ -302,7 +302,17 @@ def test_mirror_card_shrinks_art_and_displays_all_ranked_matches(journey):  # no
     room.model.observe("Living Room TV", MIRROR, ours=False)
     live.evaluate("refresh()")
     expect(live.locator("#playback")).to_have_attribute("data-mirror", "true")
-    assert live.locator("#livePoster").evaluate("(e) => e.getBoundingClientRect().width") <= 89
+    expect(live.locator("#title")).to_have_text("External Stream")
+    for width in (1440, 390):
+        live.set_viewport_size({"width": width, "height": 900})
+        geometry = live.locator("#livePoster").evaluate("""e => {
+            const p=e.getBoundingClientRect(), mark=e.querySelector('.lp-brand-mark svg').getBoundingClientRect();
+            return {width:p.width,height:p.height,markHeight:mark.height,
+                    contained:mark.top>=p.top+3&&mark.bottom<=p.bottom-3&&mark.left>=p.left&&mark.right<=p.right};
+        }""")
+        assert 80 <= geometry["width"] <= 145 and geometry["height"] >= 56, geometry
+        assert geometry["markHeight"] >= 28 and geometry["contained"], geometry
+    live.set_viewport_size({"width": 1440, "height": 900})
     live.locator("#identifyTitle").fill("Field of Dreams")
     live.locator("#identifyTitle").press("Enter")
     matches = live.locator("#identifyChoices button")
@@ -346,7 +356,8 @@ def test_opaque_mirror_clock_labels_do_not_claim_film_position(journey):  # noqa
     room.model.observe("Living Room TV", MIRROR, ours=False)
     live.evaluate("refresh()")
     expect(live.locator("#timelineStartLabel")).to_have_text("Cast elapsed")
-    expect(live.locator("#timelineDurationLabel")).to_have_text("Film duration")
+    expect(live.locator("#timelineDurationLabel")).to_have_text("Media duration")
+    expect(live.locator("#duration")).to_have_text("Unknown")
     expect(live.locator("#elapsed")).to_be_hidden()
     expect(live.locator("#progress")).to_be_hidden()
     session = room.model.identity_session()
@@ -354,7 +365,10 @@ def test_opaque_mirror_clock_labels_do_not_claim_film_position(journey):  # noqa
     live.evaluate("refresh()")
     expect(live.locator("#timelinePositionLabel")).to_have_text("Estimated position")
     expect(live.locator("#elapsed")).to_be_visible()
-    expect(live.locator("#progress")).to_be_hidden()
+    expect(live.locator("#progress")).to_be_visible()
+    expect(live.locator("#seek")).to_be_hidden()
+    assert live.locator("#progress").evaluate("e => e.max === 6412 && e.value >= 3750")
+    expect(live.locator("#progress")).to_have_attribute("title", "Estimated film position, based on your supplied time; read only.")
     assert not room.actions
 
 
@@ -498,3 +512,26 @@ def test_ranked_candidate_artwork_is_rendered_as_same_origin_image(journey, monk
     live.wait_for_function("document.querySelector('#identifyChoices img')?.naturalWidth > 0")
     expect(live.locator("#identifyChoices button")).to_contain_text("Heaven Can Wait (1978)")
     assert not room.actions
+
+
+def test_catalogue_duration_fallback_never_invents_source_position():
+    model = ExternalPlayback(cfg=lambda: {"external_duration_lookup": False,
+                                          "external_title_duration_lookup": False})
+    model.observe("TV", MIRROR, ours=False)
+    token = model.bind_sender()
+    report = {"title": "Heaven Can Wait (1978)", "duration": None, "position": 300,
+              "paused": True, "rate": 1}
+    assert model.report_sender(token, 1, report)
+    assert model.confirm_identity(model.identity_session(), _FILM["title"], _FILM["query"], _FILM["runtime"])
+    view = model.snapshot()
+    assert view["duration"] == 6060 and view["duration_catalogue_estimate"]
+    assert view["source_position_known"] and view["position"] == 300 and not view["can_seek"]
+    assert model.report_sender(token, 2, {**report, "position": None})
+    view = model.snapshot()
+    assert view["duration"] == 6060 and view["position"] is None and not view["source_position_known"]
+    assert model.report_sender(token, 3, {**report, "position": 6200})
+    view = model.snapshot()
+    assert view["duration"] is None and view["position"] == 6200 and view["catalogue_runtime"] == 6060
+    assert model.report_sender(token, 4, {**report, "position": 6200, "duration": 6300})
+    view = model.snapshot()
+    assert view["duration"] == 6300 and not view.get("duration_catalogue_estimate")
