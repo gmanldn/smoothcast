@@ -1768,6 +1768,7 @@ function applyStatus(d){
     monitorText("state",playbackFeedback(s)||(!s.active&&s.preparing?"Preparing playback":s.state_label||"State unavailable"));
     const titleCopy=s.active?(s.title||"Media title unavailable"):s.preparing?"Preparing playback…":"Nothing playing";
     renderNowIdentity(s,titleCopy);
+    $("playback").dataset.mirror=String(s.external_app||"").trim().toLowerCase()==="chrome mirroring"?"true":"false";
     {const h=$("idleHint");if(h)h.hidden=!!(s.active||s.preparing)||["OFFLINE","ERROR","UNKNOWN","EXTERNAL"].includes(String(s.state||"").toUpperCase());
       const start=upNextStart(s),text=start&&Array.isArray(s.queue)&&s.queue.length?start.why:"Nothing is playing yet. Choose something under Find & Play.";
       if(h&&h.textContent!==text)h.textContent=text}
