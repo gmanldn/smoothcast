@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import cache_first
 import cast_first_paint
+import pending_copies
 import guest_messages
 import os
 import pathlib
@@ -305,6 +306,8 @@ class PortalQueueController:
         if len(pending) >= 8:
             raise PortalRequestError(429, "Too many library copies are in progress. Try again shortly.")
         pending.add(key)
+        cache_dir = getattr(mesh, "cache_dir", None)
+        pending_copies.add(cache_dir, key, placement, contributor)  # survives an update restart (#7903)
         title, where = source["title"], source["name"]
         receipts = w.__dict__.setdefault("_portal_copy_receipts", {})
         while len(receipts) >= 24:
@@ -320,6 +323,11 @@ class PortalQueueController:
         }
         server = getattr(getattr(w, "_portal", None), "server", None)
         keep = set(w.queue)
+
+        def forget():
+            # A copy cancelled because the app is closing is kept: the restart resumes it (#7903).
+            if not getattr(w, "_closing", False):
+                pending_copies.remove(cache_dir, key)
 
         def cancelled():
             if getattr(w, "_closing", False):
@@ -340,6 +348,7 @@ class PortalQueueController:
 
         def done(path):
             pending.discard(key)
+            forget()
             if cancelled():
                 receipt["stage"] = "cancelled"
                 return
@@ -377,6 +386,7 @@ class PortalQueueController:
 
         def failed(error):
             pending.discard(key)
+            forget()
             receipt["stage"] = "cancelled" if cancelled() else "failed"
             if receipt["stage"] == "failed":
                 w.toast(_fetch_message(error, title), error=True)
@@ -689,6 +699,22 @@ class PortalQueueController:
             return w.queue.index(current) + 1, revision
         return 0, revision
 
+    def resume_pending_copies(self) -> int:
+        """Restart the copies an update interrupted; their rows rejoin the queue when ready (#7903)."""
+        w = self.w
+        mesh = getattr(w, "_mesh_library", None)
+        started = 0
+        for row in pending_copies.load(getattr(mesh, "cache_dir", None)):
+            placement = row["placement"]
+            if placement == "now" and (getattr(w, "now_playing", None) or getattr(w, "busy", False)):
+                placement = "next"  # never cut in on playback that began since the restart
+            try:
+                self._portal_fetch_remote(row["key"], row["contributor"], None, placement=placement)
+                started += 1
+            except PortalRequestError:
+                continue  # peer asleep or queue full: the entry expires on its own
+        return started
+
     @classmethod
     def install(cls, window) -> "PortalQueueController":
         """Bind every queue method onto ``window`` and return the controller."""
@@ -697,6 +723,7 @@ class PortalQueueController:
             return Async.run(*args, **kwargs)
 
         controller = cls(window, metadata_submit=submit)
+        window._portal_queue_controller = controller
         for name in PORTAL_QUEUE_METHODS:
             setattr(window, name, getattr(controller, name))
         return controller

@@ -415,6 +415,7 @@ py-modules = [
     "paths",
     "peer_discovery",
     "peer_protocol",
+    "pending_copies",
     "person_resume",
     "photo_slideshow",
     "picture_adjustments",

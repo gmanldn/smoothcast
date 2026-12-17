@@ -850,6 +850,23 @@ def test_scenario8_update_restart_scope_none_does_not_interrupt_live_playback(ma
     assert main.status()["room"]["playback"]["status"] in ("playing", "buffering")
 
 
+def test_update_restart_never_interrupts_live_playback_or_hides_the_queue(main):
+    """Ring 2 guard (#7903): whatever an update does with a core restart while a cast is live,
+    the stream must not be stopped, the daemon must stay up, and the queued row stays visible."""
+    import restart_scope
+    assert main.play(main.media[0])["accepted"] is True
+    assert main.api("queue.add", {"media": str(main.media[1])})["ok"]
+    stops = len(main.calls("STOP"))
+    before = list(main.status()["room"]["queue"])
+    assert before, "queued item is not visible to the room straight after the cast"
+    main.api("restart", {"scope": restart_scope.SCOPE_CORE})  # refusal or acceptance are both fine
+    assert main.proc.poll() is None, main.failure()
+    assert len(main.calls("STOP")) == stops, "a core restart stopped the live stream"
+    room = main.status()["room"]
+    assert room["playback"]["status"] in ("playing", "buffering")
+    assert list(room["queue"]) == before
+
+
 # -- 9: MPRIS ------------------------------------------------------------------------------
 
 def test_scenario9_mpris_controls_playback_on_the_private_bus(fleet):
