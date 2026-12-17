@@ -377,3 +377,58 @@ def test_room_cast_target_dialog_is_centred_and_does_not_resize_masthead(server,
             assert bar.bounding_box() == original
         finally:
             browser.close()
+
+
+@pytest.mark.skipif(os.environ.get("SMOOTHCAST_BROWSER_SMOKE") != "1",
+                    reason="explicit opt-in: installed Playwright Chromium")
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_masthead_tagline_has_equal_dash_gaps_and_optical_alignment(server, scheme):
+    from playwright.sync_api import sync_playwright
+
+    origin = f"http://127.0.0.1:{server.server_address[1]}"
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+        try:
+            page = browser.new_page(color_scheme=scheme, java_script_enabled=False,
+                                    service_workers="block", reduced_motion="reduce")
+            page.route("**/*", lambda route: route.continue_()
+                       if route.request.url.startswith(origin + "/") else route.abort())
+            page.goto(origin + "/", wait_until="domcontentloaded")
+            page.evaluate("""() => {
+                document.documentElement.classList.remove("sc-boot");
+                document.getElementById("scBoot").hidden = true;
+                document.getElementById("dashboard").hidden = false;
+            }""")
+            for width in (320, 360, 361, 390, 760, 761, 1024, 1440):
+                page.set_viewport_size({"width": width, "height": 900})
+                result = page.locator("#appBar").evaluate("""bar => {
+                    const tag=bar.querySelector(".site-tagline"), title=bar.querySelector("h1");
+                    const brand=bar.querySelector(".brand");
+                    const r=tag.getBoundingClientRect(), t=title.getBoundingClientRect();
+                    const style=getComputedStyle(tag), dash=getComputedStyle(tag,"::before");
+                    const range=document.createRange();range.selectNodeContents(tag);
+                    const first=range.getClientRects()[0], h=bar.getBoundingClientRect();
+                    const beforeGap=r.left-t.right, afterGap=first.left-r.left-parseFloat(dash.width);
+                    const original=tag.style.top;
+                    tag.style.top="0px";
+                    const neutral=tag.getBoundingClientRect(), neutralBar=bar.getBoundingClientRect();
+                    tag.style.top=original;
+                    return {beforeGap,afterGap,gap:parseFloat(getComputedStyle(brand).columnGap),
+                            offset:r.top-neutral.top,font:parseFloat(style.fontSize),
+                            content:dash.content,text:tag.textContent,
+                            height:h.height,neutralHeight:neutralBar.height,
+                            fits:r.top>=h.top-1&&r.bottom<=h.bottom+1&&r.right<=h.right+1,
+                            overflow:document.documentElement.scrollWidth-document.documentElement.clientWidth};
+                }""")
+                case = (scheme, width, result)
+                assert result["content"] == '"-"' and result["text"] == "Media, Automatically", case
+                assert result["gap"] > 0, case
+                assert abs(result["beforeGap"] - result["gap"]) <= 1, case
+                assert abs(result["afterGap"] - result["gap"]) <= 1, case
+                assert abs(result["beforeGap"] - result["afterGap"]) <= 1, case
+                expected_offset = .2 * result["font"] if width > 760 else 0
+                assert abs(result["offset"] - expected_offset) <= .5, case
+                assert result["height"] == result["neutralHeight"], case
+                assert result["fits"] and result["overflow"] <= 1, case
+        finally:
+            browser.close()

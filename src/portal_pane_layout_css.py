@@ -3,9 +3,11 @@
 CSS = r"""/* The tagline is a sibling of the unchanged wordmark/version group. It may
    wrap at phone widths, never pushing the logo out of the masthead. */
 #appBar .brand-text{flex-shrink:0}
-#appBar .site-tagline{flex:0 1 auto;min-width:0;margin-inline-start:var(--sc-space-xs);
+/* The separator is its own flex item; the brand gap is identical on either side. */
+#appBar .site-tagline{flex:0 1 auto;min-width:0;display:flex;align-items:baseline;gap:var(--masthead-brand-gap);margin-inline-start:0;
   font-family:inherit;font-size:clamp(.72rem,2.4vw,1.02rem);line-height:1.15;overflow-wrap:anywhere}
-@media(max-width:360px){#appBar .site-tagline{margin-inline-start:0}}
+/* Optical alignment with the larger wordmark, without changing flex layout or bar height. */
+@media(min-width:761px){#appBar .site-tagline{position:relative;top:.2em}}
 /* On phones the wordmark group may shrink so the tagline never pushes the page wider than the viewport. */
 @media(max-width:560px){#appBar .brand-text{flex-shrink:1;min-width:0}}
 /* A two-line version at 361 px must still fit inside the bar (#7621). */
@@ -54,7 +56,7 @@ CSS = r"""/* The tagline is a sibling of the unchanged wordmark/version group. I
 /* Masthead: 50% larger logo, then "SmoothCast - Media Engineered" in the rail's green glow. */
 #appBar .brand h1{font-weight:850;letter-spacing:-.04em;color:var(--text);
   text-shadow:0 0 1px var(--room-glow),0 0 6px var(--room-glow),0 0 14px color-mix(in srgb,var(--room-glow) 55%,transparent)}
-#appBar .site-tagline::before{content:"- ";white-space:pre}
+#appBar .site-tagline::before{content:"-";flex:none}
 :root:has(#appBar){--bar-h:92px}
 #appBar .brand .site-mark{width:75px;height:75px}
 #appBar .brand .site-mark svg{width:51px;height:51px}
