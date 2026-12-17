@@ -174,6 +174,39 @@ FORCED = {
 }
 
 
+# Machine-readable inventory of every palette token (#7785 phase 1). Group is
+# explicit so a new token fails the registry test until it is classified.
+_TOKEN_GROUPS = {
+    "surface": ("bg", "card", "input", "secondary", "vote", "nav", "nav_selected", "nav_hover",
+                "media_surface", "qr_paper", "boot_bg"),
+    "text": ("text", "muted", "dim", "on_accent", "on_secondary", "on_vote", "on_nav",
+             "media_text", "avatar_text", "boot_title", "boot_text"),
+    "line": ("border", "line", "chip_line", "header_line", "vote_line", "nav_outline",
+             "entry_outline", "nav_active", "focus"),
+    "status": ("danger", "warn", "ok", "info", "accent", "vote_on"),
+    "effect": ("scrim", "shadow", "room_glow", "boot_glow_from", "boot_glow_to",
+               "brand_mark_from", "brand_mark_to", "brand_mark_edge", "brand_mark_glow"),
+    "entry": ("entry_fill", "entry_fill_end", "entry_text"),
+    "scene": tuple(_CINEMATIC),
+}
+
+
+def token_registry() -> dict[str, dict[str, object]]:
+    """Token name -> group, display name, scheme values, overrides and scope."""
+    registry: dict[str, dict[str, object]] = {}
+    for group, names in _TOKEN_GROUPS.items():
+        for name in names:
+            registry[name] = {
+                "group": group,
+                "label": name.replace("_", " ").capitalize(),
+                "values": {scheme: values[name] for scheme, values in SCHEMES.items()},
+                "high_contrast": HIGH_CONTRAST.get(name),
+                "forced_colors": FORCED.get(name),
+                "scope": "user-accent" if name in {"accent", "on_accent"} else "fixed",
+            }
+    return registry
+
+
 def _vars(values: dict[str, str], scheme: str | None) -> str:
     result = []
     for name, value in values.items():
