@@ -146,7 +146,8 @@ def test_first_run_upload_opens_guarded_picker_without_changing_active_transfer(
         '$("homeUpload").addEventListener', 1)[0]
     fixture = r"""
 let uploading=false,pendingUpload=null,batchFiles=null,quickCastIntent=true;
-let opens=0,updates=0,errors=0;
+let opens=0,updates=0,errors=0,ended=0;
+function endQuickCastFlow(keep){assert.equal(keep,0);ended++}
 const picker={click(){opens++},focus(){}},queue={checked:false};
 const lookup=document.getElementById;
 document.getElementById=id=>id==="videoFile"?picker:id==="uploadQueue"?queue:lookup(id);
@@ -160,13 +161,13 @@ const uploadLink=findUpload(column.parentInserted);
 assert.ok(uploadLink);
 assert.equal(typeof uploadLink.listeners.click,"function");
 uploadLink.listeners.click();
-assert.equal(opens,1);assert.equal(updates,1);assert.equal(quickCastIntent,false);assert.equal(queue.checked,true);
+assert.equal(opens,1);assert.equal(updates,1);assert.equal(ended,1);assert.equal(quickCastIntent,false);assert.equal(queue.checked,true);
 for(const state of ["upload","pending","batch"]){
   uploading=state==="upload";pendingUpload=state==="pending"?{}:null;batchFiles=state==="batch"?[]:null;
   quickCastIntent=true;queue.checked=false;
   const before=errors;
   uploadLink.listeners.click();
-  assert.equal(opens,1);assert.equal(updates,1);assert.equal(errors,before+1);
+  assert.equal(opens,1);assert.equal(updates,1);assert.equal(ended,1);assert.equal(errors,before+1);
   assert.equal(quickCastIntent,true);assert.equal(queue.checked,false);
 }
 """

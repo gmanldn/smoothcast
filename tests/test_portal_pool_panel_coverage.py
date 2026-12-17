@@ -108,7 +108,8 @@ def test_media_resend_buttons_open_guarded_file_chooser(html):
     harness = r"""
 const assert=require("node:assert/strict");
 let uploading=false,pendingUpload=null,batchFiles=null,quickCastIntent=true;
-let clicks=0,updates=0,errors=[],requests=0;
+let clicks=0,updates=0,errors=[],requests=0,ended=0;
+function endQuickCastFlow(keep){assert.equal(keep,0);ended++}
 const location={hash:"#mediaPanel"};
 class Element{
   constructor(){this.children=[];this.dataset={};this.listeners={};this.checked=false}
@@ -130,16 +131,16 @@ function act(){requests++}
 const buttons=[action({source:"shared",state:"gone",mine:true,title:"film"}),
   (renderAsks([{id:"ask",by:"Guest",title:"film"}]),nodes.mediaAsks.children[0].children[1].children[0])];
 for(const button of buttons){
-  clicks=updates=0;quickCastIntent=true;nodes.uploadQueue.checked=false;location.hash="#mediaPanel";
+  clicks=updates=ended=0;quickCastIntent=true;nodes.uploadQueue.checked=false;location.hash="#mediaPanel";
   button.click();
-  assert.equal(clicks,1);assert.equal(updates,1);assert.equal(location.hash,"#uploadCard");
+  assert.equal(clicks,1);assert.equal(updates,1);assert.equal(ended,1);assert.equal(location.hash,"#uploadCard");
   assert.equal(quickCastIntent,false);assert.equal(nodes.uploadQueue.checked,true);
   for(const busy of ["active","pending","batch"]){
     uploading=busy==="active";pendingUpload=busy==="pending"?{id:"held"}:null;batchFiles=busy==="batch"?["held"]:null;
     quickCastIntent=true;nodes.uploadQueue.checked=false;location.hash="#mediaPanel";
     const before=errors.length;
     button.click();
-    assert.equal(clicks,1);assert.equal(updates,1);assert.equal(errors.length,before+1);
+    assert.equal(clicks,1);assert.equal(updates,1);assert.equal(ended,1);assert.equal(errors.length,before+1);
     assert.equal(location.hash,"#uploadCard");assert.equal(quickCastIntent,true);
     assert.equal(nodes.uploadQueue.checked,false);
     uploading=false;pendingUpload=null;batchFiles=null;

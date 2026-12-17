@@ -979,3 +979,45 @@ def test_windows_node_fixture_does_not_rewrite_other_programs():
 
     _run_node_from_file(run, args, input="print(1)", text=True)
     assert seen == [(args, {"input": "print(1)", "text": True})]
+
+
+def test_upload_recovery_does_not_clear_room_announcements():
+    """Run real restoration and finish code; a review is not an upload batch."""
+    from portal_page_upload_js import JS as upload
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js unavailable; upload recovery contract is unverified")
+    restore = upload[upload.index("async function restoreUpload()"):
+                     upload.index("function updateUploadControls()")]
+    finish = upload[upload.index("function finishUpload("):
+                    upload.index("async function discardUpload()")]
+    harness = r"""
+const assert=require("node:assert/strict");
+let csrf="session",uploading=false,pendingUpload=null,batchFiles=null,cancelUpload=false;
+let records=[],announcements=[],updates=0;
+function updateUploadControls(){updates++}
+function uploadStorage(){return Promise.resolve(records)}
+function validSavedUpload(record){return !!record&&record.valid===true}
+function endQuickCastFlow(){}
+function announceBatch(files,from){announcements.push([files,from])}
+function uploadRequest(){throw Error("Unexpected host request during empty scan")}
+"""
+    checks = r"""
+(async()=>{
+  for(const value of [[],null,[null,{valid:false}]]){
+    records=value;await restoreUpload();
+    assert.equal(uploading,false);assert.deepEqual(announcements,[]);
+  }
+  assert.equal(updates,6);
+  // A genuine finished/cancelled batch retains its existing cleanup.
+  uploading=true;finishUpload();
+  assert.deepEqual(announcements,[[[],0]]);
+  // Do not clear while a confirmed multi-file batch is still in progress.
+  batchFiles=[{name:"accepted.mp4"}];uploading=true;finishUpload();
+  assert.deepEqual(announcements,[[[],0]]);
+})().catch(error=>{console.error(error);process.exitCode=1});
+"""
+    result = subprocess.run([node, "-"], input=harness + restore + finish + checks,
+                            text=True, capture_output=True, check=False, timeout=30)
+    assert result.returncode == 0, result.stderr
