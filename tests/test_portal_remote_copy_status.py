@@ -91,3 +91,13 @@ def test_cast_now_copy_casts_first_when_delivered():
     host.done("/cache/film.mkv")
     assert host.queue[0] == "/cache/film.mkv"
     assert cast == ["/cache/film.mkv"]
+
+
+def test_peer_duration_is_provisional_first_paint_length():
+    """The peer's indexed length shows before the host probe confirms it (#7895)."""
+    import cast_first_paint
+    host = Host()
+    host._mesh_library.remote_source = lambda key: {"title": "Film", "name": "Peer", "duration": 5400}
+    host._portal_fetch_remote("key", "Alex", "session")
+    host.done("/cache/film.mkv")
+    assert cast_first_paint.known_duration(host, "/cache/film.mkv") == (5400.0, True)

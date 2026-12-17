@@ -300,12 +300,13 @@ class MeshLibrary:
                 continue
             with self._lock:
                 row = self.store.conn.execute(
-                    "SELECT title, rel_path FROM rentries WHERE origin_id=? AND content_key=?",
+                    "SELECT title, rel_path, duration FROM rentries WHERE origin_id=? AND content_key=?",
                     (origin, key)).fetchone()
                 info = self.store.origin(origin) or {}
             if row:
                 found.append({"origin": origin, "name": info.get("name", "") or "another computer",
-                              "url": url, "title": row[0], "suffix": Path(row[1] or "").suffix})
+                              "url": url, "title": row[0], "suffix": Path(row[1] or "").suffix,
+                              "duration": row[2]})
         return found
 
     def remote_source(self, key: str) -> dict | None:
