@@ -131,10 +131,33 @@ def test_selected_and_hovered_menu_labels_keep_the_title_colour():
     assert 'nav a:hover,#dashboard nav a[aria-current="page"]{color:var(--text);font-weight:850}' in finish.CSS
 
 
+def _menu_title_declarations(css):
+    # Identify the typography layer by its selector and title glow, not the
+    # Python comment or its position relative to later unrelated CSS layers.
+    rules = re.findall(r"#dashboard nav a\{([^{}]*)\}", css)
+    matches = [rule for rule in rules if "text-shadow:var(--pane-title-glow)" in rule]
+    assert len(matches) == 1, "expected one shared menu-title rule"
+    declarations = [entry.strip().split(":", 1) for entry in matches[0].split(";")
+                    if entry.strip()]
+    properties = [entry[0].strip() for entry in declarations]
+    assert len(properties) == len(set(properties)), "duplicate menu-title property"
+    assert set(properties) == {"font-size", "font-weight", "letter-spacing", "color", "text-shadow"}, properties
+    return dict(declarations)
+
+
 def test_menu_geometry_rules_are_untouched_by_the_style():
-    block = finish.CSS.split("# Navigation labels wear", 1)[-1] if "# Navigation labels wear" in finish.CSS else finish.CSS[-900:]
-    for forbidden in ("padding", "min-height", "width", "height", "flex"):
-        assert forbidden not in re.search(r"#dashboard nav a\{[^}]*\}", block).group(0), forbidden
+    assert _menu_title_declarations(finish.CSS)["text-shadow"] == "var(--pane-title-glow)"
+
+
+@pytest.mark.parametrize("declaration", ["padding:0", "min-height:0", "width:1px",
+                                         "height:1px", "flex:0", "display:none"])
+def test_menu_title_geometry_guard_rejects_layout_declarations(declaration):
+    css = finish.CSS.replace(
+        "#dashboard nav a{font-size:1.05rem;",
+        "#dashboard nav a{" + declaration + ";font-size:1.05rem;", 1)
+    assert css != finish.CSS
+    with pytest.raises(AssertionError):
+        _menu_title_declarations(css)
 
 
 def test_forced_colors_and_high_contrast_drop_the_glow():
