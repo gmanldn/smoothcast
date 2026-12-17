@@ -180,8 +180,11 @@ class ConfirmedMatches:
 
     def reset(self):
         with self.lock:
+            # Never publish a new room while an old room's durable matches remain.
+            # Unlink is atomic and also works when the cache was never created.
+            if self.path is not None:
+                self.path.unlink(missing_ok=True)
             self.epoch += 1
             self._loaded = True
             self._rows.clear()
             self._active = None
-            self._save()
