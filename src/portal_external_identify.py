@@ -71,7 +71,9 @@ def post(handler, name: str, body: dict) -> None:
             search = getattr(server, "external_identify_search", None)  # tests supply a catalogue
             # Never let a failed new search confirm the previous result list.
             kept.pop(key, None)
-            cancelled = lambda: time.monotonic() >= deadline
+            def cancelled():
+                return time.monotonic() >= deadline
+
             failed = False
             if search is not None:
                 found = search(body["query"])
@@ -91,9 +93,9 @@ def post(handler, name: str, body: dict) -> None:
                     if (not isinstance(result, (dict, list))
                             or (isinstance(result, dict) and
                                 ("error" in result or
-                                 ("itunes.apple.com" in url and
+                                 (url.startswith("https://itunes.apple.com/search?") and
                                   not isinstance(result.get("results"), list))))
-                            or ("/search/shows?" in url and not isinstance(result, list))):
+                            or (url.startswith("https://api.tvmaze.com/search/shows?") and not isinstance(result, list))):
                         failed = True
                     return result
 
