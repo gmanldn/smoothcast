@@ -136,8 +136,9 @@ def ensure_mesh_library(host, indexer, current) -> None:
     if resume is not None and handles.mesh is not None:
         try:
             resume()
-        except Exception:  # noqa: BLE001 - resuming is best effort, never blocks the mesh attach
-            pass
+        except Exception as exc:  # noqa: BLE001 - resuming is best effort, never blocks the mesh attach
+            import error_log
+            error_log.log(f"resume pending copies failed: {exc!r}")
 
 
 def revoke_selected_guest(host, selected: int | None) -> str:

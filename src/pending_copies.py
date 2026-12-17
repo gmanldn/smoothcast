@@ -7,9 +7,10 @@ Bounded (8 entries), atomic writes, entries expire after an hour, never raises.
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 import time
+
+import store
 
 NAME = "pending-copies.json"
 MAX_ENTRIES = 8
@@ -45,11 +46,9 @@ def _save(directory: object, rows: list[dict]) -> None:
     if path is None:
         return
     try:
-        tmp = path.with_name(path.name + ".tmp")
-        tmp.write_text(json.dumps(rows[-MAX_ENTRIES:]), "utf-8")
-        os.replace(tmp, path)
+        store.replace_bytes(path, json.dumps(rows[-MAX_ENTRIES:]).encode("utf-8"), durable=False)
     except OSError:
-        pass
+        pass  # best effort: a lost entry only means the copy is not resumed after a restart
 
 
 def add(directory: object, key: str, placement: str, contributor: str | None) -> None:
