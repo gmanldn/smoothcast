@@ -11,9 +11,9 @@ Stable ids: ``receiverChip`` (button), ``receiverMenu`` (list), ``receiverDefaul
 from __future__ import annotations
 
 CSS = """
-#appBar .receiver-chip{font:inherit;font-size:.8rem;padding:4px 10px;border-radius:999px;border:1px solid var(--room-glow,#3ddc97);background:transparent;color:inherit;cursor:pointer;max-width:16em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#appBar .receiver-chip{margin-left:auto;order:99;font:inherit;font-size:.8rem;padding:4px 10px;border-radius:999px;border:1px solid var(--room-glow,#3ddc97);background:transparent;color:inherit;cursor:pointer;max-width:16em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #appBar .receiver-chip[data-state="missing"]{border-style:dashed}
-#receiverMenu{position:absolute;z-index:40;margin:4px 0 0;padding:6px;list-style:none;min-width:14em;border-radius:10px;border:1px solid var(--room-glow,#3ddc97);background:var(--panel,#10151c)}
+#appBar #receiverMenu{order:100;position:absolute;right:12px;top:100%;z-index:40;margin:4px 0 0;padding:6px;list-style:none;min-width:14em;border-radius:10px;border:1px solid var(--room-glow,#3ddc97);background:var(--panel,#10151c)}
 #receiverMenu button{width:100%;text-align:left}
 #receiverDefaultBanner{display:flex;gap:10px;flex-wrap:wrap;align-items:center;padding:8px 14px;border-bottom:1px solid var(--room-glow,#3ddc97)}
 """
@@ -26,8 +26,7 @@ const chip=document.createElement("button");chip.type="button";chip.id="receiver
 chip.setAttribute("aria-haspopup","true");chip.setAttribute("aria-expanded","false");
 const menu=document.createElement("ul");menu.id="receiverMenu";menu.hidden=true;
 const banner=document.createElement("div");banner.id="receiverDefaultBanner";banner.setAttribute("role","status");banner.hidden=true;
-const anchor=document.getElementById("updateBtn");
-bar.insertBefore(chip,anchor||null);bar.insertBefore(menu,anchor||null);bar.after(banner);
+bar.append(chip,menu);bar.after(banner);
 let state=null,dismissed="",note="";
 const can=()=>Boolean(typeof lastRoom!=="undefined"&&lastRoom&&(lastRoom.can_manage_receivers||lastRoom.can_rename));
 async function act(body,ok){
@@ -37,7 +36,7 @@ async function act(body,ok){
 function draw(){
   const s=state;if(!s)return;
   const def=s.receiver_default||{},rows=Array.isArray(s.receivers)?s.receivers:[];
-  const label=s.receiver||"";
+  const sel=rows.find(r=>r&&r.selected),label=def.state==="bound"&&def.name?def.name:(sel&&sel.name)||s.receiver||"";
   chip.dataset.state=label?"bound":def.state==="missing"?"missing":"none";
   chip.textContent=label?"TV: "+label:def.state==="missing"?"TV: "+def.name+" not found":"Choose a TV";
   chip.title=note||(can()?"Change where this room casts":"Where this room casts");
