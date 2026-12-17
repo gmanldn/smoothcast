@@ -40,6 +40,14 @@ unblocked work; `needs-human`, `needs-split` and `epic` are not pickups.
 
 Byte counts, **not** provider-billed tokens ([history](ISSUES_REFERENCE.md#issue-size-history)). Use `--show N --history K`; see [efficiency](agents/efficiency.md).
 
+### Before filing a new issue
+
+Search first: `gh issue list --search 'is:open <keywords> in:title,body' --limit 10`.
+If an open issue covers the same acceptance, comment there instead of filing.
+Use one priority rubric: **P0** only for data loss, security, a crash or hang of
+core casting, or a broken release/update; **P1** user-visible bug or core gap;
+**P2** improvement; **P3** cleanup. Never file a duplicate of a closed fix.
+
 ### Query budget
 
 - Never request `body` (or comment bodies) for a list. Use the digest, then one
