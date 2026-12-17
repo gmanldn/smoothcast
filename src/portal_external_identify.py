@@ -88,15 +88,7 @@ def post(handler, name: str, body: dict) -> None:
                     except Exception:  # noqa: BLE001 - catalogue failures are not empty results
                         failed = True
                         return None
-                    # A valid empty catalogue response is a list or a results list,
-                    # not None, a malformed payload or an upstream error object.
-                    if (not isinstance(result, (dict, list))
-                            or (isinstance(result, dict) and
-                                ("error" in result or
-                                 (url.startswith("https://itunes.apple.com/search?") and
-                                  not isinstance(result.get("results"), list))))
-                            or (url.startswith("https://api.tvmaze.com/search/shows?") and not isinstance(result, list))):
-                        failed = True
+                    failed = failed or not external_identify.valid_catalogue(url, result)
                     return result
 
                 found = external_identify.candidates(body["query"], observed_fetch, cancelled)

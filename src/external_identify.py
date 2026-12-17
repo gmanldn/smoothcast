@@ -142,6 +142,20 @@ def _seconds(value, unit: float) -> float | None:
     return float(value * unit)
 
 
+def valid_catalogue(url, result) -> bool:
+    """True for a real catalogue reply, even an empty one; False for None, a
+    malformed payload or an upstream error object."""
+    if not isinstance(result, (dict, list)):
+        return False
+    if isinstance(result, dict) and ("error" in result or (
+            url.startswith("https://itunes.apple.com/search?")
+            and not isinstance(result.get("results"), list))):
+        return False
+    if url.startswith("https://api.tvmaze.com/search/shows?"):
+        return isinstance(result, list)
+    return True
+
+
 def _get(fetch, url):
     try:
         return fetch(url)
