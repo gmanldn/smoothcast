@@ -1413,7 +1413,7 @@ function paintIncoming(){
   }
   for(const copy of queueLibraryCopies)rows.push({id:"m"+copy.id,cls:"incoming",title:copy.title||"Shared media",stage:copy.stage,
     received:Number.isSafeInteger(copy.received)?copy.received:null,size:Number.isSafeInteger(copy.size)?copy.size:0,
-    source:copy.origin||"Mesh peer",note:copy.stage==="failed"?"Copy failed · Try again from Find":copy.origin?"From "+copy.origin:"Shared-library copy"});
+    source:copy.origin||"Mesh peer",status:copy.stage==="copying"&&copy.origin&&copy.origin!=="another computer"?"Copying from "+copy.origin:undefined,note:copy.stage==="failed"?"Copy failed · Try again from Find":copy.origin?"From "+copy.origin:"Shared-library copy"});
   const transfers=rows.filter(row=>row.cls==="incoming"&&!(["failed","uncertain","delivery_uncertain"].includes(row.stage)));
   const badge=$("barTransfers");
   if(badge){
