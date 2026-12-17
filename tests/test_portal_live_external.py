@@ -374,7 +374,7 @@ def test_external_cast_survives_silent_version_change_in_same_document(external_
       location.hash = '#homePanel';
       window.updateJourneyDocument = document.querySelector('#playback');
     }""")
-    original = page.locator("#scVersion").text_content()
+    original = page.locator("#updateBtn").get_attribute("data-build")
     build = page.evaluate("() => ({build: PAGE_BUILD, client_schema: CLIENT_SCHEMA})")
     navigation, writes, reads = [], [], []
     page.on("framenavigated", lambda frame: navigation.append(frame.url))
@@ -399,7 +399,7 @@ def test_external_cast_survives_silent_version_change_in_same_document(external_
     page.route("**/api/update", feed)
     next_poll()
     page.wait_for_function("() => document.getElementById('updateBtn').dataset.updateState === 'deferred'")
-    assert page.locator("#scVersion").text_content() == original
+    assert page.locator("#updateBtn").get_attribute("data-build") == original
     assert page.locator("#updateBtn").is_visible()
     button = page.locator("#updateBtn")
     assert button.is_enabled() is can_start
@@ -416,7 +416,7 @@ def test_external_cast_survives_silent_version_change_in_same_document(external_
                                   "label": "v2.6.901", "applied": True})
     first = _seconds(page.locator("#elapsed").text_content())
     next_poll()
-    page.wait_for_function("() => document.getElementById('scVersion').textContent === 'v2.6.901'")
+    page.wait_for_function("() => document.getElementById('updateBtn').dataset.build === 'v2.6.901'")
     page.wait_for_function(
         "([first]) => { const t = document.getElementById('elapsed').textContent.split(':').map(Number);"
         " return t.reduce((a, b) => a * 60 + b, 0) >= first + 2; }", arg=[first], timeout=20000)

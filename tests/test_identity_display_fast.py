@@ -43,13 +43,16 @@ def test_both_web_interfaces_render_the_complete_release_identity(monkeypatch):
     monkeypatch.setattr(version, "identity_label", lambda: IDENTITY)
     assert IDENTITY == f"v4.5.6 - 2026-11-28 0726 - {commit_identity.release_codename('v4.5.6', FIXTURE_SHA)}"
 
-    pages = (portal._page().decode(), portal_screen_page.screen_page().decode())
-    for markup in pages:
-        badge = _VersionBadge()
-        badge.feed(markup)
-        assert badge.text == IDENTITY
-        assert badge.attrs["aria-label"] == f"Host version {IDENTITY}"
-        assert "__SC_VERSION__" not in markup
+    room = portal._page().decode()
+    # The room shows version and codename inside the update button; no commit date.
+    assert 'data-build="v4.5.6 - ' + commit_identity.release_codename("v4.5.6", FIXTURE_SHA) + '"' in room
+    assert "2026-11-28" not in room[room.index('id="updateBtn"'):room.index('id="updateBtn"') + 200]
+    screen = portal_screen_page.screen_page().decode()
+    badge = _VersionBadge()
+    badge.feed(screen)
+    assert badge.text == IDENTITY
+    assert badge.attrs["aria-label"] == f"Host version {IDENTITY}"
+    assert "__SC_VERSION__" not in room and "__SC_VERSION__" not in screen
 
     room_css = portal._HTML[portal._HTML.index(".sc-version{"):
                             portal._HTML.index("}", portal._HTML.index(".sc-version{"))]

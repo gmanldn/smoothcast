@@ -110,7 +110,7 @@ def web_room_nav_html() -> str:
               '<svg class="sc-nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" '
               'fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" '
               'stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>'
-              '<span class="sc-nav-label">Collapse rail</span></button>')
+              '<span class="sc-nav-label">Collapse</span></button>')
     return '<nav aria-label="Jump to room section">' + toggle + "".join(links) + "</nav>"
 
 
