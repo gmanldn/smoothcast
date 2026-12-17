@@ -4,6 +4,18 @@
 
 CI_BLOCKED fix commits cite `Refs #<blocker>` and a `Fast-gate: added|not-applicable <why>` line.
 
+## Evidence-gated CI_BLOCKED recovery (#6861)
+
+A latch clears automatically only from independent evidence, never a timer.
+`scripts/ci/promotion_evidence.py` builds a receipt solely from a completed
+run's own JUnit on a develop descendant of the blocked SHA, and only for the
+latched lane. `promotion_recovery_policy.refusal` still refuses (owner
+approval required) when the failing ids are not all proved green, the evidence
+is the blocked run itself, an id is skipped or failing in any same-lane report,
+a same-lane report is unreadable or its artifact expired, or another lane or
+run also failed. One attempt per blocker and SHA. The event-triggered workflow
+job and `evidence_attempts` persistence are still open on #6861.
+
 ## Release status
 
 The owner has lifted the 2.7.0 release freeze; normal prioritization and integration may resume, including approved 2.8 work. Keep strict exact-SHA qualification, source-only ticket PRs, coordinator-only PATCH allocation, and owner-only `main` promotion/publication. Do not bypass an admitted qualification or publish tags automatically.

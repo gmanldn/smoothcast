@@ -105,3 +105,27 @@ def test_unrelated_bad_lane_does_not_erase_valid_browser_receipt(tmp_path):
     (bad / "broken.xml").write_text("<testsuite>")
     receipt = pe.build_receipt(_blocker(), CAND, RUN_NEW, str(tmp_path))
     assert receipt and _refusal(_blocker(), receipt) is None
+
+
+def test_failure_in_another_lane_or_run_is_not_covered_by_a_browser_receipt(tmp_path):
+    _junit(tmp_path, "browser-piece-1-" + CAND, {"a": "ok", "b": "ok"})
+    receipt = pe.build_receipt(_blocker(), CAND, RUN_NEW, str(tmp_path))
+    for extra in ({"kind": "test_failure", "lane": "regressions", "test_ids": ["t::b"],
+                   "run_url": RUN_OLD},
+                  {"kind": "test_failure", "lane": "browser", "test_ids": ["t::b"],
+                   "run_url": "https://x/runs/0"},
+                  {"kind": "timeout", "lane": "browser", "run_url": RUN_OLD}):
+        blocker = _blocker()
+        blocker["diagnostics"] = [extra]
+        assert "additional failure" in _refusal(blocker, receipt)
+
+
+def test_same_lane_diagnostic_failures_must_also_be_proved_green(tmp_path):
+    _junit(tmp_path, "browser-piece-1-" + CAND, {"a": "ok", "b": "ok"})
+    receipt = pe.build_receipt(_blocker(), CAND, RUN_NEW, str(tmp_path))
+    blocker = _blocker()
+    blocker["diagnostics"] = [{"kind": "test_failure", "lane": "browser",
+                               "test_ids": ["t::b"], "run_url": RUN_OLD}]
+    assert _refusal(blocker, receipt) is None
+    blocker["diagnostics"][0]["test_ids"] = ["t::missing"]
+    assert "not proved green" in _refusal(blocker, receipt)
