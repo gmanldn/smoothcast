@@ -699,20 +699,36 @@ class PortalQueueController:
             return w.queue.index(current) + 1, revision
         return 0, revision
 
-    def resume_pending_copies(self) -> int:
-        """Restart the copies an update interrupted; their rows rejoin the queue when ready (#7903)."""
+    RESUME_RETRIES = 6
+    RESUME_RETRY_SECONDS = 20.0
+
+    def resume_pending_copies(self, *, attempt: int = 0, schedule=None) -> int:
+        """Restart the copies an update interrupted; their rows rejoin the queue when ready (#7903).
+
+        A peer that is not discovered yet is retried a bounded number of times (#7911).
+        """
         w = self.w
         mesh = getattr(w, "_mesh_library", None)
-        started = 0
+        started, waiting = 0, False
         for row in pending_copies.load(getattr(mesh, "cache_dir", None)):
+            if row["key"] in getattr(self, "_resumed", ()):
+                continue
             placement = row["placement"]
             if placement == "now" and (getattr(w, "now_playing", None) or getattr(w, "busy", False)):
                 placement = "next"  # never cut in on playback that began since the restart
             try:
                 self._portal_fetch_remote(row["key"], row["contributor"], None, placement=placement)
+                self.__dict__.setdefault("_resumed", set()).add(row["key"])
                 started += 1
             except PortalRequestError:
-                continue  # peer asleep or queue full: the entry expires on its own
+                waiting = True  # peer asleep or not discovered yet: try again shortly
+        if waiting and attempt < self.RESUME_RETRIES and not getattr(w, "_closing", False):
+            import threading
+            timer = (schedule or (lambda fn: threading.Timer(self.RESUME_RETRY_SECONDS, fn)))(
+                lambda: self.resume_pending_copies(attempt=attempt + 1, schedule=schedule))
+            if timer is not None and hasattr(timer, "start"):
+                timer.daemon = True
+                timer.start()
         return started
 
     @classmethod

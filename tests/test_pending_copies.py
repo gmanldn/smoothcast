@@ -59,3 +59,35 @@ def test_resume_restarts_interrupted_copy_without_cutting_in_on_playback(tmp_pat
     host.now_playing = "/lib/current.mkv"
     assert controller.resume_pending_copies() == 1
     assert started == [("qh:" + "c" * 32, "next")]
+
+
+def test_resume_retries_a_peer_that_appears_late(tmp_path):
+    """A copy whose peer is not discovered at attach is retried, then started once (#7911)."""
+    import cast_portal_queue
+    from portal_errors import PortalRequestError
+    import pending_copies
+    pending_copies.add(tmp_path, "qh:" + "a" * 32, "next", {"id": "g"})
+    calls, timers = [], []
+
+    class Ctl(cast_portal_queue.PortalQueueController):
+        def __init__(self):
+            self.w = type("W", (), {"_mesh_library": type("M", (), {"cache_dir": tmp_path})(),
+                                    "now_playing": None, "busy": False, "_closing": False})()
+
+        def _portal_fetch_remote(self, key, contributor, auth, placement="end"):
+            calls.append(key)
+            if len(calls) < 3:
+                raise PortalRequestError(404, "asleep")
+            return "Copying"
+
+    class Timer:
+        def __init__(self, fn): self.fn = fn
+        def start(self): timers.append(self.fn)
+
+    ctl = Ctl()
+    ctl.resume_pending_copies(schedule=Timer)
+    while timers:
+        timers.pop()()
+    assert len(calls) == 3 and ctl.__dict__["_resumed"] == {"qh:" + "a" * 32}
+    ctl.resume_pending_copies(schedule=Timer)
+    assert len(calls) == 3  # started copies are not started twice
