@@ -355,3 +355,63 @@ def test_cache_delete_does_not_enqueue_missing_directory_or_invalid_key(tmp_path
     assert cache.forget(server, "qh:" + "d" * 32) == 0
     assert cache.forget(server, "../other") == 0
     assert not getattr(server, "mesh_cache_pending", set())
+
+
+def test_pending_copy_journal_concurrent_admissions_and_completions(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    import pending_copies
+
+    keys = [f"qh:{i:032x}" for i in range(8)]
+
+    def run_together(actions):
+        barrier = Barrier(len(actions))
+
+        def run(action):
+            barrier.wait(timeout=10)
+            action()
+
+        with ThreadPoolExecutor(max_workers=len(actions)) as executor:
+            list(executor.map(run, actions))
+
+    run_together([lambda key=key: pending_copies.add(tmp_path, key, "next", "Alex")
+                  for key in keys])
+    assert {row["key"] for row in pending_copies.load(tmp_path)} == set(keys)
+    run_together([lambda key=key: pending_copies.remove(tmp_path, key)
+                  for key in keys[4:]])
+    assert {row["key"] for row in pending_copies.load(tmp_path)} == set(keys[:4])
+
+    # Concurrent completions must not erase newly admitted intents. The
+    # journal never exceeds its capacity even if every admission wins first.
+    run_together([lambda key=key: pending_copies.remove(tmp_path, key)
+                  for key in keys[:2]]
+                 + [lambda key=key: pending_copies.add(tmp_path, key, "next", "Alex")
+                    for key in keys[4:]])
+    assert {row["key"] for row in pending_copies.load(tmp_path)} == set(keys[2:])
+
+
+def test_pending_copy_journal_isolates_malformed_rows_and_bounds_clock_skew(tmp_path):
+    import json
+
+    import pending_copies
+
+    now = 10000.0
+    age = pending_copies.MAX_AGE_S
+    def row(key, placement="next", at=now):
+        return {"key": key, "placement": placement, "at": at, "contributor": "Alex"}
+
+    path = tmp_path / pending_copies.NAME
+    records = [
+        row("good"), row("bad-list", ["next"]), row("bad-dict", {"next": True}),
+        None, row("expired", at=now-age), row("bool", at=True),
+        row("nan", at=float("nan")), row("inf", at=float("inf")),
+        row("huge", at=10**400), row("future", at=now+age+1),
+        row("clock-rollback", at=now+30), row("last"),
+    ]
+    path.write_text(json.dumps(records), encoding="utf-8")
+    assert [r["key"] for r in pending_copies.load(tmp_path, now=now)] == [
+        "good", "clock-rollback", "last",
+    ]
+    path.write_text("[" * 2000 + "]" * 2000, encoding="utf-8")
+    assert pending_copies.load(tmp_path, now=now) == []
