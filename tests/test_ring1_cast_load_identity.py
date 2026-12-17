@@ -133,7 +133,7 @@ def test_cast_agent_windows_observation_is_private_loopback_only(tmp_path, monke
 
     def exchange(sock, command, args, request_id, deadline):
         assert sock is conn
-        conn.sendall.assert_called_once_with((token + "\\n").encode("ascii"))
+        conn.sendall.assert_called_once_with((token + "\n").encode("ascii"))
         commands.append(command)
         return hello if command == "hello" else {"seq": 4, "sessions": []}
 
