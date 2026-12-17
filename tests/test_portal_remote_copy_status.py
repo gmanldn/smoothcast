@@ -75,3 +75,19 @@ def test_copy_progress_and_completion_correlate_by_queue_identity():
     assert row["queue_id"] == portal_queue_id(host.queue[0])
     assert row["size"] == row["received"] == 100
     assert "/private/" not in str(row)
+
+
+def test_cast_now_copy_casts_first_when_delivered():
+    """Cast on a peer-only item: top of the queue, cast once the copy lands (#7893)."""
+    host = Host()
+    host.queue = ["/lib/a.mkv"]
+    host.busy = False
+    cast = []
+    host._cast_path = lambda path, offset: cast.append(str(path))
+    host._portal_enqueue_contributed = lambda path, who, source, **kw: host.queue.append(path)
+    host._portal_observe_queue = lambda: 0
+    host._portal_queue_action = lambda op, payload: host.queue.insert(0, host.queue.pop())
+    host._portal_fetch_remote("key", "Alex", "session", placement="now")
+    host.done("/cache/film.mkv")
+    assert host.queue[0] == "/cache/film.mkv"
+    assert cast == ["/cache/film.mkv"]
