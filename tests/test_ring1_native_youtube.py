@@ -10,6 +10,7 @@ import pytest
 import cast_receiver_port
 import headless_owner
 import headless_portal
+from headless_portal_youtube import HeadlessYouTubeMixin
 import native_youtube as yt
 import portal
 import receiver_watch as rw
@@ -162,6 +163,25 @@ def test_cast_port_native_load_bypasses_encoder_and_fences_transport(monkeypatch
     current[0] = status()
     assert port.stop() and sent[-1] == ("tv", "stop")
     assert port.duration_for(ITEM) == 0.0
+
+
+@pytest.mark.parametrize("cfg, closing, authorised, native, expected", [
+    ({"portal_link_youtube": True}, False, True, True, True),
+    ({}, False, True, True, False),
+    ({"portal_link_youtube": False}, False, True, True, False),
+    ({"portal_link_youtube": 1}, False, True, True, False),
+    ({"portal_link_youtube": "true"}, False, True, True, False),
+    ({"portal_link_youtube": None}, False, True, True, False),
+    ({"portal_link_youtube": True}, True, True, True, False),
+    ({"portal_link_youtube": True}, False, False, True, False),
+    ({"portal_link_youtube": True}, False, True, False, False),
+    ({"portal_link_youtube": True}, False, True, 1, False),
+])
+def test_native_youtube_admission_requires_explicit_boolean_and_live_authority(
+        cfg, closing, authorised, native, expected):
+    host = SimpleNamespace(cfg=cfg, _closing=closing, queue_delivery_authorised=authorised,
+                           owner=SimpleNamespace(bound_port=lambda: SimpleNamespace(NATIVE_YOUTUBE=native)))
+    assert HeadlessYouTubeMixin.youtube_queue_enabled(host) is expected
 
 
 def test_native_queue_real_owner_placement_dedup_and_checkpoint(tmp_path, monkeypatch):

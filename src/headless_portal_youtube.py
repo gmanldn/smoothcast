@@ -6,6 +6,7 @@ import link_acquisition
 import native_youtube
 from cast_portal_queue import PortalQueueController
 from portal_errors import PortalRequestError
+from settings import explicit_link_kinds
 
 
 class HeadlessYouTubeMixin:
@@ -13,7 +14,7 @@ class HeadlessYouTubeMixin:
 
     def youtube_queue_enabled(self) -> bool:
         return (not self._closing and self.queue_delivery_authorised
-                and self.cfg.get("portal_link_youtube") is True
+                and "youtube" in explicit_link_kinds(self.cfg, ("youtube",))
                 and getattr(self.owner.bound_port(), "NATIVE_YOUTUBE", False) is True)
 
     def _queue_youtube(self, payload: dict) -> str:
