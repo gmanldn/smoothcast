@@ -378,7 +378,9 @@ def test_local_browser_preview_plays_and_scrubs_without_room_actions(tmp_path, k
             page.evaluate("scLocalPreview.update({...sample,external_view:true,position:999},'auth')")
             # The external stream itself remains unavailable; authorised queued media is independent.
             assert page.locator("#localPreview").is_visible()
-            assert page.locator("#localPreviewPlay").is_enabled()
+            assert page.locator("#localPreviewPlay").is_hidden()
+            page.locator("#localPreviewDisclosure").click()
+            assert page.locator("#localPreviewPlay").is_visible() and page.locator("#localPreviewPlay").is_enabled()
             assert not page.locator("#localPreviewVideo").get_attribute("src")
             assert len(calls) == before
             page.evaluate("scLocalPreview.update({...sample,external_view:true,queue:[]},'auth')")
@@ -459,6 +461,7 @@ def test_local_playlist_is_independent_of_receiver_and_queue_edits():
             page.evaluate("""scLocalPreview.update({active:true,external_view:true,
                 queue_playing_id:'c',position:999,queue:rows},'auth')""")
             assert picker.input_value() == "b"
+            page.locator("#localPreviewDisclosure").click()
             page.locator("#localPreviewPlay").click()
             playing("b")
             assert video.evaluate("(v)=>v.currentTime<1")

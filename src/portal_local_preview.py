@@ -6,6 +6,9 @@ import portal_local_audio
 CSS = """
 #localPreview{grid-column:1/-1;min-width:0;display:grid;gap:8px}
 #localPreview[hidden],#localPreviewVideo[hidden],#localPreviewStop[hidden],#localPreviewPlay[hidden]{display:none}
+#localPreview:not([open])>.local-preview-bar,#localPreview:not([open])>#localPreviewControls,#localPreview:not([open])>#localPreviewVideo{display:none}
+#localPreview>summary{display:none;cursor:pointer;font-weight:650;padding:6px 0;min-height:36px;list-style:revert}
+#localPreview[data-external="true"]>summary{display:list-item}
 #localPreview .local-preview-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 #localPreview .local-preview-bar button{min-height:44px}
 #localPreview .local-preview-bar select{flex:1 1 12rem;max-width:100%;min-width:0;min-height:44px}
@@ -71,7 +74,8 @@ CSS = """
 """
 
 HTML = """
-<div id="localPreview" hidden role="group" aria-label="Local playback on this device">
+<details id="localPreview" open hidden aria-label="Independent queued media playback">
+<summary id="localPreviewDisclosure">Play queued media locally or on device</summary>
 <video id="localPreviewVideo" controls playsinline disableremoteplayback preload="none" tabindex="0" aria-label="Local media player, not the television" hidden></video>
 <div class="local-preview-bar">
 <select id="localPreviewItem" aria-label="Choose an item to play locally" title="Choose a local playlist item"></select>
@@ -117,7 +121,7 @@ HTML = """
 __SC_LOCAL_LISTENING__
 <p class="field-hint local-preview-hint">Local only · focus the video for Space/K, ←/→, M, F, R (replay dialogue) and 0–9 shortcuts.</p>
 </details>
-</div></div>
+</div></details>
 """
 
 SCRIPT = r"""
@@ -285,7 +289,7 @@ nextItem.addEventListener("click",()=>moveLocal(1));
 picker.addEventListener("change",()=>chooseLocal(picker.value));
 function note(text){if(status.textContent!==text)status.textContent=text}
 function changed(){window.dispatchEvent(new Event("sc-local-preview-change"))}
-function ready(){note(source?"On this device · "+source.title:"")}
+function ready(){note(source?"Ready to play selected queued item":"")}
 let audioTracks=[],audioKey="",audioChoice=null,playingAudio=null,audioLoadedFor="",preparedGeneration=null;
 let trackRequest=null;
 function validAudioRow(row){
@@ -511,6 +515,7 @@ async function prepareLocal(generation,position,audio=null,switchTrack=false){
 }
 async function begin(){
   if(!source||!session||running)return;
+  root.open=true;
   removed=false;preparedAttempted=false;nativeGeneration=null;wantsPlayback=true;metadataReady=false;
   const selected=source,token=++epoch,controller=new AbortController();
   request=controller;running=true;play.hidden=true;stop.hidden=false;syncControls();syncRoomTimeline();changed();
@@ -632,9 +637,16 @@ stop.addEventListener("click",()=>{clear();removed=false;ready();play.focus()});
 window.addEventListener("pagehide",()=>clear());
 window.scLocalPreview={
   update(s,credential){
-    // Mount below the room timeline before any local playback starts.
+    // Separate the independent queue player from the active external stream.
+    const external=!!(s&&(s.external_view||s.external||s.state==="EXTERNAL"));
+    const previousExternal=root.dataset.external==="true";
+    root.dataset.external=String(external);
     const timeline=document.querySelector?.("#playback .np-timeline");
-    if(timeline&&root.previousElementSibling!==timeline)timeline.after(root);
+    const deck=document.querySelector?.("#playback .np-control-deck");
+    const anchor=external&&deck?deck:timeline;
+    // Do not reparent an active media element: that can interrupt playback.
+    if(anchor&&!running&&root.previousElementSibling!==anchor)anchor.after(root);
+    if(external!==previousExternal&&!running)root.open=!external;
     roomBusy=!!(s&&(s.active||s.preparing));
     const changedSession=session!==credential;
     if(changedSession){clear();source=null;session=credential;removed=false;chosenLocal=null;picture.open=false;resetPicture()}
@@ -642,7 +654,7 @@ window.scLocalPreview={
     syncRoomTimeline();
     if(running){
       const current=playlist.find(row=>row.id===source?.id);
-      if(current){source={...source,title:current.title};root.hidden=false;if(device)device.disabled=false;syncControls();return}
+      if(current){source={...source,title:current.title};root.hidden=false;root.open=true;if(device)device.disabled=false;syncControls();return}
       clear();removed=true;
     }
     const next=credential?select(s):null;
@@ -650,9 +662,9 @@ window.scLocalPreview={
     else source=next;
     root.hidden=!source&&!removed;
     play.disabled=!source;if(device)device.disabled=!source;syncControls();
-    if(removed)note("Local playback stopped: the current item was removed from the room queue.");
+    if(removed){root.open=true;note("Local playback stopped: the current item was removed from the room queue.")}
   },
-  reset(){roomBusy=false;clear();source=session=null;removed=false;chosenLocal=null;picture.open=false;resetPicture();updatePlaylist(null);root.hidden=true;note("")},
+  reset(){roomBusy=false;clear();source=session=null;removed=false;chosenLocal=null;picture.open=false;resetPicture();updatePlaylist(null);root.hidden=true;root.open=true;delete root.dataset.external;note("")},
   active(){return running}
 };
 })();

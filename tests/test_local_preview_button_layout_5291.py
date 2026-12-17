@@ -35,3 +35,11 @@ def test_thin_seek_track_keeps_the_touch_target():
 def test_preview_pane_is_single_column_and_hides_the_poster():
     assert ".np-overview:has(#localPreviewVideo:not([hidden])){grid-template-columns:minmax(0,1fr)}" in lp.CSS
     assert "#livePoster{display:none}" in lp.CSS
+
+
+def test_independent_queue_player_has_explicit_disclosure_and_cannot_displace_transport():
+    assert '<details id="localPreview" open hidden' in lp.HTML
+    assert 'Play queued media locally or on device' in lp.HTML
+    assert 'const anchor=external&&deck?deck:timeline' in lp.SCRIPT
+    assert 'if(anchor&&!running&&root.previousElementSibling!==anchor)' in lp.SCRIPT
+    assert 'if(external!==previousExternal&&!running)root.open=!external' in lp.SCRIPT
