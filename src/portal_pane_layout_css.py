@@ -47,6 +47,10 @@ CSS = r"""/* The tagline is a sibling of the unchanged wordmark/version group. I
  #dashboard :is(#homePanel #homeHeading,#dashboard>nav>a):where(a){color:ButtonText}
 }
 
+/* The logo group is always the first item in the masthead, at every width (#7890): any
+   later-added control (receiver chip, Home, Update, Transfers) sorts after it, never before. */
+#appBar .brand{order:-1}
+#appBar .receiver-chip{order:3;flex:0 1 auto}
 /* Masthead: 50% larger logo, then "SmoothCast - Media Engineered" in the rail's green glow. */
 #appBar .brand h1{font-weight:850;letter-spacing:-.04em;color:var(--text);
   text-shadow:0 0 1px var(--room-glow),0 0 6px var(--room-glow),0 0 14px color-mix(in srgb,var(--room-glow) 55%,transparent)}
