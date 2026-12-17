@@ -16,7 +16,10 @@ import receiver_watch as rw
 import room_checkpoint
 from queue_metadata import portal_queue_id
 from test_headless_owner import FakeReceiver
-from test_ring1_queue_actions import _run_client, _seed, room  # noqa: F401
+from test_ring1_queue_actions import _run_client, _seed, room as _room
+
+# Register the shared fixture under its original pytest name without import shadowing.
+room = _room
 
 VIDEO = "abcdefghijk"
 OTHER = "ABCDEFGHIJK"

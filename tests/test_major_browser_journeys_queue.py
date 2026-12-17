@@ -458,6 +458,8 @@ def test_compact_queue_contribution_preserves_review_and_navigation():
 
 def test_compact_queue_contribution_expanded_controls_remain_in_view():
     """Bound the entire workspace, including expanded help, at phone to desktop widths."""
+    from playwright.sync_api import expect
+
     room = Room(list(TRACKS))
     try:
         with chromium() as browser:
@@ -580,7 +582,8 @@ def test_queue_rectangle_fill_uses_lighter_brand_blue():
                 };
                 const expanded = normal.dataset.expanded === 'true';
                 return {
-                  normal: colour(normal) === expected(expanded ? 30 : 26),
+                  // #7780: accepted compact rows use 34/38%; pinned failures retain 30%.
+                  normal: colour(normal) === expected(expanded ? 38 : 34),
                   failed: colour(failed) === expected(30),
                   brighter: colour(failed) !== expected(17),
                   distinct: colour(failed) !== colour(queue)
