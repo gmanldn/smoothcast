@@ -103,3 +103,51 @@ def test_owner_binds_generation_before_load_and_clears_for_native_youtube():
     owner._load_generation = 9
     ReceiverStatusMixin._arm(owner, "sc-youtube:abcdefghijk", port)
     assert callbacks[-1] is None
+
+
+@pytest.mark.parametrize("port,token,accepted", [
+    (49152, "a" * 64, True), (0, "a" * 64, False),
+    (65536, "a" * 64, False), (True, "a" * 64, False),
+    (49152, "not-a-token", False), (49152, "A" * 64, False),
+])
+def test_cast_agent_windows_observation_is_private_loopback_only(tmp_path, monkeypatch,
+                                                             port, token, accepted):
+    import json
+    import cast_agent_client as client
+
+    # Exercise the Windows transport on every OS without opening a socket.
+    # An endpoint-supplied hostname must never override the literal loopback.
+    endpoint = tmp_path / "agent.sock"
+    endpoint.write_text(json.dumps({"port": port, "token": token,
+                                    "host": "not-loopback.invalid"}), encoding="utf-8")
+    monkeypatch.setattr(client.ipc_platform, "is_windows", lambda: True)
+    conn = Mock()
+    conn.__enter__ = Mock(return_value=conn)
+    conn.__exit__ = Mock(return_value=False)
+    connect = Mock(return_value=conn)
+    monkeypatch.setattr(client.socket, "create_connection", connect)
+    version = client.proto.PROTO_VERSION
+    hello = {"proto": version, "min": version, "max": version, "build": "fixture",
+             "agent_pid": 123, "started_at": 1.0, "seq": 3}
+    commands = []
+
+    def exchange(sock, command, args, request_id, deadline):
+        assert sock is conn
+        conn.sendall.assert_called_once_with((token + "\\n").encode("ascii"))
+        commands.append(command)
+        return hello if command == "hello" else {"seq": 4, "sessions": []}
+
+    monkeypatch.setattr(client, "_exchange", exchange)
+    if not accepted:
+        with pytest.raises(client.AgentUnavailable):
+            client.observe_sessions(endpoint)
+        connect.assert_not_called()
+        conn.sendall.assert_not_called()
+        assert commands == []
+    else:
+        observed = client.observe_sessions(endpoint)
+        connect.assert_called_once()
+        assert connect.call_args.args == (("127.0.0.1", port),)
+        assert 0 < connect.call_args.kwargs["timeout"] <= 5
+        assert commands == ["hello", "sessions"]
+        assert observed["seq"] == 4 and observed["sessions"] == []

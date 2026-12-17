@@ -16,6 +16,7 @@ PUBLIC_CLIENTS = {"urlopen", "HTTPSConnection"}
 BANNED_IMPORTS = {"requests", "httpx", "aiohttp", "urllib3"}
 # (file, call) -> count. All reviewed as LAN / loopback / receiver-directed, not public fetches.
 ALLOWED = {
+    ("cast_agent_client.py", "create_connection"): 1,  # Windows private token-authenticated loopback IPC
     ("dlna.py", "HTTPConnection"): 2,                 # UPnP renderer on the LAN
     ("house_cli.py", "HTTPConnection"): 1,            # loopback control of the local node
     ("lan_entry_check.py", "HTTPConnection"): 3,      # probes the node's own LAN entry URL
