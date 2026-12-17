@@ -529,19 +529,28 @@ CSS += r"""
 
 # Final queue layer retains the exact owner-approved cascade order.
 
-# Compact external tab identity (#7896), without changing the ordinary media layout.
+# Mirroring: keep the real media card compact, with a fully contained logo.
 CSS += r"""
-#dashboard #homePanel #playback[data-mirror="true"] .np-overview:has(#livePoster[data-external="true"]:not([hidden]),#nowArt:not([hidden])){grid-template-columns:minmax(0,1fr) minmax(0,88px);gap:var(--sc-space-sm)}
-#dashboard #homePanel #playback[data-mirror="true"] .np-overview #livePoster,#dashboard #homePanel #playback[data-mirror="true"] .np-overview #nowArt{max-width:88px;max-height:60px}
-#playback[data-mirror="true"] .np-description{padding:var(--sc-space-xs);border:0;background:transparent}
+#dashboard #homePanel #playback[data-mirror="true"] .np-overview:has(#livePoster[data-external="true"][data-idle="false"]:not([hidden]),#nowArt:not([hidden])){grid-template-columns:minmax(0,clamp(100px,18%,144px)) minmax(0,1fr);gap:var(--sc-space-sm);align-items:center;justify-items:stretch}
+#dashboard #homePanel #playback[data-mirror="true"] .np-overview #livePoster[data-external="true"][data-idle="false"],#dashboard #homePanel #playback[data-mirror="true"] .np-overview #nowArt{width:100%;max-width:144px;max-height:none;height:auto;aspect-ratio:16/10;justify-self:start}
+#dashboard #homePanel #playback[data-mirror="true"] #livePoster[data-kind="placeholder"] .lp-card{box-sizing:border-box;padding:8px;display:flex;align-items:center;justify-content:center}
+#dashboard #homePanel #playback[data-mirror="true"] #livePoster[data-kind="placeholder"] .lp-brand-mark{width:clamp(34px,40%,52px);max-height:52px;flex:none}
+#dashboard #homePanel #playback[data-mirror="true"] #livePoster[data-kind="placeholder"] .lp-brand-mark svg{display:block;width:100%;height:auto;max-height:52px}
+#dashboard #homePanel #playback[data-mirror="true"] .np-overview>.np-description{padding:var(--sc-space-xs);border:0;background:transparent;text-align:left}
 #playback[data-mirror="true"] #title.big{font-size:clamp(1rem,2vw,1.3rem);margin:0}
-#playback[data-mirror="true"] .np-timeline{margin:var(--sc-space-xs) 0;padding:var(--sc-space-xs) 9px}
-#playback[data-mirror="true"] #seekHelp,#playback[data-mirror="true"] #sourceTabHint{margin:2px 0}
-"""
-
-CSS += r"""
-#playback[data-mirror="true"][data-source-clock="false"] .np-time-labels{grid-template-columns:repeat(2,minmax(0,1fr))}
+#playback[data-mirror="true"] .np-timeline{margin:var(--sc-space-xs) 0;padding:var(--sc-space-xs) 9px;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1fr)}
+#playback[data-mirror="true"] .np-time-labels{display:contents}
+#playback[data-mirror="true"] .np-time-labels>span{display:grid;gap:2px;opacity:1}
+#playback[data-mirror="true"] .np-time-labels>span:nth-child(2){text-align:center}
+#playback[data-mirror="true"] .np-time-labels>span:last-child{grid-column:3;text-align:right}
+#playback[data-mirror="true"] .np-time-labels small{position:static;width:auto;height:auto;clip-path:none;white-space:normal;overflow:visible}
+#playback[data-mirror="true"] .np-timeline>:is(#progress,#seek){grid-column:1/-1;grid-row:2}
+#playback[data-mirror="true"] .np-timeline>:is(#progress,#seek)[hidden]{display:none}
 #playback[data-mirror="true"][data-source-clock="false"] .np-time-labels>span:nth-child(2){display:none}
+#playback[data-mirror="true"] #seekHelp,#playback[data-mirror="true"] #sourceTabHint{margin:2px 0}
+@media(max-width:480px){
+ #dashboard #homePanel #playback[data-mirror="true"] .np-overview:has(#livePoster[data-external="true"][data-idle="false"]:not([hidden]),#nowArt:not([hidden])){grid-template-columns:minmax(0,96px) minmax(0,1fr)}
+}
 """
 
 CSS += QUEUE_FINISH_CSS
