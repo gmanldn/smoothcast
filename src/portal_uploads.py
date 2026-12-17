@@ -59,6 +59,8 @@ MAX_AUDIO_DURATION_SECONDS = 24 * 60 * 60
 MAX_ACTIVE_UPLOADS = 3
 MIN_FREE_BYTES = 512 * 1024 * 1024
 PARTIAL_TTL_SECONDS = 7 * 24 * 60 * 60
+# An upload that has not sent bytes for this long no longer holds the Play now lane.
+CAST_LANE_IDLE_SECONDS = 120
 # Finished uploads unused for this long are reclaimed unless queued or playing;
 # the catalogue then reports the record unavailable (see completed_media).
 COMPLETED_TTL_SECONDS = 14 * 24 * 60 * 60
@@ -957,7 +959,7 @@ class UploadManager:
             and not (row.cast_submitted and row.directory_synced)
             and (row.early_cast in {"requested", "active"}
                  or row.dispatch_pending
-                 or now - row.last_at <= PARTIAL_TTL_SECONDS)
+                 or now - row.last_at <= CAST_LANE_IDLE_SECONDS)
         )]
 
     def _remove_stale_completed(self, pinned: frozenset[str] = frozenset()) -> None:

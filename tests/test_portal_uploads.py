@@ -1201,3 +1201,22 @@ def test_recovery_still_discards_an_unchanged_invalid_sidecar(tmp_path):
     assert not sidecar.exists()
     assert not [p for p in root.iterdir() if ".claim-" in p.name]
     uploads.close()
+
+
+def test_idle_upload_releases_the_play_now_lane_after_two_minutes(tmp_path):
+    now = [1_000.0]
+    uploads = portal_uploads.UploadManager(
+        tmp_path / "uploads", clock=lambda: now[0],
+        disk_usage=lambda _path: SimpleNamespace(free=10 * 1024**3))
+    try:
+        stale = uploads.create("old", "old.mp4", 12, cast_target="target")
+        now[0] += portal_uploads.CAST_LANE_IDLE_SECONDS - 1
+        busy = uploads.create("busy", "busy.mp4", 12, cast_target="target")
+        assert busy["queue_only"] and busy["queue_reason"] == "cast_lane_busy"
+        now[0] += 2
+        fresh = uploads.create("new", "new.mp4", 12, cast_target="target")
+        assert not fresh["queue_only"]
+        # The idle partial keeps its bytes for resume; only the lane is released.
+        assert uploads.status("old", stale["id"])["received"] == 0
+    finally:
+        uploads.close()
