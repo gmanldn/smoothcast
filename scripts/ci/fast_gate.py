@@ -68,8 +68,10 @@ EARLY_WARNING_TESTS = tuple("tests/" + name for name in (
     # #7813: immutable paired CodeQL security pins and grouped updates.
     "test_actions_sha_pinning.py",
     # A generated HLS URL, not cached receiver state, establishes LOAD ownership.
-    "test_ring1_cast_load_identity.py"))
-MAX_EARLY_WARNING_TESTS = 42
+    "test_ring1_cast_load_identity.py",
+    # #7851: the Projects pane help copy drifted from its static page contract on merge.
+    "test_portal_mix_projects_ui.py"))
+MAX_EARLY_WARNING_TESTS = 43
 REQUIRED_HOSTED_CHECKS = ("Fresh develop and release identity",)
 REQUIRED_CHECK_MAX_MINUTES = 5
 _PROMOTION_WORDS = ("qualify", "promot", "reserv", "ci_blocked")
