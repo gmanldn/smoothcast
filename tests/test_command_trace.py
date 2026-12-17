@@ -192,3 +192,10 @@ def test_recording_failure_never_changes_the_command_result(empty_ring, monkeypa
             record.stages = Broken()
             raise ValueError("bad seek")
     assert command_trace.current_id() is None
+
+
+def test_upload_lane_stages_are_recorded_and_exported():
+    with command_trace.scope("portal", "upload_create"):
+        command_trace.stage("upload_lane_busy")
+    stages = [e["stage"] for e in command_trace.recent()[-1]["stages"]]
+    assert "upload_lane_busy" in stages and "other" not in stages

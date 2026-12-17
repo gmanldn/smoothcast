@@ -550,6 +550,9 @@ class _PortalHTTPServer(ThreadingHTTPServer):
             except Exception as exc:  # noqa: BLE001 - leave completion eligible
                 transient = isinstance(exc, PortalRequestError) and exc.status in (409, 503)
             finally:
+                if not accepted:
+                    with command_trace.scope("portal", "early_cast"):
+                        command_trace.stage("early_cast_declined")
                 try:
                     uploads.mark_early_cast(upload_id, accepted=accepted, transient=transient)
                 finally:
@@ -2163,6 +2166,11 @@ class _Handler(BaseHTTPRequestHandler):
                     return self._error(403, guest_messages.ACCESS_REMOVED)
                 if created.get("reused") or created.get("resumed"):
                     return self._send(200, {"ok": True, **created})
+                with command_trace.scope("portal", "upload_create"):
+                    command_trace.stage(
+                        "upload_lane_busy" if created.get("queue_reason") == "cast_lane_busy"
+                        else "upload_queue_requested" if created.get("queue_only")
+                        else "upload_cast_lane")
                 portal_pool.note_started(self.server, created.get("id"), token)
                 # #4000 ruling 3: the browser's media-header length, until the host's probe confirms it.
                 cast_first_paint.remember_upload(self.server, created.get("id"), body.get("duration"))
