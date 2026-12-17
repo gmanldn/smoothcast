@@ -18,6 +18,15 @@ class PortableMatrixTests(unittest.TestCase):
         self.assertIn("python-version: ${{ matrix.python-version }}", portable)
         self.assertIn("run: python -m pytest -q tests", portable)
         self.assertIn("run: python -m compileall -q src scripts setup tests", portable)
+        # The full portable suite executes the real isolated Ruff delta check.
+        # Match the dedicated Verify lint job's approved pin.
+        import re
+
+        pin = re.search(r"python -m pip install 'ruff==([^']+)'", workflow)
+        self.assertIsNotNone(pin)
+        install = portable.split("- name: Install portable test dependencies", 1)[1].split(
+            "\n\n", 1)[0]
+        self.assertIn(f"'ruff=={pin.group(1)}'", install)
         self.assertIn("fail-fast: false", portable)
         self.assertIn("SMOOTHCAST_TEST_CONTEXT: '1'", workflow)
         self.assertNotIn("test_gui_isolated.py", portable)
