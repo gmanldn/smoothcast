@@ -320,3 +320,40 @@ def test_mirror_card_shrinks_art_and_displays_all_ranked_matches(journey):  # no
     live.evaluate("refresh()")
     expect(live.locator("#playback")).to_have_attribute("data-mirror", "false")
 
+
+
+def test_mirror_cast_elapsed_is_independent_of_confirmed_source_position():
+    now = [100.0]
+    model = _model(now)
+    assert model.snapshot()["cast_elapsed"] == 409
+    session = model.identity_session()
+    assert model.confirm_identity(session, "Field of Dreams", None, 6412.0, position=3750)
+    view = model.snapshot()
+    assert view["cast_elapsed"] == 409 and view["position"] == 3750
+    assert view["manual_position_explicit"] is True
+    now[0] += 5
+    view = model.snapshot()
+    assert view["cast_elapsed"] == 414 and view["position"] == 3755
+    assert model.confirm_identity(session, "Field of Dreams", None, 6412.0)
+    assert model.snapshot()["manual_position_explicit"] is False
+    model.observe("Living Room TV", {**MIRROR, "receiver_session_id": "session-b"}, ours=False)
+    assert not model.snapshot().get("manual_position_explicit")
+
+
+def test_opaque_mirror_clock_labels_do_not_claim_film_position(journey):  # noqa: F811
+    from playwright.sync_api import expect
+    live, room = journey.live, journey.room  # noqa: F811
+    room.model.observe("Living Room TV", MIRROR, ours=False)
+    live.evaluate("refresh()")
+    expect(live.locator("#timelineStartLabel")).to_have_text("Cast elapsed")
+    expect(live.locator("#timelineDurationLabel")).to_have_text("Film duration")
+    expect(live.locator("#elapsed")).to_be_hidden()
+    expect(live.locator("#progress")).to_be_hidden()
+    session = room.model.identity_session()
+    assert room.model.confirm_identity(session, "Field of Dreams", None, 6412.0, position=3750)
+    live.evaluate("refresh()")
+    expect(live.locator("#timelinePositionLabel")).to_have_text("Estimated position")
+    expect(live.locator("#elapsed")).to_be_visible()
+    expect(live.locator("#progress")).to_be_hidden()
+    assert not room.actions
+
