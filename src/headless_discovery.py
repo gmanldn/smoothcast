@@ -292,8 +292,33 @@ class ReceiverDirectory:
         with self._lock:
             return list(self._cast), list(self._dlna)
 
+    def default_view(self) -> dict:
+        """The saved default receiver and, when its identity vanished, one same-named candidate.
+
+        A replaced device (Chromecast to Google TV) has a new UUID, and a saved UUID never
+        falls back to a same-named receiver on its own. The room offers the single
+        candidate for the user to confirm instead.
+        """
+        targets = self._targets()
+        saved = targets.device or ""
+        if not saved:
+            return {"state": "none", "name": ""}
+        if self.owner.has_receiver:
+            return {"state": "bound", "name": saved}
+        candidate = None
+        if targets.device_uuid:
+            with self._lock:
+                named = [d for d in self._cast if d.host and d.name == saved and d.uuid != targets.device_uuid]
+                found = any(d.host and d.uuid == targets.device_uuid for d in self._cast)
+            if len(named) == 1 and not found:
+                row = named[0]
+                candidate = {"id": f"cast:{cast_address(row.host, row.port)}", "name": row.name,
+                             "model": row.model}
+        return {"state": "missing", "name": saved, "candidate": candidate}
+
     def view(self) -> dict:
-        return {"receivers": self.rows(), "receivers_scanning": self.scan_busy}
+        return {"receivers": self.rows(), "receivers_scanning": self.scan_busy,
+                "receiver_default": self.default_view()}
 
     # -- selection ---------------------------------------------------------------------
     def _make_port(self, address: str):

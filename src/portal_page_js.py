@@ -1752,7 +1752,7 @@ function applyStatus(d){
     window.scRenderMeshRoom&&window.scRenderMeshRoom(raw);window.scRenderNetwork&&window.scRenderNetwork(raw);renderNetworkActivity(raw.network_activity);
     if(busy)return true;
     clearLiveSnapshotMarker();
-    applyAccentPreset(s.accent);shortcutState=s;window.scSyncGetStarted&&window.scSyncGetStarted();renderExtraTransport(s);
+    applyAccentPreset(s.accent);shortcutState=s;window.scSyncGetStarted&&window.scSyncGetStarted();window.scSyncReceiverChip&&window.scSyncReceiverChip(s);renderExtraTransport(s);
     renderPlaybackToggle(s.state);
     $("subtitlesToggle").disabled=!s.can_toggle_subtitles;
     document.querySelectorAll("[data-subtitle-delay]").forEach(b=>b.disabled=!s.can_delay_subtitles);
@@ -4125,6 +4125,10 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
 })();
 
 """
+
+import portal_receiver_chip
+
+JS += portal_receiver_chip.SCRIPT  # masthead default-TV chip (#7884)
 
 # Explains the header update control (#5487). Runs first so it sees every status that control reads.
 from portal_page_update_details_js import JS as UPDATE_DETAILS_JS  # noqa: E402

@@ -623,3 +623,24 @@ def test_restore_after_directory_close_does_not_construct_manual_receiver():
     d.close()
     d.restore()
     assert not ports and not owner.has_receiver and not saved
+
+
+def test_default_view_offers_one_same_named_replacement_without_binding_it():
+    d, owner, cfg, saved, _ = make(cfg={"device": "Living Room", "device_uuid": "old-chromecast"})
+    d.restore()
+    view = d.view()["receiver_default"]
+    assert view["state"] == "missing" and view["name"] == "Living Room"
+    assert view["candidate"]["id"] == f"cast:{TV.host}:{TV.port}"
+    assert not owner.has_receiver and cfg["device_uuid"] == "old-chromecast"
+    d.select(view["candidate"]["id"])
+    assert d.view()["receiver_default"]["state"] == "bound"
+    assert cfg["device_uuid"] == TV.uuid
+
+
+def test_default_view_has_no_candidate_when_ambiguous_or_unset():
+    twin = cast_contract.Device("Living Room", "192.168.1.99", 8009, "Google TV Streamer", "Google", "u-9")
+    d, owner, *_ = make(devices=((TV, twin), ()), cfg={"device": "Living Room", "device_uuid": "old"})
+    d.restore()
+    assert d.view()["receiver_default"] == {"state": "missing", "name": "Living Room", "candidate": None}
+    d, *_ = make(cfg={"device": "", "device_uuid": ""})
+    assert d.view()["receiver_default"] == {"state": "none", "name": ""}
