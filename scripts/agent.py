@@ -1630,7 +1630,9 @@ def cmd_start(a: argparse.Namespace) -> int:
                 return 3
         else:
             slot = getattr(a, "worker_slot", 1)
-            available = worker_order(available, slot, allow_overlap=True)
+            cooled = agent_dispatch.load_released(_release_log(), time.time())
+            fresh = [c for c in available if not agent_dispatch.in_cooldown(cooled, c[1], time.time())]
+            available = worker_order(fresh or available, slot, allow_overlap=True)
             print(f"slot {slot:02} dispatch: " + ", ".join(f"#{c[1]}" for c in available[:5]))
         for candidate in available[:WORKER_ATTEMPTS]:
             a.retry_selection = False
@@ -2281,8 +2283,17 @@ def local_agent_ids() -> set[str]:
     return ids
 
 
+def _release_log() -> Path:
+    """Host-wide release times for the dispatcher's cooldown (best effort, beside the lease table)."""
+    try:
+        return ROOT / git("rev-parse", "--git-common-dir").strip() / "sc-release-times.json"
+    except (OSError, subprocess.SubprocessError, SystemExit):
+        return Path(os.devnull)
+
+
 def release(number: int, note: str, as_agent: str | None = None) -> None:
     me = as_agent or agent_id()
+    agent_dispatch.note_released(_release_log(), number, time.time())
     if (local := _local_lease_table()) is not None:
         local.release(number, me)
     posted = gh("-X", "POST", f"repos/{ISSUE_REPO}/issues/{number}/comments", "-f",
