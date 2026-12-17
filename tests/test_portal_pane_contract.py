@@ -200,8 +200,8 @@ def room_nav_links(page):
 def test_nav_has_one_link_per_pane_in_owner_order():
     links = room_nav_links(portal._page().decode("utf-8"))
     expected = [
-        ("homePanel", "Live"), ("queuePanel", "Queue"), ("mediaPanel", "Media"),
-        ("audioPanel", "Audio"), ("videoPanel", "Video"), ("peoplePanel", "Room"), ("findPanel", "Find"), ("meshPanel", "Mesh"),
+        ("homePanel", "Live"), ("queuePanel", "Queue"), ("findPanel", "Find"), ("mediaPanel", "Media"),
+        ("audioPanel", "Audio"), ("videoPanel", "Video"), ("peoplePanel", "Room"), ("meshPanel", "Mesh"),
         ("projectsPanel", "Projects"),
         ("advancedPanel", "Settings"),
     ]
