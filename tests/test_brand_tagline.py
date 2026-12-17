@@ -257,3 +257,19 @@ def test_masthead_tagline_uses_shared_separator_spacing_and_desktop_optical_offs
     assert '@media(min-width:761px){#appBar .site-tagline{position:relative;top:.2em}}' in layout
     assert '#appBar .site-tagline::before{content:"- "' not in finish
     assert layout in assembled_page
+
+
+def test_owner_navigation_order_has_find_third_in_assembled_room(assembled_page):
+    doc = _Document(assembled_page)
+    nav = doc.one(**{"aria-label": "Jump to room section"})
+    links = [doc.nodes[i]["attrs"] for i in doc.nodes[nav]["children"]
+             if doc.nodes[i]["tag"] == "a"]
+    assert [(link["href"], link["aria-label"]) for link in links] == [
+        ("#homePanel", "Live"), ("#queuePanel", "Queue"), ("#findPanel", "Find"),
+        ("#mediaPanel", "Media"), ("#audioPanel", "Audio"), ("#videoPanel", "Video"),
+        ("#peoplePanel", "Room"), ("#meshPanel", "Mesh"), ("#projectsPanel", "Projects"),
+        ("#advancedPanel", "Settings"),
+    ]
+    assert all(link["title"] == link["aria-label"] for link in links)
+    for link in links:
+        doc.one(id=link["href"][1:])
