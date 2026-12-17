@@ -150,7 +150,8 @@ def test_find_and_now_playing_have_exclusive_full_width_blades():
     assert _hidden_by_css(None) == set(PANES) - {"homePanel"}
     assert ('#dashboard:not([data-room-blade])>:not(nav):not(#errorDash):not(#homePanel)'
             '{display:none!important}') in html
-    assert ('#dashboard[data-room-blade]>#findPanel,#dashboard[data-room-blade]>#advancedPanel'
+    assert ('#dashboard[data-room-blade]>#findPanel,#dashboard[data-room-blade]>#projectsPanel,'
+            '#dashboard[data-room-blade]>#advancedPanel'
             '{grid-column:1/-1}') in html
     assert ('#dashboard[data-room-blade]>#homePanel,#dashboard[data-room-blade]>#peoplePanel,'
             '#dashboard[data-room-blade]>#meshPanel'

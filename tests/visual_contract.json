@@ -13,6 +13,7 @@
     "peoplePanel",
     "findPanel",
     "meshPanel",
+    "projectsPanel",
     "advancedPanel"
   ],
   "themes": {
