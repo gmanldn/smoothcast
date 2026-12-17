@@ -112,6 +112,7 @@ class OwnerCIPolicyTests(unittest.TestCase):
         for name, job, runner in (
             ("develop-regressions.yml", "portable", "${{ matrix.os }}"),
             ("verify.yml", "portable-tests", "ubuntu-24.04"),
+            ("verify.yml", "candidate-native", "${{ matrix.os }}"),
         ):
             with self.subTest(workflow=name):
                 content = workflow(name)
@@ -121,7 +122,8 @@ class OwnerCIPolicyTests(unittest.TestCase):
                 self.assertIn(f"    runs-on: {runner}\n", block)
                 self.assertTrue(job_has_normal_priority(block), f"{name}: job-level normal priority missing")
                 self.assertNotIn("self-hosted", block)
-                self.assertEqual(content.count("SMOOTHCAST_TEST_PRIORITY: normal"), 1)
+                self.assertEqual(content.count("SMOOTHCAST_TEST_PRIORITY: normal"),
+                                 2 if name == "verify.yml" else 1)
                 self.assertIn(" -n logical ", block)
                 self.assertIn("--timeout=180", block)
                 self.assertIn("--max-worker-restart=8", block)

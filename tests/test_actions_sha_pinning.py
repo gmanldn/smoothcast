@@ -157,14 +157,24 @@ def test_hosted_regression_priority_is_a_job_level_mapping():
     """#7845: order-independent early warning for the owner priority contract."""
     import yaml
 
-    for filename, job_id, runner in (
-        ("verify.yml", "portable-tests", "ubuntu-24.04"),
-        ("develop-regressions.yml", "portable", "${{ matrix.os }}"),
+    for filename, authorized in (
+        ("verify.yml", {"portable-tests": "ubuntu-24.04",
+                        "candidate-native": "${{ matrix.os }}"}),
+        ("develop-regressions.yml", {"portable": "${{ matrix.os }}"}),
     ):
         flow = yaml.safe_load((WORKFLOWS / filename).read_text(encoding="utf-8"))
-        job = flow["jobs"][job_id]
-        assert job["runs-on"] == runner
-        assert job["env"]["SMOOTHCAST_TEST_PRIORITY"] == "normal"
-        assert "self-hosted" not in str(job["runs-on"])
-        assert all("SMOOTHCAST_TEST_PRIORITY" not in other.get("env", {})
-                   for name, other in flow["jobs"].items() if name != job_id)
+        jobs = flow["jobs"]
+        actual = {name for name, job in jobs.items()
+                  if "SMOOTHCAST_TEST_PRIORITY" in job.get("env", {})}
+        assert actual == set(authorized)
+        for name, runner in authorized.items():
+            job = jobs[name]
+            assert job["runs-on"] == runner
+            assert job["env"]["SMOOTHCAST_TEST_PRIORITY"] == "normal"
+            assert "self-hosted" not in str(job["runs-on"])
+            if runner == "${{ matrix.os }}":
+                assert set(job["strategy"]["matrix"]["os"]) == {
+                    "ubuntu-24.04", "macos-15", "windows-2025"}
+        assert "SMOOTHCAST_TEST_PRIORITY" not in flow.get("env", {})
+        assert all("SMOOTHCAST_TEST_PRIORITY" not in step.get("env", {})
+                   for job in jobs.values() for step in job.get("steps", []))
