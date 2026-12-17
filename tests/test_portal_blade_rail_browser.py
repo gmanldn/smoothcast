@@ -70,3 +70,63 @@ def test_blade_rail_fills_height_without_covering_tagline():
             browser.close()
     finally:
         rig.close()
+
+
+def test_owner_navigation_order_survives_resizing_and_rail_collapse():
+    from playwright.sync_api import expect, sync_playwright
+
+    expected = ["#homePanel", "#queuePanel", "#findPanel", "#mediaPanel",
+                "#audioPanel", "#videoPanel", "#peoplePanel", "#meshPanel",
+                "#projectsPanel", "#advancedPanel"]
+    rig = PortalRig()
+    rig.server.pin_required = False
+    origin = f"http://{rig.host}"
+    try:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+            try:
+                page = browser.new_page(viewport={"width": 1440, "height": 900},
+                                        service_workers="block")
+                page.route("**/*", lambda route: route.continue_()
+                           if route.request.url.startswith(origin + "/") else route.abort())
+                page.goto(origin + "/", wait_until="domcontentloaded")
+                page.locator("#name").fill("Rail order")
+                page.locator("#loginForm button").click()
+                page.locator("#dashboard").wait_for(state="visible")
+                nav = page.locator("#dashboard > nav")
+                toggle = page.locator("#roomRailToggle")
+                dashboard = page.locator("#dashboard")
+
+                def check_order(vertical):
+                    result = nav.evaluate("""(nav, vertical) => {
+                        const links=[...nav.querySelectorAll('a')];
+                        return {dom:links.map(e=>e.hash),
+                                visual:[...links].sort((a,b)=>vertical
+                                    ? a.getBoundingClientRect().top-b.getBoundingClientRect().top
+                                    : a.getBoundingClientRect().left-b.getBoundingClientRect().left).map(e=>e.hash),
+                                visible:links.every(e=>e.getBoundingClientRect().width>0&&
+                                                        e.getBoundingClientRect().height>0)};
+                    }""", vertical)
+                    assert result["dom"] == expected
+                    assert result["visual"] == expected
+                    assert result["visible"]
+                    expect(nav.locator("a").nth(2)).to_have_attribute("aria-label", "Find")
+
+                # Set a deterministic initial state without relying on a browser's saved preference.
+                if dashboard.get_attribute("data-room-rail-collapsed") == "true":
+                    toggle.click()
+                check_order(True)
+                toggle.click()
+                expect(dashboard).to_have_attribute("data-room-rail-collapsed", "true")
+                check_order(True)
+                page.set_viewport_size({"width": 390, "height": 800})
+                check_order(False)
+                page.set_viewport_size({"width": 1440, "height": 900})
+                check_order(True)
+                toggle.click()
+                expect(toggle).to_have_attribute("aria-expanded", "true")
+                check_order(True)
+            finally:
+                browser.close()
+    finally:
+        rig.close()
