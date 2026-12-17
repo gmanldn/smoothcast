@@ -357,3 +357,144 @@ def test_opaque_mirror_clock_labels_do_not_claim_film_position(journey):  # noqa
     expect(live.locator("#progress")).to_be_hidden()
     assert not room.actions
 
+
+
+_ART = "https://is1-ssl.mzstatic.com/image/thumb/Video123/v4/aa/bb/cc/film.jpg/100x100bb.jpg"
+_FILM = {"label": "Movie: Heaven Can Wait (1978)", "kind": "film", "title": "Heaven Can Wait",
+         "year": 1978, "runtime": 6060.0, "provider": "Apple", "provider_id": 123,
+         "query": ("film", "heaven can wait", 1978, 0), "artwork": _ART}
+
+
+def test_ranked_artwork_receipt_is_private_and_expires_on_new_cast(room, monkeypatch):  # noqa: F811
+    import portal_catalogue_art
+    from portal_cover import Art
+
+    server = room.rig.server
+    server.request_limiter.retry_after = lambda *_args: 0.0
+    server.external_identify_search = lambda _text: [_FILM]
+    calls = []
+
+    def fetch(url, _provider, cancelled):
+        assert not cancelled()
+        calls.append(url)
+        return Art(b"\xff\xd8\xfffixture", "image/jpeg")
+
+    monkeypatch.setattr(portal_catalogue_art, "candidate_art", fetch)
+    _, joined, cookie = login(room.rig)
+    csrf = joined["csrf"]
+    _, _, other = login(room.rig, name="Other")
+    room.model.observe("Living Room TV", MIRROR, ours=False)
+    status, data = _call(room, "/api/external/identify", {"query": "Heaven Can Wait"}, cookie, csrf)
+    assert status == 200
+    receipt = data["candidates"][0]["artwork"]
+    assert receipt.startswith("/api/external/artwork?token=") and "mzstatic" not in receipt
+    status, raw, _ = room.rig.request("GET", receipt, cookie=cookie)
+    assert status == 200 and raw == b"\xff\xd8\xfffixture" and calls == [_ART]
+    assert room.rig.request("GET", receipt, cookie=other)[0] == 404
+    assert room.rig.request("GET", receipt)[0] in (401, 403)
+    assert room.rig.request("GET", "/api/external/artwork?url=http://localhost", cookie=cookie)[0] == 400
+    room.model.observe("Living Room TV", {**MIRROR, "receiver_session_id": "other-cast"}, ours=False)
+    assert room.rig.request("GET", receipt, cookie=cookie)[0] == 404 and calls == [_ART]
+
+
+def test_confirmed_match_is_shared_across_casts_without_auto_guessing(room):  # noqa: F811
+    server = room.rig.server
+    server.request_limiter.retry_after = lambda *_args: 0.0
+    server.external_identify_search = lambda _text: [_FILM]
+    _, joined, cookie = login(room.rig)
+    csrf = joined["csrf"]
+    room.model.observe("Living Room TV", MIRROR, ours=False)
+    assert _call(room, "/api/external/identify", {"query": "Heaven Can Wait"}, cookie, csrf)[0] == 200
+    assert _call(room, "/api/external/confirm", {"choice": 0}, cookie, csrf)[0] == 200
+    room.model.observe("Living Room TV", {**MIRROR, "receiver_session_id": "second-cast"}, ours=False)
+    assert room.model.snapshot()["title"] == "Title unavailable"
+    server.external_identify_search = lambda _text: []
+    _, second, other = login(room.rig, name="Other")
+    status, data = _call(room, "/api/external/identify", {"query": "heaven can wait"}, other, second["csrf"])
+    assert status == 200 and data["candidates"][0]["remembered"] is True
+    assert data["candidates"][0]["year"] == 1978
+    assert room.model.snapshot()["title"] == "Title unavailable"
+    assert _call(room, "/api/external/confirm", {"choice": 0}, other, second["csrf"])[0] == 200
+    assert room.model.snapshot()["title"] == "Heaven Can Wait"
+    assert _call(room, "/api/external/forget", {}, other, second["csrf"])[0] == 200
+    assert server.external_matches.find("heaven can wait") is None
+
+
+def test_sender_catalogue_enrichment_is_single_flight_and_keeps_source_clock(monkeypatch):
+    import link_acquisition
+    jobs = []
+    calls = []
+
+    def submit(work, *, done):
+        jobs.append((work, done))
+        return True
+
+    def metadata(query, cancelled, *, provider=None):
+        assert not cancelled()
+        calls.append(query)
+        return {**_FILM, "confidence": 0.99, "match_basis": "exact_title_year_unique"}
+
+    monkeypatch.setattr(link_acquisition, "catalogue_title_metadata", metadata)
+    model = ExternalPlayback(cfg=lambda: {"external_duration_lookup": False,
+                                          "external_title_duration_lookup": True},
+                             submit=submit)
+    model.observe("TV", MIRROR, ours=False)
+    token = model.bind_sender()
+    report = {"title": "Heaven Can Wait (1978)", "duration": 6100, "position": 300,
+              "paused": True, "rate": 1}
+    assert model.report_sender(token, 1, report)
+    assert model.report_sender(token, 2, report)
+    assert len(jobs) == 1
+    work, done = jobs.pop()
+    work()
+    done()
+    view = model.snapshot()
+    assert view["rich_metadata"]["provider_id"] == 123
+    assert view["duration"] == 6100 and view["position"] == 300 and not view["can_seek"]
+    assert len(calls) == 1
+    assert model.report_sender(token, 3, {**report, "title": "Other film (2001)"})
+    work, done = jobs.pop()
+    model.revoke_sender(token)
+    work()
+    done()
+    assert not model.snapshot().get("rich_metadata")
+
+
+def test_sender_manual_correction_is_fenced_to_title_and_never_overrides_source_clock():
+    model = ExternalPlayback(cfg=lambda: {"external_duration_lookup": False,
+                                          "external_title_duration_lookup": False})
+    model.observe("TV", MIRROR, ours=False)
+    token = model.bind_sender()
+    report = {"title": "Shared title", "duration": 6100, "position": 300,
+              "paused": True, "rate": 1}
+    assert model.report_sender(token, 1, report)
+    session = model.identity_session()
+    assert model.confirm_identity(session, _FILM["title"], _FILM["query"], _FILM["runtime"], position=2000)
+    view = model.snapshot()
+    assert view["title"] == "Heaven Can Wait" and view["manual_identified"]
+    assert view["position"] == 300 and view["duration"] == 6100 and not view["can_seek"]
+    assert model.report_sender(token, 2, {**report, "title": "Another title"})
+    assert not model.confirm_identity(session, "Stale title", None, 60)
+    assert model.snapshot()["title"] == "Another title"
+
+
+def test_ranked_candidate_artwork_is_rendered_as_same_origin_image(journey, monkeypatch):  # noqa: F811
+    import base64
+    import portal_catalogue_art
+    from portal_cover import Art
+    from playwright.sync_api import expect
+
+    live, room = journey.live, journey.room  # noqa: F811
+    data = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j2ioAAAAASUVORK5CYII=")
+    monkeypatch.setattr(portal_catalogue_art, "candidate_art", lambda *_: Art(data, "image/png"))
+    room.rig.server.external_identify_search = lambda _text: [_FILM]
+    room.model.observe("Living Room TV", MIRROR, ours=False)
+    live.evaluate("refresh()")
+    live.locator("#identifyTitle").fill("Heaven Can Wait")
+    live.locator("#identifyTitle").press("Enter")
+    image = live.locator("#identifyChoices img")
+    expect(image).to_be_visible()
+    assert image.get_attribute("src").startswith("/api/external/artwork?token=")
+    live.wait_for_function("document.querySelector('#identifyChoices img')?.naturalWidth > 0")
+    expect(live.locator("#identifyChoices button")).to_contain_text("Heaven Can Wait (1978)")
+    assert not room.actions

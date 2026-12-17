@@ -39,7 +39,11 @@ def respond(handler, body: dict) -> None:
         if body.get("confirmed") is not True:
             handler._error(400, "Confirm before signing everyone out.")
             return
-        pin = server.revoke_all()
+        try:
+            pin = server.revoke_all()
+        except OSError:
+            handler._error(503, "Could not clear the previous room's saved matches. Retry sign-out.")
+            return
         rotated = getattr(server, "pin_rotated", None)
         if callable(rotated):
             rotated(pin)  # keep the host object's copy of the PIN in step

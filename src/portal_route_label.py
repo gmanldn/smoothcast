@@ -15,7 +15,7 @@ _GROUPS = {
     "status": ("status", "events", "config", "session", "login", "profile", "launch_tab_release"),
     "search": ("search", "search_stream", "search_magnets", "search_youtube", "libraries"),
     "media": ("media", "share_download", "preview", "cover", "browser_range_poll", "browser_range_reply",
-              "youtube_queue_image"),
+              "youtube_queue_image", "external_candidate_art"),
     "upload": ("upload_target", "upload_announce", "upload_probe", "upload", "upload_complete",
                "upload_chunk", "upload_cancel"),
     "mesh": ("mesh", "mesh_events", "mesh_heartbeat", "mesh_profiles", "mesh_diagram",

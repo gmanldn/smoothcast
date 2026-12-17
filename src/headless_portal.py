@@ -320,7 +320,7 @@ class HostedPortal:
     """A running portal HTTP server plus its owner scheduler; ``close`` stops both."""
 
     def __init__(self, host: HeadlessPortalHost, address: tuple[str, int], pin: str,
-                 *, pin_required: bool = True) -> None:
+                 *, pin_required: bool = True, match_path=None) -> None:
         self.host = host
         self.pin = pin
         self.pin_required = pin_required
@@ -335,6 +335,11 @@ class HostedPortal:
             uploads=uploads, status_snapshot=host._portal_status.read, fence=host.fence,
             ack=self.ack,
             pin_required=pin_required, room_name=settings.RoomSettings.from_config(host.cfg).name)
+        if match_path is not None:
+            from portal_external_memory import ConfirmedMatches
+            self.server.external_matches = ConfirmedMatches(match_path)
+        host.owner.external.sender_confirmed_lookup = self.server.external_matches.find_qualified
+        host.owner.external.sender_confirmed_epoch = lambda: self.server.external_matches.epoch
         # http://localhost:PORT reaches this same room, unless another program holds it (#4075).
         self.loopback, self.loopback_notice = portal_loopback.open_mirrors(self.server)
         host.loopback_notice = self.loopback_notice
@@ -472,7 +477,8 @@ def serve(owner: HeadlessOwner, env: Mapping[str, str]) -> HostedPortal | None:
         owner.external.duration_cache = MediaKnowledge(
             paths.data_dir() / "media-knowledge" / "metadata.sqlite3")
     hosted = HostedPortal(host, address,
-                          env.get("SMOOTHCAST_PIN") or portal.new_pin(), pin_required=required)
+                          env.get("SMOOTHCAST_PIN") or portal.new_pin(), pin_required=required,
+                          match_path=None if hermetic else paths.data_dir() / "room-matches" / "confirmed.json")
     host.receivers.restore()
     host.receivers.start_periodic()
     host.external_watch.start()  # another app's cast on the bound receiver (#3920)

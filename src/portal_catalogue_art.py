@@ -12,6 +12,7 @@ import json
 import os
 import re
 import time
+import threading
 from urllib.parse import urlencode, urlsplit
 
 import catalogue_https
@@ -235,6 +236,43 @@ def _pinned_image(url, cancelled, deadline):
             return bytes(data) if len(data) <= limit and not cancelled() else None
     finally:
         conn.close()
+
+
+
+_CANDIDATE_ART_SLOTS = threading.BoundedSemaphore(4)
+
+
+def candidate_art(value, provider, cancelled):
+    """Fetch the specific catalogue result's image, not a fresh title lookup."""
+    url = image_url(value)
+    if not url or cancelled() or not _CANDIDATE_ART_SLOTS.acquire(blocking=False):
+        return None
+    try:
+        from link_acquisition import _archive_fetch
+        verified = getattr(provider, "_read_only_verified", None)
+        curl = getattr(provider, "archive_curl", None)
+        isolated = bool(callable(verified) and verified("curl", curl))
+        if not isolated and os.environ.get("SMOOTHCAST_LINK_SANDBOX"):
+            return None
+        deadline = time.monotonic() + 5
+        for variant in _image_variants(url):
+            if cancelled() or time.monotonic() >= deadline:
+                return None
+            end = min(deadline, time.monotonic() + 2)
+            try:
+                if isolated:
+                    data = _archive_fetch(provider.launcher, curl, variant,
+                                          portal_cover.MAX_ART_BYTES, cancelled, end)
+                else:
+                    data = _pinned_image(variant, cancelled, end)
+            except Exception:  # noqa: BLE001 - a broken image must not break identification
+                continue
+            mime = portal_cover._sniff(data) if isinstance(data, bytes) and len(data) <= portal_cover.MAX_ART_BYTES else None
+            if mime and not cancelled():
+                return portal_cover.Art(data, mime)
+        return None
+    finally:
+        _CANDIDATE_ART_SLOTS.release()
 
 
 @lru_cache(maxsize=1)
