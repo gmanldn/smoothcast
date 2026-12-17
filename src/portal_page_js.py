@@ -431,6 +431,7 @@ function liveView(s){if(!s||String(s.state||"").toUpperCase()!=="EXTERNAL")retur
   const buffering=x.buffering===true||position===null,rate=num(x.rate);
   // A buffering receiver or unknown position never advances the displayed clock.
   return {...v,state:paused?"PAUSED":buffering?"BUFFERING":"PLAYING",state_label:"External · "+(paused?"Paused":buffering?"Buffering":"Playing"),
+    cast_elapsed:num(x.cast_elapsed),manual_position_explicit:x.manual_position_explicit===true,
     position:position===null?0:position,duration:duration===null?0:duration,rate:rate!==null&&rate>=0.05&&rate<=4?rate:1,length_label:str(x.duration_label),
     can_play_pause:x.can_pause===true,can_stop:x.can_stop===true,can_seek:x.can_seek===true&&duration!==null&&duration>0,
     volume:volume===null?null:Math.round(Math.min(100,volume))}}
@@ -1768,6 +1769,9 @@ function applyStatus(d){
     monitorText("state",playbackFeedback(s)||(!s.active&&s.preparing?"Preparing playback":s.state_label||"State unavailable"));
     const titleCopy=s.active?(s.title||"Media title unavailable"):s.preparing?"Preparing playback…":"Nothing playing";
     renderNowIdentity(s,titleCopy);
+    const mirrorView=String(s.external_app||"").trim().toLowerCase()==="chrome mirroring",sourceClock=s.external_provenance==="sender",manualClock=s.manual_position_explicit===true;
+    $("playback").dataset.mirror=mirrorView?"true":"false";
+    $("playback").dataset.sourceClock=mirrorView&&(sourceClock||manualClock)?"true":"false";
     {const h=$("idleHint");if(h)h.hidden=!!(s.active||s.preparing)||["OFFLINE","ERROR","UNKNOWN","EXTERNAL"].includes(String(s.state||"").toUpperCase());
       const start=upNextStart(s),text=start&&Array.isArray(s.queue)&&s.queue.length?start.why:"Nothing is playing yet. Choose something under Find & Play.";
       if(h&&h.textContent!==text)h.textContent=text}
@@ -1789,10 +1793,13 @@ function applyStatus(d){
       if(seek.disabled!==(!s.can_seek||!duration))seek.disabled=!s.can_seek||!duration;
       const label=clock(position);if(elapsed.textContent!==label)elapsed.textContent=label;
     }
-    monitorText("timelineStart",duration>0?"0:00":"—");
+    monitorText("timelineStartLabel",mirrorView?"Cast elapsed":"Start");
+    monitorText("timelinePositionLabel",mirrorView?(sourceClock?"Source position":manualClock?"Estimated position":"Position"):"Position");
+    monitorText("timelineDurationLabel",mirrorView?"Film duration":"Length");
+    monitorText("timelineStart",mirrorView?(typeof s.cast_elapsed==="number"?clock(s.cast_elapsed):"—"):(duration>0?"0:00":"—"));
     const seekable=!!s.can_seek&&duration>0;
-    seek.hidden=!seekable;pr.hidden=seekable;
-    const seekHelp=$("seekHelp");seekHelp.hidden=seekable||!s.active;
+    seek.hidden=!seekable;pr.hidden=seekable||(mirrorView&&!sourceClock);
+    const seekHelp=$("seekHelp");seekHelp.hidden=seekable||!s.active||mirrorView;
     if(!seekHelp.hidden)monitorText("seekHelp",s.starting?"Seeking opens once the TV or speaker confirms playback.":duration>0?"Position is read-only for this playback session.":s.external_provenance==="mirroring"?"Cast elapsed time; video position is controlled in the source tab.":"Source duration unavailable; seeking is disabled.");
     // Tab mirroring hides the film from the receiver; the companion reports it from the source tab (#4241).
     {const hint=$("sourceTabHint"),mirror=s.external_provenance==="mirroring",paired=s.external_provenance==="sender";

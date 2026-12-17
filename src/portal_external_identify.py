@@ -69,11 +69,42 @@ def post(handler, name: str, body: dict) -> None:
             begun = server.dispatch("external_identify_begin", {"_portal_auth_key": key})
             deadline = time.monotonic() + SEARCH_SECONDS
             search = getattr(server, "external_identify_search", None)  # tests supply a catalogue
-            found = (search(body["query"]) if search is not None else external_identify.candidates(
-                body["query"], _fetcher(getattr(server, "link_readiness_provider", None),
-                                        lambda: time.monotonic() >= deadline, deadline),
-                lambda: time.monotonic() >= deadline))
+            # Never let a failed new search confirm the previous result list.
+            kept.pop(key, None)
+            def cancelled():
+                return time.monotonic() >= deadline
+
+            failed = False
+            if search is not None:
+                found = search(body["query"])
+            else:
+                fetch = _fetcher(getattr(server, "link_readiness_provider", None),
+                                 cancelled, deadline)
+
+                def observed_fetch(url):
+                    nonlocal failed
+                    try:
+                        result = fetch(url)
+                    except Exception:  # noqa: BLE001 - catalogue failures are not empty results
+                        failed = True
+                        return None
+                    # A valid empty catalogue response is a list or a results list,
+                    # not None, a malformed payload or an upstream error object.
+                    if (not isinstance(result, (dict, list))
+                            or (isinstance(result, dict) and
+                                ("error" in result or
+                                 (url.startswith("https://itunes.apple.com/search?") and
+                                  not isinstance(result.get("results"), list))))
+                            or (url.startswith("https://api.tvmaze.com/search/shows?") and not isinstance(result, list))):
+                        failed = True
+                    return result
+
+                found = external_identify.candidates(body["query"], observed_fetch, cancelled)
             if not found:
+                if failed or cancelled():
+                    raise PortalRequestError(
+                        503, "Film or TV catalogue lookup is temporarily unavailable. Try again.",
+                        code="portal.external_lookup_unavailable")
                 raise PortalRequestError(404, NO_MATCH, code="portal.external_no_match")
             while len(kept) >= _KEEP:
                 kept.pop(next(iter(kept)))

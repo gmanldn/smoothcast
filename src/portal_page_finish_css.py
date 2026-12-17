@@ -529,3 +529,18 @@ CSS += r"""
 
 # Final queue layer retains the exact owner-approved cascade order.
 CSS += QUEUE_FINISH_CSS
+
+# Compact external tab identity (#7896), without changing the ordinary media layout.
+CSS += r"""
+#dashboard #homePanel #playback[data-mirror="true"] .np-overview:has(#livePoster[data-external="true"]:not([hidden]),#nowArt:not([hidden])){grid-template-columns:minmax(0,1fr) minmax(0,88px);gap:var(--sc-space-sm)}
+#dashboard #homePanel #playback[data-mirror="true"] .np-overview #livePoster,#dashboard #homePanel #playback[data-mirror="true"] .np-overview #nowArt{max-width:88px;max-height:60px}
+#playback[data-mirror="true"] .np-description{padding:var(--sc-space-xs);border:0;background:transparent}
+#playback[data-mirror="true"] #title.big{font-size:clamp(1rem,2vw,1.3rem);margin:0}
+#playback[data-mirror="true"] .np-timeline{margin:var(--sc-space-xs) 0;padding:var(--sc-space-xs) 9px}
+#playback[data-mirror="true"] #seekHelp,#playback[data-mirror="true"] #sourceTabHint{margin:2px 0}
+"""
+
+CSS += r"""
+#playback[data-mirror="true"][data-source-clock="false"] .np-time-labels{grid-template-columns:repeat(2,minmax(0,1fr))}
+#playback[data-mirror="true"][data-source-clock="false"] .np-time-labels>span:nth-child(2){display:none}
+"""

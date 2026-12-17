@@ -650,6 +650,14 @@ Codes are never translated. See [UX copy](UX_COPY.md) for the voice.
   1. Check the spelling.
   2. Add the year, for example Field of Dreams 1989.
 
+<a id="errors-portal-external-lookup-unavailable"></a>
+## `portal.external_lookup_unavailable`
+
+- Severity: warning; retryable: yes
+- Message: Film or TV catalogue lookup is temporarily unavailable. Try again.
+- Try:
+  1. Search again when the catalogue is reachable.
+
 <a id="errors-portal-sender-session-required"></a>
 ## `portal.sender_session_required`
 
