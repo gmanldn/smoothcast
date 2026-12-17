@@ -1033,3 +1033,55 @@ function validUploadChunkSize(){throw Error("Unexpected chunk validation")}
     result = subprocess.run([node, "-"], input=harness + restore + finish + checks,
                             text=True, capture_output=True, check=False, timeout=30)
     assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("outcome,expected_stage,retained", [
+    ("accepted", "ready", False),
+    ("not_queued", "failed", True),
+    ("queue_error", "uncertain", True),
+    ("checkpoint_rejected", "uncertain", True),
+    ("checkpoint_error", "uncertain", True),
+    ("revoked", "cancelled", False),
+    ("closing", "cancelled", True),
+])
+def test_peer_copy_intent_survives_until_confirmed_delivery(tmp_path, outcome, expected_stage, retained):
+    import pending_copies
+    from test_pending_copies import Host
+
+    host = Host(tmp_path)
+    key = "qh:" + "a" * 32
+    path = "/cache/film.mkv"
+    delivery_calls = []
+    enqueue_calls = []
+
+    def enqueue(item, *_args, **_kwargs):
+        enqueue_calls.append(item)
+        assert [row["key"] for row in pending_copies.load(tmp_path)] == [key]
+        if outcome == "queue_error":
+            raise RuntimeError("fixture queue failure")
+        if outcome != "not_queued":
+            host.queue.append(item)
+
+    def checkpoint(item):
+        delivery_calls.append((item, [row["key"] for row in pending_copies.load(tmp_path)]))
+        if outcome == "checkpoint_error":
+            raise RuntimeError("fixture checkpoint failure")
+        return outcome != "checkpoint_rejected"
+
+    host._portal_enqueue_contributed = enqueue
+    host.on_queue_delivery = checkpoint
+    host._portal_fetch_remote(key, "Alex", "guest")
+    assert [row["key"] for row in pending_copies.load(tmp_path)] == [key]
+    if outcome == "revoked":
+        host._portal.server.session_key_active = lambda _key: False
+    elif outcome == "closing":
+        host._closing = True
+    host.done(path)
+    receipt, = host._portal_copy_status()
+    assert receipt["stage"] == expected_stage
+    assert [row["key"] for row in pending_copies.load(tmp_path)] == ([key] if retained else [])
+    assert enqueue_calls == ([] if outcome in {"revoked", "closing"} else [path])
+    assert delivery_calls == ([(path, [key])] if outcome in {
+        "accepted", "checkpoint_rejected", "checkpoint_error"} else [])
+    assert not host._portal_fetching
+    assert host.now_playing is None
