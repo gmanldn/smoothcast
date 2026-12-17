@@ -91,3 +91,15 @@ def test_resume_retries_a_peer_that_appears_late(tmp_path):
     assert len(calls) == 3 and ctl.__dict__["_resumed"] == {"qh:" + "a" * 32}
     ctl.resume_pending_copies(schedule=Timer)
     assert len(calls) == 3  # started copies are not started twice
+
+
+def test_resume_never_replays_old_cast_now_even_when_idle(tmp_path):
+    from cast_portal_queue import PortalQueueController
+    host = Host(tmp_path)
+    started = []
+    pending_copies.add(tmp_path, "qh:" + "d" * 32, "now", "Alex")
+    controller = PortalQueueController(host)
+    controller._portal_fetch_remote = lambda key, who, session, placement: started.append((key, placement))
+    assert host.now_playing is None
+    assert controller.resume_pending_copies() == 1
+    assert started == [("qh:" + "d" * 32, "next")]
