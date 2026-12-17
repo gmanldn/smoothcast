@@ -41,20 +41,28 @@ CSS = (
     "#playback #identifyStatus,#playback #identifyDone{font-size:.78rem}"
     "#playback #identifyDone span{flex:1 1 12rem}"
     "#playback #identifyChoices{display:flex;flex-wrap:wrap;gap:var(--sc-space-xs);flex:1 1 100%}"
-    "#playback #identifyChoices button{flex:1 1 10rem;text-align:left;white-space:normal}"
+    "#playback #identifyChoices button{flex:1 1 10rem;text-align:left;white-space:normal;display:flex;align-items:center;gap:var(--sc-space-xs)}"
+    "#playback #identifyChoices img{width:40px;height:56px;object-fit:contain;flex:none;border-radius:var(--sc-radius-sm)}"
     "#playback #identifyChoices button[aria-pressed=true]{border-color:var(--accent)}"
 )
 
 JS = r"""
 // Typed title for an unrecognised external stream (#4241). Shown only while status.external.needs_identity.
-let identifyRows=[],identifyIndex=0,identifyBusy=false;
+let identifyRows=[],identifyIndex=0,identifyBusy=false,identifyRendered=null;
 function identifySay(text){const n=$("identifyStatus");n.textContent=text||"";n.hidden=!text}
 // "1:02:30", "62:30" or whole minutes; null when empty, NaN when unreadable.
 function identifyClock(text){const t=String(text||"").trim();if(!t)return null;if(!/^\d{1,3}(:[0-5]?\d){0,2}$/.test(t))return NaN;const p=t.split(":").map(Number);return p.length===1?p[0]*60:p.reduce((a,b)=>a*60+b,0)}
 function identifyShow(){const row=identifyRows[identifyIndex];$("identifyGuess").hidden=!row;$("identifyBox").hidden=!!row;
-  const choices=$("identifyChoices");choices.replaceChildren(...identifyRows.map((candidate,i)=>{const button=document.createElement("button");
-    button.type="button";button.className="secondary";button.textContent=String(candidate.label||"")+(candidate.runtime>0?" · "+clock(candidate.runtime):"");
-    button.setAttribute("aria-pressed",String(i===identifyIndex));button.disabled=identifyBusy;button.addEventListener("click",()=>{identifyIndex=i;identifyShow();choices.children[i]?.focus()});return button}));
+  const choices=$("identifyChoices");if(identifyRendered!==identifyRows){identifyRendered=identifyRows;
+    choices.replaceChildren(...identifyRows.map((candidate,i)=>{const button=document.createElement("button");
+    button.type="button";button.className="secondary";const text=document.createElement("span");
+    text.textContent=String(candidate.label||"")+(candidate.runtime>0?" · "+clock(candidate.runtime):"")+(candidate.remembered?" · Previously confirmed":"");
+    if(typeof candidate.artwork==="string"&&/^\/api\/external\/artwork\?token=[0-9a-f]{32}$/.test(candidate.artwork)){
+      const image=document.createElement("img");image.alt="";image.loading="lazy";image.src=candidate.artwork;
+      image.addEventListener("error",()=>image.remove(),{once:true});button.append(image)}
+    button.append(text);button.disabled=identifyBusy;
+    button.addEventListener("click",()=>{identifyIndex=i;identifyShow()});return button}))}
+  Array.from(choices.children).forEach((button,i)=>button.setAttribute("aria-pressed",String(i===identifyIndex)));
   if(row){$("identifyLabel").textContent=String(row.label||"")+"?";$("identifyLength").textContent=row.runtime>0?clock(row.runtime):""}}
 function identifyRender(d){const s=d&&d.state&&typeof d.state==="object"?d.state:d,x=s&&s.external&&typeof s.external==="object"?s.external:null,need=!!(x&&x.needs_identity);
   if(!need){identifyRows=[];$("identifyGuess").hidden=true;$("identifyBox").hidden=true;if(!identifyBusy)identifySay("")}
