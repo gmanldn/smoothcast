@@ -512,5 +512,20 @@ CSS += r"""
 @media(forced-colors:active){#dashboard nav a{text-shadow:none;color:CanvasText}}
 """
 
+# Compact single-row scrubber (#7892): start | elapsed | bar | length. Start stays visible (R1) as a
+# muted figure; the small labels stay available to assistive technology.
+CSS += r"""
+#playback .np-timeline{display:grid;grid-template-columns:auto auto minmax(0,1fr) auto;column-gap:var(--sc-space-sm);align-items:center;min-height:44px}
+#playback .np-timeline>*{grid-column:1/-1}
+#playback .np-time-labels{display:contents}
+#playback .np-time-labels>span{display:block;min-width:0;font-variant-numeric:tabular-nums}
+#playback .np-time-labels>span:first-child{grid-column:1;grid-row:1;opacity:.6;font-size:.82em}
+#playback .np-time-labels>span:nth-child(2){grid-column:2;grid-row:1;text-align:left}
+#playback .np-time-labels>span:last-child{grid-column:4;grid-row:1;text-align:right}
+#playback .np-time-labels small{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+#playback .np-timeline>:is(#progress,#seek){grid-column:3;grid-row:1;width:100%;margin:0;min-width:0}
+#playback .np-timeline>:is(#progress,#seek)[hidden]{display:none}
+"""
+
 # Final queue layer retains the exact owner-approved cascade order.
 CSS += QUEUE_FINISH_CSS
