@@ -130,3 +130,10 @@ def test_held_rule_delta_empty_change_does_not_launch_ruff(delta_repo):
     head = commit(1)
     assert delta.check_delta(source.parents[1], base, head,
                              lint=lambda *_a, **_k: pytest.fail("unexpected lint invocation")) == []
+
+
+def test_premerge_workflow_runs_held_rule_delta_with_pinned_ruff():
+    text = (ROOT / ".github/workflows/portal-security.yml").read_text(encoding="utf-8")
+    assert "scripts/ci/ruff_delta.py --base" in text
+    assert "'ruff==0.16.9'" in text
+    assert "- 'scripts/ci/ruff_delta.py'" in text
