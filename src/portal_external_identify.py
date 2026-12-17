@@ -11,7 +11,10 @@ apply something the catalogue returned for this session and this stream.
 """
 from __future__ import annotations
 
+import re
+import secrets
 import time
+from urllib.parse import parse_qs, urlsplit
 
 from portal_errors import PortalRequestError
 
@@ -49,18 +52,79 @@ def _fetcher(provider, cancelled, deadline):
 
 
 def _public(candidate: dict) -> dict:
-    return {key: candidate.get(key) for key in ("label", "kind", "title", "year", "runtime")}
+    public = {key: candidate.get(key) for key in ("label", "kind", "title", "year", "runtime")}
+    token = candidate.get("_art_token")
+    if token:
+        public["artwork"] = "/api/external/artwork?token=" + token
+    if candidate.get("remembered"):
+        public["remembered"] = True
+    return public
+
+
+def _prepare(rows):
+    from portal_catalogue_art import image_url
+    prepared = []
+    for row in rows[:4]:
+        candidate = dict(row)
+        if image_url(candidate.get("artwork")):
+            candidate["_art_token"] = secrets.token_hex(16)
+        prepared.append(candidate)
+    return prepared
+
+
+def get_art(handler, path):
+    """Authenticated opaque receipt only; no client-supplied remote URL."""
+    if not handler._authorized(path, "GET") or handler._throttle("read"):
+        return
+    server = handler.server
+    key = server._session_key(handler._cookie_token() or "")
+    try:
+        fields = parse_qs(urlsplit(handler.path).query, max_num_fields=2)
+    except ValueError:
+        fields = {}
+    tokens = fields.get("token", [])
+    if set(fields) != {"token"} or len(tokens) != 1 or not re.fullmatch(r"[0-9a-f]{32}", tokens[0]):
+        return handler._error(400, "Invalid artwork receipt.")
+    with server.external_candidates_lock:
+        batch = server.external_candidates.get(key)
+        picked = (next((row for row in batch[1] if row.get("_art_token") == tokens[0]), None)
+                  if batch and time.monotonic() < batch[4] else None)
+    if picked is None:
+        return handler._error(404, "Artwork is no longer available.")
+
+    def cancelled():
+        with server.external_candidates_lock:
+            return (server.external_candidates.get(key) is not batch
+                    or time.monotonic() >= batch[4])
+
+    try:
+        def current():
+            return (not cancelled() and server.dispatch("external_identify_begin",
+                    {"_portal_auth_key": key})["session"] == batch[0])
+        if not current():
+            return handler._error(404, "Artwork is no longer available.")
+        from portal_catalogue_art import candidate_art
+        art = candidate_art(picked.get("artwork"),
+                            getattr(server, "link_readiness_provider", None), cancelled)
+        if art is not None and current():
+            return handler._send(200, art.data, content_type=art.mime)
+    except PortalRequestError:
+        pass
+    return handler._error(404, "Artwork is no longer available.")
 
 
 def post(handler, name: str, body: dict) -> None:
     server = handler.server
     key = server._session_key(handler._cookie_token() or "")
-    kept = getattr(server, "external_candidates", None)
-    if kept is None:
-        kept = server.external_candidates = {}
+    kept = server.external_candidates
+    lock = server.external_candidates_lock
+    memory = server.external_matches
     try:
         if name == "external_forget":
-            server.dispatch("external_forget", {"_portal_auth_key": key})
+            forgotten = server.dispatch("external_forget", {"_portal_auth_key": key})
+            memory.forget(forgotten.get("session"))
+            with lock:
+                kept.pop(key, None)
             return handler._send(200, {"ok": True})
         if name == "external_identify":
             import external_identify
@@ -69,10 +133,18 @@ def post(handler, name: str, body: dict) -> None:
             begun = server.dispatch("external_identify_begin", {"_portal_auth_key": key})
             deadline = time.monotonic() + SEARCH_SECONDS
             search = getattr(server, "external_identify_search", None)  # tests supply a catalogue
-            # Never let a failed new search confirm the previous result list.
-            kept.pop(key, None)
+            # A new search invalidates the preceding candidate and artwork receipts.
+            epoch = memory.generation()
+            pending = (begun["session"], [], body["query"], epoch, deadline)
+            with lock:
+                while len(kept) >= _KEEP:
+                    kept.pop(next(iter(kept)))
+                kept[key] = pending
+
             def cancelled():
-                return time.monotonic() >= deadline
+                with lock:
+                    return time.monotonic() >= deadline or kept.get(key) is not pending
+
 
             failed = False
             if search is not None:
@@ -100,28 +172,42 @@ def post(handler, name: str, body: dict) -> None:
                     return result
 
                 found = external_identify.candidates(body["query"], observed_fetch, cancelled)
+            remembered = memory.find(body["query"])
+            if remembered:
+                identity = external_identify.canonical_identity(remembered)
+                found = [dict(remembered, remembered=True)] + [
+                    row for row in found if external_identify.canonical_identity(row) != identity]
             if not found:
                 if failed or cancelled():
                     raise PortalRequestError(
                         503, "Film or TV catalogue lookup is temporarily unavailable. Try again.",
                         code="portal.external_lookup_unavailable")
                 raise PortalRequestError(404, NO_MATCH, code="portal.external_no_match")
-            while len(kept) >= _KEEP:
-                kept.pop(next(iter(kept)))
-            kept[key] = (begun["session"], found)
-            return handler._send(200, {"ok": True, "candidates": [_public(c) for c in found]})
-        session, found = kept.get(key, (None, []))
+            prepared = _prepare(found)
+            with lock:
+                if kept.get(key) is not pending or epoch != memory.generation():
+                    raise PortalRequestError(409, CHANGED, code="portal.external_changed")
+                kept[key] = (begun["session"], prepared, body["query"], epoch, time.monotonic() + 300)
+            return handler._send(200, {"ok": True, "candidates": [_public(c) for c in prepared]})
+        with lock:
+            batch = kept.get(key)
+        session, found, typed, epoch, expires = batch or (None, [], None, -1, 0)
         choice, position = body.get("choice"), body.get("position")
-        if type(choice) is not int or not 0 <= choice < len(found):
+        if (type(choice) is not int or not 0 <= choice < len(found)
+                or time.monotonic() >= expires or epoch != memory.generation()):
             raise PortalRequestError(409, CHANGED, code="portal.external_changed")
         if position is not None and (type(position) not in (int, float) or not 0 <= position <= 7 * 86400):
             raise PortalRequestError(400, "The position must be a time within the film.")
         picked = found[choice]
+        with lock:
+            if kept.get(key) is not batch:
+                raise PortalRequestError(409, CHANGED, code="portal.external_changed")
+            kept.pop(key, None)
         server.dispatch("external_confirm", {
             "_portal_auth_key": key, "session": session, "position": position,
             **{k: picked.get(k) for k in ("title", "query", "runtime", "artwork")}})
-        kept.pop(key, None)
-        return handler._send(200, {"ok": True, **_public(picked)})
+        memory.remember(typed, picked, session, epoch)
+        return handler._send(200, {"ok": True, **_public({k: v for k, v in picked.items() if k != "_art_token"})})
     except PortalRequestError as exc:
         return handler._exception_error(exc)
 
@@ -129,8 +215,9 @@ def post(handler, name: str, body: dict) -> None:
 def apply(external, cfg: dict, operation: str, payload: dict) -> dict:
     """Owner-thread half: no network, only the host's ``ExternalPlayback``."""
     if operation == "external_forget":
+        session = external.identity_session()
         external.forget_identity()
-        return {}
+        return {"session": session}
     if operation == "external_identify_begin":
         from settings import ExternalLookupSettings
         session = external.identity_session()
