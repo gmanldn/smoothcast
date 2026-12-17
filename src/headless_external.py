@@ -248,6 +248,7 @@ class ExternalPlayback:
         self._tracker = None
         self._sample_key: tuple | None = None
         self._total, self._provenance, self._label = 0.0, "unknown", None
+        self._mirror_catalogue_runtime = 0.0
         self._duration_current = False
         self._rich_metadata: dict | None = None
         self._rich_identity = None
@@ -551,9 +552,9 @@ class ExternalPlayback:
                     info, state, metadata, generation=generation, clock=self._clock)
             else:
                 self._tracker.duration = self._total
+            self._mirror_catalogue_runtime = playback_state.external_mirror_catalogue_duration(info, metadata, generation)
             self._label = observation.label(
-                info, self._total, self._provenance,
-                catalogue_runtime=playback_state.external_mirror_catalogue_duration(info, metadata, generation))
+                info, self._total, self._provenance, catalogue_runtime=self._mirror_catalogue_runtime)
             after = self.snapshot()
         # A paused/buffering receiver can seek from another controller. Unlike
         # playing, paused observations are not periodically pushed to the portal.
@@ -629,10 +630,9 @@ class ExternalPlayback:
                 total, provenance = self._total, self._provenance
                 label = self._label
             else:
-                label = observation.label(
-                    info, total, provenance,
-                    catalogue_runtime=playback_state.external_mirror_catalogue_duration(
-                        info, metadata, generation))
+                self._mirror_catalogue_runtime = playback_state.external_mirror_catalogue_duration(info, metadata, generation)
+                label = observation.label(info, total, provenance,
+                                          catalogue_runtime=self._mirror_catalogue_runtime)
             if ((total, provenance, label) == (self._total, self._provenance, self._label)
                     and not rich_changed):
                 return
@@ -744,10 +744,13 @@ class ExternalPlayback:
             }
             if playback_state.external_is_mirroring(info):
                 view["cast_elapsed"] = round(position, 3) if position is not None else None
+                view["catalogue_runtime"] = self._mirror_catalogue_runtime or None
             source = self._sender.view(sender_metadata.mirror_key(self._receiver, info))
             if source is not None:
                 # Explicitly paired sender clock, not cast elapsed or receiver seek authority.
                 view["sender_identification_available"] = self._sender_catalogue_enabled()
+                view["source_position_known"] = source["position"] is not None
+                view["catalogue_runtime"] = None
                 duration = source["duration"]
                 view.update(title=source["title"] or title or None,
                             catalogue_identity=playback_state.external_title_query(
@@ -767,7 +770,8 @@ class ExternalPlayback:
                              or self._sender_catalogue_memory_epoch == self.sender_confirmed_epoch())):
                     record = self._sender_catalogue_record
                     view.update(rich_metadata=dict(record), year=record.get("year"),
-                                artwork=record.get("artwork"), identified=True)
+                                artwork=record.get("artwork"), identified=True,
+                                catalogue_runtime=record.get("runtime"))
             manual = self._manual
             if manual is not None and manual["key"] == self._stream_key(self._receiver, info):
                 query = manual["query"]
@@ -778,6 +782,8 @@ class ExternalPlayback:
                 if manual["artwork"]:
                     view["artwork"] = manual["artwork"]
                 runtime = manual["runtime"]
+                if playback_state.external_is_mirroring(info):
+                    view["catalogue_runtime"] = runtime
                 if source is None and runtime and not (self._provenance == "receiver" and self._total > 0):
                     # The receiver's clock (cast elapsed for mirroring) plus the person's
                     # correction: an estimate that cannot see a pause in the source tab.
@@ -785,6 +791,14 @@ class ExternalPlayback:
                                 can_seek=False, duration_provenance="provider", buffering=False,
                                 duration_label=playback_state.external_length_label({"duration": runtime})
                                 + " (estimated)")
+            if source is not None and not view["duration"]:
+                # The catalogue supplies a labelled estimate, not a new clock.
+                estimate = view.get("catalogue_runtime")
+                source_position = source["position"]
+                if (type(estimate) in (int, float) and math.isfinite(estimate) and estimate > 0
+                        and (source_position is None or source_position <= estimate)):
+                    view.update(duration=estimate, duration_catalogue_estimate=True,
+                                duration_label=playback_state.external_length_label({"duration": estimate}) + " (estimated)")
             view["needs_identity"] = self.needs_identity()
             return view
 
