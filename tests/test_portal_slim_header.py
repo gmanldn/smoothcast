@@ -32,7 +32,15 @@ def test_left_rail_is_wide_only_and_additive():
     assert "#dashboard>nav{position:fixed" in tail
     assert "width:136px" in tail
     assert "main:has(#dashboard:not([hidden])){padding-inline-start:calc(136px" in tail
-    assert "flex:1 0 44px" in tail
+    # #6851 explicitly restored the approved 89px desktop blade height.
+    # The 44px touch minimum and narrow horizontal strip remain separate.
+    links = re.search(r"#dashboard>nav a\{([^{}]*)\}", tail)
+    assert links, "wide rail link rule missing"
+    declarations = dict(item.split(":", 1) for item in links.group(1).split(";") if item)
+    assert declarations["flex"] == "1 0 89px"
+    assert declarations["min-height"] == "44px"
+    assert "#dashboard>nav .sc-rail-toggle{display:none}" in css.CSS.split(
+        "@media(max-width:1099px)", 1)[1]
 
 
 def test_room_nav_keeps_every_link_with_icon_and_label():
