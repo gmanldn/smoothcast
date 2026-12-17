@@ -321,6 +321,7 @@ function scQuickKey(file,{onProgress,timeoutMs=20000}={}){
       resolve(value);
     };
     const step=(done,total)=>{
+      if(settled)return;
       const pct=total>0?Math.floor(done*100/total):100;
       if(pct!==last){last=pct;try{onProgress&&onProgress(done,total)}catch(_){}}
     };
@@ -353,16 +354,22 @@ const SC_PROBE_BUDGET_MS=1500,SC_PROBE_TIERS=new Set(["library","cache","mesh"])
 // exact content. Only a "have" in a redeemable tier whose key echoes ours skips the upload; "seen",
 // "upload" (the normal reuse path handles it), errors, timeouts and forgeries all return null so the
 // ordinary upload runs unchanged.
-async function probeAlreadyHave(file,session){
-  if(!(file.size>0)||!csrf||csrf!==session)return null;
-  const key=await scQuickKey(file,{onProgress:(done,total)=>monitorText("transferOperation","Checking the house library · "+Math.floor(done*100/total)+"%")});
+async function probeAlreadyHave(file,session,quick=false){
+  if(!(file.size>0)||!csrf||csrf!==session||cancelUpload)return null;
+  const started=performance.now();
+  const key=await scQuickKey(file,{timeoutMs:quick?SC_PROBE_BUDGET_MS:20000,
+    onProgress:(done,total)=>{if(csrf===session&&!cancelUpload)monitorText("transferOperation","Checking the house library · "+Math.floor(done*100/total)+"%")}});
   if(!key||cancelUpload||csrf!==session)return null;
-  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),SC_PROBE_BUDGET_MS);
+  // A quick cast must not spend the normal hash timeout waiting for an
+  // optional cache hit. One deadline covers both hash and network probe.
+  const remaining=quick?SC_PROBE_BUDGET_MS-(performance.now()-started):SC_PROBE_BUDGET_MS;
+  if(remaining<=0)return null;
+  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),remaining);
   try{
     const response=await fetch("/api/uploads/probe",{method:"POST",credentials:"same-origin",cache:"no-store",
       headers:{"Content-Type":"application/json","X-CSRF-Token":csrf,...clientHeaders},body:JSON.stringify({key,size:file.size}),signal:controller.signal});
     const data=await response.json();
-    if(!response.ok||!data||data.ok===false||data.status!=="have"||!SC_PROBE_TIERS.has(data.tier)||data.key!==key)return null;
+    if(cancelUpload||csrf!==session||controller.signal.aborted||!response.ok||!data||data.ok===false||data.status!=="have"||!SC_PROBE_TIERS.has(data.tier)||data.key!==key)return null;
     return{tier:data.tier,key};
   }catch(_){return null}finally{clearTimeout(timer)}
 }
@@ -442,6 +449,17 @@ async function firstChunkHash(file,chunkSize,version=3){
     await new Promise(resolve=>setTimeout(resolve,0));
   }
   return hash.toString(16).padStart(16,"0");
+}
+async function prepareUploadAdmission(file,session,quick){
+  // Optional metadata must never be on the transfer critical path.
+  // Keep the existing pick-time probe and send its value if ready.
+  const lengthProbe=lengthFor(file);
+  let duration=null;
+  void lengthProbe.then(value=>{duration=value},()=>{});
+  const [fingerprint,hit]=await Promise.all([
+    firstChunkHash(file,MAX_UPLOAD_CHUNK_BYTES),probeAlreadyHave(file,session,quick)
+  ]);
+  return {fingerprint,hit,duration};
 }
 async function matchesPendingFile(file,upload){
   return file.name===upload.name&&file.size===upload.size&&file.lastModified===upload.lastModified
@@ -944,12 +962,9 @@ $("uploadButton").addEventListener("click",async()=>{
         showError("uploadStatus",`Preparing ${batchIndex+1}/${batchFiles.length}: ${file.name}…`);
         // Ask first whether the host already holds this exact file (#4014).
         monitorText("transferOperation","Reading local file fingerprint");
-        const lengthProbe=lengthFor(file);  // usually already read at pick time; bounded by its timeout
-        const fingerprint=await firstChunkHash(file,MAX_UPLOAD_CHUNK_BYTES);
-        const duration=await lengthProbe;
+        const {fingerprint,hit,duration}=await prepareUploadAdmission(file,session,quickCastFlow&&!queueOnly);
         if(cancelUpload){await discardUpload();break}
-        const hit=await probeAlreadyHave(file,session);
-        if(cancelUpload){await discardUpload();break}
+        if(!session||csrf!==session)return;
         if(hit&&await redeemAlreadyHave(hit,queueOnly,session)){
           // Nothing sent: the house already holds these bytes (library, cache or mesh).
           const note="Already on the house library — "+(queueOnly?"added instantly":"playing instantly");
@@ -966,6 +981,8 @@ $("uploadButton").addEventListener("click",async()=>{
           void refresh();
           continue;
         }
+        if(cancelUpload){await discardUpload();break}
+        if(!session||csrf!==session)return;
         state=await uploadRequest("POST","/api/uploads",JSON.stringify({name:file.name,size:file.size,queue:queueOnly,cast_target:queueOnly?null:batchCastTarget,batch_index:batchIndex+1,batch_total:batchFiles.length,fingerprint,...(duration?{duration}:{})}),json);
         if(typeof state.existing==="string"){
           // No bytes sent: the host cast or queued its stored copy.

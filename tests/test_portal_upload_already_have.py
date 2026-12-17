@@ -85,16 +85,16 @@ def test_probe_hit_skips_miss_error_forgery_seen_fall_back():
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node.js unavailable")
 def test_upload_flow_probes_before_creating_the_upload_and_never_sends_bytes_on_a_hit():
-    start = SOURCE.index("const hit=await probeAlreadyHave(file,session);")
+    start = SOURCE.index("const {fingerprint,hit,duration}=await prepareUploadAdmission(")
     branch = SOURCE[start:SOURCE.index('if(typeof state.existing==="string"){', start)]
     harness = r"""
 const assert=require("node:assert/strict"),events=[],retired=[],notes=[];
-let session="token",cancelUpload=false,batchIndex=0,batchAdded=0,queueOnly=true;
+let session="token",csrf=session,cancelUpload=false,batchIndex=0,batchAdded=0,queueOnly=true,quickCastFlow=false;
 const batchFiles=[{name:"cached.mkv",size:5000},{name:"fresh.mkv",size:6000},
                   {name:"failed-redeem.mkv",size:7000}];
-const batchCastTarget=null,fingerprint="fp",duration=20,json={};
+const batchCastTarget=null,json={};
 let state;
-async function probeAlreadyHave(file){events.push(["probe",file.name]);return file.name==="fresh.mkv"?null:{tier:"library",key:file.name}}
+async function prepareUploadAdmission(file){events.push(["probe",file.name]);return {fingerprint:"fp",duration:20,hit:file.name==="fresh.mkv"?null:{tier:"library",key:file.name}}}
 async function redeemAlreadyHave(hit){events.push(["redeem",hit.key]);return hit.key==="cached.mkv"}
 async function discardUpload(){throw Error("unexpected cancellation")}
 async function uploadRequest(method,path,body){assert.equal(method,"POST");assert.equal(path,"/api/uploads");events.push(["create",JSON.parse(body).name]);return {}}
