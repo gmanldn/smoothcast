@@ -186,7 +186,7 @@ def test_glow_token_exists_for_both_schemes():
 
 # Menu buttons must keep their own size as panes (and their titles) are shown. The check is
 # self-relative: absolute pixel widths depend on the host's fonts.
-ORDER = ["homePanel", "queuePanel", "mediaPanel", "audioPanel", "videoPanel", "peoplePanel", "findPanel", "meshPanel", "projectsPanel", "advancedPanel"]
+ORDER = ["homePanel", "queuePanel", "findPanel", "mediaPanel", "audioPanel", "videoPanel", "peoplePanel", "meshPanel", "projectsPanel", "advancedPanel"]
 
 
 @pytest.fixture(scope="module")
@@ -395,3 +395,21 @@ def test_keyboard_focus_on_a_title_draws_no_box_but_menu_focus_does(room_page):
     page.keyboard.press("Shift+Tab")
     page.locator('#dashboard nav a[href="#audioPanel"]').focus()
     assert page.evaluate("document.activeElement.getAttribute('href')") == "#audioPanel"
+
+
+@pytest.mark.parametrize("width", [390, 1180])
+def test_find_is_third_in_rendered_navigation_and_stays_there(room_page, width):
+    page = room_page(width)
+    nav = page.locator("#dashboard > nav a")
+    expected = ["#" + panel for panel in ORDER]
+    assert nav.evaluate_all("(nodes) => nodes.map(n => n.getAttribute('href'))") == expected
+    page.locator('#dashboard nav a[href="#findPanel"]').click()
+    page.locator("#findHeading").wait_for()
+    assert page.locator('#dashboard nav a[href="#findPanel"]').get_attribute("aria-current") == "page"
+    if width >= 1100:
+        page.locator("#roomRailToggle").click()
+        assert nav.evaluate_all("(nodes) => nodes.map(n => n.getAttribute('href'))") == expected
+        page.locator("#roomRailToggle").click()
+    page.reload(wait_until="domcontentloaded")
+    page.locator("#dashboard").wait_for()
+    assert nav.evaluate_all("(nodes) => nodes.map(n => n.getAttribute('href'))") == expected
