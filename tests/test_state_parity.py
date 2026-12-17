@@ -164,7 +164,22 @@ def test_web_change_detector_observes_only_declared_fields():
                 for key in node.keys if isinstance(key, ast.Constant) and isinstance(key.value, str)}
     assert headless_only <= produced, sorted(headless_only - produced)
     assert headless_only <= observed, sorted(headless_only - observed)
-    unknown = observed - web_only - headless_only - state_parity.keys()
+    # Owned-media enrichment is added after the base status is assembled.
+    # Check the actual publisher, not an unchecked exception to parity.
+    metadata_only = {"rich_metadata", "industry_links"}
+    metadata = source_scan.function("_publish_owned_metadata", owner="HeadlessMetadataMixin").node
+    published = {
+        target.slice.value
+        for node in ast.walk(metadata) if isinstance(node, ast.Assign)
+        for target in node.targets
+        if isinstance(target, ast.Subscript) and isinstance(target.value, ast.Name)
+        and target.value.id == "doc" and isinstance(target.slice, ast.Constant)
+        and isinstance(target.slice.value, str)
+    }
+    assert metadata_only <= published, sorted(metadata_only - published)
+    assert metadata_only <= observed, sorted(metadata_only - observed)
+    assert not metadata_only & state_parity.keys()
+    unknown = observed - web_only - headless_only - metadata_only - state_parity.keys()
     assert not unknown, sorted(unknown)
 
 
