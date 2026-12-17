@@ -189,3 +189,16 @@ assert.equal(queue.children[0],row);
 """
     subprocess.run(["node", "-"], input=dom + setup + labels + clock + render + facts + checks,
                    text=True, check=True, capture_output=True, timeout=60)
+
+
+def test_compact_queue_spacing_uses_the_existing_four_pixel_token():
+    import re
+    import portal_page_queue_finish_css
+    import ui_tokens
+
+    css = portal_page_queue_finish_css.CSS
+    assert ui_tokens.SPACING["xs"] == 4
+    assert not re.search(r"(?<![\\w-])(?:gap|padding|margin)(?:-[a-z]+)?:(?:[^;}]* )?(?:4|8|12|16|22)px(?=[ ;}])", css)
+    assert "padding:var(--sc-space-xs) var(--sc-space-xs)" in css
+    assert "gap:var(--sc-space-xs) var(--sc-space-sm)" in css
+    assert "min-width:44px;min-height:44px" in css

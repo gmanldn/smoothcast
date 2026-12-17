@@ -5,8 +5,8 @@
 # narrow containers and enlarged text retain a wrapping action rail.
 CSS = r"""
 #queuePanel #queue>.queue-item[data-queue-id]:not(.pinned){
-  grid-template-columns:minmax(0,1fr);padding:4px var(--sc-space-xs);
-  gap:4px var(--sc-space-sm);border-color:var(--info);
+  grid-template-columns:minmax(0,1fr);padding:var(--sc-space-xs) var(--sc-space-xs);
+  gap:var(--sc-space-xs) var(--sc-space-sm);border-color:var(--info);
   background:color-mix(in srgb,var(--info) 34%,var(--input));
 }
 #queuePanel #queue>.queue-item[data-queue-id]:not(.pinned)[data-expanded="true"]{
@@ -26,10 +26,10 @@ CSS = r"""
 }
 #queuePanel #queue>.queue-item[data-queue-id]:not(.pinned) .chip{margin-top:0}
 #queuePanel #queue>.queue-item[data-queue-id]:not(.pinned)>.queue-actions{
-  max-width:none;min-width:0;padding:0;gap:4px;flex-wrap:wrap;justify-content:flex-start;
+  max-width:none;min-width:0;padding:0;gap:var(--sc-space-xs);flex-wrap:wrap;justify-content:flex-start;
 }
 #dashboard #queuePanel #queue>[data-queue-id]:not(.pinned) .queue-actions>[data-entry-action]{
-  box-sizing:border-box;min-width:44px;min-height:44px;padding:4px var(--sc-space-xs);
+  box-sizing:border-box;min-width:44px;min-height:44px;padding:var(--sc-space-xs) var(--sc-space-xs);
   margin:0;white-space:normal;overflow-wrap:anywhere;
 }
 @container queue-pane (min-width:820px) and (min-width:52rem){
