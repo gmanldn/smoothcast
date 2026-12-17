@@ -667,7 +667,11 @@ async function restoreUpload(){
         return;
       }
     }
-  }finally{finishUpload()}
+  }finally{
+    // Recovery did not start this tab's upload batch. In particular, an
+    // empty scan must not clear another tab's announced files on the host.
+    finishUpload(false);
+  }
 }
 function updateUploadControls(){
   const files=batchFiles?batchFiles.slice(batchIndex):Array.from($("videoFile").files);
@@ -850,10 +854,10 @@ function announceBatch(files,from){
     body:JSON.stringify({files:rest}),signal:controller.signal
   }).catch(()=>{}).finally(()=>clearTimeout(deadline));
 }
-function finishUpload(){
+function finishUpload(clearAnnouncement=true){
   uploading=false;
   endQuickCastFlow(pendingUpload||batchFiles?0:30000);
-  if(!batchFiles&&csrf)announceBatch([],0);
+  if(clearAnnouncement&&!batchFiles&&csrf)announceBatch([],0);
   cancelUpload=false;
   if(csrf)updateUploadControls();
   else{
