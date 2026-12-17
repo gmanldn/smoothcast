@@ -10,7 +10,7 @@ import json
 import re
 import settings_catalog
 
-API_VERSION = "1.9"  # bumped only when the HTTP contract changes
+API_VERSION = "1.10"  # bumped only when the HTTP contract changes
 
 JSON = "application/json"
 ERR = {"description": "Error", "content": {JSON: {"schema": {"$ref": "#/components/schemas/Error"}}}}
@@ -210,6 +210,8 @@ PATHS: dict[str, dict] = {
     "/companion/smoothcast-companion.zip": {"get": _op(
         "The SmoothCast Companion browser extension, unpacked", auth=False,
         content="application/zip", tag="companion")},
+    "/api/external/artwork": {"get": _op("Candidate artwork for the current search receipt",
+                                          params=[_p("token", required=True)], content="image/jpeg")},
     "/api/external/identify": {"post": _op(
         "Search film and TV catalogues for a typed title of the unrecognised stream now playing",
         csrf=True, method_body="ExternalIdentify")},
@@ -325,6 +327,7 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str | None] = {
     ("/api/screens/{id}/report", "post"): "room:write",
     ("/api/screens/{id}/command", "post"): "room:write",
     ("/api/update", "post"): "room:write",
+    ("/api/external/artwork", "get"): "room:read",
     ("/api/external/identify", "post"): "room:write",
     ("/api/external/confirm", "post"): "room:write",
     ("/api/external/forget", "post"): "room:write",
