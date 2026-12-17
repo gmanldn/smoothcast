@@ -159,3 +159,16 @@ def test_entry_action_palette_is_legible_and_outlined(scheme):
     assert dt.FORCED["entry_fill"] == dt.FORCED["entry_fill_end"] == "ButtonFace"
     assert dt.FORCED["entry_text"] == "ButtonText"
     assert dt.FORCED["entry_outline"] == "ButtonBorder"
+
+
+def test_token_registry_classifies_every_palette_token_once():
+    """#7785: a new colour token must be registered with a group before it ships."""
+    listed = [n for names in dt._TOKEN_GROUPS.values() for n in names]
+    assert len(listed) == len(set(listed)), "token registered in two groups"
+    assert set(listed) == set(dt.DARK) == set(dt.LIGHT)
+    registry = dt.token_registry()
+    for name, meta in registry.items():
+        assert meta["values"] == {"dark": dt.DARK[name], "light": dt.LIGHT[name]}
+        assert meta["group"] and meta["label"]
+    assert registry["accent"]["scope"] == "user-accent"
+    assert registry["muted"]["high_contrast"] == "text"
