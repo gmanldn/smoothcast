@@ -293,3 +293,30 @@ def test_unavailable_catalogue_is_not_a_no_match_and_invalidates_previous_choice
     status, data = _call(room, "/api/external/identify", {"query": "No such title"}, cookie, csrf)
     assert (status, data["code"]) == (404, "portal.external_no_match")
 
+
+
+def test_mirror_card_shrinks_art_and_displays_all_ranked_matches(journey):  # noqa: F811
+    from playwright.sync_api import expect
+    live, room = journey.live, journey.room  # noqa: F811
+    room.rig.server.external_identify_search = lambda text: external_identify.candidates(text, catalogue)
+    room.model.observe("Living Room TV", MIRROR, ours=False)
+    live.evaluate("refresh()")
+    expect(live.locator("#playback")).to_have_attribute("data-mirror", "true")
+    assert live.locator("#livePoster").evaluate("(e) => e.getBoundingClientRect().width") <= 89
+    live.locator("#identifyTitle").fill("Field of Dreams")
+    live.locator("#identifyTitle").press("Enter")
+    matches = live.locator("#identifyChoices button")
+    expect(matches).to_have_count(2)
+    expect(matches.nth(0)).to_contain_text("Field of Dreams (1989)")
+    expect(matches.nth(1)).to_contain_text("Field of Dreams 2: Lockout (2011)")
+    matches.nth(1).click()
+    expect(matches.nth(1)).to_have_attribute("aria-pressed", "true")
+    expect(live.locator("#identifyLabel")).to_have_text("Movie: Field of Dreams 2: Lockout (2011)?")
+    live.locator("#identifyYes").click()
+    expect(live.locator("#title")).to_have_text("Field of Dreams 2: Lockout")
+    assert not room.actions
+    room.model.observe("Living Room TV", {"player_state": "PLAYING", "title": "Different film",
+                        "display_name": "Default Media Receiver", "media_session_id": 2}, ours=False)
+    live.evaluate("refresh()")
+    expect(live.locator("#playback")).to_have_attribute("data-mirror", "false")
+
