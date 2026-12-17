@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import threading
 import time
 
 import store
@@ -16,6 +17,9 @@ NAME = "pending-copies.json"
 MAX_ENTRIES = 8
 MAX_AGE_S = 3600.0
 _PLACEMENTS = {"append", "next", "now"}
+# The room owner is a single process, but recovery timers and completions
+# can overlap. Atomic replacement alone cannot protect read-modify-write.
+_MUTATIONS = threading.Lock()
 
 
 def _file(directory: object) -> Path | None:
@@ -28,14 +32,17 @@ def load(directory: object, *, now: float | None = None) -> list[dict]:
         return []
     try:
         rows = json.loads(path.read_text("utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return []
     now = time.time() if now is None else now
     keep = []
+    # Permit up to one retention window of backwards clock adjustment, not
+    # an unbounded future timestamp. Comparisons also reject NaN/infinity.
     for row in rows if isinstance(rows, list) else []:
         if (isinstance(row, dict) and isinstance(row.get("key"), str)
-                and row.get("placement") in _PLACEMENTS
-                and isinstance(row.get("at"), (int, float)) and now - row["at"] < MAX_AGE_S):
+                and isinstance(row.get("placement"), str) and row["placement"] in _PLACEMENTS
+                and type(row.get("at")) in (int, float)
+                and now - MAX_AGE_S < row["at"] <= now + MAX_AGE_S):
             keep.append({"key": row["key"], "placement": row["placement"], "at": row["at"],
                          "contributor": row.get("contributor") if isinstance(row.get("contributor"), str) else None})
     return keep[-MAX_ENTRIES:]
@@ -52,10 +59,12 @@ def _save(directory: object, rows: list[dict]) -> None:
 
 
 def add(directory: object, key: str, placement: str, contributor: str | None) -> None:
-    rows = [r for r in load(directory) if r["key"] != key]
-    rows.append({"key": key, "placement": placement, "contributor": contributor, "at": time.time()})
-    _save(directory, rows)
+    with _MUTATIONS:
+        rows = [r for r in load(directory) if r["key"] != key]
+        rows.append({"key": key, "placement": placement, "contributor": contributor, "at": time.time()})
+        _save(directory, rows)
 
 
 def remove(directory: object, key: str) -> None:
-    _save(directory, [r for r in load(directory) if r["key"] != key])
+    with _MUTATIONS:
+        _save(directory, [r for r in load(directory) if r["key"] != key])
