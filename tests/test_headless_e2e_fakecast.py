@@ -36,7 +36,7 @@ import headless_e2e as e2e  # noqa: E402
 import local_api_transport  # noqa: E402
 from fakecast.receiver import FakeCastReceiver  # noqa: E402
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.xdist_group("headless_fakecast_journey")]
 
 DAEMON = ROOT / "src" / "sc_core_daemon.py"
 ALREADY_RUNNING = 3

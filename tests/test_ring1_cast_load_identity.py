@@ -151,3 +151,28 @@ def test_cast_agent_windows_observation_is_private_loopback_only(tmp_path, monke
         assert 0 < connect.call_args.kwargs["timeout"] <= 5
         assert commands == ["hello", "sessions"]
         assert observed["seq"] == 4 and observed["sessions"] == []
+
+
+@pytest.mark.parametrize("requested,effective,worker_group", [
+    ("load", "loadgroup", True), ("worksteal", "loadgroup", True),
+    ("loadgroup", "loadgroup", True), ("loadscope", "loadscope", False),
+    ("loadfile", "loadfile", False), ("no", "no", False),
+])
+def test_ordered_journey_xdist_controller_and_worker_agree(requested, effective, worker_group):
+    from journey_scheduling import configure_distribution, configure_worker
+
+    controller = SimpleNamespace(option=SimpleNamespace(dist=requested))
+    configure_distribution(controller)
+    assert controller.option.dist == effective
+    node = SimpleNamespace(config=controller, workerinput={})
+    configure_worker(node)
+    # xdist resets worker dist to no before its pytest_configure hook.
+    worker = SimpleNamespace(option=SimpleNamespace(dist="no", loadgroup=False),
+                             workerinput=node.workerinput)
+    configure_distribution(worker)
+    assert worker.option.dist == "no"
+    assert worker.option.loadgroup is worker_group
+    # No plugin / serial-only option objects must remain untouched.
+    serial = SimpleNamespace(option=SimpleNamespace())
+    configure_distribution(serial)
+    assert vars(serial.option) == {}
