@@ -18,10 +18,10 @@ def panel_html() -> str:
 _PANEL = STYLE + r"""
 <section id="mediaPanel" aria-labelledby="mediaHeading"><div class="room-heading"><h2 id="mediaHeading" class="pane-title" tabindex="-1">Media</h2><span id="mediaTotal" class="muted" title="Known media across the room; availability depends on the computers holding it."></span></div>
 <p class="section-desc">Shared libraries and upload history across your mesh. <a id="mediaBrowseFolders" href="#libraries" title="Open the shared library folder browser in Find.">Browse by folder</a></p>
-<button type="button" id="smartShareOpen" class="primary-action" title="Choose any file to store and share by a LAN link or QR code.">Smart Share…</button>
+<button type="button" id="smartShareOpen" data-entry-action="true" class="primary-action" title="Choose any file to store and share by a LAN link or QR code.">Smart Share…</button>
 <div class="smart-share-import"><label for="smartShareImportUrl">Add a LAN share to this computer</label>
 <input id="smartShareImportUrl" type="url" inputmode="url" autocomplete="off" maxlength="2048" placeholder="Paste a SmoothCast share link" title="Paste a SmoothCast LAN share link from the computer that holds the file.">
-<button type="button" id="smartShareImport" class="primary-action" title="Receive the shared file directly from the source computer into this Media pool.">Add to this Media pool</button>
+<button type="button" id="smartShareImport" data-entry-action="true" class="primary-action" title="Receive the shared file directly from the source computer into this Media pool.">Add to this Media pool</button>
 <button type="button" id="smartShareImportPause" class="secondary" hidden title="Pause the transfer; progress is kept and it resumes where it stopped.">Pause</button>
 <p id="smartShareImportStatus" class="field-hint" role="status" aria-live="polite">The source computer sends directly to this one. Progress is saved as it goes, so a stopped transfer can resume.</p></div>
 <div id="smartUploadBox" role="region" aria-labelledby="smartUploadHeading"><h3 id="smartUploadHeading">Smart Upload</h3>
