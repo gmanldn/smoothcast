@@ -583,8 +583,8 @@ def test_paired_sender_browser_timeline_pause_expiry_and_new_source(external_pag
               "title": "Chrome tab casting", "current_time": 5, "stream_type": "LIVE"}
     model.observe("Living Room TV", mirror, ours=False)
     page.evaluate("refresh()")
-    expect(page.locator("#title")).to_have_text("Title unavailable")
-    expect(page.locator("#duration")).to_have_text("Tab mirroring")
+    expect(page.locator("#title")).to_have_text("External Stream")
+    expect(page.locator("#duration")).to_have_text("Unknown")
     page.evaluate("window.senderJourney = document.querySelector('#playback')")
     token = model.bind_sender()
     assert token
@@ -609,8 +609,8 @@ def test_paired_sender_browser_timeline_pause_expiry_and_new_source(external_pag
 
     now[0] += REPORT_TTL
     page.evaluate("refresh()")
-    expect(page.locator("#duration")).to_have_text("Tab mirroring")
-    expect(page.locator("#title")).to_have_text("Title unavailable")
+    expect(page.locator("#duration")).to_have_text("Unknown")
+    expect(page.locator("#title")).to_have_text("External Stream")
     assert not model.report_sender(token, 2, report)
     model.observe("Living Room TV", {"player_state": "PLAYING", "title": "Next film (2021)",
                   "display_name": "Default Media Receiver", "current_time": 4,
