@@ -237,6 +237,9 @@ def test_renderer_updates_existing_row_with_image_channel_and_duration():
 let queuePressed=false,deferredQueue=null,queueRevision=1,queueState=[],queueLimit=100,
     queuePlayingId=null,queueRenderKey=null,pendingQueueAnnouncement=null,queueBulkRemoving=false;
 const selectedQueueIds=new Set(),updateQueueBulkControls=()=>{},announceQueueMove=()=>{},paintIncoming=()=>{};
+let csrf="guest",stalePage=false,requests=[];
+let fetchImpl=async()=>({ok:true,json:async()=>({url:"https://www.youtube.com/watch?v=abcdefghijk"})});
+async function fetch(url,options){requests.push([url,options]);return fetchImpl(url,options)}
 """
     checks = r"""
 const base={id:"0123456789ab",title:"YouTube video",duration:0,source_kind:"youtube",media_kind:"video"};
@@ -261,6 +264,40 @@ assert.equal(text.children[5],image);assert.match(text.children[1].textContent,/
 renderQueue([base]);
 assert.equal(text.children.length,5);assert.equal(row.dataset.hasThumbnail,"false");
 assert.equal(queue.children[0],row);
+(async()=>{
+  const [watch,reveal]=row.children[2].children[1].children;
+  assert.equal(watch.textContent,"Open in YouTube");
+  assert.equal(requests.length,0);
+  let complete;
+  fetchImpl=()=>new Promise(resolve=>{complete=resolve});
+  const pending=reveal.click();reveal.click();
+  assert.equal(requests.length,1);
+  assert.equal(requests[0][0],"/api/link-jobs/watch?queue_id="+base.id+"&format=url");
+  assert.equal(requests[0][1].redirect,"error");
+  assert.equal(requests[0][1].cache,"no-store");
+  renderQueue([{...base,title:"Updated"}]);
+  complete({ok:true,json:async()=>({url:"https://www.youtube.com/watch?v=abcdefghijk"})});
+  await pending;
+  assert.equal(watch.textContent,"https://www.youtube.com/watch?v=abcdefghijk");
+  assert.equal(watch.href,"/api/link-jobs/watch?queue_id="+base.id);
+  assert.equal(reveal.hidden,true);
+  assert.equal(queue.children[0],row);
+  clearQueueWatchLinks();
+  assert.equal(watch.textContent,"Open in YouTube");
+  fetchImpl=async()=>({ok:true,json:async()=>({url:"https://evil.example/private"})});
+  await reveal.click();
+  assert.equal(watch.textContent,"Open in YouTube");
+  assert.equal(reveal.textContent,"Retry link");
+  fetchImpl=()=>new Promise(resolve=>{complete=resolve});
+  const revoked=reveal.click();csrf="new-session";clearQueueWatchLinks();
+  complete({ok:true,json:async()=>({url:"https://www.youtube.com/watch?v=abcdefghijk"})});
+  await revoked;
+  assert.equal(watch.textContent,"Open in YouTube");
+  const removed=reveal.click();renderQueue([]);
+  complete({ok:true,json:async()=>({url:"https://www.youtube.com/watch?v=abcdefghijk"})});
+  await removed;
+  assert.equal(watch.textContent,"Open in YouTube");
+})().catch(error=>{console.error(error);process.exitCode=1});
 """
     subprocess.run(["node", "-"], input=dom + setup + labels + clock + render + facts + checks,
                    text=True, check=True, capture_output=True, timeout=60)

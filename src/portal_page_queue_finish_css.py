@@ -103,3 +103,10 @@ CSS += r"""
 #queueAddCancel{min-height:44px;width:100%}
 #queuePanel #clearUploadSelection[hidden]{display:none}
 """
+
+
+# Source URL is revealed on demand inside the existing row inspector, not in the compact row.
+CSS += r"""
+#queuePanel #queue .queue-watch-links{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sc-space-xs);min-width:0;overflow:hidden}
+#queuePanel #queue .queue-watch-link{min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere}
+"""
