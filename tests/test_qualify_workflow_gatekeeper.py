@@ -5,6 +5,7 @@ from pathlib import Path
 
 import subprocess
 import os
+import shutil
 
 import pytest
 import yaml
@@ -14,6 +15,39 @@ DOC = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
 JOBS = DOC["jobs"]
 DOC_ON = DOC.get("on") or DOC[True]
 LANES = ("browser-shards", "browser-journeys", "regressions", "verify", "strict-release")
+
+
+def _qualification_bash(*, windows=None, git=None, environ=None):
+    """Use Git for Windows' Bash, never the Windows WSL launcher."""
+    windows = os.name == "nt" if windows is None else windows
+    if not windows:
+        return "bash"
+    git = shutil.which("git") if git is None else git
+    environ = os.environ if environ is None else environ
+    roots = list(Path(git).parents) if git else []
+    roots.extend(Path(environ[key]) / "Git"
+                 for key in ("ProgramW6432", "ProgramFiles", "ProgramFiles(x86)")
+                 if environ.get(key))
+    for root in roots:
+        candidate = root / "bin" / "bash.exe"
+        if candidate.is_file() and (root / "cmd" / "git.exe").is_file():
+            return str(candidate)
+    raise AssertionError("Git for Windows Bash is required for the real release gatekeeper tests")
+
+
+def test_windows_qualification_bash_uses_git_install_not_wsl(tmp_path):
+    root = tmp_path / "Git"
+    (root / "cmd").mkdir(parents=True)
+    (root / "bin").mkdir()
+    git = root / "cmd" / "git.exe"
+    bash = root / "bin" / "bash.exe"
+    git.touch()
+    bash.touch()
+    assert _qualification_bash(windows=True, git=str(git), environ={}) == str(bash)
+    assert _qualification_bash(windows=False) == "bash"
+    bash.unlink()
+    with pytest.raises(AssertionError, match="Git for Windows Bash"):
+        _qualification_bash(windows=True, git=str(git), environ={})
 
 
 def steps(job):
@@ -194,9 +228,9 @@ def test_privileged_dispatch_authenticates_trusted_actor(
     env = dict(os.environ, ACTOR=actor, TRIGGERING_ACTOR=trigger, OWNER=owner,
                RECOVERY_MODE=mode, SEED_BASELINE=seed, CONFIRMED_INFRASTRUCTURE=confirmed,
                REQUESTED_VERSION="", EXPECTED_SHA="")
-    result = subprocess.run(["bash", "-c", auth["run"]], env=env, capture_output=True,
+    result = subprocess.run([_qualification_bash(), "-c", auth["run"]], env=env, capture_output=True,
                             text=True, timeout=5, check=False)
-    assert result.returncode == expected
+    assert result.returncode == expected, (result.stdout, result.stderr)
 
 
 @pytest.mark.parametrize("actor,version,sha,expected", [
@@ -209,9 +243,9 @@ def test_version_request_is_owner_only(actor, version, sha, expected):
     env = dict(os.environ, ACTOR=actor, TRIGGERING_ACTOR=actor, OWNER="gmanldn",
                RECOVERY_MODE="none", SEED_BASELINE="false", CONFIRMED_INFRASTRUCTURE="false",
                REQUESTED_VERSION=version, EXPECTED_SHA=sha)
-    result = subprocess.run(["bash", "-c", auth["run"]], env=env, capture_output=True,
+    result = subprocess.run([_qualification_bash(), "-c", auth["run"]], env=env, capture_output=True,
                             text=True, timeout=5, check=False)
-    assert result.returncode == expected
+    assert result.returncode == expected, (result.stdout, result.stderr)
 
 
 @pytest.mark.parametrize("version,expected_sha,event_sha,ref,tree_sha,tree_version,remote_sha,expected", [
@@ -244,9 +278,9 @@ def test_explicit_version_request_pins_sha_and_version_before_reservation(
 }
 python3() { printf '%s\n' "$TREE_VERSION"; }
 '''
-    result = subprocess.run(["bash", "-c", prefix + verify["run"]], env=env,
+    result = subprocess.run([_qualification_bash(), "-c", prefix + verify["run"]], env=env,
                             capture_output=True, text=True, timeout=5, check=False)
-    assert result.returncode == expected, result.stderr
+    assert result.returncode == expected, (result.stdout, result.stderr)
 
 
 def test_explicit_version_request_refuses_remote_develop_movement(tmp_path):
@@ -270,10 +304,11 @@ def test_explicit_version_request_refuses_remote_develop_movement(tmp_path):
     script = "python3() { printf '2.8.0\\n'; }\n" + verify["run"]
 
     def run():
-        return subprocess.run(["bash", "-c", script], cwd=checkout, env=env,
+        return subprocess.run([_qualification_bash(), "-c", script], cwd=checkout, env=env,
                               capture_output=True, text=True, timeout=5, check=False)
 
-    assert run().returncode == 0
+    initial = run()
+    assert initial.returncode == 0, (initial.stdout, initial.stderr)
     git("commit", "--allow-empty", "-qm", "advance", cwd=origin)
     assert run().returncode == 1
     assert git("rev-parse", "HEAD", cwd=checkout) == sha
