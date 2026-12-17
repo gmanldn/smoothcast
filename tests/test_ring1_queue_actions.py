@@ -1134,3 +1134,66 @@ def test_peer_copy_restart_reuses_only_verified_complete_partial(tmp_path, monke
             fetch()
         assert not final.exists() and part.read_bytes() == initial
     assert calls == (["network"] if case in {"incomplete", "corrupt"} else [])
+
+
+def test_quick_cast_admission_does_not_wait_for_optional_duration_and_bounds_probe():
+    """Virtual time and deferred promises: no receiver, browser or network."""
+    from portal_page_upload_js import JS as upload
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js unavailable; fast cast admission unverified")
+    probe = upload[upload.index("const SC_PROBE_BUDGET_MS="):
+                   upload.index("// Redeem through the authorised")]
+    start = upload.index("async function prepareUploadAdmission(")
+    prepare = upload[start:upload.index("async function matchesPendingFile(", start)]
+    harness = r"""
+const assert=require("node:assert/strict"),KEY="qh:"+"a".repeat(32);
+let now=0,csrf="token",cancelUpload=false,clientHeaders={},fetches=[],hashes=[],timers=[];
+const performance={now:()=>now};
+const setTimeout=(fn,delay)=>{timers.push(delay);return timers.length};
+const clearTimeout=()=>{};
+function monitorText(){}
+const MAX_UPLOAD_CHUNK_BYTES=8*1024*1024;
+let metadataResolve,fpResolve,hashResolve,fetchResolve;
+const lengthFor=()=>new Promise(r=>{metadataResolve=r});
+const firstChunkHash=()=>new Promise(r=>{fpResolve=r});
+const scQuickKey=(file,options)=>{hashes.push(options.timeoutMs);return new Promise(r=>{hashResolve=r})};
+function fetch(url,options){fetches.push({url,options});return new Promise(r=>{fetchResolve=r})}
+const file={size:1000,name:"movie.mkv"};
+const flush=async()=>{for(let n=0;n<8;n++)await Promise.resolve()};
+const reply={ok:true,json:async()=>({ok:true,status:"have",tier:"cache",key:KEY})};
+"""
+    checks = r"""
+(async()=>{
+  let done=false;
+  const admission=prepareUploadAdmission(file,"token",true).then(v=>{done=true;return v});
+  assert.equal(typeof fpResolve,"function");assert.equal(typeof hashResolve,"function");
+  assert.deepEqual(hashes,[1500]); // both identity operations started concurrently
+  fpResolve("fingerprint");
+  now=1000;hashResolve(KEY);await flush();
+  assert.equal(fetches.length,1);assert.deepEqual(timers,[500]);
+  fetchResolve(reply);await flush();
+  assert.equal(done,true,"unresolved metadata must not gate admission");
+  assert.deepEqual(await admission,{fingerprint:"fingerprint",hit:{tier:"cache",key:KEY},duration:null});
+  metadataResolve(120);
+  // A known duration is preserved; exhausted optional probe budget skips network.
+  now=2000;const next=prepareUploadAdmission(file,"token",true);
+  metadataResolve(90);fpResolve("fp2");now=3500;hashResolve(KEY);
+  assert.deepEqual(await next,{fingerprint:"fp2",hit:null,duration:90});
+  assert.equal(fetches.length,1);
+  // Regular queue lookup retains its existing full hash allowance.
+  const queued=probeAlreadyHave(file,"token",false);
+  assert.equal(hashes.at(-1),20000);
+  hashResolve(KEY);await flush();assert.equal(timers.at(-1),1500);
+  csrf="replaced";fetchResolve(reply);assert.equal(await queued,null);
+  const cancelled=probeAlreadyHave(file,"replaced",true);
+  cancelUpload=true;hashResolve(KEY);assert.equal(await cancelled,null);
+  assert.equal(fetches.length,2);
+  console.log("ok");
+})().catch(e=>{console.error(e);process.exitCode=1});
+"""
+    result = subprocess.run([node, "-"], input=harness + probe + prepare + checks,
+                            text=True, capture_output=True, check=False, timeout=15)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "ok"
