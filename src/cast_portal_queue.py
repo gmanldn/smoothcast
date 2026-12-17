@@ -16,7 +16,6 @@ import stat
 
 import settings
 from portal_errors import PortalRequestError
-from play_from_search import UNAVAILABLE as UNAVAILABLE_COPY
 import portal_uploads
 from queue_component import QueueComponent
 import queue_duplicate
@@ -277,6 +276,20 @@ class PortalQueueController:
         w = self.w
         return [dict(row) for row in getattr(w, "_portal_copy_receipts", {}).values()]
 
+    def _portal_cast_fetched_now(self, path, receipt: dict) -> None:
+        """Cast Now for a peer-only item: top of the queue, then cast once the copy is local (#7893)."""
+        w = self.w
+        if str(path) in w.queue and w.queue.index(str(path)) > 0:
+            w._portal_queue_action("queue_move", {
+                "id": portal_queue_id(str(path)), "position": 0,
+                "queue_revision": w._portal_observe_queue()})
+        if w.busy:
+            w.toast("Copied and queued first; SmoothCast was busy, so press Play to cast it.")
+            return
+        reason = w._cast_path(pathlib.Path(str(path)), 0.0)
+        if reason is not None:
+            receipt["note"] = reason
+
     def _portal_fetch_remote(self, key: object, contributor: str | None = None,
                              session_key: object = None, *, placement: str = "append") -> str:
         """Copy a file, then apply the accepted queue placement intent."""
@@ -333,7 +346,9 @@ class PortalQueueController:
             try:
                 w._portal_queue_display_names = getattr(w, "_portal_queue_display_names", {})
                 w._portal_queue_display_names[str(path)] = title
-                if placement == "next":
+                if placement == "now":
+                    w._portal_enqueue_contributed(str(path), contributor, "library")
+                elif placement == "next":
                     # The original revision was checked at admission. Playback
                     # and other guests may have advanced during a long copy:
                     # resolve the relative intent at the live revision, never
@@ -349,6 +364,8 @@ class PortalQueueController:
                                                       position=position, expected_revision=revision)
                 else:
                     w._portal_enqueue_contributed(str(path), contributor, "library")
+                if str(path) in w.queue and placement == "now":
+                    self._portal_cast_fetched_now(path, receipt)
                 if str(path) in w.queue:
                     receipt.update(stage="ready", queue_id=portal_queue_id(str(path)))
                 else:
@@ -369,6 +386,8 @@ class PortalQueueController:
             pending.discard(key)
             receipt["stage"] = "failed"
             raise
+        if placement == "now":
+            return f"Copying “{title}” from {where}; it casts first as soon as it is ready."
         return f"Copying “{title}” from {where}; it joins Up Next when ready."
 
     def _portal_queue_index(self, item_id: object) -> int:
@@ -545,7 +564,10 @@ class PortalQueueController:
             except PortalRequestError:
                 path = cache_first.cached_copy(getattr(w, "_mesh_library", None), payload.get("key"))
                 if path is None:
-                    raise PortalRequestError(409, UNAVAILABLE_COPY) from None
+                    # No local copy: accept now, copy in the background, and cast the
+                    # moment it lands, first in the queue (#7893).
+                    return w._portal_fetch_remote(payload.get("key"), w._portal_contributor(payload),
+                                                  payload.get("_portal_auth_key"), placement="now")
                 source = cache_first.FROM_CACHE
             if w.busy:
                 raise PortalRequestError(409, "SmoothCast is finishing another command")
