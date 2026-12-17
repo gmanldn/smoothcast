@@ -6,15 +6,20 @@ Chromecast replaced by a Google TV), offers the one same-named receiver for the
 user to confirm. Driven only by the status document (``receiver``, ``receivers``,
 ``receiver_default``); selecting uses the existing ``/api/receivers`` select op.
 
-Stable ids: ``receiverChip`` (button), ``receiverMenu`` (list), ``receiverDefaultBanner``.
+Stable ids: ``receiverChip`` (button), ``receiverDialog`` (modal), ``receiverMenu`` (list), ``receiverDefaultBanner``.
 """
 from __future__ import annotations
 
 CSS = """
-#appBar .receiver-chip{font:inherit;font-size:.8rem;padding:4px 10px;border-radius:999px;border:1px solid var(--room-glow,#3ddc97);background:transparent;color:inherit;cursor:pointer;max-width:16em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#appBar .receiver-chip{font:inherit;font-size:.8rem;padding:4px 10px;border-radius:999px;border:1px solid var(--room-glow,#3ddc97);background:transparent;color:inherit;cursor:pointer;max-width:16em;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #appBar .receiver-chip[data-state="missing"]{border-style:dashed}
-#receiverMenu{position:absolute;z-index:40;margin:4px 0 0;padding:6px;list-style:none;min-width:14em;border-radius:10px;border:1px solid var(--room-glow,#3ddc97);background:var(--panel,#10151c)}
-#receiverMenu button{width:100%;text-align:left}
+#receiverDialog{position:fixed;inset:0;margin:auto;box-sizing:border-box;width:min(92vw,30rem);max-width:none;max-height:calc(100vh - 2rem);max-height:calc(100dvh - 2rem);overflow:auto;padding:var(--sc-space-lg);border-radius:var(--sc-radius-md);border:1px solid var(--line);background:var(--card);color:var(--text)}
+#receiverDialog::backdrop{background:var(--scrim)}
+#receiverDialog h2{margin:0 0 var(--sc-space-sm)}
+#receiverDialog .receiver-dialog-head{display:flex;gap:var(--sc-space-sm);align-items:center;justify-content:space-between}
+#receiverDialog .receiver-dialog-head button{flex:none;min-height:44px}
+#receiverMenu{margin:var(--sc-space-sm) 0 0;padding:0;list-style:none;display:grid;gap:var(--sc-space-xs)}
+#receiverMenu button{width:100%;min-height:44px;text-align:left;white-space:normal;overflow-wrap:anywhere}
 #receiverDefaultBanner{display:flex;gap:10px;flex-wrap:wrap;align-items:center;padding:8px 14px;border-bottom:1px solid var(--room-glow,#3ddc97)}
 """
 
@@ -23,16 +28,21 @@ SCRIPT = r"""
 const bar=document.getElementById("appBar");
 if(!bar||document.getElementById("receiverChip"))return;
 const chip=document.createElement("button");chip.type="button";chip.id="receiverChip";chip.className="receiver-chip";
-chip.setAttribute("aria-haspopup","true");chip.setAttribute("aria-expanded","false");
-const menu=document.createElement("ul");menu.id="receiverMenu";menu.hidden=true;
+chip.setAttribute("aria-haspopup","dialog");chip.setAttribute("aria-expanded","false");chip.setAttribute("aria-controls","receiverDialog");
+const dialog=document.createElement("dialog");dialog.id="receiverDialog";dialog.setAttribute("aria-labelledby","receiverDialogHeading");
+const head=document.createElement("div");head.className="receiver-dialog-head";
+const heading=document.createElement("h2");heading.id="receiverDialogHeading";heading.textContent="Room cast target";
+const close=document.createElement("button");close.type="button";close.className="secondary";close.textContent="Close";close.autofocus=true;
+close.addEventListener("click",()=>dialog.close());head.append(heading,close);
+const menu=document.createElement("ul");menu.id="receiverMenu";dialog.append(head,menu);
 const banner=document.createElement("div");banner.id="receiverDefaultBanner";banner.setAttribute("role","status");banner.hidden=true;
 const anchor=document.getElementById("updateBtn");
-bar.insertBefore(chip,anchor||null);bar.insertBefore(menu,anchor||null);bar.after(banner);
-let state=null,dismissed="",note="";
+bar.insertBefore(chip,anchor||null);bar.after(dialog,banner);
+let state=null,dismissed="",note="",menuKey="";
 const can=()=>Boolean(typeof lastRoom!=="undefined"&&lastRoom&&(lastRoom.can_manage_receivers||lastRoom.can_rename));
 async function act(body,ok){
   try{await post("/api/receivers",body);note=ok;}catch(error){note=error.message||"Could not change the TV."}
-  menu.hidden=true;chip.setAttribute("aria-expanded","false");draw();
+  if(body.op==="select"&&dialog.open)dialog.close();draw();
 }
 function draw(){
   const s=state;if(!s)return;
@@ -56,6 +66,10 @@ function draw(){
     banner.append(text,yes,no);
   }
   if(!show)banner.dataset.id="";
+  if(dialog.open&&!can())dialog.close();
+  const key=JSON.stringify([rows,s.receivers_scanning]);
+  if(key===menuKey)return;
+  menuKey=key;
   menu.replaceChildren(...rows.filter(r=>r&&r.name).map(r=>{
     const li=document.createElement("li"),b=document.createElement("button");
     b.type="button";b.className="secondary";b.disabled=!r.selectable||r.selected;
@@ -69,10 +83,11 @@ function draw(){
 }
 chip.addEventListener("click",()=>{
   if(!can())return;
-  const open=menu.hidden;menu.hidden=!open;chip.setAttribute("aria-expanded",String(open));
-  if(open)post("/api/receivers",{op:"scan"}).catch(()=>{});
+  if(dialog.open)return;
+  dialog.showModal();chip.setAttribute("aria-expanded","true");
+  post("/api/receivers",{op:"scan"}).catch(()=>{});
 });
-document.addEventListener("click",e=>{if(!menu.hidden&&!menu.contains(e.target)&&e.target!==chip){menu.hidden=true;chip.setAttribute("aria-expanded","false")}});
+dialog.addEventListener("close",()=>{chip.setAttribute("aria-expanded","false")});
 window.scSyncReceiverChip=s=>{state=s;draw()};
 })();
 """

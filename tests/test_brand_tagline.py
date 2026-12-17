@@ -225,3 +225,21 @@ def test_wordmark_group_may_shrink_on_phones_so_the_tagline_cannot_widen_the_pag
     import portal_pane_layout_css as layout
     css = layout.CSS.replace(" ", "")
     assert "@media(max-width:560px){#appBar.brand-text{flex-shrink:1;min-width:0}}" in css
+
+
+
+def test_room_receiver_dialog_and_desktop_wordmark_layout_contract(assembled_page):
+    from portal_page_finish_css import CSS as finish
+    from portal_receiver_chip import CSS as chooser, SCRIPT as script
+
+    assert '#receiverDialog{position:fixed;inset:0;margin:auto;' in chooser
+    assert '#receiverDialog::backdrop{background:var(--scrim)}' in chooser
+    assert 'overflow-wrap:anywhere' in chooser
+    assert 'dialog.showModal()' in script and 'bar.after(dialog,banner)' in script
+    assert 'aria-haspopup","dialog"' in script and 'aria-labelledby","receiverDialogHeading"' in script
+    assert chooser in finish and script in assembled_page
+    assert '#receiverMenu{position:absolute' not in finish
+    slim = finish.split('@media(min-width:761px){')
+    assert any('--bar-h:55px' in block and
+               'font-size:clamp(1.55rem,2.6vw,2.1rem)' in block.split('/*', 1)[0]
+               for block in slim[1:])
