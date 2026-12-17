@@ -404,6 +404,8 @@ class ExternalPlayback:
         """Drop the lease; with a token, only when that token holds it."""
         with self._lock:
             changed = (token is None or self._sender.owns(token)) and self._sender.revoke()
+            if changed and self._manual is not None and self._manual["key"] != self._stream_key(self._receiver, self._info):
+                self._manual = None
         if changed and self.on_change is not None:
             self.on_change()
 
@@ -424,7 +426,8 @@ class ExternalPlayback:
         """True when nothing the receiver or a paired tab reports identifies the media."""
         with self._lock:
             info = self._info
-            return (info is not None and self._manual is None
+            return (info is not None
+                    and (self._manual is None or self._manual["key"] != self._stream_key(self._receiver, info))
                     and self._sender.view(sender_metadata.mirror_key(self._receiver, info)) is None
                     and playback_state.external_video_identity(info) is None
                     and playback_state.external_title_query(info) is None)
@@ -754,7 +757,7 @@ class ExternalPlayback:
                                             if duration else "Source length unknown"),
                             duration_provenance="sender", paused=source["paused"],
                             buffering=False, rate=source["rate"], can_seek=False,
-                            rich_metadata=None, year=None, industry_links=[], identified=False)
+                            rich_metadata=None, artwork=None, year=None, industry_links=[], identified=False)
                 # Catalogue metadata may enrich a source, never its clock or transport.
                 sender_key = self._sender_catalogue_key
                 if (sender_key and self._sender.owns(sender_key[0])
