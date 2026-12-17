@@ -1002,6 +1002,18 @@ function validSavedUpload(record){return !!record&&record.valid===true}
 function endQuickCastFlow(){}
 function announceBatch(files,from){announcements.push([files,from])}
 function uploadRequest(){throw Error("Unexpected host request during empty scan")}
+// These branches must be unreachable for an empty or invalid recovery scan.
+function initialUploadChunkSize(){throw Error("Unexpected chunk sizing")}
+function monitorText(){throw Error("Unexpected transfer monitor mutation")}
+function recoverFullQueueUpload(){throw Error("Unexpected delivery recovery")}
+function refresh(){throw Error("Unexpected refresh")}
+function resetUploadBatch(){throw Error("Unexpected batch reset")}
+function savedUploadMatchesStatus(){throw Error("Unexpected saved status check")}
+function savedUploadReceipt(){throw Error("Unexpected saved receipt check")}
+function setLocalUploads(){throw Error("Unexpected local upload mutation")}
+function transferEvent(){throw Error("Unexpected transfer event")}
+function transferView(){throw Error("Unexpected transfer view mutation")}
+function validUploadChunkSize(){throw Error("Unexpected chunk validation")}
 """
     checks = r"""
 (async()=>{
