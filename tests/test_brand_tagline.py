@@ -243,3 +243,17 @@ def test_room_receiver_dialog_and_desktop_wordmark_layout_contract(assembled_pag
     assert any('--bar-h:55px' in block and
                'font-size:clamp(1.55rem,2.6vw,2.1rem)' in block.split('/*', 1)[0]
                for block in slim[1:])
+
+
+def test_masthead_tagline_uses_shared_separator_spacing_and_desktop_optical_offset(assembled_page):
+    from portal_page_finish_css import CSS as finish
+    from portal_pane_layout_css import CSS as layout
+
+    assert '#appBar .brand{--masthead-brand-gap:var(--sc-space-md);gap:var(--masthead-brand-gap)}' in finish
+    assert '#appBar .brand{--masthead-brand-gap:var(--sc-space-sm)}' in finish
+    assert '#appBar .brand{--masthead-brand-gap:6px}' in finish
+    assert 'display:flex;align-items:baseline;gap:var(--masthead-brand-gap);margin-inline-start:0' in layout
+    assert '#appBar .site-tagline::before{content:"-";flex:none}' in layout
+    assert '@media(min-width:761px){#appBar .site-tagline{position:relative;top:.2em}}' in layout
+    assert '#appBar .site-tagline::before{content:"- "' not in finish
+    assert layout in assembled_page
