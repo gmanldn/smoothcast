@@ -229,6 +229,7 @@ class ExternalPlayback:
         self._own_content: str | None = None
         self._own_until = -math.inf
         self._sender = sender_metadata.SenderMetadataBridge(self._clock)
+        self._sender_catalogue_inflight = None
         self._reset()
 
     def _reset(self) -> None:
@@ -333,13 +334,20 @@ class ExternalPlayback:
             if (identity == self._sender_catalogue_key
                     and (self._sender_catalogue_record or self._clock() < self._sender_catalogue_retry_at)):
                 return
+            if self._sender_catalogue_inflight is not None:
+                if self._sender_catalogue_key != identity:
+                    self._sender_catalogue_key = None
+                    self._sender_catalogue_record = None
+                return
+            attempt = self._sender_catalogue_inflight = object()
             self._sender_catalogue_key = identity
             self._sender_catalogue_record = None
             self._sender_catalogue_retry_at = self._clock() + 60
 
         def cancelled():
             with self._lock:
-                return (self._sender_catalogue_key != identity or not self._sender.owns(token)
+                return (self._sender_catalogue_inflight is not attempt
+                        or self._sender_catalogue_key != identity or not self._sender.owns(token)
                         or self._sender_catalogue_identity() != (key, query)
                         or not self._sender_catalogue_enabled())
 
@@ -353,13 +361,20 @@ class ExternalPlayback:
 
         def done():
             with self._lock:
-                if cancelled():
+                valid = not cancelled()
+                if self._sender_catalogue_inflight is attempt:
+                    self._sender_catalogue_inflight = None
+                if not valid:
                     return
                 self._sender_catalogue_record = result[0]
             if result[0] and self.on_change is not None:
                 self.on_change()
 
-        self._submit(work, done=done)
+        try:
+            if self._submit(work, done=done) is False:
+                done()
+        except (OSError, RuntimeError):
+            done()
 
     def sender_session(self) -> str | None:
         """Opaque fingerprint of the mirror session a sender may pair with, else None."""
