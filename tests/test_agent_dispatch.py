@@ -95,3 +95,8 @@ def test_explain_lists_each_reason():
         "#7 not dispatched (owner): two agents reported nothing shipped"
     assert d.owner_queue([(3, d.Verdict("landed", "r", "e")), (4, d.Verdict("owner", "q", "ev"))]) == \
         ["#3 landed: r [e]", "#4 owner: q [ev]"]
+
+
+def test_next_parser_accepts_owner_queue_flag():
+    import agent
+    assert agent.build_parser().parse_args(["next", "--owner-queue"]).owner_queue is True
