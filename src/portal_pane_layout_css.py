@@ -59,6 +59,6 @@ CSS = r"""/* The tagline is a sibling of the unchanged wordmark/version group. I
 #appBar #updateBtn[data-build]:not([data-build=""])::before{content:attr(data-build);display:block;font-size:.67rem;font-weight:500;opacity:.85;margin-bottom:2px}
 """
 
-import portal_receiver_chip  # noqa: E402
+import portal_receiver_chip
 
 CSS += portal_receiver_chip.CSS

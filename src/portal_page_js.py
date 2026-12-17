@@ -4126,6 +4126,10 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
 
 """
 
+import portal_receiver_chip
+
+JS += portal_receiver_chip.SCRIPT  # masthead default-TV chip (#7884)
+
 # Explains the header update control (#5487). Runs first so it sees every status that control reads.
 from portal_page_update_details_js import JS as UPDATE_DETAILS_JS  # noqa: E402
 
@@ -4147,7 +4151,3 @@ JS += portal_music_folder.SCRIPT  # folder import with order review (#3063)
 import portal_first_run  # noqa: E402
 
 JS += portal_first_run.SCRIPT  # first-run Get started card (#2007, #211)
-
-import portal_receiver_chip  # noqa: E402
-
-JS += portal_receiver_chip.SCRIPT  # masthead default-TV chip (#7884)

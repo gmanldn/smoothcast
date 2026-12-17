@@ -31,7 +31,7 @@ bar.insertBefore(chip,anchor||null);bar.insertBefore(menu,anchor||null);bar.afte
 let state=null,dismissed="",note="";
 const can=()=>Boolean(typeof lastRoom!=="undefined"&&lastRoom&&(lastRoom.can_manage_receivers||lastRoom.can_rename));
 async function act(body,ok){
-  try{await post("/api/receivers",body);note=ok;}catch(error){note=error.message||"Could not change the receiver."}
+  try{await post("/api/receivers",body);note=ok;}catch(error){note=error.message||"Could not change the TV."}
   menu.hidden=true;chip.setAttribute("aria-expanded","false");draw();
 }
 function draw(){
@@ -64,7 +64,7 @@ function draw(){
     li.append(b);return li}));
   const scan=document.createElement("li"),sb=document.createElement("button");
   sb.type="button";sb.className="secondary";sb.textContent=s.receivers_scanning?"Scanning\u2026":"Scan again";sb.disabled=Boolean(s.receivers_scanning);
-  sb.addEventListener("click",()=>act({op:"scan"},"Scanning for receivers."));
+  sb.addEventListener("click",()=>act({op:"scan"},"Scanning for TVs and speakers."));
   scan.append(sb);menu.append(scan);
 }
 chip.addEventListener("click",()=>{
