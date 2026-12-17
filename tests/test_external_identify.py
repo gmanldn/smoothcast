@@ -232,3 +232,64 @@ def test_live_box_asks_proposes_and_applies_the_confirmed_film(journey):  # noqa
     expect(live.locator("#identifyDone")).to_be_hidden()
     assert live.evaluate("window.identifyJourney === document.querySelector('#playback')")  # no reload
     assert not room.actions  # and no receiver command
+
+
+def test_bare_title_retries_gb_when_default_storefront_has_no_exact_match():
+    calls = []
+
+    def regional(url):
+        catalogue_https.endpoint(url)
+        calls.append(url)
+        if "api.tvmaze.com" in url:
+            return []
+        if "country=GB" in url:
+            return {"results": [
+                {"kind": "feature-movie", "trackName": "Heaven Can Wait",
+                 "trackId": 101, "releaseDate": "1978-06-28", "trackTimeMillis": 6060000},
+                {"kind": "feature-movie", "trackName": "Heaven Can Wait",
+                 "trackId": 102, "releaseDate": "1943-08-11", "trackTimeMillis": 6720000},
+            ]}
+        return {"results": []}
+
+    found = external_identify.candidates("heaven can wait", regional)
+    assert {row["year"] for row in found} == {1943, 1978}
+    assert len(calls) == 3
+    assert external_identify.candidates("Heaven Can Wait 1943", regional)[0]["year"] == 1943
+
+
+def test_default_storefront_exact_match_avoids_unnecessary_retry():
+    calls = []
+
+    def observed(url):
+        calls.append(url)
+        return catalogue(url)
+
+    assert external_identify.candidates("Field of Dreams", observed)[0]["year"] == 1989
+    assert not any("country=GB" in url for url in calls)
+
+
+def test_unavailable_catalogue_is_not_a_no_match_and_invalidates_previous_choices(room, monkeypatch):
+    import portal_external_identify
+
+    server = room.rig.server
+    server.request_limiter.retry_after = lambda *_args: 0.0
+    _, joined, cookie = login(room.rig)
+    csrf = joined["csrf"]
+    room.model.observe("Living Room TV", MIRROR, ours=False)
+    monkeypatch.setattr(portal_external_identify, "_fetcher", lambda *_: catalogue)
+    assert _call(room, "/api/external/identify", {"query": "Field of Dreams"}, cookie, csrf)[0] == 200
+
+    def offline(_url):
+        raise OSError("simulated offline")
+
+    monkeypatch.setattr(portal_external_identify, "_fetcher", lambda *_: offline)
+    status, data = _call(room, "/api/external/identify", {"query": "Heaven Can Wait"}, cookie, csrf)
+    assert (status, data["code"]) == (503, "portal.external_lookup_unavailable")
+    assert _call(room, "/api/external/confirm", {"choice": 0}, cookie, csrf)[0] == 409
+    assert room.model.snapshot()["title"] == "Title unavailable"
+
+    monkeypatch.setattr(portal_external_identify, "_fetcher",
+                        lambda *_: lambda url: {"results": []} if "itunes.apple.com" in url else [])
+    status, data = _call(room, "/api/external/identify", {"query": "No such title"}, cookie, csrf)
+    assert (status, data["code"]) == (404, "portal.external_no_match")
+
