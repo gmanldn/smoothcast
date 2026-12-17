@@ -388,6 +388,23 @@ def _stub_ffmpeg_version_probe(request, monkeypatch):
     monkeypatch.setattr(streamer, "require_compatible_ffmpeg", lambda: (7, 0))
 
 
+@pytest.hookimpl(tryfirst=True)
+def pytest_configure(config):
+    from journey_scheduling import configure_distribution
+
+    # xdist is a dev dependency; serial pytest remains supported without it.
+    if not config.pluginmanager.hasplugin("xdist"):
+        config.addinivalue_line("markers", "xdist_group(name): keep an ordered journey on one worker")
+    configure_distribution(config)
+
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_configure_node(node):
+    from journey_scheduling import configure_worker
+
+    configure_worker(node)
+
+
 def pytest_collection_modifyitems(config, items):
     """Skip documented per-platform gaps (tests/platform_gaps.py), by exact id."""
     _apply_quarantine(items)
