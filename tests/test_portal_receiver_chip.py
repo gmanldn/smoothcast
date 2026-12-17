@@ -1,11 +1,9 @@
 """Masthead receiver chip (#7884): shipped in the room page and wired to the status render."""
-import portal
 import portal_page_js
 import portal_receiver_chip
 
 
 def test_chip_script_and_style_ship_in_the_room_page():
-    page = portal._page() if hasattr(portal, "_page") else ""
     assert "receiverChip" in portal_page_js.JS
     assert "scSyncReceiverChip(s)" in portal_page_js.JS
     assert "#receiverMenu" in portal_receiver_chip.CSS
