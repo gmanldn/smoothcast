@@ -20,7 +20,7 @@ def test_project_pane_is_in_shared_navigation_and_uses_confirmed_api_states():
     assert 'href="#projectsPanel"' in nav
     assert '<section id="projectsPanel" aria-labelledby="projectsHeading">' in page
     assert "__SC_PROJECT_PANEL__" not in page
-    assert "A saved message appears only after the SmoothCast computer confirms" in page
+    assert "A saved message appears only after SmoothCast confirms the current revision" in page
     for operation in ('op:"list"', 'op:"get"', 'op:"switch"',
                       'op:"create"', 'op:"rename"', 'op:"save"', 'op:"apply"'):
         assert operation in portal_mix_project_ui.JS
