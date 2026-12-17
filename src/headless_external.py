@@ -230,12 +230,15 @@ class ExternalPlayback:
         self._own_until = -math.inf
         self._sender = sender_metadata.SenderMetadataBridge(self._clock)
         self._sender_catalogue_inflight = None
+        self.sender_confirmed_lookup = None
+        self.sender_confirmed_epoch = lambda: None
         self._reset()
 
     def _reset(self) -> None:
         self._sender.revoke()
         self._sender_catalogue_key = None
         self._sender_catalogue_record = None
+        self._sender_catalogue_memory_epoch = None
         self._sender_catalogue_retry_at = 0.0
         self._manual: dict | None = None
         self._info: dict | None = None
@@ -331,6 +334,11 @@ class ExternalPlayback:
             if not query or not self._sender_catalogue_enabled() or not self._sender.owns(token):
                 return
             identity = (token, key, query)
+            if (self._sender_catalogue_memory_epoch is not None
+                    and self._sender_catalogue_memory_epoch != self.sender_confirmed_epoch()):
+                self._sender_catalogue_record = None
+                self._sender_catalogue_memory_epoch = None
+                self._sender_catalogue_retry_at = 0.0
             if (identity == self._sender_catalogue_key
                     and (self._sender_catalogue_record or self._clock() < self._sender_catalogue_retry_at)):
                 return
@@ -351,13 +359,19 @@ class ExternalPlayback:
                         or self._sender_catalogue_identity() != (key, query)
                         or not self._sender_catalogue_enabled())
 
-        result = [None]
+        result = [None, None]
 
         def work():
-            if not cancelled():
-                from external_metadata_cache import clean_record
-                from link_acquisition import catalogue_title_metadata
-                result[0] = clean_record(catalogue_title_metadata(query, cancelled, provider=self.provider()))
+            if cancelled():
+                return
+            if callable(self.sender_confirmed_lookup) and query[0] in {"film", "episode"}:
+                row, epoch = self.sender_confirmed_lookup(query)
+                if row is not None:
+                    result[:] = [dict(row, remembered=True), epoch]
+                    return
+            from external_metadata_cache import clean_record
+            from link_acquisition import catalogue_title_metadata
+            result[0] = clean_record(catalogue_title_metadata(query, cancelled, provider=self.provider()))
 
         def done():
             with self._lock:
@@ -366,7 +380,10 @@ class ExternalPlayback:
                     self._sender_catalogue_inflight = None
                 if not valid:
                     return
+                if result[1] is not None and result[1] != self.sender_confirmed_epoch():
+                    return
                 self._sender_catalogue_record = result[0]
+                self._sender_catalogue_memory_epoch = result[1]
             if result[0] and self.on_change is not None:
                 self.on_change()
 
@@ -737,7 +754,9 @@ class ExternalPlayback:
                 sender_key = self._sender_catalogue_key
                 if (sender_key and self._sender.owns(sender_key[0])
                         and self._sender_catalogue_identity() == sender_key[1:]
-                        and self._sender_catalogue_enabled() and self._sender_catalogue_record):
+                        and self._sender_catalogue_enabled() and self._sender_catalogue_record
+                        and (self._sender_catalogue_memory_epoch is None
+                             or self._sender_catalogue_memory_epoch == self.sender_confirmed_epoch())):
                     record = self._sender_catalogue_record
                     view.update(rich_metadata=dict(record), year=record.get("year"),
                                 artwork=record.get("artwork"), identified=True)
