@@ -1085,3 +1085,52 @@ def test_peer_copy_intent_survives_until_confirmed_delivery(tmp_path, outcome, e
         "accepted", "checkpoint_rejected", "checkpoint_error"} else [])
     assert not host._portal_fetching
     assert host.now_playing is None
+
+
+@pytest.mark.parametrize("case", ["complete", "incomplete", "corrupt", "cancel", "publish_failure"])
+def test_peer_copy_restart_reuses_only_verified_complete_partial(tmp_path, monkeypatch, case):
+    import fingerprint
+    import house_fetch as hf
+
+    data = b"fixture media bytes"
+    source = tmp_path / "source"
+    source.write_bytes(data)
+    key = fingerprint.quick_hash(source)
+    final = hf.cache_path(tmp_path, key, ".bin")
+    part = final.with_name(final.name + ".part")
+    initial = {"incomplete": data[:-1], "corrupt": b"x" * len(data)}.get(case, data)
+    part.write_bytes(initial)
+    calls, stopped = [], []
+
+    def offline(*args, **kwargs):
+        calls.append("network")
+        raise hf.FetchError("fixture peer offline")
+
+    if case == "cancel":
+        real_hash = fingerprint.quick_hash
+
+        def hash_then_cancel(path):
+            result = real_hash(path)
+            stopped.append(True)
+            return result
+
+        monkeypatch.setattr(fingerprint, "quick_hash", hash_then_cancel)
+    if case == "publish_failure":
+        def fail_publish(*args, **kwargs):
+            raise OSError("fixture atomic promotion failure")
+
+        monkeypatch.setattr(hf.store, "promote_file", fail_publish)
+
+    def fetch():
+        return hf.fetch("http://127.0.0.1:80/", key, tmp_path,
+                        connect=offline, min_free=0, cancelled=lambda: bool(stopped))
+
+    if case == "complete":
+        assert fetch() == final
+        assert final.read_bytes() == data and not part.exists()
+    else:
+        message = {"cancel": "Cancelled", "publish_failure": "could not be saved"}.get(case, "offline")
+        with pytest.raises(hf.FetchError, match=message):
+            fetch()
+        assert not final.exists() and part.read_bytes() == initial
+    assert calls == (["network"] if case in {"incomplete", "corrupt"} else [])

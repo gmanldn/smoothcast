@@ -84,3 +84,31 @@ def test_valid_resume_returns_verified_file_and_closes_connection(tmp_path):
                     connect=lambda *a, **kw: conn, min_free=0)
     assert path == final and path.read_bytes() == b"abcdef"
     assert conn.closed
+
+
+def test_cancel_at_last_byte_recovers_complete_partial_without_retransmission(tmp_path):
+    source = tmp_path / "source"
+    source.write_bytes(b"complete fixture")
+    data = source.read_bytes()
+    key = fingerprint.quick_hash(source)
+    final = hf.cache_path(tmp_path, key, ".bin")
+    part = final.with_name(final.name + ".part")
+    conn = Connection(Reply(200, {"Content-Length": str(len(data))}, [data]))
+    stopped = []
+
+    def progress(have, total):
+        if have == total:
+            stopped.append(True)
+
+    with pytest.raises(hf.FetchError, match="Cancelled"):
+        hf.fetch("http://127.0.0.1:80/", key, tmp_path, min_free=0,
+                 connect=lambda *a, **kw: conn, progress=progress,
+                 cancelled=lambda: bool(stopped))
+    assert conn.closed and part.read_bytes() == data and not final.exists()
+
+    def offline(*args, **kwargs):
+        pytest.fail("complete partial recovery must not contact a peer")
+
+    assert hf.fetch("http://127.0.0.1:80/", key, tmp_path, min_free=0,
+                    connect=offline) == final
+    assert final.read_bytes() == data and not part.exists()

@@ -74,6 +74,24 @@ def _response_total(reply, have: int) -> int:
     return total
 
 
+def _complete_partial(part: Path, key: str) -> bool:
+    """Recognise a fully received, unpublished copy using normal cache identity."""
+    try:
+        return stat.S_ISREG(part.lstat().st_mode) and fingerprint.quick_hash(part) == key
+    except OSError:
+        return False
+
+
+def _publish_verified(part: Path, final: Path, cancelled: Callable[[], bool]) -> Path:
+    if cancelled():
+        raise FetchError("Cancelled.")
+    try:
+        store.promote_file(part, final, keep_source=True)
+    except OSError as exc:
+        raise FetchError("The copied file could not be saved.") from exc
+    return final
+
+
 def fetch(url: str, key: str, dest_dir: Path, *, suffix: str = ".bin",
           progress: Callable[[int, int], None] | None = None,
           cancelled: Callable[[], bool] = lambda: False,
@@ -97,6 +115,10 @@ def fetch(url: str, key: str, dest_dir: Path, *, suffix: str = ".bin",
         return existing
     final = cache_path(dest_dir, key, suffix)
     part = final.with_name(final.name + ".part")
+    # A shutdown after the last byte (or failed atomic rename) leaves a
+    # complete partial. Recover it without an EOF Range request or re-copy.
+    if _complete_partial(part, key):
+        return _publish_verified(part, final, cancelled)
     try:
         target = egress.check_url(url, schemes=("http",), allow_lan=True, allow_loopback=True,
                                 allow_public=False)
@@ -171,13 +193,7 @@ def fetch(url: str, key: str, dest_dir: Path, *, suffix: str = ".bin",
             raise FetchError("The file changed on the other computer; search again.")
     except OSError as exc:
         raise FetchError("The copied file could not be read.") from exc
-    if cancelled():
-        raise FetchError("Cancelled.")
-    try:
-        store.promote_file(part, final, keep_source=True)
-    except OSError as exc:
-        raise FetchError("The copied file could not be saved.") from exc
-    return final
+    return _publish_verified(part, final, cancelled)
 
 
 def evict(dest_dir: Path, budget_bytes: int, keep: set[str] | None = None) -> list[str]:
