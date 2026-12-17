@@ -101,6 +101,7 @@ import portal_route_label
 import portal_routing
 import portal_screens_http
 import portal_external_identify
+from portal_external_memory import ConfirmedMatches
 import portal_identify_panel
 import portal_sender_http
 import sender_companion_files
@@ -415,6 +416,9 @@ class _PortalHTTPServer(ThreadingHTTPServer):
         self._event_streams: dict[str, int] = {}
         self._search_streams: dict[str, int] = {}
         self.room_events = room_event_replay.RoomEventLedger()
+        self.external_matches = ConfirmedMatches()
+        self.external_candidates = {}
+        self.external_candidates_lock = threading.RLock()
         self.library_search: Callable | None = None
         self.library_search_stream: Callable | None = None
         self.library_browser = None
@@ -777,6 +781,9 @@ class _PortalHTTPServer(ThreadingHTTPServer):
             # A new PIN starts a new room: previous participants and titles
             # must never appear in a new guest's activity feed.
             self.room.reset_history()
+            with self.external_candidates_lock:
+                self.external_candidates.clear()
+                self.external_matches.reset()
             self._queue_command_cache.clear()
             old_pin = self.pin
             new_pin_value = new_pin()
@@ -1865,6 +1872,7 @@ class _Handler(BaseHTTPRequestHandler):
         "share_download": lambda self, path: portal_share_http.route(self, "GET", path),
         "link_jobs_watch": lambda self, path: self._watch_link(path),
         "youtube_queue_image": lambda self, path: self._youtube_queue_image(path),
+        "external_candidate_art": lambda self, path: portal_external_identify.get_art(self, path),
         "share_pull_status": lambda self, path: portal_share_http.pull_status(self, path),
         "export_bundle": lambda self, path: self._get_export(),
         "libraries": lambda self, path: portal_library_http.libraries(self),
