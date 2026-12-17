@@ -408,7 +408,7 @@ function nowPlayingTitle(title){const text=String(title||"");
 // status.external fields may be null; a missing block still names the cast honestly.
 function liveView(s){if(!s||String(s.state||"").toUpperCase()!=="EXTERNAL")return s;
   const x=s.external&&typeof s.external==="object"?s.external:null,num=v=>typeof v==="number"&&Number.isFinite(v)&&v>=0?v:null,str=v=>typeof v==="string"&&v.trim()?v.trim():"";
-  const app=x?str(x.app):"",title=(x?str(x.title):"")||str(s.title)||"Another app is playing",receiver=(x?str(x.receiver):"")||str(s.receiver);
+  const app=x?str(x.app):"",rawTitle=(x?str(x.title):"")||str(s.title),title=!rawTitle||/^(?:media )?title unavailable$/i.test(rawTitle)?"External Stream":rawTitle,receiver=(x?str(x.receiver):"")||str(s.receiver);
   const art=x?str(x.art):"",sameOrigin=art.startsWith("/")&&!art.startsWith("//")&&!art.includes("\\");
   const raw=x&&x.rich_metadata&&typeof x.rich_metadata==="object"?x.rich_metadata:{},year=num(raw.year),rich=Object.keys(raw).length?{
     kind:["film","series","episode","music"].includes(raw.kind)?raw.kind:"",year:Number.isInteger(year)&&year>=1920&&year<=2049?year:null,
@@ -424,7 +424,7 @@ function liveView(s){if(!s||String(s.state||"").toUpperCase()!=="EXTERNAL")retur
   const details=str(s.media_details)||(x?str(x.details):""),size=str(s.media_size).slice(0,40);
   const v={...s,external_view:true,external_app:app,external_art:sameOrigin?art:"",external_provenance:x?str(x.duration_provenance):"",
     active:true,preparing:false,title,receiver:receiver||s.receiver,media_kind:null,media_details:details.slice(0,480),media_size:size==="Size unavailable"?"":size,
-    rich_metadata:rich,industry_links:links,can_preview:false,preview_id:null,cover_id:typeof s.cover_id==="string"?s.cover_id:null,cover_title:str(s.cover_title)||title,
+    rich_metadata:rich,industry_links:links,can_preview:false,preview_id:null,cover_id:typeof s.cover_id==="string"?s.cover_id:null,cover_title:str(s.cover_title)||rawTitle,
     cover_year:s.cover_year||(rich&&rich.year)||(x&&Number.isInteger(x.year)&&x.year>=1920&&x.year<=2049?x.year:null)||null,queue_playing_id:null};
   if(!x)return {...v,state:"EXTERNAL",state_label:"External · "+(app||"another app"),position:0,duration:0,length_label:"",can_play_pause:false,can_stop:false,can_seek:false};
   const paused=x.paused===true,duration=num(x.duration),position=num(x.position),volume=num(x.volume);
@@ -432,6 +432,8 @@ function liveView(s){if(!s||String(s.state||"").toUpperCase()!=="EXTERNAL")retur
   // A buffering receiver or unknown position never advances the displayed clock.
   return {...v,state:paused?"PAUSED":buffering?"BUFFERING":"PLAYING",state_label:"External · "+(paused?"Paused":buffering?"Buffering":"Playing"),
     cast_elapsed:num(x.cast_elapsed),manual_position_explicit:x.manual_position_explicit===true,
+    source_position_known:x.source_position_known===true||x.source_position_known==null&&position!==null,
+    catalogue_runtime:num(x.catalogue_runtime),duration_catalogue_estimate:x.duration_catalogue_estimate===true,
     position:position===null?0:position,duration:duration===null?0:duration,rate:rate!==null&&rate>=0.05&&rate<=4?rate:1,length_label:str(x.duration_label),
     can_play_pause:x.can_pause===true,can_stop:x.can_stop===true,can_seek:x.can_seek===true&&duration!==null&&duration>0,
     volume:volume===null?null:Math.round(Math.min(100,volume))}}
@@ -1769,7 +1771,7 @@ function applyStatus(d){
     monitorText("state",playbackFeedback(s)||(!s.active&&s.preparing?"Preparing playback":s.state_label||"State unavailable"));
     const titleCopy=s.active?(s.title||"Media title unavailable"):s.preparing?"Preparing playback…":"Nothing playing";
     renderNowIdentity(s,titleCopy);
-    const mirrorView=String(s.external_app||"").trim().toLowerCase()==="chrome mirroring",sourceClock=s.external_provenance==="sender",manualClock=s.manual_position_explicit===true;
+    const mirrorView=String(s.external_app||"").trim().toLowerCase()==="chrome mirroring",sourceClock=s.external_provenance==="sender"&&s.source_position_known,manualClock=s.external_provenance!=="sender"&&s.manual_position_explicit===true;
     $("playback").dataset.mirror=mirrorView?"true":"false";
     $("playback").dataset.sourceClock=mirrorView&&(sourceClock||manualClock)?"true":"false";
     {const h=$("idleHint");if(h)h.hidden=!!(s.active||s.preparing)||["OFFLINE","ERROR","UNKNOWN","EXTERNAL"].includes(String(s.state||"").toUpperCase());
@@ -1795,20 +1797,21 @@ function applyStatus(d){
     }
     monitorText("timelineStartLabel",mirrorView?"Cast elapsed":"Start");
     monitorText("timelinePositionLabel",mirrorView?(sourceClock?"Source position":manualClock?"Estimated position":"Position"):"Position");
-    monitorText("timelineDurationLabel",mirrorView?"Film duration":"Length");
+    monitorText("timelineDurationLabel",mirrorView?"Media duration":"Length");
     monitorText("timelineStart",mirrorView?(typeof s.cast_elapsed==="number"?clock(s.cast_elapsed):"—"):(duration>0?"0:00":"—"));
     const seekable=!!s.can_seek&&duration>0;
-    seek.hidden=!seekable;pr.hidden=seekable||(mirrorView&&!sourceClock);
+    seek.hidden=!seekable;pr.hidden=seekable||(mirrorView&&(!(sourceClock||manualClock)||duration<=0));
+    pr.title=mirrorView?(manualClock?"Estimated film position, based on your supplied time; read only.":"Source position; read only on the mirrored TV."):"Playback position relative to a known duration.";
     const seekHelp=$("seekHelp");seekHelp.hidden=seekable||!s.active||mirrorView;
     if(!seekHelp.hidden)monitorText("seekHelp",s.starting?"Seeking opens once the TV or speaker confirms playback.":duration>0?"Position is read-only for this playback session.":s.external_provenance==="mirroring"?"Cast elapsed time; video position is controlled in the source tab.":"Source duration unavailable; seeking is disabled.");
     // Tab mirroring hides the film from the receiver; the companion reports it from the source tab (#4241).
     {const hint=$("sourceTabHint"),mirror=s.external_provenance==="mirroring",paired=s.external_provenance==="sender";
       hint.hidden=!(mirror||paired);
-      if(!hint.hidden){monitorText("sourceTabText",paired?"Title and time come from the tab you shared with SmoothCast Companion.":"Chrome tab mirroring does not tell the TV what is playing.");$("sourceTabLink").hidden=paired}}
+      if(!hint.hidden){monitorText("sourceTabText",paired?"Source time from SmoothCast Companion.":"Share the source tab for its real title and timeline.");$("sourceTabLink").hidden=paired}}
     const estimated=typeof s.length_label==="string"&&s.length_label.endsWith(" (estimated)");
-    const length=duration>0?(estimated?s.length_label:clock(duration)):(typeof s.length_label==="string"&&s.length_label?s.length_label:(s.active?"length not reported":"—"));
+    const length=mirrorView&&duration<=0&&s.catalogue_runtime>0?clock(s.catalogue_runtime)+" (estimated)":mirrorView&&duration<=0?"Unknown":duration>0?(estimated?s.length_label:clock(duration)):(typeof s.length_label==="string"&&s.length_label?s.length_label:(s.active?"length not reported":"—"));
     if(durationText.textContent!==length)durationText.textContent=length;
-    {const why={receiver:"Duration reported by the TV or speaker",provider:"Estimated from matched catalogue metadata",estimate:"Estimated duration",sender:"Duration reported by the paired source tab",live:"Live stream"}[s.external_provenance]||(s.duration_provisional?"Length read from the file; the host confirms it":"");if(durationText.title!==why)durationText.title=why}
+    {const why={receiver:"Duration reported by the TV or speaker",provider:"Estimated from matched catalogue metadata",estimate:"Estimated duration",sender:"Duration reported by the paired source tab",live:"Live stream"}[s.external_provenance]||(s.duration_provisional?"Length read from the file; the host confirms it":"");if(durationText.title!==(s.duration_catalogue_estimate?"Estimated from matched catalogue metadata":why))durationText.title=s.duration_catalogue_estimate?"Estimated from matched catalogue metadata":why}
     trackPlayhead(s);
     if(!editingControls.has("volume")){
       const volume=$("volume"),volumeText=$("volumeText"),value=s.volume||0,label=s.volume==null?"Volume unavailable":`${s.volume}%`;
