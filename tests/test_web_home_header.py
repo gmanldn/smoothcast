@@ -89,12 +89,18 @@ def test_every_page_has_a_visible_home_control_and_the_exact_host_version(server
     page = _Header()
     page.feed(text)
 
-    # Exactly one version badge, rendered by the server, never inside a hidden view.
-    assert len(page.versions) == 1
-    attrs, shown, hidden = page.versions[0]
-    assert shown == version.identity_label()
-    assert attrs["aria-label"] == f"Host version {version.identity_label()}"
-    assert not hidden
+    if 'id="updateBtn"' in text:
+        # The room carries version and build name in the update button, without the commit date.
+        import commit_identity
+        assert f'data-build="{commit_identity.without_date(version.identity_label())}"' in text
+        assert not page.versions
+    else:
+        # Exactly one version badge, rendered by the server, never inside a hidden view.
+        assert len(page.versions) == 1
+        attrs, shown, hidden = page.versions[0]
+        assert shown == version.identity_label()
+        assert attrs["aria-label"] == f"Host version {version.identity_label()}"
+        assert not hidden
 
     # Exactly one Home control, never inside a view that can be hidden, with a text label.
     homes = [h for h in page.home if "home" in (h.get("class") or "")]
@@ -109,7 +115,7 @@ def test_room_home_sits_in_the_sticky_app_bar_and_returns_focus_to_the_top():
     page = portal._page().decode("utf-8")
     bar = page[page.index('<header class="app-bar"'):page.index("</header>")]
     assert 'id="homeButton"' in bar and "<span>Home</span>" in bar
-    assert 'id="scVersion"' in bar
+    assert 'id="updateBtn" data-build=' in bar and 'id="scVersion"' not in bar
     assert 'header.app-bar{position:sticky;top:0' in page
     assert '<p class="site-intro" id="roomTop" tabindex="-1">' in page  # focus target
     script = page[page.index("// #591"):]
@@ -266,7 +272,7 @@ def test_bold_room_masthead_preserves_visible_controls_at_phone_and_desktop_widt
                     assert result["mark"]["width"] >= (40 if width > 760 else 44)
                     assert result["emblem"]["width"] >= (32 if width > 760 else 34)
                     assert result["font"] >= (20 if width > 760 else 18)
-                    assert "homeButton" in result["visible"] and "scVersion" in result["visible"]
+                    assert "homeButton" in result["visible"]
                     assert ("updateBtn" in result["visible"]) == update
                     assert ("barTransfers" in result["visible"]) == transfer
                     assert result["sticky"] >= result["bar"]["height"]

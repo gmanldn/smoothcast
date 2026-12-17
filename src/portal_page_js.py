@@ -4055,7 +4055,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     const expanded=!collapsed,label=expanded?"Collapse navigation rail":"Expand navigation rail";
     toggle.setAttribute("aria-expanded",expanded?"true":"false");
     toggle.setAttribute("aria-label",label);toggle.title=label;
-    const text=toggle.querySelector(".sc-nav-label");if(text)text.textContent=expanded?"Collapse rail":"Expand rail";
+    const text=toggle.querySelector(".sc-nav-label");if(text)text.textContent=expanded?"Collapse":"Expand";
   };
   toggle.addEventListener("click",()=>setCollapsed(dash.getAttribute("data-room-rail-collapsed")!=="true"));
   const viewportChange=()=>setCollapsed(false);

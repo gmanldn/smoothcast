@@ -46,4 +46,15 @@ CSS = r"""/* The tagline is a sibling of the unchanged wordmark/version group. I
  #appBar .site-tagline{color:CanvasText}
  #dashboard :is(#homePanel #homeHeading,#dashboard>nav>a):where(a){color:ButtonText}
 }
+
+/* Masthead: 50% larger logo, then "SmoothCast - Media Engineered" in the rail's green glow. */
+#appBar .brand h1{font-weight:850;letter-spacing:-.04em;color:var(--text);
+  text-shadow:0 0 1px var(--room-glow),0 0 6px var(--room-glow),0 0 14px color-mix(in srgb,var(--room-glow) 55%,transparent)}
+#appBar .site-tagline::before{content:"- ";white-space:pre}
+:root:has(#appBar){--bar-h:92px}
+#appBar .brand .site-mark{width:75px;height:75px}
+#appBar .brand .site-mark svg{width:51px;height:51px}
+@media(max-width:560px){:root:has(#appBar){--bar-h:76px}#appBar .brand .site-mark{width:57px;height:57px}#appBar .brand .site-mark svg{width:42px;height:42px}}
+/* Version and build name ride inside the update button, above its status. */
+#appBar #updateBtn[data-build]:not([data-build=""])::before{content:attr(data-build);display:block;font-size:.67rem;font-weight:500;opacity:.85;margin-bottom:2px}
 """

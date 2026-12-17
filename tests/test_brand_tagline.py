@@ -10,20 +10,21 @@ import ui_tokens
 
 ROOT = Path(__file__).resolve().parents[1]
 TAGLINE = "Media, Automatically"
+MASTHEAD = TAGLINE  # masthead reads "SmoothCast - Media, Automatically"
 
 
 def test_canonical_tagline_in_splash_and_web_room():
     assert smoothcast_assets.TAGLINE == TAGLINE
     assert f"<strong>SmoothCast</strong><span>{TAGLINE}</span>" in portal._HTML
-    assert f'<span class="site-tagline">{TAGLINE}</span>' in portal._HTML
+    assert f'<span class="site-tagline">{MASTHEAD}</span>' in portal._HTML
     page = portal._page().decode("utf-8")
     header = page.split('id="appBar"', 1)[1].split("</header>", 1)[0]
     main = page.split("<main>", 1)[1].split("</main>", 1)[0]
-    assert header.count(f'<span class="site-tagline">{TAGLINE}</span>') == 1
+    assert header.count(f'<span class="site-tagline">{MASTHEAD}</span>') == 1
     assert header.index('<h1>SmoothCast</h1>') < header.index('class="site-tagline"')
-    assert header.index('id="scVersion"') < header.index('class="site-tagline"')
+    assert 'id="scVersion"' not in page and 'data-build=' in header
     assert 'class="site-tagline"' not in main
-    assert TAGLINE not in main
+    assert MASTHEAD not in main
     assert page.count('class="site-tagline"') == 1
     assert "Media Engineered Beautifully - Automatically" not in page
     assert "__SC_TAGLINE__" not in portal._HTML
@@ -88,20 +89,18 @@ def _assert_masthead_and_pane_contract(html):
     doc = _Document(html)
     masthead = doc.one(id="appBar")
     logo = doc.one(id="homeLogo")
-    version = doc.one(id="scVersion")
     taglines = [i for i, node in enumerate(doc.nodes)
                 if "site-tagline" in (node["attrs"].get("class") or "").split()]
     assert len(taglines) == 1, "one persistent tagline"
     tagline = taglines[0]
     node = doc.nodes[tagline]
-    assert node["text"].strip() == TAGLINE, "exact tagline"
+    assert node["text"].strip() == MASTHEAD, "exact tagline"
     assert masthead in doc.ancestors(tagline), "tagline belongs in masthead"
     brand = node["parent"]
     assert brand == doc.nodes[logo]["parent"], "tagline shares logo group"
     siblings = doc.nodes[brand]["children"]
     assert siblings.index(logo) < siblings.index(tagline), "tagline follows logo"
     wordmark = siblings[siblings.index(tagline) - 1]
-    assert version in doc.nodes[wordmark]["children"], "tagline follows version group"
     assert any(doc.nodes[i]["tag"] == "h1" and doc.nodes[i]["text"].strip() == "SmoothCast"
                for i in doc.nodes[wordmark]["children"]), "unchanged wordmark"
     assert "hidden" not in node["attrs"], "visible tagline"
@@ -198,7 +197,7 @@ def test_every_navigation_pane_is_title_first_and_masthead_is_unique(assembled_p
 @pytest.mark.parametrize("mutation", ["duplicate", "misplaced", "pre-title"])
 def test_room_structure_oracle_rejects_regressions(mutation, assembled_page):
     page = assembled_page
-    tagline = f'<span class="site-tagline">{TAGLINE}</span>'
+    tagline = f'<span class="site-tagline">{MASTHEAD}</span>'
     if mutation == "duplicate":
         changed = page.replace(tagline, tagline + tagline, 1)
     elif mutation == "misplaced":

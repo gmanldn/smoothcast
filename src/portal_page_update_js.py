@@ -21,7 +21,7 @@ JS = r"""(function(){
       void load()};
     if(typeof scReloadWhenBack==="function")void scReloadWhenBack(back);else back();
   }
-  function name(text,detail){btn.textContent=text;btn.setAttribute?.("aria-label",detail?text+". "+detail:text)}
+  function name(text,detail){btn.textContent=text;const b=btn.dataset.build,full=detail?text+". "+detail:text;btn.setAttribute?.("aria-label",b?full+". Host version "+b:full)}
   function show(d){
     if(!d||!d.ok){
       // The host drops while it installs: keep saying so (calm), not "unavailable" (#3987).
@@ -45,12 +45,14 @@ JS = r"""(function(){
     // Every branch whose control fires a manual check must acknowledge the click;
     // one shared bounded window keeps the label honest after it ends (#3987).
     const manualChecking=Date.now()<checkShown;
-    const badge=document.getElementById("scVersion"),label=d.display_identity?.label;
+    const label=d.display_identity?.label;
     {const id=d.display_identity||{},ver=typeof id.version==="string"&&id.version?id.version:null,rev=typeof id.revision==="string"&&/^[0-9a-f]{7,40}$/i.test(id.revision)?id.revision.slice(0,7):null;
       window.scNoteRecovery?.({version:ver?(ver.startsWith("v")?ver:"v"+ver):null,build:rev,update:d.state==="restarting"?"restarting":null,
         target_version:typeof d.target_version==="string"&&d.target_version?d.target_version:null,service:d.install?.available===true})}
-    if(badge&&typeof label==="string"&&label.length<=160&&badge.textContent!==label){
-      badge.textContent=label;badge.setAttribute("aria-label","Host version "+label);
+    // Version and codename live inside the update button; the commit date is not shown.
+    if(typeof label==="string"&&label.length<=160){
+      const build=label.replace(/ - (?:\d{4}-\d{2}-\d{2}(?: \d{4}(?:\d{2})?)?|Unknown) - /," - ");
+      if(btn.dataset.build!==build)btn.dataset.build=build;
     }
     const h=d.home;delete btn.dataset.stash;stashFiles=d.can_stash?(d.dirty_files||[]):[];
     if(line){line.hidden=true;line.textContent="";delete line.dataset.tone}

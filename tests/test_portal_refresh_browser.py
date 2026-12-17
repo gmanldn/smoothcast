@@ -253,13 +253,12 @@ def test_confirmed_host_version_advances_in_place_without_reload():
             page.locator("#loginForm button").click()
             expect(page.locator("#dashboard")).to_be_visible()
             page.evaluate("window.dispatchEvent(new Event('online'))")
-            expect(page.locator("#scVersion")).to_have_text("v2.6.511", timeout=20000)
+            expect(page.locator("#updateBtn")).to_have_attribute("data-build", "v2.6.511", timeout=20000)
             page.evaluate("window.__versionRegressionDocument = 'same document'")
             identity.update(version="2.6.529", revision="b" * 40,
                             label="v2.6.529", applied=True)
             page.evaluate("window.dispatchEvent(new Event('online'))")
-            expect(page.locator("#scVersion")).to_have_text("v2.6.529", timeout=20000)
-            expect(page.locator("#scVersion")).to_have_attribute("aria-label", "Host version v2.6.529")
+            expect(page.locator("#updateBtn")).to_have_attribute("data-build", "v2.6.529", timeout=20000)
             assert page.evaluate("window.__versionRegressionDocument") == "same document"
             assert not errors, errors
             context.close()
