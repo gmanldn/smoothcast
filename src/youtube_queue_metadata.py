@@ -60,6 +60,8 @@ class QueueYouTubeMetadata:
                 if facts:
                     row = self.rows.setdefault(video, {})
                     row["facts"] = {**facts, **row.get("facts", {})}
+                    if row["facts"] == facts and {"title", "channel", "duration"} <= facts.keys():
+                        row["seeded_until"] = self.clock() + TTL
                     self.rows.move_to_end(video)
             self._trim()
 
@@ -104,6 +106,25 @@ class QueueYouTubeMetadata:
                 if self.pending == marker:
                     self.pending = None
 
+    def _seed_is_fresh(self, video):
+        with self.lock:
+            return self.rows.get(video, {}).get("seeded_until", 0) > self.clock()
+
+    def _publish_facts(self, video, facts, cancelled):
+        """Expose verified text without waiting for optional image I/O."""
+        if not facts:
+            return
+        with self.lock:
+            if cancelled():
+                return
+            row = self.rows.setdefault(video, {})
+            previous = row.get("facts", {})
+            merged = {**previous, **facts}
+            if merged == previous:
+                return
+            row["facts"] = merged
+        self.changed()
+
     def _work(self, marker, provider):
         video, epoch, _token = marker
 
@@ -114,13 +135,14 @@ class QueueYouTubeMetadata:
 
         facts, art = {}, None
         try:
-            if not cancelled():
+            if not cancelled() and not self._seed_is_fresh(video):
                 resolver = getattr(provider, "youtube_metadata", None)
                 if callable(resolver):
                     try:
                         facts = clean(video, resolver(video, cancelled))
                     except Exception:  # noqa: BLE001 - optional display lookup never prevents artwork
                         facts = {}
+                self._publish_facts(video, facts, cancelled)
             if not cancelled():
                 with self.lock:
                     existing = self.rows.get(video, {}).get("art")
@@ -135,7 +157,6 @@ class QueueYouTubeMetadata:
             with self.lock:
                 if not cancelled():
                     row = self.rows.setdefault(video, {})
-                    row["facts"] = {**row.get("facts", {}), **facts}
                     if art is not None and row.get("art") != art:
                         row["art"], row["thumbnail"] = art, secrets.token_hex(8)
                     row["retry"] = self.clock() + (TTL if row.get("facts", {}).get("duration")
