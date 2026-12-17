@@ -34,6 +34,10 @@ not that the receiver applied the command. A missing confirmation remains
 uncertain. Receiver status is not polled automatically, so traces whose
 handlers don't observe a later matching state remain ACK-only.
 
+Guest uploads add `upload_cast_lane`, `upload_queue_requested` or `upload_lane_busy`
+(the Play now lane was held) on creation, and `early_cast_declined` when the growing-file
+cast did not start. No guest, file or receiver detail is recorded.
+
 The portal context is propagated through GTK idle callbacks and bounded async
 workers. Legacy Up Next queue edits and replays also carry one trace; guest
 identifiers are not exported. Do not interpret a local HTTP command receipt
