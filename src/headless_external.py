@@ -233,6 +233,9 @@ class ExternalPlayback:
 
     def _reset(self) -> None:
         self._sender.revoke()
+        self._sender_catalogue_key = None
+        self._sender_catalogue_record = None
+        self._sender_catalogue_retry_at = 0.0
         self._manual: dict | None = None
         self._info: dict | None = None
         self._receiver = ""
@@ -304,9 +307,59 @@ class ExternalPlayback:
         with self._lock:
             key = sender_metadata.mirror_key(self._receiver, self._info)
             accepted = self._sender.accept(token, key, sequence, payload)
-        if accepted and self.on_change is not None:
-            self.on_change()
+        if accepted:
+            self._schedule_sender_catalogue(token)
+            if self.on_change is not None:
+                self.on_change()
         return accepted
+
+    def _sender_catalogue_identity(self):
+        """Current consented source identity; never infer it from the receiver name."""
+        key = sender_metadata.mirror_key(self._receiver, self._info)
+        source = self._sender.view(key)
+        query = playback_state.external_title_query({"title": source["title"]}) if source else None
+        return key, query
+
+    def _sender_catalogue_enabled(self):
+        from settings import ExternalLookupSettings
+        return ExternalLookupSettings.from_config(self.cfg() or {}).title
+
+    def _schedule_sender_catalogue(self, token):
+        with self._lock:
+            key, query = self._sender_catalogue_identity()
+            if not query or not self._sender_catalogue_enabled() or not self._sender.owns(token):
+                return
+            identity = (token, key, query)
+            if (identity == self._sender_catalogue_key
+                    and (self._sender_catalogue_record or self._clock() < self._sender_catalogue_retry_at)):
+                return
+            self._sender_catalogue_key = identity
+            self._sender_catalogue_record = None
+            self._sender_catalogue_retry_at = self._clock() + 60
+
+        def cancelled():
+            with self._lock:
+                return (self._sender_catalogue_key != identity or not self._sender.owns(token)
+                        or self._sender_catalogue_identity() != (key, query)
+                        or not self._sender_catalogue_enabled())
+
+        result = [None]
+
+        def work():
+            if not cancelled():
+                from external_metadata_cache import clean_record
+                from link_acquisition import catalogue_title_metadata
+                result[0] = clean_record(catalogue_title_metadata(query, cancelled, provider=self.provider()))
+
+        def done():
+            with self._lock:
+                if cancelled():
+                    return
+                self._sender_catalogue_record = result[0]
+            if result[0] and self.on_change is not None:
+                self.on_change()
+
+        self._submit(work, done=done)
 
     def sender_session(self) -> str | None:
         """Opaque fingerprint of the mirror session a sender may pair with, else None."""
@@ -663,7 +716,16 @@ class ExternalPlayback:
                             duration_label=(playback_state.external_length_label({"duration": duration})
                                             if duration else "Source length unknown"),
                             duration_provenance="sender", paused=source["paused"],
-                            buffering=False, rate=source["rate"], can_seek=False)
+                            buffering=False, rate=source["rate"], can_seek=False,
+                            rich_metadata=None, year=None, industry_links=[], identified=False)
+                # Catalogue metadata may enrich a source, never its clock or transport.
+                sender_key = self._sender_catalogue_key
+                if (sender_key and self._sender.owns(sender_key[0])
+                        and self._sender_catalogue_identity() == sender_key[1:]
+                        and self._sender_catalogue_enabled() and self._sender_catalogue_record):
+                    record = self._sender_catalogue_record
+                    view.update(rich_metadata=dict(record), year=record.get("year"),
+                                artwork=record.get("artwork"), identified=True)
             manual = self._manual if source is None else None
             if manual is not None:
                 view.update(title=manual["title"], catalogue_identity=manual["query"], identified=True,
