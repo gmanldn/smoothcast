@@ -202,3 +202,26 @@ def test_compact_queue_spacing_uses_the_existing_four_pixel_token():
     assert "padding:var(--sc-space-xs) var(--sc-space-xs)" in css
     assert "gap:var(--sc-space-xs) var(--sc-space-sm)" in css
     assert "min-width:44px;min-height:44px" in css
+
+
+@pytest.mark.parametrize("method, path, expected", [
+    ("GET", "/api/link-jobs/thumbnail?id=private&v=token", "media"),
+    ("HEAD", "/api/link-jobs/thumbnail?id=private", "media"),
+    ("GET", "/api/link-jobs/watch?id=private", "action"),
+    ("POST", "/api/link-jobs/playback", "action"),
+    ("POST", "/api/link-jobs/thumbnail", "other"),
+    ("GET", "/api/link-jobs/playback", "other"),
+    ("GET", "/api/link-jobs/watch/private", "other"),
+])
+def test_native_youtube_routes_have_bounded_private_metric_labels(method, path, expected):
+    import portal_route_label as labels
+    import portal_routing
+    import latency_stats
+
+    assert labels.classify(method, path) == expected
+    stats = latency_stats.Stats()
+    labels.record(stats, "portal.request", method, path, 1)
+    assert set(stats.snapshot()["metrics"]) == {"portal.request", "portal.request." + expected}
+    assert len(labels.LABELS) <= 8
+    assert all(labels.classify(r.method, r.path + ("x" if r.prefix else "")) != "other"
+               for r in portal_routing.ROUTES)
