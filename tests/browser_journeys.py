@@ -30,6 +30,7 @@ import portal_host_receivers
 import portal_uploads
 from cast_portal_queue import PortalQueueMixin, playing_queue_id, up_next_title
 from portal_errors import PortalRequestError
+from room_events import store_for
 from test_portal import PortalRig
 
 OPT_IN_ENV = "SMOOTHCAST_BROWSER_SMOKE"  # the existing browser-smoke opt-in
@@ -93,6 +94,7 @@ class RoomHost(PortalQueueMixin):
         self.actions: list[str] = []
         self._lock = threading.RLock()
         self._revision = 0
+        self._queue_command_seq = 0
         # The window's media-generation fence, as cast_portal.py builds it.
         self.fence = portal_commands.CommandFence(generation=lambda: (self.now_playing,))
         self.receivers = JourneyReceivers(self)
@@ -110,9 +112,17 @@ class RoomHost(PortalQueueMixin):
         self._changed()
         return True
 
-    def _enqueue(self, paths: list[str]) -> None:
-        self.queue.extend(path for path in paths if path not in self.queue)
-        self._changed()
+    def _enqueue(self, paths: list[str], *, position: int | None = None,
+                 expected_revision: int | None = None) -> None:
+        # Use the same ordered event store as the portal queue authority.
+        # Only receiver/desktop side effects are fake, not revision or placement.
+        self._queue_command_seq += 1
+        store = store_for(self)
+        args = (paths,) if position is None else (paths, position)
+        kind = "add" if position is None else "add_at"
+        if store.submit(f"journey-enqueue-{self._queue_command_seq}", kind, *args,
+                        expected_revision=expected_revision):
+            self._changed()
 
     def clear_queue(self, expected_revision: int | None = None):
         self.queue = [path for path in self.queue if path == self.now_playing]

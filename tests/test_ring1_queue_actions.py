@@ -280,9 +280,11 @@ LIFETIME = r"""
     poll([{...a,stage:"downloading",can_cancel:true,can_retry:false,can_remove:false},b]);
     const first=row(a.id),second=row(b.id),[retry,remove]=controls(a.id);
     const initial=[visible(a.id),visible(b.id)];
+    const initialOrder=queue.children.map(n=>n.dataset.incomingId);
     poll([b,a]);
     const failed=[visible(a.id),visible(b.id)];
-    const reordered=queue.children[0]===second&&queue.children[1]===first
+    const failedOrder=queue.children.map(n=>n.dataset.incomingId);
+    const preserved=first===row(a.id)&&second===row(b.id)
       &&controls(a.id)[0]===retry&&controls(a.id)[1]===remove;
     poll([b,{...a,can_retry:false,can_remove:false}]);
     const denied=visible(a.id);
@@ -305,8 +307,8 @@ LIFETIME = r"""
     const rebuilt=[visible(a.id),visible(b.id)];
     const fresh=first!==row(a.id)&&second!==row(b.id)
       &&[...controls(a.id),...controls(b.id)].every(n=>!n.disabled);
-    output.push({initial,failed,reordered,denied,hiddenCannotPost,recovered,stable,
-      enabled,routes,supersededGone,cleared,rebuilt,fresh});
+    output.push({initial,initialOrder,failed,failedOrder,preserved,denied,hiddenCannotPost,recovered,stable,
+      enabled,routes,supersededGone,cleared,rebuilt,fresh,rebuiltOrder:queue.children.map(n=>n.dataset.incomingId)});
   }
   console.log(JSON.stringify(output));
 })().catch(error=>{console.error(error);process.exitCode=1});
@@ -316,19 +318,46 @@ LIFETIME = r"""
 def test_queue_actions_survive_state_authority_reorder_and_reconstruction():
     cases, expected = [], []
     both = ["Retry", "Remove"]
-    for first, second in [("youtube", "magnet"), ("magnet", "youtube")]:
+    for first, second in [("youtube", "magnet"), ("magnet", "youtube"),
+                          ("magnet", "magnet"), ("youtube", "youtube")]:
         a = {"id": "a" * 24, "kind": first, "title": "Same title", "stage": "failed",
              "can_retry": True, "can_remove": True, "can_cancel": False}
         b = {**a, "id": "b" * 24, "kind": second}
         cases.append([a, b])
+        # Explicit owner policy (#7788): pending YouTube is at the tail.
+        # Within each source class, status order still determines row order.
+        a_id, b_id = "j" + a["id"], "j" + b["id"]
+        initial_order = [b_id, a_id] if first == "youtube" and second == "magnet" else [a_id, b_id]
+        failed_order = [a_id, b_id] if first == "magnet" and second == "youtube" else [b_id, a_id]
         expected.append({
-            "initial": [["Cancel"], both], "failed": [both, both], "reordered": True,
+            "initial": [["Cancel"], both], "initialOrder": initial_order,
+            "failed": [both, both], "failedOrder": failed_order, "preserved": True,
             "denied": [], "hiddenCannotPost": True, "recovered": both, "stable": True,
             "enabled": True, "routes": [["/api/link-jobs/retry", {"id": b["id"]}],
                                        ["/api/link-jobs/remove", {"id": a["id"]}]],
             "supersededGone": True, "cleared": True, "rebuilt": [both, both], "fresh": True,
+            "rebuiltOrder": initial_order,
         })
     assert _run_client(LIFETIME, cases) == expected
+
+
+def test_journey_host_enqueue_uses_live_revision_and_ordered_queue_store():
+    from browser_journeys import RoomHost
+
+    host = RoomHost(["playing.mkv", "following.mkv"])
+    host.now_playing = "playing.mkv"
+    revision = host._portal_observe_queue()
+    host._enqueue(["verified.mkv"], position=1, expected_revision=revision)
+    assert host.queue == ["playing.mkv", "verified.mkv", "following.mkv"]
+    assert host._portal_observe_queue() == revision + 1
+    host._enqueue(["stale.mkv"], position=1, expected_revision=revision)
+    assert host.queue == ["playing.mkv", "verified.mkv", "following.mkv"]
+    host._enqueue(["verified.mkv"], position=0, expected_revision=revision + 1)
+    assert host._portal_observe_queue() == revision + 1
+    host._enqueue(["append.mkv"])
+    assert host.queue == ["playing.mkv", "verified.mkv", "following.mkv", "append.mkv"]
+    assert host._portal_observe_queue() == revision + 2
+    assert host.now_playing == "playing.mkv"
 
 
 # Exercise the real transport as well as the renderer: mocking post() itself
