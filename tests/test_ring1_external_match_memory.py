@@ -57,3 +57,21 @@ def test_memory_drops_non_catalogue_artwork():
     store = ConfirmedMatches()
     assert store.remember("Heaven Can Wait", {**FILM, "artwork": "http://127.0.0.1/private"}, "cast-a", 0)
     assert store.find("Heaven Can Wait")["artwork"] is None
+
+
+def test_room_reset_does_not_advance_generation_if_private_file_cannot_be_removed(tmp_path, monkeypatch):
+    import pytest
+    from pathlib import Path
+
+    path = tmp_path / "private" / "confirmed.json"
+    store = ConfirmedMatches(path)
+    assert store.remember("Heaven Can Wait", FILM, "cast-a", 0)
+
+    def denied(*_args, **_kwargs):
+        raise PermissionError("fixture")
+
+    monkeypatch.setattr(Path, "unlink", denied)
+    with pytest.raises(PermissionError):
+        store.reset()
+    assert store.generation() == 0
+    assert store.find("Heaven Can Wait")
