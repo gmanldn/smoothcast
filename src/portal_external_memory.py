@@ -29,6 +29,16 @@ def alias(text):
     return hashlib.sha256(json.dumps(normalized, ensure_ascii=True).encode()).hexdigest()
 
 
+def _qualified_text(query):
+    if not isinstance(query, tuple) or len(query) != 4:
+        return None
+    kind, name, first, second = query
+    from media_identity import identity_key
+    if identity_key(query=query) is None:
+        return None
+    return f"{name} {first}" if kind == "film" else f"{name} S{first:02d}E{second:02d}"
+
+
 def _record(row):
     """Store only catalogue facts and a validated public catalogue identity."""
     if not isinstance(row, dict):
@@ -132,6 +142,12 @@ class ConfirmedMatches:
             row = self._rows.get(key)
             return dict(row) if row else None
 
+    def find_qualified(self, query):
+        """Only an independently year/episode-qualified source can auto-reuse a choice."""
+        with self.lock:
+            row = self.find(_qualified_text(query))
+            return (row, self.epoch) if row and row.get("query") == query else (None, self.epoch)
+
     def remember(self, text, candidate, session, epoch):
         key, row = alias(text), _record(candidate)
         if key is None or row is None:
@@ -140,9 +156,14 @@ class ConfirmedMatches:
             if epoch != self.epoch:
                 return False
             self._load()
-            self._rows[key] = row
-            self._rows.move_to_end(key)
-            self._active = (session, key)
+            keys = {key}
+            qualified = alias(_qualified_text(row["query"]))
+            if qualified:
+                keys.add(qualified)
+            for item in sorted(keys):
+                self._rows[item] = row
+                self._rows.move_to_end(item)
+            self._active = (session, keys)
             while len(self._rows) > LIMIT:
                 self._rows.popitem(last=False)
             self._save()
@@ -152,7 +173,8 @@ class ConfirmedMatches:
         with self.lock:
             if self._active is None or self._active[0] != session:
                 return
-            self._rows.pop(self._active[1], None)
+            for key in self._active[1]:
+                self._rows.pop(key, None)
             self._active = None
             self._save()
 
