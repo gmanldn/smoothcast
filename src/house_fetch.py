@@ -19,6 +19,7 @@ from typing import Callable
 
 import fingerprint
 import egress
+import pending_copies
 import store
 
 CHUNK = 1024 * 1024
@@ -205,7 +206,7 @@ def evict(dest_dir: Path, budget_bytes: int, keep: set[str] | None = None) -> li
     except OSError:
         return []
     for path in listing:
-        if path.name.endswith(".part"):
+        if path.name.endswith(".part") or pending_copies.owns_file(path.name):
             continue
         try:
             info = path.lstat()      # a link is never a cache file: do not count or follow its target

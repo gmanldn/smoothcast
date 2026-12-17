@@ -415,3 +415,50 @@ def test_pending_copy_journal_isolates_malformed_rows_and_bounds_clock_skew(tmp_
     ]
     path.write_text("[" * 2000 + "]" * 2000, encoding="utf-8")
     assert pending_copies.load(tmp_path, now=now) == []
+
+
+def test_mesh_eviction_preserves_pending_intents_at_tight_and_zero_budget(tmp_path):
+    import house_fetch
+    import pending_copies
+
+    key = "qh:" + "a" * 32
+    pending_copies.add(tmp_path, key, "next", "Alex")
+    journal = tmp_path / pending_copies.NAME
+    before = journal.read_bytes()
+    media = tmp_path / ("b" * 32 + ".mkv")
+    media.write_bytes(b"x" * 64)
+    partial = tmp_path / ("a" * 32 + ".mkv.part")
+    partial.write_bytes(b"unfinished")
+    assert house_fetch.evict(tmp_path, 64) == []
+    assert journal.read_bytes() == before and media.exists()
+    assert house_fetch.evict(tmp_path, 0) == [media.name]
+    assert pending_copies.load(tmp_path)[0]["key"] == key
+    assert journal.read_bytes() == before and partial.read_bytes() == b"unfinished"
+
+
+def test_mesh_eviction_cannot_delete_an_inflight_journal_atomic_write(tmp_path, monkeypatch):
+    import house_fetch
+    import pending_copies
+    import store
+
+    first, second = "qh:" + "a" * 32, "qh:" + "b" * 32
+    pending_copies.add(tmp_path, first, "next", "Alex")
+    media = tmp_path / ("c" * 32 + ".mkv")
+    media.write_bytes(b"cache")
+    journal = tmp_path / pending_copies.NAME
+    real_replace = store.replace_bytes
+    removed = []
+
+    def during_publish(path, payload, **kwargs):
+        def trim():
+            removed.extend(house_fetch.evict(tmp_path, 0))
+            assert journal.exists()
+            assert len(list(tmp_path.glob(f".{journal.name}-*.tmp"))) == 1
+
+        real_replace(path, payload, before_replace=trim, **kwargs)
+
+    monkeypatch.setattr(store, "replace_bytes", during_publish)
+    pending_copies.add(tmp_path, second, "append", "Sam")
+    assert removed == [media.name]
+    assert [row["key"] for row in pending_copies.load(tmp_path)] == [first, second]
+    assert not list(tmp_path.glob(f".{journal.name}-*.tmp"))

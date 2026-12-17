@@ -22,6 +22,11 @@ _PLACEMENTS = {"append", "next", "now"}
 _MUTATIONS = threading.Lock()
 
 
+def owns_file(name: str) -> bool:
+    """Recovery control files are not evictable media, including atomic staging."""
+    return name == NAME or (name.startswith(f".{NAME}-") and name.endswith(".tmp"))
+
+
 def _file(directory: object) -> Path | None:
     return Path(directory) / NAME if directory else None
 
