@@ -512,11 +512,8 @@ CSS += r"""
 @media(forced-colors:active){#dashboard nav a{text-shadow:none;color:CanvasText}}
 """
 
-# Final queue layer retains the exact owner-approved cascade order.
-CSS += QUEUE_FINISH_CSS
-
-# Compact single-row scrubber (#7892): elapsed | bar | length. Start stays visible (R1) as a muted figure; the
-# small labels stay available to assistive technology.
+# Compact single-row scrubber (#7892): start | elapsed | bar | length. Start stays visible (R1) as a
+# muted figure; the small labels stay available to assistive technology.
 CSS += r"""
 #playback .np-timeline{display:grid;grid-template-columns:auto auto minmax(0,1fr) auto;column-gap:var(--sc-space-sm);align-items:center;min-height:44px}
 #playback .np-timeline>*{grid-column:1/-1}
@@ -529,3 +526,6 @@ CSS += r"""
 #playback .np-timeline>:is(#progress,#seek){grid-column:3;grid-row:1;width:100%;margin:0;min-width:0}
 #playback .np-timeline>:is(#progress,#seek)[hidden]{display:none}
 """
+
+# Final queue layer retains the exact owner-approved cascade order.
+CSS += QUEUE_FINISH_CSS
