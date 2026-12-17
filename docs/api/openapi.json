@@ -1195,7 +1195,9 @@
         "responses": {
           "200": {
             "content": {
-              "image/jpeg": {}
+              "image/jpeg": {},
+              "image/png": {},
+              "image/webp": {}
             },
             "description": "Success"
           },
