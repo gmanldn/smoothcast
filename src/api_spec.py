@@ -210,8 +210,11 @@ PATHS: dict[str, dict] = {
     "/companion/smoothcast-companion.zip": {"get": _op(
         "The SmoothCast Companion browser extension, unpacked", auth=False,
         content="application/zip", tag="companion")},
-    "/api/external/artwork": {"get": _op("Candidate artwork for the current search receipt",
-                                          params=[_p("token", required=True)], content="image/jpeg")},
+    "/api/external/artwork": {"get": {
+        **_op("Candidate artwork for the current search receipt", params=[_p("token", required=True)],
+              content="image/jpeg"),
+        "responses": {"200": {"description": "Success", "content": {
+            "image/jpeg": {}, "image/png": {}, "image/webp": {}}}, "4XX": ERR}}},
     "/api/external/identify": {"post": _op(
         "Search film and TV catalogues for a typed title of the unrecognised stream now playing",
         csrf=True, method_body="ExternalIdentify")},
