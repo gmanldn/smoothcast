@@ -528,7 +528,6 @@ CSS += r"""
 """
 
 # Final queue layer retains the exact owner-approved cascade order.
-CSS += QUEUE_FINISH_CSS
 
 # Compact external tab identity (#7896), without changing the ordinary media layout.
 CSS += r"""
@@ -544,3 +543,5 @@ CSS += r"""
 #playback[data-mirror="true"][data-source-clock="false"] .np-time-labels{grid-template-columns:repeat(2,minmax(0,1fr))}
 #playback[data-mirror="true"][data-source-clock="false"] .np-time-labels>span:nth-child(2){display:none}
 """
+
+CSS += QUEUE_FINISH_CSS
