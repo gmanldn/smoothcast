@@ -152,8 +152,9 @@ def _get(fetch, url):
 def _films(name, year, fetch, cancelled) -> list[tuple[float, dict]]:
     wanted, found = _normal(name), {}
     params = {"term": name, "media": "movie", "entity": "movie", "limit": 50}
-    # An exact work can be absent from the default storefront; a bare title never uses a regional retry.
-    for country in ((None, "GB") if year is not None else (None,)):
+    # A bare title can also be absent from the default storefront. Try the
+    # allowlisted GB store when the default has no exact requested edition.
+    for country in (None, "GB"):
         if cancelled():
             break
         if country:
@@ -195,8 +196,10 @@ def _films(name, year, fetch, cancelled) -> list[tuple[float, dict]]:
                 if prior["runtime"] is None and entry["runtime"]:
                     entry["ambiguous"] = prior.get("ambiguous", False)
                     found[key] = (score - order * 0.001, entry)
-        if any(score >= 1.0 for score, _ in found.values()):
-            break  # an exact title needs no second storefront
+        if any(_normal(entry["title"]) == wanted
+               and (year is None or entry["year"] == year)
+               for _, entry in found.values()):
+            break  # an exact requested edition needs no second storefront
     return list(found.values())
 
 

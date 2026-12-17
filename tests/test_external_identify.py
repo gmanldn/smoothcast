@@ -232,3 +232,128 @@ def test_live_box_asks_proposes_and_applies_the_confirmed_film(journey):  # noqa
     expect(live.locator("#identifyDone")).to_be_hidden()
     assert live.evaluate("window.identifyJourney === document.querySelector('#playback')")  # no reload
     assert not room.actions  # and no receiver command
+
+
+def test_bare_title_retries_gb_when_default_storefront_has_no_exact_match():
+    calls = []
+
+    def regional(url):
+        catalogue_https.endpoint(url)
+        calls.append(url)
+        if "api.tvmaze.com" in url:
+            return []
+        if "country=GB" in url:
+            return {"results": [
+                {"kind": "feature-movie", "trackName": "Heaven Can Wait",
+                 "trackId": 101, "releaseDate": "1978-06-28", "trackTimeMillis": 6060000},
+                {"kind": "feature-movie", "trackName": "Heaven Can Wait",
+                 "trackId": 102, "releaseDate": "1943-08-11", "trackTimeMillis": 6720000},
+            ]}
+        return {"results": []}
+
+    found = external_identify.candidates("heaven can wait", regional)
+    assert {row["year"] for row in found} == {1943, 1978}
+    assert len(calls) == 3
+    assert external_identify.candidates("Heaven Can Wait 1943", regional)[0]["year"] == 1943
+
+
+def test_default_storefront_exact_match_avoids_unnecessary_retry():
+    calls = []
+
+    def observed(url):
+        calls.append(url)
+        return catalogue(url)
+
+    assert external_identify.candidates("Field of Dreams", observed)[0]["year"] == 1989
+    assert not any("country=GB" in url for url in calls)
+
+
+def test_unavailable_catalogue_is_not_a_no_match_and_invalidates_previous_choices(room, monkeypatch):  # noqa: F811
+    import portal_external_identify
+
+    server = room.rig.server
+    server.request_limiter.retry_after = lambda *_args: 0.0
+    _, joined, cookie = login(room.rig)
+    csrf = joined["csrf"]
+    room.model.observe("Living Room TV", MIRROR, ours=False)
+    monkeypatch.setattr(portal_external_identify, "_fetcher", lambda *_: catalogue)
+    assert _call(room, "/api/external/identify", {"query": "Field of Dreams"}, cookie, csrf)[0] == 200
+
+    def offline(_url):
+        raise OSError("simulated offline")
+
+    monkeypatch.setattr(portal_external_identify, "_fetcher", lambda *_: offline)
+    status, data = _call(room, "/api/external/identify", {"query": "Heaven Can Wait"}, cookie, csrf)
+    assert (status, data["code"]) == (503, "portal.external_lookup_unavailable")
+    assert _call(room, "/api/external/confirm", {"choice": 0}, cookie, csrf)[0] == 409
+    assert room.model.snapshot()["title"] == "Title unavailable"
+
+    monkeypatch.setattr(portal_external_identify, "_fetcher",
+                        lambda *_: lambda url: {"results": []} if "itunes.apple.com" in url else [])
+    status, data = _call(room, "/api/external/identify", {"query": "No such title"}, cookie, csrf)
+    assert (status, data["code"]) == (404, "portal.external_no_match")
+
+
+
+def test_mirror_card_shrinks_art_and_displays_all_ranked_matches(journey):  # noqa: F811
+    from playwright.sync_api import expect
+    live, room = journey.live, journey.room  # noqa: F811
+    room.rig.server.external_identify_search = lambda text: external_identify.candidates(text, catalogue)
+    room.model.observe("Living Room TV", MIRROR, ours=False)
+    live.evaluate("refresh()")
+    expect(live.locator("#playback")).to_have_attribute("data-mirror", "true")
+    assert live.locator("#livePoster").evaluate("(e) => e.getBoundingClientRect().width") <= 89
+    live.locator("#identifyTitle").fill("Field of Dreams")
+    live.locator("#identifyTitle").press("Enter")
+    matches = live.locator("#identifyChoices button")
+    expect(matches).to_have_count(2)
+    expect(matches.nth(0)).to_contain_text("Field of Dreams (1989)")
+    expect(matches.nth(1)).to_contain_text("Field of Dreams 2: Lockout (2011)")
+    matches.nth(1).click()
+    expect(matches.nth(1)).to_have_attribute("aria-pressed", "true")
+    expect(live.locator("#identifyLabel")).to_have_text("Movie: Field of Dreams 2: Lockout (2011)?")
+    live.locator("#identifyYes").click()
+    expect(live.locator("#title")).to_have_text("Field of Dreams 2: Lockout")
+    assert not room.actions
+    room.model.observe("Living Room TV", {"player_state": "PLAYING", "title": "Different film",
+                        "display_name": "Default Media Receiver", "media_session_id": 2}, ours=False)
+    live.evaluate("refresh()")
+    expect(live.locator("#playback")).to_have_attribute("data-mirror", "false")
+
+
+
+def test_mirror_cast_elapsed_is_independent_of_confirmed_source_position():
+    now = [100.0]
+    model = _model(now)
+    assert model.snapshot()["cast_elapsed"] == 409
+    session = model.identity_session()
+    assert model.confirm_identity(session, "Field of Dreams", None, 6412.0, position=3750)
+    view = model.snapshot()
+    assert view["cast_elapsed"] == 409 and view["position"] == 3750
+    assert view["manual_position_explicit"] is True
+    now[0] += 5
+    view = model.snapshot()
+    assert view["cast_elapsed"] == 414 and view["position"] == 3755
+    assert model.confirm_identity(session, "Field of Dreams", None, 6412.0)
+    assert model.snapshot()["manual_position_explicit"] is False
+    model.observe("Living Room TV", {**MIRROR, "receiver_session_id": "session-b"}, ours=False)
+    assert not model.snapshot().get("manual_position_explicit")
+
+
+def test_opaque_mirror_clock_labels_do_not_claim_film_position(journey):  # noqa: F811
+    from playwright.sync_api import expect
+    live, room = journey.live, journey.room  # noqa: F811
+    room.model.observe("Living Room TV", MIRROR, ours=False)
+    live.evaluate("refresh()")
+    expect(live.locator("#timelineStartLabel")).to_have_text("Cast elapsed")
+    expect(live.locator("#timelineDurationLabel")).to_have_text("Film duration")
+    expect(live.locator("#elapsed")).to_be_hidden()
+    expect(live.locator("#progress")).to_be_hidden()
+    session = room.model.identity_session()
+    assert room.model.confirm_identity(session, "Field of Dreams", None, 6412.0, position=3750)
+    live.evaluate("refresh()")
+    expect(live.locator("#timelinePositionLabel")).to_have_text("Estimated position")
+    expect(live.locator("#elapsed")).to_be_visible()
+    expect(live.locator("#progress")).to_be_hidden()
+    assert not room.actions
+
