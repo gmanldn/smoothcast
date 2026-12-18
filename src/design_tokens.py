@@ -123,6 +123,9 @@ _MASTHEAD = {"brand_mark_from": "#153B65", "brand_mark_to": "#102237",
              "brand_mark_edge": "#387CBA", "brand_mark_glow": "#2764F526"}
 # Inviting entry actions use a fixed brand pair, independent of user accent.
 _ROOM_GLOW = {"dark": "#6FE08F", "light": "#1F9A4F"}
+# The splash remains cinematic in both schemes. Rebrand these semantic roles
+# independently of user accent and ordinary pane-title glow.
+_CINEMATIC.update(scene_wordmark=_ROOM_GLOW["dark"], scene_wordmark_halo=DARK["entry_outline"])
 _ENTRY_ACTION = {"entry_fill": "#B4DE9C", "entry_fill_end": "#93C985",
                  "entry_text": "#102128"}
 for _palette in (DARK, LIGHT):
@@ -155,6 +158,8 @@ FORCED = {
     "scene_muted": "CanvasText",
     "scene_ink": "Canvas",
     "scene_glow": "Highlight",
+    "scene_wordmark": "CanvasText",
+    "scene_wordmark_halo": "Canvas",
     "scene_track": "ButtonBorder",
     "scene_accent": "Highlight",
     "scene_accent_end": "Highlight",
