@@ -1356,3 +1356,64 @@ console.log("ok");
                             check=False, timeout=15)
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "ok"
+
+
+def test_smartfind_starts_both_provider_requests_without_waiting_for_local_or_other_provider():
+    """Use actual submit/listener/drain prefixes with unresolved network promises."""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js unavailable; SmartFind fan-out unverified")
+    def excerpt(start, end, offset=0):
+        pos = JS.index(start, offset)
+        return JS[pos:JS.index(end, pos)]
+
+    submit = excerpt("  function submitFind(){", "  if(form)form.addEventListener")
+    yt = JS.index('const input=$("findInput"),search=$("youtubeSearch")')
+    mag = JS.index('const input=$("findInput"),button=$("magnetSearch")')
+    youtube_request = excerpt("  function request(){", "  async function drain(){", yt)
+    magnet_request = excerpt("  function request(){", "  const groupOpen=", mag)
+    yt_listeners = excerpt('  search.addEventListener("click",()=>request());', "\n})();", yt)
+    mag_listeners = excerpt('  input.addEventListener("input",invalidate);', "\n})();", mag)
+    harness = r"""
+const assert=require("node:assert/strict"),events=[],calls=[],listeners={};
+let csrf="paired",youtubeSearchBusy=false;
+const linkCapabilities={youtube_search:true,magnet_search:true};
+const input={value:"Example title",focus(){},addEventListener(type,fn){(listeners[type]??=[]).push(fn)},
+  dispatchEvent(e){events.push(e.type);for(const fn of listeners[e.type]||[])fn(e)}};
+const button=input,search=input,panel={},status={},out={replaceChildren(){}};
+const $=()=>({textContent:"Unavailable"});
+function run(){calls.push("local");return new Promise(()=>{})}
+function initYoutube(){
+  let generation=0,pending=null;
+  function invalidate(){generation++;pending=null}
+  input.addEventListener("sc-find-submit",invalidate);
+  function drain(){if(!pending)return;calls.push("youtube:"+pending.q);return new Promise(()=>{})}
+"""
+    middle = r"""
+}
+function initMagnets(){
+  let generation=0,pending=null,busy=false,shownQuery="";
+  function invalidate(){generation++;pending=null}
+  function forget(){}
+  function drain(){if(!pending)return;calls.push("magnets:"+pending.q);return new Promise(()=>{})}
+"""
+    checks = r"""
+}
+initYoutube();initMagnets();
+assert.deepEqual(calls,[]);
+submitFind();assert.deepEqual(calls,["youtube:Example title","magnets:Example title","local"]);
+calls.length=0;input.value="Another title";submitFind();
+assert.deepEqual(calls,["youtube:Another title","magnets:Another title","local"]);
+calls.length=0;linkCapabilities.youtube_search=false;submitFind();
+assert.deepEqual(calls,["magnets:Another title","local"]);
+calls.length=0;input.value="artist:local";submitFind();
+assert.deepEqual(calls,["local"]);
+calls.length=0;input.value="Example title";csrf="";submitFind();
+assert.deepEqual(calls,["local"]);
+console.log("ok");
+"""
+    result = subprocess.run([node, "-"], input=submit + harness + youtube_request + yt_listeners
+                            + middle + magnet_request + mag_listeners + checks,
+                            text=True, capture_output=True, check=False, timeout=15)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "ok"

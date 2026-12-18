@@ -3572,7 +3572,6 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
   const empty=$("findEmpty"),reset=$("findReset");
   if(!input||!out||!status)return;
   let timer=null,source=null,controller=null,searchGeneration=0;
-  let localHit=false,localReceived=false;
   const clock=s=>{s=Math.round(Number(s)||0);const h=Math.floor(s/3600),m=Math.floor(s%3600/60);return(h?h+":"+String(m).padStart(2,"0"):m)+":"+String(s%60).padStart(2,"0")};
   const LABELS={films:"Films",shows:"Shows",artists:"Artists",albums:"Albums",songs:"Songs",other:"Other"};
   function where(copies){
@@ -3652,14 +3651,12 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
   }
   function render(d){
     out.replaceChildren();let n=0;
-    localReceived=true;localHit=false;
     for(const g of d.groups||[]){
       const h=document.createElement("h3");h.textContent=LABELS[g.type]||g.type;
       const ul=document.createElement("ul");ul.setAttribute("aria-label",h.textContent);ul.className="find-list";
       for(const it of g.items||[]){
         if(availableOnly&&g.type!=="artists"&&g.type!=="albums"&&g.type!=="shows"&&!(it.copies||[]).some(c=>c.online))continue;
-        ul.append(item(it,g.type));n++;
-        if(["artists","albums","shows"].includes(g.type)||(it.copies||[]).some(c=>c.online))localHit=true}
+        ul.append(item(it,g.type));n++}
       if(ul.children.length)out.append(h,ul);
     }
     const pending=(d.pending_origins||[]).length;
@@ -3667,18 +3664,10 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       (pending?"Still checking "+pending+(pending===1?" computer":" computers")+"…":availableOnly?"No currently available matches. Turn off Available now to see offline media.":input.value.trim()?"No shared library matches "+JSON.stringify(input.value.trim())+". Try another title or search YouTube.":"No shared media matches this filter.");
   }
   function stop(){searchGeneration++;if(source){source.close();source=null}if(controller){controller.abort();controller=null}}
-  async function run(external=false){
+  async function run(){
     clearTimeout(timer);stop();const typed=input.value.trim();
     const generation=searchGeneration,session=csrf;
-    localHit=false;localReceived=false;
     const current=()=>generation===searchGeneration&&csrf===session;
-    let cascadeStarted=false;
-    const complete=()=>{
-      if(!cascadeStarted&&external&&current()&&!kind&&!availableOnly&&typed.length>=3&&
-         !/[\w-]+:/.test(typed)&&input.value.trim()===typed){
-        cascadeStarted=true;input.dispatchEvent(new Event(localHit?"sc-local-hit":"sc-local-miss"));
-      }
-    };
     if(!session)return;
     if(reset)reset.hidden=!kind&&!availableOnly;
     if(empty)empty.hidden=Boolean(typed||kind);
@@ -3688,16 +3677,16 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     out.replaceChildren();status.textContent="Searching shared libraries…";
     if(typeof EventSource==="function"){
       const stream=new EventSource(url);source=stream;
-      const accept=e=>{if(!current()||source!==stream)return;try{render(JSON.parse(e.data))}catch(_){status.textContent="Search update could not be read.";complete();stop()}};
+      const accept=e=>{if(!current()||source!==stream)return;try{render(JSON.parse(e.data))}catch(_){status.textContent="Search update could not be read.";stop()}};
       stream.addEventListener("results",accept);
       stream.addEventListener("more",accept);
-      stream.addEventListener("done",()=>{if(current()&&source===stream){complete();stop()}});
-      stream.onerror=()=>{if(current()&&source===stream){status.textContent="Search connection interrupted. Change the query or filter to retry.";complete();stop()}};
+      stream.addEventListener("done",()=>{if(current()&&source===stream){stop()}});
+      stream.onerror=()=>{if(current()&&source===stream){status.textContent="Search connection interrupted. Change the query or filter to retry.";stop()}};
       return;
     }
     const request=new AbortController();controller=request;
-    try{const r=await fetch(url,{credentials:"same-origin",signal:request.signal});const d=await r.json();if(!current()||request.signal.aborted)return;if(!r.ok)throw Error(d.error||"Search failed");render(d);complete()}
-    catch(err){if(current()&&err.name!=="AbortError"){status.textContent=err.message;complete()}}
+    try{const r=await fetch(url,{credentials:"same-origin",signal:request.signal});const d=await r.json();if(!current()||request.signal.aborted)return;if(!r.ok)throw Error(d.error||"Search failed");render(d)}
+    catch(err){if(current()&&err.name!=="AbortError"){status.textContent=err.message}}
     finally{if(controller===request)controller=null}
   }
 
@@ -3715,7 +3704,16 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
   }
   const lib=$("libraries"),body=$("libBody");
   const form=$("findForm"),clear=$("findClear");
-  if(form)form.addEventListener("submit",event=>{event.preventDefault();input.dispatchEvent(new Event("sc-find-submit"));run(true)});
+  function submitFind(){
+    input.dispatchEvent(new Event("sc-find-submit"));
+    const q=input.value.trim();
+    // Only explicit submit sends a plain title query to external providers.
+    // Launch both independently; local search and either provider may stall.
+    if(csrf&&q.length>=3&&!/[\w-]+:/.test(q))
+      input.dispatchEvent(new Event("sc-find-external"));
+    run();
+  }
+  if(form)form.addEventListener("submit",event=>{event.preventDefault();submitFind()});
   function resetFilters(){kind="";availableOnly=false;for(const chip of document.querySelectorAll("#findChips button"))chip.setAttribute("aria-pressed","false");announceKind()}
   if(reset)reset.addEventListener("click",()=>{resetFilters();run()});
   if(clear)clear.addEventListener("click",()=>{resetFilters();input.value="";input.dispatchEvent(new Event("input"));run();input.focus()});
@@ -3805,7 +3803,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
   }
   input.addEventListener("input",invalidate);
   input.addEventListener("sc-find-submit",invalidate);
-  function request(automatic=false){
+  function request(){
     const q=input.value.trim(),session=csrf;
     if(!session)return;
     panel.hidden=false;out.replaceChildren();
@@ -3814,19 +3812,17 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     if(!q){status.textContent="Type something to search on YouTube.";input.focus();return}
     if(!(linkCapabilities.youtube_search??linkCapabilities.youtube)){
       status.textContent=$("youtubeAvailability").textContent;
-      if(automatic)input.dispatchEvent(new Event("sc-youtube-miss"));
       return;
     }
-    pending={q,session,current,automatic};
+    pending={q,session,current};
     status.textContent=youtubeSearchBusy?"Waiting for the previous YouTube search…":"Searching YouTube…";
     void drain();
   }
   async function drain(){
     if(youtubeSearchBusy||!pending)return;
-    const {q,session,current,automatic}=pending;pending=null;
+    const {q,session,current}=pending;pending=null;
     youtubeSearchBusy=true;updateLinkControls();
     status.textContent="Searching YouTube…";
-    let hit=false;
     try{
       const response=await post("/api/search/youtube",{q});
       if(current!==generation||csrf!==session)return;
@@ -3860,44 +3856,34 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
         });
         actions.append(add);row.append(info,actions);out.append(row);
       }
-      hit=out.children.length>0;
-      status.textContent=hit?out.children.length+" YouTube results. Choose a video to add to Up Next.":"No YouTube videos found.";
+      status.textContent=out.children.length?out.children.length+" YouTube results. Choose a video to add to Up Next.":"No YouTube videos found.";
     }catch(err){if(current===generation&&csrf===session)status.textContent=err.message||"YouTube search unavailable."}
     finally{
       youtubeSearchBusy=false;updateLinkControls();
-      if(automatic&&current===generation&&csrf===session&&input.value.trim()===q)
-        input.dispatchEvent(new Event(hit?"sc-youtube-hit":"sc-youtube-miss"));
       if(pending)void drain();
     }
   }
   search.addEventListener("click",()=>request());
-  input.addEventListener("sc-local-miss",()=>request(true));
-  input.addEventListener("sc-local-hit",()=>request(true));
+  input.addEventListener("sc-find-external",request);
 })();
 (()=>{
   const input=$("findInput"),button=$("magnetSearch"),panel=$("magnetResultsPanel"),
     status=$("magnetSearchStatus"),out=$("magnetResults");
   if(!input||!button||!panel||!status||!out)return;
-  let generation=0,busy=false,pending=null,lastAutomatic=null,lastRequested=null;
+  let generation=0,busy=false,pending=null;
   // #2070: rows keyed by validated infohash, so a repeat search for the shown query
   // updates seed counts in place (focus, collapse and filter survive) instead of re-rendering.
   const rows=new Map(),groupItems=new Map();let shownQuery="";
   function forget(){rows.clear();groupItems.clear();shownQuery="";staleNote="";out.replaceChildren()}
   function invalidate(){
-    generation++;pending=null;lastAutomatic=null;lastRequested=null;panel.hidden=true;forget();
-  }
-  function fallback(){
-    if(!csrf)return;
-    const q=input.value.trim();
-    if(q.length<3||lastRequested===q||lastAutomatic===q)return;
-    lastAutomatic=q;request();
+    generation++;pending=null;panel.hidden=true;forget();
   }
   function request(){
     const q=input.value.trim(),session=csrf;
     if(!session)return;
     if(!linkCapabilities.magnet_search){panel.hidden=false;status.textContent=$("magnetAvailability").textContent;return}
     if(q.length<3){panel.hidden=false;status.textContent="Enter at least three characters.";input.focus();return}
-    lastRequested=q;pending={q,session,generation:++generation};
+    pending={q,session,generation:++generation};
     if(q!==shownQuery)forget();
     panel.hidden=false;
     status.textContent=busy?"Waiting for the previous search…":"Searching open torrents…";
@@ -4020,8 +4006,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
   }
   input.addEventListener("input",invalidate);
   input.addEventListener("sc-find-submit",invalidate);
-  input.addEventListener("sc-youtube-miss",fallback);
-  input.addEventListener("sc-youtube-hit",fallback);
+  input.addEventListener("sc-find-external",request);
   button.addEventListener("click",request);
 })();
 // #591: the Home control is always in the sticky app bar. It returns to the top
