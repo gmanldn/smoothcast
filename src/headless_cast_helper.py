@@ -11,6 +11,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import os
+from pathlib import Path
 import sys
 import threading
 import time
@@ -34,6 +35,24 @@ def _guard_identity(guard):
             or not isinstance(content, str) or not 0 < len(content) <= 4096):
         raise ValueError("invalid recovery identity")
     return session, media, content
+
+
+def recovery_command(address, device, guard):
+    """One immutable, single-use helper route for a prepared recovery LOAD."""
+    session, media, content = _guard_identity(guard)
+    encoded = json.dumps({"receiver_session_id": session, "media_session_id": media,
+                          "content_id": content}, separators=(",", ":"))
+    used = False
+
+    def build(args):
+        nonlocal used
+        if used or args[:3] != ["-d", device, "cast"]:
+            raise RuntimeError("recovery LOAD route refused")
+        used = True
+        return [sys.executable, str(Path(__file__).resolve()), address,
+                "--sc-recovery-guard", encoded, *args]
+
+    return build
 
 
 def _request(socket, destination, namespace, payload, deadline):

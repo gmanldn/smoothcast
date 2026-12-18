@@ -198,3 +198,42 @@ def test_conditional_recovery_does_not_send_after_status_budget_expires(monkeypa
     with pytest.raises(RuntimeError):
         h.conditional_load(r.cast, r.guard, r.url, "Film", "BUFFERED")
     assert [p["type"] for _, _, p in r.calls] == ["GET_STATUS"]
+
+
+def test_recovery_command_is_pinned_immutable_and_single_use():
+    import json
+    import headless_cast_helper as h
+
+    guard = recovery_fixture().guard
+    expected = dict(guard)
+    build = h.recovery_command("127.0.0.1:8009", "TV", guard)
+    guard["receiver_session_id"] = "changed"
+    args = ["-d", "TV", "cast", "http://host/new.m3u8"]
+    with pytest.raises(RuntimeError):
+        build(["-d", "Other TV", *args[2:]])
+    command = build(args)
+    assert command[2:4] == ["127.0.0.1:8009", "--sc-recovery-guard"]
+    assert json.loads(command[4]) == expected
+    assert command[5:] == args
+    with pytest.raises(RuntimeError):
+        build(args)
+
+
+def test_session_dispatch_never_downgrades_refused_recovery(monkeypatch):
+    import streamer
+    import headless_cast_helper as h
+
+    normal = []
+    monkeypatch.setattr(streamer.castctl, "catt_command",
+                        lambda args: normal.append(args) or ["normal", *args])
+    guarded = streamer.Session.__new__(streamer.Session)
+    guarded._receiver_load_command = h.recovery_command(
+        "127.0.0.1:8009", "TV", recovery_fixture().guard)
+    ordinary = streamer.Session.__new__(streamer.Session)
+    args = ["-d", "TV", "cast", "http://host/new.m3u8"]
+    assert "--sc-recovery-guard" in guarded._receiver_load_argv(args)
+    with pytest.raises(RuntimeError):
+        guarded._receiver_load_argv(args)
+    assert not normal
+    assert ordinary._receiver_load_argv(args) == ["normal", *args]
+    assert normal == [args]
