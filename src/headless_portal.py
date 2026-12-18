@@ -202,6 +202,8 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
         self._publish_portal_status()
         if reply.get("accepted"):
             return None
+        if reply.get("reason") == "receiver_changed":
+            return "The playback device changed. Confirm Play to Device again."
         return NO_RECEIVER_REASON if reply.get("reason") == "no_receiver_owner" else (
             "The receiver did not accept this media. Check the TV and try again.")
 
