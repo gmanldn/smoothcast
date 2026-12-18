@@ -38,3 +38,11 @@ def test_begin_reports_the_observed_runtime():
         def observed_runtime(self): return 7140.0
     out = pei.apply(Ext(), {}, "external_identify_begin", {})
     assert out == {"session": "s", "observed_runtime": 7140.0}
+
+
+def test_panel_guesses_once_per_stream_from_the_reported_title():
+    import portal_identify_panel as panel
+    js = panel.JS
+    assert "identifyAutoSession" in js
+    assert js.count("requestSubmit()") == 1
+    assert "identifyAutoSession!==session" in js and "reported.length>=2" in js
