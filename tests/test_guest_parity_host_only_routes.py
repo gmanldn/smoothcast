@@ -12,17 +12,17 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import api_spec
 
-# (method, path): why a guest may not call it.
+# (path, method): why a guest may not call it.
 HOST_ONLY = {
-    ("get", "/api/export"): "exports the host's private queue, history and preferences files",
-    ("post", "/api/import"): "writes host state files",
-    ("post", "/api/room/access"): "moderation: kick, sign out, revoke, lock, PIN rotation",
-    ("post", "/api/room/rename"): "room policy: rename is a host-session control",
-    ("get", "/api/settings"): "machine settings mix shared media controls and administration (#7615 split pending)",
-    ("post", "/api/settings"): "machine settings mix shared media controls and administration (#7615 split pending)",
-    ("get", "/api/settings/magnets"): "host tracker policy; split from shared media controls pending (#7615)",
-    ("post", "/api/settings/magnets"): "host tracker policy; split from shared media controls pending (#7615)",
-    ("post", "/api/survey"): "host survey submission for this machine",
+    ("/api/export", "get"): "exports the host's private queue, history and preferences files",
+    ("/api/import", "post"): "writes host state files",
+    ("/api/room/access", "post"): "moderation: kick, sign out, revoke, lock, PIN rotation",
+    ("/api/room/rename", "post"): "room policy: rename is a host-session control",
+    ("/api/settings", "get"): "machine settings mix shared media controls and administration (#7615 split pending)",
+    ("/api/settings", "post"): "machine settings mix shared media controls and administration (#7615 split pending)",
+    ("/api/settings/magnets", "get"): "host tracker policy; split from shared media controls pending (#7615)",
+    ("/api/settings/magnets", "post"): "host tracker policy; split from shared media controls pending (#7615)",
+    ("/api/survey", "post"): "host survey submission for this machine",
 }
 
 
