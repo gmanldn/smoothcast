@@ -13,6 +13,17 @@ from portal_errors import PortalRequestError
 class HeadlessMeshCastMixin:
     """Peer-media cast now, without waiting for the mesh cache copy."""
 
+    def _verified_mesh_cache(self, media: str) -> bool:
+        """Worker-only fallback eligibility for the exact admitted queue identity."""
+        import house_fetch
+
+        row = self._mesh_cast_sources.get(media)
+        if row is None:
+            return False
+        mesh, key, suffix = row
+        cached = house_fetch.cached(mesh.cache_dir, key, suffix)
+        return cached is not None and str(cached) == media
+
     def _resolve_mesh_source(self, media: str):
         """Worker-only resolution of an admitted queue identity, never an arbitrary URL."""
         import house_fetch
@@ -29,6 +40,10 @@ class HeadlessMeshCastMixin:
             raise StreamPreparationError("Mesh source changed; try again.", code="media.probe_failed")
         source = mesh.files.open_playback_source(key)
         if source is None:
+            # Replication may have published a verified cache during the
+            # peer HEAD attempts. Recover before any receiver LOAD is sent.
+            if self._verified_mesh_cache(media):
+                return None
             raise StreamPreparationError("Mesh source unavailable; retry after its copy is ready.",
                                          code="media.probe_failed")
         return source

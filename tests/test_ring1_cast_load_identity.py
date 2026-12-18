@@ -520,3 +520,22 @@ def test_mesh_recovery_does_not_reset_the_decoder_read_deadline(monkeypatch):
     assert calls == [(True, 0.75), (False, 0.5)]
     monkeypatch.setattr(swarm, "_open", original)
     assert source.read(BLOCK_BYTES, 1) == b"x"
+
+
+def test_mesh_cache_fallback_only_before_receiver_load(monkeypatch):
+    from test_mesh_receiver_lifetime import make_source, fail_mesh_probe
+    from pathlib import Path
+    import streamer
+    import cast_receiver_port
+
+    port = cast_receiver_port.CastReceiverPort("127.0.0.1:1")
+    source = make_source()
+    monkeypatch.setattr(source, "input_url", lambda: "http://127.0.0.1:12345/token")
+    monkeypatch.setattr(streamer, "ffprobe_mesh", fail_mesh_probe)
+    probes = []
+    monkeypatch.setattr(streamer, "ffprobe",
+                        lambda path, **kwargs: probes.append(path) or streamer.MediaInfo(path=path))
+    port.bind_mesh_cache(lambda media: True)
+    info, adopted = port._probe_mesh_or_cache(source, "film.mp4", None, {})
+    assert adopted is None and info.path == Path("film.mp4")
+    assert probes == [Path("film.mp4")]
