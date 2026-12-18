@@ -125,6 +125,7 @@ class PortalQueueController:
     def _portal_note_display_name(self, path: object, name: object) -> None:
         """Keep the guest-supplied filename so the queue never shows the opaque upload id."""
         w = self.w
+        self._portal_queue_unannounce(path)  # now queued for real: the receiving row yields
         if not isinstance(name, str) or not name:
             return
         display_names = getattr(w, "_portal_queue_display_names", None)
@@ -157,7 +158,30 @@ class PortalQueueController:
         if path in w.queue:
             w._portal_record_contribution(path, contributor, source)
 
+    def _portal_queue_announce(self, path: object, title: str, size: int = 0) -> None:
+        """Show a guest upload as a non-playable 'receiving' row before bytes arrive.
+
+        Receiving rows live outside ``w.queue``: never playable, never
+        checkpointed, never restored. Removed on cancel/expiry or once queued.
+        """
+        self.w.__dict__.setdefault("_portal_receiving", {})[str(path)] = {
+            "title": str(title)[:200], "size": int(size or 0)}
+
+    def _portal_queue_unannounce(self, path: object) -> None:
+        self.w.__dict__.setdefault("_portal_receiving", {}).pop(str(path), None)
+
     def _portal_queue_status(self) -> list[dict]:
+        rows = self._portal_queue_rows()
+        receiving = getattr(self.w, "_portal_receiving", None)
+        if not receiving:
+            return rows
+        queued = set(self.w.queue)
+        return rows + [
+            {"id": portal_queue_id(path), "title": info["title"], "duration": 0.0,
+             "media_kind": "", "state": "receiving", "playable": False}
+            for path, info in list(receiving.items()) if path not in queued]
+
+    def _portal_queue_rows(self) -> list[dict]:
         w = self.w
         # Phone status polls can arrive in bursts. The GTK-installed reader
         # keeps this expensive metadata projection until a queue or metadata
@@ -801,7 +825,7 @@ class PortalQueueController:
         return controller
 
 
-PORTAL_QUEUE_METHODS = ('_portal_observe_queue', '_portal_prune_queue_provenance', '_portal_contributor', '_portal_note_display_name', '_portal_record_contribution', '_portal_invalidate_queue_status', '_portal_enqueue_contributed', '_portal_queue_status', '_portal_upload_path', '_portal_library_path', '_portal_run_async', '_portal_copy_status', '_portal_fetch_remote', '_portal_queue_index', '_portal_media_info', '_portal_queue_action', '_portal_check_queue_revision')
+PORTAL_QUEUE_METHODS = ('_portal_queue_announce', '_portal_queue_unannounce', '_portal_queue_rows', '_portal_observe_queue', '_portal_prune_queue_provenance', '_portal_contributor', '_portal_note_display_name', '_portal_record_contribution', '_portal_invalidate_queue_status', '_portal_enqueue_contributed', '_portal_queue_status', '_portal_upload_path', '_portal_library_path', '_portal_run_async', '_portal_copy_status', '_portal_fetch_remote', '_portal_queue_index', '_portal_media_info', '_portal_queue_action', '_portal_check_queue_revision')
 
 
 class PortalQueueMixin:

@@ -38,12 +38,14 @@ def test_the_same_upload_never_loads_twice(served):  # noqa: F811
     assert len(served.port_fake.loaded) == loads
 
 
-@GOAL
 def test_the_item_is_queued_with_its_title_before_any_bytes_arrive(served):  # noqa: F811
     # A guest presses Cast: the queue shows the item at once, before the upload finishes.
     path, payload = upload(served, early=True)
-    served.host._portal_queue_announce(path, "Holiday film")  # not implemented yet
+    served.host._portal_queue_announce(path, "Holiday film")
     assert "Holiday film" in str(served.host.status()["queue"])
+    assert served.host._portal_queue_status()[-1]["playable"] is False
+    served.host._portal_queue_unannounce(path)
+    assert "Holiday film" not in str(served.host.status()["queue"])
 
 
 @GOAL
