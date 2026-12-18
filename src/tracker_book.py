@@ -388,7 +388,7 @@ def refresh_in_background(fetch, book: Book | None = None) -> bool:
     try:
         runtime = task_runtime.shared()
         future = runtime.submit("network", runtime.scope(deadline=120.0), run)
-    except BaseException:
+    except BaseException:  # noqa: BLE001 - release the admission lock, then re-raise
         _REFRESH_LOCK.release()
         raise
     if future is None:
