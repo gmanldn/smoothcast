@@ -552,10 +552,8 @@ CSS += r"""
 }
 """
 
-CSS += QUEUE_FINISH_CSS
-
 # Settings overhaul (#8122): the magnet panel's rows share the catalogue's compact row grid,
-# and every panel card gets the same header rule, so the pane reads as one set of sections.
+# so the pane reads as one set of sections.
 SETTINGS_ROWS_CSS = r"""
 #magnetSettingsPanel .host-setting-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:0 var(--sc-space-xl);margin-top:var(--sc-space-sm)}
 #magnetSettingsPanel .host-setting{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,170px);gap:1px var(--sc-space-md);align-items:center;padding:7px 0;border-top:var(--hair);min-height:44px}
@@ -570,3 +568,5 @@ SETTINGS_ROWS_CSS = r"""
 """
 
 CSS += SETTINGS_ROWS_CSS
+
+CSS += QUEUE_FINISH_CSS
