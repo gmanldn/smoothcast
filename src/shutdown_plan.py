@@ -49,9 +49,11 @@ class ShutdownPlan:
                     outcome["error"] = type(exc).__name__
             runtime = task_runtime.shared()
             scope = runtime.scope()
+            # A timeout bounds the caller's wait, not whether admitted cleanup
+            # gets to start. A delayed worker must survive scope cancellation.
             worker = runtime.spawn_daemon(
                 f"shutdown-{name}", scope, target,
-                thread_name=f"smoothcast-shutdown-{name}")
+                thread_name=f"smoothcast-shutdown-{name}", run_after_cancel=True)
             if worker is None:
                 error = "RuntimeClosed"
             else:
