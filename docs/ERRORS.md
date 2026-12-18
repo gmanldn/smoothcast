@@ -366,6 +366,33 @@ Codes are never translated. See [UX copy](UX_COPY.md) for the voice.
   1. No action is needed.
   2. Use Copy diagnostics and include it in a bug report if it keeps happening.
 
+<a id="errors-cast-passive-status-failed"></a>
+## `cast.passive_status_failed`
+
+- Severity: info; retryable: yes
+- Message: SmoothCast could not refresh the receiver's status. The next status observation may recover.
+- Try:
+  1. No action is needed.
+  2. Use Copy diagnostics and include it in a bug report if it keeps happening.
+
+<a id="errors-cast-receiver-disconnect-failed"></a>
+## `cast.receiver_disconnect_failed`
+
+- Severity: info; retryable: yes
+- Message: SmoothCast could not finish disconnecting a receiver connection.
+- Try:
+  1. No action is needed.
+  2. Use Copy diagnostics and include it in a bug report if it keeps happening.
+
+<a id="errors-cast-discovery-teardown-failed"></a>
+## `cast.discovery_teardown_failed`
+
+- Severity: info; retryable: yes
+- Message: SmoothCast could not finish closing Cast discovery.
+- Try:
+  1. No action is needed.
+  2. Use Copy diagnostics and include it in a bug report if it keeps happening.
+
 <a id="errors-cast-backend-failure"></a>
 ## `cast.backend_failure`
 
