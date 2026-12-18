@@ -51,7 +51,6 @@ def test_live_frames_its_player_card_because_the_pane_itself_is_frameless():
 
 def test_pane_headings_use_the_masthead_blue():
     assert "color:var(--info)" in _rule("#dashboard>section>h2,#dashboard .room-heading h2,#findPanel .find-intro h2")
-    assert "color:var(--info)" in _rule("#dashboard #homePanel #playback .room-heading h2")
     assert _rule("#dashboard>section>.row>h2") == "color:var(--info)"
     masthead = re.findall(r"#appBar \.brand h1\{([^}]*)\}", FINISH)
     assert any("color:var(--info)" in rule for rule in masthead)  # the same blue as the SmoothCast wordmark
@@ -166,7 +165,7 @@ def test_live_player_card_carries_the_frame_and_blue_headings(rooms, scheme):
         sides = page.evaluate("() => { const c = getComputedStyle(document.getElementById('playback'));"
                               " return [c.borderLeftColor, c.borderBottomColor, c.borderLeftWidth] }")
         assert sides == [m["edge"], m["edge"], "1px"] and m["edge"] != m["line"]
-        assert m["heading"] == m["info"]
+        assert m["heading"] == m["text"]  # Now Playing is a pane title like the others
         assert page.evaluate("() => getComputedStyle(document.getElementById('homeHeading')).color") == m["text"]
         home = page.evaluate("() => { const c = getComputedStyle(document.getElementById('homePanel'));"
                              " return [c.borderTopWidth, c.boxShadow, c.backgroundImage] }")
