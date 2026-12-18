@@ -106,7 +106,10 @@ class Catalogue:
             return []
         expression = " AND ".join('"' + term + '"' for term in terms)
         with closing(self._connect()) as db:
+            db.execute("PRAGMA busy_timeout=250")
             self._ensure_title_index(db)
+            deadline = time.monotonic() + 0.25
+            db.set_progress_handler(lambda: int(time.monotonic() >= deadline), 1000)
             db.row_factory = sqlite3.Row
             rows = db.execute(
                 """SELECT lower(hex(o.infohash)) AS id, o.provider, o.title,
@@ -207,3 +210,15 @@ def enqueue_observations(provider: str, rows) -> bool:
         return False
     future.add_done_callback(settled)
     return True
+
+
+def cached_results(text: str, policy: dict) -> list[dict]:
+    """Advisory retained results; live provider policy remains authoritative."""
+    providers = tuple(name for name in _PROVIDERS if policy.get(name) is True)
+    try:
+        return Catalogue(paths.state_dir() / "magnet-catalogue" / "catalogue.sqlite").search(
+            text, providers=providers, limit=policy["result_limit"])
+    except (sqlite3.Error, OSError):
+        error_log.log_throttled("magnet-catalogue-read", "Magnet catalogue retrieval unavailable",
+                                code="magnet_catalogue_read")
+        return []
