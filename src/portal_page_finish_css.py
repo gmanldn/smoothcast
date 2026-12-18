@@ -63,8 +63,7 @@ header.app-bar::after{display:none}
 :root{--pane-edge:color-mix(in srgb,var(--nav-outline) 58%,var(--line));--pane-rule:color-mix(in srgb,var(--info) 22%,var(--line));--pane-tint:color-mix(in srgb,var(--info) 6%,var(--card))}
 #dashboard>section:not(#homePanel){background:linear-gradient(180deg,var(--pane-tint),var(--card) 9rem);border-color:var(--pane-edge);box-shadow:inset 0 2px var(--nav-outline)}
 #dashboard>section>h2,#dashboard .room-heading h2,#findPanel .find-intro h2{font-size:1.4rem;font-weight:800;letter-spacing:-.028em;color:var(--info)}
-#dashboard #homePanel #playback .room-heading h2{font-size:1rem;font-weight:800;letter-spacing:.065em;text-transform:uppercase;color:var(--info)}
-#dashboard #homePanel #playback #quickCastHeading,#dashboard section h3{font-size:1.05rem;font-weight:750;color:var(--text)}
+#dashboard section h3{font-size:1.05rem;font-weight:750;color:var(--text)}
 #dashboard>section section,#dashboard .room-card,#dashboard .home-action,#dashboard .glance-tile,#dashboard .queue-item{box-shadow:none}
 #dashboard details.help>summary,#dashboard details.tech-details>summary{font-weight:750}
 #dashboard #homePanel #playback,#dashboard #homePanel #quickCastCard{background-image:none;box-shadow:none}

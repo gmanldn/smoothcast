@@ -104,8 +104,13 @@ def test_room_name_keeps_its_identity_markup():
 
 def test_sub_sections_are_not_pane_titles():
     found = _headings()
-    for sub in ("playbackHeading", "localLiveHeading"):
-        assert "pane-title" not in found[sub]["class"], sub
+    assert "pane-title" not in found["localLiveHeading"]["class"]
+
+
+def test_now_playing_is_a_pane_title_and_cast_and_add_heading_is_gone():
+    found = _headings()
+    assert "pane-title" in found["playbackHeading"]["class"] and found["playbackHeading"]["text"].strip() == "Now Playing"
+    assert "Cast &amp; add" not in HTML and 'id="quickCastHeading"' not in HTML
 
 
 # ---------------------------------------------------------------- CSS
