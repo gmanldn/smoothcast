@@ -585,3 +585,14 @@ def test_recovery_is_fenced_by_receiver_attachment_even_at_same_address():
     assert owner.attach(replacement)
     assert owner.recover(token) == web_recovery.RECEIVER_CHANGED
     assert not replacement.calls
+
+
+def test_conditional_recovery_never_redirects_to_replacement_app():
+    import headless_cast_helper as helper
+    from test_headless_cast_helper_connect import recovery_fixture
+
+    rig = recovery_fixture()
+    rig.cast.socket_client.destination_id = "replacement"
+    with pytest.raises(RuntimeError):
+        helper.conditional_load(rig.cast, rig.guard, rig.url, "Film", "BUFFERED")
+    assert [payload["type"] for _, _, payload in rig.calls] == ["GET_STATUS", "GET_STATUS"]
