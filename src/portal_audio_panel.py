@@ -90,12 +90,12 @@ STYLE = r"""<style>
 @media(forced-colors:active){#audioPanel .audio-card,#audioPanel .audio-console{border:2px solid CanvasText}#audioPanel .audio-meter-fill{background:Highlight}#audioPanel .audio-meter-track{border:1px solid CanvasText}}
 
 /* One console, using room tokens and existing live telemetry. */
-#audioPanel .audio-workspace{display:grid;grid-template-columns:minmax(0,1203fr) minmax(12rem,289fr);grid-template-areas:"tone master" "voice master" "settings settings";gap:var(--sc-space-md);align-items:stretch;margin:var(--sc-space-md) 0 0}
+#audioPanel .audio-workspace{display:grid;grid-template-columns:minmax(0,1203fr) minmax(12rem,289fr);grid-template-areas:"tone master" "voice master" "settings master";gap:var(--sc-space-md);align-items:stretch;margin:var(--sc-space-md) 0 0}
 #audioPanel #audioShaping:not([hidden]),#audioPanel #audioShapingRest:not([hidden]){display:contents}
 #audioPanel .audio-settings{grid-area:settings;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,20rem),1fr));gap:var(--sc-space-md);align-items:stretch;min-width:0}
 #audioPanel .audio-console,#audioPanel .audio-card{margin:0;min-width:0;border:1px solid var(--entry-outline);border-radius:var(--sc-radius-md);box-shadow:0 0 .6rem color-mix(in srgb,var(--entry-outline) 18%,transparent);background:linear-gradient(145deg,color-mix(in srgb,var(--entry-outline) 7%,var(--card)),var(--card) 60%)}
 #dashboard #audioPanel .audio-console,#dashboard #audioPanel .audio-card{border-color:var(--entry-outline)}
-#audioPanel .audio-console{grid-area:master;display:flex;flex-direction:column;align-items:stretch;justify-content:space-between}
+#audioPanel .audio-console{grid-area:master;display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;gap:var(--sc-space-md);align-self:start}
 #audioPanel .audio-card[aria-labelledby=audioToneHeading]{grid-area:tone}
 #audioPanel .audio-card[aria-labelledby=audioVoiceHeading]{grid-area:voice}
 #audioPanel .audio-card{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr));gap:var(--sc-space-sm) var(--sc-space-md);align-content:start}
@@ -128,7 +128,11 @@ STYLE = r"""<style>
 #audioPanel #audioEqPlot[aria-disabled=true]{touch-action:auto}
 @media(forced-colors:active){#audioPanel #audioEqNodes circle{fill:Canvas;stroke:CanvasText}#audioPanel #audioEqNodes text{fill:CanvasText}}
 #audioPanel .audio-tone-labels{grid-column:2;display:grid;grid-template-columns:repeat(3,1fr);text-align:center}
-#audioPanel .audio-meter{order:1;gap:var(--sc-space-sm);--meter-height:clamp(12rem,27vw,22rem)}
+#audioPanel .audio-meter{order:1;gap:var(--sc-space-sm);--meter-height:clamp(9rem,31vh,19rem)}
+#audioPanel .audio-legacy-tone{grid-column:1/-1;min-width:0;border:1px solid var(--line);border-radius:var(--sc-radius-sm);padding:var(--sc-space-sm)}
+#audioPanel .audio-legacy-tone summary,#audioPanel .audio-secondary-bus summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:650;color:var(--muted)}
+#audioPanel .audio-secondary-bus{order:3;min-width:0;border-top:1px solid var(--line)}
+@media(min-width:761px){#audioPanel .audio-console{position:sticky;top:calc(var(--bar-h,64px) + var(--sc-space-md));max-height:calc(100dvh - var(--bar-h,64px) - 2 * var(--sc-space-md));overflow-y:auto;overscroll-behavior:contain}}
 #audioPanel .audio-volume{order:2;grid-template-columns:1fr}
 #audioPanel .audio-volume output{font-size:1.1rem}
 #audioPanel .audio-volume label{flex-wrap:wrap}
@@ -136,7 +140,7 @@ STYLE = r"""<style>
 #audioPanel .audio-meter-row{display:flex;flex-direction:column-reverse;align-items:center;gap:var(--sc-space-xs);width:100%}
 #audioPanel .audio-meter-row:nth-child(2){grid-column:3;grid-row:1}
 #audioPanel .audio-meter-scale{grid-column:2;grid-row:1;margin:0;height:var(--meter-height);display:flex;flex-direction:column;justify-content:space-between;align-items:center;font-size:.72rem}
-#audioPanel .audio-meter-track{height:var(--meter-height);width:min(100%,1.7rem);border-radius:var(--sc-radius-sm);background:repeating-linear-gradient(to top,var(--line) 0 7px,transparent 7px 10px);border:1px solid var(--line);box-sizing:border-box}
+#audioPanel .audio-meter-track{height:var(--meter-height);width:min(100%,2.1rem);border-radius:var(--sc-radius-sm);background:repeating-linear-gradient(to top,var(--line) 0 7px,transparent 7px 10px);border:1px solid var(--line);box-sizing:border-box}
 #audioPanel .audio-meter-fill{position:absolute;bottom:0;left:0;width:100%;height:var(--level,0%);border-radius:0;background:linear-gradient(to top,var(--ok) 0 72%,var(--warn) 72% 92%,var(--danger) 92% 100%) bottom/100% var(--meter-height);mask-image:repeating-linear-gradient(to top,black 0 7px,transparent 7px 10px);transition:height 120ms linear}
 #audioPanel .audio-meter:not(.live) .audio-meter-fill{height:0;background:transparent}
 #audioPanel .audio-meter-peak{inset:auto 0 calc(var(--peak,0%) - 2px);height:2px;width:100%;background:var(--text)}
@@ -510,7 +514,7 @@ def _cards(settings: bool = False) -> str:
             extra = (f'<button id="audioToneReset" type="button" class="secondary" disabled '
                      f'data-audio-reset="{" ".join("audioSetting-" + key for key in TONE_FADERS if key in keys)}" '
                      'title="Set bass, mid, top and trim back to 0 dB">Reset to 0</button>')
-        graph = ((_eq_plot() + _tone_graph()) if heading == "audioToneHeading" else
+        graph = ((_eq_plot() + '<details class="audio-legacy-tone"><summary>Three-band tone graph (legacy)</summary>' + _tone_graph() + "</details>") if heading == "audioToneHeading" else
                  (_dynamics_display() + _compressor_preset_readout()) if heading == "audioVoiceHeading" else "")
         out.append(f'<section class="audio-card" aria-labelledby="{heading}"><h3 id="{heading}">'
                    f'<span>{escape(title)}</span>{extra}</h3><p>{escape(why)}</p>{graph}{rows}</section>')
@@ -541,7 +545,7 @@ def panel_html() -> str:
         '<span class="audio-meter-fill" id="audioMeterR"></span><span class="audio-meter-peak" id="audioMeterPeakR"></span></span></div>'
         '<div class="audio-meter-scale" aria-hidden="true"><span>0</span><span>−12</span><span>−24</span><span>−36</span><span>−48</span><span>−60</span></div></div>'
         '<p id="audioLevels" class="audio-levels" role="status" aria-live="off">No level reading yet</p></div>'
-        '<div class="audio-meter audio-meter-bus-b" id="audioMeterB" role="group" aria-labelledby="audioMeterBLabel"><div class="audio-meter-head"><span id="audioMeterBLabel">Master B</span></div><div class="audio-meter-ladder"><div class="audio-meter-row"><span aria-hidden="true">L</span><span class="audio-meter-track" role="meter" aria-label="Master B left level" aria-valuetext="No second output"><span class="audio-meter-fill"></span></span></div><div class="audio-meter-row"><span aria-hidden="true">R</span><span class="audio-meter-track" role="meter" aria-label="Master B right level" aria-valuetext="No second output"><span class="audio-meter-fill"></span></span></div><div class="audio-meter-scale" aria-hidden="true"><span>0</span><span>−12</span><span>−24</span><span>−36</span><span>−48</span><span>−60</span></div></div><p id="audioLevelsB" class="audio-levels" role="status" aria-live="off">Unavailable: SmoothCast sends one output stream, so there is no separate bus B</p></div>'
+        '<details class="audio-secondary-bus"><summary>Master B — unavailable</summary><div class="audio-meter audio-meter-bus-b" id="audioMeterB" role="group" aria-labelledby="audioMeterBLabel"><div class="audio-meter-head"><span id="audioMeterBLabel">Master B</span></div><div class="audio-meter-ladder"><div class="audio-meter-row"><span aria-hidden="true">L</span><span class="audio-meter-track" role="meter" aria-label="Master B left level" aria-valuetext="No second output"><span class="audio-meter-fill"></span></span></div><div class="audio-meter-row"><span aria-hidden="true">R</span><span class="audio-meter-track" role="meter" aria-label="Master B right level" aria-valuetext="No second output"><span class="audio-meter-fill"></span></span></div><div class="audio-meter-scale" aria-hidden="true"><span>0</span><span>−12</span><span>−24</span><span>−36</span><span>−48</span><span>−60</span></div></div><p id="audioLevelsB" class="audio-levels" role="status" aria-live="off">Unavailable: SmoothCast sends one output stream, so there is no separate bus B</p></div></details>'
         '</section>'
         '<div class="audio-settings">'
         '<section class="audio-card" id="audioTimingCard" aria-labelledby="audioTimingHeading" hidden>'
