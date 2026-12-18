@@ -140,7 +140,18 @@ def _entry(old: object) -> dict:
             "sources": sources, "uses": _int(old.get("uses")),
             "last_use": _num(old.get("last_use")), "last_success": _num(old.get("last_success")),
             "last_failure": _num(old.get("last_failure")),
-            "failures": _int(old.get("failures"), MAX_FAILURES)}
+            "failures": _int(old.get("failures"), MAX_FAILURES),
+            "probed": _num(old.get("probed")), "probe_ok": old.get("probe_ok") is True,
+            "probe_peers": _int(old.get("probe_peers")), "probe_ms": _int(old.get("probe_ms"), 10**6)}
+
+
+def health(entry: dict, now: float) -> str:
+    """``returning`` peers, ``responding`` without peers, ``silent`` or ``unchecked``."""
+    if not entry["probed"] or now - entry["probed"] > STALE_SECONDS:
+        return "unchecked"
+    if not entry["probe_ok"]:
+        return "silent"
+    return "returning" if entry["probe_peers"] else "responding"
 
 
 def score(entry: dict, now: float) -> float:
@@ -327,6 +338,27 @@ class Book:
 
         self.store.update(update)
 
+    def record_probe(self, url: str, *, ok: bool, peers: int = 0, millis: int = 0) -> None:
+        """Remember an active check: did it answer, and did the answer name any peers?"""
+        now = self.clock()
+
+        def update(data):
+            rows = self._rows(data)
+            if url in rows:
+                rows[url].update(probed=now, probe_ok=bool(ok), probe_ms=_int(millis, 10**6),
+                                 probe_peers=_int(peers) if ok else 0)
+                data["trackers"] = rows
+
+        self.store.update(update)
+
+    def due_for_probe(self, limit: int = 8, *, every: float = 6 * 3600) -> list[str]:
+        """Least recently probed first; a tracker in back-off is left alone."""
+        now = self.clock()
+        rows = self._rows(self.store.read())
+        stale = [(row["probed"], u) for u, row in rows.items()
+                 if now - row["probed"] >= every and self.ready(row, now)]
+        return [u for _, u in sorted(stale)[:limit]]
+
     def record_failure(self, url: str) -> None:
         now = self.clock()
 
@@ -350,8 +382,11 @@ class Book:
                 "capacity": MAX_BOOK, "active_limit": MAX_ACTIVE,
                 "last_refresh": _num(data.get("last_success")),
                 "top": [{"url": u, "score": s} for u, s in ranked[:10]],
+                "returning": sum(health(rows[u], now) == "returning" for u, _ in ranked if u in rows),
                 "entries": [{"url": u, "score": s, "ready": self.ready(rows[u], now),
-                             "last_seen": rows[u]["last_seen"]}
+                             "last_seen": rows[u]["last_seen"], "health": health(rows[u], now),
+                             "peers": rows[u]["probe_peers"], "probe_ms": rows[u]["probe_ms"],
+                             "probed": rows[u]["probed"]}
                             for u, s in ranked[:MAX_BOOK] if u in rows]}
 
 
