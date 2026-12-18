@@ -521,10 +521,59 @@ def _cards(settings: bool = False) -> str:
     return "".join(out)
 
 
+# Plain-language tooltips for controls built without one: what it does, range, default.
+# Disabled controls get the reason appended by the script (data-tip keeps the base text).
+_BAND_TIPS = {
+    "freq": "Centre or corner frequency of this EQ band, 20 to 20000 Hz.",
+    "gain": "Boost or cut at this band, -15 to +15 dB; 0 dB leaves it untouched.",
+    "q": "Width of this band, 0.1 to 10. Higher Q is narrower and more precise; default is about 1.",
+    "on": "Switch this band on or off without losing its settings.",
+}
+TIPS = {
+    "audioEqZoom": "Zoom the frequency graph. 100% shows the whole 20 Hz to 20 kHz range.",
+    "audioEqPrev": "Select the previous EQ band.",
+    "audioEqNext": "Select the next EQ band.",
+    "audioPresetPrev": "Load the previous compressor preset. Takes effect on the next cast.",
+    "audioPresetNext": "Load the next compressor preset. Takes effect on the next cast.",
+    "audioAbAStore": "Store the current compressor settings in slot A for comparison.",
+    "audioAbALoad": "Switch the compressor to the settings stored in slot A.",
+    "audioAbBStore": "Store the current compressor settings in slot B for comparison.",
+    "audioAbBLoad": "Switch the compressor to the settings stored in slot B.",
+    "audioCompressorCopy": "Copy all compressor settings so they can be pasted later.",
+    "audioCompressorPaste": "Apply the copied compressor settings. Takes effect on the next cast.",
+    "audioTrack": "Choose the soundtrack, such as language or commentary, for the film playing now.",
+}
+
+
+def _tip(html: str) -> str:
+    """Give every control above a title, unless it already has one."""
+    import re
+
+    def one(match: "re.Match[str]") -> str:
+        tag = match.group(0)
+        ident = re.search(r'\bid="([^"]+)"', tag)
+        if " title=" in tag or ident is None:
+            return tag
+        key = ident.group(1)
+        band = re.fullmatch(r"audioEqBand\d+-(freq|gain|q|on)", key)
+        text = _BAND_TIPS[band.group(1)] if band else TIPS.get(key)
+        if text is None:
+            return tag
+        return tag[:-1] + f' title="{escape(text)}" data-tip="{escape(text)}">'
+
+    html = re.sub(r"<(?:input|select|button)\b[^>]*>", one, html)
+    for press, text in (("audioDelayEarlier", "Move the sound 50 ms earlier."),
+                        ("audioDelayLater", "Move the sound 50 ms later."),
+                        ("audioDelayReset", "Put lip-sync back to 0 ms.")):
+        html = html.replace(f'data-audio-press="{press}">',
+                            f'data-audio-press="{press}" title="{text}" data-tip="{text}">')
+    return html
+
+
 def panel_html() -> str:
     later = "".join(f"<li><strong>{escape(name)}</strong><span>{escape(why)}</span></li>"
                     for name, why in NOT_YET)
-    return STYLE + (
+    return _tip(STYLE + (
         '<section id="audioPanel" aria-labelledby="audioHeading">'
         '<div class="room-heading"><h2 id="audioHeading" class="pane-title" tabindex="-1">Audio</h2></div>'
         '<p class="section-desc">Everything that changes how the room sounds, in one place.</p>'
@@ -571,7 +620,7 @@ def panel_html() -> str:
         '<section class="audio-later" aria-labelledby="audioLaterHeading"><h3 id="audioLaterHeading">Not in the browser yet</h3>'
         '<p>Built into SmoothCast, but without a control on this page so far.</p>'
         f'<ul>{later}</ul></section>'
-        '</section>' + SCRIPT)
+        '</section>') + SCRIPT)
 
 
 SCRIPT = r"""<script>
@@ -660,6 +709,10 @@ SCRIPT = r"""<script>
       else if(document.activeElement!==range&&box.value!==""&&range.value!==box.value)range.value=box.value;
       flag(range,"disabled",box.disabled||!open);
       if(rotary)rotary.paint();
+    }
+    for(const node of panel.querySelectorAll("[data-tip]")){
+      const base=node.dataset.tip,want=node.disabled?base+" Unavailable now: "+(open?"no live stream or source yet.":"only the SmoothCast computer can change this."):base;
+      if(node.title!==want)node.title=want;
     }
     syncTone();
     syncEq();
