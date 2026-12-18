@@ -10,7 +10,7 @@ from growing_file import Cancelled
 import streamer
 
 
-def make_source(monkeypatch):
+def make_source():
     item = MeshPlaybackSource(SimpleNamespace(peer_url=lambda origin: "http://127.0.0.1:666/"),
                               "qh:" + "a" * 32, "peer", "http://127.0.0.1:666/",
                               1024, "generation")
@@ -77,8 +77,8 @@ def rig(monkeypatch):
     port.retire()
 
 
-def test_mesh_load_preserves_exact_queue_identity_and_retires_on_stop(rig, monkeypatch):
-    item = make_source(monkeypatch)
+def test_mesh_load_preserves_exact_queue_identity_and_retires_on_stop(rig):
+    item = make_source()
     media = "/logical/library/film.mp4"
     rig.sources[media] = item
     assert rig.port.load(media)
@@ -91,8 +91,8 @@ def test_mesh_load_preserves_exact_queue_identity_and_retires_on_stop(rig, monke
     closed(item)
 
 
-def test_replacement_retires_only_previous_source(rig, monkeypatch):
-    a, b = make_source(monkeypatch), make_source(monkeypatch)
+def test_replacement_retires_only_previous_source(rig):
+    a, b = make_source(), make_source()
     rig.sources.update({"a.mp4": a, "b.mp4": b})
     assert rig.port.load("a.mp4")
     assert rig.port.load("b.mp4")
@@ -103,8 +103,8 @@ def test_replacement_retires_only_previous_source(rig, monkeypatch):
     closed(b)
 
 
-def test_connect_failure_preserves_previous_stream_and_revokes_candidate(rig, monkeypatch):
-    a, b = make_source(monkeypatch), make_source(monkeypatch)
+def test_connect_failure_preserves_previous_stream_and_revokes_candidate(rig):
+    a, b = make_source(), make_source()
     rig.sources.update({"a.mp4": a, "b.mp4": b})
     assert rig.port.load("a.mp4")
     rig.state["connect_fail"] = True
@@ -114,8 +114,8 @@ def test_connect_failure_preserves_previous_stream_and_revokes_candidate(rig, mo
     closed(b)
 
 
-def test_encoder_and_cleanup_failure_release_candidate(rig, monkeypatch):
-    item = make_source(monkeypatch)
+def test_encoder_and_cleanup_failure_release_candidate(rig):
+    item = make_source()
     rig.sources["film.mp4"] = item
     rig.state.update(fail=True, stop_fail=True)
     assert not rig.port.load("film.mp4")
@@ -138,11 +138,25 @@ def test_cancelled_admission_does_not_touch_receiver_or_open_source(rig):
     assert not rig.sessions
 
 
-def test_reused_active_source_refused_without_revoking_it(rig, monkeypatch):
-    item = make_source(monkeypatch)
+def test_reused_active_source_refused_without_revoking_it(rig):
+    item = make_source()
     rig.sources["a.mp4"] = item
     assert rig.port.load("a.mp4")
     rig.sources["b.mp4"] = item
     assert not rig.port.load("b.mp4")
     assert item.input_url()
     assert len(rig.sessions) == 1
+
+
+def test_cancel_during_peer_resolution_releases_source_without_loading(rig):
+    item = make_source()
+
+    def resolve(media):
+        rig.port.cancel_load()
+        return item
+
+    rig.port.bind_mesh_source(resolve)
+    rig.port.begin_load()
+    assert not rig.port.load("film.mp4")
+    closed(item)
+    assert not rig.sessions
