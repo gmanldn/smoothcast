@@ -165,6 +165,29 @@ class Catalogue:
                 END""")
 
 
+def _write_with_retry(catalogue, provider, batch, scope) -> bool:
+    """Retry lock contention only, with a fixed budget and cooperative shutdown."""
+    for delay in (0.05, 0.2, 0.5, None):
+        if scope is not None and scope.cancelled:
+            return False
+        try:
+            catalogue.observe(provider, batch)
+            return True
+        except sqlite3.OperationalError as exc:
+            code = getattr(exc, "sqlite_errorcode", 0) or 0
+            if (code & 0xff) not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+                return False
+            if delay is None:
+                return False
+            if scope is None:
+                time.sleep(delay)
+            elif scope.wait(delay):
+                return False
+        except (OSError, sqlite3.Error):
+            return False
+    return False
+
+
 _WRITE_SLOTS = threading.BoundedSemaphore(8)
 
 
@@ -185,12 +208,12 @@ def enqueue_observations(provider: str, rows) -> bool:
         report()
         return False
 
-    def write(_scope):
-        try:
-            Catalogue(paths.state_dir() / "magnet-catalogue" / "catalogue.sqlite").observe(provider, batch)
-        except (OSError, sqlite3.Error):
-            return False
-        return True
+    observed_at = time.time()
+
+    def write(scope):
+        catalogue = Catalogue(paths.state_dir() / "magnet-catalogue" / "catalogue.sqlite",
+                              clock=lambda: observed_at)
+        return _write_with_retry(catalogue, provider, batch, scope)
 
     def settled(future):
         _WRITE_SLOTS.release()
