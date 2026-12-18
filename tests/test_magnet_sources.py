@@ -215,3 +215,17 @@ for(const bad of ["https://a.local/announce","https://user:pw@tracker.example.or
 assert.deepEqual(mergeTrackerDraft([],[],32),{entries:[],error:null});
 """
     subprocess.run(["node", "-"], input=pure+checks, text=True, check=True, timeout=10)
+
+
+def test_settings_page_offers_one_checkbox_per_published_tracker_list(tmp_path):
+    """#8121: the host picks published lists; the choice is saved and a lone list cannot be switched off."""
+    import re
+    import tracker_book
+    import magnet_settings_view as view
+    assert 'id="magnetListRows"' in view.panel_html()
+    script = view.settings_script()
+    assert "renderTrackerLists(data.tracker_book)" in script
+    assert "policy.tracker_lists=lists" in script and "Keep at least one published tracker list on." in script
+    snapshot = tracker_book.Book(tmp_path / "b.json").snapshot()
+    assert [row["name"] for row in snapshot["lists"]] == list(tracker_book.SOURCES)
+    assert all(re.fullmatch(r"[a-z-]+", row["name"]) for row in snapshot["lists"])  # safe as dataset keys
