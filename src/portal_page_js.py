@@ -3873,10 +3873,10 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
   let generation=0,busy=false,pending=null;
   // #2070: rows keyed by validated infohash, so a repeat search for the shown query
   // updates seed counts in place (focus, collapse and filter survive) instead of re-rendering.
-  const rows=new Map(),groupItems=new Map();let shownQuery="",shownSession="";
-  function forget(){rows.clear();groupItems.clear();shownQuery="";shownSession="";staleNote="";out.replaceChildren()}
+  const rows=new Map(),groupItems=new Map();let shownQuery="",shownSession="",searchNote="";
+  function forget(){rows.clear();groupItems.clear();shownQuery="";shownSession="";staleNote="";searchNote="";out.replaceChildren()}
   function invalidate(event){
-    generation++;pending=null;
+    generation++;pending=null;searchNote="";
     // Re-submitting the shown query is a refresh, not a new result set.
     // Keep its controls (including acquisition request IDs) until fresh
     // results arrive. Never reuse results across a session change.
@@ -3887,7 +3887,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     const q=input.value.trim(),session=csrf;
     if(!session){invalidate();return}
     const current=++generation;
-    pending=null;
+    pending=null;searchNote="";
     if(q!==shownQuery||session!==shownSession)forget();
     if(!linkCapabilities.magnet_search){
       panel.hidden=false;
@@ -3903,7 +3903,8 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     if(q.length<3){panel.hidden=false;status.textContent="Enter at least three characters.";input.focus();return}
     pending={q,session,generation:current};
     panel.hidden=false;
-    status.textContent=busy?"Waiting for the previous search…":"Searching open torrents…";
+    searchNote=busy?"Waiting for the previous search…":"Searching open torrents…";
+    applyKind();
     void drain();
   }
   const groupOpen={};
@@ -3915,6 +3916,11 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       if(!group.hidden)shown+=group.querySelectorAll(".queue-item").length;
     }
     const total=out.querySelectorAll(".queue-item").length;
+    if(searchNote){
+      const previous=total?" Showing "+shown+" of "+total+" previous results.":"";
+      status.textContent=searchNote+previous+(staleNote?" "+staleNote:"");
+      return;
+    }
     if(total&&kindFilter)status.textContent=(shown?shown+" of "+total+" open torrents match this filter.":"No open torrents match this filter. Clear it to see all "+total+".")+(staleNote?" "+staleNote:"");
     else if(total&&lastStatus)status.textContent=lastStatus+(staleNote?" "+staleNote:"");
   }
@@ -3968,7 +3974,8 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     const current=()=>job.generation===generation&&csrf===job.session;
     try{
       if(!current())return;
-      status.textContent="Searching trusted open-media sources…";
+      searchNote="Searching trusted open-media sources…";
+      applyKind();
       const response=await post("/api/search/magnets",{q:job.q});
       if(!current())return;
       const seedRank=r=>Number.isSafeInteger(r.seeders)&&r.seeders>=0&&r.seeders_observed_at?r.seeders:-1;
@@ -4008,12 +4015,13 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       const placed=out.children;
       if(placed.length!==order.length||order.some((item,n)=>placed[n]!==item))out.append(...order);
       if(hadFocus&&active.isConnected&&document.activeElement!==active)active.focus({preventScroll:true});
-      staleNote="";
+      staleNote="";searchNote="";
       const shown=out.querySelectorAll(".queue-item").length;
       status.textContent=lastStatus=shown?shown+" compatible open torrents. Check the licence and "+(linkCapabilities.magnet?"choose a download or copy a magnet.":"copy a magnet; no qualified download worker available."):"No compatible openly licensed torrents found.";
       applyKind();
     }catch(err){
       if(!current())return;
+      searchNote="";
       const message=err.message||"Magnet search unavailable.";
       // Kept rows from the last good search must not pass for fresh counts (#2070).
       if(rows.size&&job.q===shownQuery){staleNote="Seed counts could not be refreshed ("+message+"); the counts shown are from the previous search.";applyKind();if(!status.textContent.includes(staleNote))status.textContent=staleNote}
