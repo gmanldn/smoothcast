@@ -2108,8 +2108,15 @@ class Session:
         remote_error: BaseException | None = None
         if send_stop:
             try:
-                remote_stopped, _message = castctl.stop(device)
-                remote_stopped = bool(remote_stopped)
+                if state is not None and state.mode == "transcode":
+                    # Never stop an unrelated replacement just because this
+                    # encoder still has local resources. Legacy HLS state
+                    # without an exact URL cannot establish ownership.
+                    if state.device == device and state.stream_url:
+                        remote_stopped = self.stop_owned_hls(device, state.stream_url)
+                else:
+                    remote_stopped, _message = castctl.stop(device)
+                    remote_stopped = bool(remote_stopped)
             except Exception as exc:  # noqa: BLE001 - local teardown must finish; re-raised below
                 remote_error = exc
         # #7496: a newer cast may have adopted this session's kept-alive server.
