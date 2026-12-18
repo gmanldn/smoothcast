@@ -1,0 +1,39 @@
+"""Guest-parity ratchet (#7615): the host-only API surface is an explicit, reviewed list.
+
+Every admitted participant may operate shared room controls; only moderation, credential,
+room-policy and machine-administration routes may need ``room:host``. A route that becomes
+host-only (or stops being) must be justified here, so guest parity cannot erode silently.
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+import api_spec
+
+# (method, path): why a guest may not call it.
+HOST_ONLY = {
+    ("get", "/api/export"): "exports the host's private queue, history and preferences files",
+    ("post", "/api/import"): "writes host state files",
+    ("post", "/api/room/access"): "moderation: kick, sign out, revoke, lock, PIN rotation",
+    ("post", "/api/room/rename"): "room policy: rename is a host-session control",
+    ("get", "/api/settings"): "machine settings mix shared media controls and administration (#7615 split pending)",
+    ("post", "/api/settings"): "machine settings mix shared media controls and administration (#7615 split pending)",
+    ("get", "/api/settings/magnets"): "host tracker policy; split from shared media controls pending (#7615)",
+    ("post", "/api/settings/magnets"): "host tracker policy; split from shared media controls pending (#7615)",
+    ("post", "/api/survey"): "host survey submission for this machine",
+}
+
+
+def test_host_only_routes_are_exactly_the_reviewed_list():
+    actual = {key for key, cap in api_spec.ROUTE_CAPABILITIES.items() if cap == "room:host"}
+    assert actual == set(HOST_ONLY), (
+        "host-only route set changed: add/remove it in HOST_ONLY with a reason "
+        f"(new: {sorted(actual - set(HOST_ONLY))}, dropped: {sorted(set(HOST_ONLY) - actual)})")
+
+
+def test_every_other_route_names_a_shared_capability_or_is_public():
+    for key, cap in api_spec.ROUTE_CAPABILITIES.items():
+        if key not in HOST_ONLY:
+            assert cap is None or not cap.endswith(":host"), key
