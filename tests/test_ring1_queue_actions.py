@@ -1266,3 +1266,93 @@ const receiver={receiver:"TV",target_id:"a".repeat(64),active:false};
                             text=True, capture_output=True, check=False, timeout=15)
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "ok"
+
+
+def test_early_cast_index_receipt_recovers_only_existing_owner_bound_source():
+    from threading import Lock
+    from types import SimpleNamespace
+
+    from portal import _PortalHTTPServer
+
+    source_id = "s" * 32
+    calls = []
+    alive = {("owner", source_id): object()}
+
+    def get(owner, ident):
+        calls.append((owner, ident))
+        return alive.get((owner, ident))
+
+    server = SimpleNamespace(
+        _session_key=lambda token: token, _upload_index_lock=Lock(),
+        _upload_indexes={"upload": source_id}, browser_ranges=SimpleNamespace(get=get),
+    )
+    base = {"queue_only": False, "early_cast_state": "requested", "received": 3, "size": 9}
+    include = _PortalHTTPServer.include_upload_index
+
+    for stage in ("requested", "active"):
+        receipt = {**base, "early_cast_state": stage}
+        include(server, "owner", "upload", receipt)
+        assert receipt["index_source"] == source_id
+    assert calls == [("owner", source_id)] * 2
+    for override in ({"queue_only": True}, {"early_cast_state": "idle"},
+                     {"early_cast_state": "declined"}, {"received": 9}):
+        receipt = {**base, **override}
+        include(server, "owner", "upload", receipt)
+        assert "index_source" not in receipt
+    assert len(calls) == 2
+    receipt = dict(base)
+    include(server, "other", "upload", receipt)
+    assert "index_source" not in receipt
+    alive.clear()
+    include(server, "owner", "upload", receipt)
+    assert "index_source" not in receipt
+    include(server, "owner", "missing", receipt)
+    assert "index_source" not in receipt
+    assert server._upload_indexes == {"upload": source_id}
+
+
+def test_browser_resumes_decoder_range_worker_before_next_chunk_without_duplicates():
+    from portal_page_upload_js import JS as upload
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js unavailable; range source recovery unverified")
+    start = upload.index("let indexSource=null;")
+    block = upload[start:upload.index("const offset=state.received", start)]
+    harness = r"""
+const assert=require("node:assert/strict"),file={size:9},token="a".repeat(32);
+let csrf="session",session=csrf,cancelUpload=false,started=[],events=[];
+function runBrowserRangeSource(f,id,signal){
+  started.push({f,id,signal});events.push("range");
+  return Promise.resolve();
+}
+function transferEvent(){}
+function resume(state,next){
+""" + block + r"""
+  events.push("chunk");
+  serveIndex(next);serveIndex(next);
+  break;
+}
+}finally{indexSource?.abort()}
+}
+const receipt={received:3,index_source:token};
+resume(receipt,receipt);
+assert.deepEqual(events,["range","chunk"]);
+assert.equal(started.length,1);
+assert.equal(started[0].f,file);assert.equal(started[0].id,token);
+assert.equal(started[0].signal.aborted,true);
+events=[];resume({received:3},receipt);
+assert.deepEqual(events,["chunk","range"]);
+assert.equal(started.length,2);
+for(const invalid of [{...receipt,index_source:"bad"}, {...receipt,queue_only:true}, {...receipt,received:9}]){
+  resume(invalid,invalid);
+  assert.equal(started.length,2);
+}
+csrf="replaced";resume(receipt,receipt);assert.equal(started.length,2);
+csrf=session;cancelUpload=true;resume(receipt,receipt);assert.equal(started.length,2);
+console.log("ok");
+"""
+    result = subprocess.run([node, "-"], input=harness, text=True, capture_output=True,
+                            check=False, timeout=15)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "ok"
