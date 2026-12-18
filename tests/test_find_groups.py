@@ -45,7 +45,7 @@ def test_groups_are_collapsible_details_with_persistent_state_and_seed_order():
     html = portal._HTML
     assert 'createElement("details")' in html and 'createElement("summary")' in html
     assert "groupOpen" in html  # collapse state survives re-renders
-    assert "if(q!==shownQuery)forget()" in html  # a repeat query updates rows in place
+    assert "if(q!==shownQuery||session!==shownSession)forget()" in html  # a repeat query updates rows in place
     assert "const seedRank=" in html  # fresh observed seeds first, unknown after
 
 
