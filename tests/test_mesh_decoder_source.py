@@ -40,7 +40,7 @@ def test_mesh_probe_and_encoder_use_the_same_restricted_generation(monkeypatch):
     monkeypatch.setattr(growing_http, "unpublish", lambda u: None)
     calls = []
 
-    def probe(media, input_name, *, cancel, browser):
+    def probe(media, input_name, *, cancel, browser, suffix=".mp4"):
         calls.append((input_name, browser, cancel))
         return media
 
@@ -58,7 +58,7 @@ def test_mesh_probe_and_encoder_use_the_same_restricted_generation(monkeypatch):
         item.close()
 
 
-@pytest.mark.parametrize("name", ["film.mkv", "../film.mp4", "https://x/film.mp4"])
+@pytest.mark.parametrize("name", ["film.avi", "../film.mp4", "https://x/film.mp4"])
 def test_mesh_rejects_unsupported_input_before_publishing(monkeypatch, name):
     monkeypatch.setattr(growing_http, "publish", lambda s: pytest.fail("published"))
     item = source()
@@ -154,5 +154,26 @@ def test_real_probe_and_first_decode_read_only_a_fraction_of_mesh_file(tmp_path,
                         "-frames:v", "1", "-f", "null", "-"],
                        check=True, capture_output=True, timeout=10)
         assert 0 < sum(sent) < total // 10
+    finally:
+        item.close()
+
+
+def test_mesh_matroska_probe_and_encoder_use_the_matroska_demuxer(monkeypatch):
+    item = source()
+    url = "http://127.0.0.1:12345/token"
+    monkeypatch.setattr(growing_http, "publish", lambda s: url)
+    monkeypatch.setattr(growing_http, "unpublish", lambda u: None)
+    seen = []
+
+    def probe(media, input_name, *, cancel, browser, suffix=".mp4"):
+        seen.append(suffix)
+        return media
+
+    monkeypatch.setattr(streamer, "_probe_media", probe)
+    try:
+        media = streamer.ffprobe_mesh(item, "film.mkv")
+        assert seen == [".mkv"]
+        assert streamer._browser_encoder_input(media) == [
+            "-protocol_whitelist", "http,tcp", "-f", "matroska,webm", "-i", url]
     finally:
         item.close()
