@@ -479,13 +479,20 @@ class HeadlessOwner(ReceiverStatusMixin):
             ok = set_muted(bool(muted))
         return {"accepted": True, "command": command} if ok else _refuse("receiver_rejected", command)
 
-    def _play(self, port: ReceiverPort, media: str, start: float = 0.0) -> dict:
+    def _play(self, port: ReceiverPort, media: str, start: float = 0.0, *,
+              expected_revision: int | None = None) -> dict:
         if self._closing:
             return _refuse("closing", "play")
         _record("cast_start")
-        if self.room.snapshot()["playback"]["owner"] == OWNER_ID:
-            self._send("release")  # switching media: we already own the receiver
-        claim = self._send("claim", receiver=getattr(port, "name", ""))
+        if expected_revision is None:
+            if self.room.snapshot()["playback"]["owner"] == OWNER_ID:
+                self._send("release")  # explicit switch: we already own the receiver
+            claim = self._send("claim", receiver=getattr(port, "name", ""))
+        else:
+            # Recovery is conditional, unlike an explicit new cast. Compare and
+            # claim atomically in RoomService; never release another owner first.
+            claim = self._send("claim", receiver=getattr(port, "name", ""),
+                               base_revision=expected_revision)
         if not claim["ok"]:
             _record("cast_failed")
             return _refuse(claim["reason"] or "receiver_busy", "play")
