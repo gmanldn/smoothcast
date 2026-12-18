@@ -60,6 +60,8 @@ def rig(tmp_path, monkeypatch):
     host._portal = SimpleNamespace(server=SimpleNamespace(session_key_active=lambda key: True,
                                                          session_display_name=lambda key: "Alex"))
     host._portal_run_async = lambda work, done, failed: copies.append((work, done, failed))
+    toasts = []
+    host.toast = lambda message, error=False: toasts.append((message, error))
 
     def open_source(key):
         assert key == KEY
@@ -83,7 +85,7 @@ def rig(tmp_path, monkeypatch):
     host._mesh_library = mesh
     payload = {"key": KEY, "cast_target": TARGET, "_portal_auth_key": "guest"}
     yield SimpleNamespace(host=host, owner=owner, port=port, calls=calls, loads=loads,
-                          copies=copies, payload=payload, state=state, cfg=cfg, mesh=mesh,
+                          copies=copies, toasts=toasts, payload=payload, state=state, cfg=cfg, mesh=mesh,
                           path=str(house_fetch.cache_path(tmp_path, KEY, ".mp4")))
     port.retire()
 
@@ -132,6 +134,7 @@ def test_failed_replication_does_not_replace_or_stop_playback(rig):
     failed(RuntimeError("copy failure"))
     assert rig.host.now_playing == rig.path
     assert rig.host._portal_copy_status()[0]["stage"] == "failed"
+    assert rig.toasts and rig.toasts[-1][1] is True  # the failure is reported, not swallowed
     assert len([call for call in rig.calls if call[0] == "LOAD"]) == 1
 
 
@@ -250,3 +253,23 @@ def test_mesh_dialogue_preserves_cold_trim_without_local_analysis(monkeypatch):
                                 audio_profile="dialogue", subs_file=None,
                                 burn_subs=False, title="Film")
     source.close()
+
+
+def test_duplicate_cast_of_the_playing_peer_item_does_not_reload_or_recopy(rig):
+    rig.host._portal_queue_action("play_key", rig.payload)
+    rig.loads.pop()()
+    assert rig.host.now_playing == rig.path
+    reply = rig.host._portal_queue_action("play_key", rig.payload)
+    assert "Already fetching" in reply  # the pending background copy is not started twice
+    assert len(rig.copies) == 1
+    assert len([call for call in rig.calls if call[0] == "LOAD"]) == 1
+    assert rig.host.queue == [rig.path]
+
+
+def test_peer_source_removed_before_load_never_reports_playing(rig):
+    rig.mesh.files.open_playback_source = lambda key: None  # the peer dropped the file
+    rig.host._portal_queue_action("play_key", rig.payload)
+    rig.loads.pop()()
+    assert [call for call in rig.calls if call[0] == "LOAD"] == []
+    assert rig.host.now_playing != rig.path
+    assert not Path(rig.path).exists()
