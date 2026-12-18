@@ -126,3 +126,14 @@ def test_invalid_key_performs_no_network_io():
     wire = Wire()
     assert open_source(wire, "http://example.com") is None
     assert wire.calls == []
+
+
+def test_transient_peer_overload_does_not_retire_the_source():
+    wire = Wire()
+    source = open_source(wire, KEY)
+    wire.change = lambda reply: setattr(reply, "status", 503)
+    with pytest.raises(Stalled):
+        source.read(0, 1)
+    wire.change = lambda reply: None
+    assert source.read(0, 1) == b"x"
+    assert len(wire.closed) == 3
