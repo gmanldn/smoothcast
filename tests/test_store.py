@@ -480,10 +480,10 @@ def test_tracker_refresh_admission_survives_runtime_settlement(monkeypatch):
         enabled = [outcome != "disabled"]
         future = Future()
         jobs, refreshed = [], []
-        book = SimpleNamespace(enabled=lambda: enabled[0], due=lambda: True,
+        book = SimpleNamespace(enabled=lambda enabled=enabled: enabled[0], due=lambda: True,
                                due_sources=lambda: ("fixture",))
 
-        def submit(lane, scope, work):
+        def submit(lane, scope, work, outcome=outcome, jobs=jobs, future=future):
             assert lane == "network"
             jobs.append(work)
             if outcome == "declined":
@@ -496,8 +496,9 @@ def test_tracker_refresh_admission_survives_runtime_settlement(monkeypatch):
             mp.setattr(tb, "_REFRESH_LOCK", guard)
             mp.setattr(task_runtime, "shared", lambda: SimpleNamespace(
                 scope=lambda **kw: object(), submit=submit))
-            mp.setattr(tb, "refresh", lambda fetch, book, **kwargs: refreshed.append(book))
-            fetch = lambda *_: b""
+            mp.setattr(tb, "refresh", lambda fetch, book, refreshed=refreshed, **kwargs: refreshed.append(book))
+            def fetch(*_):
+                return b""
             if outcome == "submit_error":
                 with pytest.raises(RuntimeError, match="executor closed"):
                     tb.refresh_in_background(fetch, book)
