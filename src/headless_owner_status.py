@@ -211,8 +211,12 @@ class ReceiverStatusMixin:
             pending, refused = self.recovery.take(token, self._recovery_facts(closing))
             if refused is not None:
                 return refused
+            # A confirmed offer carries its private guard to the one guarded LOAD;
+            # an unconfirmed (legacy/startup) failure keeps the plain manual retry.
+            evidence, self._recovery_evidence = self._recovery_evidence, None
             reply = self._play(self._port, pending.path, start=pending.position,
-                               expected_revision=self._recovery_revision)
+                               expected_revision=self._recovery_revision,
+                               recovery_guard=evidence.guard() if evidence is not None else None)
         if reply.get("accepted"):
             return None
         if reply.get("reason") in {"stale_revision", "receiver_busy"}:
