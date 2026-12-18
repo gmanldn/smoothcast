@@ -1049,19 +1049,24 @@ $("uploadButton").addEventListener("click",async()=>{
       // straight from this File while the sequential upload continues (#2303).
       let indexSource=null;
       const serveIndex=receipt=>{
-        if(indexSource||typeof receipt.index_source!=="string")return;
+        if(indexSource||cancelUpload||!session||csrf!==session||receipt.queue_only===true||
+           receipt.received>=file.size||typeof receipt.index_source!=="string"||
+           !/^[A-Za-z0-9_-]{32}$/.test(receipt.index_source))return;
         indexSource=new AbortController();
         runBrowserRangeSource(file,receipt.index_source,indexSource.signal).catch(()=>{});
         transferEvent("Serving the file index to the decoder while uploading");
       };
       try{
+      // Resume and lost-acknowledgement status receipts carry the same source.
+      // Reconnect the decoder before waiting for another upload chunk.
+      serveIndex(state);
       while(state.received<file.size&&!cancelUpload){
         const offset=state.received,end=Math.min(offset+chunkSize,file.size),started=performance.now();
         state=await sendChunk(path,file,offset,end);
-        serveIndex(state);
         const elapsed=Math.max(1,performance.now()-started);
         if(!validUploadProgress(state.received,file.size)||state.received!==end)
           throw Error("The SmoothCast computer reported an unexpected position. Resume to check where the upload got to.");
+        serveIndex(state);
         if(state.queue_only===true&&!queueOnly){
           queueOnly=true;pendingUpload.queueOnly=true;casting=false;
           const reason=state.queue_reason==="superseded_cast"?"A newer Cast Now request took priority":"Playback lane unavailable";

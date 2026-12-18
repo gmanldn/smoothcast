@@ -2830,7 +2830,7 @@ def test_early_cast_receipt_opens_owner_bound_index_source_and_completion_closes
         _, guest, cookie = login(rig)
         auth = {"cookie": cookie, "csrf": guest["csrf"], "origin": f"http://{rig.host}"}
         status, raw, _ = rig.request("POST", "/api/uploads",
-                                     {"name": "film.mkv", "size": 6, "queue": False}, **auth)
+                                     {"name": "film.mkv", "size": 9, "queue": False}, **auth)
         upload_id = decode(raw)["id"]
         path = "/api/uploads/" + upload_id
 
@@ -2839,18 +2839,29 @@ def test_early_cast_receipt_opens_owner_bound_index_source_and_completion_closes
                 "PUT", path, body, **auth, extra_headers={"Content-Range": rng},
                 content_type="application/octet-stream")[1])
 
-        first = put(b"abc", "bytes 0-2/6")
+        first = put(b"abc", "bytes 0-2/9")
         assert first["ready_to_cast"] is True
         source_id = first["index_source"]
         owner = rig.server._session_key(cookie.split("=", 1)[1].split(";", 1)[0])
         session = rig.server.browser_ranges.get(owner, source_id)
         assert session is not None
         assert uploads._uploads[upload_id].early_source.index is session
+        # The first PUT receipt may be lost. A GET must recover the same
+        # owner-bound source, not create another decoder or cast command.
+        status, raw, _ = rig.request("GET", path, **auth)
+        assert status == 200 and decode(raw)["index_source"] == source_id
+        _, other, other_cookie = login(rig, name="Other")
+        assert rig.request("GET", path, cookie=other_cookie, csrf=other["csrf"],
+                           origin=auth["origin"])[0] == 404
         status, raw, _ = rig.request("GET", f"/api/browser-source/{source_id}/poll", **auth)
         assert status == 200 and decode(raw)["request"] is None and session.serving()
-        last = put(b"def", "bytes 3-5/6")
+        middle = put(b"def", "bytes 3-5/9")
+        assert middle["ready_to_cast"] is False and middle["index_source"] == source_id
+        last = put(b"ghi", "bytes 6-8/9")
         assert last["complete"] is True and "index_source" not in last
         assert rig.server.browser_ranges.get(owner, source_id) is None
+        status, raw, _ = rig.request("GET", path, **auth)
+        assert status == 200 and "index_source" not in decode(raw)
     finally:
         rig.close()
 

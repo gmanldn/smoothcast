@@ -520,6 +520,21 @@ class _PortalHTTPServer(ThreadingHTTPServer):
             self._upload_indexes[upload_id] = session.id
             return session.id
 
+    def include_upload_index(self, owner: str, upload_id: str, result: dict) -> None:
+        """Recover an existing range source on authenticated upload receipts.
+
+        A lost chunk acknowledgement or a paused browser must not strand an
+        active decoder. Never allocate a new source or replay Cast Now here.
+        """
+        if (result.get("queue_only") or result.get("early_cast_state") not in {"requested", "active"}
+                or result["received"] >= result["size"]):
+            return
+        key = self._session_key(owner)
+        with self._upload_index_lock:
+            source_id = self._upload_indexes.get(upload_id)
+            if source_id is not None and self.browser_ranges.get(key, source_id) is not None:
+                result["index_source"] = source_id
+
     def close_upload_index(self, upload_id: str) -> None:
         with self._upload_index_lock:
             source_id = self._upload_indexes.pop(upload_id, None)
@@ -2022,8 +2037,10 @@ class _Handler(BaseHTTPRequestHandler):
             if self.server.uploads is None:
                 return self._error(503, guest_messages.UPLOAD_STORAGE_UNAVAILABLE)
             try:
-                return self._send(200, {"ok": True, **self.server.uploads.status(
-                    self._cookie_token() or "", upload_id)})
+                owner = self._cookie_token() or ""
+                result = self.server.uploads.status(owner, upload_id)
+                self.server.include_upload_index(owner, upload_id, result)
+                return self._send(200, {"ok": True, **result})
             except portal_uploads.UploadError as exc:
                 return self._exception_error(exc)
         return self._error(404, "Not found")
@@ -2653,18 +2670,15 @@ class _Handler(BaseHTTPRequestHandler):
         # on congested Wi-Fi; never extend the timeout for unrelated routes.
         self.connection.settimeout(UPLOAD_CHUNK_TIMEOUT)
         try:
+            owner = self._cookie_token() or ""
             result = self.server.uploads.append(
-                self._cookie_token() or "", upload_id,
-                self.headers.get("Content-Range", ""), length, self.rfile)
+                owner, upload_id, self.headers.get("Content-Range", ""), length, self.rfile)
             if result.get("ready_to_cast"):
-                index_id = self.server.open_upload_index(
-                    self._cookie_token() or "", upload_id, result["size"])
-                if index_id is not None:
-                    result["index_source"] = index_id
-                result["early_cast_pending"] = self.server.schedule_early_cast(
-                    self._cookie_token() or "", upload_id, result)
+                self.server.open_upload_index(owner, upload_id, result["size"])
+                result["early_cast_pending"] = self.server.schedule_early_cast(owner, upload_id, result)
             if result.get("complete"):
                 self.server.close_upload_index(upload_id)
+            self.server.include_upload_index(owner, upload_id, result)
             # The staged path is an internal dispatch detail, never part of
             # the browser's diagnostic or transfer receipt.
             result.pop("cast_path", None)
