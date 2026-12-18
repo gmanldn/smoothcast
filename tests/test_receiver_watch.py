@@ -339,3 +339,11 @@ def test_recovery_requires_confirmed_playback_in_original_generation(sample):
         w.feed(playing)
     event = w.feed(failed)
     assert event is None or event.recovery is None
+
+
+def test_status_feed_transport_keeps_legacy_import_contract():
+    from receiver_status_feed import CONFIRM_INTERVAL, POLL_INTERVAL, StatusFeed
+
+    assert rw.StatusFeed is StatusFeed
+    assert rw.POLL_INTERVAL == POLL_INTERVAL
+    assert rw.CONFIRM_INTERVAL == CONFIRM_INTERVAL
