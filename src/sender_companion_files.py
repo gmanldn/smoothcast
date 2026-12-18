@@ -17,7 +17,7 @@ import json
 import uuid
 from pathlib import Path
 
-VERSION = "1.1.1"
+VERSION = "1.1.2"
 # Set only after the owner has verified the approved Web Store listing (#7990).
 WEB_STORE_ID: str | None = None
 # Written in the install folder by setup/companion_offer.py once the person has answered.
@@ -220,7 +220,7 @@ COLLECTOR_JS = r"""(() => {
 """
 
 # Service worker: the only part that talks to the SmoothCast computer.
-WORKER_JS = r"""const csrf = {};  // per SmoothCast address; refetched when refused
+WORKER_JS = r"""const sessions = new Map();  // authenticated capability snapshot per linked host
 const GIVE_UP_MS = 10 * 60 * 1000, NO_MIRROR_MS = 90 * 1000;
 let queue = Promise.resolve();
 const serial = (work) => (queue = queue.then(work, work));
@@ -233,7 +233,7 @@ async function call(host, path, init) {
   try {
     const response = await fetch(host + path, { credentials: "include", cache: "no-store", ...init });
     let data = {};
-    try { data = await response.json(); } catch (_) { /* not JSON */ }
+    try { data = (await response.json()) || {}; } catch (_) { /* not JSON */ }
     return { status: response.status, data };
   } catch (_) { return { status: 0, data: {} }; }
 }
@@ -242,13 +242,21 @@ async function call(host, path, init) {
 async function post(host, path, body) {
   let answer = { status: 401, data: {} };
   for (const fresh of [false, true]) {
-    if (fresh || !csrf[host]) {
+    if (fresh || !sessions.has(host) || path === "/api/sender/bind") {
+      sessions.delete(host);
       const session = await call(host, "/api/sender/session", {});
       if (session.status !== 200) return session;
-      csrf[host] = session.data.csrf;
+      if (typeof session.data.csrf !== "string" || !session.data.csrf) return { status: 0, data: {} };
+      sessions.set(host, { csrf: session.data.csrf,
+        levels: Array.isArray(session.data.sender_features) && session.data.sender_features.includes("levels_v1") });
     }
-    answer = await call(host, path, { method: "POST", body: JSON.stringify(body),
-      headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf[host] } });
+    const negotiated = sessions.get(host);
+    // The baseline metadata contract is permanent; optional fields need explicit host support.
+    // Recompute on each retry, including after reauthentication against an older host.
+    const outgoing = { ...body };
+    if (path === "/api/sender/report" && !negotiated.levels) delete outgoing.levels;
+    answer = await call(host, path, { method: "POST", body: JSON.stringify(outgoing),
+      headers: { "Content-Type": "application/json", "X-CSRF-Token": negotiated.csrf } });
     if (answer.status !== 401) break;  // 401: SmoothCast restarted or the session was renewed
   }
   return answer;

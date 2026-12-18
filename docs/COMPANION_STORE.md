@@ -29,6 +29,19 @@ host patterns support user-authorised per-origin pairing and embedded players;
 they are not granted automatically. The existing unpacked development ZIP
 and its installation behaviour are unchanged by this preparation.
 
+## Independent host and extension versions
+
+The authenticated sender session endpoint always retains its baseline CSRF
+response. Hosts with source-level support additionally advertise
+`sender_features: ["levels_v1"]`. Companion 1.1.2 or later sends optional
+levels only when that exact capability is advertised; missing or malformed
+feature data falls back to the baseline metadata report. A new binding,
+worker restart or renewed authentication re-negotiates support. Older
+extensions can ignore the additional session field. This negotiation never
+grants new receiver commands, permissions or consent. It does not promise
+continuous metadata through a browser extension reload; the underlying
+cast must not be stopped for a metadata failure.
+
 ## Publisher handoff (not yet published)
 
 - Confirm the actual extension version is strictly newer than any previously
