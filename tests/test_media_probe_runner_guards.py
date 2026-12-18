@@ -37,10 +37,12 @@ def test_error_taxonomy_and_codes():
     assert issubclass(mpr.StreamPreparationError, mpr.UserFacingError)
     assert mpr.StreamPreparationError("x", code="c").code == "c"
 
+RECONNECT = ["-reconnect", "1", "-reconnect_at_eof", "1", "-reconnect_delay_max", "2"]
+
 
 def test_browser_demuxer_args_are_the_exact_safe_set():
     assert mpr._browser_demuxer_args() == [
-        "-protocol_whitelist", "http,tcp", "-f", "mov",
+        "-protocol_whitelist", "http,tcp", *RECONNECT, "-f", "mov",
         "-enable_drefs", "0", "-use_absolute_path", "0"]
 
 
@@ -145,8 +147,9 @@ def test_browser_probe_inserts_the_demuxer_args_before_the_output_options(monkey
     _runner(monkeypatch, seen=seen)
     mpr._run_ffprobe_json("http://h/x", cancel=None, browser=True)
     assert seen["args"][:3] == ["/bin/ffprobe", "-v", "error"]
-    assert seen["args"][3:11] == mpr._browser_demuxer_args()
-    assert seen["args"][11:13] == ["-print_format", "json"] and seen["args"][-1] == "http://h/x"
+    n = 3 + len(mpr._browser_demuxer_args())
+    assert seen["args"][3:n] == mpr._browser_demuxer_args()
+    assert seen["args"][n:n + 2] == ["-print_format", "json"] and seen["args"][-1] == "http://h/x"
 
 
 def test_cancellable_path_is_used_when_an_event_is_given(monkeypatch):
@@ -214,5 +217,5 @@ def test_polling_slices_are_at_most_a_tenth_of_a_second_and_a_short_budget_still
 def test_matroska_peer_sources_get_one_fixed_demuxer_and_no_sniffing():
     for suffix in (".mkv", ".webm"):
         assert mpr._browser_demuxer_args(suffix) == [
-            "-protocol_whitelist", "http,tcp", "-f", "matroska,webm"]
+            "-protocol_whitelist", "http,tcp", *RECONNECT, "-f", "matroska,webm"]
     assert mpr._browser_demuxer_args(".mp4") == mpr._browser_demuxer_args()
