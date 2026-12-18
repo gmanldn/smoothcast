@@ -15,6 +15,7 @@ from __future__ import annotations
 import error_log
 import headless_recovery
 import native_youtube
+import web_recovery
 
 OWNER_ID = "core"
 
@@ -42,6 +43,7 @@ class ReceiverStatusMixin:
         # after a command: the portal republishes and the queue is saved.
         self.on_change = None
         self.recovery = headless_recovery.Recovery()
+        self._recovery_revision: int | None = None
 
     def _close_status(self) -> None:
         if self._status is not None:
@@ -167,7 +169,8 @@ class ReceiverStatusMixin:
         at ``position`` or else the stream's last confirmed second (the desktop's tracker)."""
         if position is None:
             position = getattr(port, "position", lambda: None)()
-        self.recovery.failed(media, getattr(port, "name", "") or "", _identity(port),
+        self._recovery_revision = self.room.snapshot()["playback"]["revision"]
+        self.recovery.failed(media, getattr(port, "name", "") or "", _identity(port, self._load_generation),
                              self.last_error, position=position,
                              duration=getattr(port, "duration", lambda: None)())
 
@@ -180,9 +183,11 @@ class ReceiverStatusMixin:
         return {"closing": closing or self._closing,
                 "external": (bool(owner) and owner != OWNER_ID)
                 or bool(external is not None and external.active()),
-                "session_active": owner == OWNER_ID and status != "idle",
+                "session_active": ((owner == OWNER_ID and status != "idle")
+                                   or (self.recovery.pending is not None
+                                       and state["revision"] != self._recovery_revision)),
                 "current_selection": getattr(port, "name", "") or "",
-                "current_identity": _identity(port)}
+                "current_identity": _identity(port, self._load_generation)}
 
     def recovery_offer(self, *, closing: bool = False) -> dict | None:
         """``status.cast_recovery`` for the room page; None when stale or unsafe."""
@@ -194,9 +199,12 @@ class ReceiverStatusMixin:
             pending, refused = self.recovery.take(token, self._recovery_facts(closing))
             if refused is not None:
                 return refused
-            reply = self._play(self._port, pending.path, start=pending.position)
+            reply = self._play(self._port, pending.path, start=pending.position,
+                               expected_revision=self._recovery_revision)
         if reply.get("accepted"):
             return None
+        if reply.get("reason") in {"stale_revision", "receiver_busy"}:
+            return web_recovery.PLAYBACK_CHANGED
         return "The receiver did not accept this media. Check the TV and try again."
 
 
@@ -204,7 +212,7 @@ def _ignore(*_args) -> None:
     pass
 
 
-def _identity(port) -> tuple[str, str, str] | None:
-    """The attached receiver's identity (name, uuid, host), as ``retry_component`` compares."""
+def _identity(port, generation: int) -> tuple[str, str, int] | None:
+    """A retry belongs to this attachment/LOAD epoch, not just a receiver name."""
     name = getattr(port, "name", "") if port is not None else ""
-    return (name, "", str(getattr(port, "host", "") or "")) if name else None
+    return (name, str(getattr(port, "host", "") or ""), generation) if name else None
