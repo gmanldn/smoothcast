@@ -27,20 +27,6 @@ CHANGED = "What is playing changed. Search again."
 NO_MATCH = "No film or show found with that name. Check the spelling, or add the year."
 
 
-def rank_by_runtime(found: list[dict], observed) -> list[dict]:
-    """Stable re-rank: candidates whose catalogue length is nearest the stream's own come first.
-
-    Without a usable observed length, or for candidates with no length, order is unchanged.
-    """
-    if type(observed) not in (int, float) or not 0 < observed < 7 * 86400:
-        return found
-
-    def gap(row):
-        runtime = row.get("runtime")
-        return abs(runtime - observed) if type(runtime) in (int, float) and runtime > 0 else float("inf")
-    return sorted(found, key=gap)
-
-
 def post(handler, name: str, body: dict) -> None:
     server = handler.server
     key = server._session_key(handler._cookie_token() or "")
@@ -56,6 +42,7 @@ def post(handler, name: str, body: dict) -> None:
             return handler._send(200, {"ok": True})
         if name == "external_identify":
             import external_identify
+            import external_rank
             if external_identify.parse(body.get("query")) is None:
                 with lock:
                     kept.pop(key, None)
@@ -104,7 +91,7 @@ def post(handler, name: str, body: dict) -> None:
                         503, "Film or TV catalogue lookup is temporarily unavailable. Try again.",
                         code="portal.external_lookup_unavailable")
                 raise PortalRequestError(404, NO_MATCH, code="portal.external_no_match")
-            prepared = _prepare(rank_by_runtime(found, begun.get("observed_runtime")))
+            prepared = _prepare(external_rank.rank_by_runtime(found, begun.get("observed_runtime")))
             with lock:
                 if kept.get(key) is not pending or epoch != memory.generation():
                     raise PortalRequestError(409, CHANGED, code="portal.external_changed")

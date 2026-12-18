@@ -18,13 +18,13 @@ def test_panel_renders_hint_element():
 
 
 def test_candidates_nearest_the_observed_length_rank_first():
-    import portal_external_identify as pei
+    import external_rank as pei
     rows = [{"title": "A", "runtime": 5400}, {"title": "B", "runtime": 7080}, {"title": "C", "runtime": None}]
     assert [r["title"] for r in pei.rank_by_runtime(rows, 7140)] == ["B", "A", "C"]
 
 
 def test_ranking_is_unchanged_without_a_usable_observed_length():
-    import portal_external_identify as pei
+    import external_rank as pei
     rows = [{"title": "A", "runtime": 5400}, {"title": "B", "runtime": 7080}]
     for observed in (None, 0, -5, "x", 10**9):
         assert pei.rank_by_runtime(rows, observed) is rows
