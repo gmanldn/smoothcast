@@ -1403,6 +1403,15 @@ def ffprobe_mesh(source, name: str, *, cancel: threading.Event | None = None) ->
         raise
 
 
+def _source_auto_trim_gain(media: MediaInfo, profile: str, track: int, downmix) -> float:
+    """Cold remote mesh uses the local cold-start trim default, without a file scan."""
+    from mesh_playback_source import MeshPlaybackSource
+
+    if isinstance(media.browser_source, MeshPlaybackSource):
+        return 0.0
+    return _cached_auto_trim_gain(str(media.path), profile, audio_track_index=track, downmix=downmix)
+
+
 def _browser_encoder_input(media: MediaInfo) -> list[str]:
     """Use the exact probed generation; never fall back to its display name."""
     from browser_range_transport import RangeSession
@@ -2714,11 +2723,8 @@ class Session:
             # total so the monitor and resume paths use the exact same chain.
             # Cold mesh playback keeps the streaming filters and user gain.
             # Never run a separate path-based analysis against an unverified copy.
-            trim = 0.0 if mesh_input else _cached_auto_trim_gain(
-                str(media.path), audio_profile,
-                audio_track_index=(audio_track.index if audio_track is not None else 0),
-                downmix=downmix,
-            )
+            trim = _source_auto_trim_gain(
+                media, audio_profile, audio_track.index if audio_track is not None else 0, downmix)
             effective_gain = trim + audio_gain_db
         else:
             effective_gain = 0.0
