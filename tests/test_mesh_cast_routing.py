@@ -113,7 +113,11 @@ def test_cast_now_loads_eligible_peer_before_copy_worker_runs(rig):
 def test_removed_early_queue_row_is_not_resurrected_by_replication(rig):
     rig.host._portal_queue_action("play_key", rig.payload)
     rig.loads.pop()()
+    import pending_copies
+
+    assert pending_copies.load(rig.mesh.cache_dir)
     assert rig.host.clear_queue()
+    assert not pending_copies.load(rig.mesh.cache_dir)
     work, done, _ = rig.copies.pop()
     done(work())
     assert rig.host.queue == []
