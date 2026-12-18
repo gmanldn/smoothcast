@@ -98,7 +98,7 @@ class FederatedSearch:
                     return self._ask(oid, text, limit)
 
                 try:
-                    future = self._runtime.submit("network", scope, work)
+                    future = self._runtime.submit("mesh_search", scope, work)
                 except BaseException:
                     self._fanout_slots.release()
                     scope.cancel()

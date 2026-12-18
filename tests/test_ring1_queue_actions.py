@@ -1742,8 +1742,8 @@ def test_mesh_search_saturation_does_not_accumulate_expired_work(monkeypatch):
     import replica_store as rs
     import task_runtime
 
-    width = task_runtime.LIMITS["network"]
-    runtime = task_runtime.Runtime(limits={"network": width})
+    width = task_runtime.LIMITS["mesh_search"]
+    runtime = task_runtime.Runtime(limits={"mesh_search": width})
     monkeypatch.setattr(task_runtime, "shared", lambda: runtime)
     origins = {f"p{i:02d}": {"name": str(i), "state": "stale"}
                for i in range(rs.MAX_ORIGINS)}
@@ -1765,7 +1765,7 @@ def test_mesh_search_saturation_does_not_accumulate_expired_work(monkeypatch):
                                  lambda: origins, fetch, deadline=1)
     try:
         for event in entered:
-            runtime.submit("network", runtime.scope(), lambda scope, e=event: occupy(scope, e))
+            runtime.submit("mesh_search", runtime.scope(), lambda scope, e=event: occupy(scope, e))
         assert all(event.wait(2) for event in entered)
         scope, queued = service._submit(list(origins), "film", 100, 5)
         assert len(queued) == rs.MAX_ORIGINS
@@ -1817,7 +1817,7 @@ def test_mesh_search_distinguishes_empty_peer_reply_from_unavailable_peer(monkey
     import federated_search as fs
     import task_runtime
 
-    runtime = task_runtime.Runtime(limits={"network": 2})
+    runtime = task_runtime.Runtime(limits={"mesh_search": 2})
     monkeypatch.setattr(task_runtime, "shared", lambda: runtime)
     origins = {name: {"state": "stale"} for name in ("empty", "failed")}
 
@@ -1864,3 +1864,68 @@ console.log("ok");
                             text=True, capture_output=True, check=False, timeout=15)
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "ok"
+
+
+@pytest.mark.parametrize("held_lane", ["mesh_search", "network"])
+def test_full_mesh_search_roster_and_cast_network_lane_are_independent(monkeypatch, held_lane):
+    """Real worker pools, blocked fake peer I/O, no receiver or network traffic."""
+    import threading
+    import federated_search as fs
+    import replica_store as rs
+    import task_runtime as tr
+
+    # Explicit lanes let the historical wrong-lane routing fail the same oracle.
+    width = tr.LIMITS["network"]
+    runtime = tr.Runtime(limits={"network": width, "mesh_search": width})
+    monkeypatch.setattr(tr, "shared", lambda: runtime)
+    origins = {f"p{i:02d}": {"state": "stale"} for i in range(rs.MAX_ORIGINS)}
+    entered = [threading.Event() for _ in range(width)]
+    release = threading.Event()
+    probe = threading.Event()
+    fetched = []
+    lock = threading.Lock()
+    row = {"content_key": "shared", "kind": "video", "title": "Film"}
+
+    def hold(index):
+        entered[index].set()
+        assert release.wait(10), "fixture did not release held lane"
+
+    def fetch(origin, _path, _params):
+        with lock:
+            index = len(fetched)
+            fetched.append(origin)
+        if held_lane == "mesh_search" and index < width:
+            hold(index)
+        return 200, {"entries": [row]}
+
+    service = fs.FederatedSearch(lambda *_: [row], lambda *_: [],
+                                 lambda: origins, fetch, deadline=3)
+    try:
+        if held_lane == "network":
+            for index in range(width):
+                runtime.submit("network", runtime.scope(), lambda _, i=index: hold(i))
+            assert all(event.wait(2) for event in entered)
+            page = service.search("film", 100)
+            assert page["partial"] is False, "network traffic starved discovery"
+            assert sorted(fetched) == sorted(origins)
+            assert len(page["groups"][0]["items"][0]["copies"]) == rs.MAX_ORIGINS + 1
+        else:
+            scope, queued = service._submit(list(origins), "film", 100, 5)
+            assert len(queued) == rs.MAX_ORIGINS
+            assert all(event.wait(2) for event in entered)
+            # The progressive-upload cast dispatcher uses this ordinary lane.
+            work = runtime.submit("network", runtime.scope(), lambda _: probe.set())
+            assert probe.wait(2), "live search starved the cast network lane"
+            assert work.result(2) is None
+            assert not release.is_set()
+            assert len(fetched) == width
+            service._finish(scope, queued)
+            release.set()
+            for future in queued:
+                future.result(2)
+            assert len(fetched) == width, "cancelled queued peers performed I/O"
+        assert tr.LIMITS["mesh_search"] == width
+    finally:
+        release.set()
+        service.close()
+        assert runtime.shutdown(budget=5)
