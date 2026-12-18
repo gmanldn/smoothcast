@@ -2158,7 +2158,7 @@ class Session:
             for segment in ROOT.glob(pattern):
                 segment.unlink(missing_ok=True)
         init_name = getattr(self, "_init_name", "")
-        if init_name and re.fullmatch(r"init-[0-9a-f]{32}\\.mp4", init_name):
+        if init_name and re.fullmatch(r"init-[0-9a-f]{32}\.mp4", init_name):
             (ROOT / init_name).unlink(missing_ok=True)
         playlist = getattr(self, "_playlist_name", HLS_NAME)
         if playlist == HLS_NAME or _GENERATION_PLAYLIST.fullmatch(playlist):
