@@ -67,3 +67,33 @@ def test_background_ingestion_persists_only_public_fields(tmp_path, monkeypatch)
     saved = Catalogue(path).lookup(row["id"])
     assert saved[0]["title"] == "Open film"
     assert "tracker" not in saved[0] and "query" not in saved[0]
+
+
+def test_index_backfills_and_tracks_title_changes(tmp_path):
+    now = [100]
+    path = tmp_path / "catalogue" / "magnets.sqlite"
+    db = Catalogue(path, clock=lambda: now[0])
+    row = {"id": "ab" * 20, "title": "Open film", "size": 42,
+           "license": "https://creativecommons.org/licenses/by/3.0/"}
+    db.observe("archive", [row])
+    db.observe("webtorrent", [row])
+    results = db.search("open film")
+    assert len(results) == 1 and results[0]["id"] == row["id"]
+    assert results[0]["seeders"] is None
+    assert db.search("open film", providers=()) == []
+    assert db.search("open film", providers=("webtorrent",))[0]["provider"] == "webtorrent"
+    now[0] = 200
+    db.observe("archive", [{**row, "title": "New documentary"}])
+    assert db.search("open film", providers=("archive",)) == []
+    assert Catalogue(path).search("new documentary")[0]["title"] == "New documentary"
+    db.observe("archive", [{**row, "id": "cd" * 20}])
+    assert len(db.search("open film")) == 2
+    assert len(db.search("open film", limit=1)) == 1
+    assert db.search('"""***') == []
+    assert db.search("open OR documentary") == []
+
+
+def test_search_without_catalogue_does_not_create_storage(tmp_path):
+    path = tmp_path / "catalogue" / "magnets.sqlite"
+    assert Catalogue(path).search("open film") == []
+    assert not path.exists()
