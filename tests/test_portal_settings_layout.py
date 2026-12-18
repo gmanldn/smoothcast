@@ -14,3 +14,10 @@ def test_magnet_panel_rows_use_the_same_compact_row_grid_as_the_catalogue():
 def test_magnet_panel_checkboxes_are_small_not_centred_blocks():
     css = portal_page_css.CSS
     assert '#magnetSettingsPanel .host-setting>input[type="checkbox"]{width:20px;height:20px' in css
+
+
+def test_maintenance_playback_state_loads_when_host_controls_show_not_at_parse_time():
+    import portal_host_maintenance as m
+
+    assert "\nvoid loadPlayback();" not in m._PANEL
+    assert "void loadUpdate(true);startPlayback()}" in m._PANEL
