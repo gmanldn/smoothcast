@@ -2136,6 +2136,40 @@ class Session:
             castctl.log_backend_failure(f"Owned Cast release failed: {exc}")
             return False
 
+    def _owns_shared_hls_cleanup(self, match) -> bool:
+        """An active replacement's policy protects its shared session assets."""
+        token = hls_server.load_policy(ROOT).token
+        return not token or (match is not None and token == match.group(1))
+
+    def _cleanup_stopped_hls(self, match) -> None:
+        """Retire private output even after a replacement adopts shared assets."""
+        owns_shared = self._owns_shared_hls_cleanup(match)
+        if owns_shared:
+            clear_session()
+            if match and hls_server.load_policy(ROOT).token == match.group(1):
+                (ROOT / hls_server.POLICY_NAME).unlink(missing_ok=True)
+        # The legacy wildcard includes *every* generation's segments. For an
+        # obsolete legacy session we leave that debris for the cache sweeper.
+        pattern = getattr(self, "_segment_pattern", SEGMENT_GLOB)
+        if match is not None:
+            token, fmp4 = match.groups()
+            pattern = f"segment-{token}-*.{'m4s' if fmp4 else 'ts'}"
+        if pattern and (match is not None or owns_shared):
+            for segment in ROOT.glob(pattern):
+                segment.unlink(missing_ok=True)
+        init_name = getattr(self, "_init_name", "")
+        if init_name and re.fullmatch(r"init-[0-9a-f]{32}\\.mp4", init_name):
+            (ROOT / init_name).unlink(missing_ok=True)
+        playlist = getattr(self, "_playlist_name", HLS_NAME)
+        if playlist == HLS_NAME or _GENERATION_PLAYLIST.fullmatch(playlist):
+            (ROOT / playlist).unlink(missing_ok=True)
+        if owns_shared:
+            for suffix in SUBTITLE_EXTS:
+                (ROOT / f"burned_subs{suffix}").unlink(missing_ok=True)
+            (ROOT / "receiver_subs.srt").unlink(missing_ok=True)
+        font_attachments.cleanup_fonts(self._fonts_dir)
+        self._fonts_dir = None
+
     def stop(self, device: str, *, send_stop: bool = True) -> bool:
         remote_stopped = False
         state = self.state
@@ -2165,7 +2199,7 @@ class Session:
         # #7496: a newer cast may have adopted this session's kept-alive server.
         # Only the session whose generation still owns the policy ends it.
         match = _GENERATION_PLAYLIST.fullmatch(getattr(self, "_playlist_name", HLS_NAME))
-        owns_server = not match or hls_server.load_policy(ROOT).token in ("", match.group(1))
+        owns_server = self._owns_shared_hls_cleanup(match)
         _terminate_all(self.ffmpeg, self.server if owns_server else None)
         if self._growing_input_path is not None:
             growing_http.release_for(self._growing_input_path)
@@ -2179,26 +2213,9 @@ class Session:
             ):
                 if type(created) in (int, float) and math.isfinite(created) and created > 0:
                     _terminate_pid(pid, role, created)
-        clear_session()
-        # Revoke this session's generation so a kept-alive server stops
-        # answering for a cast that has ended (#228) -- but only if the policy
-        # still belongs to *this* session: stopping an older session after a
-        # newer cast has started must not lock that cast's receiver out.
-        if match and hls_server.load_policy(ROOT).token == match.group(1):
-            (ROOT / hls_server.POLICY_NAME).unlink(missing_ok=True)
-        for segment in ROOT.glob(getattr(self, "_segment_pattern", SEGMENT_GLOB)):
-            segment.unlink(missing_ok=True)
-        init_name = getattr(self, "_init_name", "")
-        if init_name and re.fullmatch(r"init-[0-9a-f]{32}\.mp4", init_name):
-            (ROOT / init_name).unlink(missing_ok=True)
-        playlist = getattr(self, "_playlist_name", HLS_NAME)
-        if playlist == HLS_NAME or _GENERATION_PLAYLIST.fullmatch(playlist):
-            (ROOT / playlist).unlink(missing_ok=True)
-        for suffix in SUBTITLE_EXTS:
-            (ROOT / f"burned_subs{suffix}").unlink(missing_ok=True)
-        (ROOT / "receiver_subs.srt").unlink(missing_ok=True)
-        font_attachments.cleanup_fonts(self._fonts_dir)
-        self._fonts_dir = None
+        # Process termination may have taken seconds. Re-read ownership rather
+        # than reuse the earlier server verdict for shared filesystem cleanup.
+        self._cleanup_stopped_hls(match)
         self.state = None
         self.ffmpeg = None
         self.server = None
