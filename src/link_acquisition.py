@@ -38,7 +38,10 @@ import media_tools
 import magnet_sources
 import magnet_catalogue
 import torrent_frontier
+import bencode_lite
+import magnet_cache
 import tracker_book
+import tracker_probe
 import task_runtime
 import update_admission
 
@@ -67,6 +70,7 @@ _SEARCH_SLOT = threading.BoundedSemaphore(1)
 # Distinct discovery sources must not starve each other; still one in-flight
 # request per source across all rooms, with existing time/output bounds.
 _MAGNET_SEARCH_SLOT = threading.BoundedSemaphore(1)
+_MAGNET_CACHE = magnet_cache.Cache()
 # Live length resolution has its own bounded capacity; guest discovery cannot
 # starve the current playback metadata. All existing isolation gates still apply.
 _DURATION_SLOT = threading.BoundedSemaphore(1)
@@ -206,53 +210,7 @@ def _component(raw: bytes) -> str:
     return name
 
 
-class _Bencode:
-    """Bounded parser retaining the exact bytes of the top-level info value."""
-    def __init__(self, data: bytes):
-        self.data = data
-        self.pos = 0
-        self.nodes = 0
-        self.info: bytes | None = None
-
-    def read(self, depth=0):
-        self.nodes += 1
-        if depth > 24 or self.nodes > 40000 or self.pos >= len(self.data):
-            raise ValueError("metadata bounds")
-        start = self.pos
-        kind = self.data[self.pos:self.pos + 1]
-        self.pos += 1
-        if kind == b"i":
-            end = self.data.index(b"e", self.pos)
-            raw = self.data[self.pos:end]
-            if len(raw) > 20 or not re.fullmatch(rb"0|-?[1-9][0-9]*", raw):
-                raise ValueError("integer")
-            self.pos = end + 1
-            return int(raw)
-        if kind in {b"l", b"d"}:
-            items = [] if kind == b"l" else {}
-            while self.data[self.pos:self.pos + 1] != b"e":
-                if kind == b"l":
-                    items.append(self.read(depth + 1))
-                else:
-                    key = self.read(depth + 1)
-                    if not isinstance(key, bytes) or key in items:
-                        raise ValueError("dictionary")
-                    value_start = self.pos
-                    items[key] = self.read(depth + 1)
-                    if depth == 0 and key == b"info":
-                        self.info = self.data[value_start:self.pos]
-            self.pos += 1
-            return items
-        end = self.data.index(b":", start)
-        raw = self.data[start:end]
-        if len(raw) > 8 or not re.fullmatch(rb"0|[1-9][0-9]*", raw):
-            raise ValueError("string length")
-        length = int(raw)
-        self.pos = end + 1 + length
-        if self.pos > len(self.data):
-            raise ValueError("truncated string")
-        return self.data[end + 1:self.pos]
-
+_Bencode = bencode_lite.Bencode
 
 @dataclass(frozen=True)
 class TorrentMedia:
@@ -1248,10 +1206,50 @@ class CommandProvider:
         if not any(policy[key] for key in magnet_sources.ORIGINS):
             raise LinkError(503, "Both magnet catalogues are disabled in host Settings.")
         self._refresh_trackers()
-        return _archive_search_command(self.launcher, str(self.archive_curl), text, cancelled,
-                                       registry=magnet_sources.Registry(), policy=policy,
-                                       observe=magnet_catalogue.commit_observations,
-                                       cached=magnet_catalogue.cached_results)
+        key = (" ".join(re.findall(r"[^\W_]+", text.casefold())), json.dumps(policy, sort_keys=True))
+        cached = _MAGNET_CACHE.get(key)
+        if cached is not None:
+            return MagnetSearchResults(cached)
+        found = _archive_search_command(self.launcher, str(self.archive_curl), text, cancelled,
+                                        registry=magnet_sources.Registry(), policy=policy,
+                                        observe=magnet_catalogue.commit_observations,
+                                        cached=magnet_catalogue.cached_results)
+        self._measure_seeds(found, policy, cancelled)
+        if not found.unavailable_sources:
+            _MAGNET_CACHE.put(key, found)
+        return found
+
+    def _measure_seeds(self, rows: list[dict], policy: dict, cancelled) -> None:
+        """Scrape each result on the best proven trackers, then sort by measured seeders (stable)."""
+        book = tracker_book.Book()
+        ranked = book.ordered(policy["trackers"], limit=6, schemes=("http", "https")) if book.enabled() \
+            else [u for u in policy["trackers"] if u.startswith("http")][:6]
+        if not ranked or not rows:
+            return
+        launcher, curl = self.launcher, str(self.archive_curl)
+
+        def fetch(url: str, limit: int) -> bytes:
+            return _archive_fetch(launcher, curl, url, limit, cancelled, time.monotonic() + 3)
+
+        runtime = task_runtime.shared()
+        scope = runtime.scope(deadline=5.0)
+
+        def measure(row: dict):
+            def work(worker_scope):
+                if worker_scope.revoked or cancelled():
+                    return None
+                count = tracker_probe.seeders(fetch, ranked, row["id"])
+                if count is not None:
+                    row.update(seeders=count, seeders_observed_at=time.time(), seed_provenance="observed")
+                return None
+            return runtime.submit("catalogue", scope, work)
+
+        try:
+            futures = [future for future in map(measure, rows) if future is not None]
+            wait(futures, timeout=5.0)
+        finally:
+            scope.cancel()
+        rows.sort(key=lambda row: -(row["seeders"] if row.get("seed_provenance") == "observed" else 0))
 
     def _refresh_trackers(self) -> None:
         """Lazily re-harvest the tracker book (at most daily) without delaying the search."""

@@ -295,6 +295,15 @@ def pytest_sessionfinish(session, exitstatus):
 
 
 @pytest.fixture(autouse=True)
+def _magnet_answer_cache_forgotten():
+    """The ten-minute magnet answer cache is per-process; one test's search must not feed the next (#8137)."""
+    module = sys.modules.get("link_acquisition")
+    if module is not None:
+        module._MAGNET_CACHE.clear()
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _no_real_owner_checkout_sync(monkeypatch):
     """Lifecycle tests must never fast-forward the developer's real checkout (#2961)."""
     monkeypatch.setenv("SMOOTHCAST_NO_OWNER_SYNC", "1")
