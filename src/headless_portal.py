@@ -65,6 +65,10 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
     _entry_name: object | None = None  # the house entry name, set by HostedPortal (room_presence)
     _cast_accepted: tuple[tuple, float] | None = None  # ((item, LOAD generation), monotonic) (#4000)
 
+    def toast(self, message: str, *, error: bool = False) -> None:
+        """The desktop's toast, as a stderr line: copy and queue paths report through it."""
+        print(f"smoothcast: {message}", file=sys.stderr)
+
     def __init__(self, owner: HeadlessOwner, *, cfg: dict | None = None,
                  save: Callable[[dict], object] = save_config,
                  scan_source: headless_discovery.ScanSource | None = None,

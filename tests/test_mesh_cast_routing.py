@@ -170,6 +170,66 @@ def test_owner_expected_port_fence_rejects_a_replacement_receiver(rig):
     assert not rig.loads and not rig.calls
 
 
+def test_removed_peer_source_fails_preparation_without_arbitrary_url(rig):
+    rig.host._portal_queue_action("play_key", rig.payload)
+    rig.mesh.files.open_playback_source = lambda key: None
+    with pytest.raises(streamer.StreamPreparationError) as exc:
+        rig.host._resolve_mesh_source(rig.path)
+    assert exc.value.code == "media.probe_failed"
+    assert rig.calls == []
+
+
+def test_replaced_mesh_library_is_refused_as_a_stale_source(rig):
+    rig.host._portal_queue_action("play_key", rig.payload)
+    rig.host._mesh_library = SimpleNamespace(cache_dir=rig.mesh.cache_dir)
+    with pytest.raises(streamer.StreamPreparationError):
+        rig.host._resolve_mesh_source(rig.path)
+    assert rig.calls == []
+
+
+def test_unknown_queue_identity_never_opens_a_peer_source(rig):
+    assert rig.host._resolve_mesh_source("/not/an/admitted/row.mp4") is None
+    assert rig.calls == []
+
+
+def test_duplicate_cast_while_copy_is_pending_adds_no_second_load_or_row(rig):
+    rig.host._portal_queue_action("play_key", rig.payload)
+    rig.loads.pop()()
+    before = (list(rig.host.queue), len(rig.copies), rig.calls.count(("open", KEY)))
+    reply = rig.host._portal_queue_action("play_key", rig.payload)
+    assert isinstance(reply, str)
+    assert rig.host.queue == before[0]
+    assert len(rig.copies) == before[1]
+    assert rig.calls.count(("open", KEY)) == before[2]
+    assert len([call for call in rig.calls if call[0] == "LOAD"]) == 1
+
+
+def test_duplicate_cast_of_the_playing_item_is_reported_not_reloaded(rig):
+    rig.host._portal_queue_action("play_key", rig.payload)
+    rig.loads.pop()()
+    work, done, _ = rig.copies.pop()
+    done(work())
+    reply = rig.host._portal_queue_action("play_key", rig.payload)
+    assert "already playing" in reply
+    assert len([call for call in rig.calls if call[0] == "LOAD"]) == 1
+    assert not rig.loads
+
+
+def test_receiver_load_failure_keeps_replication_and_never_replays_the_copy(rig):
+    rig.state["fail_load"] = True
+    rig.host._portal_queue_action("play_key", rig.payload)
+    rig.loads.pop()()
+    assert rig.host.now_playing != rig.path
+    assert not [call for call in rig.calls if call[0] == "LOAD"]
+    assert len(rig.copies) == 1
+    rig.state["fail_load"] = False
+    work, done, _ = rig.copies.pop()
+    done(work())
+    assert rig.calls[-1] == ("replicate", KEY, ".mp4")
+    assert not [call for call in rig.calls if call[0] == "LOAD"]
+    assert not rig.loads
+
+
 def test_mesh_dialogue_preserves_cold_trim_without_local_analysis(monkeypatch):
     source = MeshPlaybackSource(SimpleNamespace(peer_url=lambda origin: "http://127.0.0.1:666/"),
                                 KEY, "peer", "http://127.0.0.1:666/", 1024, "generation")
