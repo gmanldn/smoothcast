@@ -1250,7 +1250,7 @@ class CommandProvider:
         self._refresh_trackers()
         return _archive_search_command(self.launcher, str(self.archive_curl), text, cancelled,
                                        registry=magnet_sources.Registry(), policy=policy,
-                                       observe=magnet_catalogue.enqueue_observations,
+                                       observe=magnet_catalogue.commit_observations,
                                        cached=magnet_catalogue.cached_results)
 
     def _refresh_trackers(self) -> None:

@@ -173,3 +173,36 @@ def test_search_falls_back_to_like_without_fts5(tmp_path, monkeypatch):
         assert Catalogue._like_rows(conn, ["1_0"], ("archive", "webtorrent")) == []
         assert Catalogue._like_rows(conn, ["%"], ("archive", "webtorrent"))[0][2] == "Open film 100%"
         assert len(Catalogue._like_rows(conn, ["%"], ("archive", "webtorrent"))) == 1
+
+
+def test_commit_acknowledgement_survives_reopening(tmp_path, monkeypatch):
+    import magnet_catalogue as mc
+
+    monkeypatch.setattr(mc.paths, "state_dir", lambda: tmp_path)
+    row = {"id": "ab" * 20, "title": "Open film", "size": 42,
+           "license": "https://creativecommons.org/licenses/by/3.0/",
+           "query": "not retained"}
+    assert mc.commit_observations("archive", [row])
+    path = tmp_path / "magnet-catalogue" / "catalogue.sqlite"
+    reopened = Catalogue(path)
+    assert reopened.lookup(row["id"])[0]["title"] == "Open film"
+    assert "query" not in reopened.lookup(row["id"])[0]
+    assert mc.commit_observations("archive", [row])
+    assert len(reopened.lookup(row["id"])) == 1
+
+
+def test_commit_failure_is_not_acknowledged(tmp_path, monkeypatch):
+    import sqlite3
+    import magnet_catalogue as mc
+
+    reports = []
+    monkeypatch.setattr(mc.paths, "state_dir", lambda: tmp_path)
+    monkeypatch.setattr(mc.error_log, "log_throttled", lambda *a, **kw: reports.append(kw["code"]))
+
+    def fail(self, provider, rows):
+        assert self.timeout == 0.15
+        raise sqlite3.OperationalError("database locked")
+
+    monkeypatch.setattr(Catalogue, "observe", fail)
+    assert not mc.commit_observations("archive", [{"id": "ab" * 20}])
+    assert reports == ["magnet_catalogue_write"]
