@@ -58,7 +58,10 @@ def _record(event_type: str) -> None:
     install_store.record_event(event_type)
 
 
-def _load(port: ReceiverPort, media: str, start: float, settings=None) -> bool:
+def _load(port: ReceiverPort, media: str, start: float, settings=None, guard=None) -> bool:
+    if guard is not None:  # confirmed recovery: the port's guarded entry or a refusal, never a plain LOAD (#8142)
+        guarded = getattr(port, "load_recovery", None)
+        return bool(callable(guarded) and guarded(media, start, guard))
     if native_youtube.video_id(media) is not None and not getattr(port, "NATIVE_YOUTUBE", False):
         return False
     bind = getattr(port, "bind_audio_settings", None)
@@ -91,7 +94,7 @@ class HeadlessOwner(ReceiverStatusMixin):
         self._load_generation = 0
         self._load_idle = threading.Event()
         self._load_idle.set()
-        self._queued_load: tuple[ReceiverPort, str, int, float] | None = None
+        self._queued_load: tuple[ReceiverPort, str, int, float, dict | None] | None = None
         self._pending_status = None
         self._detaching = False
         self._closing = False
@@ -480,7 +483,7 @@ class HeadlessOwner(ReceiverStatusMixin):
         return {"accepted": True, "command": command} if ok else _refuse("receiver_rejected", command)
 
     def _play(self, port: ReceiverPort, media: str, start: float = 0.0, *,
-              expected_revision: int | None = None) -> dict:
+              expected_revision: int | None = None, recovery_guard: dict | None = None) -> dict:
         if self._closing:
             return _refuse("closing", "play")
         _record("cast_start")
@@ -506,7 +509,7 @@ class HeadlessOwner(ReceiverStatusMixin):
             self.recovery.clear()
             self._pending_status = None
             self._send("play", item=media)
-            self._queued_load = (port, media, self._load_generation, start)
+            self._queued_load = (port, media, self._load_generation, start, recovery_guard)
             if self._load_idle.is_set():
                 self._load_idle.clear()
                 if self._spawn(self._drain_loads) is False:
@@ -519,14 +522,15 @@ class HeadlessOwner(ReceiverStatusMixin):
         self._arm(media, port)
         self._start_status(port)
         self._load_dispatched = True
-        if _load(port, media, start, self.settings):
+        if _load(port, media, start, self.settings, recovery_guard):
             self._send("play", item=media)
             return {"accepted": True, "command": "play"}
         self._send("release")  # never leave ownership held for media that did not start
         _record("cast_failed")
         self.last_error = ("YouTube playback was not confirmed. Choose a compatible Cast TV or open it in YouTube."
                            if native_youtube.video_id(media) else "The receiver did not accept the media.")
-        self._offer_recovery(port, media, start)
+        if recovery_guard is None:  # a failed guarded recovery is never re-offered (#8142)
+            self._offer_recovery(port, media, start)
         return _refuse("receiver_rejected", "play")
 
     def _drain_loads(self) -> None:
@@ -544,7 +548,8 @@ class HeadlessOwner(ReceiverStatusMixin):
         elif self.on_change is not None and not self._closing:
             self.on_change()  # publish media capabilities only after LOAD settles
 
-    def _finish_load(self, port: ReceiverPort, media: str, generation: int, start: float) -> None:
+    def _finish_load(self, port: ReceiverPort, media: str, generation: int, start: float,
+                     guard: dict | None = None) -> None:
         # Connect outside the scheduler; newer requests can supersede this
         # preparation before the actual LOAD is dispatched.
         try:
@@ -558,7 +563,7 @@ class HeadlessOwner(ReceiverStatusMixin):
                 self._arm(media, port)
                 getattr(port, "begin_load", lambda: None)()
                 self._load_dispatched = True
-            ok = _load(port, media, start, self.settings)
+            ok = _load(port, media, start, self.settings, guard)
         except Exception:  # noqa: BLE001 - report a refused LOAD instead of losing the worker
             ok = False
         with self._lock:
@@ -574,7 +579,8 @@ class HeadlessOwner(ReceiverStatusMixin):
             self.last_error = ("YouTube playback was not confirmed. Choose a compatible Cast TV or open it in YouTube."
                            if native_youtube.video_id(media) else "The receiver did not accept the media.")
             self._send("release")
-            self._offer_recovery(port, media, start)
+            if guard is None:  # a failed guarded recovery is never re-offered (#8142)
+                self._offer_recovery(port, media, start)
         if self.on_load_failed is not None and not self._closing:
             try:
                 self.on_load_failed(media)
