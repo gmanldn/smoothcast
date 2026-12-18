@@ -1,4 +1,5 @@
 """Tracker book (#2270): untrusted harvest, ranking, eviction, ordering. No network."""
+import pytest
 import magnet_sources
 import tracker_book as tb
 
@@ -245,3 +246,59 @@ def test_ngosang_total_outage_keeps_last_good_book(tmp_path):
     assert "ngosang-best" not in restored.due_sources()
     now[0] += tb.RETRY_SECONDS
     assert "ngosang-best" in restored.due_sources()
+
+def test_probe_results_decide_each_trackers_health(tmp_path):
+    book, now = _probe_book(tmp_path)
+    urls = [e["url"] for e in book.snapshot()["entries"]][:3]
+    assert {e["health"] for e in book.snapshot()["entries"]} == {"unchecked"}
+    book.record_probe(urls[0], ok=True, peers=12, millis=80)
+    book.record_probe(urls[1], ok=True, peers=0, millis=90)
+    book.record_probe(urls[2], ok=False)
+    health = {e["url"]: e for e in book.snapshot()["entries"]}
+    assert [health[u]["health"] for u in urls] == ["returning", "responding", "silent"]
+    assert health[urls[0]]["peers"] == 12 and health[urls[0]]["probe_ms"] == 80
+    assert book.snapshot()["returning"] == 1
+    now[0] += tb.STALE_SECONDS + 1  # an old check proves nothing
+    assert book.snapshot()["entries"][0]["health"] == "unchecked"
+
+
+def test_due_for_probe_is_oldest_first_and_skips_backed_off_trackers(tmp_path):
+    book, now = _probe_book(tmp_path)
+    urls = [e["url"] for e in book.snapshot()["entries"]]
+    book.record_probe(urls[0], ok=True, peers=1)
+    now[0] += 60
+    assert urls[0] not in book.due_for_probe(limit=50)
+    for _ in range(3):
+        book.record_failure(urls[1])
+    assert urls[1] not in book.due_for_probe(limit=50)
+    now[0] += 6 * 3600
+    assert urls[0] in book.due_for_probe(limit=50) and urls[1] in book.due_for_probe(limit=50)  # back-off has ended
+
+
+def _probe_book(tmp_path):
+    now = [1_800_000_000.0]
+    book = tb.Book(tmp_path / "probe.json", clock=lambda: now[0])
+    book.snapshot()
+    return book, now
+
+
+def test_host_can_switch_published_lists_off_and_the_choice_is_kept(tmp_path):
+    book, now = _probe_book(tmp_path)
+    names = list(tb.SOURCES)
+    assert book.chosen_sources() == tuple(names) and set(book.due_sources()) == set(names)
+    assert book.set_sources({names[0]: False})
+    assert names[0] not in book.chosen_sources() and names[0] not in book.due_sources()
+    lists = {row["name"]: row["on"] for row in book.snapshot()["lists"]}
+    assert lists[names[0]] is False and all(lists[n] for n in names[1:])
+    fetched = []
+    tb.refresh(lambda url, limit: fetched.append(url) or b"udp://tracker.example.org:80/announce\n", book)
+    assert tb.SOURCES[names[0]][0] not in fetched and len(fetched) == len(names) - 1
+    assert tb.Book(tmp_path / "probe.json").chosen_sources() == tuple(names[1:])
+
+
+def test_at_least_one_list_stays_on_and_unknown_names_are_refused(tmp_path):
+    book, _ = _probe_book(tmp_path)
+    for bad in ({}, {"nope": True}, {"ngosang-best": "yes"}, {n: False for n in tb.SOURCES}):
+        with pytest.raises(ValueError):
+            book.set_sources(bad)
+    assert book.chosen_sources() == tuple(tb.SOURCES)
