@@ -130,3 +130,54 @@ def test_owner_navigation_order_survives_resizing_and_rail_collapse():
                 browser.close()
     finally:
         rig.close()
+
+
+MASTHEAD_WIDTHS = (320, 390, 760, 761, 960, 961, 1280, 1440)
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_masthead_contract_holds_at_every_breakpoint_edge_and_colour_scheme(scheme):
+    """One masthead, one tagline, readable and inside the bar, with no sideways scroll (#7621)."""
+    from playwright.sync_api import sync_playwright
+
+    rig = PortalRig()
+    rig.server.pin_required = False
+    origin = f"http://{rig.host}"
+    try:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+            context = browser.new_context(viewport={"width": 1440, "height": 900},
+                                          color_scheme=scheme, service_workers="block")
+            page = context.new_page()
+            page.route("**/*", lambda route: route.continue_()
+                       if route.request.url.startswith(origin + "/") else route.abort())
+            page.goto(origin + "/", wait_until="domcontentloaded")
+            page.locator("#loginForm").wait_for(state="visible")
+            page.locator("#name").fill("Masthead matrix")
+            page.locator("#loginForm button").click()
+            page.locator("#dashboard").wait_for(state="visible")
+            tagline = page.locator(".site-tagline")
+            tagline.wait_for(state="visible")
+            wording = tagline.inner_text().strip()
+            assert wording
+            for width in MASTHEAD_WIDTHS:
+                page.set_viewport_size({"width": width, "height": 800})
+                where = f"{scheme} @ {width}px"
+                assert page.locator("#appBar").count() == 1, where
+                assert tagline.count() == 1, where
+                assert page.locator("#appBar .site-tagline").count() == 1, where
+                assert page.locator("main .site-tagline").count() == 0, where
+                assert tagline.inner_text().strip() == wording, where
+                tag, bar = tagline.bounding_box(), page.locator("#appBar").bounding_box()
+                logo = page.locator("#appBar .brand").bounding_box()
+                assert tag["width"] > 0 and tag["height"] > 0, where
+                assert tag["x"] >= bar["x"] - 1 and tag["x"] + tag["width"] <= bar["x"] + bar["width"] + 1, where
+                assert tag["y"] >= bar["y"] - 1 and tag["y"] + tag["height"] <= bar["y"] + bar["height"] + 1, where
+                assert logo["x"] <= bar["x"] + 24, f"logo not top-left: {where}"
+                assert logo["y"] <= bar["y"] + 12, f"logo not at the top: {where}"
+                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), where
+                size = tagline.evaluate("(el) => parseFloat(getComputedStyle(el).fontSize)")
+                assert size >= 11, f"tagline too small to read: {where}"
+            browser.close()
+    finally:
+        rig.close()
