@@ -258,17 +258,22 @@ LIVE_CSS += r"""
 #playback .np-levels-text{margin:0;font-size:.78rem;color:var(--muted);font-variant-numeric:tabular-nums}
 @media(prefers-reduced-motion:reduce){#playback .np-levels-fill{transition:none}}
 @media(max-width:480px){#playback .np-levels-pair{flex:1 1 140px}}
-/* Splash title: the masthead's green glow, a slow breathing halo and a light sweep across the letters. */
-#scBoot>strong{--splash-green:var(--room-glow,#5be38a);color:var(--splash-green);font-weight:850;
-  text-shadow:0 0 1px var(--splash-green),0 0 8px var(--splash-green),0 0 22px color-mix(in srgb,var(--splash-green) 55%,transparent);
+/* Splash wordmark: fixed green fill, blue halo; the room palette is independent. */
+#scBoot>strong{color:var(--scene-wordmark);font-weight:850;
+  text-shadow:0 0 1px var(--scene-wordmark-halo),0 0 8px var(--scene-wordmark-halo),0 0 22px color-mix(in srgb,var(--scene-wordmark-halo) 55%,transparent);
   animation:sc-splash-breathe 3.2s ease-in-out infinite}
+#scBoot>span{color:var(--scene-wordmark)}
 @supports(-webkit-background-clip:text) or (background-clip:text){
-#scBoot>strong{background:linear-gradient(100deg,var(--splash-green) 40%,#fff 50%,var(--splash-green) 60%) 120%/250% 100% no-repeat;
+#scBoot>strong{background:linear-gradient(100deg,var(--scene-wordmark) 40%,color-mix(in srgb,var(--scene-wordmark) 70%,var(--scene-text)) 50%,var(--scene-wordmark) 60%) 120%/250% 100% no-repeat;
   -webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;text-shadow:none;
-  filter:drop-shadow(0 0 10px color-mix(in srgb,var(--splash-green) 60%,transparent));
+  filter:drop-shadow(0 0 2px var(--scene-wordmark-halo)) drop-shadow(0 0 10px var(--scene-wordmark-halo));
   animation:sc-splash-sweep 2.8s ease-in-out infinite}}
-@keyframes sc-splash-breathe{50%{text-shadow:0 0 2px var(--splash-green),0 0 14px var(--splash-green),0 0 34px color-mix(in srgb,var(--splash-green) 70%,transparent)}}
+@keyframes sc-splash-breathe{50%{text-shadow:0 0 2px var(--scene-wordmark-halo),0 0 14px var(--scene-wordmark-halo),0 0 34px color-mix(in srgb,var(--scene-wordmark-halo) 70%,transparent)}}
 @keyframes sc-splash-sweep{0%{background-position:120% 0}60%,100%{background-position:-20% 0}}
 @media(prefers-reduced-motion:reduce){#scBoot>strong{animation:none;background:none;-webkit-text-fill-color:currentColor;filter:none;
-  text-shadow:0 0 1px var(--splash-green),0 0 8px var(--splash-green),0 0 22px color-mix(in srgb,var(--splash-green) 55%,transparent)}}
+  text-shadow:0 0 1px var(--scene-wordmark-halo),0 0 8px var(--scene-wordmark-halo),0 0 22px color-mix(in srgb,var(--scene-wordmark-halo) 55%,transparent)}}
+html[data-sc-reduce-motion] #scBoot>strong{animation:none;background:none;-webkit-text-fill-color:currentColor;filter:none;
+  text-shadow:0 0 1px var(--scene-wordmark-halo),0 0 8px var(--scene-wordmark-halo),0 0 22px color-mix(in srgb,var(--scene-wordmark-halo) 55%,transparent)}
+@media(prefers-contrast:more),(forced-colors:active){
+  #scBoot>strong,#scBoot>span,html[data-sc-reduce-motion] #scBoot>strong{color:var(--scene-text);animation:none;background:none;-webkit-text-fill-color:currentColor;filter:none;text-shadow:none}}
 """
