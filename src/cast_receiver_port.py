@@ -95,6 +95,7 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
         self._session: Any = None
         self._mesh_source = None  # exact source owned by the active LOAD
         self._mesh_resolver = None  # trusted worker-side admission, never a browser URL
+        self._mesh_cache_ready = None  # exact verified cache, not arbitrary path existence
         self._loaded_media: streamer.MediaInfo | None = None
         self._youtube_item: str | None = None
         self._youtube_session: tuple[str, str, str] | None = None
@@ -231,6 +232,30 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
         None retains the existing local-file path. Resolution runs on the LOAD worker.
         """
         self._mesh_resolver = resolver
+        self._mesh_cache_ready = None  # a new resolver must explicitly supply its verifier
+
+    def bind_mesh_cache(self, verifier) -> None:
+        """Bind the trusted cache verifier used only before receiver LOAD."""
+        self._mesh_cache_ready = verifier
+
+    def _probe_mesh_or_cache(self, source, media: str, cancel, cancel_kw):
+        from growing_file import Cancelled, Stalled, Superseded
+
+        try:
+            info = streamer.ffprobe_mesh(source, pathlib.Path(media).name, **cancel_kw)
+        except (streamer.StreamError, OSError, Cancelled, Stalled, Superseded):
+            # Never replay a LOAD. This fallback runs before connect, encoder
+            # startup or retirement of the existing receiver stream.
+            if ((cancel is not None and cancel.is_set())
+                    or self._mesh_cache_ready is None
+                    or not self._mesh_cache_ready(media)
+                    or (cancel is not None and cancel.is_set())):
+                raise
+            self._close_mesh_source(source)
+            return streamer.ffprobe(pathlib.Path(media), **cancel_kw), None
+        # Session and room state retain the exact queue identity.
+        info.path = pathlib.Path(media)
+        return info, source
 
     @staticmethod
     def _close_mesh_source(source) -> None:
@@ -266,10 +291,7 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
             if mesh_source is None:
                 info = streamer.ffprobe(pathlib.Path(media), **cancel_kw)
             else:
-                info = streamer.ffprobe_mesh(mesh_source, pathlib.Path(media).name, **cancel_kw)
-                # Session state and room status must refer to the exact queue item,
-                # not to a transient loopback URL or its basename.
-                info.path = pathlib.Path(media)
+                info, mesh_source = self._probe_mesh_or_cache(mesh_source, media, cancel, cancel_kw)
             if cancel is not None and cancel.is_set():
                 return False  # preserve any previous stream for ordered shutdown
             device = self._connect()
