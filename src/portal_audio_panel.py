@@ -284,12 +284,13 @@ def _mirror(key: str) -> str:
         if key in COMPRESSOR_KEYS:
             centre += " audio-rotary"
             knob = (f'<svg id="{ident}-knob" class="audio-knob" viewBox="0 0 48 48" aria-hidden="true" '
-                    'data-disabled="true"><title>Drag vertically to adjust; use slider or number for keyboard entry.</title>'
+                    'data-disabled="true"><title>Drag vertically to adjust, double-click to reset; use slider or number for keyboard entry.</title>'
                     '<path class="audio-knob-track" d="M8 40 A22.6 22.6 0 1 1 40 40"/>'
                     '<circle class="audio-knob-face" cx="24" cy="24" r="16"/>'
                     '<path class="audio-knob-pointer" d="M24 24V12"/></svg>')
         control = (f'<div class="audio-fader{centre}">{knob}'
                    f'<input type="range" data-audio-range="{ident}" {bounds} value="{max(low, min(high, 0.0)):g}" '
+                   f'data-default="{float(cast(float, item["default"])):g}" '
                    f'aria-label="{title} slider" aria-describedby="{hint}" title="{help_text}" disabled>'
                    f'<input {common} type="number" inputmode="decimal" {bounds}></div>')
     elif kind == "eq_bands":
@@ -1322,6 +1323,14 @@ SCRIPT = r"""<script>
     // Dragging previews the number; only letting go saves, so one drag is one write.
     range.addEventListener("input",()=>{const b=box();if(b&&!b.disabled)b.value=range.value;rotaries.get(range)?.paint()});
     range.addEventListener("change",()=>{const b=box();if(!b||b.disabled)return;b.value=range.value;fire(b,"change");rotaries.get(range)?.paint()});
+    // DAW convention: double-click a fader or knob to return it to the catalogue default.
+    const resetToDefault=()=>{
+      const b=box(),want=range.dataset.default;
+      if(!b||b.disabled||!authorized()||want===undefined||b.value===want)return;
+      b.value=want;range.value=want;fire(b,"change");rotaries.get(range)?.paint();
+    };
+    range.addEventListener("dblclick",resetToDefault);
+    knob?.addEventListener("dblclick",resetToDefault);
     if(!knob)continue;
     const low=Number(range.min),high=Number(range.max),step=Number(range.step);
     const clamp=n=>Math.min(high,Math.max(low,n));
