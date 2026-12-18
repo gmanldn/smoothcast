@@ -38,6 +38,9 @@ class MeshPlaybackSource:
         self.http_range_window = self._source.http_range_window
         self._relay_lock = threading.Lock()
         self._origin_lock = threading.Lock()
+        # A single transition lane also covers in-flight block validation. Do
+        # not hold the relay/cache locks across peer I/O; cancellation stays live.
+        self._transition_lock = threading.RLock()
         self._relay_url = None
         self._closed = False
         self._witness = {}  # offset -> (length, digest): first and latest block read
@@ -69,9 +72,19 @@ class MeshPlaybackSource:
             raise Cancelled()
         with self._origin_lock:
             origin, url = self._origin, self._url
-        if self._files.peer_url(origin) != url and not self._fail_over():
-            self.cancel()
-            raise Superseded("Mesh origin is no longer available")
+        if self._files.peer_url(origin) == url:
+            return
+        with self._transition_lock:
+            if self._closed:
+                raise Cancelled()
+            # A preceding reader may already have repaired the origin.
+            with self._origin_lock:
+                origin, url = self._origin, self._url
+            if self._files.peer_url(origin) == url:
+                return
+            if not self._fail_over(lost=url):
+                self.cancel()
+                raise Superseded("Mesh origin is no longer available")
 
     def read(self, pos, n, *, wait=10.0, stall=30.0):
         self._check_origin()
@@ -99,6 +112,10 @@ class MeshPlaybackSource:
             raise Stalled("Mesh block unavailable") from exc
 
     def _fetch(self, offset, length, timeout):
+        with self._transition_lock:
+            return self._fetch_current(offset, length, timeout)
+
+    def _fetch_current(self, offset, length, timeout):
         self._check_origin()
         with self._origin_lock:
             url, generation = self._url, self._generation
@@ -118,8 +135,12 @@ class MeshPlaybackSource:
                 self._fail_over(lost=url)
             raise
         self._stalls = 0
-        self._check_origin()
+        # A peer can disappear during GET. Include this completed block in the
+        # witness before any transition, so the replacement must match it too.
         self._remember(offset, data)
+        self._check_origin()
+        if self._closed:
+            raise Cancelled()
         return data
 
     def _remember(self, offset, data):
@@ -140,16 +161,21 @@ class MeshPlaybackSource:
             found = _probe(self._files, self._key, origin)
             if found is None or found[1] != self.total:
                 continue
-            _, _, generation = found
+            candidate_url, _, generation = found
+            if (candidate_url != url or candidate_url == lost
+                    or self._files.peer_url(origin) != candidate_url or self._closed):
+                continue
             try:
                 for offset, (length, digest) in sorted(witness.items()):
-                    data = self._get(url, generation, offset, length, PROBE_TIMEOUT * 4)
+                    data = self._get(candidate_url, generation, offset, length, PROBE_TIMEOUT * 4)
                     if hashlib.sha256(data).digest() != digest:
                         raise Superseded("Mesh replacement peer has different bytes")
             except (Stalled, Superseded):
                 continue
+            if self._closed or self._files.peer_url(origin) != candidate_url:
+                continue
             with self._origin_lock:
-                self._origin, self._url, self._generation = origin, url, generation
+                self._origin, self._url, self._generation = origin, candidate_url, generation
             return True
         return False
 
