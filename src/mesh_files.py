@@ -16,12 +16,11 @@ from urllib.parse import urlsplit
 
 import egress
 import media_activity
-from mesh_file_wire import (_CONTENT_RANGE, _matches_request, _valid_resume as _valid_resume,
+from mesh_file_wire import (KEY, _CONTENT_RANGE, _matches_request, _valid_resume as _valid_resume,
                             drop_range_for_if_range, identity_body, parse_wire_uint, pump_stream,
                             valid_unsatisfied_range)
 import portal_media
 
-KEY = re.compile(r"qh:[0-9a-f]{32}")
 CHUNK = 1024 * 1024
 MAX_RETRIES = 3
 TIMEOUT = 5.0
