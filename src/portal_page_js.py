@@ -3894,6 +3894,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
   // #2070: rows keyed by validated infohash, so a repeat search for the shown query
   // updates seed counts in place (focus, collapse and filter survive) instead of re-rendering.
   const rows=new Map(),groupItems=new Map();let shownQuery="",shownSession="",searchNote="";
+  const seasonItems=new Map(),seasonOpen={};  // #8070 season sections; declared with the other row maps
   function forget(){rows.clear();groupItems.clear();seasonItems.clear();shownQuery="";shownSession="";staleNote="";searchNote="";out.replaceChildren()}
   function invalidate(event){
     generation++;pending=null;searchNote="";
@@ -4009,7 +4010,6 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
   }
   // #8070: additive response.seasons (ids only) nests show rows in collapsible season
   // sections: pack row first, episodes in order, anything unplaced under Other.
-  const seasonItems=new Map(),seasonOpen={};
   function seasonRows(showRows,seasons){
     if(!Array.isArray(seasons)||!seasons.length){for(const s of seasonItems.values())s.item.remove();seasonItems.clear();return showRows}
     const byRow=new Map();for(const [id,entry] of rows)byRow.set(entry.row,id);
