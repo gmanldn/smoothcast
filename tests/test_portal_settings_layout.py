@@ -19,5 +19,5 @@ def test_magnet_panel_checkboxes_are_small_not_centred_blocks():
 def test_maintenance_playback_state_loads_when_host_controls_show_not_at_parse_time():
     import portal_host_maintenance as m
 
-    assert "void loadPlayback();" not in m._PANEL.replace("void loadPlayback()}", "")
-    assert "startPlayback();}" in m._PANEL
+    assert "\nvoid loadPlayback();" not in m._PANEL
+    assert "void loadUpdate(true);startPlayback()}" in m._PANEL
