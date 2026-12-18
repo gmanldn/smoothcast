@@ -545,3 +545,25 @@ def test_recovery_remains_available_after_unrelated_queue_edit():
     receiver.ok = True
     assert owner.recover(offer["token"]) is None
     assert receiver.calls == [("load", "a"), ("load", "a")]
+
+
+def test_confirmed_recovery_position_survives_local_retirement(monkeypatch):
+    import headless_owner_status
+    from receiver_watch import RecoveryEvidence
+
+    monkeypatch.setattr(headless_owner_status, "_record_failure", lambda: None)
+    o, r, status, rw = watched_owner()
+    evidence = RecoveryEvidence("private-session", 7, "http://host/private.m3u8", 14.5)
+    r.recovery_position = lambda media, observed: 49.0 if observed is evidence else None
+    r.duration = lambda: 120.0
+    r.position = lambda: 0.0
+    assert o.handle("play", {"media": "a"})["accepted"]
+    status.on_event(rw.WatchEvent(rw.FAILED, "a", recovery=evidence))
+    assert o.recovery.pending is not None
+    assert o.recovery.pending.position == 49.0
+    assert o._recovery_evidence is evidence
+    offer = o.recovery_offer()
+    assert "private" not in repr(offer)
+    assert r.calls[-1] == ("retire",)
+    assert o.handle("play", {"media": "b"})["accepted"]
+    assert o._recovery_evidence is None

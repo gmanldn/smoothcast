@@ -30,6 +30,7 @@ import headless_position
 import reliability_metrics
 import low_end_policy
 import native_youtube
+import playback_state
 import streamer
 import settings
 from pychromecast_backend import PyChromecastBackend
@@ -439,6 +440,18 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
     def position(self) -> float | None:
         """Last confirmed source second of the current stream, or None."""
         return self.clock.value()
+
+    def recovery_position(self, media: str, evidence) -> float | None:
+        """Map pre-settlement receiver evidence only against this exact loaded HLS URL."""
+        with self._lock:
+            state = getattr(self._session, "state", None)
+            if (not self._loaded.is_set() or state is None
+                    or getattr(state, "mode", None) != "transcode"
+                    or state.file != str(pathlib.Path(media))
+                    or getattr(state, "stream_url", None) != evidence.content_id):
+                return None
+            return playback_state.absolute_encoded_position(
+                state.offset, evidence.elapsed, state.duration, speed=state.speed)
 
     def playback_display(self, media: str):
         """Only expose the matching loaded generation's observational clock."""

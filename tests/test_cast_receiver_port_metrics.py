@@ -219,3 +219,21 @@ def test_cancelled_preparation_is_interrupted_not_failed(rig):
     assert not r.port.load("film.mp4")
     (summary,) = r.records
     assert summary["outcome"] == "interrupted" and summary["first_playing_ms"] is None
+
+
+def test_recovery_position_uses_exact_loaded_hls_url_and_source_timeline():
+    from types import SimpleNamespace
+    from receiver_watch import RecoveryEvidence
+
+    port = cast_receiver_port.CastReceiverPort("127.0.0.1:1")
+    evidence = RecoveryEvidence("app-session", 7, "http://host/old.m3u8", 14.5)
+    state = SimpleNamespace(mode="transcode", file="film.mp4", stream_url=evidence.content_id,
+                            offset=20.0, duration=120.0, speed=2.0)
+    port._session = SimpleNamespace(state=state)
+    assert port.recovery_position("film.mp4", evidence) == 49.0
+    assert port.recovery_position("another.mp4", evidence) is None
+    state.stream_url = "http://host/replacement.m3u8"
+    assert port.recovery_position("film.mp4", evidence) is None
+    state.stream_url = evidence.content_id
+    port.begin_load()
+    assert port.recovery_position("film.mp4", evidence) is None
