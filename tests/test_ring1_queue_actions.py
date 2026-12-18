@@ -1621,3 +1621,61 @@ console.log("ok");
                             text=True, capture_output=True, check=False, timeout=15)
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "ok"
+
+
+def test_partial_magnet_refresh_retains_only_missing_unavailable_source_rows():
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js unavailable; partial Find retention unverified")
+    start = JS.index("  function catalogueId(result){")
+    source = JS[start:JS.index("  function coverageNote(response){", start)]
+    harness = r"""
+const assert=require("node:assert/strict");
+function fixture(){
+  const rows=new Map(),groups={film:[],music:[]};
+  function add(id,source,kind="film"){
+    const entry={kind,provider:catalogueId({source}),freshMeta:id+" · 10 seeds",
+      meta:{textContent:id+" · 10 seeds"},row:{removed:false,remove(){this.removed=true}}};
+    rows.set(id,entry);return entry;
+  }
+  return {rows,groups,add};
+}
+"""
+    checks = r"""
+{
+  const {rows,groups,add}=fixture();
+  const fresh=add("fresh","Internet Archive"),stale=add("stale","WebTorrent · Blender Foundation");
+  const absent=add("absent","Internet Archive"),unknown=add("unknown","Other");
+  const seen=new Set(["fresh"]);groups.film.push(fresh.row);
+  assert.equal(retainUnavailableRows(rows,seen,groups,{unavailable_sources:["webtorrent","unknown"]}),1);
+  assert.deepEqual(groups.film,[fresh.row,stale.row]);
+  assert.equal(rows.get("stale"),stale);
+  assert.equal(stale.row.removed,false);assert.equal(absent.row.removed,true);assert.equal(unknown.row.removed,true);
+  assert.equal(stale.meta.textContent,"stale · 10 seeds · Previous result; seed count not refreshed");
+  const previous=stale.meta.textContent;
+  groups.film=[fresh.row];
+  assert.equal(retainUnavailableRows(rows,new Set(["fresh"]),groups,{unavailable_sources:["webtorrent"]}),1);
+  assert.equal(stale.meta.textContent,previous);
+  assert.equal(retainUnavailableRows(rows,new Set(["fresh"]),{film:[fresh.row],music:[]},{}),0);
+  assert.equal(stale.row.removed,true);assert.equal(rows.has("stale"),false);
+}
+{
+  const {rows,groups,add}=fixture(),seen=new Set();
+  for(let n=0;n<7;n++){const id="new"+n;groups.film.push(add(id,"Internet Archive").row);seen.add(id)}
+  const first=add("old1","WebTorrent · Blender Foundation","music"),second=add("old2","WebTorrent · Blender Foundation");
+  assert.equal(retainUnavailableRows(rows,seen,groups,{unavailable_sources:["webtorrent"]}),1);
+  assert.equal(seen.size,8);assert.equal(rows.size,8);assert.deepEqual(groups.music,[first.row]);assert.equal(second.row.removed,true);
+}
+{
+  const {rows,groups,add}=fixture();
+  const fresh=add("same","WebTorrent · Blender Foundation");
+  groups.film.push(fresh.row);
+  assert.equal(retainUnavailableRows(rows,new Set(["same"]),groups,{unavailable_sources:["webtorrent"]}),0);
+  assert.equal(groups.film.length,1);assert.equal(fresh.meta.textContent,fresh.freshMeta);
+}
+console.log("ok");
+"""
+    result = subprocess.run([node, "-"], input=harness + source + checks,
+                            text=True, capture_output=True, check=False, timeout=15)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "ok"
