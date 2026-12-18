@@ -79,6 +79,22 @@ class LinkError(ValueError):
         self.message = message
 
 
+class MagnetSearchResults(list):
+    """List-compatible discovery rows with advisory, reviewed source coverage."""
+
+    def __init__(self, rows, unavailable_sources=()):
+        super().__init__(rows)
+        self.unavailable_sources = tuple(name for name in magnet_sources.ORIGINS
+                                         if name in unavailable_sources)
+
+
+def magnet_search_response(results: list[dict]) -> dict:
+    payload = {"results": results}
+    if isinstance(results, MagnetSearchResults) and results.unavailable_sources:
+        payload["unavailable_sources"] = list(results.unavailable_sources)
+    return payload
+
+
 @dataclass(frozen=True)
 class Source:
     kind: str
@@ -768,7 +784,10 @@ def _archive_search_command(launcher: str, curl: str, text: str, cancelled,
             raise LinkError(403, guest_messages.ACCESS_REMOVED)
         if not unique and failure is not None:
             raise failure
-        return list(unique.values())[:min(ARCHIVE_RESULT_LIMIT, policy["result_limit"])]
+        return MagnetSearchResults(
+            list(unique.values())[:min(ARCHIVE_RESULT_LIMIT, policy["result_limit"])],
+            unavailable_sources=failures,
+        )
     finally:
         if scope is not None:
             scope.cancel()
