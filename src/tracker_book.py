@@ -220,15 +220,44 @@ class Book:
                     result.append(url)
         return result[:max(limit, len(owner))]
 
-    def due(self) -> bool:
+    def due_sources(self) -> tuple[str, ...]:
+        """Only retry failed feeds early; a healthy feed keeps its daily cadence."""
         data = self.store.read()
         now = self.clock()
-        attempt, success = _num(data.get("last_attempt")), _num(data.get("last_success"))
-        if now < success or now < attempt:
-            return True
-        if attempt > success:  # last try failed
-            return now - attempt >= RETRY_SECONDS
-        return now - success >= REFRESH_SECONDS
+        history = data.get("feed_refresh")
+        if not isinstance(history, dict):
+            # Old books have only a batch timestamp. Preserve their existing
+            # cadence until the first per-feed refresh, without delaying a new book.
+            attempt, success = _num(data.get("last_attempt")), _num(data.get("last_success"))
+            delay = RETRY_SECONDS if attempt > success else REFRESH_SECONDS
+            last = max(attempt, success)
+            return tuple(SOURCES) if not last or now < last or now - last >= delay else ()
+        due = []
+        for name in SOURCES:
+            row = history.get(name)
+            if not isinstance(row, dict) or type(row.get("ok")) is not bool:
+                due.append(name)
+                continue
+            last = _num(row.get("attempt"))
+            delay = REFRESH_SECONDS if row["ok"] else RETRY_SECONDS
+            if not last or now < last or now - last >= delay:
+                due.append(name)
+        return tuple(due)
+
+    def due(self) -> bool:
+        return bool(self.due_sources())
+
+    @staticmethod
+    def _record_feed_attempts(data, attempted, lists, now) -> None:
+        if attempted is None:
+            return
+        previous = data.get("feed_refresh")
+        previous = previous if isinstance(previous, dict) else {}
+        history = {name: previous[name] for name in SOURCES if name in previous}
+        for name in attempted:
+            if name in SOURCES:
+                history[name] = {"attempt": now, "ok": bool(lists.get(name))}
+        data["feed_refresh"] = history
 
     # -- writes --------------------------------------------------------
     def set_enabled(self, value: bool) -> bool:
@@ -236,7 +265,7 @@ class Book:
             raise ValueError("Harvested trackers must be on or off.")
         return self.store.update(lambda data: data.__setitem__("enabled", value))
 
-    def ingest(self, lists: dict[str, list[str]]) -> int:
+    def ingest(self, lists: dict[str, list[str]], *, attempted=None) -> int:
         """Merge freshly parsed lists (source name -> canonical URLs); keep the best MAX_BOOK."""
         now = self.clock()
 
@@ -255,13 +284,19 @@ class Book:
             keep = sorted(rows.items(), key=lambda kv: (-score(kv[1], now), kv[0]))[:MAX_BOOK]
             data["trackers"] = dict(keep)
             data["last_attempt"] = data["last_success"] = now
+            self._record_feed_attempts(data, attempted, lists, now)
 
         self.store.update(update)
         return len(self._rows(self.store.read()))
 
-    def note_failed_refresh(self) -> None:
+    def note_failed_refresh(self, *, attempted=None) -> None:
         now = self.clock()
-        self.store.update(lambda data: data.__setitem__("last_attempt", now))
+
+        def update(data):
+            data["last_attempt"] = now
+            self._record_feed_attempts(data, attempted, {}, now)
+
+        self.store.update(update)
 
     def record_use(self, urls, *, success: bool | None = None) -> None:
         """Count a worker launch with these trackers; success=True credits a finished download."""
@@ -312,15 +347,13 @@ class Book:
                             for u, s in ranked[:MAX_BOOK] if u in rows]}
 
 
-def refresh(fetch, book: Book | None = None) -> int:
-    """Fetch every registered source with ``fetch(url, limit) -> bytes`` and merge them.
-
-    One failing source never blocks the others; if none answers the book is untouched
-    and the next attempt waits ``RETRY_SECONDS``.
-    """
+def refresh(fetch, book: Book | None = None, *, sources=None) -> int:
+    """Fetch selected reviewed feeds (all by default) and retain last-good data."""
     book = book or Book()
+    selected = tuple(name for name in SOURCES if sources is None or name in sources)
     lists: dict[str, list[str]] = {}
-    for name, (url, _weight) in SOURCES.items():
+    for name in selected:
+        url, _weight = SOURCES[name]
         try:
             raw = fetch(url, MAX_LIST_BYTES)
             urls = parse_list(raw.decode("utf-8", "ignore") if isinstance(raw, bytes) else None)
@@ -329,9 +362,10 @@ def refresh(fetch, book: Book | None = None) -> int:
         if urls:
             lists[name] = urls
     if not lists:
-        book.note_failed_refresh()
+        if selected:
+            book.note_failed_refresh(attempted=selected)
         return -1
-    return book.ingest(lists)
+    return book.ingest(lists, attempted=selected)
 
 
 _REFRESH_LOCK = threading.Lock()
@@ -344,8 +378,10 @@ def refresh_in_background(fetch, book: Book | None = None) -> bool:
         return False
 
     def run(_scope) -> None:
-        if book.enabled() and book.due():
-            refresh(fetch, book)
+        if book.enabled():
+            due = book.due_sources()
+            if due:
+                refresh(fetch, book, sources=due)
 
     # Runtime may cancel or expire queued work before entering run(). Its
     # Future, not the worker body, owns the lifetime of this admission.
