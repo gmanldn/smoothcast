@@ -13,7 +13,7 @@ import growing_http
 
 from browser_range_source import BrowserRangeSource
 from growing_file import Cancelled, Stalled, Superseded
-from mesh_file_wire import _CONTENT_RANGE, _valid_resume, parse_wire_uint
+from mesh_file_wire import KEY, _CONTENT_RANGE, _valid_resume, parse_wire_uint
 
 GENERATION = re.compile(r"[0-9A-Za-z._-]{1,128}")
 PROBE_TIMEOUT = 0.75
@@ -89,7 +89,6 @@ class MeshPlaybackSource:
 
 def open_source(files, key):
     """Choose a peer only after a one-byte Range HEAD proves immutable framing."""
-    from mesh_files import KEY
     if not isinstance(key, str) or KEY.fullmatch(key) is None:
         return None
     for origin in files.peers_with(key)[:MAX_ORIGINS]:
