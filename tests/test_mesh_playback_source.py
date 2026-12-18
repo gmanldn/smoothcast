@@ -137,3 +137,106 @@ def test_transient_peer_overload_does_not_retire_the_source():
     wire.change = lambda reply: None
     assert source.read(0, 1) == b"x"
     assert len(wire.closed) == 3
+
+
+class Swarm(Wire):
+    """Two peers with their own generations; content is `byte` repeated."""
+
+    def __init__(self):
+        super().__init__()
+        self.peers = {"a": "http://10.0.0.1:666/", "b": "http://10.0.0.2:666/"}
+        self.gen = {"a": "boot.a.1", "b": "boot.b.9"}
+        self.byte = {"a": b"x", "b": b"x"}
+        self.total = {"a": TOTAL, "b": TOTAL}
+        self.origins = ["a", "b"]
+        self.busy = set()
+        self.reads = []
+
+    def peer_url(self, origin):
+        return self.peers.get(origin)
+
+    def _open(self, url, key, header, head, *, timeout):
+        name = next(n for n, u in self.peers.items() if u == url)
+        start, end = map(int, header.removeprefix("bytes=").split("-"))
+        self.reads.append((name, head, start, end))
+        reply = Reply(start, end, generation=self.gen[name])
+        reply.headers["Content-Range"] = f"bytes {start}-{end}/{self.total[name]}"
+        reply.body = self.byte[name] * (end - start + 1)
+        if name in self.busy:
+            reply.status = 503
+        return SimpleNamespace(close=lambda: None), reply
+
+
+def test_lost_peer_fails_over_to_a_peer_with_identical_bytes():
+    swarm = Swarm()
+    source = open_source(swarm, KEY)
+    assert source.read(0, 1) == b"x"
+    del swarm.peers["a"]
+    assert source.read(BLOCK_BYTES, 1) == b"x"
+    assert swarm.reads[-1][0] == "b" and swarm.reads[-1][2] == BLOCK_BYTES
+    assert source.read(0, 1) == b"x"  # cache survives the swap
+
+
+def test_replacement_with_different_bytes_is_refused():
+    swarm = Swarm()
+    swarm.byte["b"] = b"y"
+    source = open_source(swarm, KEY)
+    source.read(0, 1)
+    del swarm.peers["a"]
+    with pytest.raises(Superseded):
+        source.read(BLOCK_BYTES, 1)
+    with pytest.raises(Cancelled):
+        source.read(0, 1)
+
+
+def test_replacement_with_different_size_is_refused():
+    swarm = Swarm()
+    swarm.total["b"] = TOTAL - 1
+    source = open_source(swarm, KEY)
+    source.read(0, 1)
+    del swarm.peers["a"]
+    with pytest.raises(Superseded):
+        source.read(BLOCK_BYTES, 1)
+
+
+def test_all_peers_gone_ends_cleanly():
+    swarm = Swarm()
+    source = open_source(swarm, KEY)
+    source.read(0, 1)
+    swarm.peers.clear()
+    with pytest.raises(Superseded):
+        source.read(BLOCK_BYTES, 1)
+
+
+def test_repeated_stalls_move_to_another_peer():
+    swarm = Swarm()
+    source = open_source(swarm, KEY)
+    source.read(0, 1)
+    swarm.busy.add("a")
+    for _ in range(2):
+        with pytest.raises(Stalled):
+            source.read(BLOCK_BYTES, 1)
+    with pytest.raises(Stalled):
+        source.read(BLOCK_BYTES, 1)  # third stall triggers failover
+    assert source.read(BLOCK_BYTES, 1) == b"x"
+    assert swarm.reads[-1][0] == "b"
+
+
+def test_changed_generation_on_origin_fails_over_when_replacement_matches():
+    swarm = Swarm()
+    source = open_source(swarm, KEY)
+    source.read(0, 1)
+    swarm.gen["a"] = "boot.a.2"
+    assert source.read(BLOCK_BYTES, 1) == b"x"
+    assert swarm.reads[-1][0] == "b"
+
+
+def test_cancel_during_failover_stays_cancelled():
+    swarm = Swarm()
+    source = open_source(swarm, KEY)
+    source.read(0, 1)
+    source.cancel()
+    del swarm.peers["a"]
+    with pytest.raises(Cancelled):
+        source.read(0, 1)
+    assert not [r for r in swarm.reads if r[0] == "b"]

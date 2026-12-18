@@ -275,14 +275,10 @@ def journey(tmp_path):
 
 def _live_shows(journey, **expected):
     """Refresh the Live page until these element ids show exactly this text."""
-    deadline = time.monotonic() + 8
-    while True:
-        journey.live.evaluate("refresh()")
-        seen = {name: journey.live.locator("#" + name).text_content() for name in expected}
-        if seen == expected:
-            return
-        assert time.monotonic() < deadline, seen
-        journey.live.wait_for_timeout(150)
+    journey.live.wait_for_function(
+        "expected => { refresh(); return Object.entries(expected).every("
+        "([id, text]) => document.getElementById(id).textContent === text); }",
+        arg=expected, timeout=8000, polling=150)
 
 
 def _link(journey):
