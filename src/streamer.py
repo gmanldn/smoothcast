@@ -1375,12 +1375,41 @@ def ffprobe_browser(source, name: str, *, cancel: threading.Event | None = None)
     return _probe_media(media, source.input_url(), cancel=cancel, browser=True)
 
 
+def ffprobe_mesh(source, name: str, *, cancel: threading.Event | None = None) -> MediaInfo:
+    """Probe a verified peer generation via the restricted remote MOV demuxer.
+
+    The caller owns the source until playback retires. Failed probes close the
+    source immediately; retries need a fresh generation.
+    """
+    from mesh_playback_source import MeshPlaybackSource
+
+    if not isinstance(source, MeshPlaybackSource):
+        raise TypeError("mesh probe requires a verified mesh playback source")
+    try:
+        if (not isinstance(name, str) or not name or len(name) > 255
+                or "/" in name or chr(92) in name or chr(0) in name):
+            raise ValueError("invalid mesh media name")
+        path = pathlib.Path(name)
+        if path.suffix.lower() not in {".mp4", ".m4v", ".mov"}:
+            raise StreamPreparationError(
+                "This mesh source requires a completed copy", code="media.probe_failed")
+        if cancel is not None and cancel.is_set():
+            raise StreamError("Media probe cancelled")
+        media = MediaInfo(path=path, browser_source=source)
+        media.size = source.total
+        return _probe_media(media, source.input_url(), cancel=cancel, browser=True)
+    except BaseException:  # noqa: BLE001 - release failed preparation then re-raise
+        source.close()
+        raise
+
+
 def _browser_encoder_input(media: MediaInfo) -> list[str]:
     """Use the exact probed generation; never fall back to its display name."""
     from browser_range_transport import RangeSession
+    from mesh_playback_source import MeshPlaybackSource
 
-    if not isinstance(media.browser_source, RangeSession):
-        raise TypeError("browser encoder requires a registered range session")
+    if not isinstance(media.browser_source, (RangeSession, MeshPlaybackSource)):
+        raise TypeError("remote encoder requires a registered range source")
     return [*_browser_demuxer_args(), "-i", media.browser_source.input_url()]
 
 
