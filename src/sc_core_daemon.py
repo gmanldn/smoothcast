@@ -46,6 +46,7 @@ def run(path: Path | None = None, stop: threading.Event | None = None,
     core = sc_core.ScCore(ports=make_ports(stop, hosted))  # each tick keeps the room's mesh alive
     publish = sc_core_steps.publisher(checkpoint, hosted)
     owner.on_change = publish  # receiver-status outcomes (#3369) reach the portal too
+    owner.on_attached = checkpoint.resume_playback  # a restored guest cast resumes once
     path = path or socket_path()
     server = local_api_transport.LocalApiServer(
         path, make_handler(core, owner, publish, checkpoint))
@@ -61,6 +62,8 @@ def run(path: Path | None = None, stop: threading.Event | None = None,
     daemon_telemetry.start()  # only a claimed core counts a start (#3330)
     try:
         checkpoint.restore()  # only the profile owner reads the queue a previous run saved
+        if owner.has_receiver:
+            owner.spawn_resume(checkpoint.resume_playback)  # a receiver bound before the restore
         try:
             portal_host = headless_portal.serve(owner, os.environ)
             if portal_host is not None:

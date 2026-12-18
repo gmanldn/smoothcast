@@ -123,15 +123,17 @@ def save_checkpoint(host, default_file) -> bool:
     items = tuple(host.queue)
     names = room_checkpoint.queue_display_names(
         items, getattr(host, "_portal_queue_display_names", {}))
+    resume = getattr(host, "_room_resume", None)
     if (items == getattr(host, "_room_checkpoint_last", None)
             and names == getattr(host, "_room_checkpoint_names_last", ())
+            and resume == getattr(host, "_room_resume_last", None)
             and (not items or checkpoint.exists())):
         _confirm_pins(host)
         return True
     if not items and not checkpoint.exists():
         return True
     try:
-        room_checkpoint.write_checkpoint(checkpoint, items, display_names=dict(names))
+        room_checkpoint.write_checkpoint(checkpoint, items, display_names=dict(names), resume=resume)
     except (OSError, ValueError) as exc:
         if not getattr(host, "_room_checkpoint_error_shown", False):
             host._room_checkpoint_error_shown = True
@@ -140,5 +142,6 @@ def save_checkpoint(host, default_file) -> bool:
         return False
     host._room_checkpoint_last = items
     host._room_checkpoint_names_last = names
+    host._room_resume_last = resume
     _confirm_pins(host)
     return True
