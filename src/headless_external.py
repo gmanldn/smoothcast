@@ -423,6 +423,12 @@ class ExternalPlayback:
         with self._lock:
             return sender_metadata.fingerprint(self._stream_key(self._receiver, self._info))
 
+    def observed_runtime(self) -> float | None:
+        """The receiver-reported total length in seconds, used only to rank catalogue matches."""
+        with self._lock:
+            runtime = playback_state.external_runtime(self._info)
+            return float(runtime[1]) if runtime else None
+
     def needs_identity(self) -> bool:
         """True when nothing the receiver or a paired tab reports identifies the media."""
         with self._lock:

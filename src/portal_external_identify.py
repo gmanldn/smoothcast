@@ -27,6 +27,20 @@ CHANGED = "What is playing changed. Search again."
 NO_MATCH = "No film or show found with that name. Check the spelling, or add the year."
 
 
+def rank_by_runtime(found: list[dict], observed) -> list[dict]:
+    """Stable re-rank: candidates whose catalogue length is nearest the stream's own come first.
+
+    Without a usable observed length, or for candidates with no length, order is unchanged.
+    """
+    if type(observed) not in (int, float) or not 0 < observed < 7 * 86400:
+        return found
+
+    def gap(row):
+        runtime = row.get("runtime")
+        return abs(runtime - observed) if type(runtime) in (int, float) and runtime > 0 else float("inf")
+    return sorted(found, key=gap)
+
+
 def post(handler, name: str, body: dict) -> None:
     server = handler.server
     key = server._session_key(handler._cookie_token() or "")
@@ -90,7 +104,7 @@ def post(handler, name: str, body: dict) -> None:
                         503, "Film or TV catalogue lookup is temporarily unavailable. Try again.",
                         code="portal.external_lookup_unavailable")
                 raise PortalRequestError(404, NO_MATCH, code="portal.external_no_match")
-            prepared = _prepare(found)
+            prepared = _prepare(rank_by_runtime(found, begun.get("observed_runtime")))
             with lock:
                 if kept.get(key) is not pending or epoch != memory.generation():
                     raise PortalRequestError(409, CHANGED, code="portal.external_changed")
@@ -132,7 +146,7 @@ def apply(external, cfg: dict, operation: str, payload: dict) -> dict:
             raise PortalRequestError(409, NOTHING_PLAYING, code="portal.external_none")
         if not ExternalLookupSettings.from_config(cfg or {}).title:
             raise PortalRequestError(403, LOOKUP_OFF, code="portal.external_lookup_off")
-        return {"session": session}
+        return {"session": session, "observed_runtime": external.observed_runtime()}
     if operation == "external_confirm":
         if not external.confirm_identity(payload.get("session"), payload.get("title"), payload.get("query"),
                                          payload.get("runtime"), payload.get("artwork"),
