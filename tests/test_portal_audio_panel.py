@@ -967,3 +967,13 @@ def test_master_rail_and_legacy_tone_disclosures_are_compact_by_default():
     assert "justify-content:flex-start;gap:var(--sc-space-md);align-self:start" in audio.STYLE
     assert "position:sticky;top:calc(var(--bar-h,64px) + var(--sc-space-md))" in audio.STYLE
     assert "settings master" in audio.STYLE
+
+
+@pytest.mark.unit
+def test_eq_power_drives_the_real_bypass_and_dynamics_meters_share_ballistics():
+    """#8014: the EQ power button toggles the real eq_bypass mirror; no fake compressor switch."""
+    assert 'id="audioEqPower"' in PANEL and 'aria-pressed="false" disabled' in PANEL
+    assert 'get("audioSetting-eq_bypass")' in audio.SCRIPT and 'fire(box,"change")' in audio.SCRIPT
+    assert "audioCompressorPower" not in PANEL
+    assert 'audio-dynamics-track span[data-motion=fall]{transition:height 420ms' in audio.STYLE
+    assert 'node.dataset.motion=value<' in audio.SCRIPT
