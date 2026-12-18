@@ -176,16 +176,17 @@ def test_desktop_console_matches_approved_module_order_and_meter_geometry(tab):
     eq, comp, master, settings = (boxes[k] for k in ("eq", "comp", "master", "settings"))
     assert abs(eq["x"] - comp["x"]) < 2 and abs(eq["y"] - master["y"]) < 2
     assert eq["right"] <= master["left"] and eq["bottom"] <= comp["top"]
-    assert abs(master["bottom"] - comp["bottom"]) < 2
-    assert settings["top"] >= master["bottom"] and settings["width"] >= eq["width"]
-    # Approved proportions: EQ+master about 1203:289 wide, settings spans both (reference 1672 x 941).
+    assert settings["top"] >= comp["bottom"] - 1 and settings["width"] >= eq["width"] - 2
+    assert master["height"] < page.viewport_size["height"]
+    # Approved proportions: EQ+master about 1203:289 wide, the master remains beside settings (owner 18 Dec).
     assert 3.4 < eq["width"] / master["width"] < 5, boxes
-    assert settings["left"] <= eq["left"] + 2 and settings["right"] >= master["right"] - 2, boxes
-    assert page.locator("#audioToneGraph").is_visible()
+    assert abs(settings["left"] - eq["left"]) <= 2 and settings["right"] <= master["left"] + 1, boxes
+    assert not page.locator("#audioToneGraph").is_visible()
 
 
 def test_graph_drag_previews_then_saves_one_real_setting(tab):
     page = tab(1440, 1000, "dark")
+    page.locator(".audio-legacy-tone summary").click()
     graph = page.locator("#audioToneGraph")
     graph.scroll_into_view_if_needed()
     bounds = graph.bounding_box()
@@ -203,6 +204,7 @@ def test_graph_drag_previews_then_saves_one_real_setting(tab):
 
 def test_graph_does_not_commit_over_a_changed_host_setting(tab):
     page = tab(1440, 1000, "dark")
+    page.locator(".audio-legacy-tone summary").click()
     graph = page.locator("#audioToneGraph")
     graph.scroll_into_view_if_needed()
     bounds = graph.bounding_box()
@@ -368,8 +370,9 @@ def test_console_modules_follow_approved_order_without_overflow_and_meters_are_l
     assert seen["sideways"] <= 0, seen
     assert seen["l"] == {"role": "meter", "label": "Left channel output level", "now": "50"}, seen
     assert seen["r"] == {"role": "meter", "label": "Right channel output level", "now": "80"}, seen
-    assert m["settings"]["top"] >= m["master"]["bottom"] - 1, seen
-    if width < 760:  # one column: tone, compressor, master, settings
+    if width <= 760:
+        assert m["settings"]["top"] >= m["master"]["bottom"] - 1, seen
+    if width <= 760:  # one column: tone, compressor, master, settings
         assert m["eq"]["bottom"] <= m["comp"]["top"] + 1 and m["comp"]["bottom"] <= m["master"]["top"] + 1, seen
     else:  # master module sits to the right of the EQ and compressor
         assert m["eq"]["right"] <= m["master"]["left"] + 1 and m["comp"]["right"] <= m["master"]["left"] + 1, seen
@@ -455,7 +458,7 @@ def test_console_measured_bounds_at_reference_1672x941_and_forced_colours(tab):
     assert measured["sideways"] <= 0 and not measured["clipped"], measured
     assert measured["eqEditorRow"]["width"] >= eq["width"] - 48, measured
     assert 3.4 < eq["width"] / master["width"] < 5, measured  # approved 1203:289 is about 4.2
-    assert settings["left"] <= eq["left"] + 2 and settings["right"] >= master["right"] - 2, measured
+    assert abs(settings["left"] - eq["left"]) <= 2 and settings["right"] <= master["left"] + 1, measured
     assert measured["cards"]
     for card in measured["cards"]:
         assert card["left"] >= -1 and card["right"] <= measured["vw"] + 1 and card["width"] > 0, card
@@ -476,6 +479,8 @@ def test_channel_eq_toolbar_and_primary_plot_follow_reference_order(tab, width, 
     toolbar = page.locator("#audioPanel .audio-eq-view-controls")
     plot = page.locator("#audioEqPlot")
     tone = page.locator("#audioToneGraph")
+    assert not tone.is_visible()
+    page.locator(".audio-legacy-tone summary").click()
     for node in (toolbar, plot, tone):
         assert node.is_visible()
     controls, primary, legacy = (node.bounding_box() for node in (toolbar, plot, tone))
@@ -491,3 +496,41 @@ def test_channel_eq_toolbar_and_primary_plot_follow_reference_order(tab, width, 
     page.wait_for_function("() => !document.getElementById('audioEqAxis-mid').hasAttribute('hidden')")
     page.locator("#audioEqFit").click()
     page.wait_for_function("() => !document.getElementById('audioEqAxis-full').hasAttribute('hidden')")
+
+
+@pytest.mark.parametrize("width,height", [(1440, 900), (1672, 941)])
+def test_master_stays_at_top_right_and_updates_while_scrolling(tab, width, height):
+    page = tab(width, height, "dark")
+    master = page.locator("#audioNowHeading").locator("..")
+    meter = page.locator("#audioMeter")
+    page.evaluate(SETTLED)
+    heading = page.locator("#audioNowHeading").bounding_box()
+    initial = meter.bounding_box()
+    assert heading is not None and initial is not None
+    assert 0 <= initial["y"] - heading["y"] - heading["height"] <= 32
+    assert page.locator("#audioToneGraph").is_hidden()
+    assert page.locator("#audioMeterB").is_hidden()
+    page.evaluate("""() => {
+      const target = document.getElementById('audioVoiceHeading');
+      target.scrollIntoView({block:'start'});
+    }""")
+    page.evaluate(SETTLED)
+    pos = page.evaluate("""() => {
+      const h = document.querySelector('header.app-bar').getBoundingClientRect();
+      const m = document.getElementById('audioNowHeading').closest('section');
+      const r = m.getBoundingClientRect();
+      return {top:r.top, bottom:r.bottom, right:r.right, header:h.bottom,
+        position:getComputedStyle(m).position, scroll:window.scrollY};
+    }""")
+    assert pos["position"] == "sticky" and pos["scroll"] > 0, pos
+    assert pos["header"] - 1 <= pos["top"] <= pos["header"] + 32, pos
+    assert pos["bottom"] <= height + 1, pos
+    assert master.is_visible() and meter.is_visible()
+    page.evaluate("renderLevels({l:-12,r:-30,peak_l:-6,peak_r:-20,floor:-60,clip:false})")
+    page.wait_for_function("() => document.getElementById('audioTrackL').getAttribute('aria-valuenow') === '80'")
+    assert page.locator("#audioTrackR").get_attribute("aria-valuenow") == "50"
+    page.evaluate("renderLevels({l:-30,r:-12,peak_l:-20,peak_r:-6,floor:-60,clip:false})")
+    page.wait_for_function("() => document.getElementById('audioTrackR').getAttribute('aria-valuenow') === '80'")
+    assert page.locator("#audioTrackL").get_attribute("aria-valuenow") == "50"
+    page.evaluate("renderLevels(null)")
+    page.wait_for_function("() => !document.getElementById('audioMeter').classList.contains('live')")
