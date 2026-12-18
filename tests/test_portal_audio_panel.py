@@ -967,3 +967,16 @@ def test_master_rail_and_legacy_tone_disclosures_are_compact_by_default():
     assert "justify-content:flex-start;gap:var(--sc-space-md);align-self:start" in audio.STYLE
     assert "position:sticky;top:calc(var(--bar-h,64px) + var(--sc-space-md))" in audio.STYLE
     assert "settings master" in audio.STYLE
+
+
+@pytest.mark.unit
+def test_every_audio_control_has_a_tooltip_and_disabled_reason_hook():
+    """#8010: each control explains itself; the script appends why it is unavailable when disabled."""
+    import re
+    html = PANEL.split("<script>")[0]
+    untitled = [m.group(0)[:60] for m in re.finditer(r"<(?:input|select|button)\b[^>]*>", html)
+                if 'title="' not in m.group(0) and 'id="audioVolume"' not in m.group(0)
+                and 'id="audioMute"' not in m.group(0)]
+    assert untitled == []
+    assert 'id="audioEqBand0-gain"' in html and "Boost or cut at this band" in html
+    assert "Unavailable now:" in audio.SCRIPT
