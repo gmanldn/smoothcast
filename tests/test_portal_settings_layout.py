@@ -1,0 +1,16 @@
+"""Settings pane rows share one compact grid (#8122): the magnet panel is styled like the catalogue."""
+from __future__ import annotations
+
+import portal_page_css
+
+
+def test_magnet_panel_rows_use_the_same_compact_row_grid_as_the_catalogue():
+    css = portal_page_css.CSS
+    catalogue = "#hostSettingsControls .host-setting{grid-template-columns:minmax(0,1fr) minmax(0,170px)"
+    magnet = "#magnetSettingsPanel .host-setting{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,170px)"
+    assert catalogue in css and magnet in css
+
+
+def test_magnet_panel_checkboxes_are_small_not_centred_blocks():
+    css = portal_page_css.CSS
+    assert '#magnetSettingsPanel .host-setting>input[type="checkbox"]{width:20px;height:20px' in css
