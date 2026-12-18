@@ -124,6 +124,9 @@ class ProfileCheckpoint:
     def restore(self) -> dict | None:
         return self.inner.restore() if self.owned else None
 
+    def resume_playback(self) -> bool:
+        return self.inner.resume_playback() if self.owned else False
+
     def save(self) -> bool:
         """The inner durability result; a core that does not own the profile owes no save."""
         return self.inner.save() if self.owned else True

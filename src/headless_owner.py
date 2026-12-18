@@ -85,6 +85,7 @@ class HeadlessOwner(ReceiverStatusMixin):
         self.room = room if room is not None else RoomService()
         self._port = port
         self._spawn = spawn
+        self.on_attached: Callable[[], object] | None = None  # after a receiver binds
         self.last_error = ""
         self._lock = threading.Lock()
         self._load_generation = 0
@@ -116,7 +117,13 @@ class HeadlessOwner(ReceiverStatusMixin):
             if self._closing or self._port is not None or self._detaching or not self._load_idle.is_set():
                 return False
             self._port = port
-            return True
+        if self.on_attached is not None and self._spawn is not None:
+            self._spawn(self.on_attached)  # off the caller's thread: it may start playback
+        return True
+
+    def spawn_resume(self, resume: Callable[[], object]) -> None:
+        if self._spawn is not None:
+            self._spawn(resume)
 
     def detach(self) -> None:
         """Drop the receiver and release ownership; the queue is kept."""
