@@ -74,6 +74,8 @@ def test_companion_routes_need_a_room_session_its_csrf_token_and_an_extension_or
     room.model.observe("Living Room TV", MIRROR, ours=False)
     _, joined, cookie = login(rig)
     assert _csrf(room, cookie) == joined["csrf"]
+    status, raw, _ = rig.request("GET", "/api/sender/session", cookie=cookie, origin=EXTENSION)
+    assert status == 200 and decode(raw)["sender_features"] == ["levels_v1"]
     assert _csrf(room, cookie, "https://evil.example") is None and _csrf(room, None) is None
     token = joined["csrf"]
     for kwargs in ({"cookie": None}, {"cookie": cookie, "origin": "https://evil.example"},

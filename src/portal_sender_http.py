@@ -97,7 +97,7 @@ def route(handler, method: str, path: str) -> bool:
                             "code": "room.rate_limited"}, extra_headers={"Retry-After": "1"})
         return True
     if operation is None:
-        handler._send(200, {"ok": True, "csrf": csrf})
+        handler._send(200, {"ok": True, "csrf": csrf, "sender_features": ["levels_v1"]})
         return True
     try:
         body = handler._body()
