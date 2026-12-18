@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import os
+import time
 
 import headless_owner
 import headless_state
@@ -216,3 +218,96 @@ def test_a_clean_restore_prints_nothing(tmp_path, capsys):
     room_checkpoint.write_checkpoint(path, [item])
     headless_state.QueueCheckpoint(headless_owner.HeadlessOwner(), path).restore()
     assert capsys.readouterr().err == ""
+
+
+# -- resume a playing guest cast once after a restart ----------------------------------------
+
+
+class _Receiver:
+    name = "tv"
+
+    def __init__(self):
+        self.loaded = []
+
+    def load(self, media, start=0.0):
+        self.loaded.append((media, start))
+        return True
+
+    def stop(self):
+        return True
+
+
+def _guest_playing(tmp_path, port=None):
+    item = _media(tmp_path, "guest.mp4")[0]
+    path = tmp_path / "cfg" / "room-checkpoint.json"
+    owner = headless_owner.HeadlessOwner(port=port or _Receiver())
+    checkpoint = headless_state.QueueCheckpoint(owner, path)
+    checkpoint._names_source = type("H", (), {"_portal_queue_provenance": {item: {}}})()
+    owner.handle("queue.add", {"media": item})
+    owner.handle("play", {"media": item})
+    return item, path, owner, checkpoint
+
+
+def _restart(path, port):
+    fresh = headless_owner.HeadlessOwner(port=port)
+    checkpoint = headless_state.QueueCheckpoint(fresh, path)
+    checkpoint.restore()
+    return fresh, checkpoint
+
+
+def test_a_playing_guest_cast_is_saved_and_resumes_once_after_a_restart(tmp_path):
+    item, path, _owner, saved = _guest_playing(tmp_path)
+    assert saved.save() and json.loads(path.read_text("utf-8"))["resume"]["item"] == item
+    port = _Receiver()
+    fresh, checkpoint = _restart(path, port)
+    assert fresh.room.snapshot()["playback"]["status"] == "idle"  # restore alone never plays
+    assert checkpoint.resume_playback() is True
+    assert [m for m, _ in port.loaded] == [item]
+    assert checkpoint.resume_playback() is False and len(port.loaded) == 1  # once only
+    assert fresh.room.snapshot()["playback"]["status"] == "playing"
+
+
+def test_a_stale_resume_marker_is_dropped(tmp_path):
+    item, path, _o, saved = _guest_playing(tmp_path)
+    saved.save()
+    port = _Receiver()
+    _fresh, checkpoint = _restart(path, port)
+    assert checkpoint.resume_playback(now=time.time() + headless_state.RESUME_MAX_AGE + 5) is False
+    assert port.loaded == []
+
+
+def test_a_missing_file_is_not_resumed(tmp_path):
+    item, path, _o, saved = _guest_playing(tmp_path)
+    saved.save()
+    port = _Receiver()
+    _fresh, checkpoint = _restart(path, port)
+    os.unlink(item)
+    assert checkpoint.resume_playback() is False and port.loaded == []
+
+
+def test_a_user_command_before_the_receiver_binds_wins(tmp_path):
+    item, path, _o, saved = _guest_playing(tmp_path)
+    saved.save()
+    port = _Receiver()
+    fresh, checkpoint = _restart(path, port)
+    other = _media(tmp_path, "other.mp4")[0]
+    fresh.handle("queue.add", {"media": other})
+    fresh.handle("play", {"media": other})
+    assert checkpoint.resume_playback() is False
+    assert [m for m, _ in port.loaded] == [other]
+
+
+def test_a_checkpoint_without_a_resume_marker_loads_as_before(tmp_path):
+    items = _media(tmp_path, "a.wav")
+    path = tmp_path / "cfg" / "room-checkpoint.json"
+    room_checkpoint.write_checkpoint(path, items)
+    assert room_checkpoint.load_checkpoint(path).resume is None
+
+
+def test_an_unsafe_resume_marker_is_ignored(tmp_path):
+    items = _media(tmp_path, "a.wav")
+    path = tmp_path / "cfg" / "room-checkpoint.json"
+    for bad in ({"item": "/elsewhere", "position": 1, "saved_at": 1}, {"item": items[0], "position": -1, "saved_at": 1},
+                {"item": items[0], "position": float("inf"), "saved_at": 1}):
+        room_checkpoint.write_checkpoint(path, items, resume=bad)
+        assert room_checkpoint.load_checkpoint(path).resume is None

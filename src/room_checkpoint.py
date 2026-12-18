@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from itertools import islice
 import json
+import math
 import os
 from pathlib import Path
 import stat
@@ -19,6 +20,7 @@ MAX_ITEMS = 1000
 MAX_PATH_CHARS = 4096
 MAX_TITLE_CHARS = 512
 MAX_CHECKPOINT_BYTES = 20 * 1024 * 1024
+MAX_RESUME_SECONDS = 7 * 86400
 
 
 @dataclass(frozen=True)
@@ -27,6 +29,7 @@ class LoadResult:
     unavailable: int = 0
     error: str | None = None
     display_names: tuple[tuple[str, str], ...] = ()
+    resume: tuple[str, float, float] | None = None  # (item, position seconds, saved-at epoch)
 
 
 def queue_display_names(items: Iterable[str], names: Mapping[str, str]) -> tuple[tuple[str, str], ...]:
@@ -40,8 +43,18 @@ def queue_display_names(items: Iterable[str], names: Mapping[str, str]) -> tuple
     return tuple(result.items())
 
 
+def resume_record(item: object, position: object, saved_at: object, items=()) -> dict | None:
+    """A bounded one-shot resume marker for a queued item, or None when any field is unsafe."""
+    if (not isinstance(item, str) or item not in items
+            or any(type(v) not in (int, float) or not math.isfinite(v) for v in (position, saved_at))
+            or not 0 <= position <= MAX_RESUME_SECONDS or saved_at <= 0):
+        return None
+    return {"item": item, "position": float(position), "saved_at": float(saved_at)}
+
+
 def write_checkpoint(path: Path, items: Iterable[str], *,
-                     display_names: Mapping[str, str] | None = None) -> None:
+                     display_names: Mapping[str, str] | None = None,
+                     resume: Mapping | None = None) -> None:
     """Atomically save queue order without session or participant credentials."""
     values = list(islice(items, MAX_ITEMS + 1))
     if len(values) > MAX_ITEMS:
@@ -54,6 +67,10 @@ def write_checkpoint(path: Path, items: Iterable[str], *,
     names = queue_display_names(values, display_names or {})
     if names:
         payload["display_names"] = dict(names)
+    if resume:
+        marker = resume_record(resume.get("item"), resume.get("position"), resume.get("saved_at"), values)
+        if marker:
+            payload["resume"] = marker
     # Match the private writer's JSON encoding (store.Store pretty-prints with
     # sorted keys) before replacing the last readable checkpoint: escaped Unicode
     # and indentation may be much larger than the paths, and load_checkpoint
@@ -161,5 +178,9 @@ def load_checkpoint(path: Path) -> LoadResult:
         restored.append(key)
         if value in names:
             restored_names[key] = names[value]
+    saved = payload.get("resume")
+    marker = (resume_record(saved.get("item"), saved.get("position"), saved.get("saved_at"), restored)
+              if isinstance(saved, dict) else None)
     return LoadResult(tuple(restored), unavailable,
-                      display_names=queue_display_names(restored, restored_names))
+                      display_names=queue_display_names(restored, restored_names),
+                      resume=(marker["item"], marker["position"], marker["saved_at"]) if marker else None)

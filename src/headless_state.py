@@ -14,6 +14,7 @@ from __future__ import annotations
 import secrets
 import sys
 import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -26,6 +27,9 @@ import room_checkpoint
 def checkpoint_file() -> Path:
     # Same profile file as cast_queue.ROOM_CHECKPOINT_FILE, without importing GTK modules.
     return paths.config_dir() / "room-checkpoint.json"
+
+
+RESUME_MAX_AGE = 30 * 60  # a cast older than this is not resumed after a restart
 
 
 class QueueCheckpoint:
@@ -42,6 +46,7 @@ class QueueCheckpoint:
         self._recovered_names: dict[str, str] = {}
         self.offer: dict | None = None
         self._lock = threading.Lock()
+        self._pending_resume: tuple[str, float, float] | None = None  # restored, not yet started
 
     @property
     def queue(self) -> list[str]:
@@ -50,6 +55,38 @@ class QueueCheckpoint:
     @property
     def _portal_queue_display_names(self) -> dict:
         return getattr(self._names_source, "_portal_queue_display_names", None) or {}
+
+    @property
+    def _room_resume(self) -> dict | None:
+        """The one guest cast to resume after a restart: a restored one not yet started, else
+        the guest upload playing now. Saved with the queue; never credentials."""
+        if self._pending_resume:
+            item, position, saved_at = self._pending_resume
+            return {"item": item, "position": position, "saved_at": saved_at}
+        state = self.owner.room.snapshot()["playback"]
+        guest = getattr(self._names_source, "_portal_queue_provenance", None) or {}
+        if state["status"] != "playing" or not state["item"] or state["item"] not in guest:
+            return None
+        return {"item": state["item"], "position": float(state["position"] or 0.0),
+                "saved_at": time.time()}
+
+    def resume_playback(self, now: float | None = None) -> bool:
+        """Start the restored guest cast once, when a receiver binds. Never over a user's choice."""
+        with self._lock:
+            pending, self._pending_resume = self._pending_resume, None
+        if pending is None:
+            return False
+        item, position, saved_at = pending
+        state = self.owner.room.snapshot()["playback"]
+        if (state["status"] != "idle" or item not in self.queue
+                or (time.time() if now is None else now) - saved_at > RESUME_MAX_AGE
+                or not Path(item).is_file()):
+            self.save()  # drop the marker
+            return False
+        self._console("Resuming your cast after a restart")
+        reply = self.owner.handle("play", {"media": item, "start": position})
+        self.save()
+        return bool(reply.get("accepted"))
 
     def bind_portal(self, portal_host) -> None:
         """Use the hosted portal's server (upload pins) and display names; save on its edits."""
@@ -107,6 +144,7 @@ class QueueCheckpoint:
             restored = len(kept)
             rejected = len(saved.items) - restored
         self._recovered_names = dict(saved.display_names)
+        self._pending_resume = saved.resume if saved.resume and saved.resume[0] in kept else None
         # The restored queue is what is on disk now: do not rewrite it unchanged.
         self._room_checkpoint_last = tuple(self.queue)
         self.offer = {"restored": restored, "unavailable": saved.unavailable,
