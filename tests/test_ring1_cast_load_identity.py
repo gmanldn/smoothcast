@@ -473,6 +473,12 @@ def test_normal_hls_stop_revalidates_ownership_and_always_cleans_locally(
 
 def test_mesh_source_transition_validates_inflight_bytes_before_delivery(monkeypatch):
     """A decoder's current generation must not mix a stale block with a new peer."""
-    from test_mesh_playback_source import test_inflight_block_must_match_replacement_before_delivery
+    from browser_range_source import BLOCK_BYTES
+    from growing_file import Cancelled, Superseded
+    from test_mesh_playback_source import inflight_churn_source
 
-    test_inflight_block_must_match_replacement_before_delivery(monkeypatch)
+    source = inflight_churn_source(monkeypatch)
+    with pytest.raises(Superseded):
+        source.read(BLOCK_BYTES, 1)
+    with pytest.raises(Cancelled):
+        source.read(0, 1)
