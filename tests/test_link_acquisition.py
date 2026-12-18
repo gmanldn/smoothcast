@@ -1576,3 +1576,31 @@ def test_catalogue_observation_precedes_ui_cap_and_cross_provider_dedup(monkeypa
         observe=lambda provider, rows: observations.update({provider: list(rows)}))
     assert results == [first]
     assert observations == {"webtorrent": [first], "archive": [first, second]}
+
+
+def test_retained_catalogue_supplements_live_without_overwriting(monkeypatch):
+    live = {"id": "a" * 40, "title": "Live open film"}
+    retained = {"id": "b" * 40, "title": "Retained open film", "seeders": None}
+    monkeypatch.setattr(acquisition, "_WEBTORRENT_FILMS", ())
+    monkeypatch.setattr(acquisition, "_archive_search_results", lambda *_: [live])
+    policy = {**acquisition.magnet_sources.DEFAULT_POLICY, "webtorrent": False}
+    results = acquisition._archive_search_command(
+        "launcher", "curl", "Open film", lambda: False, policy=policy,
+        cached=lambda text, p: [{**live, "title": "Old title"}, retained])
+    assert results == [live, retained]
+
+
+def test_retained_catalogue_preserves_provider_failure_warning(monkeypatch):
+    retained = {"id": "b" * 40, "title": "Retained open film", "seeders": None}
+
+    def unavailable(*_):
+        raise acquisition.LinkError(503, "Source unavailable")
+
+    monkeypatch.setattr(acquisition, "_WEBTORRENT_FILMS", ())
+    monkeypatch.setattr(acquisition, "_archive_search_results", unavailable)
+    policy = {**acquisition.magnet_sources.DEFAULT_POLICY, "webtorrent": False}
+    results = acquisition._archive_search_command(
+        "launcher", "curl", "Open film", lambda: False, policy=policy,
+        cached=lambda text, p: [retained])
+    assert results == [retained]
+    assert results.unavailable_sources == ("archive",)
