@@ -118,7 +118,7 @@ class ConfirmedMatches:
                         row = _record(value)
                         if row:
                             self._rows[key] = row
-        except (OSError, ValueError, TypeError):
+        except (OSError, ValueError, TypeError, RecursionError):
             return
 
     def _save(self):
