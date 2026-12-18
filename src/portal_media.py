@@ -170,7 +170,7 @@ def serve_direct(handler, path: str | os.PathLike[str], mime: str, *,
             return
         file.seek(first)
         remaining = length
-        with media_activity.shared.serving() as sent:
+        with media_activity.shared.serving(_peer(handler)) as sent:
             while remaining > 0:
                 chunk = file.read(min(CHUNK, remaining))
                 if not chunk:
@@ -181,6 +181,12 @@ def serve_direct(handler, path: str | os.PathLike[str], mime: str, *,
                     return
                 sent.add(len(chunk))
                 remaining -= len(chunk)
+
+
+def _peer(handler) -> str | None:
+    """Who is reading: the connecting address only, never a path, header or cookie."""
+    address = getattr(handler, "client_address", None)
+    return str(address[0]) if isinstance(address, tuple) and address else None
 
 
 def ffmpeg_command(ffmpeg: str, path: str, kind: str, start: float) -> list[str]:
@@ -224,7 +230,7 @@ def serve_transcode(handler, path: str | os.PathLike[str], kind: str,
     if head:
         write_headers(200, {"Content-Type": mime})
         return
-    with transcode_slot(), media_activity.shared.serving() as sent:
+    with transcode_slot(), media_activity.shared.serving(_peer(handler)) as sent:
         proc = popen(
             ffmpeg_command(ffmpeg, str(path), kind, start),
             # FileIO reads available bytes rather than waiting to fill a
