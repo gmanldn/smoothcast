@@ -59,3 +59,125 @@ def test_other_errors_are_not_retried():
 
 def test_deadline_stays_under_the_streamer_confirmation():
     assert helper.CONNECT_DEADLINE_S < 30.0
+
+
+# The conditional path must use raw pinned transport messages, not controllers
+# which can implicitly launch the default receiver app.
+def recovery_fixture(callback_version=14):
+    from types import SimpleNamespace
+    import headless_cast_helper as h
+
+    guard = {"receiver_session_id": "app-session", "media_session_id": 7,
+             "content_id": "http://host/movie-old.m3u8"}
+    new_url = "http://host/movie-new.m3u8"
+    app = SimpleNamespace(app_id=h.DEFAULT_APP, session_id="app-session",
+                          is_stand_by=False, is_active_input=True)
+    media = SimpleNamespace(media_session_id=7, content_id=guard["content_id"],
+                            player_state="IDLE", idle_reason="ERROR")
+    receiver = {"type": "RECEIVER_STATUS", "status": {
+        "isStandBy": False, "isActiveInput": True, "applications": [{
+            "appId": h.DEFAULT_APP, "sessionId": "app-session", "transportId": "transport-old"}]}}
+    failed = {"type": "MEDIA_STATUS", "status": [{"mediaSessionId": 7,
+              "playerState": "IDLE", "idleReason": "ERROR",
+              "media": {"contentId": guard["content_id"]}}]}
+    accepted = {"type": "MEDIA_STATUS", "status": [{"mediaSessionId": 8,
+                "playerState": "BUFFERING", "media": {"contentId": new_url}}]}
+    responses, calls = [receiver, failed, accepted], []
+    socket = SimpleNamespace(destination_id="transport-old", session_id="app-session",
+                             app_namespaces=[h.MEDIA_NAMESPACE])
+
+    def send(destination, namespace, payload, *, callback_function):
+        calls.append((destination, namespace, payload))
+        reply = responses.pop(0)
+        if callback_version == 13:
+            callback_function(reply)
+        else:
+            callback_function(True, reply)
+
+    socket.send_message = send
+    cast = SimpleNamespace(socket_client=socket, status=app,
+                           media_controller=SimpleNamespace(status=media))
+    return SimpleNamespace(cast=cast, guard=guard, url=new_url, calls=calls,
+                           responses=responses, send=send)
+
+
+@pytest.mark.parametrize("version", [13, 14])
+def test_conditional_recovery_sends_one_load_to_existing_transport(version):
+    import headless_cast_helper as h
+
+    r = recovery_fixture(version)
+    h.conditional_load(r.cast, r.guard, r.url, "Film", "BUFFERED")
+    assert [(destination, message["type"]) for destination, _, message in r.calls] == [
+        ("receiver-0", "GET_STATUS"), ("transport-old", "GET_STATUS"), ("transport-old", "LOAD")]
+    assert r.calls[-1][2]["sessionId"] == r.guard["receiver_session_id"]
+    assert r.calls[-1][2]["media"]["contentId"] == r.url
+
+
+@pytest.mark.parametrize("change", ["standby", "input", "app", "session", "media", "content",
+                                   "cancelled", "playing", "unknown", "retarget"])
+def test_conditional_recovery_refuses_changed_or_uncertain_ownership(change):
+    import headless_cast_helper as h
+
+    r = recovery_fixture()
+    state = r.responses[0]["status"]
+    app = state["applications"][0]
+    media = r.responses[1]["status"][0]
+    if change == "standby":
+        state["isStandBy"] = True
+    elif change == "input":
+        state.pop("isActiveInput")
+    elif change == "app":
+        app["appId"] = "OTHER"
+    elif change == "session":
+        app["sessionId"] = "replacement"
+    elif change == "media":
+        media["mediaSessionId"] = 8
+    elif change == "content":
+        media["media"]["contentId"] = "other"
+    elif change == "cancelled":
+        media["idleReason"] = "CANCELLED"
+    elif change == "playing":
+        media["playerState"] = "PLAYING"
+    elif change == "unknown":
+        r.responses[1]["status"] = []
+    else:
+        r.cast.socket_client.destination_id = "replacement"
+    with pytest.raises(RuntimeError):
+        h.conditional_load(r.cast, r.guard, r.url, "Film", "BUFFERED")
+    assert all(payload["type"] != "LOAD" for _, _, payload in r.calls)
+
+
+def test_conditional_recovery_never_retries_an_uncertain_load():
+    import headless_cast_helper as h
+
+    r = recovery_fixture()
+    r.responses[-1] = {"type": "LOAD_FAILED"}
+    with pytest.raises(RuntimeError):
+        h.conditional_load(r.cast, r.guard, r.url, "Film", "BUFFERED")
+    assert [p["type"] for _, _, p in r.calls].count("LOAD") == 1
+
+
+def test_conditional_recovery_rechecks_latest_media_after_status_response():
+    import headless_cast_helper as h
+
+    r = recovery_fixture()
+
+    def change(destination, namespace, payload, *, callback_function):
+        r.send(destination, namespace, payload, callback_function=callback_function)
+        if destination == "transport-old":
+            r.cast.media_controller.status.content_id = "replacement"
+
+    r.cast.socket_client.send_message = change
+    with pytest.raises(RuntimeError):
+        h.conditional_load(r.cast, r.guard, r.url, "Film", "BUFFERED")
+    assert [p["type"] for _, _, p in r.calls] == ["GET_STATUS", "GET_STATUS"]
+
+
+def test_conditional_recovery_refuses_invalid_identity_before_io():
+    import headless_cast_helper as h
+
+    r = recovery_fixture()
+    r.guard["media_session_id"] = True
+    with pytest.raises(ValueError):
+        h.conditional_load(r.cast, r.guard, r.url, "Film", "BUFFERED")
+    assert not r.calls
