@@ -364,10 +364,8 @@ body:has(#dashboard:not([hidden])) .invite{max-width:none}
 .home-room-title h2{margin:0}
 #homePanel .home-lead{font-size:.84rem;color:var(--muted);margin:0}
 #homePanel #quickCastCard{padding:14px var(--sc-space-lg)}
-#homePanel #quickCastHeading{font-size:1rem;margin:0 0 var(--sc-space-sm)}
 #homePanel #playback{padding:var(--sc-space-lg);background:var(--card)}
 #homePanel #playback::before{display:none}
-#homePanel #playbackHeading{font-size:1rem}
 #homePanel #playback .actions button[data-action="play_pause"]{min-height:44px;flex-basis:auto;flex-grow:2}
 #homePanel .home-actions{grid-template-columns:repeat(auto-fit,minmax(min(100%,8rem),1fr));gap:6px;margin:10px 0}
 #homePanel #quickCastCard .primary-action{min-height:52px;font-size:1rem;font-weight:750}
@@ -408,7 +406,6 @@ body:has(#dashboard:not([hidden])[data-room-blade]:not([data-room-blade="homePan
 @media(min-width:720px){#homePanel .home-actions{grid-template-columns:repeat(4,minmax(0,1fr))}}
 /* GTK parity (ticket 708): the Now Playing card is the same hero card as the desktop app. */
 #playback{padding:var(--sc-space-xl);background-image:linear-gradient(160deg,color-mix(in srgb,var(--accent) 10%,transparent),transparent 48%)}
-#playback #playbackHeading{color:var(--accent);font-size:.8rem;font-weight:800;letter-spacing:1px;text-transform:uppercase}
 #playback #state{font-size:.85rem;font-weight:700;border-radius:var(--sc-radius-pill);padding:var(--sc-space-xs) 10px;background:color-mix(in srgb,currentColor 9%,transparent)}
 #playback #title.big{font-size:var(--sc-type-hero);font-weight:800;line-height:1.2;overflow-wrap:anywhere}
 #playback #receiver,#playback #nowDetails{font-size:.95rem}

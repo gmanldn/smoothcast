@@ -374,7 +374,7 @@ def test_pane_menu_and_titles_match_widget_and_keep_interaction_states(rooms, sc
         assert int(expected[0]) >= 850
         assert (expected[2] == "none") == (contrast == "more")
         assert page.locator("#roomIdentityPrefix").evaluate("e=>getComputedStyle(e).textShadow") == "none"
-        assert page.locator("#playbackHeading").evaluate("e=>getComputedStyle(e).textShadow") == "none"
+        assert page.locator("#playbackHeading").evaluate("e=>getComputedStyle(e).textShadow") == expected[2]
         for pane in ("homePanel", "queuePanel", "mediaPanel", "audioPanel", "videoPanel",
                      "peoplePanel", "findPanel", "meshPanel", "advancedPanel"):
             _show(page, pane)

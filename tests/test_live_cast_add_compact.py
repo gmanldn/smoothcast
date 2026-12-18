@@ -55,7 +55,7 @@ def test_the_card_keeps_one_copy_of_each_action_in_reading_order():
         assert portal._HTML.count(f'id="{ident}"') == 1 and f'id="{ident}"' in card
     at = [card.index(f'id="{ident}"') for ident in ACTIONS]
     assert at == sorted(at)
-    assert card.count("<h3") == 1 and 'aria-labelledby="quickCastHeading"' in card
+    assert "<h3" not in card and 'aria-label="Cast and add media"' in card  # Now Playing is the pane title
     assert 'aria-controls="homeActions"' in card and 'aria-describedby="quickCastStatus"' in card
 
 
@@ -72,7 +72,6 @@ def test_compact_row_distributes_five_equal_actions_across_the_card():
     assert "align-items:center" in card and "border-bottom:var(--hair)" in card and "border-top" not in card
     assert "margin:0 0 var(--sc-space-sm)" in card and "padding:0 0 var(--sc-space-sm)" in card
     assert "grid-template-columns:repeat(5,minmax(0,1fr))" in _rule(QUICK + " .actions")
-    assert "margin:0" in _rule("#dashboard #homePanel #playback #quickCastHeading")
     assert "grid-column:1/-1" in _rule(QUICK + ">p")
 
 
@@ -155,7 +154,7 @@ BOXES = """() => {
     const r = e.getBoundingClientRect(); return {top: r.top, bottom: r.bottom, left: r.left, right: r.right, h: r.height, w: r.width}; };
   const all = (sel) => [...document.querySelectorAll(sel)].map((e) => { const r = e.getBoundingClientRect();
     return {top: r.top, left: r.left, right: r.right, h: r.height, w: r.width,\n      overflowX: e.scrollWidth-e.clientWidth, overflowY: e.scrollHeight-e.clientHeight}; });
-  return {card: box('#quickCastCard'), heading: box('#quickCastHeading'), title: box('#title'), player: box('#playback'), nav: box('#dashboard > nav a'),
+  return {card: box('#quickCastCard'), heading: box('#playbackHeading'), title: box('#title'), player: box('#playback'), nav: box('#dashboard > nav a'),
           transport: box('#playback .np-transport'), fine: box('#npFine'), actions: all('#quickCastCard .actions>*'),
           offer: box('#companionOffer'), offerHeading: box('#companionOffer h2'), offerCopy: box('#companionOffer p'),
           answers: all('#companionOffer .actions button'),
