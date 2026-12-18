@@ -497,7 +497,8 @@ def test_tracker_refresh_admission_survives_runtime_settlement(monkeypatch):
             mp.setattr(task_runtime, "shared", lambda: SimpleNamespace(
                 scope=lambda **kw: object(), submit=submit))
             mp.setattr(tb, "refresh", lambda fetch, book, refreshed=refreshed, **kwargs: refreshed.append(book))
-            fetch = lambda *_: b""
+            def fetch(*_):
+                return b""
             if outcome == "submit_error":
                 with pytest.raises(RuntimeError, match="executor closed"):
                     tb.refresh_in_background(fetch, book)
