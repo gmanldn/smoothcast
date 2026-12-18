@@ -7,9 +7,12 @@ from __future__ import annotations
 
 from http.client import HTTPException
 import re
+import threading
+
+import growing_http
 
 from browser_range_source import BrowserRangeSource
-from growing_file import Stalled, Superseded
+from growing_file import Cancelled, Stalled, Superseded
 from mesh_file_wire import _CONTENT_RANGE, _valid_resume, parse_wire_uint
 
 GENERATION = re.compile(r"[0-9A-Za-z._-]{1,128}")
@@ -25,9 +28,31 @@ class MeshPlaybackSource:
         self._files, self._key, self._origin, self._url = files, key, origin, url
         self.total, self._generation = total, generation
         self._source = BrowserRangeSource(total, self._fetch)
+        self.http_range_window = self._source.http_range_window
+        self._relay_lock = threading.Lock()
+        self._relay_url = None
+        self._closed = False
+
+    def input_url(self):
+        """Publish only this verified generation on the existing loopback relay."""
+        self._check_origin()
+        with self._relay_lock:
+            if self._closed:
+                raise Cancelled()
+            if self._relay_url is None:
+                self._relay_url = growing_http.publish(self)
+            return self._relay_url
 
     def cancel(self):
+        """Retire the generation, wake readers and revoke its decoder URL."""
+        with self._relay_lock:
+            self._closed = True
+            url, self._relay_url = self._relay_url, None
         self._source.cancel()
+        if url is not None:
+            growing_http.unpublish(url)
+
+    close = cancel
 
     def _check_origin(self):
         if self._files.peer_url(self._origin) != self._url:
