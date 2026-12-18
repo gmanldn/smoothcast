@@ -469,3 +469,10 @@ def test_normal_hls_stop_revalidates_ownership_and_always_cleans_locally(
     assert events == (["caster"] + ["read"] * expected_reads
                       + ["stop"] * expected_stops + ["cleanup", "clear"])
     assert session.state is None
+
+
+def test_mesh_source_transition_validates_inflight_bytes_before_delivery(monkeypatch):
+    """A decoder's current generation must not mix a stale block with a new peer."""
+    from test_mesh_playback_source import test_inflight_block_must_match_replacement_before_delivery
+
+    test_inflight_block_must_match_replacement_before_delivery(monkeypatch)
