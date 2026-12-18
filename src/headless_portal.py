@@ -213,6 +213,9 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
             bind = getattr(port, "bind_mesh_source", None)
             if callable(bind):
                 bind(self._resolve_mesh_source)
+                cache_bind = getattr(port, "bind_mesh_cache", None)
+                if callable(cache_bind):
+                    cache_bind(self._verified_mesh_cache)
         if native_youtube.video_id(path) and not getattr(port, "NATIVE_YOUTUBE", False):
             return "This video needs a compatible Cast TV. Choose one or open it in YouTube."
         kwargs = {"expected_port": expected_port} if expected_port is not None else {}
