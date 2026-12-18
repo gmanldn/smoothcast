@@ -101,3 +101,19 @@ def test_deeply_nested_saved_eq_falls_back_and_valid_lists_survive():
     assert streamer._saved_eq_bands(SimpleNamespace(eq_bands="[1, 2]")) == [1, 2]
     state = SimpleNamespace(eq_bands=nested)
     assert streamer.state_master_strip(state) is not None  # recovery still builds a strip
+
+
+def test_confirmed_matches_nested_cache_is_a_miss(tmp_path):
+    """A sub-limit but over-nested cache cannot break room lookup."""
+    import sys
+    sys.path.insert(0, str(SRC))
+    from portal_external_memory import ConfirmedMatches, MAX_BYTES
+
+    path = tmp_path / "matches.json"
+    depth = 10_000
+    payload = "[" * depth + "]" * depth
+    assert len(payload) < MAX_BYTES
+    path.write_text(payload, encoding="utf-8")
+    matches = ConfirmedMatches(path)
+    assert matches.find("Arrival (2016)") is None
+    assert matches.find("Arrival (2016)") is None
