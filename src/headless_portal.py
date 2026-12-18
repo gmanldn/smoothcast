@@ -92,6 +92,7 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
         self.on_queue_delivery: Callable[[str], bool] | None = None
         self.queue_delivery_authorised = True  # production profile binding may deny ownership
         self._portal_status = portal_status.PublishedStatus()
+        self._mesh_cast_sources: dict[str, tuple] = {}  # admitted queue path -> (mesh, key, suffix)
         self._early_cast_keys: dict[str, tuple] = {}  # upload id -> (session key, name) of an early cast
         owner.on_load_failed = self._early_load_failed
         self.fence = portal_commands.CommandFence(generation=lambda: (self.now_playing,))
@@ -153,10 +154,24 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
         ok = bool(self.owner.room.command(
             {"kind": kind, "key": secrets.token_hex(8), **fields})["ok"])
         if ok:
+            if kind in {"remove", "clear"}:
+                self._forget_removed_mesh_copies()
             self.on_queue_change()
         return ok
 
+    def _forget_removed_mesh_copies(self) -> None:
+        """An explicit queue removal also removes the restart's copy-delivery intent."""
+        import pending_copies
+
+        queued = set(self.queue)
+        pending = getattr(self, "_portal_fetching", set())
+        for path, (mesh, key, _suffix) in tuple(self._mesh_cast_sources.items()):
+            if path not in queued and key in pending:
+                pending_copies.remove(mesh.cache_dir, key)
+
     def _rebuild_queue(self) -> None:
+        # Bulk queue edits bypass _queue_command; preserve their removal intent too.
+        self._forget_removed_mesh_copies()
         self._publish_portal_status()
 
     def _enqueue(self, paths: list[str], *, position: int | None = None,
@@ -188,13 +203,21 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
         state = self.owner.room.snapshot()["playback"]
         return state["item"] if state["owner"] == "core" and state["status"] != "idle" else None
 
-    def _cast_path(self, path, start: float) -> str | None:
-        if native_youtube.video_id(path) and not getattr(self.owner.bound_port(), "NATIVE_YOUTUBE", False):
+    def _cast_path(self, path, start: float, *, expected_port=None) -> str | None:
+        port = expected_port if expected_port is not None else self.owner.bound_port()
+        if str(path) in self._mesh_cast_sources:
+            bind = getattr(port, "bind_mesh_source", None)
+            if callable(bind):
+                bind(self._resolve_mesh_source)
+        if native_youtube.video_id(path) and not getattr(port, "NATIVE_YOUTUBE", False):
             return "This video needs a compatible Cast TV. Choose one or open it in YouTube."
-        reply = self.owner.handle("play", {"media": str(path), "start": start})
+        kwargs = {"expected_port": expected_port} if expected_port is not None else {}
+        reply = self.owner.handle("play", {"media": str(path), "start": start}, **kwargs)
         self._publish_portal_status()
         if reply.get("accepted"):
             return None
+        if reply.get("reason") == "receiver_changed":
+            return "The playback device changed. Confirm Play to Device again."
         return NO_RECEIVER_REASON if reply.get("reason") == "no_receiver_owner" else (
             "The receiver did not accept this media. Check the TV and try again.")
 
