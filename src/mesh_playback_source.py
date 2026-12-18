@@ -46,6 +46,8 @@ class MeshPlaybackSource:
                 self._url, self._key, f"bytes={offset}-{end}", False,
                 timeout=min(READ_TIMEOUT, timeout))
             try:
+                if reply.status == 429 or 500 <= reply.status <= 599:
+                    raise Stalled("Mesh peer temporarily busy")
                 if not _valid_resume(reply, offset, end, str(self.total), None, self._generation):
                     self.cancel()
                     raise Superseded("Mesh source generation or range changed")
