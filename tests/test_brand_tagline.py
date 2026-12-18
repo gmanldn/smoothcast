@@ -273,3 +273,79 @@ def test_owner_navigation_order_has_find_third_in_assembled_room(assembled_page)
     assert all(link["title"] == link["aria-label"] for link in links)
     for link in links:
         doc.one(id=link["href"][1:])
+
+
+# Category coverage: semantic roles are independent of palette values.
+# The owner-controlled words remain a separate acceptance oracle.
+@pytest.mark.parametrize("category,surfaces", [
+    ("wordmark", (("scBoot", "strong", "SmoothCast"), ("appBar", "h1", "SmoothCast"))),
+    ("tagline", (("scBoot", "span", TAGLINE), ("appBar", "span", MASTHEAD))),
+])
+def test_brand_text_category_in_every_room_surface(assembled_page, category, surfaces):
+    doc = _Document(assembled_page)
+    for scope, tag, expected in surfaces:
+        parent = doc.one(id=scope)
+        found = [i for i, node in enumerate(doc.nodes)
+                 if node["tag"] == tag and node["text"].strip() == expected
+                 and parent in doc.ancestors(i)]
+        assert len(found) == 1, (category, scope, expected)
+        assert "hidden" not in doc.nodes[found[0]]["attrs"], (category, scope)
+
+
+@pytest.mark.parametrize("scope,instances", [
+    ("room", ("scBrand", "scBoot", "scIdle")),
+    ("screen", ("scScreenJoin", "scScreenStart")),
+])
+def test_brand_mark_category_uses_canonical_artwork(assembled_page, scope, instances):
+    from portal_screen_page import screen_page
+    page = assembled_page if scope == "room" else screen_page().decode()
+    for name in instances:
+        assert page.count(smoothcast_assets.brand_svg(name)) == 1, (scope, name)
+
+
+@pytest.mark.parametrize("role,token", [
+    ("wordmark fill", "scene_wordmark"), ("wordmark halo", "scene_wordmark_halo"),
+])
+def test_splash_brand_tokens_are_fixed_registered_roles(assembled_page, role, token):
+    import design_tokens as dt
+    meta = dt.token_registry()[token]
+    assert meta["group"] == "scene" and meta["scope"] == "fixed", role
+    assert meta["values"]["dark"] == meta["values"]["light"], role
+    assert meta["forced_colors"] is not None, role
+    css_name = token.replace("_", "-")
+    assert f"var(--{css_name})" in assembled_page
+    assert f"--{css_name}:" in assembled_page
+    for palette in dt.SCHEMES.values():
+        assert dt.contrast_ratio(palette[token], palette["scene_bg"]) >= 4.5, role
+
+
+def _assert_splash_palette_contract(css):
+    import re
+    # Test the semantic binding, not a colour literal or a screenshot alone.
+    rules = re.findall(r"#scBoot>strong\s*\{([^{}]*)\}", css)
+    base = [rule for rule in rules if "sc-splash-breathe" in rule]
+    assert len(base) == 1, "one base wordmark rule"
+    assert "color:var(--scene-wordmark)" in base[0], "wordmark fill role"
+    assert "text-shadow:0 0 1px var(--scene-wordmark-halo)" in base[0], "wordmark halo role"
+    assert "#scBoot>span{color:var(--scene-wordmark)}" in css, "tagline role"
+    sweep = [rule for rule in rules if "sc-splash-sweep" in rule]
+    assert len(sweep) == 1 and "var(--scene-wordmark-halo)" in sweep[0], "animated halo role"
+
+
+@pytest.mark.parametrize("mutation", [None, "fill", "halo", "tagline", "sweep"])
+def test_splash_brand_category_rejects_wrong_token_bindings(mutation):
+    from portal_page_live_css import LIVE_CSS
+    if mutation is None:
+        _assert_splash_palette_contract(LIVE_CSS)
+        return
+    substitutions = {
+        "fill": ("#scBoot>strong{color:var(--scene-wordmark)", "#scBoot>strong{color:var(--text)"),
+        "halo": ("text-shadow:0 0 1px var(--scene-wordmark-halo)", "text-shadow:0 0 1px var(--room-glow)"),
+        "tagline": ("#scBoot>span{color:var(--scene-wordmark)}", "#scBoot>span{color:var(--text)}"),
+        "sweep": ("filter:drop-shadow(0 0 2px var(--scene-wordmark-halo)) drop-shadow(0 0 10px var(--scene-wordmark-halo))",
+                  "filter:drop-shadow(0 0 10px var(--room-glow))"),
+    }
+    old, wrong = substitutions[mutation]
+    assert old in LIVE_CSS
+    with pytest.raises(AssertionError):
+        _assert_splash_palette_contract(LIVE_CSS.replace(old, wrong, 1))
