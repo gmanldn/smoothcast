@@ -92,6 +92,7 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
         self.on_queue_delivery: Callable[[str], bool] | None = None
         self.queue_delivery_authorised = True  # production profile binding may deny ownership
         self._portal_status = portal_status.PublishedStatus()
+        self._mesh_cast_sources: dict[str, tuple] = {}  # admitted queue path -> (mesh, key, suffix)
         self._early_cast_keys: dict[str, tuple] = {}  # upload id -> (session key, name) of an early cast
         owner.on_load_failed = self._early_load_failed
         self.fence = portal_commands.CommandFence(generation=lambda: (self.now_playing,))
@@ -188,10 +189,16 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
         state = self.owner.room.snapshot()["playback"]
         return state["item"] if state["owner"] == "core" and state["status"] != "idle" else None
 
-    def _cast_path(self, path, start: float) -> str | None:
-        if native_youtube.video_id(path) and not getattr(self.owner.bound_port(), "NATIVE_YOUTUBE", False):
+    def _cast_path(self, path, start: float, *, expected_port=None) -> str | None:
+        port = expected_port if expected_port is not None else self.owner.bound_port()
+        if str(path) in self._mesh_cast_sources:
+            bind = getattr(port, "bind_mesh_source", None)
+            if callable(bind):
+                bind(self._resolve_mesh_source)
+        if native_youtube.video_id(path) and not getattr(port, "NATIVE_YOUTUBE", False):
             return "This video needs a compatible Cast TV. Choose one or open it in YouTube."
-        reply = self.owner.handle("play", {"media": str(path), "start": start})
+        kwargs = {"expected_port": expected_port} if expected_port is not None else {}
+        reply = self.owner.handle("play", {"media": str(path), "start": start}, **kwargs)
         self._publish_portal_status()
         if reply.get("accepted"):
             return None
