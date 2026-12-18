@@ -1392,7 +1392,9 @@ function initYoutube(){
     middle = r"""
 }
 function initMagnets(){
-  let generation=0,pending=null,busy=false,shownQuery="";
+  let generation=0,pending=null,busy=false,shownQuery="",shownSession="",staleNote="";
+  const rows=new Map();
+  function applyKind(){}
   function invalidate(){generation++;pending=null}
   function forget(){}
   function drain(){if(!pending)return;calls.push("magnets:"+pending.q);return new Promise(()=>{})}
@@ -1484,3 +1486,54 @@ def test_magnet_catalogues_run_concurrently_and_keep_independent_results(monkeyp
     assert sorted(seen) == ["archive", "webtorrent"]
     assert links._MAGNET_SEARCH_SLOT.acquire(blocking=False)
     links._MAGNET_SEARCH_SLOT.release()
+
+
+def test_smartfind_repeat_preserves_magnet_rows_only_for_same_query_and_session():
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js unavailable; Find refresh identity unverified")
+    start = JS.index("  const rows=new Map(),groupItems=new Map();let shownQuery=", JS.index('const input=$("findInput"),button=$("magnetSearch")'))
+    source = JS[start:JS.index("  const groupOpen=", start)]
+    harness = r"""
+const assert=require("node:assert/strict");
+let csrf="paired",generation=0,pending=null,busy=false,staleNote="";
+const input={value:"Sintel",focus(){}},panel={hidden:false},status={textContent:""};
+const out={clears:0,replaceChildren(){this.clears++}};
+const linkCapabilities={magnet_search:true};
+const $=()=>({textContent:"Unavailable"});
+const requests=[];
+function drain(){requests.push(pending);pending=null}
+function applyKind(){status.textContent="Existing results. "+staleNote}
+"""
+    checks = r"""
+const row={requestId:"same-request"};
+function seed(){
+  shownQuery=input.value.trim();shownSession=csrf;rows.set("hash",row);
+  groupItems.set("film",{open:false});panel.hidden=false;
+}
+seed();
+pending={old:true};
+invalidate({type:"sc-find-submit"});
+assert.equal(generation,1);assert.equal(pending,null);
+assert.equal(out.clears,0);assert.equal(rows.get("hash"),row);
+assert.equal(panel.hidden,false);
+request();
+assert.equal(requests.length,1);assert.equal(requests[0].generation,2);
+assert.equal(rows.get("hash"),row);assert.equal(groupItems.get("film").open,false);
+assert.equal(out.clears,0);
+linkCapabilities.magnet_search=false;request();
+assert.equal(requests.length,1);assert.equal(rows.get("hash"),row);
+assert.match(status.textContent,/previous search/);
+csrf="replacement";request();
+assert.equal(rows.size,0);assert.equal(groupItems.size,0);assert.equal(out.clears,1);
+assert.equal(status.textContent,"Unavailable");
+seed();input.value="Other title";invalidate({type:"sc-find-submit"});
+assert.equal(rows.size,0);assert.equal(panel.hidden,true);
+seed();invalidate({type:"input"});assert.equal(rows.size,0);
+seed();csrf="";request();assert.equal(rows.size,0);assert.equal(panel.hidden,true);
+console.log("ok");
+"""
+    result = subprocess.run([node, "-"], input=harness + source + checks,
+                            text=True, capture_output=True, check=False, timeout=15)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "ok"

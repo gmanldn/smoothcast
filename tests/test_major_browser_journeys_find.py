@@ -220,7 +220,8 @@ class SlowFixtureProvider(FixtureProvider):
         return [dict(row) for row in self.rows]
 
 
-def test_repeat_search_updates_seed_counts_in_place_without_losing_focus_or_state():
+@pytest.mark.parametrize("search_button", ["magnetSearch", "findSubmit"])
+def test_repeat_search_updates_seed_counts_in_place_without_losing_focus_or_state(search_button):
     room = Room([])
     provider = SlowFixtureProvider()
     room.server.link_readiness_provider = provider
@@ -250,7 +251,7 @@ def test_repeat_search_updates_seed_counts_in_place_without_losing_focus_or_stat
                 if row["id"] == f"{4:040x}":
                     row["seeders"] = 3
             provider.hold = True
-            page.locator("#magnetSearch").click()
+            page.locator("#" + search_button).click()
             assert page.locator("#magnetResults .queue-item").count() == 6, \
                 "results stay visible while counts refresh"
             zero_copy = page.locator("#magnetResults .queue-item").filter(
@@ -305,7 +306,8 @@ class FailingRefreshProvider(FixtureProvider):
         return [dict(row) for row in FIXTURE]
 
 
-def test_failed_refresh_marks_kept_counts_as_old_and_a_filter_never_hides_it():
+@pytest.mark.parametrize("search_button", ["magnetSearch", "findSubmit"])
+def test_failed_refresh_marks_kept_counts_as_old_and_a_filter_never_hides_it(search_button):
     room = Room([])
     provider = FailingRefreshProvider()
     room.server.link_readiness_provider = provider
@@ -318,7 +320,7 @@ def test_failed_refresh_marks_kept_counts_as_old_and_a_filter_never_hides_it():
             page = ann.page
             page.locator("#findInput").fill("sherlock homes")
             _search(ann)
-            page.locator("#magnetSearch").click()
+            page.locator("#" + search_button).click()
             status = page.locator("#magnetSearchStatus")
             status.filter(has_text="Seed counts could not be refreshed").wait_for(timeout=8000)
             assert "from the previous search" in status.inner_text()
