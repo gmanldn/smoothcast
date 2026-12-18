@@ -121,7 +121,7 @@ def test_audio_cards_share_the_pane_border_and_truncate_on_phones():
 @pytest.mark.unit
 def test_audio_reference_module_hierarchy_and_instruments():
     css = audio.STYLE
-    assert 'grid-template-areas:"tone master" "voice master" "settings settings"' in css
+    assert 'grid-template-areas:"tone master" "voice master" "settings master"' in css
     assert 'grid-template-areas:"tone" "voice" "master" "settings"' in css
     assert "grid-area:master" in css
     assert "grid-area:tone" in css and "grid-area:voice" in css and "grid-area:settings" in css
@@ -958,3 +958,12 @@ def test_audio_frames_outrank_the_pane_border_rule():
     """The pane rule (2,0,2) beat the (1,1,0) frame rule and made the frames translucent (#7614)."""
     assert ("#dashboard #audioPanel .audio-console,#dashboard #audioPanel .audio-card"
             "{border-color:var(--entry-outline)}") in audio.STYLE
+
+
+@pytest.mark.unit
+def test_master_rail_and_legacy_tone_disclosures_are_compact_by_default():
+    assert 'class="audio-legacy-tone"><summary>Three-band tone graph (legacy)</summary>' in PANEL
+    assert 'class="audio-secondary-bus"><summary>Master B — unavailable</summary>' in PANEL
+    assert "justify-content:flex-start;gap:var(--sc-space-md);align-self:start" in audio.STYLE
+    assert "position:sticky;top:calc(var(--bar-h,64px) + var(--sc-space-md))" in audio.STYLE
+    assert "settings master" in audio.STYLE
