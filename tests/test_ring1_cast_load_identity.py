@@ -406,3 +406,66 @@ def test_seek_cannot_restart_finished_owned_playback(status, owner_id, external,
     else:
         assert reply == {"accepted": False, "reason": expected, "command": "seek"}
         assert calls == []
+
+
+@pytest.mark.parametrize("case,expected_reads,expected_stops,accepted", [
+    ("owned", 1, 1, True),
+    ("paused", 1, 1, True),
+    ("foreign", 1, 0, False),
+    ("unknown", 1, 0, False),
+    ("idle", 1, 0, False),
+    ("missing_url", 0, 0, False),
+    ("wrong_device", 0, 0, False),
+    ("lost_ack", 1, 1, False),
+    ("local_only", 0, 0, False),
+])
+def test_normal_hls_stop_revalidates_ownership_and_always_cleans_locally(
+        monkeypatch, tmp_path, case, expected_reads, expected_stops, accepted):
+    import streamer
+
+    url = "http://127.0.0.1:1234/owned.m3u8"
+    events = []
+    status = {"player_state": "PLAYING", "content_id": url}
+    if case == "paused":
+        status["player_state"] = "PAUSED"
+    elif case == "foreign":
+        status["content_id"] = "http://127.0.0.1:1234/replacement.m3u8"
+    elif case == "idle":
+        status["player_state"] = "IDLE"
+    elif case == "unknown":
+        status = None
+
+    def info(device, timeout):
+        assert device == "TV" and timeout == 2.0
+        events.append("read")
+        return status
+
+    def command(device, action, timeout):
+        assert (device, action, timeout) == ("TV", "stop", 2.0)
+        events.append("stop")
+        return (case != "lost_ack", "")
+
+    monkeypatch.setattr(streamer.castctl, "info", info)
+    monkeypatch.setattr(streamer.castctl, "command", command)
+    monkeypatch.setattr(streamer.castctl, "stop",
+                        lambda *a: pytest.fail("unscoped HLS STOP"))
+    monkeypatch.setattr(streamer, "ROOT", tmp_path)
+    monkeypatch.setattr(streamer, "clear_session", lambda: events.append("clear"))
+    monkeypatch.setattr(streamer, "_record_transcode_event", lambda *a, **k: None)
+    monkeypatch.setattr(streamer, "_terminate", lambda proc: events.append("caster"))
+    monkeypatch.setattr(streamer, "_terminate_all", lambda *a: events.append("cleanup"))
+    session = streamer.Session(port=1234)
+    session._stop_sampler = lambda: None
+    session._playlist_name = "unmanaged.m3u8"
+    session._segment_pattern = "unused-*.ts"
+    session.state = streamer.SessionState(
+        file="movie.mkv", mode="transcode", offset=0, duration=60,
+        device="Other" if case == "wrong_device" else "TV", title="Film",
+        stream_url="" if case == "missing_url" else url,
+    )
+    assert session.stop("TV", send_stop=case != "local_only") is accepted
+    assert events.count("read") == expected_reads
+    assert events.count("stop") == expected_stops
+    assert events == (["caster"] + ["read"] * expected_reads
+                      + ["stop"] * expected_stops + ["cleanup", "clear"])
+    assert session.state is None
