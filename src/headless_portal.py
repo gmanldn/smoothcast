@@ -154,10 +154,24 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
         ok = bool(self.owner.room.command(
             {"kind": kind, "key": secrets.token_hex(8), **fields})["ok"])
         if ok:
+            if kind in {"remove", "clear"}:
+                self._forget_removed_mesh_copies()
             self.on_queue_change()
         return ok
 
+    def _forget_removed_mesh_copies(self) -> None:
+        """An explicit queue removal also removes the restart's copy-delivery intent."""
+        import pending_copies
+
+        queued = set(self.queue)
+        pending = getattr(self, "_portal_fetching", set())
+        for path, (mesh, key, _suffix) in tuple(self._mesh_cast_sources.items()):
+            if path not in queued and key in pending:
+                pending_copies.remove(mesh.cache_dir, key)
+
     def _rebuild_queue(self) -> None:
+        # Bulk queue edits bypass _queue_command; preserve their removal intent too.
+        self._forget_removed_mesh_copies()
         self._publish_portal_status()
 
     def _enqueue(self, paths: list[str], *, position: int | None = None,
