@@ -3894,7 +3894,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
   // #2070: rows keyed by validated infohash, so a repeat search for the shown query
   // updates seed counts in place (focus, collapse and filter survive) instead of re-rendering.
   const rows=new Map(),groupItems=new Map();let shownQuery="",shownSession="",searchNote="";
-  function forget(){rows.clear();groupItems.clear();shownQuery="";shownSession="";staleNote="";searchNote="";out.replaceChildren()}
+  function forget(){rows.clear();groupItems.clear();seasonItems.clear();shownQuery="";shownSession="";staleNote="";searchNote="";out.replaceChildren()}
   function invalidate(event){
     generation++;pending=null;searchNote="";
     // Re-submitting the shown query is a refresh, not a new result set.
@@ -4007,6 +4007,38 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     }
     return retained;
   }
+  // #8070: additive response.seasons (ids only) nests show rows in collapsible season
+  // sections: pack row first, episodes in order, anything unplaced under Other.
+  const seasonItems=new Map(),seasonOpen={};
+  function seasonRows(showRows,seasons){
+    if(!Array.isArray(seasons)||!seasons.length){for(const s of seasonItems.values())s.item.remove();seasonItems.clear();return showRows}
+    const byRow=new Map();for(const [id,entry] of rows)byRow.set(entry.row,id);
+    const left=new Set(showRows),out_=[],live=new Set();
+    const section=(label,ids)=>{
+      const list=ids.map(id=>rows.get(id)).filter(e=>e&&left.has(e.row)).map(e=>e.row);
+      if(!list.length)return;
+      for(const r of list)left.delete(r);
+      let s=seasonItems.get(label);
+      if(!s){
+        const item=document.createElement("li"),box=document.createElement("details"),head=document.createElement("summary"),ul=document.createElement("ul");
+        item.className="find-season";box.open=seasonOpen[label]!==false;ul.className="find-list";ul.setAttribute("aria-label",label);head.className="find-season-head";
+        box.addEventListener("toggle",()=>{seasonOpen[label]=box.open});
+        box.append(head,ul);item.append(box);s={item,head,ul};seasonItems.set(label,s);
+      }
+      const text=label+" ("+list.length+")";if(s.head.textContent!==text)s.head.textContent=text;
+      const now=s.ul.children;
+      if(now.length!==list.length||list.some((r,n)=>now[n]!==r))s.ul.append(...list);
+      live.add(label);out_.push(s.item);
+    };
+    for(const g of seasons){
+      if(!g||typeof g.label!=="string"||g.label==="Other")continue;
+      section(g.label,[g.pack,...(Array.isArray(g.episodes)?g.episodes.map(e=>e&&e.id):[])].filter(x=>typeof x==="string"));
+    }
+    const named=seasons.find(g=>g&&g.label==="Other");
+    section("Other",[...(named&&Array.isArray(named.other)?named.other:[]),...[...left].map(r=>byRow.get(r))].filter(x=>typeof x==="string"));
+    for(const [label,s] of seasonItems)if(!live.has(label)){s.item.remove();seasonItems.delete(label)}
+    return out_;
+  }
   function coverageNote(response){
     const unavailable=Array.isArray(response.unavailable_sources)?response.unavailable_sources:[];
     const names=[["archive","Internet Archive"],["webtorrent","WebTorrent"]]
@@ -4040,6 +4072,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
         groups[entry.kind].push(entry.row);
       }
       const retained=retainUnavailableRows(rows,seen,groups,response);
+      groups.show=seasonRows(groups.show,response.seasons);
       const heads={book:"Books",film:"Films",music:"Music",show:"TV Shows",other:"Other"};
       const order=[];
       for(const kind of Object.keys(groups)){
