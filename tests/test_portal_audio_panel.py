@@ -126,7 +126,7 @@ def test_audio_reference_module_hierarchy_and_instruments():
     assert "grid-area:master" in css
     assert "grid-area:tone" in css and "grid-area:voice" in css and "grid-area:settings" in css
     for ident in ("audioToneHeading", "audioVoiceHeading", "audioNowHeading",
-                  "audioEqPlot", "audioDynNeedle", "audioTrackL", "audioTrackR", "audioMeterB"):
+                  "audioEqPlot", "audioDynNeedle", "audioTrackL", "audioTrackR"):
         assert PANEL.count(f'id="{ident}"') == 1, ident
     assert PANEL.index('id="audioToneHeading"') < PANEL.index('id="audioVoiceHeading"')
     assert PANEL.index('id="audioVoiceHeading"') < PANEL.index('id="audioNowHeading"')
@@ -395,18 +395,18 @@ def test_every_setting_sits_in_one_named_card_with_a_takes_effect_badge(monkeypa
     assert '<span class="audio-when now">Straight away</span>' in card
 
 
-def test_master_a_is_labelled_and_bus_b_is_honestly_unavailable_not_a_copy():
-    """#6226: one real output bus is Master A; B never shares A's ids, bars or values."""
+@pytest.mark.unit
+def test_master_is_a_single_labelled_meter_with_no_bus_b_and_dj_ballistics():
+    """One real output stream: there is no Master B, and the meter rises fast, falls slowly, holds peaks."""
     html = PANEL
-    assert 'id="audioMeterLabel">Master A<' in html and 'id="audioMeterBLabel">Master B<' in html
-    assert ">PEAK</span>" in html
-    b = html.split('id="audioMeterB"', 1)[1].split('id="audioLevelsB"', 1)[0]
-    assert "audioMeterL" not in b and "audioMeterPeak" not in b and "levelsL" not in b
-    assert "aria-valuenow" not in b
-    assert "no separate bus B" in html
-    # The script never paints bus B, so a duplicated stream can not appear there.
-    script = audio.SCRIPT
-    assert "audioMeterB" not in script and "audioLevelsB" not in script
+    assert 'id="audioMeterLabel">Master A<' in html and ">PEAK</span>" in html
+    assert "Master B" not in html and "audioMeterB" not in html and "audio-secondary-bus" not in html
+    assert "audioMeterB" not in audio.SCRIPT and "audioLevelsB" not in audio.SCRIPT
+    assert '.audio-meter-fill[data-motion=fall]{transition:height 420ms' in audio.STYLE
+    assert '.audio-meter-peak[data-motion=fall]{transition:inset 700ms linear 1.5s}' in audio.STYLE
+    assert 'mine.dataset.motion=after<before?"fall":"rise"' in audio.SCRIPT
+    for ident in ("audioVolume", "audioMute", "audioMeter", "audioClip"):
+        assert re.search(rf'id="{ident}" title="[^"]+', html) or re.search(rf'id="{ident}"[^>]* title="[^"]+', html), ident
 
 
 def test_master_a_channels_speak_their_own_decibel_reading():
@@ -414,7 +414,7 @@ def test_master_a_channels_speak_their_own_decibel_reading():
     script = audio.SCRIPT
     assert 'side==="L"?"left ' in script and '"right ' in script
     assert script.count('role="meter"') == 0
-    assert PANEL.count('role="meter"') == 4 and 'id="audioTrackL" role="meter"' in PANEL and 'id="audioTrackR" role="meter"' in PANEL
+    assert PANEL.count('role="meter"') == 2 and 'id="audioTrackL" role="meter"' in PANEL and 'id="audioTrackR" role="meter"' in PANEL
 
 
 def test_eq_editor_is_a_fixed_numeric_form_with_bounds_matching_the_model():
@@ -963,7 +963,6 @@ def test_audio_frames_outrank_the_pane_border_rule():
 @pytest.mark.unit
 def test_master_rail_and_legacy_tone_disclosures_are_compact_by_default():
     assert 'class="audio-legacy-tone"><summary>Three-band tone graph (legacy)</summary>' in PANEL
-    assert 'class="audio-secondary-bus"><summary>Master B — unavailable</summary>' in PANEL
     assert "justify-content:flex-start;gap:var(--sc-space-md);align-self:start" in audio.STYLE
     assert "position:sticky;top:calc(var(--bar-h,64px) + var(--sc-space-md))" in audio.STYLE
     assert "settings master" in audio.STYLE
