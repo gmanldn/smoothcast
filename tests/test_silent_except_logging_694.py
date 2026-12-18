@@ -184,7 +184,7 @@ def test_backend_close_logs_discovery_stop_failure(monkeypatch):
         b.close()
     except AttributeError:
         pass
-    assert [c for _, c, _ in logged][:1] == ["cast.backend_cleanup_failed"]
+    assert [c for _, c, _ in logged][:1] == ["cast.discovery_teardown_failed"]
 
 
 def test_new_694_batch_codes_are_catalogued():

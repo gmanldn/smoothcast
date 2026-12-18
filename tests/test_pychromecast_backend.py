@@ -1400,7 +1400,7 @@ def test_unexpected_initial_status_failure_is_still_recorded(monkeypatch):
     backend, _ = discovered_backend([cast])
     try:
         backend.scan(timeout=0)
-        assert logged == ["cast.backend_cleanup_failed"]
+        assert logged == ["cast.passive_status_failed"]
         assert str(cast.uuid) in backend._casts
     finally:
         backend.close()
@@ -1534,3 +1534,42 @@ def test_legacy_stop_no_session_returns_normally_without_hiding_other_errors(mon
     assert not stop_rejection_is_success(failure, None)
     with pytest.raises(cast_errors.NotConnected):
         stop_media(mock.Mock(side_effect=failure), lambda: None)
+
+
+def test_close_classifies_disconnect_and_discovery_failures_and_continues(monkeypatch):
+    logged = []
+    monkeypatch.setattr("pychromecast_backend.error_log.log",
+                        lambda *a, **kw: logged.append(kw["code"]))
+    broken = FakeCast()
+    healthy = FakeCast(name="Kitchen", host="192.168.1.26")
+    backend, browser = discovered_backend([broken, healthy])
+    backend.scan(timeout=0)
+    broken.disconnect = mock.Mock(side_effect=RuntimeError("socket failure"))
+    browser.stop_discovery = mock.Mock(side_effect=OSError("discovery failure"))
+
+    backend.close()
+    backend.close()
+
+    broken.disconnect.assert_called_once_with(timeout=2)
+    assert healthy.disconnected == [2]
+    browser.stop_discovery.assert_called_once_with()
+    assert logged == ["cast.receiver_disconnect_failed", "cast.discovery_teardown_failed"]
+
+
+def test_rejected_connection_disconnect_has_specific_failure_code(monkeypatch):
+    logged = []
+    monkeypatch.setattr("pychromecast_backend.error_log.log",
+                        lambda *a, **kw: logged.append(kw["code"]))
+    retained = FakeCast()
+    duplicate = FakeCast(identifier=retained.uuid)
+    duplicate.disconnect = mock.Mock(side_effect=RuntimeError("socket failure"))
+    backend, _ = discovered_backend([retained])
+    try:
+        backend.scan(timeout=0)
+        assert backend._register(duplicate) == str(retained.uuid)
+        duplicate.disconnect.assert_called_once_with(timeout=1)
+        assert retained.disconnected == []
+        assert backend.info("Living Room")["player_state"] == "PLAYING"
+        assert logged == ["cast.receiver_disconnect_failed"]
+    finally:
+        backend.close()

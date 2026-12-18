@@ -334,7 +334,7 @@ class PyChromecastBackend:
                 try:
                     browser.stop_discovery()
                 except Exception:  # noqa: BLE001 - late discovery teardown is best-effort
-                    error_log.log("Late Cast discovery teardown failed", exc_info=True, code="cast.backend_cleanup_failed")
+                    error_log.log("Late Cast discovery teardown failed", exc_info=True, code="cast.discovery_teardown_failed")
                 raise CastError("Cast backend is closed")
 
         with self._changed:
@@ -391,7 +391,7 @@ class PyChromecastBackend:
             except _library_error():
                 pass  # connecting or just closed (#5608): status is requested again on connect
             except Exception:  # noqa: BLE001 - the initial status request is optional
-                error_log.log("Initial Cast status request failed", exc_info=True, code="cast.backend_cleanup_failed")
+                error_log.log("Initial Cast status request failed", exc_info=True, code="cast.passive_status_failed")
             return identifier
 
         # A rejected connection can wait on its socket thread. Keep unrelated
@@ -399,7 +399,7 @@ class PyChromecastBackend:
         try:
             cast.disconnect(timeout=1)
         except Exception:  # noqa: BLE001 - best-effort disconnect of rejected connection
-            error_log.log("Disconnect of rejected Cast connection failed", exc_info=True, code="cast.backend_cleanup_failed")
+            error_log.log("Disconnect of rejected Cast connection failed", exc_info=True, code="cast.receiver_disconnect_failed")
         if registration_error is not None:
             raise registration_error
         return identifier
@@ -872,9 +872,10 @@ class PyChromecastBackend:
             try:
                 chromecast.disconnect(timeout=2)
             except Exception:  # noqa: BLE001 - best-effort disconnect on close
-                continue
+                error_log.log("Cast receiver disconnect on close failed", exc_info=True,
+                              code="cast.receiver_disconnect_failed")
         if browser is not None:
             try:
                 browser.stop_discovery()
             except Exception:  # noqa: BLE001 - best-effort stop on close
-                error_log.log("Cast discovery stop on close failed", exc_info=True, code="cast.backend_cleanup_failed")
+                error_log.log("Cast discovery stop on close failed", exc_info=True, code="cast.discovery_teardown_failed")
