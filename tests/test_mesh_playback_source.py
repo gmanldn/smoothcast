@@ -240,3 +240,86 @@ def test_cancel_during_failover_stays_cancelled():
     with pytest.raises(Cancelled):
         source.read(0, 1)
     assert not [r for r in swarm.reads if r[0] == "b"]
+
+
+def test_inflight_block_must_match_replacement_before_delivery(monkeypatch):
+    swarm = Swarm()
+    source = open_source(swarm, KEY)
+    assert source.read(0, 1) == b"x"
+    original, first, second = swarm._open, swarm.peers["a"], swarm.peers["b"]
+
+    def churn(url, key, header, head, **kwargs):
+        conn, reply = original(url, key, header, head, **kwargs)
+        if not head and header.startswith(f"bytes={BLOCK_BYTES}-"):
+            if url == first:
+                read = reply.read
+
+                def remove_origin(length):
+                    data = read(length)
+                    del swarm.peers["a"]
+                    return data
+
+                reply.read = remove_origin
+            elif url == second:
+                # The original witness matches but the in-flight range does not.
+                reply.body = b"z" * len(reply.body)
+        return conn, reply
+
+    monkeypatch.setattr(swarm, "_open", churn)
+    with pytest.raises(Superseded):
+        source.read(BLOCK_BYTES, 1)
+    with pytest.raises(Cancelled):
+        source.read(0, 1)
+
+
+def test_failover_refuses_endpoint_changed_during_witness(monkeypatch):
+    swarm = Swarm()
+    source = open_source(swarm, KEY)
+    assert source.read(0, 1) == b"x"
+    del swarm.peers["a"]
+    original = swarm._open
+
+    def churn(url, key, header, head, **kwargs):
+        conn, reply = original(url, key, header, head, **kwargs)
+        if not head:
+            read = reply.read
+
+            def replace_address(length):
+                data = read(length)
+                swarm.peers["b"] = "http://10.0.0.3:666/"
+                return data
+
+            reply.read = replace_address
+        return conn, reply
+
+    monkeypatch.setattr(swarm, "_open", churn)
+    with pytest.raises(Superseded):
+        source.read(BLOCK_BYTES, 1)
+    with pytest.raises(Cancelled):
+        source.read(0, 1)
+
+
+def test_cancel_during_witness_never_adopts_replacement(monkeypatch):
+    swarm = Swarm()
+    source = open_source(swarm, KEY)
+    assert source.read(0, 1) == b"x"
+    del swarm.peers["a"]
+    original = swarm._open
+
+    def churn(url, key, header, head, **kwargs):
+        conn, reply = original(url, key, header, head, **kwargs)
+        if not head:
+            read = reply.read
+
+            def retire(length):
+                data = read(length)
+                source.cancel()
+                return data
+
+            reply.read = retire
+        return conn, reply
+
+    monkeypatch.setattr(swarm, "_open", churn)
+    with pytest.raises(Cancelled):
+        source.read(BLOCK_BYTES, 1)
+    assert source._origin == "a"
