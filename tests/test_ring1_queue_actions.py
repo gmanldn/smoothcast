@@ -1679,3 +1679,58 @@ console.log("ok");
                             text=True, capture_output=True, check=False, timeout=15)
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "ok"
+
+
+@pytest.mark.parametrize("requested,expected", [(1, 1), (100, 100), (10000, 100),
+                                                 (0, 1), (-1, 1), (None, 50)])
+def test_find_maximum_origin_fanout_bounds_peer_validation(monkeypatch, requested, expected):
+    import federated_search as fs
+    import library_replication as lr
+    import replica_store as rs
+    from types import SimpleNamespace
+
+    # All supported replica origins return oversized data. Count actual
+    # validation work rather than relying on a machine-dependent timer.
+    origins = {f"peer-{i:02d}": {"name": str(i), "state": "stale"}
+               for i in range(rs.MAX_ORIGINS)}
+    calls, validated = [], []
+    original = lr.validate_entry
+
+    def validate(entry):
+        validated.append(entry)
+        return original(entry)
+
+    def row(key):
+        return {"content_key": key, "kind": "video", "title": key,
+                "sort_title": key, "origin_id": "untrusted"}
+
+    def fetch(origin, path, params):
+        assert path == "/mesh/library/search"
+        calls.append((origin, params["limit"]))
+        return 200, {"entries": [row("shared")] +
+                     [row(f"{origin}-{i:04d}") for i in range(499)]}
+
+    monkeypatch.setattr(lr, "validate_entry", validate)
+    svc = SimpleNamespace(fetch=fetch)
+    rows = [entry for origin in origins for entry in
+            fs.FederatedSearch._ask(svc, origin, "x" * 200, requested)]
+    assert calls == [(origin, expected) for origin in origins]
+    assert len(validated) == len(rows) == rs.MAX_ORIGINS * expected
+    merged = fs.merge([row("shared")], rows, origins)
+    assert len(merged) == 1 + rs.MAX_ORIGINS * (expected - 1)
+    assert merged[0]["content_key"] == "shared"
+    assert [copy["origin"] for copy in merged[0]["copies"]] == [
+        "local", *sorted(origins)]
+    assert all(copy["online"] for copy in merged[0]["copies"])
+    # Page the immutable merged snapshot at the full supported page size.
+    cursor, seen = None, []
+    for _ in range((len(merged) + 99) // 100):
+        page = fs.FederatedSearch._page(svc, merged, 10000, cursor, [], False, "x" * 200)
+        assert page["partial"] is False
+        items = [item for group in page["groups"] for item in group["items"]]
+        assert 1 <= len(items) <= 100
+        seen.extend(item["id"] for item in items)
+        cursor = page["next"]
+    assert cursor is None
+    assert seen == [entry["content_key"] for entry in merged]
+    assert len(seen) == len(set(seen))
