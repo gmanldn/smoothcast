@@ -1483,6 +1483,11 @@ def test_magnet_catalogues_run_concurrently_and_keep_independent_results(monkeyp
             assert [row["id"] for row in rows] == ([duplicate] if mode == "archive_error"
                                                    else [duplicate, unique])
             assert health == [("webtorrent", True), ("archive", mode == "both")]
+            payload = links.magnet_search_response(rows)
+            assert payload["results"] == rows
+            assert payload.get("unavailable_sources", []) == (
+                ["archive"] if mode == "archive_error" else [])
+            assert links.magnet_search_response(list(rows)) == {"results": list(rows)}
     assert sorted(seen) == ["archive", "webtorrent"]
     assert links._MAGNET_SEARCH_SLOT.acquire(blocking=False)
     links._MAGNET_SEARCH_SLOT.release()
@@ -1575,6 +1580,44 @@ applyKind();assert.equal(status.textContent,searchNote);
 console.log("ok");
 """
     result = subprocess.run([node, "-"], input=harness + source + checks,
+                            text=True, capture_output=True, check=False, timeout=15)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "ok"
+
+
+def test_partial_magnet_coverage_warning_survives_filter_changes():
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js unavailable; partial Find feedback unverified")
+    start = JS.index("  function coverageNote(response){")
+    note = JS[start:JS.index("  async function drain(){", start)]
+    start = JS.index("  function applyKind(){", JS.index('const input=$("findInput"),button=$("magnetSearch")'))
+    apply_kind = JS[start:JS.index('  input.addEventListener("sc-find-kind"', start)]
+    harness = r"""
+const assert=require("node:assert/strict");
+let kindFilter="",lastStatus="3 compatible open torrents.",staleNote="",searchNote="";
+const status={textContent:""};
+const groups=[{dataset:{kind:"film"},hidden:false,querySelectorAll:()=>[{},{}]},
+  {dataset:{kind:"music"},hidden:false,querySelectorAll:()=>[{}]}];
+const out={querySelectorAll:s=>s===".find-group"?groups:[{},{},{}]};
+"""
+    checks = r"""
+assert.equal(coverageNote({}),"");
+assert.equal(coverageNote({unavailable_sources:"archive"}),"");
+assert.equal(coverageNote({unavailable_sources:["unknown"]}),"");
+staleNote=coverageNote({unavailable_sources:["archive","archive","unknown"]});
+assert.equal(staleNote,"Incomplete search: Internet Archive unavailable. Other sources may have more results.");
+applyKind();assert.ok(status.textContent.endsWith(staleNote));
+kindFilter="film";applyKind();assert.ok(status.textContent.startsWith("2 of 3"));
+assert.ok(status.textContent.endsWith(staleNote));
+kindFilter="book";applyKind();assert.ok(status.textContent.endsWith(staleNote));
+searchNote="Searching…";applyKind();assert.ok(status.textContent.endsWith(staleNote));
+assert.match(coverageNote({unavailable_sources:["archive","webtorrent"]}),/Internet Archive and WebTorrent/);
+searchNote="";staleNote=coverageNote({unavailable_sources:[]});kindFilter="";
+applyKind();assert.equal(status.textContent,lastStatus);
+console.log("ok");
+"""
+    result = subprocess.run([node, "-"], input=harness + note + apply_kind + checks,
                             text=True, capture_output=True, check=False, timeout=15)
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "ok"

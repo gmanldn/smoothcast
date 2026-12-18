@@ -3968,6 +3968,12 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     row.append(info,actions);entry.row=row;entry.meta=meta;entry.title=title;return entry;
   }
   const groupKind=result=>["book","film","music","show"].includes(result.kind)?result.kind:"other";
+  function coverageNote(response){
+    const unavailable=Array.isArray(response.unavailable_sources)?response.unavailable_sources:[];
+    const names=[["archive","Internet Archive"],["webtorrent","WebTorrent"]]
+      .filter(([id])=>unavailable.includes(id)).map(([,name])=>name);
+    return names.length?"Incomplete search: "+names.join(" and ")+" unavailable. Other sources may have more results.":"";
+  }
   async function drain(){
     if(busy||!pending)return;
     const job=pending;pending=null;busy=true;
@@ -4015,7 +4021,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       const placed=out.children;
       if(placed.length!==order.length||order.some((item,n)=>placed[n]!==item))out.append(...order);
       if(hadFocus&&active.isConnected&&document.activeElement!==active)active.focus({preventScroll:true});
-      staleNote="";searchNote="";
+      staleNote=coverageNote(response);searchNote="";
       const shown=out.querySelectorAll(".queue-item").length;
       status.textContent=lastStatus=shown?shown+" compatible open torrents. Check the licence and "+(linkCapabilities.magnet?"choose a download or copy a magnet.":"copy a magnet; no qualified download worker available."):"No compatible openly licensed torrents found.";
       applyKind();

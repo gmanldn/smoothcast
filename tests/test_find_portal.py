@@ -249,7 +249,8 @@ async function post(url,body){
     if(mode==="hit")return {results:[{id:"abcdefghijk"}]};
     if(mode==="delay")return new Promise(resolve=>{resolveOld=resolve});
   }
-  return {results:[{id:"a".repeat(40),title:"Open film",kind:"film"}]};
+  return {results:[{id:"a".repeat(40),title:"Open film",kind:"film"}],
+          ...(url.endsWith("magnets")&&mode==="error"?{unavailable_sources:["archive"]}:{})};
 }
 const input=$("findInput"),tick=()=>new Promise(resolve=>setImmediate(resolve));
 const event=type=>input.dispatchEvent(new Event(type));
@@ -265,6 +266,8 @@ const event=type=>input.dispatchEvent(new Event(type));
     event("sc-find-submit");event("sc-find-external");await tick();
     const expected=next==="unavailable"?["/api/search/magnets"]:["/api/search/youtube","/api/search/magnets"];
     assert.deepEqual(calls.map(c=>c[0]),expected);
+    if(next==="error")assert.match($("magnetSearchStatus").textContent,/Incomplete search: Internet Archive unavailable/);
+    if(next==="unavailable")assert.doesNotMatch($("magnetSearchStatus").textContent,/Incomplete search/);
     if(next==="hit"){
       assert.equal($("youtubeResults").children.length,1);
       const add=$("youtubeResults").children[0].children[1].children[0];
