@@ -70,9 +70,13 @@ MATROSKA_SUFFIXES = frozenset({".mkv", ".webm"})
 
 def _browser_demuxer_args(suffix: str = ".mp4") -> list[str]:
     """One fixed demuxer per container family; never ffprobe's content sniffing."""
+    # The loopback relay answers each request with one bounded window (#7954);
+    # without reconnect-at-EOF ffmpeg treats the window's end as the end of the
+    # media and silently decodes only the first block.
+    window = ["-reconnect", "1", "-reconnect_at_eof", "1", "-reconnect_delay_max", "2"]
     if suffix in MATROSKA_SUFFIXES:
-        return ["-protocol_whitelist", "http,tcp", "-f", "matroska,webm"]
-    return ["-protocol_whitelist", "http,tcp", "-f", "mov",
+        return ["-protocol_whitelist", "http,tcp", *window, "-f", "matroska,webm"]
+    return ["-protocol_whitelist", "http,tcp", *window, "-f", "mov",
             "-enable_drefs", "0", "-use_absolute_path", "0"]
 
 
