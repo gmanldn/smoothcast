@@ -158,7 +158,8 @@ class MeshFiles:
                 return True
             # Acquire capacity BEFORE sending HTTP success. A full stream pool
             # must produce a real 503, not corrupt an already committed 200/206.
-            with portal_media.stream_slot(), media_activity.shared.serving() as sent:
+            with portal_media.stream_slot(), media_activity.shared.serving(
+                    portal_media._peer(handler), "mesh") as sent:
                 write_headers(reply.status, headers)
                 wfile = handler.wfile
                 handler.wfile = media_activity.CountedWriter(wfile, sent)

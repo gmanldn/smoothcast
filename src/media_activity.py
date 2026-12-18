@@ -9,6 +9,8 @@ import threading
 import time
 from typing import Callable, Iterator
 
+from flow_ring import FlowRing
+
 LINGER_SECONDS = 30.0           # a player that paused, sought or buffered ahead asks again soon
 LINGER_MIN_BYTES = 1024 * 1024  # a probe or thumbnail-sized read is not somebody watching
 
@@ -16,11 +18,16 @@ LINGER_MIN_BYTES = 1024 * 1024  # a probe or thumbnail-sized read is not somebod
 class Sent:
     """Bytes one delivery has written; only a real stream outlives its own request."""
 
-    def __init__(self) -> None:
+    def __init__(self, flows: FlowRing | None = None, peer: str | None = None, kind: str = "media",
+                 clock: Callable[[], float] = time.monotonic) -> None:
         self.count = 0
+        self._flows, self._peer, self._kind, self._clock = flows, peer, kind, clock
 
     def add(self, count: int) -> None:
-        self.count += max(0, int(count))
+        count = max(0, int(count))
+        self.count += count
+        if self._flows is not None and self._peer:
+            self._flows.record(self._peer, self._kind, "data", count, now=self._clock())
 
 
 class CountedWriter:
@@ -52,15 +59,21 @@ class StreamActivity:
         self._lock = threading.Lock()
         self._active = 0
         self._until = 0.0
+        self.flows = FlowRing()
 
     @contextmanager
-    def serving(self) -> Iterator[Sent]:
-        sent = Sent()
+    def serving(self, peer: str | None = None, kind: str = "media") -> Iterator[Sent]:
+        """Count one delivery; with ``peer`` also leave open/data/close metadata in the flow ring."""
+        sent = Sent(self.flows if peer else None, peer, kind, self._clock)
+        if peer:
+            self.flows.record(peer, kind, "open", now=self._clock())
         with self._lock:
             self._active += 1
         try:
             yield sent
         finally:
+            if peer:
+                self.flows.record(peer, kind, "close", now=self._clock())
             with self._lock:
                 self._active -= 1
                 if sent.count >= LINGER_MIN_BYTES:
