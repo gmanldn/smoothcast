@@ -294,3 +294,19 @@ deterministic action tests in Ring1 (real renderer, fake DOM and providers);
 served-browser and HTTP qualification stays in Rings 2/3. A skipped test is
 UNVERIFIED. Break a binding once to prove the test notices.
 Reference: `tests/test_ring1_queue_actions.py`.
+
+
+## Branding category regression contracts (#8042)
+
+Treat branding as semantic categories rather than individual screenshots:
+wordmarks, taglines, shared emblems, pane titles/navigation, accent and glow
+roles, entry controls, and accessibility overrides. Maintain independent
+inventories of equivalent surfaces (including splash and standalone screens).
+Test the whole category on each change, with a documented exception for
+intentional differences. Keep text/markup, registered token bindings and
+negative controls in the existing Ring1 branding gate; retain computed
+browser style, responsive geometry, reduced motion and forced-colour
+qualification in higher rings. Rebranding should normally alter semantic
+palette values, not dozens of selectors or hard-coded colours. Update an
+owner-approved golden value deliberately, never weaken contrast or delete
+an existing regression simply to make a new palette pass.
