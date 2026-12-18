@@ -460,6 +460,29 @@ function warmQuickCastIdentity(file,session){
   const key=scQuickKey(file,{timeoutMs:SC_PROBE_BUDGET_MS});
   return {file,session,fingerprint,key};
 }
+// Top-level MP4 box headers only (#7784): at most 64 small reads, never the media payload.
+async function walkMp4Boxes(file){
+  if(!/\.(mp4|m4v|mov)$/i.test(file.name)||file.size<=8)return null;
+  const boxes=[];let offset=0;
+  while(offset<file.size&&boxes.length<64){
+    const head=new DataView(await file.slice(offset,offset+16).arrayBuffer());
+    if(head.byteLength<8)return null;
+    let size=head.getUint32(0);
+    const kind=String.fromCharCode(head.getUint8(4),head.getUint8(5),head.getUint8(6),head.getUint8(7));
+    if(size===0)size=file.size-offset;
+    else if(size===1){
+      if(head.byteLength<16||head.getUint32(8)!==0)return null;
+      size=head.getUint32(12);
+    }
+    if(size<8||offset+size>file.size)return null;
+    boxes.push([kind,offset,size]);offset+=size;
+  }
+  return offset===file.size?boxes:null;
+}
+// Bounded: a slow read must never delay admission; the page then just omits the map.
+function mp4BoxesWithin(file,ms){
+  return Promise.race([walkMp4Boxes(file).catch(()=>null),new Promise(resolve=>setTimeout(resolve,ms,null))]);
+}
 async function prepareUploadAdmission(file,session,quick,warm=null){
   // Optional metadata must never be on the transfer critical path.
   // Keep the existing pick-time probe and send its value if ready.
@@ -998,7 +1021,8 @@ $("uploadButton").addEventListener("click",async()=>{
         }
         if(cancelUpload){await discardUpload();break}
         if(!session||csrf!==session)return;
-        state=await uploadRequest("POST","/api/uploads",JSON.stringify({name:file.name,size:file.size,queue:queueOnly,cast_target:queueOnly?null:batchCastTarget,batch_index:batchIndex+1,batch_total:batchFiles.length,fingerprint,...(duration?{duration}:{})}),json);
+        const mp4Boxes=queueOnly?null:await mp4BoxesWithin(file,300);
+        state=await uploadRequest("POST","/api/uploads",JSON.stringify({name:file.name,size:file.size,queue:queueOnly,cast_target:queueOnly?null:batchCastTarget,batch_index:batchIndex+1,batch_total:batchFiles.length,fingerprint,...(duration?{duration}:{}),...(mp4Boxes?{mp4_boxes:mp4Boxes}:{})}),json);
         if(typeof state.existing==="string"){
           // No bytes sent: the host cast or queued its stored copy.
           queueOnly=state.queue_only===true;
