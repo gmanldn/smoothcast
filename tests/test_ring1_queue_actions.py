@@ -1772,9 +1772,13 @@ def test_mesh_search_saturation_does_not_accumulate_expired_work(monkeypatch):
         service._finish(scope, queued)
         assert scope.cancelled
         assert all(not future.done() for future in queued)
-        # All workers remain occupied. Repeat the maximum stream admission
-        # count without waiting for a wall-clock timeout or adding any tasks.
-        for _ in range(16):
+        # Align sixteen independent callers while the worker pool is held.
+        # Each makes a snapshot and stream request, without adding any work.
+        from concurrent.futures import ThreadPoolExecutor
+        callers = threading.Barrier(16, timeout=5)
+
+        def client(_):
+            callers.wait()
             page = service.search("film", 100)
             assert page["partial"] and page["pending_origins"] == list(origins)
             assert page["groups"][0]["items"][0]["id"] == "shared"
@@ -1782,6 +1786,9 @@ def test_mesh_search_saturation_does_not_accumulate_expired_work(monkeypatch):
             assert [kind for kind, _ in frames] == ["results", "done"]
             assert frames[-1][1]["partial"]
             assert frames[-1][1]["unavailable_origins"] == list(origins)
+
+        with ThreadPoolExecutor(max_workers=16) as clients:
+            list(clients.map(client, range(16)))
         with runtime._lock:
             assert len(runtime._futures) == width + rs.MAX_ORIGINS
         assert not fetched and not service._active
