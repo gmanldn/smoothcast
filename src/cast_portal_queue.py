@@ -319,7 +319,8 @@ class PortalQueueController:
         def still_current():
             if getattr(w, "_portal_copy_cast_intent", None) is not intent:
                 return False
-            if getattr(getattr(w, "owner", None), "_load_generation", None) != generation:
+            current_owner = getattr(w, "owner", None)
+            if current_owner is not owner or getattr(current_owner, "_load_generation", None) != generation:
                 return False
             if getattr(w, "now_playing", None) != playing:
                 return False
