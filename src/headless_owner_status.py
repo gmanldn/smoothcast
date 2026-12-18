@@ -44,6 +44,7 @@ class ReceiverStatusMixin:
         self.on_change = None
         self.recovery = headless_recovery.Recovery()
         self._recovery_revision: int | None = None
+        self._recovery_evidence = None  # private; never part of room status
 
     def _close_status(self) -> None:
         if self._status is not None:
@@ -51,6 +52,7 @@ class ReceiverStatusMixin:
 
     def _arm(self, item: str, port) -> None:
         self.recovery.clear()  # a new play supersedes the failed one
+        self._recovery_evidence = None
         generation = self._load_generation
         bind = getattr(port, "bind_hls_identity", None)
         status = self._status
@@ -65,6 +67,7 @@ class ReceiverStatusMixin:
             bind((lambda url: status.bind_content(url, generation=generation)) if exact else None)
 
     def _disarm(self) -> None:
+        self._recovery_evidence = None
         if self._status is not None:
             self._status.disarm()
 
@@ -122,7 +125,7 @@ class ReceiverStatusMixin:
                     _record_failure()
                 self._send("stop")
                 self._send("release")
-                self._offer_recovery(port, event.item)
+                self._offer_recovery(port, event.item, evidence=getattr(event, "recovery", None))
             # Keep cleanup ordered with the next LOAD: Session.stop clears
             # shared HLS state, so retiring outside this fence could erase it.
             retire = getattr(port, "retire", None)
@@ -164,15 +167,24 @@ class ReceiverStatusMixin:
         return view if port is self._port and generation == self._load_generation else None
 
     # -- one-click recovery (#3579, #3062) --------------------------------------
-    def _offer_recovery(self, port, media: str, position: float | None = None) -> None:
+    def _offer_recovery(self, port, media: str, position: float | None = None, *, evidence=None) -> None:
         """After a failure was reported in ``last_error``: plan the room page's one offer,
         at ``position`` or else the stream's last confirmed second (the desktop's tracker)."""
+        self._recovery_evidence = None
+        if evidence is not None:
+            resolve = getattr(port, "recovery_position", None)
+            confirmed = resolve(media, evidence) if callable(resolve) else None
+            if confirmed is not None:
+                position = confirmed
+                self._recovery_evidence = evidence
         if position is None:
             position = getattr(port, "position", lambda: None)()
         self._recovery_revision = self.room.snapshot()["playback"]["revision"]
         self.recovery.failed(media, getattr(port, "name", "") or "", _identity(port, self._load_generation),
                              self.last_error, position=position,
                              duration=getattr(port, "duration", lambda: None)())
+        if self.recovery.pending is None:
+            self._recovery_evidence = None
 
     def _recovery_facts(self, closing: bool) -> dict:
         """What ``web_recovery.refusal`` reads, from the daemon's room and port."""
