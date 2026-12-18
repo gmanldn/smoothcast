@@ -714,7 +714,7 @@ def _archive_search_results(launcher: str, curl: str, text: str, cancelled,
 
 def _archive_search_command(launcher: str, curl: str, text: str, cancelled,
                             registry: magnet_sources.Registry | None = None,
-                            policy: dict | None = None, *, observe=None) -> list[dict]:
+                            policy: dict | None = None, *, observe=None, cached=None) -> list[dict]:
     """Search applicable catalogues concurrently, under one admission and deadline."""
     if not _MAGNET_SEARCH_SLOT.acquire(blocking=False):
         raise LinkError(429, "Magnet search is busy. Try again shortly.")
@@ -814,6 +814,11 @@ def _archive_search_command(launcher: str, curl: str, text: str, cancelled,
                 if (registry is not None and provider in futures
                         and failure.status in (502, 503, 504)):
                     registry.record(provider, success=False)
+        if cancelled() or scope.revoked:
+            raise LinkError(403, guest_messages.ACCESS_REMOVED)
+        if cached is not None:
+            for row in cached(text, policy):
+                unique.setdefault(row["id"], row)
         if cancelled() or scope.revoked:
             raise LinkError(403, guest_messages.ACCESS_REMOVED)
         if not unique and failure is not None:
@@ -1240,7 +1245,8 @@ class CommandProvider:
         self._refresh_trackers()
         return _archive_search_command(self.launcher, str(self.archive_curl), text, cancelled,
                                        registry=magnet_sources.Registry(), policy=policy,
-                                       observe=magnet_catalogue.enqueue_observations)
+                                       observe=magnet_catalogue.enqueue_observations,
+                                       cached=magnet_catalogue.cached_results)
 
     def _refresh_trackers(self) -> None:
         """Lazily re-harvest the tracker book (at most daily) without delaying the search."""
