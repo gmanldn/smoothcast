@@ -553,3 +553,20 @@ CSS += r"""
 """
 
 CSS += QUEUE_FINISH_CSS
+
+# Settings overhaul (#8122): the magnet panel's rows share the catalogue's compact row grid,
+# and every panel card gets the same header rule, so the pane reads as one set of sections.
+SETTINGS_ROWS_CSS = r"""
+#magnetSettingsPanel .host-setting-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:0 var(--sc-space-xl);margin-top:var(--sc-space-sm)}
+#magnetSettingsPanel .host-setting{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,170px);gap:1px var(--sc-space-md);align-items:center;padding:7px 0;border-top:var(--hair);min-height:44px}
+#magnetSettingsPanel .host-setting>strong{font-size:.88rem;font-weight:650;line-height:1.3}
+#magnetSettingsPanel .host-setting>:is(input,select){grid-column:2;grid-row:1/3;justify-self:end;width:100%;min-height:36px;margin:0;font-size:.86rem}
+#magnetSettingsPanel .host-setting>input[type="checkbox"]{width:20px;height:20px;min-height:20px;padding:0;accent-color:var(--accent)}
+#magnetSettingsPanel .host-setting>.field-hint{grid-column:1;grid-row:2;margin:0;font-size:.74rem;line-height:1.35}
+#magnetSettingsPanel .host-setting:has(>textarea){grid-template-columns:minmax(0,1fr)}
+#magnetSettingsPanel .host-setting>textarea{grid-column:1;width:100%}
+#magnetSettingsPanel .tracker-manager{margin-top:var(--sc-space-md);padding-top:var(--sc-space-sm);border-top:var(--hair)}
+#magnetSettingsPanel .queue-actions{margin:var(--sc-space-sm) 0}
+"""
+
+CSS += SETTINGS_ROWS_CSS
