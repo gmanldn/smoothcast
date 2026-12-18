@@ -163,7 +163,8 @@ def score(entry: dict, now: float) -> float:
     fresh = 20.0 * max(0.0, 1.0 - age / STALE_SECONDS)
     used = 20.0 * min(1.0, math.log1p(entry["uses"]) / math.log1p(50))
     proven = 10.0 if entry["last_success"] and now - entry["last_success"] < 7 * 86400 else 0.0
-    return liveness + fresh + used + proven - 12.0 * entry["failures"]
+    seen = {"returning": 8.0, "silent": -8.0}.get(health(entry, now), 0.0)  # our own probe outranks hearsay
+    return liveness + fresh + used + proven + seen - 12.0 * entry["failures"]
 
 
 class Book:
@@ -452,7 +453,8 @@ _REFRESH_LOCK = threading.Lock()
 def refresh_in_background(fetch, book: Book | None = None) -> bool:
     """Schedule one due refresh; release admission even if work never starts."""
     book = book or Book()
-    if not book.enabled() or not book.due() or not _REFRESH_LOCK.acquire(blocking=False):
+    if (not book.enabled() or not (book.due() or book.due_for_probe(1))
+            or not _REFRESH_LOCK.acquire(blocking=False)):
         return False
 
     def run(_scope) -> None:
@@ -460,6 +462,8 @@ def refresh_in_background(fetch, book: Book | None = None) -> bool:
             due = book.due_sources()
             if due:
                 refresh(fetch, book, sources=due)
+            import tracker_probe  # late: it needs link_acquisition, which imports this module
+            tracker_probe.probe_due(fetch, book)
 
     # Runtime may cancel or expire queued work before entering run(). Its
     # Future, not the worker body, owns the lifetime of this admission.
