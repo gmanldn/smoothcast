@@ -85,6 +85,9 @@ class PortalController:
             if uploads is None:
                 uploads = portal_uploads.UploadManager(
                     active_playback_path=lambda: w.now_playing)
+            uploads.set_receiving(lambda event, path, title, size: (
+                w._portal_queue_announce(path, title, size) if event == "add"
+                else w._portal_queue_unannounce(path)))
             w._portal = portal.Portal(address, w._portal_dispatch, pin=pin,
                                          uploads=uploads,
                                          status_snapshot=snapshot.read,
