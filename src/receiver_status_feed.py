@@ -3,13 +3,19 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Callable
-from typing import TYPE_CHECKING
+from typing import Any, Protocol
 
 import castctl
 import task_runtime
 
-if TYPE_CHECKING:
-    from receiver_watch import ReceiverWatch
+
+
+class ReceiverWatch(Protocol):
+    """What the feed needs from a watch; structural, so this module never imports receiver_watch."""
+
+    item: Any
+
+    def feed(self, info: Any) -> Any: ...
 
 POLL_INTERVAL = 1.0     # status poll while armed, only when the backend has no push
 CONFIRM_INTERVAL = 0.5  # reads that confirm a pushed loss (about 1.5 s to report)
