@@ -980,3 +980,22 @@ def test_every_audio_control_has_a_tooltip_and_disabled_reason_hook():
     assert untitled == []
     assert 'id="audioEqBand0-gain"' in html and "Boost or cut at this band" in html
     assert "Unavailable now:" in audio.SCRIPT
+
+
+def test_double_click_resets_every_slider_and_knob_to_the_catalogue_default():
+    """#8066: each range carries its catalogue default; double-click writes it through the real mirror."""
+    html = PANEL.split("<script>")[0]
+    ranges = re.findall(r'<input type="range" data-audio-range="([^"]+)"[^>]*>', html)
+    assert ranges
+    for match in re.finditer(r'<input type="range" data-audio-range="([^"]+)"[^>]*>', html):
+        tag = match.group(0)
+        key = match.group(1).replace("audioSetting-", "")
+        default = settings_catalog.CATALOG[key]["default"] if hasattr(settings_catalog, "CATALOG") else None
+        assert re.search(r'data-default="-?[0-9.]+"', tag), tag
+        assert "Double-click to reset." in tag
+        if default is not None:
+            assert f'data-default="{float(default):g}"' in tag
+    script = PANEL.split("<script>")[1]
+    assert 'range.addEventListener("dblclick",resetToDefault)' in script
+    assert 'knob?.addEventListener("dblclick",resetToDefault)' in script
+    assert 'fire(b,"change")' in script.split("resetToDefault=()=>")[1].split("};")[0]
