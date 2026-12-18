@@ -565,14 +565,14 @@ SETTINGS_ROWS_CSS = r"""
 #magnetSettingsPanel .host-setting>textarea{grid-column:1;width:100%}
 #magnetSettingsPanel .tracker-manager{margin-top:var(--sc-space-md);padding-top:var(--sc-space-sm);border-top:var(--hair)}
 #magnetSettingsPanel .queue-actions{margin:var(--sc-space-sm) 0}
-#hostMaintenance .host-setting{display:grid;gap:4px;padding:10px 0;border-top:var(--hair)}
-#hostMaintenance>h4+.host-setting{border-top:0}
-#hostMaintenance .host-setting>strong{font-size:.88rem;font-weight:650}
-#hostMaintenance .host-setting>.field-hint{margin:0;font-size:.78rem;line-height:1.4}
-#hostMaintenance .host-setting>button,#hostMaintenance .host-setting>span>button{width:auto;min-height:36px;justify-self:start}
-#hostMaintenance .host-setting>span:has(>button,>input){display:flex;flex-wrap:wrap;gap:var(--sc-space-sm);align-items:center}
-#hostMaintenance .host-setting>select{max-width:320px}
-#hostMaintenance details.host-setting>summary{display:flex;justify-content:space-between;gap:var(--sc-space-md);cursor:pointer}
+#hostMaintenance .host-setting,#hostTransfer .host-setting{display:grid;gap:4px;padding:10px 0;border-top:var(--hair)}
+#hostMaintenance>h4+.host-setting,#hostTransfer>h4+.host-setting{border-top:0}
+#hostMaintenance .host-setting>strong,#hostTransfer .host-setting>strong{font-size:.88rem;font-weight:650}
+#hostMaintenance .host-setting>.field-hint,#hostTransfer .host-setting>.field-hint{margin:0;font-size:.78rem;line-height:1.4}
+#hostMaintenance .host-setting>button,#hostMaintenance .host-setting>span>button,#hostTransfer .host-setting>button,#hostMaintenance .host-setting>span>button{width:auto;min-height:36px;justify-self:start}
+#hostMaintenance .host-setting>span:has(>button,>input),#hostTransfer .host-setting>span:has(>button,>input){display:flex;flex-wrap:wrap;gap:var(--sc-space-sm);align-items:center}
+#hostMaintenance .host-setting>select,#hostTransfer .host-setting>select{max-width:320px}
+#hostMaintenance details.host-setting>summary,#hostTransfer details.host-setting>summary{display:flex;justify-content:space-between;gap:var(--sc-space-md);cursor:pointer}
 """
 
 CSS += SETTINGS_ROWS_CSS
