@@ -418,3 +418,56 @@ def test_find_is_third_in_rendered_navigation_and_stays_there(room_page, width):
     page.reload(wait_until="domcontentloaded")
     page.locator("#dashboard").wait_for()
     assert nav.evaluate_all("(nodes) => nodes.map(n => n.getAttribute('href'))") == expected
+
+
+@pytest.mark.parametrize("scheme,width", [("dark", 1180), ("light", 390)])
+def test_splash_brand_category_computed_rebrand_and_accessibility(browser, scheme, width):
+    # Real assembled markup and cascade; omit the runtime scripts so readiness
+    # cannot hide the splash mid-assertion. The separate boot gate tests timing.
+    style = HTML.split("<style>", 1)[1].split("</style>", 1)[0]
+    splash = HTML.split("<body>", 1)[1].split('<script id="scBootPaint">', 1)[0]
+    context = browser.new_context(viewport={"width": width, "height": 900},
+                                  color_scheme=scheme, reduced_motion="reduce")
+    try:
+        page = context.new_page()
+        page.set_content("<style>" + style + "</style>" + splash)
+        page.locator("#scBoot").evaluate("e => e.hidden = false")
+        title = page.locator("#scBoot > strong")
+        tagline = page.locator("#scBoot > span")
+        assert title.inner_text() == "SmoothCast"
+        assert tagline.inner_text() == "Media, Automatically"
+        assert title.is_visible() and tagline.is_visible()
+        look = """e => {const s=getComputedStyle(e);return {
+            color:s.color,shadow:s.textShadow,filter:s.filter,animation:s.animationName,
+            fill:s.webkitTextFillColor, rect:e.getBoundingClientRect().toJSON()}}"""
+        original = title.evaluate(look)
+        assert original["color"] == "rgb(111, 224, 143)"
+        assert "rgb(66, 166, 255)" in original["shadow"]
+        assert original["animation"] == "none"
+        assert tagline.evaluate(look)["color"] == original["color"]
+        assert 0 <= original["rect"]["left"] < original["rect"]["right"] <= width
+        # One semantic change propagates across the entire category, without
+        # touching selector geometry or the user's configurable room accent.
+        page.locator("#scBoot").evaluate("""e => {
+            e.style.setProperty('--scene-wordmark','#ffcc88');
+            e.style.setProperty('--scene-wordmark-halo','#aa88ff');
+            e.style.setProperty('--accent','#ffffff');
+        }""")
+        changed = title.evaluate(look)
+        assert changed["color"] == "rgb(255, 204, 136)"
+        assert "rgb(170, 136, 255)" in changed["shadow"]
+        assert tagline.evaluate(look)["color"] == changed["color"]
+        assert changed["rect"] == original["rect"]
+        page.emulate_media(reduced_motion="no-preference")
+        animated = title.evaluate(look)
+        assert animated["animation"] == "sc-splash-sweep"
+        assert "rgb(170, 136, 255)" in animated["filter"]
+        page.locator("html").evaluate("e => e.setAttribute('data-sc-reduce-motion','1')")
+        assert title.evaluate(look)["animation"] == "none"
+        assert title.evaluate(look)["fill"] == changed["color"]
+        page.emulate_media(forced_colors="active")
+        accessible = title.evaluate(look)
+        assert accessible["shadow"] == accessible["filter"] == accessible["animation"] == "none"
+        assert accessible["fill"] == accessible["color"]
+    finally:
+        context.close()
