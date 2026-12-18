@@ -5,9 +5,13 @@ import base64
 import re
 import sqlite3
 import time
+import threading
 from contextlib import closing
 from pathlib import Path
 
+import error_log
+import paths
+import task_runtime
 from cache_privacy import ensure_private_directory
 
 _PROVIDERS = frozenset(("archive", "webtorrent"))
@@ -88,3 +92,50 @@ class Catalogue:
             return [dict(row) for row in db.execute(
                 "SELECT provider, title, license, size, first_seen, last_seen "
                 "FROM observations WHERE infohash = ? ORDER BY provider", (digest,))]
+
+
+_WRITE_SLOTS = threading.BoundedSemaphore(8)
+
+
+def enqueue_observations(provider: str, rows) -> bool:
+    """Schedule public observations independently of the search cancellation scope."""
+    if provider not in _PROVIDERS or not rows:
+        return False
+    batch = tuple({key: row.get(key) for key in ("id", "title", "license", "size")}
+                  for row in rows if isinstance(row, dict))
+    if not batch:
+        return False
+
+    def report():
+        error_log.log_throttled("magnet-catalogue-write", "Magnet catalogue persistence unavailable",
+                                code="magnet_catalogue_write")
+
+    if not _WRITE_SLOTS.acquire(blocking=False):
+        report()
+        return False
+
+    def write(_scope):
+        try:
+            Catalogue(paths.state_dir() / "magnet-catalogue" / "catalogue.sqlite").observe(provider, batch)
+        except (OSError, sqlite3.Error):
+            return False
+        return True
+
+    def settled(future):
+        _WRITE_SLOTS.release()
+        if future.cancelled() or future.exception() is not None or future.result() is not True:
+            report()
+
+    try:
+        runtime = task_runtime.shared()
+        future = runtime.submit("disk", runtime.scope(), write)
+    except (RuntimeError, OSError):
+        _WRITE_SLOTS.release()
+        report()
+        return False
+    if future is None:
+        _WRITE_SLOTS.release()
+        report()
+        return False
+    future.add_done_callback(settled)
+    return True
