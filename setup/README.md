@@ -55,9 +55,12 @@ retained as a recovery backup; no profile or media is deleted.
 On the first interactive launch of an installed copy, on every platform, the
 launcher explains the optional SmoothCast Companion browser extension (it lets
 the Live page show the title, artwork and length of a browser tab you cast) and
-asks whether to set it up. Yes unpacks it into your SmoothCast data folder and
-prints the three steps to add it in Chrome, Edge or Brave; the same steps are at
-`/companion` in the WebUI. No is remembered. Unattended installs are never asked
+asks whether to set it up. Yes directs you to `/companion` in the WebUI to check
+Chrome Web Store availability and pairing instructions. Until the listing is
+approved, casting and manual identification remain available. The customer
+offer does not unpack an extension or require Developer Mode. Developer/test
+installation instructions are separately labelled in the guide. No is remembered.
+Unattended installs are never asked
 in the terminal; the WebUI asks once when first opened on the SmoothCast computer.
 
 ### Windows: first launch

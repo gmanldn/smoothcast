@@ -41,14 +41,17 @@ and its installation behaviour are unchanged by this preparation.
 - Complete Google's review and verify clean Chrome installation without
   Developer Mode on Windows, macOS and Linux; test Edge separately.
 - Configure the official listing link in SmoothCast only after it resolves.
-  Until then, no invented ID or store URL; the developer setup remains a
-  separate path and manual metadata fallback remains available.
+  Set `sender_companion_files.WEB_STORE_ID` to the verified extension ID only
+  after approval. The guide constructs the official link from the ID and
+  rejects malformed values; until then it shows an unavailable state and
+  manual identification fallback. The developer setup is in a collapsed,
+  separately labelled disclosure and is not recommended to customers.
 
 See [the draft privacy policy and disclosure checklist](COMPANION_PRIVACY_DRAFT.md)
 for the current data-flow review (#8030). It needs owner review, contact details
 and a publicly accessible policy URL before submission.
 
 Still required: approved and published privacy policy, listing materials,
-customer install UX, release-version ratchet against the actual store,
+verified production installation UX, release-version ratchet against the actual store,
 compatibility and update/rollback verification, and approved publication.
 Developer registration is an external blocker only for the publishing step.

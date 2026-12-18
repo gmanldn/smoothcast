@@ -151,10 +151,25 @@ def archive() -> bytes:
     return out.getvalue()
 
 
+def store_url(extension_id: object) -> str | None:
+    """Only a pinned Chrome extension ID can produce a customer install link."""
+    if not isinstance(extension_id, str) or not re.fullmatch(r"[a-p]{32}", extension_id):
+        return None
+    return "https://chromewebstore.google.com/detail/" + extension_id
+
+
 def page(*, host: bool = False) -> str:
-    """The guide; on the SmoothCast computer it names the folder the installer unpacked."""
+    """Customer guide with a separate engineering disclosure."""
     import sender_companion_files
     guide = sender_companion_files.GUIDE_HTML
+    url = store_url(sender_companion_files.WEB_STORE_ID)
+    if url:
+        start = guide.index("<!--SC_COMPANION_STORE-->")
+        end = guide.index("<!--/SC_COMPANION_STORE-->") + len("<!--/SC_COMPANION_STORE-->")
+        guide = (guide[:start] + '<li><h2>Install the Companion</h2><p><a class="button" href="'
+                 + html.escape(url, quote=True) + '" rel="noopener noreferrer">Install SmoothCast Companion'
+                 + '</a></p><p>Install from the Chrome Web Store, then pin the Companion in your toolbar.</p></li>'
+                 + guide[end:])
     if not host:  # the folder path names this computer's account: never shown to other devices
         return guide
     try:

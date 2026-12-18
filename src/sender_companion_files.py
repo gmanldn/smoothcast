@@ -18,6 +18,8 @@ import uuid
 from pathlib import Path
 
 VERSION = "1.1.1"
+# Set only after the owner has verified the approved Web Store listing (#7990).
+WEB_STORE_ID: str | None = None
 # Written in the install folder by setup/companion_offer.py once the person has answered.
 CHOICE = ".smoothcast-companion-choice"
 FOLDER = "smoothcast-companion"
@@ -570,12 +572,9 @@ li p{margin:0 0 8px}li p:last-child{margin:0}code{background:var(--bg);border:1p
 the title, artwork or length. The Companion is a small browser extension that tells SmoothCast
 what the tab you choose is playing.</p>
 <ol>
-<!--SC_COMPANION_GET--><li><h2>Download it</h2><p><a class="button" href="/companion/smoothcast-companion.zip">Download SmoothCast Companion</a></p>
-<p>Unzip the download. You get a folder called <code>smoothcast-companion</code>.</p></li><!--/SC_COMPANION_GET-->
-<li><h2>Add it to your browser</h2><p>In Chrome, Edge or Brave, open <code>chrome://extensions</code> and switch on
-<strong>Developer mode</strong> (top right). Press <strong>Load unpacked</strong> and choose the
-<code>smoothcast-companion</code> folder.</p>
-<p>Then press the puzzle-piece button in the toolbar and pin <strong>SmoothCast Companion</strong>.</p></li>
+<!--SC_COMPANION_STORE--><li><h2>Install the Companion</h2><p>The Chrome Web Store listing is not available yet.
+You can still cast normally and identify your media manually in SmoothCast. If you already have the Companion,
+continue below.</p></li><!--/SC_COMPANION_STORE-->
 <li><h2>Link it to SmoothCast</h2><p>Go back to SmoothCast&rsquo;s <a href="/">Home</a> page, press the
 <strong>SmoothCast Companion</strong> button in the toolbar, then <strong>Use this SmoothCast</strong>.
 You do this once.</p></li>
@@ -583,6 +582,17 @@ You do this once.</p></li>
 check the title and press <strong>Share with SmoothCast</strong>. The Live page then shows the
 title, artwork, length and position.</p></li>
 </ol>
+<details id="companionDeveloper"><summary>Developer and test installations only</summary>
+<p>These instructions are for engineering and testing, not the normal customer installation.</p>
+<ol>
+<!--SC_COMPANION_GET--><li><h2>Download it</h2><p><a class="button" href="/companion/smoothcast-companion.zip">Download SmoothCast Companion</a></p>
+<p>Unzip the download. You get a folder called <code>smoothcast-companion</code>.</p></li><!--/SC_COMPANION_GET-->
+<li><h2>Add it to your browser</h2><p>In Chrome, Edge or Brave, open <code>chrome://extensions</code> and switch on
+<strong>Developer mode</strong> (top right). Press <strong>Load unpacked</strong> and choose the
+<code>smoothcast-companion</code> folder.</p>
+<p>Then press the puzzle-piece button in the toolbar and pin <strong>SmoothCast Companion</strong>.</p></li>
+</ol>
+</details>
 <p class="note">Privacy: only the title, length, position, paused state, speed and optional numerical audio levels of the one tab you
 choose are reported to the linked SmoothCast host. Room members can see shared media details and optional levels.
 If online title lookup is enabled (on by default), the host may send a parsed title to catalogue providers
@@ -650,7 +660,7 @@ OFFER_SCRIPT = (
     'It sends media details and optional numerical audio levels to the linked host, never web addresses or history. '
     'Room members can see the details; online title lookup may send a parsed title to catalogue providers. No raw audio is sent.";'
     'row.className="actions";yes.type=no.type="button";yes.textContent="Set up the Companion";'
-    'yes.title="Open the three-step guide in a new tab";no.textContent="Not now";no.className="secondary";'
+    'yes.title="Check installation availability and open the guide in a new tab";no.textContent="Not now";no.className="secondary";'
     'no.title="Hide this. The guide stays available from the Live page while a tab is cast.";'
     'function done(v){try{localStorage.setItem(key,v)}catch(_){}card.remove()}'
     'yes.addEventListener("click",function(){window.open("/companion","_blank","noopener");done("accepted")});'
