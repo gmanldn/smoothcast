@@ -78,7 +78,7 @@ class HeadlessOpsMixin(HeadlessYouTubeMixin):
         if source is None:
             return None
         suffix = str(source.get("suffix") or "").lower()
-        if suffix not in {".mp4", ".m4v", ".mov"}:
+        if suffix not in {".mp4", ".m4v", ".mov", ".mkv", ".webm"}:
             return None
         try:
             path = str(house_fetch.cache_path(mesh.cache_dir, key, suffix))

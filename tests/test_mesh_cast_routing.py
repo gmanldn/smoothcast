@@ -139,7 +139,7 @@ def test_failed_replication_does_not_replace_or_stop_playback(rig):
 
 
 @pytest.mark.parametrize("suffix,setting", [
-    (".mkv", None), (".mp4", "music_autogain"), (".mov", "auto_crop"),
+    (".avi", None), (".mp4", "music_autogain"), (".mov", "auto_crop"),
     (".mp4", "auto_deinterlace"),
 ])
 def test_ineligible_media_retains_complete_copy_path(rig, suffix, setting):
@@ -273,3 +273,11 @@ def test_peer_source_removed_before_load_never_reports_playing(rig):
     assert [call for call in rig.calls if call[0] == "LOAD"] == []
     assert rig.host.now_playing != rig.path
     assert not Path(rig.path).exists()
+
+
+@pytest.mark.parametrize("suffix", [".mkv", ".webm"])
+def test_matroska_peer_media_also_casts_before_the_copy_finishes(rig, suffix):
+    rig.state["suffix"] = suffix
+    reply = rig.host._portal_queue_action("play_key", rig.payload)
+    assert "Mesh playback requested" in reply
+    assert rig.loads and not Path(rig.host.queue[0]).exists()
