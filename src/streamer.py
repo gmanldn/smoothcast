@@ -2151,6 +2151,9 @@ class Session:
         # The legacy wildcard includes *every* generation's segments. For an
         # obsolete legacy session we leave that debris for the cache sweeper.
         pattern = getattr(self, "_segment_pattern", SEGMENT_GLOB)
+        if match is not None:
+            token, fmp4 = match.groups()
+            pattern = f"segment-{token}-*.{'m4s' if fmp4 else 'ts'}"
         if pattern and (match is not None or owns_shared):
             for segment in ROOT.glob(pattern):
                 segment.unlink(missing_ok=True)
