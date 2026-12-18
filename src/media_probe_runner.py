@@ -65,17 +65,23 @@ def _ffprobe_cancellable(args: list[str], cancel: threading.Event, timeout: floa
             continue
 
 
-def _browser_demuxer_args() -> list[str]:
+MATROSKA_SUFFIXES = frozenset({".mkv", ".webm"})
+
+
+def _browser_demuxer_args(suffix: str = ".mp4") -> list[str]:
+    """One fixed demuxer per container family; never ffprobe's content sniffing."""
+    if suffix in MATROSKA_SUFFIXES:
+        return ["-protocol_whitelist", "http,tcp", "-f", "matroska,webm"]
     return ["-protocol_whitelist", "http,tcp", "-f", "mov",
             "-enable_drefs", "0", "-use_absolute_path", "0"]
 
 
 def _run_ffprobe_json(input_name: str, *, cancel: threading.Event | None,
-                      browser: bool = False) -> dict:
+                      browser: bool = False, suffix: str = ".mp4") -> dict:
     try:
         args = [media_tools.resolve_media_tool("ffprobe"), "-v", "error"]
         if browser:
-            args += _browser_demuxer_args()
+            args += _browser_demuxer_args(suffix)
         args += ["-print_format", "json", "-show_format", "-show_streams",
                  "-show_chapters", input_name]
         result = (_ffprobe_cancellable(args, cancel) if cancel is not None else

@@ -209,3 +209,10 @@ def test_polling_slices_are_at_most_a_tenth_of_a_second_and_a_short_budget_still
     done = mpr._ffprobe_cancellable(["x"], threading.Event(), timeout=0.5)
     assert done.stdout == "{}"
     assert all(0 < t <= 0.1 for t in seen)
+
+
+def test_matroska_peer_sources_get_one_fixed_demuxer_and_no_sniffing():
+    for suffix in (".mkv", ".webm"):
+        assert mpr._browser_demuxer_args(suffix) == [
+            "-protocol_whitelist", "http,tcp", "-f", "matroska,webm"]
+    assert mpr._browser_demuxer_args(".mp4") == mpr._browser_demuxer_args()
