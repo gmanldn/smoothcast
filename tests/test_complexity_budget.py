@@ -42,7 +42,10 @@ def test_compare_tolerates_small_growth_and_flags_big_jumps():
     assert any("over baseline" in p for p in cr.compare(cur(1300, 450), base))
     assert any("a.py grew" in p for p in cr.compare(cur(1100, 501), base))
     assert any("a.py grew" in p for p in cr.compare(cur(1100, 600), base))
-    assert any("tiny.py grew" in p for p in cr.compare(cur(1100, 498, tiny=200), base))
+    assert any("tiny.py grew" in p for p in cr.compare(cur(1100, 498, tiny=260), base))
+    # Small-module floor: a feature may grow a small file up to SMALL_MODULE lines unflagged.
+    assert cr.compare(cur(1100, 498, tiny=cr.SMALL_MODULE), base) == []
+    assert any("grew" in p for p in cr.compare(cur(1100, 498, tiny=cr.SMALL_MODULE + 1), base))
     assert any("new module" in p for p in cr.compare(cur(1100, 498, extra={"huge.py": 1500}), base))
 
 
