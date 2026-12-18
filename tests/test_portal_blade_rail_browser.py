@@ -123,6 +123,10 @@ def test_owner_navigation_order_survives_resizing_and_rail_collapse():
                 check_order(False)
                 page.set_viewport_size({"width": 1440, "height": 900})
                 check_order(True)
+                # Crossing the desktop breakpoint resets the rail to expanded (portal_page_js).
+                expect(toggle).to_have_attribute("aria-expanded", "true")
+                toggle.click()
+                expect(toggle).to_have_attribute("aria-expanded", "false")
                 toggle.click()
                 expect(toggle).to_have_attribute("aria-expanded", "true")
                 check_order(True)
