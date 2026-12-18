@@ -1412,8 +1412,8 @@ calls.length=0;input.value="Example title";csrf="";submitFind();
 assert.deepEqual(calls,["local"]);
 console.log("ok");
 """
-    result = subprocess.run([node, "-"], input=harness + youtube_request + yt_listeners
-                            + middle + magnet_request + mag_listeners + submit + checks,
+    result = subprocess.run([node, "-"], input=submit + harness + youtube_request + yt_listeners
+                            + middle + magnet_request + mag_listeners + checks,
                             text=True, capture_output=True, check=False, timeout=15)
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "ok"
