@@ -10,36 +10,35 @@ from __future__ import annotations
 import time
 from urllib.parse import quote_from_bytes, urlsplit
 
-import tracker_book
+import bencode_lite
 
 PROBE_INFOHASH = bytes.fromhex("08ada5a7a6183aae1e09d831df6748d566095a10")  # Sintel, CC-BY
 MAX_REPLY = 16 * 1024
 PER_RUN = 6
 
 
-def scrape_url(announce: str) -> str | None:
+def scrape_url(announce: str, infohash: bytes = PROBE_INFOHASH) -> str | None:
     parts = urlsplit(announce)
     if parts.scheme not in ("http", "https") or not parts.path.endswith("/announce"):
         return None
     path = parts.path[:-len("announce")] + "scrape"
-    return f"{parts.scheme}://{parts.netloc}{path}?info_hash={quote_from_bytes(PROBE_INFOHASH)}"
+    return f"{parts.scheme}://{parts.netloc}{path}?info_hash={quote_from_bytes(infohash)}"
 
 
-def parse_scrape(raw: bytes) -> int | None:
-    """Peers named for the probe hash (0 when unknown to the tracker); None if not a scrape reply."""
-    import link_acquisition
+def parse_scrape(raw: bytes, infohash: bytes = PROBE_INFOHASH, *, seeds_only: bool = False) -> int | None:
+    """Peers named for ``infohash`` (0 when unknown to the tracker); None if not a scrape reply."""
     try:
-        parser = link_acquisition._Bencode(raw)
+        parser = bencode_lite.Bencode(raw)
         root = parser.read()
         if parser.pos != len(raw) or not isinstance(root, dict) or b"failure reason" in root:
             return None
         files = root.get(b"files")
         if not isinstance(files, dict):
             return None
-        row = files.get(PROBE_INFOHASH)
+        row = files.get(infohash)
         if not isinstance(row, dict):
             return 0
-        return sum(max(0, row.get(key, 0)) for key in (b"complete", b"incomplete")
+        return sum(max(0, row.get(key, 0)) for key in ((b"complete",) if seeds_only else (b"complete", b"incomplete"))
                    if type(row.get(key, 0)) is int)
     except (ValueError, IndexError):
         return None
@@ -59,9 +58,8 @@ def probe(fetch, url: str) -> tuple[bool, int, int]:
     return peers is not None, peers or 0, int((time.monotonic() - started) * 1000)
 
 
-def probe_due(fetch, book: tracker_book.Book | None = None, *, limit: int = PER_RUN) -> int:
+def probe_due(fetch, book, *, limit: int = PER_RUN) -> int:
     """Check the least recently probed scrapable trackers; returns how many were checked."""
-    book = book or tracker_book.Book()
     checked = 0
     for url in book.due_for_probe(limit * 4):
         if checked >= limit:
@@ -72,3 +70,29 @@ def probe_due(fetch, book: tracker_book.Book | None = None, *, limit: int = PER_
         book.record_probe(url, ok=ok, peers=peers, millis=millis)
         checked += 1
     return checked
+
+
+def seeders(fetch, trackers, infohash_hex: str, *, tries: int = 2) -> int | None:
+    """Seeders for one torrent from the first of ``trackers`` that answers a scrape; None if none did."""
+    try:
+        infohash = bytes.fromhex(infohash_hex)
+    except ValueError:
+        return None
+    if len(infohash) != 20:
+        return None
+    asked = 0
+    for url in trackers:
+        target = scrape_url(url, infohash)
+        if target is None:
+            continue
+        asked += 1
+        try:
+            raw = fetch(target, MAX_REPLY)
+        except Exception:  # noqa: BLE001 - try the next tracker
+            raw = None
+        count = parse_scrape(raw, infohash, seeds_only=True) if isinstance(raw, bytes) else None
+        if count is not None:
+            return count
+        if asked >= tries:
+            break
+    return None

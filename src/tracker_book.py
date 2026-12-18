@@ -462,7 +462,7 @@ def refresh_in_background(fetch, book: Book | None = None) -> bool:
             due = book.due_sources()
             if due:
                 refresh(fetch, book, sources=due)
-            import tracker_probe  # late: it needs link_acquisition, which imports this module
+            import tracker_probe  # late: it imports this module
             tracker_probe.probe_due(fetch, book)
 
     # Runtime may cancel or expire queued work before entering run(). Its
