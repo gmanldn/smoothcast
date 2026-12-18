@@ -281,3 +281,26 @@ def test_matroska_peer_media_also_casts_before_the_copy_finishes(rig, suffix):
     reply = rig.host._portal_queue_action("play_key", rig.payload)
     assert "Mesh playback requested" in reply
     assert rig.loads and not Path(rig.host.queue[0]).exists()
+
+
+def test_cache_publication_during_peer_admission_recovers_same_load(rig, monkeypatch):
+    rig.host._portal_queue_action("play_key", rig.payload)
+    published = [False]
+
+    def open_source(key):
+        assert key == KEY
+        published[0] = True
+        return None
+
+    monkeypatch.setattr(rig.mesh.files, "open_playback_source", open_source)
+    monkeypatch.setattr(house_fetch, "cached",
+                        lambda *a: Path(rig.path) if published[0] else None)
+    assert rig.host._resolve_mesh_source(rig.path) is None
+    assert published[0]
+
+
+def test_cache_fallback_requires_exact_admitted_identity(rig, monkeypatch):
+    rig.host._portal_queue_action("play_key", rig.payload)
+    monkeypatch.setattr(house_fetch, "cached", lambda *a: Path("/another/movie.mp4"))
+    assert not rig.host._verified_mesh_cache(rig.path)
+    assert not rig.host._verified_mesh_cache("/unknown/movie.mp4")
