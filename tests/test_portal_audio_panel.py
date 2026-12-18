@@ -962,8 +962,8 @@ def test_audio_frames_outrank_the_pane_border_rule():
 
 @pytest.mark.unit
 def test_master_rail_and_legacy_tone_disclosures_are_compact_by_default():
-    assert \'class="audio-legacy-tone"><summary>Three-band tone graph (legacy)</summary>\' in PANEL
-    assert \'class="audio-secondary-bus"><summary>Master B — unavailable</summary>\' in PANEL
+    assert 'class="audio-legacy-tone"><summary>Three-band tone graph (legacy)</summary>' in PANEL
+    assert 'class="audio-secondary-bus"><summary>Master B — unavailable</summary>' in PANEL
     assert "justify-content:flex-start;gap:var(--sc-space-md);align-self:start" in audio.STYLE
     assert "position:sticky;top:calc(var(--bar-h,64px) + var(--sc-space-md))" in audio.STYLE
     assert "settings master" in audio.STYLE
