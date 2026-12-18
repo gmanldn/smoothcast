@@ -21,7 +21,9 @@ WHY = (
     "       cannot see what is playing and shows 'Title unavailable' with no artwork or length.",
     "  What it does: on a tab you choose, it tells SmoothCast the title, length and position,",
     "       so the Live page shows the real title, artwork and timeline.",
-    "  Privacy: only that one tab, only to this computer. Never web addresses or history.",
+    "  Privacy: reports go to the linked SmoothCast host. Never web addresses or history.",
+    "       Room members can see shared details; online title lookup may send a parsed title",
+    "       to catalogue providers. Optional audio estimates are numbers, not recordings.",
     "       You can stop sharing or remove the extension at any time.",
 )
 

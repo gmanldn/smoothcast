@@ -7,7 +7,9 @@ exactly these bytes. Chrome/Chromium Manifest V3, no build step.
 Least privilege: ``activeTab`` + ``scripting`` reach only the tab whose toolbar
 button the user pressed. Host access is requested one origin at a time (the
 SmoothCast computer, or a player embedded from another site), never all sites.
-Only title, length, position, paused, speed and optional numeric audio levels leave the tab; never its address or audio samples.
+Only selected media metadata and optional numeric audio levels are reported to
+the linked host. Room members can see the shared media details; host catalogue
+lookup may send a parsed title to online providers. No source URL or raw audio.
 """
 from __future__ import annotations
 
@@ -15,7 +17,7 @@ import json
 import uuid
 from pathlib import Path
 
-VERSION = "1.1.0"
+VERSION = "1.1.1"
 # Written in the install folder by setup/companion_offer.py once the person has answered.
 CHOICE = ".smoothcast-companion-choice"
 FOLDER = "smoothcast-companion"
@@ -382,6 +384,8 @@ button:disabled{opacity:.5;cursor:default}
 <p id="detected" class="muted"></p>
 <label for="estimateAudio"><input id="estimateAudio" type="checkbox" style="width:auto"> Estimate live audio levels</label>
 <p><small>Optional. Sends only numerical levels from this player, never audio. May be unavailable for protected streams.</small></p>
+<p><small>Room members can see your shared media details and optional levels. If online title lookup is enabled,
+SmoothCast may send a parsed title to catalogue providers for artwork and metadata. You can stop sharing at any time.</small></p>
 <button id="share">Share with SmoothCast</button>
 </section>
 <section id="sharing" hidden>
@@ -580,8 +584,11 @@ check the title and press <strong>Share with SmoothCast</strong>. The Live page 
 title, artwork, length and position.</p></li>
 </ol>
 <p class="note">Privacy: only the title, length, position, paused state, speed and optional numerical audio levels of the one tab you
-choose are sent, and only to your own SmoothCast computer. Web addresses and browsing history are
-never sent. Sharing stops when you press Stop sharing, close the tab, or the cast ends.</p>
+choose are reported to the linked SmoothCast host. Room members can see shared media details and optional levels.
+If online title lookup is enabled (on by default), the host may send a parsed title to catalogue providers
+for artwork and metadata. The room owner can disable online title lookup in Shared room settings.
+The Companion does not send source web addresses, browsing history or raw audio. Sharing stops when
+you press Stop sharing, close the tab, or the cast ends; cached media metadata may remain on the host.</p>
 </main></body></html>
 """
 
@@ -640,7 +647,8 @@ OFFER_SCRIPT = (
     'h.textContent="See the title, artwork and length of tabs you cast";'
     'p.textContent="When you cast a browser tab, the TV only receives a picture of it, so SmoothCast shows Title unavailable. '
     'The SmoothCast Companion is a small browser extension that tells SmoothCast what the tab you choose is playing. '
-    'It sends title, length, position and optional numerical audio levels only to this computer, and never audio, web addresses or history.";'
+    'It sends media details and optional numerical audio levels to the linked host, never web addresses or history. '
+    'Room members can see the details; online title lookup may send a parsed title to catalogue providers. No raw audio is sent.";'
     'row.className="actions";yes.type=no.type="button";yes.textContent="Set up the Companion";'
     'yes.title="Open the three-step guide in a new tab";no.textContent="Not now";no.className="secondary";'
     'no.title="Hide this. The guide stays available from the Live page while a tab is cast.";'
