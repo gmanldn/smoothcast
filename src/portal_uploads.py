@@ -1027,7 +1027,7 @@ class UploadManager:
             return
         try:
             self._receiving(event, upload.partial_path, Path(upload.name).stem, upload.size)
-        except Exception:
+        except (AttributeError, TypeError, ValueError):
             pass  # a queue-row hint must never fail an upload
 
     def _expire_uploads(self) -> None:
