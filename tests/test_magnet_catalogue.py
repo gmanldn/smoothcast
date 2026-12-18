@@ -97,3 +97,54 @@ def test_search_without_catalogue_does_not_create_storage(tmp_path):
     path = tmp_path / "catalogue" / "magnets.sqlite"
     assert Catalogue(path).search("open film") == []
     assert not path.exists()
+
+
+def test_write_retry_only_retries_lock_contention():
+    import sqlite3
+    import magnet_catalogue as mc
+
+    class Scope:
+        cancelled = False
+
+        def wait(self, delay):
+            waits.append(delay)
+            return False
+
+    class Writer:
+        def observe(self, provider, rows):
+            calls.append((provider, rows))
+            if len(calls) < 3:
+                error = sqlite3.OperationalError("locked")
+                error.sqlite_errorcode = sqlite3.SQLITE_BUSY
+                raise error
+
+    calls, waits = [], []
+    batch = ({"id": "ab" * 20},)
+    assert mc._write_with_retry(Writer(), "archive", batch, Scope())
+    assert calls == [("archive", batch)] * 3
+    assert waits == [0.05, 0.2]
+
+
+def test_write_retry_does_not_retry_permanent_errors_or_cancelled_work():
+    import sqlite3
+    import magnet_catalogue as mc
+
+    class Scope:
+        cancelled = False
+
+        def wait(self, delay):
+            raise AssertionError("permanent failure must not retry")
+
+    class Writer:
+        def observe(self, provider, rows):
+            calls.append(provider)
+            error = sqlite3.OperationalError("disk full")
+            error.sqlite_errorcode = sqlite3.SQLITE_FULL
+            raise error
+
+    calls = []
+    scope = Scope()
+    assert not mc._write_with_retry(Writer(), "archive", (), scope)
+    scope.cancelled = True
+    assert not mc._write_with_retry(Writer(), "archive", (), scope)
+    assert calls == ["archive"]
