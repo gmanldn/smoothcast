@@ -83,6 +83,8 @@ class MeshPlaybackSource:
             if self._files.peer_url(origin) == url:
                 return
             if not self._fail_over(lost=url):
+                if self._closed:
+                    raise Cancelled()
                 self.cancel()
                 raise Superseded("Mesh origin is no longer available")
 
@@ -123,6 +125,8 @@ class MeshPlaybackSource:
             data = self._get(url, generation, offset, length, timeout)
         except Superseded:
             if not self._fail_over(lost=url):
+                if self._closed:
+                    raise Cancelled()
                 self.cancel()
                 raise
             with self._origin_lock:
@@ -172,11 +176,12 @@ class MeshPlaybackSource:
                         raise Superseded("Mesh replacement peer has different bytes")
             except (Stalled, Superseded):
                 continue
-            if self._closed or self._files.peer_url(origin) != candidate_url:
-                continue
-            with self._origin_lock:
-                self._origin, self._url, self._generation = origin, candidate_url, generation
-            return True
+            with self._relay_lock:
+                if self._closed or self._files.peer_url(origin) != candidate_url:
+                    continue
+                with self._origin_lock:
+                    self._origin, self._url, self._generation = origin, candidate_url, generation
+                return True
         return False
 
 
