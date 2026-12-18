@@ -101,3 +101,85 @@ def test_peer_duration_is_provisional_first_paint_length():
     host._portal_fetch_remote("key", "Alex", "session")
     host.done("/cache/film.mkv")
     assert cast_first_paint.known_duration(host, "/cache/film.mkv") == (5400.0, True)
+
+
+def _deferred_cast_host():
+    host = Host()
+    host.queue = ["/lib/current.mkv"]
+    host.now_playing = "/lib/current.mkv"
+    host.owner = SimpleNamespace(_load_generation=7)
+    host.busy = False
+    host.target = "a" * 64
+    host._portal_upload_target = lambda: {"target_id": host.target}
+    casts = []
+    moves = []
+    host._cast_path = lambda path, offset: casts.append(str(path))
+    host._portal_enqueue_contributed = lambda path, who, source, **kw: host.queue.append(path)
+    host._portal_observe_queue = lambda: 0
+
+    def move(op, payload):
+        moves.append(op)
+        host.queue.insert(0, host.queue.pop())
+
+    host._portal_queue_action = move
+    return host, casts, moves
+
+
+def test_deferred_cast_revalidates_confirmed_receiver():
+    host, casts, moves = _deferred_cast_host()
+    host._portal_fetch_remote("key", "Alex", "session", placement="now",
+                              cast_target=host.target)
+    host.target = "b" * 64
+    host.done("/cache/film.mkv")
+    assert host.queue == ["/lib/current.mkv", "/cache/film.mkv"]
+    assert not casts and not moves
+    row, = host._portal_copy_status()
+    assert row["stage"] == "ready"
+    assert row["queue_id"] == portal_queue_id("/cache/film.mkv")
+
+
+def test_deferred_cast_never_replaces_a_newer_load_of_the_same_item():
+    host, casts, moves = _deferred_cast_host()
+    host._portal_fetch_remote("key", "Alex", "session", placement="now",
+                              cast_target=host.target)
+    host.owner._load_generation += 1
+    host.done("/cache/film.mkv")
+    assert host.queue[-1] == "/cache/film.mkv"
+    assert not casts and not moves
+
+
+def test_deferred_cast_never_replaces_a_newer_current_item():
+    host, casts, moves = _deferred_cast_host()
+    host._portal_fetch_remote("key", "Alex", "session", placement="now",
+                              cast_target=host.target)
+    host.now_playing = "/lib/new.mkv"
+    host.done("/cache/film.mkv")
+    assert host.queue[-1] == "/cache/film.mkv"
+    assert not casts and not moves
+
+
+def test_only_latest_remote_cast_now_can_autoplay():
+    host, casts, moves = _deferred_cast_host()
+    host._portal_fetch_remote("old", "Alex", "session", placement="now",
+                              cast_target=host.target)
+    old_done = host.done
+    host._portal_fetch_remote("new", "Alex", "session", placement="now",
+                              cast_target=host.target)
+    new_done = host.done
+    old_done("/cache/old.mkv")
+    assert not casts and not moves
+    new_done("/cache/new.mkv")
+    assert casts == ["/cache/new.mkv"]
+    assert host.queue[0] == "/cache/new.mkv"
+    assert "/cache/old.mkv" in host.queue
+    assert moves == ["queue_move"]
+
+
+def test_unchanged_deferred_cast_preserves_authorized_playback():
+    host, casts, moves = _deferred_cast_host()
+    host._portal_fetch_remote("key", "Alex", "session", placement="now",
+                              cast_target=host.target)
+    host.done("/cache/film.mkv")
+    assert casts == ["/cache/film.mkv"]
+    assert host.queue[0] == "/cache/film.mkv"
+    assert moves == ["queue_move"]
