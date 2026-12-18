@@ -176,3 +176,93 @@ def test_ordered_journey_xdist_controller_and_worker_agree(requested, effective,
     serial = SimpleNamespace(option=SimpleNamespace())
     configure_distribution(serial)
     assert vars(serial.option) == {}
+
+
+@pytest.mark.parametrize("replacement", ["new", "same", "detach", "shutdown"])
+def test_superseded_receiver_preparation_is_cancelled_before_next_load(monkeypatch, replacement):
+    """Run the real serial owner with a cooperative, non-network receiver."""
+    import headless_owner as ho
+
+    work, events, metrics, failures = [], [], [], []
+    monkeypatch.setattr(ho, "_record", metrics.append)
+
+    class Port:
+        name = "fixture-tv"
+
+        def __init__(self):
+            self.cancelled = False
+            self.attempts = 0
+            self.in_load = False
+
+        def begin_load(self):
+            assert not self.in_load
+            self.cancelled = False
+            events.append("begin")
+
+        def cancel_load(self):
+            self.cancelled = True
+            events.append("cancel")
+
+        def load(self, media):
+            assert not self.in_load
+            self.in_load = True
+            self.attempts += 1
+            events.append(("prepare", media))
+            if self.attempts == 1:
+                if replacement == "detach":
+                    owner.detach()
+                    assert not owner.attach(Port())
+                elif replacement == "shutdown":
+                    owner.begin_shutdown()
+                else:
+                    assert owner.handle("play", {"media": "obsolete"})["accepted"]
+                    assert owner.handle("play", {"media": "first" if replacement == "same" else "latest"})["accepted"]
+                assert self.cancelled, "obsolete preparation must be signalled"
+                assert not work, "never spawn a second physical LOAD worker"
+                self.in_load = False
+                events.append("cleanup")
+                return False
+            assert not self.cancelled
+            self.in_load = False
+            events.append(("wire-load", media))
+            return True
+
+    port = Port()
+    owner = ho.HeadlessOwner(port=port, spawn=work.append)
+    owner.on_load_failed = failures.append
+    assert owner.handle("play", {"media": "first"})["accepted"]
+    work.pop()()
+    assert owner._load_idle.is_set()
+    assert not failures
+    assert "cast_failed" not in metrics
+    assert events[:2] == ["begin", ("prepare", "first")]
+    if replacement in {"detach", "shutdown"}:
+        assert events[2:] == ["cancel", "cleanup"]
+        assert port.attempts == 1
+        if replacement == "detach":
+            assert owner.snapshot()["playback"]["owner"] is None
+            assert owner.attach(Port())
+    else:
+        latest = "first" if replacement == "same" else "latest"
+        assert events[2:] == ["cancel", "cancel", "cleanup", "begin",
+                              ("prepare", latest), ("wire-load", latest)]
+        assert owner.snapshot()["playback"]["item"] == latest
+        assert owner.snapshot()["playback"]["owner"] == "core"
+        assert owner.snapshot()["last_error"] == ""
+
+
+def test_stale_load_worker_does_not_connect_after_receiver_detach(monkeypatch):
+    import headless_owner as ho
+
+    work, connected = [], []
+    monkeypatch.setattr(ho, "_record", lambda event: None)
+    port = SimpleNamespace(name="fixture-tv")
+    owner = ho.HeadlessOwner(port=port, spawn=work.append)
+    assert owner.handle("play", {"media": "old"})["accepted"]
+    generation = owner._load_generation
+    owner.detach()
+    monkeypatch.setattr(owner, "_start_status", connected.append)
+    owner._finish_load(port, "old", generation, 0)
+    assert connected == []
+    work.pop()()
+    assert owner._load_idle.is_set()
