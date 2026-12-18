@@ -385,6 +385,8 @@ class HostedPortal:
         self.server.youtube_queue_enabled = host.youtube_queue_enabled
         self.server.youtube_metadata_seed = host._youtube_metadata.seed
         self.server.youtube_queue_image = host._youtube_metadata.image
+        import find_lookup
+        self.server.find_lookup = find_lookup.for_external(host.owner.external)
         self.server.status_peek = host._portal_status.peek
         self.server.status_wait = host._portal_status.wait_newer
         self.server.survey_receivers = host.receivers.discovered  # passive catalogue (#710)
