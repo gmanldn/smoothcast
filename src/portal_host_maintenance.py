@@ -413,7 +413,10 @@ async function loadUpdate(shared=false){
     return d;
   }catch(error){upStatus.textContent=error.message||"Update status is unavailable"}
 }
-function sync(){box.hidden=gate.hidden;if(!gate.hidden)void loadUpdate(true)}
+var playbackStarted=false;
+// Not at parse time: the room script that defines post() runs after this panel.
+function startPlayback(){if(playbackStarted)return;playbackStarted=true;void loadPlayback()}
+function sync(){box.hidden=gate.hidden;if(!gate.hidden){void loadUpdate(true);startPlayback()}}
 new MutationObserver(sync).observe(gate,{attributes:true,attributeFilter:["hidden"]});sync();
 upCheck.addEventListener("click",async()=>{
   upCheck.disabled=true;upStatus.textContent="Checking for updates… playback is not interrupted.";
@@ -618,7 +621,6 @@ function addSettingsSearch(){
   });
 }
 addSettingsSearch();
-void loadPlayback();
 linkButton.addEventListener("click",async()=>{
   linkButton.disabled=true;linkStatus.textContent="Testing isolation… this takes a few seconds.";
   try{
