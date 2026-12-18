@@ -694,6 +694,49 @@ def test_scenario6_refused_load_and_receiver_drop_are_reported_not_silent(refuse
     assert main.status()["room"]["playback"]["owner"] is None
 
 
+def test_encoder_death_mid_play_is_reported_not_left_playing(auto_advance_service):
+    """The source of a stream (a lost mesh peer included, #7954) ends as an encoder exit while
+    the receiver stays up: the room must stop claiming playback and say why, never sit on
+    'Playing' with a stalled stream."""
+    service = auto_advance_service
+    portal = e2e.PortalClient(service.sandbox.portal_port)
+    portal.login("Host")
+
+    def portal_state():
+        try:
+            return portal.state()
+        except AssertionError:
+            return {}
+
+    # Long enough that the encoder is still running when it is killed, so the exit is a
+    # death and not an ordinary finish.
+    long_clip = e2e.tiny_wav(service.sandbox.media / "long.wav", 3600.0, rate=8000)
+    assert service.play(long_clip)["accepted"] is True
+    assert until(lambda: own_processes(service.sandbox.root, "ffmpeg"), LOAD_WAIT, 0.2), \
+        "no encoder started"
+    assert until(lambda: portal_state().get("active"), LOAD_WAIT, 0.5)
+    for process in psutil.process_iter(["cmdline"]):
+        try:
+            argv = process.info["cmdline"] or []
+            if (argv and Path(argv[0]).name.casefold().removesuffix(".exe") == "ffmpeg"
+                    and any(os.path.normcase(str(service.sandbox.root)) in os.path.normcase(a)
+                            for a in argv)):
+                process.kill()
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            continue
+    seen = []
+
+    def settled():
+        state = portal_state() or {"active": True}
+        seen.append((state.get("active"), bool(state.get("last_error"))))
+        return state if not state.get("active") else None
+
+    final = until(settled, 90, 1.0)
+    assert final, f"encoder death left the room claiming playback; last={seen[-3:]}\n{service.failure()}"
+    assert final.get("last_error") or final.get("cast_recovery"), \
+        "playback ended with no reason or recovery offer"
+
+
 # -- 4: authenticated portal: runs today ---------------------------------------------------
 
 def test_scenario4_portal_guest_join_queue_add_remove_and_cas_conflict(main):
