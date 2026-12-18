@@ -324,3 +324,85 @@ def test_waiting_transport_never_crosses_receiver_or_load_generation(command, ar
     else:
         assert reply == {"accepted": True, "command": command}
         assert calls == [(expected, port if expected == "bound" else observer, command, args)]
+
+
+@pytest.mark.parametrize("entrypoint", ["stop", "generic"])
+@pytest.mark.parametrize("outcome", ["lost_ack", "ack", "rejected"])
+def test_stop_never_retargets_replacement_after_ambiguous_ack(monkeypatch, entrypoint, outcome):
+    """An unscoped STOP must not be replayed onto a replacement media session."""
+    import castctl
+
+    active = ["original"]
+    sent = []
+    timeout = (False, castctl.COMMAND_TIMEOUT_MESSAGE)
+    result = {"lost_ack": timeout, "ack": (True, ""), "rejected": (False, "busy")}[outcome]
+
+    def command(device, *args):
+        assert (device, args) == ("TV", ("stop",))
+        sent.append(active[0])
+        if len(sent) == 1:
+            # The receiver may have applied STOP without delivering its ACK;
+            # another sender establishes a replacement before the call returns.
+            active[0] = "replacement"
+            return result
+        active[0] = None
+        return True, ""
+
+    monkeypatch.setattr(castctl, "command", command)
+    reply = (castctl.stop("TV") if entrypoint == "stop"
+             else castctl.idempotent_command("TV", "stop"))
+    assert reply == result
+    assert sent == ["original"]
+    assert active == ["replacement"]
+
+
+@pytest.mark.parametrize("status,owner_id,external,position,expected", [
+    ("idle", "core", False, 12.0, "not_playing"),
+    ("idle", "core", False, -1.0, "not_playing"),
+    ("idle", None, False, 12.0, "not_playing"),
+    ("playing", "other", False, 12.0, "not_playing"),
+    ("idle", "core", True, 12.0, "external"),
+    ("idle", None, True, 12.0, "external"),
+    ("playing", "core", False, -1.0, "bad_arguments"),
+    ("playing", "core", False, 12.0, "owned"),
+    ("paused", "core", False, 12.0, "owned"),
+])
+@pytest.mark.parametrize("requires_reload", [False, True])
+def test_seek_cannot_restart_finished_owned_playback(status, owner_id, external, position,
+                                                expected, requires_reload):
+    from headless_owner import HeadlessOwner
+
+    calls = []
+    state = {"owner": owner_id, "status": status,
+             "item": "film" if status != "idle" else None}
+    args = {"position": position}
+
+    def reload_at_seek(value):
+        calls.append(("check", value))
+        return requires_reload
+
+    def seek(value):
+        calls.append(("seek", value))
+        return True
+
+    port = SimpleNamespace(name="TV", reload_at_seek=reload_at_seek, seek=seek)
+    accepted = {"accepted": True, "command": "seek"}
+    owner = SimpleNamespace(
+        room=SimpleNamespace(snapshot=lambda: {"playback": state}),
+        external=SimpleNamespace(active=lambda name: external),
+        _external_command=lambda target, action, payload:
+            calls.append(("external", target, action, payload)) or accepted,
+        _play=lambda target, media, *, start:
+            calls.append(("load", target, media, start)) or {"accepted": True, "command": "play"},
+    )
+    reply = HeadlessOwner._receiver_command(owner, port, "seek", args)
+    if expected == "external":
+        assert reply == accepted
+        assert calls == [("external", port, "seek", args)]
+    elif expected == "owned":
+        assert reply == accepted
+        assert calls == [("check", position),
+                         ("load", port, "film", position) if requires_reload else ("seek", position)]
+    else:
+        assert reply == {"accepted": False, "reason": expected, "command": "seek"}
+        assert calls == []

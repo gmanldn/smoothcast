@@ -372,16 +372,18 @@ class HeadlessOwner(ReceiverStatusMixin):
         if (not (mine and state["status"] != "idle") and command in ("pause", "resume", "stop", "seek")
                 and self.external.active(getattr(port, "name", "") or "")):
             return self._external_command(port, command, args)
+        # A bound receiver can be idle after FINISHED. A delayed seek must
+        # not restart the old item or send a transport command to that receiver.
+        if not mine or state["status"] == "idle":
+            return _refuse("not_playing", command)
         if command == "seek":
-            if command == "seek" and (not mine or args["position"] < 0):
-                return _refuse("not_playing" if not mine else "bad_arguments", command)
+            if args["position"] < 0:
+                return _refuse("bad_arguments", command)
             reload_at_seek = getattr(port, "reload_at_seek", None)
-            if command == "seek" and reload_at_seek is not None and reload_at_seek(args["position"]):
+            if reload_at_seek is not None and reload_at_seek(args["position"]):
                 return {**self._play(port, state["item"], start=args["position"]), "command": command}
             ok = port.seek(args["position"])
             return {"accepted": True, "command": command} if ok else _refuse("receiver_rejected", command)
-        if not mine or state["status"] == "idle":
-            return _refuse("not_playing", command)
         if command == "pause" and state["status"] == "paused":
             return {"accepted": True, "command": command}
         if command == "resume" and state["status"] == "playing":

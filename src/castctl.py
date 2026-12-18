@@ -934,7 +934,9 @@ def command(device: str, *args: str, timeout: float = 12) -> tuple[bool, str]:
 
 
 def _is_idempotent(args: tuple[str, ...]) -> bool:
-    if args in {("play",), ("pause",), ("stop",)}:
+    # STOP is only idempotent within a particular media session. After a
+    # timeout its outcome is unknown; a second STOP could stop a new cast.
+    if args in {("play",), ("pause",)}:
         return True
     if len(args) != 2:
         return False
@@ -947,7 +949,7 @@ def _is_idempotent(args: tuple[str, ...]) -> bool:
 
 
 def idempotent_command(device: str, *args: str) -> tuple[bool, str]:
-    """Retry one timed-out absolute transport/volume command exactly once."""
+    """Retry one eligible timed-out command exactly once; never retry STOP."""
     if not device.strip():
         return False, NO_DEVICE_MESSAGE
     retryable = _is_idempotent(args)

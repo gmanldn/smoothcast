@@ -15,7 +15,7 @@ from cast_contract import Device
 
 def test_only_repeatable_commands_are_idempotent():
     safe = castctl._is_idempotent
-    assert safe(("play",)) and safe(("pause",)) and safe(("stop",))
+    assert safe(("play",)) and safe(("pause",)) and not safe(("stop",))
     assert safe(("seek", "30")) and not safe(("seek", "-5")) and not safe(("seek", "abc"))
     assert safe(("volume", "0")) and safe(("volume", "100"))
     assert not safe(("volume", "101")) and not safe(("volume", "abc"))
