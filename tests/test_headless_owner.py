@@ -89,7 +89,8 @@ def test_playing_other_media_while_owning_the_receiver_switches_instead_of_refus
 
 def test_a_command_waiting_for_a_pending_load_does_not_hold_the_owner_lock():
     """#3343: pause right after play waits for the LOAD outside the owner lock, so other
-    commands are not serialised behind it; the pause still reaches the receiver after."""
+    commands are not serialised behind it. A newer play supersedes that LOAD, and the
+    stale pause is then refused as ``loading`` instead of pausing the new item (#5502)."""
     import threading
 
     gate = threading.Event()
@@ -111,8 +112,8 @@ def test_a_command_waiting_for_a_pending_load_does_not_hold_the_owner_lock():
     assert done.wait(2), "play queued behind a pending LOAD's waiting pause"
     gate.set()
     pauser.join(2)
-    assert replies == [{"accepted": True, "command": "pause"}]
-    assert [c[0] for c in r.calls] == ["load", "load", "pause"]
+    assert replies == [{"accepted": False, "reason": "loading", "command": "pause"}]
+    assert [c[0] for c in r.calls] == ["load", "load"]  # the stale pause never reaches the receiver
 
 
 # -- receiver status wiring (#3369) -------------------------------------------------------
