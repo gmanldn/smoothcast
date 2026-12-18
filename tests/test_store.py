@@ -565,6 +565,7 @@ def test_tracker_feed_retry_is_independent_and_survives_restart(tmp_path, monkey
     now[0] += tb.RETRY_SECONDS - 1
     assert not tb.refresh_in_background(fetch, book())
     now[0] += 1
+    assert book().due()
     assert book().due_sources() == (failed,)
     calls.clear()
     before = book().ranked()
