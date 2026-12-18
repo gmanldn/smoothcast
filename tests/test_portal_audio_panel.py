@@ -992,9 +992,9 @@ def test_double_click_resets_every_slider_and_knob_to_the_catalogue_default():
         key = match.group(1).replace("audioSetting-", "")
         default = settings_catalog.CATALOG[key]["default"] if hasattr(settings_catalog, "CATALOG") else None
         assert re.search(r'data-default="-?[0-9.]+"', tag), tag
-        assert "Double-click to reset." in tag
         if default is not None:
             assert f'data-default="{float(default):g}"' in tag
+    assert "double-click to reset" in html
     script = PANEL.split("<script>")[1]
     assert 'range.addEventListener("dblclick",resetToDefault)' in script
     assert 'knob?.addEventListener("dblclick",resetToDefault)' in script

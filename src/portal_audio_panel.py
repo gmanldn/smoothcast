@@ -284,14 +284,14 @@ def _mirror(key: str) -> str:
         if key in COMPRESSOR_KEYS:
             centre += " audio-rotary"
             knob = (f'<svg id="{ident}-knob" class="audio-knob" viewBox="0 0 48 48" aria-hidden="true" '
-                    'data-disabled="true"><title>Drag vertically to adjust; use slider or number for keyboard entry.</title>'
+                    'data-disabled="true"><title>Drag vertically to adjust, double-click to reset; use slider or number for keyboard entry.</title>'
                     '<path class="audio-knob-track" d="M8 40 A22.6 22.6 0 1 1 40 40"/>'
                     '<circle class="audio-knob-face" cx="24" cy="24" r="16"/>'
                     '<path class="audio-knob-pointer" d="M24 24V12"/></svg>')
         control = (f'<div class="audio-fader{centre}">{knob}'
                    f'<input type="range" data-audio-range="{ident}" {bounds} value="{max(low, min(high, 0.0)):g}" '
                    f'data-default="{float(cast(float, item["default"])):g}" '
-                   f'aria-label="{title} slider" aria-describedby="{hint}" title="{help_text} Double-click to reset." disabled>'
+                   f'aria-label="{title} slider" aria-describedby="{hint}" title="{help_text}" disabled>'
                    f'<input {common} type="number" inputmode="decimal" {bounds}></div>')
     elif kind == "eq_bands":
         control = f'<input {common} type="text" hidden maxlength="2000">' + _eq_editor()
