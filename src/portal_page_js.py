@@ -3968,6 +3968,25 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     row.append(info,actions);entry.row=row;entry.meta=meta;entry.title=title;return entry;
   }
   const groupKind=result=>["book","film","music","show"].includes(result.kind)?result.kind:"other";
+  function catalogueId(result){
+    if(result.source==="Internet Archive")return "archive";
+    if(result.source==="WebTorrent · Blender Foundation")return "webtorrent";
+    return "";
+  }
+  function retainUnavailableRows(rows,seen,groups,response){
+    const unavailable=Array.isArray(response.unavailable_sources)?response.unavailable_sources:[];
+    let retained=0;
+    // Fresh rows have priority. Keep only reviewed failed-source rows, within
+    // the same bounded result set; never treat old seed counts as fresh.
+    for(const [id,entry] of rows){
+      if(seen.has(id))continue;
+      if(seen.size<8&&entry.provider&&unavailable.includes(entry.provider)){
+        entry.meta.textContent=entry.freshMeta+" · Previous result; seed count not refreshed";
+        groups[entry.kind].push(entry.row);seen.add(id);retained++;
+      }else{entry.row.remove();rows.delete(id)}
+    }
+    return retained;
+  }
   function coverageNote(response){
     const unavailable=Array.isArray(response.unavailable_sources)?response.unavailable_sources:[];
     const names=[["archive","Internet Archive"],["webtorrent","WebTorrent"]]
@@ -3997,9 +4016,10 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
         if(entry&&entry.kind!==groupKind(result)){entry.row.remove();entry=null}
         if(entry){entry.meta.textContent=metaText(result);entry.title.textContent=result.title||"Open media"}
         else{entry=makeRow(result,job.session);rows.set(result.id,entry)}
+        entry.provider=catalogueId(result);entry.freshMeta=metaText(result);
         groups[entry.kind].push(entry.row);
       }
-      for(const [id,entry] of rows)if(!seen.has(id)){entry.row.remove();rows.delete(id)}
+      const retained=retainUnavailableRows(rows,seen,groups,response);
       const heads={book:"Books",film:"Films",music:"Music",show:"TV Shows",other:"Other"};
       const order=[];
       for(const kind of Object.keys(groups)){
@@ -4021,7 +4041,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       const placed=out.children;
       if(placed.length!==order.length||order.some((item,n)=>placed[n]!==item))out.append(...order);
       if(hadFocus&&active.isConnected&&document.activeElement!==active)active.focus({preventScroll:true});
-      staleNote=coverageNote(response);searchNote="";
+      staleNote=coverageNote(response)+(retained?" "+retained+" previous "+(retained===1?"result retained.":"results retained."):"");searchNote="";
       const shown=out.querySelectorAll(".queue-item").length;
       status.textContent=lastStatus=shown?shown+" compatible open torrents. Check the licence and "+(linkCapabilities.magnet?"choose a download or copy a magnet.":"copy a magnet; no qualified download worker available."):"No compatible openly licensed torrents found.";
       applyKind();
