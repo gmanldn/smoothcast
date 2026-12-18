@@ -181,3 +181,20 @@ def test_conditional_recovery_refuses_invalid_identity_before_io():
     with pytest.raises(ValueError):
         h.conditional_load(r.cast, r.guard, r.url, "Film", "BUFFERED")
     assert not r.calls
+
+
+def test_conditional_recovery_does_not_send_after_status_budget_expires(monkeypatch):
+    import headless_cast_helper as h
+
+    r = recovery_fixture()
+    now = [100.0]
+    monkeypatch.setattr(h.time, "monotonic", lambda: now[0])
+
+    def expire(destination, namespace, payload, *, callback_function):
+        r.send(destination, namespace, payload, callback_function=callback_function)
+        now[0] += h.RECOVERY_TIMEOUT
+
+    r.cast.socket_client.send_message = expire
+    with pytest.raises(RuntimeError):
+        h.conditional_load(r.cast, r.guard, r.url, "Film", "BUFFERED")
+    assert [p["type"] for _, _, p in r.calls] == ["GET_STATUS"]
