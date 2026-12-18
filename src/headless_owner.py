@@ -126,6 +126,7 @@ class HeadlessOwner(ReceiverStatusMixin):
                 return
             self._detaching = True
             port, self._port = self._port, None
+            self._cancel_preparing_load(port)
             self._load_dispatched = False
             self._load_generation += 1
             self._queued_load = self._pending_status = None
@@ -184,6 +185,13 @@ class HeadlessOwner(ReceiverStatusMixin):
             self._closing = True
             return True
 
+    def _cancel_preparing_load(self, port) -> None:
+        """Signal cancellation only; the serial LOAD worker owns all cleanup."""
+        if not self._load_idle.is_set():
+            cancel = getattr(port, "cancel_load", None)
+            if cancel is not None:
+                cancel()
+
     def begin_shutdown(self) -> None:
         """Close admission and invalidate undispatched LOADs before saving state."""
         with self._lock:
@@ -193,10 +201,7 @@ class HeadlessOwner(ReceiverStatusMixin):
             self._load_generation += 1
             self._queued_load = self._pending_status = None
             self._disarm()
-            if not self._load_idle.is_set():
-                cancel = getattr(self._port, "cancel_load", None)
-                if cancel is not None:
-                    cancel()
+            self._cancel_preparing_load(self._port)
             if not self._load_dispatched and self.room.snapshot()["playback"]["owner"] == OWNER_ID:
                 self._send("release")
 
@@ -474,6 +479,9 @@ class HeadlessOwner(ReceiverStatusMixin):
         self._load_generation += 1
         if self._spawn is not None:
             self._disarm()
+            # Supersede old preparation promptly, but let the single worker
+            # settle/clean it up before the replacement reaches the receiver.
+            self._cancel_preparing_load(port)
             self.recovery.clear()
             self._pending_status = None
             self._send("play", item=media)
@@ -519,6 +527,9 @@ class HeadlessOwner(ReceiverStatusMixin):
         # Connect outside the scheduler; newer requests can supersede this
         # preparation before the actual LOAD is dispatched.
         try:
+            with self._lock:
+                if port is not self._port or generation != self._load_generation:
+                    return
             self._start_status(port)
             with self._lock:
                 if port is not self._port or generation != self._load_generation:
@@ -529,11 +540,11 @@ class HeadlessOwner(ReceiverStatusMixin):
             ok = _load(port, media, start, self.settings)
         except Exception:  # noqa: BLE001 - report a refused LOAD instead of losing the worker
             ok = False
-        if not ok:
-            _record("cast_failed")
         with self._lock:
             if port is not self._port or generation != self._load_generation:
                 return
+            if not ok:
+                _record("cast_failed")
             state = self.room.snapshot()["playback"]
             if ok or state["owner"] != OWNER_ID or state["item"] != media:
                 return
