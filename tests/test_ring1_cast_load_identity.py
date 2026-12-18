@@ -495,3 +495,15 @@ def test_obsolete_hls_cleanup_preserves_new_generation_assets(monkeypatch, tmp_p
     assert server not in killed
     assert all(path.read_bytes() == b"fixture" for path in shared + replacement)
     assert all(not path.exists() for path in retired)
+
+
+
+def test_receiver_startup_metric_includes_source_preparation(monkeypatch):
+    from test_cast_receiver_port_metrics import preparation_timing_fixture
+
+    rig = preparation_timing_fixture(monkeypatch)
+    assert rig.port.load("film.mp4")
+    rig.sample("PLAYING", 0.5)
+    rig.port.stop()
+    assert len(rig.records) == 1
+    assert rig.records[0]["first_playing_ms"] == 3000
