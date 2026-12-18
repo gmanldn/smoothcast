@@ -284,7 +284,8 @@ class HeadlessOwner(ReceiverStatusMixin):
                 "muted": muted if type(muted) is bool else None}
 
     # -- commands -----------------------------------------------------------
-    def handle(self, command: str, args: dict, *, load_wait: float = LOAD_WAIT) -> dict:
+    def handle(self, command: str, args: dict, *, load_wait: float = LOAD_WAIT,
+               expected_port: ReceiverPort | None = None) -> dict:
         """Run one command. A transport command waits at most ``load_wait`` seconds in
         total for a pending LOAD to settle, then is refused as ``loading`` and never runs
         late. Callers on the room owner thread pass a wait shorter than their own
@@ -308,6 +309,8 @@ class HeadlessOwner(ReceiverStatusMixin):
             if self._closing:
                 return _refuse("closing", command)
             port = self._port
+            if expected_port is not None and port is not expected_port:
+                return _refuse("receiver_changed", command)
             # Fence before either route: a command for a detached owned
             # receiver must never fall through to the external observer.
             if command != "play" and (port is not observed or not self._load_idle.is_set()
