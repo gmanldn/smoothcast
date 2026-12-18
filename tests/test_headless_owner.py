@@ -485,3 +485,63 @@ def test_both_load_waits_share_one_budget():
     assert not o.handle("stop", {}, load_wait=1.5)["accepted"]
     assert not o.handle("stop", {})["accepted"]
     assert 0 <= seen[0] <= 1.5 and 1.5 < seen[1] <= ho.LOAD_WAIT
+
+
+def test_recovery_rejects_same_address_after_detach_and_reattach():
+    import web_recovery
+
+    owner, original = failed_owner()
+    token = owner.recovery_offer()["token"]
+    owner.detach()
+    replacement = FakeReceiver()
+    assert replacement.name == original.name
+    assert owner.attach(replacement)
+    assert owner.recovery_offer() is None
+    assert owner.recover(token) == web_recovery.RECEIVER_CHANGED
+    assert not replacement.calls
+
+
+def test_recovery_does_not_revive_after_intervening_room_owner_releases():
+    import web_recovery
+
+    owner, receiver = failed_owner()
+    token = owner.recovery_offer()["token"]
+    assert owner.room.command({"kind": "claim", "key": "other-claim",
+                               "owner": "other", "receiver": "fake-tv"})["ok"]
+    assert owner.room.command({"kind": "release", "key": "other-release",
+                               "owner": "other"})["ok"]
+    assert owner.recovery_offer() is None
+    assert owner.recover(token) == web_recovery.PLAYBACK_CHANGED
+    assert receiver.calls == [("load", "a")]
+
+
+def test_recovery_claim_is_atomic_against_intervening_room_revision(monkeypatch):
+    import web_recovery
+
+    owner, receiver = failed_owner()
+    token = owner.recovery_offer()["token"]
+    original = owner._send
+
+    def race(kind, **fields):
+        if kind == "claim":
+            assert owner.room.command({"kind": "claim", "key": "race-claim",
+                                       "owner": "other", "receiver": "fake-tv"})["ok"]
+            assert owner.room.command({"kind": "release", "key": "race-release",
+                                       "owner": "other"})["ok"]
+        return original(kind, **fields)
+
+    monkeypatch.setattr(owner, "_send", race)
+    receiver.ok = True
+    assert owner.recover(token) == web_recovery.PLAYBACK_CHANGED
+    assert receiver.calls == [("load", "a")]
+    assert owner.snapshot()["playback"]["owner"] is None
+
+
+def test_recovery_remains_available_after_unrelated_queue_edit():
+    owner, receiver = failed_owner()
+    offer = owner.recovery_offer()
+    assert owner.handle("queue.add", {"media": "b"})["accepted"]
+    assert owner.recovery_offer() == offer
+    receiver.ok = True
+    assert owner.recover(offer["token"]) is None
+    assert receiver.calls == [("load", "a"), ("load", "a")]
