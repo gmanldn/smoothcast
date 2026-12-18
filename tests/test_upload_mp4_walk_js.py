@@ -7,7 +7,7 @@ import sys
 import pytest
 
 sys.path.insert(0, "src")
-import portal_page_upload_js as page  # noqa: E402
+import portal_page_upload_js as page
 
 pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node unavailable")
 
