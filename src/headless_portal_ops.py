@@ -45,11 +45,11 @@ class HeadlessOpsMixin(HeadlessYouTubeMixin):
         if row is None:
             return None
         mesh, key, suffix = row
-        if mesh is not getattr(self, "_mesh_library", None):
-            raise StreamPreparationError("Mesh source changed; try again.", code="media.probe_failed")
         # A complete verified local copy always wins, including on retry/seek.
         if house_fetch.cached(mesh.cache_dir, key, suffix) is not None:
             return None
+        if mesh is not getattr(self, "_mesh_library", None):
+            raise StreamPreparationError("Mesh source changed; try again.", code="media.probe_failed")
         source = mesh.files.open_playback_source(key)
         if source is None:
             raise StreamPreparationError("Mesh source unavailable; retry after its copy is ready.",
@@ -115,14 +115,16 @@ class HeadlessOpsMixin(HeadlessYouTubeMixin):
         reason = self._cast_path(Path(path), 0.0, expected_port=port)
         # Replication is a separate queue-only operation, even if the receiver
         # refuses preparation. Never replay a later completed copy automatically.
+        copy_note = "Cache copy runs separately."
         try:
             self._portal_fetch_remote(key, contributor, payload.get("_portal_auth_key"),
                                       placement="append", reserved_path=path)
         except Exception:  # noqa: BLE001 - replication must not invalidate an accepted LOAD
-            self.toast("Mesh cache copy could not be scheduled; playback is independent.", error=True)
+            copy_note = "Cache copy could not be scheduled; playback is independent."
+            self.toast(copy_note, error=True)
         if reason is not None:
             raise PortalRequestError(409, reason)
-        return "Mesh playback requested; waiting for the TV. Cache copy runs separately."
+        return f"Mesh playback requested; waiting for the TV. {copy_note}"
 
     def _cast_upload(self, payload: dict) -> str:
         """A guest's upload, cast now: the desktop's ``portal_cast_upload`` (#3507).
