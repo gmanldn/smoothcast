@@ -121,11 +121,17 @@ class FederatedSearch:
         return rows, origins
 
     def _ask(self, origin_id: str, text: str, limit: int) -> list[dict]:
+        # Enforce the same page limit at the peer boundary, before validating
+        # or merging replies. A peer may ignore the requested limit.
+        try:
+            limit = max(1, min(int(limit), 100))
+        except (TypeError, ValueError, OverflowError):
+            limit = 50
         status, body = self.fetch(origin_id, "/mesh/library/search", {"q": text, "limit": limit})
         if status != 200 or not isinstance(body, dict):
             return []
         entries = body.get("entries")
-        return [{**e, "origin_id": origin_id} for e in entries
+        return [{**e, "origin_id": origin_id} for e in entries[:limit]
                 if library_replication.validate_entry(e)] \
             if isinstance(entries, list) else []
 
