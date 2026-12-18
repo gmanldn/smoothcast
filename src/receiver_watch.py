@@ -21,9 +21,10 @@ confirm a suspected loss, never alongside push), else a poll while armed.
 """
 from __future__ import annotations
 
+import math
 import threading
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 import castctl
 import native_youtube
@@ -37,12 +38,48 @@ POLL_INTERVAL = 1.0     # status poll while armed, only when the backend has no 
 CONFIRM_INTERVAL = 0.5  # reads that confirm a pushed loss (about 1.5 s to report)
 
 
+@dataclass(frozen=True, repr=False)
+class RecoveryEvidence:
+    """Private, observed HLS identity and last confirmed receiver seconds."""
+
+    receiver_session_id: str
+    media_session_id: int
+    content_id: str
+    elapsed: float
+
+    def guard(self) -> dict:
+        return {"receiver_session_id": self.receiver_session_id,
+                "media_session_id": self.media_session_id, "content_id": self.content_id}
+
+
+def _recovery_identity(info, expected):
+    if not isinstance(info, dict) or not expected or info.get("content_id") != expected:
+        return None
+    session, media = info.get("receiver_session_id"), info.get("media_session_id")
+    if (info.get("app_id") != "CC1AD845"
+            or not isinstance(session, str) or not 0 < len(session) <= 128
+            or type(media) is not int or media <= 0 or len(expected) > 4096):
+        return None
+    return session, media, expected
+
+
+def _confirmed_elapsed(info):
+    value = info.get("current_time")
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        return float(value) if math.isfinite(value) and value >= 0 else None
+    except OverflowError:
+        return None
+
+
 @dataclass(frozen=True)
 class WatchEvent:
     kind: str  # FINISHED, FAILED or LOST
     item: str
     detail: str = ""
     generation: int | None = None
+    recovery: RecoveryEvidence | None = field(default=None, repr=False)
 
 
 def next_item(item: str, queue: Sequence[str], cfg: dict,
@@ -83,6 +120,9 @@ class ReceiverWatch:
                                 or self._baseline[0] not in playback_state.PLAYING_STATES)
         self._ours: str | None = None  # our media's content id, once it plays
         self._expected_content: str | None = None
+        self._recovery_sample: RecoveryEvidence | None = None
+        self._recovery_identity_seen = None
+        self._recovery_invalidated = False
         self._misses = 0
         self._standby: bool | None = None
         self._active_input: bool | None = None
@@ -121,10 +161,12 @@ class ReceiverWatch:
             armed = self._item is not None
             youtube = native_youtube.video_id(self._item)
             event = self._classify(info) if armed else None
-            if event is not None:
-                event = replace(event, generation=self._generation)
-                self._item = None
             state = castctl.player_state(info)
+            evidence = self._observe_recovery(info, state, event) if armed else None
+            if event is not None:
+                event = replace(event, generation=self._generation, recovery=evidence)
+                self._item = None
+                self._recovery_sample = None
             if state not in ("OFFLINE", "UNKNOWN"):
                 self._last = (state, str((info or {}).get("content_id") or ""))
                 self._last_youtube = native_youtube.session(info)
@@ -141,6 +183,32 @@ class ReceiverWatch:
         if event is not None:
             self._on_event(event)
         return event
+
+    def _observe_recovery(self, info, state, event):
+        """Only an exact confirmed stream can supply an unattended recovery guard."""
+        if not self._require_content or self._recovery_invalidated:
+            return None
+        identity = _recovery_identity(info, self._expected_content)
+        if identity is not None and self._recovery_identity_seen not in (None, identity):
+            self._recovery_invalidated = True
+            self._recovery_sample = None
+            return None
+        if event is not None:
+            sample = self._recovery_sample
+            if (event.kind == FAILED and state == "IDLE" and identity is not None
+                    and identity == self._recovery_identity_seen and sample is not None
+                    and info.get("idle_reason") == "ERROR"
+                    and info.get("is_stand_by") is False and info.get("is_active_input") is True):
+                return sample
+            return None
+        if identity is None or state not in {"PLAYING", "PAUSED", "BUFFERING"}:
+            self._recovery_sample = None
+            return None
+        self._recovery_identity_seen = identity
+        if state in {"PLAYING", "PAUSED"}:
+            elapsed = _confirmed_elapsed(info)
+            self._recovery_sample = RecoveryEvidence(*identity, elapsed) if elapsed is not None else None
+        return None
 
     def _classify(self, info: dict | None) -> WatchEvent | None:
         item = self._item

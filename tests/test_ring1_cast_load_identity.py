@@ -596,3 +596,13 @@ def test_conditional_recovery_never_redirects_to_replacement_app():
     with pytest.raises(RuntimeError):
         helper.conditional_load(rig.cast, rig.guard, rig.url, "Film", "BUFFERED")
     assert [payload["type"] for _, _, payload in rig.calls] == ["GET_STATUS", "GET_STATUS"]
+
+
+def test_recovery_evidence_rejects_changed_media_session_at_failure():
+    from test_receiver_watch import recovery_watch_fixture
+
+    watch, _, playing, failed = recovery_watch_fixture()
+    watch.feed(playing)
+    failed["media_session_id"] = 8
+    event = watch.feed(failed)
+    assert event is None or event.recovery is None

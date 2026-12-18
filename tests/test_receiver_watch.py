@@ -268,3 +268,74 @@ def test_explicit_new_generation_does_not_inherit_old_input_evidence():
     w.feed(status("PLAYING", "new-url"))
     event = w.feed(status("IDLE", "new-url", idle_reason="FINISHED"))
     assert event.kind == rw.FINISHED and event.generation == 2
+
+
+def recovery_watch_fixture():
+    w, events = watch()
+    w.arm("a", generation=12, require_content_identity=True)
+    assert w.bind_content(OURS, generation=12)
+    identity = dict(app_id="CC1AD845", receiver_session_id="receiver-session",
+                    media_session_id=7, is_stand_by=False, is_active_input=True)
+    playing = status("PLAYING", current_time=14.5, **identity)
+    failed = status("IDLE", idle_reason="ERROR", current_time=0, **identity)
+    return w, events, playing, failed
+
+
+def test_exact_error_retains_last_confirmed_position_and_private_identity():
+    w, events, playing, failed = recovery_watch_fixture()
+    assert w.feed(playing) is None
+    assert w.feed(dict(playing, player_state="BUFFERING", current_time=0)) is None
+    event = w.feed(failed)
+    assert event.kind == rw.FAILED and event.generation == 12
+    assert event.recovery.elapsed == 14.5
+    assert event.recovery.guard() == {"receiver_session_id": "receiver-session",
+                                      "media_session_id": 7, "content_id": OURS}
+    assert OURS not in repr(event)
+    assert "receiver-session" not in repr(event.recovery)
+    assert w.feed(failed) is None and events == [event]
+
+
+@pytest.mark.parametrize("change", ["session", "media", "app", "sparse", "standby",
+                                   "input", "unknown_input", "cancelled", "finished"])
+def test_recovery_evidence_refuses_changed_or_uncertain_failure(change):
+    w, _, playing, failed = recovery_watch_fixture()
+    w.feed(playing)
+    if change == "session":
+        failed["receiver_session_id"] = "replacement"
+    elif change == "media":
+        failed["media_session_id"] = 8
+    elif change == "app":
+        failed["app_id"] = "OTHER"
+    elif change == "sparse":
+        failed.pop("content_id")
+    elif change == "standby":
+        failed["is_stand_by"] = True
+    elif change == "input":
+        failed["is_active_input"] = False
+    elif change == "unknown_input":
+        failed.pop("is_active_input")
+    else:
+        failed["idle_reason"] = change.upper()
+    event = w.feed(failed)
+    assert event is None or event.recovery is None
+
+
+@pytest.mark.parametrize("sample", ["buffering", "legacy", "unknown", "nonfinite", "changed_then_old"])
+def test_recovery_requires_confirmed_playback_in_original_generation(sample):
+    w, _, playing, failed = recovery_watch_fixture()
+    if sample == "buffering":
+        w.feed(dict(playing, player_state="BUFFERING"))
+    elif sample == "legacy":
+        w.arm("a", generation=12)
+        w.feed(playing)
+    elif sample == "unknown":
+        w.feed(playing)
+        w.feed({"player_state": "UNKNOWN"})
+    elif sample == "nonfinite":
+        w.feed(dict(playing, current_time=float("nan")))
+    else:
+        w.feed(playing)
+        w.feed(dict(playing, media_session_id=8))
+        w.feed(playing)
+    event = w.feed(failed)
+    assert event is None or event.recovery is None
