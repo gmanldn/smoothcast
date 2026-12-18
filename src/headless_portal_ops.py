@@ -72,7 +72,8 @@ class HeadlessOpsMixin(HeadlessYouTubeMixin):
             return None
         # Whole-file music analysis and picture scans still require a complete copy.
         audio = settings.AudioSettings.from_config(self.cfg)
-        if audio.music_autogain or self.cfg.get("auto_crop") is True or self.cfg.get("auto_deinterlace") is True:
+        picture = settings.PlaybackSettings.from_config(self.cfg)
+        if audio.music_autogain or picture.auto_crop or picture.auto_deinterlace:
             return None
         source = mesh.remote_source(key)
         if source is None:
