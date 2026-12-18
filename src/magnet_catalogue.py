@@ -94,6 +94,74 @@ class Catalogue:
                 "FROM observations WHERE infohash = ? ORDER BY provider", (digest,))]
 
 
+    def search(self, query: object, *, providers=("archive", "webtorrent"), limit=8) -> list[dict]:
+        """Search retained public titles; historical metadata is not swarm evidence."""
+        if not isinstance(query, str) or not 1 <= len(query) <= 200:
+            return []
+        terms = re.findall(r"[^\W_]+", query.casefold())[:12]
+        allowed = tuple(sorted(_PROVIDERS.intersection(providers)))
+        if not terms or not allowed or type(limit) is not int or not 1 <= limit <= 100:
+            return []
+        if not self.path.exists():
+            return []
+        expression = " AND ".join('"' + term + '"' for term in terms)
+        with closing(self._connect()) as db:
+            self._ensure_title_index(db)
+            db.row_factory = sqlite3.Row
+            rows = db.execute(
+                """SELECT lower(hex(o.infohash)) AS id, o.provider, o.title,
+                          o.license, o.size, o.last_seen
+                   FROM title_index
+                   JOIN title_keys AS k ON k.rowid = title_index.rowid
+                   JOIN observations AS o ON o.infohash = k.infohash AND o.provider = k.provider
+                   WHERE title_index MATCH ?
+                     AND k.provider IN (?, ?)
+                   ORDER BY rank, o.last_seen DESC, id, o.provider""",
+                (expression, allowed[0], allowed[-1]))
+            found = {}
+            for row in rows:
+                result = dict(row)
+                result.update(source="Cached " + result["provider"], seeders=None,
+                              seed_provenance="unknown", kind="unknown")
+                found.setdefault(result["id"], result)
+                if len(found) >= limit:
+                    break
+            return list(found.values())
+
+    @staticmethod
+    def _ensure_title_index(db):
+        # Serialize initial migration across processes; DDL and backfill commit together.
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='title_index'").fetchone():
+            return
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='title_index'").fetchone():
+                return
+            db.execute("""CREATE TABLE title_keys (
+                rowid INTEGER PRIMARY KEY, infohash BLOB NOT NULL, provider TEXT NOT NULL,
+                UNIQUE(infohash, provider))""")
+            db.execute("CREATE VIRTUAL TABLE title_index USING fts5(title)")
+            db.execute("INSERT INTO title_keys(infohash, provider) SELECT infohash, provider FROM observations")
+            db.execute("""INSERT INTO title_index(rowid, title)
+                SELECT k.rowid, o.title FROM title_keys AS k JOIN observations AS o
+                ON o.infohash=k.infohash AND o.provider=k.provider""")
+            db.execute("""CREATE TRIGGER title_index_insert AFTER INSERT ON observations BEGIN
+                INSERT INTO title_keys(infohash, provider) VALUES (new.infohash, new.provider);
+                INSERT INTO title_index(rowid, title)
+                SELECT rowid, new.title FROM title_keys WHERE infohash=new.infohash AND provider=new.provider;
+                END""")
+            db.execute("""CREATE TRIGGER title_index_delete AFTER DELETE ON observations BEGIN
+                DELETE FROM title_index WHERE rowid IN
+                    (SELECT rowid FROM title_keys WHERE infohash=old.infohash AND provider=old.provider);
+                DELETE FROM title_keys WHERE infohash=old.infohash AND provider=old.provider;
+                END""")
+            db.execute("""CREATE TRIGGER title_index_update AFTER UPDATE ON observations
+                WHEN old.title != new.title BEGIN
+                UPDATE title_index SET title=new.title WHERE rowid IN
+                    (SELECT rowid FROM title_keys WHERE infohash=new.infohash AND provider=new.provider);
+                END""")
+
+
 _WRITE_SLOTS = threading.BoundedSemaphore(8)
 
 
