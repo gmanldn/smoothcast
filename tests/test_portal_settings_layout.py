@@ -21,3 +21,8 @@ def test_maintenance_playback_state_loads_when_host_controls_show_not_at_parse_t
 
     assert "\nvoid loadPlayback();" not in m._PANEL
     assert "void loadUpdate(true);startPlayback()}" in m._PANEL
+
+
+def test_transfer_panel_shares_the_maintenance_row_rules():
+    css = portal_page_css.CSS
+    assert "#hostMaintenance .host-setting,#hostTransfer .host-setting{display:grid" in css
