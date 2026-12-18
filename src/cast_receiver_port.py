@@ -10,7 +10,6 @@ portal reads (host, state, has_info, active).
 """
 from __future__ import annotations
 
-import math
 import pathlib
 import sys
 import threading
@@ -21,6 +20,9 @@ from types import SimpleNamespace
 from typing import Any
 
 import castctl
+from cast_receiver_audio import CastReceiverAudioMixin
+from cast_receiver_external import CastReceiverExternalMixin
+from cast_receiver_youtube import CastReceiverYouTubeMixin
 import config_defaults
 import error_log
 import headless_pace
@@ -59,7 +61,12 @@ def hls_window_contains(encoded: float, stream: float, *, finished: bool = False
     return low <= stream <= encoded - SEEK_WINDOW_MARGIN
 
 
-class CastReceiverPort:
+class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastReceiverYouTubeMixin):
+    # The mixins read these through the module so a patched module value still applies.
+    def _settle_timeout(self) -> float: return LOAD_SETTLE_TIMEOUT  # noqa: E704
+    def _transport_timeout(self) -> float: return TRANSPORT_TIMEOUT  # noqa: E704
+    def _attach_retry(self) -> float: return ATTACH_RETRY  # noqa: E704
+
     EXTERNAL_READ_IS_CACHED = True  # castctl.info on the pychromecast backend reads its push cache
     # Every LOAD is a streamer transcode, and the streamer follows an upload that is still
     # arriving, so a guest's film can start before its last byte lands (#5510).
@@ -316,46 +323,6 @@ class CastReceiverPort:
         self.pace.start(session, media, info, quality)
         return True
 
-    def _load_youtube(self, media: str, video: str, start: float, cancel) -> bool:
-        # Do not feed provider identities to ffprobe/FFmpeg. The native YouTube
-        # application handles playback, availability, authentication and adverts.
-        try:
-            device = self._connect()
-            if cancel is not None and cancel.is_set():
-                return False
-            self.retire()  # retire the local HLS generation; never STOP another app
-            self._native_unconfirmed = True
-
-            def read():
-                return self._own_backend("info")(device, timeout=2)
-
-            info = native_youtube.launch(self._cast, video, read, cancel)
-            if info is None or (cancel is not None and cancel.is_set()):
-                return False
-            identity = native_youtube.session(info)
-            if identity is None or identity[0] != video:
-                return False
-            if start > 0:
-                # Resume is an explicit receiver seek, not an FFmpeg offset.
-                if native_youtube.session(read()) != identity:
-                    return False
-                if not castctl.command(device, "seek", str(start), timeout=TRANSPORT_TIMEOUT)[0]:
-                    return False
-            duration = info.get("duration")
-            runtime = float(duration) if type(duration) in (int, float) and math.isfinite(duration) else 0.0
-            with self._lock:
-                self._youtube_item, self._youtube_session = media, identity
-                self._native_unconfirmed = False
-                self.clock.start(0.0, runtime)
-                self.clock.observe(info, True)
-                if start > 0:
-                    self.clock.transport("PLAYING", start)
-            return True
-        except Exception:  # noqa: BLE001 - refused native LOAD follows the normal recovery path
-            error_log.log("Native YouTube playback could not be confirmed", exc_info=True,
-                          code="cast.backend_failure")
-            return False
-
     def _finish_metrics(self, metrics, outcome: str) -> None:
         """Write one privacy-safe session record (#5601); a failed write never matters."""
         if metrics is None:
@@ -462,46 +429,6 @@ class CastReceiverPort:
         """Source runtime of the current stream, or None."""
         return self.clock.duration()
 
-    def set_volume(self, level: float) -> bool:
-        """``level`` is the local API's 0..1; castctl and its backends take a whole percent."""
-        if not math.isfinite(level):  # never send a guessed level
-            return False
-        percent = max(0, min(100, round(level * 100)))
-        ok = self._command("volume", str(percent))
-        if ok:
-            self._audio = {**self._audio, "volume": percent}  # the receiver acknowledged it
-        return ok
-
-    def set_muted(self, muted: bool) -> bool:
-        ok = self._command("volumemute", "true" if muted else "false")
-        if ok:
-            self._audio = {**self._audio, "muted": bool(muted)}
-        return ok
-
-    def has_volume_control(self) -> bool:
-        return True  # every Cast receiver takes SET_VOLUME
-
-    def _note_audio(self, info: dict | None) -> None:
-        if not info:
-            return
-        volume = castctl.volume_percent(info)
-        muted = castctl.volume_muted(info) if "volume_muted" in info else None
-        self._audio = {"volume": volume if volume is not None else self._audio["volume"],
-                       "muted": muted if muted is not None else self._audio["muted"]}
-
-    def audio(self) -> dict:
-        """Cached volume (whole percent) and mute; no receiver I/O."""
-        return dict(self._audio)
-
-    def refresh_audio(self) -> dict:
-        """One bounded receiver read, then the cache (a toggle must not guess)."""
-        if self._device and self._loaded.wait(LOAD_SETTLE_TIMEOUT):
-            try:
-                self._note_audio(castctl.info(self._device, timeout=2))
-            except Exception:  # noqa: BLE001 - an audio probe must not raise into the portal
-                pass
-        return self.audio()
-
     def connect(self) -> str:
         """Connect (once) and return the device name, for status subscription before a LOAD."""
         return self._connect()
@@ -600,68 +527,6 @@ class CastReceiverPort:
         state = castctl.player_state(info) if info else ("OFFLINE" if not self._device else "UNKNOWN")
         return {"host": self.host, "state": state, "has_info": info is not None,
                 "active": bool(info) and castctl.is_playing(info)}
-
-    # -- another sender's playback (#3920) ----------------------------------------
-    def external_info(self, *, now: float | None = None) -> dict | None:
-        """One status sample for external-cast observation, or None when unreachable.
-
-        Attaches passively (never launches an app); a failed attach backs off
-        ``ATTACH_RETRY`` seconds so an unreachable TV is not dialled every tick. With
-        the pychromecast backend the read is its pushed cache, not receiver I/O."""
-        now = time.monotonic() if now is None else now
-        if not self._device:
-            if now < self._attach_retry_at:
-                return None
-            try:
-                self._attach()
-            except Exception:  # noqa: BLE001 - observation is best effort, never a daemon crash
-                self._attach_retry_at = now + ATTACH_RETRY
-                return None
-        try:
-            info = self._own_backend("info")(self._device, timeout=2)
-        except Exception:  # noqa: BLE001 - a status probe must not raise into the portal
-            return None
-        if info:
-            self._note_audio(info)
-        return info
-
-    def _own_backend(self, name: str):
-        """This receiver's own backend call (several receivers may be observed at once);
-        the process-wide ``castctl`` route only when the backend lacks it."""
-        method = getattr(self._backend, name, None)
-        return method if callable(method) else getattr(castctl, name)
-
-    def control_external(self, command: str, value: object = None) -> bool:
-        """pause / resume / stop / seek / volume (0..1) / mute the receiver's current media,
-        which another app started: raw receiver values, no local stream, clock or session."""
-        if not self._device:
-            return False
-        if command in ("seek", "volume"):
-            if (isinstance(value, bool) or not isinstance(value, (int, float))
-                    or not 0 <= value < 1e12):
-                return False
-            args = (("seek", str(float(value))) if command == "seek"
-                    else ("volume", str(max(0, min(100, round(value * 100))))))
-        elif command == "mute":
-            if not isinstance(value, bool):
-                return False
-            args = ("volumemute", "true" if value else "false")
-        else:
-            action = {"pause": "pause", "resume": "play", "stop": "stop"}.get(command)
-            if action is None:
-                return False
-            args = (action,)
-        if not self._loaded.wait(LOAD_SETTLE_TIMEOUT):
-            return False
-        try:
-            ok = bool(self._own_backend("command")(self._device, *args, timeout=TRANSPORT_TIMEOUT)[0])
-        except Exception:  # noqa: BLE001 - a refused command, never a daemon crash
-            return False
-        if ok and command == "volume":
-            self._audio = {**self._audio, "volume": int(args[1])}
-        elif ok and command == "mute":
-            self._audio = {**self._audio, "muted": value}
-        return ok
 
     def close_idle(self) -> None:
         """Release an idle target without STOPping another sender's media."""
