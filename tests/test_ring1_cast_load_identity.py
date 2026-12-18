@@ -571,3 +571,17 @@ def test_mesh_cache_fallback_only_before_receiver_load(monkeypatch):
     info, adopted = port._probe_mesh_or_cache(source, "film.mp4", None, {})
     assert adopted is None and info.path == Path("film.mp4")
     assert probes == [Path("film.mp4")]
+
+
+def test_recovery_is_fenced_by_receiver_attachment_even_at_same_address():
+    import web_recovery
+    from test_headless_owner import FakeReceiver, failed_owner
+
+    owner, original = failed_owner()
+    token = owner.recovery_offer()["token"]
+    owner.detach()
+    replacement = FakeReceiver()
+    assert replacement.name == original.name
+    assert owner.attach(replacement)
+    assert owner.recover(token) == web_recovery.RECEIVER_CHANGED
+    assert not replacement.calls
