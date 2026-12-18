@@ -35,6 +35,14 @@ SOURCES = {
     "ngosang-best": ("https://raw.githubusercontent.com/ngosang/trackerslist/master/trackers_best.txt", 2.0),
     "ngosang-all": ("https://raw.githubusercontent.com/ngosang/trackerslist/master/trackers_all.txt", 1.0),
 }
+# Published mirrors are alternate transports, not independent ranking votes.
+_MIRRORS = {
+    name: (
+        f"https://ngosang.github.io/trackerslist/trackers_{suffix}.txt",
+        f"https://cdn.jsdelivr.net/gh/ngosang/trackerslist@master/trackers_{suffix}.txt",
+    )
+    for name, suffix in (("ngosang-best", "best"), ("ngosang-all", "all"))
+}
 # Release bootstrap reviewed 2026-12-05 against both published feeds above.
 # These are historical list observations, never local reachability or seed counts.
 BOOTSTRAP_OBSERVED_AT = 1796428800
@@ -354,13 +362,17 @@ def refresh(fetch, book: Book | None = None, *, sources=None) -> int:
     lists: dict[str, list[str]] = {}
     for name in selected:
         url, _weight = SOURCES[name]
-        try:
-            raw = fetch(url, MAX_LIST_BYTES)
-            urls = parse_list(raw.decode("utf-8", "ignore") if isinstance(raw, bytes) else None)
-        except Exception:  # noqa: BLE001 - egress failure of one source is advisory
-            continue
-        if urls:
-            lists[name] = urls
+        for endpoint in (url, *_MIRRORS.get(name, ())):
+            try:
+                raw = fetch(endpoint, MAX_LIST_BYTES)
+                if not isinstance(raw, bytes) or len(raw) > MAX_LIST_BYTES:
+                    continue
+                urls = parse_list(raw.decode("utf-8"))
+            except Exception:  # noqa: BLE001 - try another reviewed transport
+                continue
+            if urls:
+                lists[name] = urls
+                break
     if not lists:
         if selected:
             book.note_failed_refresh(attempted=selected)
