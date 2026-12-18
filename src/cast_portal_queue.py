@@ -293,7 +293,8 @@ class PortalQueueController:
 
     def _portal_fetch_remote(self, key: object, contributor: str | None = None,
                              session_key: object = None, *, placement: str = "append",
-                             cast_target: str | None = None) -> str:
+                             cast_target: str | None = None,
+                             reserved_path: str | None = None) -> str:
         """Copy a file, then apply the accepted queue placement intent."""
         w = self.w
         mesh = getattr(w, "_mesh_library", None)
@@ -368,8 +369,10 @@ class PortalQueueController:
             receipt.update(origin=origin, received=have, size=total)
 
         def work():
+            options = ({"destination_suffix": pathlib.Path(reserved_path).suffix}
+                       if reserved_path is not None else {})
             return mesh.fetch_remote(key, source, cancelled=cancelled, keep=keep,
-                                     progress=progress)
+                                     progress=progress, **options)
 
         def done(path):
             pending.discard(key)
@@ -378,10 +381,20 @@ class PortalQueueController:
                 receipt["stage"] = "cancelled"
                 return
             try:
+                if reserved_path is not None:
+                    if str(path) != reserved_path:
+                        receipt["stage"] = "uncertain"
+                        return
+                    if reserved_path not in w.queue:
+                        forget()
+                        receipt.update(stage="cancelled", note="Copy saved; queue item was removed.")
+                        return
                 w._portal_queue_display_names = getattr(w, "_portal_queue_display_names", {})
                 w._portal_queue_display_names[str(path)] = title
                 cast_first_paint.note(w, path, source.get("duration"))  # length known before the probe (#7895)
-                if placement == "now":
+                if reserved_path is not None:
+                    pass  # already admitted; replication never adds or moves another row
+                elif placement == "now":
                     w._portal_enqueue_contributed(str(path), contributor, "library")
                 elif placement == "next":
                     # The original revision was checked at admission. Playback
@@ -611,8 +624,12 @@ class PortalQueueController:
             except PortalRequestError:
                 path = cache_first.cached_copy(getattr(w, "_mesh_library", None), payload.get("key"))
                 if path is None:
-                    # No local copy: accept now, copy in the background, and cast the
-                    # moment it lands, first in the queue (#7893).
+                    early = getattr(w, "_try_cast_mesh_now", None)
+                    if callable(early):
+                        accepted = early(payload, w._portal_contributor(payload))
+                        if accepted is not None:
+                            return accepted
+                    # Ineligible sources retain the verified complete-copy fallback.
                     return w._portal_fetch_remote(payload.get("key"), w._portal_contributor(payload),
                                                   payload.get("_portal_auth_key"), placement="now",
                                                   cast_target=payload.get("cast_target"))
