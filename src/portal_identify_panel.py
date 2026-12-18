@@ -9,7 +9,7 @@ from __future__ import annotations
 HTML = (
     '<button id="identifySource" type="button" class="secondary" hidden title="Correct or identify the shared tab title without changing playback">Identify / change title</button>'
     '<form id="identifyBox" class="identify" hidden autocomplete="off">'
-    '<label for="identifyTitle">Know what is playing?</label>'
+    '<label for="identifyTitle">Know what is playing?</label> <span id="identifyHint" class="muted" hidden></span>'
     '<input id="identifyTitle" name="identifyTitle" type="text" maxlength="120" enterkeyhint="search" '
     'placeholder="Type the film or show, e.g. Field of Dreams" '
     'title="SmoothCast searches film and TV catalogues for this name, then asks you to confirm the match.">'
@@ -59,6 +59,8 @@ function identifyRender(d){const s=d&&d.state&&typeof d.state==="object"?d.state
   $("identifyAt").hidden=paired;$("identifyAtLabel").hidden=paired;
   if(!need){identifyRows=[];$("identifyGuess").hidden=true;$("identifyBox").hidden=true;if(!identifyBusy)identifySay("")}
   else if(!identifyRows.length){$("identifyGuess").hidden=true;$("identifyBox").hidden=false}
+  const h=x&&x.identity_hint,hint=h?[h.provider,h.length].filter(Boolean).join(" · "):"";
+  $("identifyHint").textContent=hint;$("identifyHint").hidden=!hint||!need;
   $("identifyDone").hidden=!confirmed}
 $("identifySource").addEventListener("click",()=>{identifyManual=true;$("identifySource").hidden=true;$("identifyTitle").value=identifySourceTitle;$("identifyBox").hidden=false;$("identifyTitle").focus()});
 function identifyWorking(on){identifyBusy=on;for(const id of ["identifyFind","identifyYes","identifyNo"])$(id).disabled=on;for(const button of $("identifyChoices").children)button.disabled=on}
