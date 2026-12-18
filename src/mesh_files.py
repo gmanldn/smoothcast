@@ -55,6 +55,11 @@ class MeshFiles:
         self.resolve_local, self.peers_with, self.peer_url = resolve_local, peers_with, peer_url
         self._connect = connect
 
+    def open_playback_source(self, key: str):
+        """Worker-only admission for a peer-held decoder source (no full copy)."""
+        from mesh_playback_source import open_source
+        return open_source(self, key)
+
     # -- entry point -------------------------------------------------------
     def serve(self, handler, key: str, *, head: bool, write_headers) -> None:
         drop_range_for_if_range(handler.headers)
@@ -76,12 +81,13 @@ class MeshFiles:
         raise portal_media.MediaError(404, "That media is not available right now")
 
     # -- proxy -------------------------------------------------------------
-    def _open(self, url: str, key: str, range_header: str | None, head: bool):
+    def _open(self, url: str, key: str, range_header: str | None, head: bool, *,
+              timeout: float = TIMEOUT):
         parts = urlsplit(url)
         host = parts.hostname or ""
         egress.check_url(url, schemes=("http",), allow_lan=True, allow_loopback=True,
                          allow_public=False)  # EgressDenied is an OSError: not on the home LAN
-        conn = self._connect(host, parts.port or 80, timeout=TIMEOUT)
+        conn = self._connect(host, parts.port or 80, timeout=timeout)
         authority = f"[{host}]" if ":" in host else host
         if parts.port:
             authority = f"{authority}:{parts.port}"
