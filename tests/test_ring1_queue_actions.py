@@ -1392,7 +1392,7 @@ function initYoutube(){
     middle = r"""
 }
 function initMagnets(){
-  let generation=0,pending=null,busy=false,shownQuery="",shownSession="",staleNote="";
+  let generation=0,pending=null,busy=false,shownQuery="",shownSession="",staleNote="",searchNote="";
   const rows=new Map();
   function applyKind(){}
   function invalidate(){generation++;pending=null}
@@ -1531,6 +1531,47 @@ seed();input.value="Other title";invalidate({type:"sc-find-submit"});
 assert.equal(rows.size,0);assert.equal(panel.hidden,true);
 seed();invalidate({type:"input"});assert.equal(rows.size,0);
 seed();csrf="";request();assert.equal(rows.size,0);assert.equal(panel.hidden,true);
+console.log("ok");
+"""
+    result = subprocess.run([node, "-"], input=harness + source + checks,
+                            text=True, capture_output=True, check=False, timeout=15)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "ok"
+
+
+def test_magnet_filter_preserves_pending_search_feedback():
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js unavailable; Find progress feedback unverified")
+    start = JS.index("  function applyKind(){", JS.index('const input=$("findInput"),button=$("magnetSearch")'))
+    source = JS[start:JS.index('  input.addEventListener("sc-find-kind"', start)]
+    harness = r"""
+const assert=require("node:assert/strict");
+let kindFilter="",lastStatus="3 compatible open torrents.",staleNote="",searchNote="";
+const status={textContent:""};
+const groups=[{dataset:{kind:"film"},hidden:false,querySelectorAll:()=>[{},{}]},
+  {dataset:{kind:"music"},hidden:false,querySelectorAll:()=>[{}]}];
+const out={querySelectorAll:s=>s===".find-group"?groups:[{},{},{}]};
+"""
+    checks = r"""
+searchNote="Searching trusted open-media sources…";
+kindFilter="film";applyKind();
+assert.equal(status.textContent,searchNote+" Showing 2 of 3 previous results.");
+assert.equal(groups[1].hidden,true);
+kindFilter="book";applyKind();
+assert.equal(status.textContent,searchNote+" Showing 0 of 3 previous results.");
+searchNote="Waiting for the previous search…";kindFilter="";applyKind();
+assert.equal(status.textContent,searchNote+" Showing 3 of 3 previous results.");
+staleNote="Seed counts could not be refreshed.";applyKind();
+assert.ok(status.textContent.includes(staleNote));
+assert.ok(status.textContent.startsWith(searchNote));
+searchNote="";staleNote="";kindFilter="film";applyKind();
+assert.equal(status.textContent,"2 of 3 open torrents match this filter.");
+kindFilter="";applyKind();assert.equal(status.textContent,lastStatus);
+staleNote="Previous counts.";applyKind();
+assert.equal(status.textContent,lastStatus+" "+staleNote);
+out.querySelectorAll=()=>[];searchNote="Searching open torrents…";staleNote="";
+applyKind();assert.equal(status.textContent,searchNote);
 console.log("ok");
 """
     result = subprocess.run([node, "-"], input=harness + source + checks,

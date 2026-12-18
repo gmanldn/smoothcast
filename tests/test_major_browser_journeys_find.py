@@ -254,6 +254,11 @@ def test_repeat_search_updates_seed_counts_in_place_without_losing_focus_or_stat
             page.locator("#" + search_button).click()
             assert page.locator("#magnetResults .queue-item").count() == 6, \
                 "results stay visible while counts refresh"
+            page.locator("#findChips button[data-kind='film']").click()
+            page.locator("#findChips button[data-kind='film']").click()
+            pending_status = page.locator("#magnetSearchStatus").inner_text()
+            assert "Searching" in pending_status or "Waiting" in pending_status
+            assert "previous results" in pending_status
             zero_copy = page.locator("#magnetResults .queue-item").filter(
                 has_text="zero seeds").get_by_role("button", name="Copy magnet")
             zero_copy.focus()
