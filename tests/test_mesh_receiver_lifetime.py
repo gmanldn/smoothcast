@@ -160,3 +160,69 @@ def test_cancel_during_peer_resolution_releases_source_without_loading(rig):
     assert not rig.port.load("film.mp4")
     closed(item)
     assert not rig.sessions
+
+
+def fail_mesh_probe(source, name, **kwargs):
+    source.input_url()
+    raise streamer.StreamError("fixture: peer lost during probe")
+
+
+def test_failed_mesh_probe_can_use_verified_cache_in_same_load(rig, monkeypatch):
+    item = make_source()
+    rig.sources["film.mp4"] = item
+    checked = []
+    rig.port.bind_mesh_cache(lambda media: checked.append(media) or True)
+    monkeypatch.setattr(streamer, "ffprobe_mesh", fail_mesh_probe)
+    assert rig.port.load("film.mp4", 17.0)
+    assert checked == ["film.mp4"]
+    assert rig.local_probes == [Path("film.mp4")]
+    assert len(rig.sessions) == 1
+    assert rig.sessions[0].info.browser_source is None
+    assert rig.sessions[0].state.offset == 17.0
+    closed(item)
+
+
+@pytest.mark.parametrize("cancelled", [False, True])
+def test_failed_mesh_probe_does_not_use_unverified_or_cancelled_cache(rig, monkeypatch, cancelled):
+    item = make_source()
+    rig.sources["film.mp4"] = item
+
+    def probe(source, name, **kwargs):
+        if cancelled:
+            rig.port.cancel_load()
+        fail_mesh_probe(source, name, **kwargs)
+
+    rig.port.bind_mesh_cache(lambda media: cancelled)
+    monkeypatch.setattr(streamer, "ffprobe_mesh", probe)
+    rig.port.begin_load()
+    assert not rig.port.load("film.mp4")
+    assert not rig.local_probes and not rig.sessions
+    closed(item)
+
+
+def test_receiver_failure_never_replays_load_using_cache(rig):
+    item = make_source()
+    rig.sources["film.mp4"] = item
+    rig.state["fail"] = True
+    checked = []
+    rig.port.bind_mesh_cache(lambda media: checked.append(media) or True)
+    assert not rig.port.load("film.mp4")
+    assert not checked and not rig.local_probes
+    assert len(rig.sessions) == 1
+    closed(item)
+
+
+def test_cancellation_during_cache_verification_prevents_local_probe(rig, monkeypatch):
+    item = make_source()
+    rig.sources["film.mp4"] = item
+
+    def verify(media):
+        rig.port.cancel_load()
+        return True
+
+    rig.port.bind_mesh_cache(verify)
+    monkeypatch.setattr(streamer, "ffprobe_mesh", fail_mesh_probe)
+    rig.port.begin_load()
+    assert not rig.port.load("film.mp4")
+    assert not rig.local_probes and not rig.sessions
+    closed(item)
