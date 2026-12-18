@@ -1,0 +1,192 @@
+"""Production portal Cast Now must reach the receiver before the mesh copy finishes."""
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+import cast_receiver_port
+import config_defaults
+import growing_http
+import headless_owner
+import headless_portal
+import house_fetch
+from mesh_playback_source import MeshPlaybackSource
+from portal_errors import PortalRequestError
+import streamer
+
+
+KEY = "qh:" + "a" * 32
+TARGET = "a" * 64
+
+
+@pytest.fixture
+def rig(tmp_path, monkeypatch):
+    calls, loads, copies = [], [], []
+    cfg = dict(config_defaults.DEFAULTS)
+    state = {"suffix": ".mp4", "fail_load": False}
+    monkeypatch.setattr(headless_owner, "_record", lambda *a: None)
+    monkeypatch.setattr(growing_http, "publish", lambda source: "http://127.0.0.1:12345/token")
+    monkeypatch.setattr(growing_http, "unpublish", lambda url: None)
+
+    class Session:
+        def start_transcode(self, info, start, **kwargs):
+            assert not state["fail_load"]
+            assert info.browser_source.read(0, 16) == b"x" * 16
+            calls.append(("LOAD", str(info.path), kwargs["audio_profile"]))
+            self.state = SimpleNamespace(file=str(info.path), offset=start,
+                                         speed=1.0, duration=120.0)
+
+        def stop(self, device, *, send_stop=True):
+            return True
+
+    port = cast_receiver_port.CastReceiverPort("127.0.0.1:1", cfg=cfg, session_factory=Session)
+    monkeypatch.setattr(port, "_connect", lambda: "Fake TV")
+    monkeypatch.setattr(port.pace, "start", lambda *a: None)
+    monkeypatch.setattr(port.pace, "stop", lambda *a: None)
+    monkeypatch.setattr(cast_receiver_port.reliability_metrics, "append", lambda *a: None)
+    monkeypatch.setattr(cast_receiver_port.error_log, "log", lambda *a, **k: None)
+
+    def probe(source, name, **kwargs):
+        source.input_url()
+        return streamer.MediaInfo(path=Path(name), duration=120, browser_source=source)
+
+    monkeypatch.setattr(streamer, "ffprobe_mesh", probe)
+    monkeypatch.setattr(streamer, "ffprobe", lambda *a, **k: pytest.fail("unexpected local probe"))
+    owner = headless_owner.HeadlessOwner(port=port, spawn=lambda work: loads.append(work) or True,
+                                         settings=lambda: cfg)
+    host = headless_portal.HeadlessPortalHost(owner, cfg=cfg, save=lambda cfg: None)
+    monkeypatch.setattr(host, "_publish_portal_status", lambda: None)
+    host._portal_upload_target = lambda: {"target_id": TARGET}
+    host._portal = SimpleNamespace(server=SimpleNamespace(session_key_active=lambda key: True,
+                                                         session_display_name=lambda key: "Alex"))
+    host._portal_run_async = lambda work, done, failed: copies.append((work, done, failed))
+
+    def open_source(key):
+        assert key == KEY
+        calls.append(("open", key))
+        source = MeshPlaybackSource(
+            SimpleNamespace(peer_url=lambda origin: "http://127.0.0.1:666/"),
+            key, "peer", "http://127.0.0.1:666/", 1024, "generation")
+        monkeypatch.setattr(source, "read", lambda pos, n: b"x" * n)
+        return source
+
+    def fetch(key, source, *, destination_suffix=None, **kwargs):
+        calls.append(("replicate", key, destination_suffix))
+        return house_fetch.cache_path(tmp_path, key, destination_suffix or source["suffix"])
+
+    mesh = SimpleNamespace(
+        cache_dir=tmp_path,
+        remote_source=lambda key: {"title": "Film", "name": "Peer",
+                                   "suffix": state["suffix"], "duration": 120},
+        files=SimpleNamespace(open_playback_source=open_source),
+        fetch_remote=fetch)
+    host._mesh_library = mesh
+    payload = {"key": KEY, "cast_target": TARGET, "_portal_auth_key": "guest"}
+    yield SimpleNamespace(host=host, owner=owner, port=port, calls=calls, loads=loads,
+                          copies=copies, payload=payload, state=state, cfg=cfg, mesh=mesh,
+                          path=str(house_fetch.cache_path(tmp_path, KEY, ".mp4")))
+    port.retire()
+
+
+def test_cast_now_loads_eligible_peer_before_copy_worker_runs(rig):
+    reply = rig.host._portal_queue_action("play_key", rig.payload)
+    assert "Mesh playback requested" in reply
+    assert rig.host.queue == [rig.path]
+    assert rig.owner.loading()
+    assert len(rig.loads) == len(rig.copies) == 1
+    assert rig.calls == []
+    assert not Path(rig.path).exists()
+    rig.loads.pop()()
+    assert rig.calls == [("open", KEY), ("LOAD", rig.path, "dialogue")]
+    assert not rig.owner.loading()
+    assert rig.host.now_playing == rig.path
+    # Still no completed copy or local file. The receiver's actual LOAD path ran.
+    assert not Path(rig.path).exists()
+    work, done, _ = rig.copies.pop()
+    done(work())
+    assert rig.calls[-1] == ("replicate", KEY, ".mp4")
+    assert rig.host.queue == [rig.path]
+    assert len([call for call in rig.calls if call[0] == "LOAD"]) == 1
+    assert rig.host._portal_copy_status()[0]["stage"] == "ready"
+
+
+def test_removed_early_queue_row_is_not_resurrected_by_replication(rig):
+    rig.host._portal_queue_action("play_key", rig.payload)
+    rig.loads.pop()()
+    import pending_copies
+
+    assert pending_copies.load(rig.mesh.cache_dir)
+    assert rig.host.clear_queue()
+    assert not pending_copies.load(rig.mesh.cache_dir)
+    work, done, _ = rig.copies.pop()
+    done(work())
+    assert rig.host.queue == []
+    assert rig.host._portal_copy_status()[0]["stage"] == "cancelled"
+    assert len([call for call in rig.calls if call[0] == "LOAD"]) == 1
+
+
+def test_failed_replication_does_not_replace_or_stop_playback(rig):
+    rig.host._portal_queue_action("play_key", rig.payload)
+    rig.loads.pop()()
+    _, _, failed = rig.copies.pop()
+    failed(RuntimeError("copy failure"))
+    assert rig.host.now_playing == rig.path
+    assert rig.host._portal_copy_status()[0]["stage"] == "failed"
+    assert len([call for call in rig.calls if call[0] == "LOAD"]) == 1
+
+
+@pytest.mark.parametrize("suffix,setting", [
+    (".mkv", None), (".mp4", "music_autogain"), (".mov", "auto_crop"),
+    (".mp4", "auto_deinterlace"),
+])
+def test_ineligible_media_retains_complete_copy_path(rig, suffix, setting):
+    rig.state["suffix"] = suffix
+    if setting:
+        rig.cfg[setting] = True
+    reply = rig.host._portal_queue_action("play_key", rig.payload)
+    assert "Copying" in reply
+    assert not rig.loads and not rig.calls
+    assert len(rig.copies) == 1
+    assert not rig.host.queue
+
+
+def test_verified_cache_copy_wins_on_later_resolution(rig, monkeypatch):
+    rig.host._portal_queue_action("play_key", rig.payload)
+    monkeypatch.setattr(house_fetch, "cached", lambda *args: Path(rig.path))
+    assert rig.host._resolve_mesh_source(rig.path) is None
+    assert rig.calls == []
+
+
+def test_wrong_target_refuses_before_queue_or_network_admission(rig):
+    with pytest.raises(PortalRequestError) as exc:
+        rig.host._portal_queue_action("play_key", {**rig.payload, "cast_target": "b" * 64})
+    assert exc.value.status == 409
+    assert not rig.host.queue and not rig.loads and not rig.copies and not rig.calls
+
+
+def test_owner_expected_port_fence_rejects_a_replacement_receiver(rig):
+    reply = rig.owner.handle("play", {"media": rig.path}, expected_port=object())
+    assert not reply["accepted"] and reply["reason"] == "receiver_changed"
+    assert not rig.loads and not rig.calls
+
+
+def test_mesh_dialogue_preserves_cold_trim_without_local_analysis(monkeypatch):
+    source = MeshPlaybackSource(SimpleNamespace(peer_url=lambda origin: "http://127.0.0.1:666/"),
+                                KEY, "peer", "http://127.0.0.1:666/", 1024, "generation")
+    media = streamer.MediaInfo(path=Path("film.mp4"), browser_source=source)
+    monkeypatch.setattr(streamer, "_cached_auto_trim_gain",
+                        lambda *a, **k: pytest.fail("local analysis of incomplete file"))
+    assert streamer._source_auto_trim_gain(media, "dialogue", 0, None) == 0
+    monkeypatch.setattr(streamer.video_policy, "load_flags", lambda: (False, False))
+    monkeypatch.setattr(streamer, "_browser_encoder_input", lambda media: ["-i", "fixture"])
+
+    def passed_guard():
+        raise RuntimeError("past preparation guard")
+
+    monkeypatch.setattr(streamer, "require_compatible_ffmpeg", passed_guard)
+    session = streamer.Session.__new__(streamer.Session)
+    with pytest.raises(RuntimeError, match="past preparation guard"):
+        session.start_transcode(media, 0, device="TV", quality="balanced",
+                                audio_profile="dialogue", subs_file=None,
+                                burn_subs=False, title="Film")
+    source.close()
