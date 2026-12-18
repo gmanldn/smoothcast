@@ -4,10 +4,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-import headless_owner as ho  # noqa: E402
-import headless_owner_status  # noqa: E402
-import receiver_watch as rw  # noqa: E402
-from receiver_watch import RecoveryEvidence  # noqa: E402
+import headless_owner as ho
+import headless_owner_status
+import receiver_watch as rw
+from receiver_watch import RecoveryEvidence
 
 EVIDENCE = RecoveryEvidence("sess", 7, "http://h/x.m3u8", 14.5)
 GUARD = EVIDENCE.guard()
