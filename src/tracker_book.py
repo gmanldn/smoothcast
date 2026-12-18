@@ -338,21 +338,25 @@ _REFRESH_LOCK = threading.Lock()
 
 
 def refresh_in_background(fetch, book: Book | None = None) -> bool:
-    """Start a daemon refresh if one is due and none is running; never blocks the caller."""
+    """Schedule one due refresh; release admission even if work never starts."""
     book = book or Book()
-    if not book.due() or not _REFRESH_LOCK.acquire(blocking=False):
+    if not book.enabled() or not book.due() or not _REFRESH_LOCK.acquire(blocking=False):
         return False
 
     def run(_scope) -> None:
-        try:
-            if book.due():
-                refresh(fetch, book)
-        finally:
-            _REFRESH_LOCK.release()
+        if book.enabled() and book.due():
+            refresh(fetch, book)
 
-    # Bounded, cancellable pool work (ARCH-08): never a raw thread.
-    runtime = task_runtime.shared()
-    if runtime.submit("network", runtime.scope(deadline=120.0), run) is None:
+    # Runtime may cancel or expire queued work before entering run(). Its
+    # Future, not the worker body, owns the lifetime of this admission.
+    try:
+        runtime = task_runtime.shared()
+        future = runtime.submit("network", runtime.scope(deadline=120.0), run)
+    except BaseException:
+        _REFRESH_LOCK.release()
+        raise
+    if future is None:
         _REFRESH_LOCK.release()
         return False
+    future.add_done_callback(lambda _: _REFRESH_LOCK.release())
     return True
