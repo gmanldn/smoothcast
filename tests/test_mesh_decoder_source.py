@@ -256,3 +256,60 @@ def test_real_decode_continues_on_a_second_peer_when_the_origin_dies(tmp_path, m
         assert swarm.served["a"] >= 3 and swarm.served["b"] > 0
     finally:
         item.close()
+
+
+@pytest.mark.parametrize("suffix,muxer,codec", [
+    (".mkv", "matroska", "mpeg4"), (".mp4", "mp4", "mpeg4")])
+def test_first_frame_costs_a_bounded_fraction_of_each_peer_container(
+        tmp_path, monkeypatch, suffix, muxer, codec):
+    """Performance qualification (#7954): bytes fetched before the first decoded frame."""
+    import shutil
+    import subprocess
+
+    ffmpeg, ffprobe = shutil.which("ffmpeg"), shutil.which("ffprobe")
+    if not ffmpeg or not ffprobe:
+        pytest.skip("ffmpeg and ffprobe required")
+    path = tmp_path / f"film{suffix}"
+    made = subprocess.run(
+        [ffmpeg, "-v", "error", "-f", "lavfi", "-i", "testsrc=size=640x480:rate=25",
+         "-t", "30", "-c:v", codec, "-b:v", "8M", "-minrate", "8M", "-maxrate", "8M", "-f", muxer, str(path)],
+        capture_output=True, timeout=60)
+    if made.returncode:
+        pytest.skip(f"ffmpeg cannot build {suffix} here")
+    total, sent, url = path.stat().st_size, [], "http://127.0.0.1:666/"
+    assert total > 20 * 256 * 1024
+
+    class Reply:
+        status = 206
+
+        def __init__(self, first, last):
+            self.first, self.last = first, last
+
+        def getheader(self, key):
+            return {"Content-Range": f"bytes {self.first}-{self.last}/{total}",
+                    "Content-Length": str(self.last - self.first + 1),
+                    "X-SmoothCast-Generation": "generation"}.get(key)
+
+        def read(self, length):
+            with path.open("rb") as inp:
+                inp.seek(self.first)
+                data = inp.read(length)
+            sent.append(len(data))
+            return data
+
+    def open_range(peer_url, key, header, head, *, timeout):
+        first, last = map(int, header.removeprefix("bytes=").split("-"))
+        return SimpleNamespace(close=lambda: None), Reply(first, last)
+
+    files = SimpleNamespace(peer_url=lambda origin: url, _open=open_range)
+    item = MeshPlaybackSource(files, "qh:" + "a" * 32, "peer", url, total, "generation")
+    monkeypatch.setattr(streamer.media_tools, "resolve_media_tool", lambda name: ffprobe)
+    try:
+        info = streamer.ffprobe_mesh(item, f"film{suffix}")
+        subprocess.run([ffmpeg, "-v", "error", *streamer._browser_encoder_input(info),
+                        "-frames:v", "1", "-f", "null", "-"],
+                       check=True, capture_output=True, timeout=20)
+        # Probe plus first frame: a few windows (header, cues, first cluster), never the file.
+        assert 0 < sum(sent) <= 8 * 256 * 1024 and sum(sent) < total // 4
+    finally:
+        item.close()
