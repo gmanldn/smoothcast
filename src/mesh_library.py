@@ -315,7 +315,8 @@ class MeshLibrary:
 
     def fetch_remote(self, key: str, source: dict, cancelled: Callable[[], bool] = lambda: False,
                      budget_gb: float | None = None, keep: set[str] | None = None,
-                     progress: Callable[[int | None, int | None, str], None] | None = None) -> Path:
+                     progress: Callable[[int | None, int | None, str], None] | None = None,
+                     *, destination_suffix: str | None = None) -> Path:
         """Copy the file into the house cache (verified), trying other computers on failure.
 
         When a shared :class:`lan_budget.SharedBudget` was supplied, each socket
@@ -331,7 +332,8 @@ class MeshLibrary:
                 if progress is not None:
                     progress(None, None, name)
                 path = house_fetch.fetch(candidate["url"], key, self.cache_dir,
-                                         suffix=candidate["suffix"], cancelled=cancelled,
+                                         suffix=destination_suffix if destination_suffix is not None else candidate["suffix"],
+                                         cancelled=cancelled,
                                          admit_read=admit,
                                          progress=(lambda have, total: progress(have, total, name))
                                          if progress is not None else None)
