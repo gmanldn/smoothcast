@@ -42,6 +42,7 @@ def post(handler, name: str, body: dict) -> None:
             return handler._send(200, {"ok": True})
         if name == "external_identify":
             import external_identify
+            import external_rank
             if external_identify.parse(body.get("query")) is None:
                 with lock:
                     kept.pop(key, None)
@@ -90,7 +91,7 @@ def post(handler, name: str, body: dict) -> None:
                         503, "Film or TV catalogue lookup is temporarily unavailable. Try again.",
                         code="portal.external_lookup_unavailable")
                 raise PortalRequestError(404, NO_MATCH, code="portal.external_no_match")
-            prepared = _prepare(found)
+            prepared = _prepare(external_rank.rank_by_runtime(found, begun.get("observed_runtime")))
             with lock:
                 if kept.get(key) is not pending or epoch != memory.generation():
                     raise PortalRequestError(409, CHANGED, code="portal.external_changed")
@@ -132,7 +133,7 @@ def apply(external, cfg: dict, operation: str, payload: dict) -> dict:
             raise PortalRequestError(409, NOTHING_PLAYING, code="portal.external_none")
         if not ExternalLookupSettings.from_config(cfg or {}).title:
             raise PortalRequestError(403, LOOKUP_OFF, code="portal.external_lookup_off")
-        return {"session": session}
+        return {"session": session, "observed_runtime": external.observed_runtime()}
     if operation == "external_confirm":
         if not external.confirm_identity(payload.get("session"), payload.get("title"), payload.get("query"),
                                          payload.get("runtime"), payload.get("artwork"),
