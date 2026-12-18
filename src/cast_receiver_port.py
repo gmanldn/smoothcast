@@ -185,10 +185,24 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
 
     def load(self, media: str, start: float = 0.0) -> bool:
         """Start ``media`` at source second ``start`` (the desktop's transcode ``-ss``)."""
+        return self._load_entry(media, start)
+
+    def load_recovery(self, media: str, start: float, guard: dict) -> bool:
+        """Trusted, explicitly guarded LOAD; never falls back to a normal cast."""
+        return self._load_entry(media, start, guarded=True, guard=guard)
+
+    def _load_entry(self, media, start, *, guarded=False, guard=None) -> bool:
         source = None
         attempt = None
         accepted = False
         try:
+            if guarded:
+                from headless_cast_helper import _guard_identity
+                session, media_session, content = _guard_identity(guard)
+                guard = {"receiver_session_id": session, "media_session_id": media_session,
+                         "content_id": content}
+                if native_youtube.video_id(media) is not None:
+                    return False
             # Include source admission, probe and connection in the startup
             # measurement. Native YouTube has a separate LOAD contract.
             if native_youtube.video_id(media) is None:
@@ -207,7 +221,8 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
                     source = candidate
             if attempt is None:
                 return self._load(media, start)
-            accepted = self._load(media, start, mesh_source=source, attempt=attempt)
+            recovery_kw = {"recovery_guard": guard} if guarded else {}
+            accepted = self._load(media, start, mesh_source=source, attempt=attempt, **recovery_kw)
             return accepted
         except Exception:  # noqa: BLE001 - admission failure is a refused LOAD
             error_log.log("Receiver source admission failed", exc_info=True, code="cast.backend_failure")
@@ -275,7 +290,8 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
         """Read host-owned audio settings on each new encoder, not on every meter tick."""
         self._audio_settings = provider
 
-    def _load(self, media: str, start: float, *, mesh_source=None, attempt=None) -> bool:
+    def _load(self, media: str, start: float, *, mesh_source=None, attempt=None,
+              recovery_guard=None) -> bool:
         # The owner arms cancellation before handing the LOAD to the worker.
         # Standalone synchronous callers retain the original probe contract.
         cancel = self._load_cancel if not self._loaded.is_set() else None
@@ -325,6 +341,9 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
         session = None
         try:
             session = self._session_factory()
+            if recovery_guard is not None:
+                from headless_cast_helper import recovery_command
+                session._receiver_load_command = recovery_command(self.name, device, recovery_guard)
             if self._hls_identity is not None:
                 session.on_receiver_load = self._hls_identity
             quality = self.pace.quality(media, low_end_policy.starting_quality(cfg, info))  # lighter once stepped down

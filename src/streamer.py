@@ -1841,6 +1841,7 @@ class Session:
         self.caster = None
         self.cancelled_load_stopped = False
         self.on_receiver_load: Callable[[str], bool] | None = None
+        self._receiver_load_command: Callable[[list[str]], list[str]] | None = None
         # Let the HardwareEncoder port report platform/device availability;
         # bypassing it here hid the reason in software-encode diagnostics.
         self.used_software_fallback = False
@@ -2502,6 +2503,11 @@ class Session:
             return ["-vf", ",".join(chain)]
         return []
 
+    def _receiver_load_argv(self, args: list[str]) -> list[str]:
+        """A guarded LOAD has its own route; never downgrade to the global helper."""
+        builder = getattr(self, "_receiver_load_command", None)
+        return builder(args) if builder is not None else castctl.catt_command(args)
+
     def start_transcode(
         self,
         media: MediaInfo,
@@ -2884,8 +2890,11 @@ class Session:
                 raise StreamError("Cast cancelled before receiver load")
             if self.on_receiver_load is not None and not self.on_receiver_load(url):
                 raise StreamError("Cast generation superseded before receiver load")
+            argv = self._receiver_load_argv(cast_args)
+            if cancel is not None and cancel.is_set():
+                raise StreamError("Cast cancelled before receiver dispatch")
             self.caster = subprocess.Popen(
-                castctl.catt_command(cast_args),
+                argv,
                 env=process_identity.tagged_environment("caster"),
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                 start_new_session=True, text=True,

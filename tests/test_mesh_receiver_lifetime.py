@@ -226,3 +226,46 @@ def test_cancellation_during_cache_verification_prevents_local_probe(rig, monkey
     assert not rig.port.load("film.mp4")
     assert not rig.local_probes and not rig.sessions
     closed(item)
+
+
+@pytest.mark.parametrize("failure", [False, True])
+def test_guarded_load_does_not_leak_into_following_normal_load(rig, failure):
+    import json
+    from test_headless_cast_helper_connect import recovery_fixture
+
+    guard = recovery_fixture().guard
+    rig.state["fail"] = failure
+    assert rig.port.load_recovery("film.mp4", 17.0, guard) is (not failure)
+    assert len(rig.sessions) == 1
+    command = rig.sessions[0]._receiver_load_command(
+        ["-d", "Fake TV", "cast", "http://host/new.m3u8"])
+    assert command[2:4] == [rig.port.name, "--sc-recovery-guard"]
+    assert json.loads(command[4]) == guard
+    rig.state["fail"] = False
+    assert rig.port.load("next.mp4")
+    assert len(rig.sessions) == 2
+    assert getattr(rig.sessions[1], "_receiver_load_command", None) is None
+
+
+@pytest.mark.parametrize("guard", [None, {}, {"media_session_id": True}])
+def test_invalid_recovery_guard_refuses_before_probe(rig, guard):
+    assert not rig.port.load_recovery("film.mp4", 0, guard)
+    assert not rig.local_probes and not rig.sessions
+    assert rig.port.wait_loaded(0)
+
+
+def test_cancelled_guarded_load_never_prepares_or_dispatches(rig):
+    from test_headless_cast_helper_connect import recovery_fixture
+
+    rig.port.begin_load()
+    rig.port.cancel_load()
+    assert not rig.port.load_recovery("film.mp4", 0, recovery_fixture().guard)
+    assert not rig.local_probes and not rig.sessions
+
+
+def test_guarded_youtube_never_launches_native_app(rig):
+    from test_headless_cast_helper_connect import recovery_fixture
+
+    assert not rig.port.load_recovery(
+        "https://www.youtube.com/watch?v=dQw4w9WgXcQ", 0, recovery_fixture().guard)
+    assert not rig.local_probes and not rig.sessions
