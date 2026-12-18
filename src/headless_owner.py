@@ -308,15 +308,17 @@ class HeadlessOwner(ReceiverStatusMixin):
             if self._closing:
                 return _refuse("closing", command)
             port = self._port
+            # Fence before either route: a command for a detached owned
+            # receiver must never fall through to the external observer.
+            if command != "play" and (port is not observed or not self._load_idle.is_set()
+                                      or generation != self._load_generation
+                                      or (wait_loaded is not None and not wait_loaded(0))):
+                return _refuse("loading", command)
             if port is None:
                 observer = self._unbound_external_port() if command in EXTERNAL_COMMANDS else None
                 if observer is not None:
                     return self._external_command(observer, command, args)
                 return _refuse("no_receiver_owner", command)
-            if command != "play" and (port is not observed or not self._load_idle.is_set()
-                                      or (self._spawn is not None and generation != self._load_generation)
-                                      or (wait_loaded is not None and not wait_loaded(0))):
-                return _refuse("loading", command)
             return self._receiver_command(port, command, args)
 
     def step(self, delta: int) -> dict:
