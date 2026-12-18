@@ -22,3 +22,7 @@ def test_landed_tickets_sort_last_but_stay_in_order():
 def test_no_landed_tickets_changes_nothing():
     issues = [{"number": n} for n in (5, 6)]
     assert td.deprioritise_landed(issues, set()) == issues
+
+
+def test_ticket_then_pr_trailing_pair_names_the_ticket():
+    assert td.landed_numbers(["fix(ui): Media, Automatically (#7619) (#7620)"]) == {7619}

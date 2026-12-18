@@ -131,6 +131,10 @@ def landed_numbers(subjects: Iterable[str]) -> set[int]:
         if _MERGED_SUBJECT.search(subject):
             body = _MERGED_SUBJECT.sub("", subject)
             found.update(int(n) for n in re.findall(r"Refs #(\d+)", body))  # primary ticket only
+            # "fix(ui): thing (#ticket) (#pr)": the first of two trailing refs is the ticket.
+            pair = re.search(r"\(#(\d+)\)\s*$", body)
+            if pair:
+                found.add(int(pair.group(1)))
     return found
 
 
