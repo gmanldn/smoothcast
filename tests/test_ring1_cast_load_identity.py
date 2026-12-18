@@ -482,3 +482,16 @@ def test_mesh_source_transition_validates_inflight_bytes_before_delivery(monkeyp
         source.read(BLOCK_BYTES, 1)
     with pytest.raises(Cancelled):
         source.read(0, 1)
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_obsolete_hls_cleanup_preserves_new_generation_assets(monkeypatch, tmp_path, legacy):
+    from test_streamer_server_adoption import cleanup_fixture
+
+    session, killed, shared, replacement, retired = cleanup_fixture(
+        monkeypatch, tmp_path, legacy=legacy)
+    server = session.server
+    session.stop("TV", send_stop=False)
+    assert server not in killed
+    assert all(path.read_bytes() == b"fixture" for path in shared + replacement)
+    assert all(not path.exists() for path in retired)
