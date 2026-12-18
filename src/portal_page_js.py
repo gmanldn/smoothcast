@@ -426,7 +426,7 @@ function liveView(s){if(!s||String(s.state||"").toUpperCase()!=="EXTERNAL")retur
       (row.label==="Apple Music"&&/^https:\/\/music\.apple\.com\/[a-z]{2}\/album\/id[1-9][0-9]{0,15}\?i=[1-9][0-9]{0,15}$/.test(row.href));
     if(ok)links.push({label:row.label,href:row.href})}
   const details=str(s.media_details)||(x?str(x.details):""),size=str(s.media_size).slice(0,40);
-  const v={...s,external_view:true,external_app:app,external_art:sameOrigin?art:"",external_provenance:x?str(x.duration_provenance):"",
+  const v={...s,levels:null,external_view:true,external_app:app,external_art:sameOrigin?art:"",external_provenance:x?str(x.duration_provenance):"",
     active:true,preparing:false,title,receiver:receiver||s.receiver,media_kind:null,media_details:details.slice(0,480),media_size:size==="Size unavailable"?"":size,
     rich_metadata:rich,industry_links:links,can_preview:false,preview_id:null,cover_id:typeof s.cover_id==="string"?s.cover_id:null,cover_title:str(s.cover_title)||rawTitle,
     cover_year:s.cover_year||(rich&&rich.year)||(x&&Number.isInteger(x.year)&&x.year>=1920&&x.year<=2049?x.year:null)||null,queue_playing_id:null};
@@ -434,7 +434,7 @@ function liveView(s){if(!s||String(s.state||"").toUpperCase()!=="EXTERNAL")retur
   const paused=x.paused===true,duration=num(x.duration),position=num(x.position),volume=num(x.volume);
   const buffering=x.buffering===true||position===null,rate=num(x.rate);
   // A buffering receiver or unknown position never advances the displayed clock.
-  return {...v,state:paused?"PAUSED":buffering?"BUFFERING":"PLAYING",state_label:"External · "+(paused?"Paused":buffering?"Buffering":"Playing"),
+  return {...v,levels:!paused&&!x.buffering&&x.levels?.provenance==="sender_estimate"?x.levels:null,state:paused?"PAUSED":buffering?"BUFFERING":"PLAYING",state_label:"External · "+(paused?"Paused":buffering?"Buffering":"Playing"),
     cast_elapsed:num(x.cast_elapsed),manual_position_explicit:x.manual_position_explicit===true,
     source_position_known:x.source_position_known===true||x.source_position_known==null&&position!==null,
     catalogue_runtime:num(x.catalogue_runtime),duration_catalogue_estimate:x.duration_catalogue_estimate===true,
@@ -1723,7 +1723,7 @@ function renderLevels(levels){
   $("levelsL")?.classList.toggle("clipping",side("clip_l"));$("levelsR")?.classList.toggle("clipping",side("clip_r"));
   box.classList.toggle("clipping",!!(l&&l.clip));
   const db=v=>typeof v==="number"&&Number.isFinite(v)?(v<=floor?"silent":v.toFixed(0)+" dB"):"unavailable";
-  monitorText("levelsText",l?"Left "+db(l.l)+", right "+db(l.r)+((l.clip)?" · clipping":""):"Metering unavailable");
+  monitorText("levelsText",l?(l.provenance==="sender_estimate"?"Estimated source level · ":"")+"Left "+db(l.l)+", right "+db(l.r)+((l.clip)?" · clipping":""):"Metering unavailable");
 }
 
 // #2076: app name and same-origin artwork for an EXTERNAL cast; the poster keeps its title card otherwise.
