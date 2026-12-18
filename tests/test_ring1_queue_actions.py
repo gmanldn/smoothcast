@@ -1734,3 +1734,133 @@ def test_find_maximum_origin_fanout_bounds_peer_validation(monkeypatch, requeste
     assert cursor is None
     assert seen == [entry["content_key"] for entry in merged]
     assert len(seen) == len(set(seen))
+
+
+def test_mesh_search_saturation_does_not_accumulate_expired_work(monkeypatch):
+    import threading
+    import federated_search as fs
+    import replica_store as rs
+    import task_runtime
+
+    width = task_runtime.LIMITS["network"]
+    runtime = task_runtime.Runtime(limits={"network": width})
+    monkeypatch.setattr(task_runtime, "shared", lambda: runtime)
+    origins = {f"p{i:02d}": {"name": str(i), "state": "stale"}
+               for i in range(rs.MAX_ORIGINS)}
+    release = threading.Event()
+    entered = [threading.Event() for _ in range(width)]
+    fetched = []
+    local = {"content_key": "shared", "kind": "video", "title": "Film",
+             "sort_title": "film"}
+
+    def occupy(_scope, event):
+        event.set()
+        assert release.wait(10), "fixture failed to release worker"
+
+    def fetch(origin, _path, _params):
+        fetched.append(origin)
+        return 200, {"entries": [local]}
+
+    service = fs.FederatedSearch(lambda *_: [local], lambda *_: [],
+                                 lambda: origins, fetch, deadline=1)
+    try:
+        for event in entered:
+            runtime.submit("network", runtime.scope(), lambda scope, e=event: occupy(scope, e))
+        assert all(event.wait(2) for event in entered)
+        scope, queued = service._submit(list(origins), "film", 100, 5)
+        assert len(queued) == rs.MAX_ORIGINS
+        service._finish(scope, queued)
+        assert scope.cancelled
+        assert all(not future.done() for future in queued)
+        # Align sixteen independent callers while the worker pool is held.
+        # Each makes a snapshot and stream request, without adding any work.
+        from concurrent.futures import ThreadPoolExecutor
+        callers = threading.Barrier(16, timeout=5)
+
+        def client(_):
+            callers.wait()
+            page = service.search("film", 100)
+            assert page["partial"] and page["pending_origins"] == list(origins)
+            assert page["groups"][0]["items"][0]["id"] == "shared"
+            frames = list(service.stream("film", 100))
+            assert [kind for kind, _ in frames] == ["results", "done"]
+            assert frames[-1][1]["partial"]
+            assert frames[-1][1]["unavailable_origins"] == list(origins)
+
+        with ThreadPoolExecutor(max_workers=16) as clients:
+            list(clients.map(client, range(16)))
+        with runtime._lock:
+            assert len(runtime._futures) == width + rs.MAX_ORIGINS
+        assert not fetched and not service._active
+
+        # Completion callbacks release admission only after queued work has
+        # actually drained. No expired query may perform peer I/O.
+        settled = [threading.Event() for _ in queued]
+        for future, event in zip(queued, settled):
+            future.add_done_callback(lambda _, e=event: e.set())
+        release.set()
+        assert all(event.wait(2) for event in settled)
+        assert not fetched
+        recovered = service.search("film", 100)
+        assert not recovered["partial"] and not recovered["pending_origins"]
+        assert sorted(fetched) == sorted(origins)
+        item = recovered["groups"][0]["items"][0]
+        assert [copy["origin"] for copy in item["copies"]] == ["local", *sorted(origins)]
+        assert not service._active
+    finally:
+        release.set()
+        service.close()
+        assert runtime.shutdown(budget=5)
+
+
+def test_mesh_search_distinguishes_empty_peer_reply_from_unavailable_peer(monkeypatch):
+    import federated_search as fs
+    import task_runtime
+
+    runtime = task_runtime.Runtime(limits={"network": 2})
+    monkeypatch.setattr(task_runtime, "shared", lambda: runtime)
+    origins = {name: {"state": "stale"} for name in ("empty", "failed")}
+
+    def fetch(origin, _path, _params):
+        return (200, {"entries": []}) if origin == "empty" else (503, {})
+
+    service = fs.FederatedSearch(lambda *_: [], lambda *_: [], lambda: origins,
+                                 fetch, deadline=1)
+    try:
+        page = service.search("film")
+        assert page["partial"] and page["pending_origins"] == ["failed"]
+        events = list(service.stream("film"))
+        assert events[-1] == ("done", {"q": "film", "partial": True,
+                                      "unavailable_origins": ["failed"]})
+    finally:
+        service.close()
+        assert runtime.shutdown(budget=5)
+
+
+def test_mesh_search_terminal_feedback_distinguishes_incomplete_from_empty():
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js unavailable; Find terminal feedback unverified")
+    start = JS.index("  function renderMeshStatus(d,n,settled=false){")
+    source = JS[start:JS.index("  function stop(){searchGeneration++", start)]
+    harness = r"""
+const assert=require("node:assert/strict");
+const status={textContent:""},input={value:"film"};
+let availableOnly=false;
+"""
+    checks = r"""
+renderMeshStatus({pending_origins:["a","b"]},2);
+assert.match(status.textContent,/still checking 2 computers/);
+renderMeshStatus({partial:true,unavailable_origins:["a"]},2,true);
+assert.equal(status.textContent,"2 results. Incomplete search: 1 computer could not be checked. Try again.");
+renderMeshStatus({partial:true,unavailable_origins:["a","b"]},0,true);
+assert.match(status.textContent,/No matches from checked libraries. Incomplete search: 2 computers/);
+renderMeshStatus({partial:false,unavailable_origins:[]},0,true);
+assert.match(status.textContent,/No shared library matches/);
+assert.doesNotMatch(status.textContent,/Incomplete|checking/);
+console.log("ok");
+"""
+    result = subprocess.run([node, "-"], input=harness+source+checks,
+                            text=True, capture_output=True, check=False, timeout=15)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "ok"
