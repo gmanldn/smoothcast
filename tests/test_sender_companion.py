@@ -462,3 +462,44 @@ def test_optional_companion_source_sampling_of_synthetic_stereo(journey):
     expect(view.locator("#source")).to_be_visible()
     assert "levels" not in (room.model.snapshot() or {})
     assert tab.evaluate("!m.paused && !m.muted")
+
+
+@pytest.mark.parametrize("invalid", [None, "", "a" * 31, "q" * 32, "A" * 32,
+                                     "https://example.org/extension", "a" * 32 + "/?x=1", 123])
+def test_companion_store_link_fails_closed(monkeypatch, invalid):
+    monkeypatch.setattr(sender_companion_files, "WEB_STORE_ID", invalid)
+    assert portal_sender_http.store_url(invalid) is None
+    guide = portal_sender_http.page(host=False)
+    assert "Chrome Web Store listing is not available yet" in guide
+    assert "identify your media manually" in guide
+    assert "https://chromewebstore.google.com/detail/" not in guide
+    customer, developer = guide.split('<details id="companionDeveloper">', 1)
+    assert "Developer mode" not in customer and "Load unpacked" not in customer
+    assert "Developer and test installations only" in developer
+    assert "Developer mode" in developer and "Load unpacked" in developer
+
+
+def test_verified_companion_id_produces_only_the_official_install_link(monkeypatch):
+    extension_id = "abcdefghijklmnop" * 2
+    monkeypatch.setattr(sender_companion_files, "WEB_STORE_ID", extension_id)
+    guide = portal_sender_http.page(host=False)
+    url = "https://chromewebstore.google.com/detail/" + extension_id
+    assert portal_sender_http.store_url(extension_id) == url
+    assert f'href="{url}"' in guide
+    assert "Install SmoothCast Companion" in guide
+    assert "listing is not available yet" not in guide
+
+
+def test_customer_guide_keeps_developer_setup_collapsed(journey):
+    from playwright.sync_api import expect
+    page = journey.context.new_page() if hasattr(journey, "context") else journey.live.context.new_page()
+    try:
+        page.goto(journey.origin + "/companion")
+        expect(page.get_by_text("The Chrome Web Store listing is not available yet.", exact=False)).to_be_visible()
+        developer = page.locator("#companionDeveloper")
+        assert developer.get_attribute("open") is None
+        expect(developer.get_by_text("Load unpacked", exact=True)).to_be_hidden()
+        developer.locator("summary").click()
+        expect(developer.get_by_text("Load unpacked", exact=True)).to_be_visible()
+    finally:
+        page.close()

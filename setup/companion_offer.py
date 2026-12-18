@@ -1,10 +1,10 @@
 """Install-time question: set up the SmoothCast Companion browser extension? (#4241)
 
 Asked once per install on Linux, macOS and Windows, in the same first-launch
-slot as the other install choices. Stdlib only. Saying yes unpacks the
-extension into the user's SmoothCast data folder; a browser only accepts an
-extension its user adds, so the last step is theirs and the WebUI guide at
-/companion walks through it. Installs without a terminal get the same question
+slot as the other install choices. Stdlib only. The normal customer offer
+points to the WebUI guide at /companion, which knows the approved store
+listing's availability. Unpacking is an explicit engineering-only path.
+Installs without a terminal get the same question
 on the WebUI's first open (``sender_companion_files.OFFER_SCRIPT``).
 """
 from __future__ import annotations
@@ -52,7 +52,7 @@ def _record(root: Path, answer: str) -> None:
         pass  # asking again later is safe
 
 
-def offer(root: Path, *, ask=None, interactive=None, prepare=None) -> None:
+def offer(root: Path, *, ask=None, interactive=None, prepare=None, developer=False) -> None:
     """Explain and ask once per install; an unclear answer or a failure asks again later."""
     if interactive is None:
         interactive = bool(sys.stdin and sys.stdin.isatty())
@@ -72,13 +72,18 @@ def offer(root: Path, *, ask=None, interactive=None, prepare=None) -> None:
         return
     if answer not in ("", "y", "yes"):
         return
+    if not developer:
+        _record(root, "accepted")
+        say("SmoothCast: open /companion to check Chrome Web Store availability and setup.")
+        say("If the listing is not available yet, you can cast and identify media manually.")
+        return
     try:
         folder = (unpack if prepare is None else prepare)(root)
     except (OSError, ValueError, RuntimeError, IndexError, subprocess.SubprocessError) as exc:
         say(f"SmoothCast: Companion not prepared ({exc}). Open /companion in SmoothCast to add it later.")
         return
     _record(root, "accepted")
-    say("SmoothCast: the Companion is ready to add to your browser (Chrome, Edge or Brave):")
+    say("SmoothCast: developer/test installation only (Chrome, Edge or Brave):")
     say("  1. Open chrome://extensions and switch on Developer mode (top right).")
     say("  2. Press Load unpacked and choose this folder:")
     say(f"       {folder}")

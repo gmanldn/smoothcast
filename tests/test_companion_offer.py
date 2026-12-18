@@ -22,7 +22,7 @@ def _offer(root, answer, capsys, **kwargs):
         return where / "data" / "smoothcast-companion"
 
     companion_offer.offer(root, ask=ask, prepare=kwargs.pop("prepare", prepare),
-                          interactive=kwargs.pop("interactive", True))
+                          interactive=kwargs.pop("interactive", True), developer=kwargs.pop("developer", True))
     return asked, prepared, capsys.readouterr().err
 
 
@@ -80,3 +80,14 @@ def test_installer_and_web_page_share_one_answer_file(tmp_path):
     assert sender_companion_files.offer_pending(tmp_path)
     (tmp_path / companion_offer.CHOICE).write_text("declined\n")
     assert not sender_companion_files.offer_pending(tmp_path)
+
+
+def test_customer_offer_never_unpacks_or_recommends_developer_mode(tmp_path, capsys):
+    def forbidden(_root):
+        raise AssertionError("customer setup must not unpack an extension")
+
+    asked, prepared, text = _offer(tmp_path, "yes", capsys, developer=False, prepare=forbidden)
+    assert asked and not prepared
+    assert "Chrome Web Store availability" in text and "identify media manually" in text
+    assert "Developer mode" not in text and "Load unpacked" not in text
+    assert (tmp_path / companion_offer.CHOICE).read_text().strip() == "accepted"
