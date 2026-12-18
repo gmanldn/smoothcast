@@ -44,7 +44,11 @@ and its installation behaviour are unchanged by this preparation.
   Until then, no invented ID or store URL; the developer setup remains a
   separate path and manual metadata fallback remains available.
 
-Still required: privacy policy and accurate disclosures, listing materials,
+See [the draft privacy policy and disclosure checklist](COMPANION_PRIVACY_DRAFT.md)
+for the current data-flow review (#8030). It needs owner review, contact details
+and a publicly accessible policy URL before submission.
+
+Still required: approved and published privacy policy, listing materials,
 customer install UX, release-version ratchet against the actual store,
 compatibility and update/rollback verification, and approved publication.
 Developer registration is an external blocker only for the publishing step.
