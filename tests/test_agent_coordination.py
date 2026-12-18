@@ -554,9 +554,13 @@ def test_confirmed_claim_survives_advisory_label_failure(monkeypatch):
     assert agent.cmd_claim(agent.build_parser().parse_args(["claim", "584"])) == 0
 
 
-def test_release_confirmation_prevents_false_advisory_cleanup(monkeypatch):
+def test_release_confirmation_prevents_false_advisory_cleanup(monkeypatch, tmp_path):
     """When GitHub's comment read lags, keep advisory labels until visible."""
     posted = []
+    release_log = tmp_path / "release-times.json"
+    monkeypatch.setattr(agent, "_release_log", lambda: release_log)
+    monkeypatch.setattr(agent, "_local_lease_table", lambda: None)
+    monkeypatch.setattr(agent.time, "time", lambda: NOW.timestamp())
 
     def fake_gh(*args):
         if args[:2] == ("-X", "POST") and args[2].endswith("/comments"):
@@ -573,6 +577,8 @@ def test_release_confirmation_prevents_false_advisory_cleanup(monkeypatch):
         AssertionError("must never delete labels before release is visible")))
     agent.release(584, "finish.")
     assert len(posted) == 1
+    import json
+    assert json.loads(release_log.read_text(encoding="utf-8")) == {"584": NOW.timestamp()}
 
     monkeypatch.setattr(agent, "gh", lambda *args: {})
     import pytest
