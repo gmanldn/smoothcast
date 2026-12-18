@@ -1197,3 +1197,72 @@ const reply={ok:true,json:async()=>({ok:true,status:"have",tier:"cache",key:KEY}
                             text=True, capture_output=True, check=False, timeout=15)
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "ok"
+
+
+def test_quick_cast_warms_local_identity_before_confirmation_and_reuses_only_matching_file():
+    """Drive the actual target branch and admission with deferred local/remote work."""
+    from portal_page_upload_js import JS as upload
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js unavailable; quick cast warm path unverified")
+    probe = upload[upload.index("const SC_PROBE_BUDGET_MS="):
+                   upload.index("// Redeem through the authorised")]
+    start = upload.index("function warmQuickCastIdentity(")
+    prepare = upload[start:upload.index("async function matchesPendingFile(", start)]
+    start = upload.index('const queueIntent=pendingUpload?.queueOnly??$("uploadQueue").checked;')
+    target = upload[start:upload.index("batchFiles=selected;", start)]
+    harness = r"""
+const assert=require("node:assert/strict"),KEY="qh:"+"a".repeat(32);
+const MAX_UPLOAD_CHUNK_BYTES=8*1024*1024, file={name:"film.mkv",size:1000};
+let csrf="token",session="token",cancelUpload=false,clientHeaders={},pendingUpload=null;
+let selected=[file],quickCastFlow=true,batchCastTarget=null,batchCastTargetName=null,quickCastTarget="";
+const json={},queueBox={checked:false},$=()=>queueBox;
+let events=[],targetResolve,agreeResolve,fpResolve,hashResolve,fetchCount=0;
+const lengthFor=()=>Promise.resolve(42);
+const firstChunkHash=f=>{events.push(["fingerprint",f]);return new Promise(r=>{fpResolve=r})};
+const scQuickKey=(f,opts)=>{events.push(["hash",f,opts.timeoutMs]);return new Promise(r=>{hashResolve=r})};
+function monitorText(){} function showError(){}
+function uploadRequest(method,path){assert.equal(path,"/api/uploads/target");events.push(["target"]);return new Promise(r=>{targetResolve=r})}
+function askCast(receiver){events.push(["confirm",receiver]);return new Promise(r=>{agreeResolve=r})}
+async function fetch(url){fetchCount++;assert.equal(url,"/api/uploads/probe");return {ok:true,json:async()=>({status:"have",tier:"cache",key:KEY})}}
+const flush=async()=>{for(let n=0;n<8;n++)await Promise.resolve()};
+const receiver={receiver:"TV",target_id:"a".repeat(64),active:false};
+"""
+    checks = r"""
+(async()=>{
+  const confirming=targetStage();
+  assert.deepEqual(events,[["fingerprint",file],["hash",file,1500],["target"]]);
+  fpResolve("fp");hashResolve(KEY);targetResolve(receiver);await flush();
+  assert.equal(events.at(-1)[0],"confirm");assert.equal(fetchCount,0);
+  agreeResolve(true);const warm=await confirming;
+  assert.equal(batchCastTarget,receiver.target_id);
+  assert.deepEqual(await prepareUploadAdmission(file,session,true,warm),
+    {fingerprint:"fp",hit:{tier:"cache",key:KEY},duration:42});
+  assert.equal(events.filter(e=>e[0]==="fingerprint"||e[0]==="hash").length,2);
+  assert.equal(fetchCount,1);
+  // A different File or session cannot use the previous local result.
+  const other={...file};
+  const changed=prepareUploadAdmission(other,session,true,warm);
+  fpResolve("other");hashResolve(KEY);assert.equal((await changed).fingerprint,"other");
+  csrf=session="new";const changedSession=prepareUploadAdmission(file,session,true,warm);
+  fpResolve("new");hashResolve(KEY);assert.equal((await changedSession).fingerprint,"new");
+  const before=fetchCount;
+  const declined=targetStage();fpResolve("discarded");hashResolve(KEY);
+  targetResolve(receiver);await flush();agreeResolve(false);assert.equal(await declined,undefined);
+  assert.equal(queueBox.checked,true);assert.equal(fetchCount,before);
+  queueBox.checked=false;
+  const stale=targetStage();fpResolve("stale");hashResolve(KEY);
+  targetResolve(receiver);await flush();csrf="replaced";agreeResolve(true);
+  assert.equal(await stale,undefined);assert.equal(fetchCount,before);
+  // Ordinary queue additions do not pre-read a cast identity or resolve a TV.
+  session=csrf;queueBox.checked=true;const count=events.length;
+  assert.equal(await targetStage(),null);assert.equal(events.length,count);
+  console.log("ok");
+})().catch(e=>{console.error(e);process.exitCode=1});
+"""
+    stage = "async function targetStage(){let warmIdentity=null;\n" + target + "\nreturn warmIdentity;}\n"
+    result = subprocess.run([node, "-"], input=harness + probe + prepare + stage + checks,
+                            text=True, capture_output=True, check=False, timeout=15)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "ok"
