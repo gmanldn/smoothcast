@@ -26,3 +26,7 @@ def test_no_landed_tickets_changes_nothing():
 
 def test_ticket_then_pr_trailing_pair_names_the_ticket():
     assert td.landed_numbers(["fix(ui): Media, Automatically (#7619) (#7620)"]) == {7619}
+
+
+def test_awaiting_verification_tickets_are_excluded_from_next():
+    assert "awaiting-verification" in td.SKIP_LABELS

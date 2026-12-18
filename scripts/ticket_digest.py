@@ -42,7 +42,8 @@ PRIORITY_RE = re.compile(r"^\[(P[0-2])\]")
 LEGACY_RE = re.compile(r"\[(SC-\d{3})\]")
 DISPLAY_PREFIX_RE = re.compile(r"^\[P[0-2]\](?:\[SC-\d{3}\])?\s*")
 PRIORITY_RANK = {"P0": 0, "P1": 1, "P2": 2, "P3": 3}
-SKIP_LABELS = {"epic", "icebox", "needs-human", "in-flight", "needs-split", "verify-close"}
+SKIP_LABELS = {"epic", "icebox", "needs-human", "in-flight", "needs-split", "verify-close",
+               "awaiting-verification"}
 LIST_FIELDS = "number,title,state,labels,assignees,updatedAt,url"
 VIEW_FIELDS = "number,title,state,labels,assignees,updatedAt,url,body"
 # Cold-start history budget (#1749). A fresh session needs the newest durable
