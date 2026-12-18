@@ -3901,7 +3901,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     // Keep its controls (including acquisition request IDs) until fresh
     // results arrive. Never reuse results across a session change.
     if(event?.type==="sc-find-submit"&&csrf&&csrf===shownSession&&input.value.trim()===shownQuery)return;
-    panel.hidden=true;forget();
+    panel.hidden=true;forget();kindBox.hidden=true;closeKindMenu(false);
   }
   function request(){
     const q=input.value.trim(),session=csrf;
@@ -4045,6 +4045,40 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       .filter(([id])=>unavailable.includes(id)).map(([,name])=>name);
     return names.length?"Incomplete search: "+names.join(" and ")+" unavailable. Other sources may have more results.":"";
   }
+  // #8070: identified-kind chip + change menu; the override lives in page memory only (session).
+  const kindNames={show:"TV show",film:"Film",music:"Music",book:"Book",unknown:"Not sure"};
+  let kindOverride="";
+  const kindBox=document.createElement("div"),kindChip=document.createElement("button"),kindMenu=document.createElement("div");
+  kindBox.className="find-kind";kindBox.hidden=true;
+  kindChip.type="button";kindChip.className="tiny secondary find-kind-chip";kindChip.setAttribute("aria-haspopup","true");kindChip.setAttribute("aria-expanded","false");
+  kindMenu.className="find-kind-menu";kindMenu.hidden=true;kindMenu.setAttribute("role","group");kindMenu.setAttribute("aria-label","Change what this search is for");
+  for(const [value,name] of [["","Detect automatically"],["show","TV show"],["film","Film"],["music","Music"],["book","Book"]]){
+    const item=document.createElement("button");item.type="button";item.className="tiny secondary";item.dataset.kind=value;item.textContent=name;
+    item.addEventListener("click",()=>{kindOverride=value;closeKindMenu(true);if(input.value.trim())request()});
+    kindMenu.append(item);
+  }
+  function closeKindMenu(refocus){kindMenu.hidden=true;kindChip.setAttribute("aria-expanded","false");if(refocus)kindChip.focus()}
+  kindChip.addEventListener("click",()=>{
+    const open=kindMenu.hidden;kindMenu.hidden=!open;kindChip.setAttribute("aria-expanded",String(open));
+    if(open)(kindMenu.querySelector("[aria-pressed=true]")||kindMenu.firstElementChild).focus();
+  });
+  kindBox.addEventListener("keydown",event=>{
+    if(event.key==="Escape"&&!kindMenu.hidden){event.preventDefault();closeKindMenu(true);return}
+    if((event.key==="ArrowDown"||event.key==="ArrowUp")&&!kindMenu.hidden){
+      const items=[...kindMenu.children],at=items.indexOf(document.activeElement);
+      if(at<0)return;event.preventDefault();items[(at+(event.key==="ArrowDown"?1:items.length-1))%items.length].focus();
+    }
+  });
+  kindBox.append(kindChip,kindMenu);status.after(kindBox);
+  function showKind(classification){
+    const c=classification&&typeof classification==="object"?classification:null;
+    if(!c){kindBox.hidden=true;return}
+    const key=Object.prototype.hasOwnProperty.call(kindNames,c.kind)?c.kind:"unknown",name=kindNames[key];
+    kindChip.textContent=name;kindChip.title=typeof c.reason==="string"?c.reason:"";
+    kindChip.setAttribute("aria-label","Identified as "+name+(kindOverride?" (set by you)":"")+". Change kind.");
+    for(const item of kindMenu.children)item.setAttribute("aria-pressed",String(item.dataset.kind===kindOverride));
+    kindBox.hidden=false;
+  }
   async function drain(){
     if(busy||!pending)return;
     const job=pending;pending=null;busy=true;
@@ -4053,8 +4087,9 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       if(!current())return;
       searchNote="Searching trusted open-media sources…";
       applyKind();
-      const response=await post("/api/search/magnets",{q:job.q});
+      const response=await post("/api/search/magnets",kindOverride?{q:job.q,kind:kindOverride}:{q:job.q});
       if(!current())return;
+      showKind(response.classification);
       const seedRank=r=>Number.isSafeInteger(r.seeders)&&r.seeders>=0&&r.seeders_observed_at?r.seeders:-1;
       const results=(Array.isArray(response.results)?response.results.slice(0,8):[]).map((r,i)=>[r,i]).sort((a,b)=>(a[0]&&b[0]?seedRank(b[0])-seedRank(a[0]):0)||a[1]-b[1]).map(x=>x[0]);
       const active=document.activeElement,hadFocus=Boolean(active&&out.contains(active));
