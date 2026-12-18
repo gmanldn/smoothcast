@@ -94,6 +94,7 @@ const batchFiles=[{name:"cached.mkv",size:5000},{name:"fresh.mkv",size:6000},
                   {name:"failed-redeem.mkv",size:7000}];
 const batchCastTarget=null,json={};
 let state;
+const mp4BoxesWithin=async()=>null;
 async function prepareUploadAdmission(file){events.push(["probe",file.name]);return {fingerprint:"fp",duration:20,hit:file.name==="fresh.mkv"?null:{tier:"library",key:file.name}}}
 async function redeemAlreadyHave(hit){events.push(["redeem",hit.key]);return hit.key==="cached.mkv"}
 async function discardUpload(){throw Error("unexpected cancellation")}
