@@ -140,7 +140,18 @@ def _entry(old: object) -> dict:
             "sources": sources, "uses": _int(old.get("uses")),
             "last_use": _num(old.get("last_use")), "last_success": _num(old.get("last_success")),
             "last_failure": _num(old.get("last_failure")),
-            "failures": _int(old.get("failures"), MAX_FAILURES)}
+            "failures": _int(old.get("failures"), MAX_FAILURES),
+            "probed": _num(old.get("probed")), "probe_ok": old.get("probe_ok") is True,
+            "probe_peers": _int(old.get("probe_peers")), "probe_ms": _int(old.get("probe_ms"), 10**6)}
+
+
+def health(entry: dict, now: float) -> str:
+    """``returning`` peers, ``responding`` without peers, ``silent`` or ``unchecked``."""
+    if not entry["probed"] or now - entry["probed"] > STALE_SECONDS:
+        return "unchecked"
+    if not entry["probe_ok"]:
+        return "silent"
+    return "returning" if entry["probe_peers"] else "responding"
 
 
 def score(entry: dict, now: float) -> float:
@@ -228,9 +239,33 @@ class Book:
                     result.append(url)
         return result[:max(limit, len(owner))]
 
+    def chosen_sources(self, data: dict | None = None) -> tuple[str, ...]:
+        """Published lists the host has not switched off (all of them by default)."""
+        off = (data if data is not None else self.store.read()).get("sources_off")
+        off = off if isinstance(off, list) else []
+        return tuple(name for name in SOURCES if name not in off)
+
+    def set_sources(self, choice: object) -> bool:
+        """Persist which published lists to harvest; the cached rows stay until they age out."""
+        if (not isinstance(choice, dict) or not choice or set(choice) - set(SOURCES)
+                or any(type(v) is not bool for v in choice.values())):
+            raise ValueError("Choose tracker lists from the published list names, on or off.")
+        def update(data):
+            off = {n for n in SOURCES if n not in self.chosen_sources(data)}
+            for name, on in choice.items():
+                (off.discard if on else off.add)(name)
+            if len(off) == len(SOURCES):
+                raise ValueError("Keep at least one published tracker list on.")
+            data["sources_off"] = sorted(off)
+        return self.store.update(update)
+
     def due_sources(self) -> tuple[str, ...]:
         """Only retry failed feeds early; a healthy feed keeps its daily cadence."""
         data = self.store.read()
+        chosen = self.chosen_sources(data)
+        return tuple(n for n in self._due_all(data) if n in chosen)
+
+    def _due_all(self, data: dict) -> tuple[str, ...]:
         now = self.clock()
         history = data.get("feed_refresh")
         if not isinstance(history, dict):
@@ -327,6 +362,27 @@ class Book:
 
         self.store.update(update)
 
+    def record_probe(self, url: str, *, ok: bool, peers: int = 0, millis: int = 0) -> None:
+        """Remember an active check: did it answer, and did the answer name any peers?"""
+        now = self.clock()
+
+        def update(data):
+            rows = self._rows(data)
+            if url in rows:
+                rows[url].update(probed=now, probe_ok=bool(ok), probe_ms=_int(millis, 10**6),
+                                 probe_peers=_int(peers) if ok else 0)
+                data["trackers"] = rows
+
+        self.store.update(update)
+
+    def due_for_probe(self, limit: int = 8, *, every: float = 6 * 3600) -> list[str]:
+        """Least recently probed first; a tracker in back-off is left alone."""
+        now = self.clock()
+        rows = self._rows(self.store.read())
+        stale = [(row["probed"], u) for u, row in rows.items()
+                 if now - row["probed"] >= every and self.ready(row, now)]
+        return [u for _, u in sorted(stale)[:limit]]
+
     def record_failure(self, url: str) -> None:
         now = self.clock()
 
@@ -346,19 +402,29 @@ class Book:
         now = self.clock()
         ranked = [(u, round(score(row, now), 2)) for u, row in
                   sorted(rows.items(), key=lambda kv: (-score(kv[1], now), kv[0]))][:MAX_BOOK]
-        return {"enabled": data.get("enabled", True) is True, "count": len(ranked),
+        feeds = data.get("feed_refresh") if isinstance(data.get("feed_refresh"), dict) else {}
+        chosen = self.chosen_sources(data)
+        lists = [{"name": n, "on": n in chosen, "url": SOURCES[n][0],
+                  "last_attempt": _num(feeds.get(n, {}).get("attempt")) if isinstance(feeds.get(n), dict) else 0.0,
+                  "ok": feeds[n].get("ok") is True if isinstance(feeds.get(n), dict) else None}
+                 for n in SOURCES]
+        return {"enabled": data.get("enabled", True) is True, "count": len(ranked), "lists": lists,
                 "capacity": MAX_BOOK, "active_limit": MAX_ACTIVE,
                 "last_refresh": _num(data.get("last_success")),
                 "top": [{"url": u, "score": s} for u, s in ranked[:10]],
+                "returning": sum(health(rows[u], now) == "returning" for u, _ in ranked if u in rows),
                 "entries": [{"url": u, "score": s, "ready": self.ready(rows[u], now),
-                             "last_seen": rows[u]["last_seen"]}
+                             "last_seen": rows[u]["last_seen"], "health": health(rows[u], now),
+                             "peers": rows[u]["probe_peers"], "probe_ms": rows[u]["probe_ms"],
+                             "probed": rows[u]["probed"]}
                             for u, s in ranked[:MAX_BOOK] if u in rows]}
 
 
 def refresh(fetch, book: Book | None = None, *, sources=None) -> int:
     """Fetch selected reviewed feeds (all by default) and retain last-good data."""
     book = book or Book()
-    selected = tuple(name for name in SOURCES if sources is None or name in sources)
+    chosen = book.chosen_sources()
+    selected = tuple(name for name in SOURCES if name in chosen and (sources is None or name in sources))
     lists: dict[str, list[str]] = {}
     for name in selected:
         url, _weight = SOURCES[name]

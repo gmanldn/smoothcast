@@ -26,6 +26,7 @@ def panel_html() -> str:
 <textarea id="magnetSettingTrackers" rows="5" maxlength="8224" spellcheck="false"></textarea></details>
 <p class="field-hint">HTTPS is preferred. UDP requires an explicit port. Each tracker learns your IP and selected infohash. Private addresses, credentials and URL parameters are rejected by the host.</p>
 <label class="host-setting"><strong>Use the managed tracker list</strong><input id="magnetSettingHarvested" type="checkbox"><span id="magnetBookStatus" class="field-hint"></span></label>
+<fieldset class="host-setting"><legend><strong>Published tracker lists to harvest</strong></legend><div id="magnetListRows"></div><span class="field-hint">Lists are cached and refreshed daily. Keep at least one on.</span></fieldset>
 <details><summary id="magnetManagedSummary">Managed tracker directory</summary><ul id="magnetManagedRows" aria-label="Managed trackers by priority"></ul></details>
 </div>
 <div class="queue-actions"><button type="submit" id="magnetSettingsSave">Save magnet settings</button><button type="button" class="secondary" id="magnetSettingsDefaults">Restore defaults</button><button type="button" class="secondary" id="magnetSettingsRefresh">Refresh provider health</button></div>
@@ -100,9 +101,25 @@ function renderManagedTrackers(book){
   for(const entry of (book.entries||book.top||[]).slice(0,100)){
     const row=document.createElement("li");row.className="tracker-row";
     const name=document.createElement("span");name.className="tracker-url";name.textContent=entry.url;
-    const state=document.createElement("span");state.className="field-hint";state.textContent=(entry.ready===false?"Cooling down":"Eligible to try")+" · Priority "+entry.score;
+    const seen={returning:"Returning peers",responding:"Responding",silent:"Not answering"}[entry.health]||"Not yet checked";
+    const state=document.createElement("span");state.className="field-hint";state.textContent=(entry.ready===false?"Cooling down":"Eligible to try")+" · "+seen+" · Priority "+entry.score;
     row.append(name,state);list.append(row);
   }
+}
+function renderTrackerLists(book){
+  const box=$("magnetListRows");box.textContent="";
+  for(const feed of book.lists||[]){
+    const label=document.createElement("label");label.className="host-setting";
+    const input=document.createElement("input");input.type="checkbox";input.checked=feed.on===true;input.dataset.list=feed.name;
+    const title=document.createElement("span");title.textContent=feed.name.replace(/-/g," ");
+    const note=document.createElement("span");note.className="field-hint";
+    note.textContent=feed.last_attempt?(feed.ok?"Fetched ":"Last try failed ")+new Date(feed.last_attempt*1000).toLocaleString():"Not fetched yet";
+    label.append(input,title,note);box.append(label);
+  }
+}
+function trackerListChoice(){
+  const choice={};for(const input of $("magnetListRows").querySelectorAll("input[data-list]"))choice[input.dataset.list]=input.checked;
+  return choice;
 }
 function renderMagnetSettings(data){
   const policy=data.policy,health=data.health||{};
@@ -114,7 +131,7 @@ function renderMagnetSettings(data){
   $("magnetSettingLimit").value=String(policy.result_limit);
   if(Number.isSafeInteger(data.tracker_limit)&&data.tracker_limit>0)magnetTrackerLimit=data.tracker_limit;
   setTrackerDraft(policy.trackers);
-  if(data.tracker_book){$("magnetSettingHarvested").checked=data.tracker_book.enabled;renderManagedTrackers(data.tracker_book)}
+  if(data.tracker_book){$("magnetSettingHarvested").checked=data.tracker_book.enabled;renderManagedTrackers(data.tracker_book);renderTrackerLists(data.tracker_book)}
   renderMagnetHealth(health);
 }
 function renderMagnetHealth(health){
@@ -165,11 +182,14 @@ $("magnetSettingsForm").addEventListener("submit",async event=>{
   if(save.disabled)return;
   const merged=mergeTrackerDraft([],trackerDraft(),magnetTrackerLimit);
   if(merged.error){status.textContent=merged.error;return}
+  const lists=trackerListChoice();
+  if(Object.keys(lists).length&&!Object.values(lists).some(Boolean)){status.textContent="Keep at least one published tracker list on.";return}
   magnetSettingsUsable(false);status.textContent="Saving magnet settings…";
   const policy={archive:$("magnetSettingArchive").checked,webtorrent:$("magnetSettingWebtorrent").checked,
     dht:$("magnetSettingDht").checked,result_limit:Number($("magnetSettingLimit").value),
     trackers:merged.entries,
     use_harvested_trackers:$("magnetSettingHarvested").checked};
+  if(Object.keys(lists).length)policy.tracker_lists=lists;
   try{
     const data=await post("/api/settings/magnets",policy);
     if(session===csrf&&lastRoom?.can_rename===true){renderMagnetSettings(data);$("magnetTrackerFeedback").textContent="";status.textContent="Saved. Applies to new searches and acquisitions on this computer."}
