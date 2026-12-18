@@ -3649,7 +3649,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     });
     const a=document.createElement("div");a.className="queue-actions";a.append(play,add);li.append(a);return li;
   }
-  function render(d){
+  function render(d,settled=false){
     out.replaceChildren();let n=0;
     for(const g of d.groups||[]){
       const h=document.createElement("h3");h.textContent=LABELS[g.type]||g.type;
@@ -3659,7 +3659,19 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
         ul.append(item(it,g.type));n++}
       if(ul.children.length)out.append(h,ul);
     }
+    renderedCount=n;renderedPending=(d.pending_origins||[]).length;
+    renderMeshStatus(d,n,settled);
+  }
+  let renderedCount=0,renderedPending=0;
+  function renderMeshStatus(d,n,settled=false){
     const pending=(d.pending_origins||[]).length;
+    const incomplete=settled&&Boolean(d.partial||pending);
+    if(incomplete){
+      const count=Array.isArray(d.unavailable_origins)?d.unavailable_origins.length:pending;
+      const prefix=n?n+(n===1?" result. ":" results. "):"No matches from checked libraries. ";
+      status.textContent=prefix+"Incomplete search: "+(count?count+(count===1?" computer":" computers")+" could not be checked. ":"some libraries could not be checked. ")+"Try again.";
+      return;
+    }
     status.textContent=n?n+(n===1?" result":" results")+(pending?" - still checking "+pending+(pending===1?" computer":" computers"):""):
       (pending?"Still checking "+pending+(pending===1?" computer":" computers")+"…":availableOnly?"No currently available matches. Turn off Available now to see offline media.":input.value.trim()?"No shared library matches "+JSON.stringify(input.value.trim())+". Try another title or search YouTube.":"No shared media matches this filter.");
   }
@@ -3674,18 +3686,26 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     if(!typed&&!kind){out.replaceChildren();status.textContent=availableOnly?"Choose a media type or enter a search term to filter available media.":"";return}
     const q=(typed+(kind?" kind:"+kind:"")).trim();
     const url="/api/search"+(typeof EventSource==="function"?"/stream":"")+"?q="+encodeURIComponent(q);
+    renderedCount=0;renderedPending=0;
     out.replaceChildren();status.textContent="Searching shared libraries…";
     if(typeof EventSource==="function"){
       const stream=new EventSource(url);source=stream;
       const accept=e=>{if(!current()||source!==stream)return;try{render(JSON.parse(e.data))}catch(_){status.textContent="Search update could not be read.";stop()}};
       stream.addEventListener("results",accept);
       stream.addEventListener("more",accept);
-      stream.addEventListener("done",()=>{if(current()&&source===stream){stop()}});
+      stream.addEventListener("done",e=>{
+        if(!current()||source!==stream)return;
+        try{
+          const d=JSON.parse(e.data);
+          renderMeshStatus(typeof d.partial==="boolean"?d:{partial:Boolean(renderedPending),pending_origins:Array(renderedPending)},renderedCount,true);
+        }catch(_){status.textContent="Search completion could not be read. Try again."}
+        stop();
+      });
       stream.onerror=()=>{if(current()&&source===stream){status.textContent="Search connection interrupted. Change the query or filter to retry.";stop()}};
       return;
     }
     const request=new AbortController();controller=request;
-    try{const r=await fetch(url,{credentials:"same-origin",signal:request.signal});const d=await r.json();if(!current()||request.signal.aborted)return;if(!r.ok)throw Error(d.error||"Search failed");render(d)}
+    try{const r=await fetch(url,{credentials:"same-origin",signal:request.signal});const d=await r.json();if(!current()||request.signal.aborted)return;if(!r.ok)throw Error(d.error||"Search failed");render(d,true)}
     catch(err){if(current()&&err.name!=="AbortError"){status.textContent=err.message}}
     finally{if(controller===request)controller=null}
   }
