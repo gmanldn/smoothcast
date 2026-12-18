@@ -185,3 +185,63 @@ def test_bootstrap_survives_failed_refresh_and_yields_to_fresh_evidence(tmp_path
     now[0] += tb.STALE_SECONDS + 1
     b.ingest({"newtrackon-stable": [fresh]})
     assert b.ordered() == [fresh]
+
+
+def test_ngosang_primary_success_does_not_contact_mirrors(tmp_path):
+    b = book(tmp_path, [1000.0])
+    calls = []
+
+    def fetch(url, limit):
+        calls.append(url)
+        assert limit == tb.MAX_LIST_BYTES
+        return b"https://tracker.example.org/announce"
+
+    assert tb.refresh(fetch, b, sources=("ngosang-best",)) == 1
+    assert calls == [tb.SOURCES["ngosang-best"][0]]
+
+
+def test_ngosang_mirrors_fail_over_without_extra_source_votes(tmp_path):
+    now = [1000.0]
+    b = book(tmp_path, now)
+    calls = []
+
+    def fetch(url, limit):
+        calls.append(url)
+        if len(calls) == 1:
+            return b"\xff"
+        if len(calls) == 2:
+            return b"x" * (limit + 1)
+        return b"https://tracker.example.org/announce\nhttps://tracker.example.org/announce"
+
+    assert tb.refresh(fetch, b, sources=("ngosang-all",)) == 1
+    assert calls == [
+        tb.SOURCES["ngosang-all"][0],
+        "https://ngosang.github.io/trackerslist/trackers_all.txt",
+        "https://cdn.jsdelivr.net/gh/ngosang/trackerslist@master/trackers_all.txt",
+    ]
+    restored = book(tmp_path, now)
+    rows = restored.store.read()["trackers"]
+    assert rows["https://tracker.example.org/announce"]["sources"] == {"ngosang-all": now[0]}
+    assert "ngosang-all" not in restored.due_sources()
+
+
+def test_ngosang_total_outage_keeps_last_good_book(tmp_path):
+    now = [1000.0]
+    b = book(tmp_path, now)
+    assert tb.refresh(lambda *_: b"https://tracker.example.org/announce", b,
+                      sources=("ngosang-best",)) == 1
+    before = b.store.read()["trackers"]
+    now[0] += tb.REFRESH_SECONDS
+    calls = []
+
+    def fetch(url, limit):
+        calls.append(url)
+        return b"http://127.0.0.1/announce"
+
+    assert tb.refresh(fetch, b, sources=("ngosang-best",)) == -1
+    assert len(calls) == 3
+    restored = book(tmp_path, now)
+    assert restored.store.read()["trackers"] == before
+    assert "ngosang-best" not in restored.due_sources()
+    now[0] += tb.RETRY_SECONDS
+    assert "ngosang-best" in restored.due_sources()
