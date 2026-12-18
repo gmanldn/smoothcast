@@ -34,15 +34,16 @@ def identity(value: object) -> bytes | None:
 class Catalogue:
     """Local storage foundation, called only by authorised catalogue workers."""
 
-    def __init__(self, path: Path, *, clock=time.time):
+    def __init__(self, path: Path, *, clock=time.time, timeout=2.0):
         self.path = path
         self.clock = clock
+        self.timeout = timeout
 
     def _connect(self):
         ensure_private_directory(self.path.parent)
         if self.path.is_symlink():
             raise OSError("Catalogue path must not be a symlink")
-        db = sqlite3.connect(self.path, timeout=2)
+        db = sqlite3.connect(self.path, timeout=self.timeout)
         try:
             db.execute("""CREATE TABLE IF NOT EXISTS observations (
                 infohash BLOB NOT NULL, provider TEXT NOT NULL,
@@ -250,6 +251,26 @@ def enqueue_observations(provider: str, rows) -> bool:
         return False
     future.add_done_callback(settled)
     return True
+
+
+def commit_observations(provider: str, rows) -> bool:
+    """Commit on the discovery worker before returning success, not on the UI thread.
+
+    Bound SQLite lock waits; a failed commit is not an acknowledgement. Live
+    discovery remains available even if catalogue persistence is unavailable.
+    """
+    if provider not in _PROVIDERS or not rows:
+        return False
+    try:
+        catalogue = Catalogue(paths.state_dir() / "magnet-catalogue" / "catalogue.sqlite",
+                              timeout=0.15)
+        if catalogue.observe(provider, rows):
+            return True
+        return False
+    except (OSError, sqlite3.Error):
+        error_log.log_throttled("magnet-catalogue-write", "Magnet catalogue persistence unavailable",
+                                code="magnet_catalogue_write")
+        return False
 
 
 def cached_results(text: str, policy: dict) -> list[dict]:
