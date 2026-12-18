@@ -480,7 +480,8 @@ def test_tracker_refresh_admission_survives_runtime_settlement(monkeypatch):
         enabled = [outcome != "disabled"]
         future = Future()
         jobs, refreshed = [], []
-        book = SimpleNamespace(enabled=lambda: enabled[0], due=lambda: True)
+        book = SimpleNamespace(enabled=lambda: enabled[0], due=lambda: True,
+                               due_sources=lambda: ("fixture",))
 
         def submit(lane, scope, work):
             assert lane == "network"
@@ -495,7 +496,7 @@ def test_tracker_refresh_admission_survives_runtime_settlement(monkeypatch):
             mp.setattr(tb, "_REFRESH_LOCK", guard)
             mp.setattr(task_runtime, "shared", lambda: SimpleNamespace(
                 scope=lambda **kw: object(), submit=submit))
-            mp.setattr(tb, "refresh", lambda fetch, book: refreshed.append(book))
+            mp.setattr(tb, "refresh", lambda fetch, book, **kwargs: refreshed.append(book))
             fetch = lambda *_: b""
             if outcome == "submit_error":
                 with pytest.raises(RuntimeError, match="executor closed"):
@@ -522,3 +523,73 @@ def test_tracker_refresh_admission_survives_runtime_settlement(monkeypatch):
             assert refreshed == ([book] if outcome == "completed" else [])
             if outcome == "disabled":
                 assert not jobs
+
+
+def test_tracker_feed_retry_is_independent_and_survives_restart(tmp_path, monkeypatch):
+    from concurrent.futures import Future
+    from types import SimpleNamespace
+
+    import task_runtime
+    import tracker_book as tb
+
+    now = [2 * tb.REFRESH_SECONDS]
+    path = tmp_path / "book.json"
+    failed = "newtrackon-stable"
+    calls = []
+    available = [False]
+    by_url = {url: name for name, (url, _) in tb.SOURCES.items()}
+
+    def fetch(url, limit):
+        name = by_url[url]
+        calls.append(name)
+        if name == failed and not available[0]:
+            raise OSError("fixture failure")
+        return ("https://" + name + ".example.org/announce\n").encode()
+
+    def submit(lane, scope, fn):
+        assert lane == "network"
+        future = Future()
+        future.set_result(fn(scope))
+        return future
+
+    monkeypatch.setattr(task_runtime, "shared", lambda: SimpleNamespace(
+        scope=lambda **kw: object(), submit=submit))
+
+    def book():
+        return tb.Book(path, clock=lambda: now[0])
+
+    assert tb.refresh_in_background(fetch, book())
+    assert calls == list(tb.SOURCES)
+    assert len(book().ranked()) == len(tb.SOURCES) - 1
+    assert not book().due()
+    now[0] += tb.RETRY_SECONDS - 1
+    assert not tb.refresh_in_background(fetch, book())
+    now[0] += 1
+    assert book().due_sources() == (failed,)
+    calls.clear()
+    before = book().ranked()
+    assert tb.refresh_in_background(fetch, book())
+    assert calls == [failed]
+    assert {url for url, _ in book().ranked()} == {url for url, _ in before}
+    assert not book().due()
+
+    now[0] += tb.RETRY_SECONDS
+    available[0] = True
+    calls.clear()
+    assert tb.refresh_in_background(fetch, book())
+    assert calls == [failed]
+    assert len(book().ranked()) == len(tb.SOURCES)
+    assert not book().due()
+
+    now[0] += tb.REFRESH_SECONDS - 2 * tb.RETRY_SECONDS
+    calls.clear()
+    assert tb.refresh_in_background(fetch, book())
+    assert calls == [name for name in tb.SOURCES if name != failed]
+    assert not book().due()
+
+    # Clock rollback and legacy books retain bounded, sensible scheduling.
+    now[0] -= 2 * tb.REFRESH_SECONDS
+    assert set(book().due_sources()) == set(tb.SOURCES)
+    old = tb.Book(tmp_path / "old.json", clock=lambda: 100000.0)
+    assert old.store.write({"last_attempt": 99999.0, "last_success": 99999.0})
+    assert not old.due()

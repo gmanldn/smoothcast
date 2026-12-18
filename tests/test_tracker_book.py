@@ -138,7 +138,7 @@ def test_background_refresh_uses_the_task_runtime_and_releases_its_guard(tmp_pat
             return future
 
     monkeypatch.setattr(task_runtime, "shared", lambda: Runtime())
-    monkeypatch.setattr(tb, "refresh", lambda fetch, book: submitted.append("refreshed"))
+    monkeypatch.setattr(tb, "refresh", lambda fetch, book, **kwargs: submitted.append("refreshed"))
     assert tb.refresh_in_background(lambda url, limit: b"", b)
     assert submitted == ["network", "refreshed"]
     assert tb._REFRESH_LOCK.acquire(blocking=False)  # the guard was released
