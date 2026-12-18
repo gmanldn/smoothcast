@@ -292,7 +292,8 @@ class PortalQueueController:
             receipt["note"] = reason
 
     def _portal_fetch_remote(self, key: object, contributor: str | None = None,
-                             session_key: object = None, *, placement: str = "append") -> str:
+                             session_key: object = None, *, placement: str = "append",
+                             cast_target: str | None = None) -> str:
         """Copy a file, then apply the accepted queue placement intent."""
         w = self.w
         mesh = getattr(w, "_mesh_library", None)
@@ -306,6 +307,29 @@ class PortalQueueController:
         if len(pending) >= 8:
             raise PortalRequestError(429, "Too many library copies are in progress. Try again shortly.")
         pending.add(key)
+        # Copy delivery is durable; authority to start playback is not.
+        # A newer Cast Now or receiver LOAD may supersede this slow copy.
+        intent = object()
+        owner = getattr(w, "owner", None)
+        generation = getattr(owner, "_load_generation", None)
+        playing = getattr(w, "now_playing", None)
+        if placement == "now":
+            w._portal_copy_cast_intent = intent
+
+        def still_current():
+            if getattr(w, "_portal_copy_cast_intent", None) is not intent:
+                return False
+            if getattr(getattr(w, "owner", None), "_load_generation", None) != generation:
+                return False
+            if getattr(w, "now_playing", None) != playing:
+                return False
+            if cast_target is not None:
+                try:
+                    require_cast_target(w, {"cast_target": cast_target})
+                except PortalRequestError:
+                    return False
+            return True
+
         cache_dir = getattr(mesh, "cache_dir", None)
         pending_copies.add(cache_dir, key, placement, contributor)  # survives an update restart (#7903)
         title, where = source["title"], source["name"]
@@ -386,7 +410,10 @@ class PortalQueueController:
                     return
                 forget()
                 if placement == "now":
-                    self._portal_cast_fetched_now(path, receipt)
+                    if not cancelled() and still_current():
+                        self._portal_cast_fetched_now(path, receipt)
+                    else:
+                        receipt["note"] = "Copied and queued; playback request was superseded. Press Play to start."
                 receipt.update(stage="ready", queue_id=portal_queue_id(str(path)))
             except Exception:  # noqa: BLE001 - queue acceptance unconfirmed is reported as uncertain
                 receipt["stage"] = "uncertain"
@@ -586,7 +613,8 @@ class PortalQueueController:
                     # No local copy: accept now, copy in the background, and cast the
                     # moment it lands, first in the queue (#7893).
                     return w._portal_fetch_remote(payload.get("key"), w._portal_contributor(payload),
-                                                  payload.get("_portal_auth_key"), placement="now")
+                                                  payload.get("_portal_auth_key"), placement="now",
+                                                  cast_target=payload.get("cast_target"))
                 source = cache_first.FROM_CACHE
             if w.busy:
                 raise PortalRequestError(409, "SmoothCast is finishing another command")
