@@ -8,7 +8,7 @@ provider failure never raises.
 from __future__ import annotations
 
 import re
-import threading
+import time
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
@@ -90,25 +90,19 @@ def find_availability(work: dict, provider, *, country: str, allowed_hosts,
         return Availability("unsupported_country")
     if cancelled is not None and cancelled():
         return Availability("cancelled")
-    box: dict = {}
-
-    def run():
-        try:
-            box["rows"] = list(provider({**work, "country": country}))[:max(0, int(max_rows))]
-        except Exception:  # noqa: BLE001 - provider failure is isolated
-            box["error"] = True
-
-    t = threading.Thread(target=run, daemon=True, name="find-availability")
-    t.start()
-    t.join(max(0.0, timeout))
-    if t.is_alive():
-        return Availability("timeout")
-    if box.get("error"):
+    # No thread here: the provider must honour query["timeout"] itself (the
+    # caller runs this on the task runtime); late results are discarded.
+    start = time.monotonic()
+    try:
+        rows = list(provider({**work, "country": country, "timeout": timeout}))[:max(0, int(max_rows))]
+    except Exception:  # noqa: BLE001 - provider failure is isolated
         return Availability("error")
+    if time.monotonic() - start > timeout:
+        return Availability("timeout")
     if cancelled is not None and cancelled():
         return Availability("cancelled")
     seen: dict = {}
-    for row in box.get("rows", []):
+    for row in rows:
         o = _normalise(row, work, country, allowed_hosts)
         if o is None:
             continue

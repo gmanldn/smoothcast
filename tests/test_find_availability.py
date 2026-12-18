@@ -62,7 +62,7 @@ def test_cap_and_error_and_timeout_and_unsupported():
         raise RuntimeError("x")
     assert go(boom).status == "error"
     def slow(q):
-        time.sleep(0.5)
+        time.sleep(0.05)
         return []
     assert go(slow, timeout=0.01).status == "timeout"
     assert go([row()], supported_countries={"US"}).status == "unsupported_country"
