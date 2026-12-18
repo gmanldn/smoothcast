@@ -606,3 +606,19 @@ def test_recovery_evidence_rejects_changed_media_session_at_failure():
     failed["media_session_id"] = 8
     event = watch.feed(failed)
     assert event is None or event.recovery is None
+
+
+def test_guarded_receiver_dispatch_never_falls_back_to_global_cast(monkeypatch):
+    import streamer
+    import headless_cast_helper as helper
+    from test_headless_cast_helper_connect import recovery_fixture
+
+    monkeypatch.setattr(streamer.castctl, "catt_command",
+                        lambda args: pytest.fail("guarded recovery used ordinary dispatch"))
+    session = streamer.Session.__new__(streamer.Session)
+    session._receiver_load_command = helper.recovery_command(
+        "127.0.0.1:8009", "TV", recovery_fixture().guard)
+    args = ["-d", "TV", "cast", "http://host/new.m3u8"]
+    assert "--sc-recovery-guard" in session._receiver_load_argv(args)
+    with pytest.raises(RuntimeError):
+        session._receiver_load_argv(args)
