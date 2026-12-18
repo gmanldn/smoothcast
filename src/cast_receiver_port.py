@@ -179,6 +179,8 @@ class CastReceiverPort:
         source = None
         try:
             if self._mesh_resolver is not None and native_youtube.video_id(media) is None:
+                if not self._loaded.is_set() and self._load_cancel.is_set():
+                    return False
                 from mesh_playback_source import MeshPlaybackSource
                 candidate = self._mesh_resolver(media)
                 if candidate is not None:
