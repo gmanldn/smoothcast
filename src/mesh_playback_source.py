@@ -5,10 +5,12 @@ No peer URL is accepted from a browser, and no complete copy is required.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 import hashlib
 from http.client import HTTPException
 import re
 import threading
+import time
 
 import growing_http
 
@@ -48,7 +50,7 @@ class MeshPlaybackSource:
 
     def input_url(self):
         """Publish only this verified object on the existing loopback relay."""
-        self._check_origin()
+        self._check_origin(time.monotonic() + 10.0)
         with self._relay_lock:
             if self._closed:
                 raise Cancelled()
@@ -67,30 +69,47 @@ class MeshPlaybackSource:
 
     close = cancel
 
-    def _check_origin(self):
+    def _remaining(self, deadline):
         if self._closed:
             raise Cancelled()
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise Stalled("Mesh read deadline exhausted")
+        return remaining
+
+    @contextmanager
+    def _transition(self, deadline):
+        if not self._transition_lock.acquire(timeout=self._remaining(deadline)):
+            self._remaining(deadline)
+            raise Stalled("Mesh transition is busy")
+        try:
+            self._remaining(deadline)
+            yield
+        finally:
+            self._transition_lock.release()
+
+    def _check_origin(self, deadline):
+        self._remaining(deadline)
         with self._origin_lock:
             origin, url = self._origin, self._url
         if self._files.peer_url(origin) == url:
             return
-        with self._transition_lock:
-            if self._closed:
-                raise Cancelled()
+        with self._transition(deadline):
             # A preceding reader may already have repaired the origin.
             with self._origin_lock:
                 origin, url = self._origin, self._url
             if self._files.peer_url(origin) == url:
                 return
-            if not self._fail_over(lost=url):
-                if self._closed:
-                    raise Cancelled()
+            if not self._fail_over(deadline, lost=url):
+                self._remaining(deadline)
                 self.cancel()
                 raise Superseded("Mesh origin is no longer available")
 
     def read(self, pos, n, *, wait=10.0, stall=30.0):
-        self._check_origin()
-        return self._source.read(pos, n, wait=wait, stall=stall)
+        deadline = time.monotonic() + min(wait, stall)
+        self._check_origin(deadline)
+        remaining = self._remaining(deadline)
+        return self._source.read(pos, n, wait=remaining, stall=remaining)
 
     def _get(self, url, generation, offset, length, timeout):
         """One framed block from `url`; Stalled when busy, Superseded when it changed."""
@@ -114,37 +133,36 @@ class MeshPlaybackSource:
             raise Stalled("Mesh block unavailable") from exc
 
     def _fetch(self, offset, length, timeout):
-        with self._transition_lock:
-            return self._fetch_current(offset, length, timeout)
+        deadline = time.monotonic() + timeout
+        with self._transition(deadline):
+            return self._fetch_current(offset, length, deadline)
 
-    def _fetch_current(self, offset, length, timeout):
-        self._check_origin()
+    def _fetch_current(self, offset, length, deadline):
+        self._check_origin(deadline)
         with self._origin_lock:
             url, generation = self._url, self._generation
         try:
-            data = self._get(url, generation, offset, length, timeout)
+            data = self._get(url, generation, offset, length, self._remaining(deadline))
         except Superseded:
-            if not self._fail_over(lost=url):
-                if self._closed:
-                    raise Cancelled()
+            if not self._fail_over(deadline, lost=url):
+                self._remaining(deadline)
                 self.cancel()
                 raise
             with self._origin_lock:
                 url, generation = self._url, self._generation
-            data = self._get(url, generation, offset, length, timeout)
+            data = self._get(url, generation, offset, length, self._remaining(deadline))
         except Stalled:
             self._stalls += 1
             if self._stalls >= STALLS_BEFORE_FAILOVER:
                 self._stalls = 0
-                self._fail_over(lost=url)
+                self._fail_over(deadline, lost=url)
             raise
         self._stalls = 0
         # A peer can disappear during GET. Include this completed block in the
         # witness before any transition, so the replacement must match it too.
         self._remember(offset, data)
-        self._check_origin()
-        if self._closed:
-            raise Cancelled()
+        self._check_origin(deadline)
+        self._remaining(deadline)
         return data
 
     def _remember(self, offset, data):
@@ -154,15 +172,17 @@ class MeshPlaybackSource:
             self._witness = {first: self._witness.get(first, (len(data), digest)),
                              offset: (len(data), digest)}
 
-    def _fail_over(self, lost=None):
+    def _fail_over(self, deadline, lost=None):
         """Adopt another peer only if its size and every witness block match."""
         with self._origin_lock:
             witness = dict(self._witness)
         for origin in self._files.peers_with(self._key)[:MAX_ORIGINS]:
+            self._remaining(deadline)
             url = self._files.peer_url(origin)
             if not url or url == lost or self._closed:
                 continue
-            found = _probe(self._files, self._key, origin)
+            found = _probe(self._files, self._key, origin,
+                           timeout=min(PROBE_TIMEOUT, self._remaining(deadline)))
             if found is None or found[1] != self.total:
                 continue
             candidate_url, _, generation = found
@@ -171,27 +191,31 @@ class MeshPlaybackSource:
                 continue
             try:
                 for offset, (length, digest) in sorted(witness.items()):
-                    data = self._get(candidate_url, generation, offset, length, PROBE_TIMEOUT * 4)
+                    data = self._get(candidate_url, generation, offset, length,
+                                     min(PROBE_TIMEOUT * 4, self._remaining(deadline)))
                     if hashlib.sha256(data).digest() != digest:
                         raise Superseded("Mesh replacement peer has different bytes")
             except (Stalled, Superseded):
                 continue
+            self._remaining(deadline)
             with self._relay_lock:
-                if self._closed or self._files.peer_url(origin) != candidate_url:
+                self._remaining(deadline)
+                if self._files.peer_url(origin) != candidate_url:
                     continue
                 with self._origin_lock:
                     self._origin, self._url, self._generation = origin, candidate_url, generation
                 return True
+        self._remaining(deadline)
         return False
 
 
-def _probe(files, key, origin):
+def _probe(files, key, origin, *, timeout=PROBE_TIMEOUT):
     """(url, total, generation) when a one-byte Range HEAD proves immutable framing."""
     url = files.peer_url(origin)
     if not url:
         return None
     try:
-        conn, reply = files._open(url, key, "bytes=0-0", True, timeout=PROBE_TIMEOUT)
+        conn, reply = files._open(url, key, "bytes=0-0", True, timeout=timeout)
         try:
             match = _CONTENT_RANGE.fullmatch(reply.getheader("Content-Range") or "")
             total = parse_wire_uint(match.group(3)) if match else None
