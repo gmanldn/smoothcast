@@ -259,5 +259,17 @@ LIVE_CSS += r"""
 #playback .np-levels-text{margin:0;font-size:.78rem;color:var(--muted);font-variant-numeric:tabular-nums}
 @media(prefers-reduced-motion:reduce){#playback .np-levels-fill{transition:none}}
 @media(max-width:480px){#playback .np-levels-pair{flex:1 1 140px}}
+/* Splash title: the masthead's green glow, a slow breathing halo and a light sweep across the letters. */
+#scBoot>strong{--splash-green:var(--room-glow,#5be38a);color:var(--splash-green);font-weight:850;
+  text-shadow:0 0 1px var(--splash-green),0 0 8px var(--splash-green),0 0 22px color-mix(in srgb,var(--splash-green) 55%,transparent);
+  animation:sc-splash-breathe 3.2s ease-in-out infinite}
+@supports(-webkit-background-clip:text) or (background-clip:text){
+#scBoot>strong{background:linear-gradient(100deg,var(--splash-green) 40%,#fff 50%,var(--splash-green) 60%) 120%/250% 100% no-repeat;
+  -webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;text-shadow:none;
+  filter:drop-shadow(0 0 10px color-mix(in srgb,var(--splash-green) 60%,transparent));
+  animation:sc-splash-sweep 2.8s ease-in-out infinite}}
+@keyframes sc-splash-breathe{50%{text-shadow:0 0 2px var(--splash-green),0 0 14px var(--splash-green),0 0 34px color-mix(in srgb,var(--splash-green) 70%,transparent)}}
+@keyframes sc-splash-sweep{0%{background-position:120% 0}60%,100%{background-position:-20% 0}}
+@media(prefers-reduced-motion:reduce){#scBoot>strong{animation:none;background:none;-webkit-text-fill-color:currentColor;filter:none;
+  text-shadow:0 0 1px var(--splash-green),0 0 8px var(--splash-green),0 0 22px color-mix(in srgb,var(--splash-green) 55%,transparent)}}
 """
-
