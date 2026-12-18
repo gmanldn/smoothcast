@@ -107,20 +107,25 @@ class Catalogue:
         expression = " AND ".join('"' + term + '"' for term in terms)
         with closing(self._connect()) as db:
             db.execute("PRAGMA busy_timeout=250")
-            self._ensure_title_index(db)
             deadline = time.monotonic() + 0.25
             db.set_progress_handler(lambda: int(time.monotonic() >= deadline), 1000)
             db.row_factory = sqlite3.Row
-            rows = db.execute(
-                """SELECT lower(hex(o.infohash)) AS id, o.provider, o.title,
-                          o.license, o.size, o.last_seen
-                   FROM title_index
-                   JOIN title_keys AS k ON k.rowid = title_index.rowid
-                   JOIN observations AS o ON o.infohash = k.infohash AND o.provider = k.provider
-                   WHERE title_index MATCH ?
-                     AND k.provider IN (?, ?)
-                   ORDER BY rank, o.last_seen DESC, id, o.provider""",
-                (expression, allowed[0], allowed[-1]))
+            try:
+                self._ensure_title_index(db)
+                rows = db.execute(
+                    """SELECT lower(hex(o.infohash)) AS id, o.provider, o.title,
+                              o.license, o.size, o.last_seen
+                       FROM title_index
+                       JOIN title_keys AS k ON k.rowid = title_index.rowid
+                       JOIN observations AS o ON o.infohash = k.infohash AND o.provider = k.provider
+                       WHERE title_index MATCH ?
+                         AND k.provider IN (?, ?)
+                       ORDER BY rank, o.last_seen DESC, id, o.provider""",
+                    (expression, allowed[0], allowed[-1])).fetchall()
+            except sqlite3.OperationalError as exc:
+                if "fts5" not in str(exc).casefold():
+                    raise
+                rows = self._like_rows(db, terms, allowed)
             found = {}
             for row in rows:
                 result = dict(row)
@@ -130,6 +135,18 @@ class Catalogue:
                 if len(found) >= limit:
                     break
             return list(found.values())
+
+    @staticmethod
+    def _like_rows(db, terms, allowed):
+        """Bounded parameterised fallback when SQLite lacks FTS5."""
+        def escape(term):
+            return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        clauses = " AND ".join("lower(o.title) LIKE ? ESCAPE '\\'" for _ in terms)
+        return db.execute(
+            "SELECT lower(hex(o.infohash)) AS id, o.provider, o.title, o.license, o.size, o.last_seen "
+            "FROM observations AS o WHERE o.provider IN (?, ?) AND " + clauses +
+            " ORDER BY o.last_seen DESC, id, o.provider LIMIT 1000",
+            (allowed[0], allowed[-1], *("%" + escape(t) + "%" for t in terms))).fetchall()
 
     @staticmethod
     def _ensure_title_index(db):

@@ -148,3 +148,28 @@ def test_write_retry_does_not_retry_permanent_errors_or_cancelled_work():
     scope.cancelled = True
     assert not mc._write_with_retry(Writer(), "archive", (), scope)
     assert calls == ["archive"]
+
+
+def test_search_falls_back_to_like_without_fts5(tmp_path, monkeypatch):
+    import sqlite3
+    from contextlib import closing
+    db = Catalogue(tmp_path / "catalogue" / "magnets.sqlite", clock=lambda: 100)
+    lic = "https://creativecommons.org/licenses/by/3.0/"
+    db.observe("archive", [{"id": "ab" * 20, "title": "Open film 100%", "size": 1, "license": lic},
+                           {"id": "cd" * 20, "title": "Open filmx", "size": 2, "license": lic}])
+
+    def no_fts(_db):
+        raise sqlite3.OperationalError("no such module: fts5")
+    monkeypatch.setattr(Catalogue, "_ensure_title_index", staticmethod(no_fts))
+    results = db.search("open film")
+    assert {r["id"] for r in results} == {"ab" * 20, "cd" * 20}
+    assert results[0]["source"] == "Cached archive" and results[0]["seeders"] is None
+    assert len(db.search("open film", limit=1)) == 1
+    assert db.search("open film", limit=0) == [] and db.search("open", limit=101) == []
+    assert db.search("open", providers=("webtorrent",)) == []
+    assert db.search("open OR documentary") == []
+    with closing(sqlite3.connect(db.path)) as conn:
+        assert len(Catalogue._like_rows(conn, ["100%"], ("archive", "webtorrent"))) == 1
+        assert Catalogue._like_rows(conn, ["1_0"], ("archive", "webtorrent")) == []
+        assert Catalogue._like_rows(conn, ["%"], ("archive", "webtorrent"))[0][2] == "Open film 100%"
+        assert len(Catalogue._like_rows(conn, ["%"], ("archive", "webtorrent"))) == 1
