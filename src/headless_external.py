@@ -800,7 +800,17 @@ class ExternalPlayback:
                     view.update(duration=estimate, duration_catalogue_estimate=True,
                                 duration_label=playback_state.external_length_label({"duration": estimate}) + " (estimated)")
             view["needs_identity"] = self.needs_identity()
+            view["identity_hint"] = _identity_hint(info) if view["needs_identity"] else None
             return view
+
+
+def _identity_hint(info) -> dict | None:
+    """Passive context for the identify box: the receiver's service label and length."""
+    from external_media_harvest import _reported_provider
+    provider = info["display_name"].strip() if _reported_provider(info) else None
+    length = playback_state.external_length_label(info)
+    length = length if length[:1].isdigit() else None
+    return {"provider": provider, "length": length} if provider or length else None
 
 
 def _stable(snapshot: dict | None) -> dict | None:
