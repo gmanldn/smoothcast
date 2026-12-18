@@ -502,6 +502,11 @@ def _archive_field(value: object, limit: int = 512) -> str:
     return " ".join(_search_label(part, limit) for part in values)[:limit]
 
 
+def _needed_terms(count: int) -> int:
+    """Query words a hit must match: one for short queries, all but one from three words up (#8145)."""
+    return max(1, count - 1) if count >= 3 else 1
+
+
 def archive_candidates(raw: bytes, query: str) -> list[dict]:
     """Only explicit open/public-domain licence claims; popularity is downloads, not seeds."""
     if len(raw) > SEARCH_OUTPUT_LIMIT:
@@ -538,7 +543,7 @@ def archive_candidates(raw: bytes, query: str) -> list[dict]:
         title_terms = set(title_phrase.split())
         context_terms = set(re.findall(r"[^\W_]+", context.casefold()))
         overlap = find_query.count_matches(terms, title_terms | context_terms)
-        if not overlap:
+        if overlap < _needed_terms(len(terms)):
             continue
         exact = int(bool(phrase) and title_phrase == phrase)
         title_overlap = find_query.count_matches(terms, title_terms)
