@@ -242,7 +242,7 @@ def test_cancel_during_failover_stays_cancelled():
     assert not [r for r in swarm.reads if r[0] == "b"]
 
 
-def test_inflight_block_must_match_replacement_before_delivery(monkeypatch):
+def inflight_churn_source(monkeypatch):
     swarm = Swarm()
     source = open_source(swarm, KEY)
     assert source.read(0, 1) == b"x"
@@ -266,6 +266,11 @@ def test_inflight_block_must_match_replacement_before_delivery(monkeypatch):
         return conn, reply
 
     monkeypatch.setattr(swarm, "_open", churn)
+    return source
+
+
+def test_inflight_block_must_match_replacement_before_delivery(monkeypatch):
+    source = inflight_churn_source(monkeypatch)
     with pytest.raises(Superseded):
         source.read(BLOCK_BYTES, 1)
     with pytest.raises(Cancelled):
