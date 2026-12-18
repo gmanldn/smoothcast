@@ -2190,7 +2190,8 @@ class _Handler(BaseHTTPRequestHandler):
                     token, body.get("name"), body.get("size"),
                     self.client_address[0], queue_only=queue_only, cast_target=cast_target if not queue_only else None,
                     batch=batch, supersede_pending=bool(cast_target and not queue_only),
-                    storage_only=storage_only, expected_sha256=digest)
+                    storage_only=storage_only, expected_sha256=digest,
+                    mp4_boxes=body.get("mp4_boxes"))
                 key = self.server._session_key(token)
                 if not self.server.session_key_active(key):
                     self.server.uploads.revoke_owner_keys({key})

@@ -781,6 +781,15 @@
             "pattern": "^[0-9a-f]{16}$",
             "type": "string"
           },
+          "mp4_boxes": {
+            "items": {
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            "maxItems": 256,
+            "type": "array"
+          },
           "name": {
             "type": "string"
           },

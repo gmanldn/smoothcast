@@ -25,6 +25,7 @@ import early_cast_policy
 import error_log
 import growing_http
 import media_catalogue
+import mp4_index
 from portal_upload_identity import (  # noqa: F401 - re-exported
     FINGERPRINT_SAMPLE_BYTES, _SAMPLE_FINGERPRINT, _cached_content_stat, _content_stat, sampled_fingerprint)
 from portal_upload_names import AUDIO_SUFFIXES, VIDEO_SUFFIXES, UploadError, _safe_name  # noqa: F401
@@ -177,6 +178,8 @@ class _Upload:
     early_retries: int = 0
     early_source: growing_http.PartialFile | None = field(default=None, repr=False, compare=False)
     mp4_index_cursor: _Mp4IndexCursor = field(default_factory=_Mp4IndexCursor)
+    # Validated browser box map (#7784); mp4_index.UNUSABLE when absent or invalid.
+    index_plan: mp4_index.IndexPlan = mp4_index.UNUSABLE
     keep_partial: bool = False
     queue_only: bool = False
     storage_only: bool = False
@@ -1071,7 +1074,7 @@ class UploadManager:
                cast_target: str | None = None, batch: tuple[int, int] | None = None,
                supersede_pending: bool = False, rtt_ms: object = None,
                throughput_bps: object = None, storage_only: bool = False,
-               expected_sha256: str | None = None) -> dict:
+               expected_sha256: str | None = None, mp4_boxes: object = None) -> dict:
         if type(storage_only) is not bool or (storage_only and cast_target is not None):
             raise UploadError(400, "Invalid storage-only upload intent")
         if (storage_only and (not isinstance(expected_sha256, str)
@@ -1162,7 +1165,8 @@ class UploadManager:
                              queue_only=bool(queue_only or audio_only), storage_only=storage_only,
                              expected_sha256=expected_sha256,
                              queue_reason="cast_lane_busy" if queue_only and not requested_queue else "",
-                             audio_only=audio_only, cast_target=cast_target if not (queue_only or audio_only) else None)
+                             audio_only=audio_only, cast_target=cast_target if not (queue_only or audio_only) else None,
+                             index_plan=mp4_index.plan(mp4_boxes, size_value) if suffix in _INDEXED_SUFFIXES and mp4_boxes is not None else mp4_index.UNUSABLE)
             if batch and 1 <= batch[0] <= batch[1] <= 500:
                 upload.batch_index, upload.batch_total = batch
             try:

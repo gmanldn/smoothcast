@@ -500,7 +500,9 @@ SCHEMAS = {
         "fingerprint": {"type": "string", "pattern": "^[0-9a-f]{16}$"},
         # Seconds read by the browser from the media header: a provisional length
         # for Now Playing until the host's ffprobe confirms it (#4000).
-        "duration": {"type": "number", "exclusiveMinimum": 0}}},
+        "duration": {"type": "number", "exclusiveMinimum": 0},
+        # Browser-walked MP4 top-level boxes [type, offset, size]; validated, never trusted (#7784).
+        "mp4_boxes": {"type": "array", "maxItems": 256, "items": {"type": "array", "minItems": 3, "maxItems": 3}}}},
     "ShareCreate": {"oneOf": [
         {"type": "object", "required": ["upload_id"], "additionalProperties": False, "properties": {
             "upload_id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{32}$"}}},
