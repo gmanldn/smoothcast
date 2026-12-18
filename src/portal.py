@@ -2454,7 +2454,9 @@ class _Handler(BaseHTTPRequestHandler):
                 seed = getattr(self.server, "youtube_metadata_seed", None)
                 if handler_name == "search_youtube" and callable(seed):
                     seed(results)
-                payload = (link_acquisition.magnet_search_response(results, body.get("q"), body.get("kind"))
+                payload = (link_acquisition.magnet_search_response(
+                               results, body.get("q"), body.get("kind"),
+                               getattr(self.server, "find_lookup", None))
                            if handler_name == "search_magnets" else {"results": results})
                 return self._send(200, payload)
             except link_acquisition.LinkError as exc:
