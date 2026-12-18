@@ -12,7 +12,7 @@ import secrets
 REPORT_TTL = 10.0
 LEVEL_TTL = 3.0
 BIND_TTL = 30.0
-from sender_report import MAX_SECONDS, report as _report  # noqa: F401 - re-exported lease constants
+from sender_report import MAX_SECONDS, report as _report
 
 
 def mirror_key(receiver, info):
