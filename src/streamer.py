@@ -2516,9 +2516,11 @@ class Session:
         # Browser-backed sources have no readable local path. Reject operations
         # that need a completed file before touching the existing stream.
         browser_input = None
+        from mesh_playback_source import MeshPlaybackSource
+        mesh_input = isinstance(media.browser_source, MeshPlaybackSource)
         if media.browser_source is not None:
             if (subs_file is not None or burn_subs or embedded_subtitle_index is not None
-                    or music_autogain or AUDIO_FILTERS.get(audio_profile) or master_filters
+                    or music_autogain or (not mesh_input and (AUDIO_FILTERS.get(audio_profile) or master_filters))
                     or picture_enhancement_filters
                     or any(video_policy.load_flags())):
                 raise StreamPreparationError(
@@ -2710,7 +2712,9 @@ class Session:
             # Auto-trim the selected soundtrack so the compressor always
             # engages, then apply the user's manual gain on top.  Store the
             # total so the monitor and resume paths use the exact same chain.
-            trim = _cached_auto_trim_gain(
+            # Cold mesh playback keeps the streaming filters and user gain.
+            # Never run a separate path-based analysis against an unverified copy.
+            trim = 0.0 if mesh_input else _cached_auto_trim_gain(
                 str(media.path), audio_profile,
                 audio_track_index=(audio_track.index if audio_track is not None else 0),
                 downmix=downmix,
