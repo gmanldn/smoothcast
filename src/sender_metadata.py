@@ -12,6 +12,7 @@ import re
 import secrets
 
 REPORT_TTL = 10.0
+LEVEL_TTL = 3.0
 BIND_TTL = 30.0
 MAX_SECONDS = 7 * 86400
 _FIELDS = frozenset({"title", "duration", "position", "paused", "rate"})
@@ -44,8 +45,27 @@ def _number(value, low, high):
             and low <= value <= high and math.isfinite(value) else None)
 
 
+def _levels(payload):
+    """Validate four bounded source measurements; derive display flags here."""
+    names = ("l", "r", "peak_l", "peak_r")
+    if not isinstance(payload, dict) or set(payload) != set(names):
+        return None
+    values: dict[str, float] = {}
+    for key in names:
+        value = _number(payload[key], -60, 0)
+        if value is None:
+            return None
+        values[key] = value
+    if values["peak_l"] < values["l"] or values["peak_r"] < values["r"]:
+        return None
+    clip_l, clip_r = values["peak_l"] >= -1, values["peak_r"] >= -1
+    return {**values, "floor": -60, "clip_l": clip_l, "clip_r": clip_r,
+            "clip": clip_l or clip_r, "provenance": "sender_estimate"}
+
+
 def _report(payload):
-    if not isinstance(payload, dict) or set(payload) != _FIELDS:
+    if (not isinstance(payload, dict) or not _FIELDS <= set(payload)
+            or set(payload) - _FIELDS - {"levels"}):
         return None
     title = payload["title"]
     if title is not None:
@@ -65,8 +85,16 @@ def _report(payload):
             or type(payload["paused"]) is not bool or rate is None
             or title is None and duration is None and position is None):
         return None
-    return dict(title=title, duration=duration, position=position,
-                paused=payload["paused"], rate=rate)
+    result = dict(title=title, duration=duration, position=position,
+                  paused=payload["paused"], rate=rate)
+    raw_levels = payload.get("levels")
+    if raw_levels is not None:
+        levels = _levels(raw_levels)
+        if levels is None:
+            return None
+        if not result["paused"]:
+            result["levels"] = levels
+    return result
 
 
 class SenderMetadataBridge:
@@ -119,6 +147,11 @@ class SenderMetadataBridge:
         if key != self._key or self._sample is None or now >= self._expires:
             return None
         sample = dict(self._sample)
+        if "levels" in sample:
+            if now - self._received >= LEVEL_TTL:
+                sample.pop("levels")
+            else:
+                sample["levels"] = dict(sample["levels"])
         position = sample["position"]
         if position is not None and not sample["paused"]:
             position += max(0.0, now - self._received) * sample["rate"]

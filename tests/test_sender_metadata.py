@@ -1,7 +1,7 @@
 """Hermetic sender lease tests: no browser permissions or network."""
 import pytest
 
-from sender_metadata import BIND_TTL, REPORT_TTL, SenderMetadataBridge, mirror_key
+from sender_metadata import BIND_TTL, LEVEL_TTL, REPORT_TTL, SenderMetadataBridge, mirror_key
 
 
 def sample(**changes):
@@ -107,3 +107,34 @@ def test_sender_clock_respects_rate_pause_and_end_boundary(rate):
     assert bridge.accept(token, key, 1, sample(position=100, paused=True, rate=rate))
     now[0] = 11
     assert bridge.view(key)["position"] == 100
+
+
+def test_optional_estimated_levels_are_independent_bounded_and_expire_before_metadata():
+    now = [10.0]
+    bridge = SenderMetadataBridge(lambda: now[0])
+    key = ("tv", "mirror", "session", None, None)
+    token = bridge.bind(key)
+    levels = {"l": -12, "r": -30, "peak_l": -0.5, "peak_r": -20}
+    assert bridge.accept(token, key, 0, sample(levels=levels))
+    got = bridge.view(key)["levels"]
+    assert got == {**levels, "floor": -60, "clip": True, "clip_l": True,
+                   "clip_r": False, "provenance": "sender_estimate"}
+    got["l"] = 0
+    assert bridge.view(key)["levels"]["l"] == -12
+    for bad in ({**levels, "l": True}, {**levels, "peak_l": -20},
+                {**levels, "r": float("nan")}, {**levels, "r": -61},
+                {**levels, "peak_r": 1}, {**levels, "audio": "samples"},
+                {**levels, "dynamics": {}}, {"l": -12}):
+        assert not bridge.accept(token, key, 1, sample(levels=bad))
+    assert not bridge.accept(token, ("other",), 1, sample(levels=levels))
+    assert not bridge.accept(token, key, 0, sample(levels=levels))
+    now[0] += LEVEL_TTL
+    assert "levels" not in bridge.view(key)
+    assert bridge.accept(token, key, 1, sample(levels=levels))
+    assert bridge.accept(token, key, 2, sample(paused=True, levels=levels))
+    assert "levels" not in bridge.view(key)
+    assert bridge.accept(token, key, 3, sample(levels=levels))
+    assert bridge.accept(token, key, 4, sample())
+    assert "levels" not in bridge.view(key)
+    assert bridge.reconcile(("new",))
+    assert bridge.view(key) is None

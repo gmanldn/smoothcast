@@ -410,3 +410,59 @@ def test_first_open_offer_explains_opens_the_guide_and_stays_answered(journey):
     live.reload(wait_until="domcontentloaded")
     live.locator("#dashboard").wait_for()
     expect(live.locator("#companionOffer")).to_have_count(0)  # answered once in this browser
+
+
+def test_sender_estimate_uses_authenticated_lease_and_clears_on_pause(room):
+    _, _, cookie = login(room.rig)
+    room.model.observe("Living Room TV", MIRROR, ours=False)
+    _, bound = _post(room, "/api/sender/bind", {}, cookie)
+    levels = {"l": -14, "r": -28, "peak_l": -8, "peak_r": -20}
+    body = {"token": bound["token"], "sequence": 1, **REPORT, "levels": levels}
+    assert _post(room, "/api/sender/report", body, cookie)[0] == 200
+    assert room.model.snapshot()["levels"]["provenance"] == "sender_estimate"
+    assert room.model.snapshot()["levels"]["r"] == -28
+    assert _post(room, "/api/sender/report", {**body, "sequence": 2, "paused": True}, cookie)[0] == 200
+    assert "levels" not in room.model.snapshot()
+
+
+def test_optional_companion_source_sampling_of_synthetic_stereo(journey):
+    from playwright.sync_api import expect
+    room = journey.room
+    room.model.observe("Living Room TV", MIRROR, ours=False)
+    _link(journey)
+    tab = journey.source("/film")
+    # Local stereo WAV with deliberately unequal channel amplitudes.
+    tab.evaluate("""() => {
+      const rate=8000,n=rate*20,b=new ArrayBuffer(44+n*4),v=new DataView(b);
+      const s=(o,t)=>{for(let i=0;i<t.length;i++)v.setUint8(o+i,t.charCodeAt(i));};
+      s(0,"RIFF");v.setUint32(4,36+n*4,true);s(8,"WAVEfmt ");v.setUint32(16,16,true);
+      v.setUint16(20,1,true);v.setUint16(22,2,true);v.setUint32(24,rate,true);
+      v.setUint32(28,rate*4,true);v.setUint16(32,4,true);v.setUint16(34,16,true);
+      s(36,"data");v.setUint32(40,n*4,true);
+      for(let i=0;i<n;i++){const wave=Math.sin(i*2*Math.PI*400/rate);
+        v.setInt16(44+i*4,Math.round(wave*16000),true);
+        v.setInt16(46+i*4,Math.round(wave*4000),true);}
+      m.src=URL.createObjectURL(new Blob([b],{type:"audio/wav"}));m.muted=false;m.play();
+    }""")
+    tab.wait_for_function("m.readyState >= 3 && !m.paused")
+    view = journey.popup(tab)
+    expect(view.locator("#estimateAudio")).not_to_be_checked()
+    view.locator("#estimateAudio").check()
+    view.locator("#share").click()
+    expect(view.locator("#sharing")).to_be_visible()
+    deadline = time.monotonic() + 12
+    while True:
+        levels = (room.model.snapshot() or {}).get("levels")
+        if levels:
+            break
+        assert time.monotonic() < deadline, "No decoded source samples reported"
+        tab.wait_for_timeout(150)
+    assert levels["provenance"] == "sender_estimate"
+    assert 8 < levels["l"] - levels["r"] < 16, levels
+    assert tab.evaluate("!m.paused && !m.muted")
+    journey.live.evaluate("refresh()")
+    expect(journey.live.locator("#levelsText")).to_contain_text("Estimated source level")
+    view.locator("#stop").click()
+    expect(view.locator("#source")).to_be_visible()
+    assert "levels" not in (room.model.snapshot() or {})
+    assert tab.evaluate("!m.paused && !m.muted")

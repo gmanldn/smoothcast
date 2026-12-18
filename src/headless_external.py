@@ -747,6 +747,8 @@ class ExternalPlayback:
                 view["catalogue_runtime"] = self._mirror_catalogue_runtime or None
             source = self._sender.view(sender_metadata.mirror_key(self._receiver, info))
             if source is not None:
+                if self._state == "PLAYING" and not source["paused"] and source.get("levels") is not None:
+                    view["levels"] = source["levels"]
                 # Explicitly paired sender clock, not cast elapsed or receiver seek authority.
                 view["sender_identification_available"] = self._sender_catalogue_enabled()
                 view["source_position_known"] = source["position"] is not None

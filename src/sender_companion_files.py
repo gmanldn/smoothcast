@@ -7,7 +7,7 @@ exactly these bytes. Chrome/Chromium Manifest V3, no build step.
 Least privilege: ``activeTab`` + ``scripting`` reach only the tab whose toolbar
 button the user pressed. Host access is requested one origin at a time (the
 SmoothCast computer, or a player embedded from another site), never all sites.
-Only title, length, position, paused and speed leave the tab; never its address.
+Only title, length, position, paused, speed and optional numeric audio levels leave the tab; never its address or audio samples.
 """
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ import json
 import uuid
 from pathlib import Path
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 # Written in the install folder by setup/companion_offer.py once the person has answered.
 CHOICE = ".smoothcast-companion-choice"
 FOLDER = "smoothcast-companion"
@@ -92,6 +92,60 @@ COLLECTOR_JS = r"""(() => {
     return [...origins];
   };
 
+  // Opt-in passive capture of this element, not the playback graph.
+  let meterEnabled = false, capture = null, context = null, analysers = null;
+  let originalTracks = new Set(), analysedTrack = null, sourceObject = null;
+  let heard = false, captureFailed = false, sending = false, shareEpoch = 0;
+  const releaseMeter = () => {
+    if (capture) for (const track of capture.getTracks()) {
+      if (!originalTracks.has(track)) track.stop();
+    }
+    if (context) context.close().catch(() => {});
+    capture = context = analysers = analysedTrack = null;
+    originalTracks.clear(); heard = captureFailed = false;
+  };
+  const db = value => Math.max(-60, Math.min(0, 20 * Math.log10(value || 1e-12)));
+  const meterSample = el => {
+    if (!meterEnabled || captureFailed || el.paused || el.ended || el.readyState < 3) return null;
+    try {
+      if (!capture) {
+        if (el.mediaKeys || typeof el.captureStream !== "function") { captureFailed = true; return null; }
+        originalTracks = new Set(el.srcObject?.getTracks?.() || []);
+        capture = el.captureStream();
+        for (const track of capture.getVideoTracks()) {
+          if (!originalTracks.has(track)) track.stop();
+        }
+      }
+      const track = capture.getAudioTracks()[0];
+      if (!track || track.muted || !track.enabled || track.readyState !== "live") { heard = false; return null; }
+      if (analysedTrack && analysedTrack !== track) { releaseMeter(); return null; }
+      if (!context) {
+        context = new AudioContext(); analysedTrack = track;
+        const sourceNode = context.createMediaStreamSource(new MediaStream([track]));
+        const stereo = context.createGain();
+        stereo.channelCount = 2; stereo.channelCountMode = "explicit"; stereo.channelInterpretation = "speakers";
+        const split = context.createChannelSplitter(2);
+        sourceNode.connect(stereo); stereo.connect(split);
+        analysers = [0, 1].map(side => {
+          const node = context.createAnalyser(); node.fftSize = 2048;
+          split.connect(node, side); return {node, data: new Float32Array(node.fftSize)};
+        });
+        // No destination connection, no speaker output, no media element rerouting.
+        context.resume().catch(() => {});
+      }
+      if (context.state !== "running") return null;
+      const values = analysers.map(({node, data}) => {
+        node.getFloatTimeDomainData(data);
+        let sum = 0, peak = 0;
+        for (const value of data) { sum += value * value; peak = Math.max(peak, Math.abs(value)); }
+        return [db(Math.sqrt(sum / data.length)), db(peak), peak];
+      });
+      if (values.some(row => row[2] > 0.001)) heard = true;
+      if (!heard) return null;  // blocked/never proven capture is not silence
+      return {l: values[0][0], r: values[1][0], peak_l: values[0][1], peak_r: values[1][1]};
+    } catch (_) { releaseMeter(); captureFailed = true; return null; }
+  };
+
   const sample = () => {
     const el = chosen;
     const duration = finite(el.duration, 0.001);
@@ -102,30 +156,35 @@ COLLECTOR_JS = r"""(() => {
       ? Math.min(4, Math.max(0.05, el.playbackRate)) : 1;
     const title = auto ? (suggested() || fixed) : fixed;
     if (title === null && duration === null && position === null) return null;
-    return { title, duration, position, rate,
-             paused: el.paused || el.ended || el.readyState < 3 };
+    const paused = el.paused || el.ended || el.readyState < 3;
+    const levels = paused ? null : meterSample(el);
+    return { title, duration, position, rate, paused, ...(levels ? {levels} : {}) };
   };
   const stop = () => {
     clearInterval(timer); clearTimeout(soon); timer = soon = 0;
     if (listeners) listeners.abort();
+    releaseMeter(); ++shareEpoch; sending = false; sourceObject = null;
     listeners = chosen = null;
   };
   const send = async () => {
-    if (!chosen) return;
+    if (!chosen || sending) return;
     if (!chosen.isConnected) {  // the page replaced its player, e.g. the next episode
       const found = []; collect(document, found, { left: 20000 });
       if (found.length !== 1) return stop();
-      watch(found[0]);
+      releaseMeter(); watch(found[0]);
     }
-    if ((chosen.currentSrc || "") !== source) {  // new media: a typed title no longer applies
-      source = chosen.currentSrc || ""; if (!auto) { auto = true; fixed = null; }
+    if ((chosen.currentSrc || "") !== source || chosen.srcObject !== sourceObject) {  // new media: a typed title no longer applies
+      releaseMeter(); sourceObject = chosen.srcObject; source = chosen.currentSrc || ""; if (!auto) { auto = true; fixed = null; }
     }
     const payload = sample();
     if (!payload) return;
-    let reply;
-    try { reply = await chrome.runtime.sendMessage({ type: "report", payload }); }
-    catch (_) { return stop(); }  // the extension was removed or reloaded
-    if (reply && reply.stop) stop();
+    const epoch = shareEpoch;
+    sending = true;
+    try {
+      const reply = await chrome.runtime.sendMessage({ type: "report", payload });
+      if (epoch === shareEpoch && reply && reply.stop) stop();
+    } catch (_) { if (epoch === shareEpoch) stop(); }
+    finally { if (epoch === shareEpoch) sending = false; }
   };
   const watch = (el) => {
     if (listeners) listeners.abort();
@@ -143,12 +202,12 @@ COLLECTOR_JS = r"""(() => {
       return { top, title: suggested(), media: media.map(describe), frames: top ? embedded() : [],
                sharing: !!chosen };
     },
-    start(index, title, edited) {
+    start(index, title, edited, estimateAudio = false) {
       const el = media[index];
       if (!el || !el.isConnected) return false;
-      stop(); watch(el);
-      fixed = clean(title); auto = !edited; source = el.currentSrc || "";
-      timer = setInterval(send, 2000); send();
+      stop(); watch(el); meterEnabled = estimateAudio === true;
+      fixed = clean(title); auto = !edited; source = el.currentSrc || ""; sourceObject = el.srcObject;
+      timer = setInterval(send, meterEnabled ? 1000 : 2000); send();
       return true;
     },
     stop,
@@ -321,6 +380,8 @@ button:disabled{opacity:.5;cursor:default}
 <p><small>Check the title. Adding the year gives an exact match, for example: Field of Dreams (1989)</small></p>
 <div id="chooser" hidden><label for="player">Which video is on the TV?</label><select id="player"></select></div>
 <p id="detected" class="muted"></p>
+<label for="estimateAudio"><input id="estimateAudio" type="checkbox" style="width:auto"> Estimate live audio levels</label>
+<p><small>Optional. Sends only numerical levels from this player, never audio. May be unavailable for protected streams.</small></p>
 <button id="share">Share with SmoothCast</button>
 </section>
 <section id="sharing" hidden>
@@ -430,8 +491,8 @@ async function share() {
     return say((reply && reply.error) || "SmoothCast could not be reached.");
   }
   const started = await inject({ tabId: tab.id, frameIds: [item.frameId] }, {
-    func: (index, title, typed) => window.__smoothcastCompanion.start(index, title, typed),
-    args: [item.index, $("title").value, edited] });
+    func: (index, title, typed, estimate) => window.__smoothcastCompanion.start(index, title, typed, estimate),
+    args: [item.index, $("title").value, edited, $("estimateAudio").checked] });
   if (!started || !started[0] || !started[0].result) {
     await chrome.runtime.sendMessage({ type: "stop" });
     return sourceView();
@@ -518,7 +579,7 @@ You do this once.</p></li>
 check the title and press <strong>Share with SmoothCast</strong>. The Live page then shows the
 title, artwork, length and position.</p></li>
 </ol>
-<p class="note">Privacy: only the title, length, position, paused state and speed of the one tab you
+<p class="note">Privacy: only the title, length, position, paused state, speed and optional numerical audio levels of the one tab you
 choose are sent, and only to your own SmoothCast computer. Web addresses and browsing history are
 never sent. Sharing stops when you press Stop sharing, close the tab, or the cast ends.</p>
 </main></body></html>
@@ -579,7 +640,7 @@ OFFER_SCRIPT = (
     'h.textContent="See the title, artwork and length of tabs you cast";'
     'p.textContent="When you cast a browser tab, the TV only receives a picture of it, so SmoothCast shows Title unavailable. '
     'The SmoothCast Companion is a small browser extension that tells SmoothCast what the tab you choose is playing. '
-    'It sends only the title, length and position, only to this computer, and never web addresses or history.";'
+    'It sends title, length, position and optional numerical audio levels only to this computer, and never audio, web addresses or history.";'
     'row.className="actions";yes.type=no.type="button";yes.textContent="Set up the Companion";'
     'yes.title="Open the three-step guide in a new tab";no.textContent="Not now";no.className="secondary";'
     'no.title="Hide this. The guide stays available from the Live page while a tab is cast.";'

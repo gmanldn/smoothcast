@@ -91,6 +91,8 @@ out.nullClipL=els.levelsL.classList.last;
 out.nullText=els.levelsText.textContent;out.nullLevel=els.levelsL.style["--level"];
 renderLevels({l:-60,r:-60,peak_l:-60,peak_r:-60,clip:false,floor:-60});
 out.silentText=els.levelsText.textContent;out.silentLevel=els.levelsL.style["--level"];
+renderLevels({l:-12,r:-30,peak_l:-6,peak_r:-20,clip:false,floor:-60,provenance:"sender_estimate"});
+out.estimated=els.levelsText.textContent;
 process.stdout.write(JSON.stringify(out));
 """ % helpers
     done = subprocess.run(["node", "-e", harness], capture_output=True, text=True,
@@ -105,3 +107,4 @@ process.stdout.write(JSON.stringify(out));
     assert out["nullClipL"] is False                       # unavailable never shows clipping
     assert out["nullText"] == "Metering unavailable" and out["nullLevel"] == "0%"
     assert out["silentText"] == "Left silent, right silent" and out["silentLevel"] == "0%"
+    assert out["estimated"] == "Estimated source level · Left -12 dB, right -30 dB"
