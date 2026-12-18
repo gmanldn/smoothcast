@@ -631,6 +631,7 @@ py-modules = [
     "search_query",
     "sender_companion_files",
     "sender_metadata",
+    "sender_report",
     "series_model",
     "server",
     "session_plan",
