@@ -266,3 +266,61 @@ def test_stale_load_worker_does_not_connect_after_receiver_detach(monkeypatch):
     assert connected == []
     work.pop()()
     assert owner._load_idle.is_set()
+
+
+@pytest.mark.parametrize("command,args", [
+    ("stop", {}), ("pause", {}), ("resume", {}), ("seek", {"position": 12.0}),
+    ("volume", {"level": 0.5}), ("mute", {"muted": True}),
+])
+@pytest.mark.parametrize("transition,expected", [
+    ("detach", None),
+    ("attach", None),
+    ("replace_sync", None),
+    ("replace_async", None),
+    ("unbound_generation", None),
+    ("unbound_busy", None),
+    ("stable_bound", "bound"),
+    ("stable_unbound", "external"),
+])
+def test_waiting_transport_never_crosses_receiver_or_load_generation(command, args, transition, expected):
+    """Move the owner during its actual wait boundary, without timing or sockets."""
+    import threading
+
+    from headless_owner import HeadlessOwner
+
+    port, observer = object(), object()
+    calls = []
+    initially_unbound = transition in {"attach", "unbound_generation", "unbound_busy", "stable_unbound"}
+    owner = SimpleNamespace(
+        _closing=False, _port=None if initially_unbound else port,
+        _load_generation=7, _spawn=(lambda work: None) if transition == "replace_async" else None,
+        _lock=threading.Lock(),
+    )
+
+    def wait(timeout):
+        # Simulate the competing command settling exactly while the original
+        # transport command is outside the owner lock.
+        if transition == "detach":
+            owner._port = None
+        elif transition == "attach":
+            owner._port = port
+        if transition in {"detach", "attach", "replace_sync", "replace_async", "unbound_generation"}:
+            owner._load_generation += 1
+        return True
+
+    owner._load_idle = SimpleNamespace(wait=wait, is_set=lambda: transition != "unbound_busy")
+    owner._unbound_external_port = lambda: observer
+
+    def dispatch(route, target, action, payload):
+        calls.append((route, target, action, payload))
+        return {"accepted": True, "command": action}
+
+    owner._receiver_command = lambda *a: dispatch("bound", *a)
+    owner._external_command = lambda *a: dispatch("external", *a)
+    reply = HeadlessOwner.handle(owner, command, args)
+    if expected is None:
+        assert reply == {"accepted": False, "reason": "loading", "command": command}
+        assert calls == []
+    else:
+        assert reply == {"accepted": True, "command": command}
+        assert calls == [(expected, port if expected == "bound" else observer, command, args)]
