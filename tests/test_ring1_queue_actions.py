@@ -1417,3 +1417,70 @@ console.log("ok");
                             text=True, capture_output=True, check=False, timeout=15)
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "ok"
+
+
+@pytest.mark.parametrize("mode", ["both", "archive_error", "cancel"])
+def test_magnet_catalogues_run_concurrently_and_keep_independent_results(monkeypatch, mode):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    import task_runtime
+
+    # Both adapters must enter before either returns. No external I/O.
+    barrier = threading.Barrier(2, timeout=2)
+    seen, health = [], []
+    revoked = threading.Event()
+    duplicate = "a" * 40
+    unique = "b" * 40
+
+    def web(launcher, curl, text, cancelled, deadline):
+        seen.append("webtorrent")
+        barrier.wait()
+        if mode == "cancel":
+            revoked.set()
+        return [{"id": duplicate, "source": "webtorrent"}]
+
+    def archive(launcher, curl, text, cancelled, deadline):
+        seen.append("archive")
+        barrier.wait()
+        if mode == "archive_error":
+            raise links.LinkError(502, "unavailable")
+        return [{"id": duplicate, "source": "archive"}, {"id": unique, "source": "archive"}]
+
+    class Registry:
+        def ready(self, provider):
+            return True
+
+        def record(self, provider, *, success):
+            health.append((provider, success))
+
+    class Runtime:
+        def __init__(self, pool):
+            self.pool = pool
+
+        def scope(self, deadline):
+            return task_runtime.Scope(deadline)
+
+        def submit(self, lane, scope, fn):
+            assert lane == "catalogue"
+            return self.pool.submit(fn, scope)
+
+    monkeypatch.setattr(links, "_webtorrent_results", web)
+    monkeypatch.setattr(links, "_archive_search_results", archive)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        monkeypatch.setattr(task_runtime, "shared", lambda: Runtime(pool))
+        if mode == "cancel":
+            with pytest.raises(links.LinkError) as error:
+                links._archive_search_command("launcher", "curl", "Sintel", revoked.is_set,
+                                              registry=Registry())
+            assert error.value.status == 403
+            assert not health
+        else:
+            rows = links._archive_search_command("launcher", "curl", "Sintel", revoked.is_set,
+                                                 registry=Registry())
+            assert rows[0] == {"id": duplicate, "source": "webtorrent"}
+            assert [row["id"] for row in rows] == ([duplicate] if mode == "archive_error"
+                                                   else [duplicate, unique])
+            assert health == [("webtorrent", True), ("archive", mode == "both")]
+    assert sorted(seen) == ["archive", "webtorrent"]
+    assert links._MAGNET_SEARCH_SLOT.acquire(blocking=False)
+    links._MAGNET_SEARCH_SLOT.release()

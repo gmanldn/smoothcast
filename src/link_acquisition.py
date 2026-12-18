@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 from collections import OrderedDict
+from concurrent.futures import wait
 from dataclasses import dataclass, field
 import error_log
 import find_query
@@ -666,17 +667,20 @@ def _archive_search_results(launcher: str, curl: str, text: str, cancelled,
 def _archive_search_command(launcher: str, curl: str, text: str, cancelled,
                             registry: magnet_sources.Registry | None = None,
                             policy: dict | None = None) -> list[dict]:
-    """Search curated films and Archive under one admission slot and deadline."""
+    """Search applicable catalogues concurrently, under one admission and deadline."""
     if not _MAGNET_SEARCH_SLOT.acquire(blocking=False):
         raise LinkError(429, "Magnet search is busy. Try again shortly.")
+    scope = None
+    futures = {}
     try:
         deadline = time.monotonic() + SEARCH_SECONDS
-        results = []
-        failure = None
         policy = magnet_sources.validate_policy(policy) if policy is not None else magnet_sources.DEFAULT_POLICY
-        # Reserve most of the existing budget for the broad Archive catalogue.
         providers = (("webtorrent", _webtorrent_results, 6),
                      ("archive", _archive_search_results, SEARCH_SECONDS))
+        runtime = task_runtime.shared()
+        scope = runtime.scope(deadline=SEARCH_SECONDS)
+        failures = {}
+        results = {}
         for provider, search, budget in providers:
             if not policy[provider]:
                 continue
@@ -686,38 +690,108 @@ def _archive_search_command(launcher: str, curl: str, text: str, cancelled,
                                         for title, _, _ in _WEBTORRENT_FILMS):
                     continue
             if registry is not None and not registry.ready(provider):
-                failure = LinkError(503, "A magnet source is temporarily cooling down. Try again shortly.")
+                failures[provider] = LinkError(503, "A magnet source is temporarily cooling down. Try again shortly.")
                 continue
-            limit = min(deadline, time.monotonic() + budget)
             if cancelled():
                 raise LinkError(403, guest_messages.ACCESS_REMOVED)
-            if limit - time.monotonic() < 1:
-                failure = LinkError(504, "Magnet search timed out.")
+            limit = min(deadline, time.monotonic() + budget)
+
+            def work(worker_scope, search=search, limit=limit):
+                # Runtime returns results, not exceptions; preserve typed provider
+                # failures for the coordinator without sharing mutable result lists.
+                def stopped():
+                    return worker_scope.revoked or cancelled()
+
+                try:
+                    if stopped():
+                        raise LinkError(403, guest_messages.ACCESS_REMOVED)
+                    if limit - time.monotonic() < 1:
+                        raise LinkError(504, "Magnet search timed out.")
+                    return search(launcher, curl, text, stopped, limit), None
+                except Exception as exc:  # noqa: BLE001 - re-raised or classified by coordinator
+                    return [], exc
+
+            future = runtime.submit("catalogue", scope, work)
+            if future is None:
+                failures[provider] = LinkError(503, "Magnet search worker unavailable.")
+            else:
+                futures[provider] = future
+
+        pending = set(futures.values())
+        # Keep one absolute deadline. A stalled adapter cannot delay a healthy
+        # one indefinitely; cooperative cancellation stops its subprocess.
+        while pending and not cancelled() and not scope.revoked:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            _, pending = wait(pending, timeout=min(0.1, remaining))
+        if cancelled() or scope.revoked:
+            raise LinkError(403, guest_messages.ACCESS_REMOVED)
+
+        for provider, future in futures.items():
+            if not future.done() or future.cancelled():
+                failures[provider] = LinkError(504, "Magnet search timed out.")
                 continue
-            try:
-                results.extend(search(launcher, curl, text, cancelled, limit))
-                if registry is not None and not cancelled():
-                    registry.record(provider, success=True)
-            except LinkError as exc:
-                if exc.status not in (413, 422, 502, 503, 504):
-                    raise
-                failure = exc
-                if registry is not None and not cancelled() and exc.status in (502, 503, 504):
-                    registry.record(provider, success=False)
-            except (OSError, subprocess.TimeoutExpired):
-                failure = LinkError(503, "Magnet source unavailable.")
-                if registry is not None and not cancelled():
-                    registry.record(provider, success=False)
-        if cancelled():
+            outcome = future.result()
+            if outcome is None:  # runtime declined expired work before entry
+                failures[provider] = LinkError(504, "Magnet search timed out.")
+                continue
+            rows, error = outcome
+            if error is None:
+                results[provider] = rows
+            elif isinstance(error, LinkError):
+                if error.status not in (413, 422, 502, 503, 504):
+                    raise error
+                failures[provider] = error
+            elif isinstance(error, (OSError, subprocess.TimeoutExpired)):
+                failures[provider] = LinkError(503, "Magnet source unavailable.")
+            else:
+                raise error
+
+        if cancelled() or scope.revoked:
             raise LinkError(403, guest_messages.ACCESS_REMOVED)
         unique = {}
-        for row in results:
-            unique.setdefault(row["id"], row)
+        failure = None
+        # Stable provider priority, regardless of completion order.
+        for provider, _, _ in providers:
+            if provider in results:
+                if registry is not None:
+                    registry.record(provider, success=True)
+                for row in results[provider]:
+                    unique.setdefault(row["id"], row)
+            elif provider in failures:
+                failure = failures[provider]
+                if (registry is not None and provider in futures
+                        and failure.status in (502, 503, 504)):
+                    registry.record(provider, success=False)
+        if cancelled() or scope.revoked:
+            raise LinkError(403, guest_messages.ACCESS_REMOVED)
         if not unique and failure is not None:
             raise failure
         return list(unique.values())[:min(ARCHIVE_RESULT_LIMIT, policy["result_limit"])]
     finally:
-        _MAGNET_SEARCH_SLOT.release()
+        if scope is not None:
+            scope.cancel()
+        # A timed-out query must not admit a replacement until every old
+        # worker has actually stopped. Callbacks also cover queued cancellation.
+        outstanding = list(futures.values())
+        if not outstanding:
+            _MAGNET_SEARCH_SLOT.release()
+        else:
+            release_lock = threading.Lock()
+            remaining_workers = len(outstanding)
+
+            def settled(_future):
+                nonlocal remaining_workers
+                with release_lock:
+                    remaining_workers -= 1
+                    if remaining_workers == 0:
+                        _MAGNET_SEARCH_SLOT.release()
+
+            for future in outstanding:
+                future.cancel()
+                future.add_done_callback(settled)
+
 
 
 def _title_duration_result(query: tuple, fetch, cancelled, *, film_fallback=None) -> float | None:

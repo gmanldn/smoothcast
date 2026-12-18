@@ -1326,7 +1326,7 @@ def test_webtorrent_pins_infohash_and_federates_without_duplicates(monkeypatch):
     results = acquisition._archive_search_command("launcher", "curl", "Open film", lambda: False)
     assert [row["id"] for row in results] == [digest]
     assert results[0]["source"] == "WebTorrent · Blender Foundation"
-    assert urls[0] == "https://webtorrent.io/torrents/open-film.torrent"
+    assert "https://webtorrent.io/torrents/open-film.torrent" in urls
     assert any("advancedsearch" in url for url in urls)
     assert "127.0.0.1" not in str(results)
 
