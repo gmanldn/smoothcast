@@ -143,3 +143,79 @@ def test_an_unwritable_record_never_breaks_the_stop(rig, monkeypatch):
                         lambda *a, **k: (_ for _ in ()).throw(OSError("disk full")))
     r.port.load("a.mp4")
     assert r.port.stop() is True
+
+
+
+def preparation_timing_fixture(monkeypatch):
+    r = Rig(monkeypatch, ({},))
+
+    def resolve(media):
+        r.now += 0.8
+        return None
+
+    def probe(path):
+        r.now += 1.2
+        return object()
+
+    def connect():
+        r.now += 0.5
+        return "Living Room TV"
+
+    r.port.bind_mesh_source(resolve)
+    monkeypatch.setattr(cast_receiver_port.streamer, "ffprobe", probe)
+    monkeypatch.setattr(r.port, "_connect", connect)
+    return r
+
+
+def test_startup_measurement_includes_resolution_probe_and_connection(monkeypatch):
+    r = preparation_timing_fixture(monkeypatch)
+    assert r.port.load("film.mp4")
+    r.sample("PLAYING", 0.5)
+    r.port.stop()
+    (summary,) = r.records
+    assert summary["first_playing_ms"] == 3000
+
+
+@pytest.mark.parametrize("stage", ["resolve", "probe", "connect"])
+def test_failed_preparation_is_recorded_once_without_false_readiness(rig, monkeypatch, stage):
+    r = rig({})
+
+    def fail(*args, **kwargs):
+        r.now += 2
+        raise RuntimeError("fixture refused")
+
+    if stage == "resolve":
+        r.port.bind_mesh_source(fail)
+    elif stage == "probe":
+        monkeypatch.setattr(cast_receiver_port.streamer, "ffprobe", fail)
+    else:
+        monkeypatch.setattr(r.port, "_connect", fail)
+    assert not r.port.load("film.mp4")
+    (summary,) = r.records
+    assert summary["outcome"] == "failed"
+    assert summary["first_playing_ms"] is None and summary["duration_ms"] == 2000
+
+
+def test_failed_new_probe_does_not_finish_active_metrics(rig, monkeypatch):
+    r = rig({})
+    assert r.port.load("old.mp4")
+    r.sample("PLAYING", 1)
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("fixture refused")
+
+    monkeypatch.setattr(cast_receiver_port.streamer, "ffprobe", fail)
+    assert not r.port.load("new.mp4")
+    assert [s["outcome"] for s in r.records] == ["failed"]
+    r.port.stop()
+    assert [s["outcome"] for s in r.records] == ["failed", "stopped"]
+    assert r.records[-1]["first_playing_ms"] == 1000
+
+
+def test_cancelled_preparation_is_interrupted_not_failed(rig):
+    r = rig({})
+    r.port.begin_load()
+    r.port.cancel_load()
+    assert not r.port.load("film.mp4")
+    (summary,) = r.records
+    assert summary["outcome"] == "interrupted" and summary["first_playing_ms"] is None
