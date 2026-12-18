@@ -304,6 +304,13 @@
             "minimum": 1,
             "type": "integer"
           },
+          "tracker_lists": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "maxProperties": 8,
+            "type": "object"
+          },
           "trackers": {
             "items": {
               "maxLength": 256,

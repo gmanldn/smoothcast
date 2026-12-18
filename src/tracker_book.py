@@ -239,9 +239,33 @@ class Book:
                     result.append(url)
         return result[:max(limit, len(owner))]
 
+    def chosen_sources(self, data: dict | None = None) -> tuple[str, ...]:
+        """Published lists the host has not switched off (all of them by default)."""
+        off = (data if data is not None else self.store.read()).get("sources_off")
+        off = off if isinstance(off, list) else []
+        return tuple(name for name in SOURCES if name not in off)
+
+    def set_sources(self, choice: object) -> bool:
+        """Persist which published lists to harvest; the cached rows stay until they age out."""
+        if (not isinstance(choice, dict) or not choice or set(choice) - set(SOURCES)
+                or any(type(v) is not bool for v in choice.values())):
+            raise ValueError("Choose tracker lists from the published list names, on or off.")
+        def update(data):
+            off = {n for n in SOURCES if n not in self.chosen_sources(data)}
+            for name, on in choice.items():
+                (off.discard if on else off.add)(name)
+            if len(off) == len(SOURCES):
+                raise ValueError("Keep at least one published tracker list on.")
+            data["sources_off"] = sorted(off)
+        return self.store.update(update)
+
     def due_sources(self) -> tuple[str, ...]:
         """Only retry failed feeds early; a healthy feed keeps its daily cadence."""
         data = self.store.read()
+        chosen = self.chosen_sources(data)
+        return tuple(n for n in self._due_all(data) if n in chosen)
+
+    def _due_all(self, data: dict) -> tuple[str, ...]:
         now = self.clock()
         history = data.get("feed_refresh")
         if not isinstance(history, dict):
@@ -378,7 +402,13 @@ class Book:
         now = self.clock()
         ranked = [(u, round(score(row, now), 2)) for u, row in
                   sorted(rows.items(), key=lambda kv: (-score(kv[1], now), kv[0]))][:MAX_BOOK]
-        return {"enabled": data.get("enabled", True) is True, "count": len(ranked),
+        feeds = data.get("feed_refresh") if isinstance(data.get("feed_refresh"), dict) else {}
+        chosen = self.chosen_sources(data)
+        lists = [{"name": n, "on": n in chosen, "url": SOURCES[n][0],
+                  "last_attempt": _num(feeds.get(n, {}).get("attempt")) if isinstance(feeds.get(n), dict) else 0.0,
+                  "ok": feeds[n].get("ok") is True if isinstance(feeds.get(n), dict) else None}
+                 for n in SOURCES]
+        return {"enabled": data.get("enabled", True) is True, "count": len(ranked), "lists": lists,
                 "capacity": MAX_BOOK, "active_limit": MAX_ACTIVE,
                 "last_refresh": _num(data.get("last_success")),
                 "top": [{"url": u, "score": s} for u, s in ranked[:10]],
@@ -393,7 +423,8 @@ class Book:
 def refresh(fetch, book: Book | None = None, *, sources=None) -> int:
     """Fetch selected reviewed feeds (all by default) and retain last-good data."""
     book = book or Book()
-    selected = tuple(name for name in SOURCES if sources is None or name in sources)
+    chosen = book.chosen_sources()
+    selected = tuple(name for name in SOURCES if name in chosen and (sources is None or name in sources))
     lists: dict[str, list[str]] = {}
     for name in selected:
         url, _weight = SOURCES[name]

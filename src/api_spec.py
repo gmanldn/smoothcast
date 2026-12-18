@@ -464,7 +464,9 @@ SCHEMAS = {
             "archive": {"type": "boolean"}, "webtorrent": {"type": "boolean"},
             "dht": {"type": "boolean"}, "result_limit": {"type": "integer", "minimum": 1, "maximum": 8},
             "trackers": {"type": "array", "maxItems": 32, "items": {"type": "string", "maxLength": 256}},
-            "use_harvested_trackers": {"type": "boolean"}}},
+            "use_harvested_trackers": {"type": "boolean"},
+            "tracker_lists": {"type": "object", "maxProperties": 8,
+                              "additionalProperties": {"type": "boolean"}}}},
     "MagnetSearch": {"type": "object", "required": ["q"], "properties": {
         "q": {"type": "string", "minLength": 1, "maxLength": 200}}},
     "LinkStart": {"type": "object", "required": ["url", "request_id"], "properties": {

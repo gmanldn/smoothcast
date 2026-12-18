@@ -164,15 +164,26 @@ def save_settings(body: object, *, policy: Policy | None = None, book=None) -> d
     harvested = body.pop("use_harvested_trackers", None)
     if harvested is not None and type(harvested) is not bool:
         raise ValueError("Harvested trackers must be on or off.")
+    lists = body.pop("tracker_lists", None)
     clean = validate_policy(body)
     policy = policy if policy is not None else Policy()
     book = book if book is not None else tracker_book.Book()
+    if lists is not None:
+        book.chosen_sources()  # a bad choice raises ValueError below, before anything is written
+        if (not isinstance(lists, dict) or not lists or set(lists) - set(tracker_book.SOURCES)
+                or any(type(v) is not bool for v in lists.values())
+                or all(not lists.get(n, n in book.chosen_sources()) for n in tracker_book.SOURCES)):
+            raise ValueError("Choose tracker lists from the published names, with at least one on.")
     previous = policy.read()
     policy.save(clean)
     if harvested is not None and not book.set_enabled(harvested):
         if not policy.store.write(previous):
             raise OSError("Could not save or restore magnet discovery settings.")
         raise OSError("Could not save magnet discovery settings.")
+    if lists is not None and not book.set_sources(lists):
+        if not policy.store.write(previous):
+            raise OSError("Could not save or restore magnet discovery settings.")
+        raise OSError("Could not save the tracker list choice.")
     return clean
 
 
