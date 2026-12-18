@@ -86,6 +86,8 @@ class CastReceiverPort:
         self._passive = False  # attached for observation only: never installed process-wide routing
         self._attach_retry_at = 0.0  # passive observation backs off after a failed connect
         self._session: Any = None
+        self._mesh_source = None  # exact source owned by the active LOAD
+        self._mesh_resolver = None  # trusted worker-side admission, never a browser URL
         self._loaded_media: streamer.MediaInfo | None = None
         self._youtube_item: str | None = None
         self._youtube_session: tuple[str, str, str] | None = None
@@ -174,10 +176,48 @@ class CastReceiverPort:
 
     def load(self, media: str, start: float = 0.0) -> bool:
         """Start ``media`` at source second ``start`` (the desktop's transcode ``-ss``)."""
+        source = None
         try:
-            return self._load(media, start)
+            if self._mesh_resolver is not None and native_youtube.video_id(media) is None:
+                if not self._loaded.is_set() and self._load_cancel.is_set():
+                    return False
+                from mesh_playback_source import MeshPlaybackSource
+                candidate = self._mesh_resolver(media)
+                if candidate is not None:
+                    if not isinstance(candidate, MeshPlaybackSource):
+                        return False
+                    with self._lock:
+                        if candidate is self._mesh_source:
+                            return False  # a replacement must own a fresh generation
+                    source = candidate
+            if source is None:
+                return self._load(media, start)
+            return self._load(media, start, mesh_source=source)
+        except Exception:  # noqa: BLE001 - admission failure is a refused LOAD
+            error_log.log("Receiver source admission failed", exc_info=True, code="cast.backend_failure")
+            return False
         finally:
+            with self._lock:
+                adopted = source is not None and source is self._mesh_source
+            if source is not None and not adopted:
+                self._close_mesh_source(source)
             self._loaded.set()
+
+    def bind_mesh_source(self, resolver) -> None:
+        """Install a trusted resolver of admitted media identities to fresh mesh sources.
+
+        None retains the existing local-file path. Resolution runs on the LOAD worker.
+        """
+        self._mesh_resolver = resolver
+
+    @staticmethod
+    def _close_mesh_source(source) -> None:
+        if source is not None:
+            try:
+                source.close()
+            except Exception:  # noqa: BLE001 - never strand receiver cleanup
+                error_log.log("Mesh decoder source cleanup failed", exc_info=True,
+                              code="cast.backend_cleanup_failed")
 
     def bind_hls_identity(self, observer: Callable[[str], bool] | None) -> None:
         """Supply the current owner generation's pre-LOAD identity observer."""
@@ -187,7 +227,7 @@ class CastReceiverPort:
         """Read host-owned audio settings on each new encoder, not on every meter tick."""
         self._audio_settings = provider
 
-    def _load(self, media: str, start: float) -> bool:
+    def _load(self, media: str, start: float, *, mesh_source=None) -> bool:
         # The owner arms cancellation before handing the LOAD to the worker.
         # Standalone synchronous callers retain the original probe contract.
         cancel = self._load_cancel if not self._loaded.is_set() else None
@@ -201,7 +241,13 @@ class CastReceiverPort:
             live: dict[str, object] = self._audio_settings() if self._audio_settings is not None else {}
             cfg = {**self._cfg, **live}
             audio = settings.AudioSettings.from_config(cfg)
-            info = streamer.ffprobe(pathlib.Path(media), **cancel_kw)
+            if mesh_source is None:
+                info = streamer.ffprobe(pathlib.Path(media), **cancel_kw)
+            else:
+                info = streamer.ffprobe_mesh(mesh_source, pathlib.Path(media).name, **cancel_kw)
+                # Session state and room status must refer to the exact queue item,
+                # not to a transient loopback URL or its basename.
+                info.path = pathlib.Path(media)
             if cancel is not None and cancel.is_set():
                 return False  # preserve any previous stream for ordered shutdown
             device = self._connect()
@@ -216,14 +262,18 @@ class CastReceiverPort:
         attempt = reliability_metrics.SessionMetrics("cast", started=self._metrics_clock())
         with self._lock:
             previous, self._session = self._session, None
+            previous_source, self._mesh_source = self._mesh_source, None
             replaced, self._metrics = self._metrics, None
             self._loaded_media = None
             self._youtube_item = self._youtube_session = None
             self._native_unconfirmed = False
             self.clock.clear()
         self._finish_metrics(replaced, "replaced")
-        if previous is not None:
-            self._stop_session(previous, send_stop=False)
+        try:
+            if previous is not None:
+                self._stop_session(previous, send_stop=False)
+        finally:
+            self._close_mesh_source(previous_source)
         if cancel is not None and cancel.is_set():
             return False
         session = None
@@ -257,6 +307,7 @@ class CastReceiverPort:
         attempt.encoder = "software" if getattr(session, "used_software_fallback", False) is True else "hardware"
         with self._lock:
             self._session = session
+            self._mesh_source = mesh_source
             self._metrics = attempt
             self._loaded_media = info
             self.clock.start(offset if isinstance(offset, (int, float)) else start,
@@ -461,13 +512,17 @@ class CastReceiverPort:
         may already be playing, so the desktop never stops then either."""
         with self._lock:
             session, self._session = self._session, None
+            source, self._mesh_source = self._mesh_source, None
             metrics, self._metrics = self._metrics, None
             self._loaded_media = None
             self._youtube_item = self._youtube_session = None
             self.clock.clear()
         self._finish_metrics(metrics, "completed")
-        if session is not None:
-            self._stop_session(session, send_stop=False)
+        try:
+            if session is not None:
+                self._stop_session(session, send_stop=False)
+        finally:
+            self._close_mesh_source(source)
 
     def stop(self) -> bool:
         if not self.wait_loaded():
@@ -481,14 +536,18 @@ class CastReceiverPort:
             return ok
         with self._lock:
             session, self._session = self._session, None
+            source, self._mesh_source = self._mesh_source, None
             metrics, self._metrics = self._metrics, None
             self._loaded_media = None
             self.clock.clear()
         self._finish_metrics(metrics, "stopped")
-        if session is not None:
-            # Session.stop already sends STOP and returns its actual verdict.
-            # Never issue a second STOP after the receiver may have changed apps.
-            return self._stop_session(session, send_stop=True)
+        try:
+            if session is not None:
+                # Session.stop already sends STOP and returns its actual verdict.
+                # Never issue a second STOP after the receiver may have changed apps.
+                return self._stop_session(session, send_stop=True)
+        finally:
+            self._close_mesh_source(source)
         if self._load_cancel.is_set():
             # A cancelled LOAD may have reached the receiver before its
             # confirmation failed. The engine attempts exact-URL cleanup.
