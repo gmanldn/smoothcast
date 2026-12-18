@@ -203,7 +203,6 @@ LIVE_CSS += r"""
 #playback .np-control-deck .np-transport{margin:0}
 /* Cast & add spans the card: equal-width actions at the pane button height. */
 #dashboard #homePanel #playback #quickCastCard{display:grid;grid-template-columns:minmax(0,1fr);align-items:center;row-gap:var(--sc-space-xs);margin:0 0 var(--sc-space-sm);padding:0 0 var(--sc-space-sm);border:0;border-bottom:var(--hair);border-radius:0;background:transparent;box-shadow:none}
-#dashboard #homePanel #playback #quickCastHeading{font-size:.85rem;font-weight:650;color:var(--muted);margin:0}
 #dashboard #homePanel #playback #quickCastCard .actions{grid-template-columns:repeat(5,minmax(0,1fr));gap:var(--sc-space-sm);margin:0}
 #dashboard #homePanel #playback #quickCastCard>p{grid-column:1/-1;font-size:.76rem}
 /* Phones keep play/pause on the first screen: there the row follows the transport, as it did before. */
