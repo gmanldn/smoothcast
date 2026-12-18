@@ -184,8 +184,14 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
     def load(self, media: str, start: float = 0.0) -> bool:
         """Start ``media`` at source second ``start`` (the desktop's transcode ``-ss``)."""
         source = None
+        attempt = None
+        accepted = False
         try:
-            if self._mesh_resolver is not None and native_youtube.video_id(media) is None:
+            # Include source admission, probe and connection in the startup
+            # measurement. Native YouTube has a separate LOAD contract.
+            if native_youtube.video_id(media) is None:
+                attempt = reliability_metrics.SessionMetrics("cast", started=self._metrics_clock())
+            if self._mesh_resolver is not None and attempt is not None:
                 if not self._loaded.is_set() and self._load_cancel.is_set():
                     return False
                 from mesh_playback_source import MeshPlaybackSource
@@ -197,9 +203,10 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
                         if candidate is self._mesh_source:
                             return False  # a replacement must own a fresh generation
                     source = candidate
-            if source is None:
+            if attempt is None:
                 return self._load(media, start)
-            return self._load(media, start, mesh_source=source)
+            accepted = self._load(media, start, mesh_source=source, attempt=attempt)
+            return accepted
         except Exception:  # noqa: BLE001 - admission failure is a refused LOAD
             error_log.log("Receiver source admission failed", exc_info=True, code="cast.backend_failure")
             return False
@@ -208,6 +215,14 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
                 adopted = source is not None and source is self._mesh_source
             if source is not None and not adopted:
                 self._close_mesh_source(source)
+            if attempt is not None and not accepted:
+                with self._lock:
+                    active_attempt = self._metrics is attempt
+                # A refused preparation must not finish the previous stream's
+                # record, or count an already adopted attempt a second time.
+                if not active_attempt:
+                    interrupted = not self._loaded.is_set() and self._load_cancel.is_set()
+                    self._finish_metrics(attempt, "interrupted" if interrupted else "failed")
             self._loaded.set()
 
     def bind_mesh_source(self, resolver) -> None:
@@ -234,7 +249,7 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
         """Read host-owned audio settings on each new encoder, not on every meter tick."""
         self._audio_settings = provider
 
-    def _load(self, media: str, start: float, *, mesh_source=None) -> bool:
+    def _load(self, media: str, start: float, *, mesh_source=None, attempt=None) -> bool:
         # The owner arms cancellation before handing the LOAD to the worker.
         # Standalone synchronous callers retain the original probe contract.
         cancel = self._load_cancel if not self._loaded.is_set() else None
@@ -266,7 +281,8 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
         # Retire the previous stream *before* starting the next, as cast_session does:
         # Session.stop clears shared HLS state (server, segments, playlist, session
         # record), so stopping it after the new start reset the new stream (#3369).
-        attempt = reliability_metrics.SessionMetrics("cast", started=self._metrics_clock())
+        if attempt is None:
+            attempt = reliability_metrics.SessionMetrics("cast", started=self._metrics_clock())
         with self._lock:
             previous, self._session = self._session, None
             previous_source, self._mesh_source = self._mesh_source, None
@@ -305,8 +321,7 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
                     self._cancelled_load_stopped = (
                         getattr(session, "cancelled_load_stopped", False) is True)
                 self._stop_session(session, send_stop=False)
-            self._finish_metrics(attempt, "failed")
-            return False
+            return False  # the LOAD entry point records the failed attempt
         state = getattr(session, "state", None)
         offset, speed = getattr(state, "offset", None), getattr(state, "speed", None)
         duration = getattr(info, "duration", None)
