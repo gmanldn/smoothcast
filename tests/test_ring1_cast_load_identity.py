@@ -507,3 +507,16 @@ def test_receiver_startup_metric_includes_source_preparation(monkeypatch):
     rig.port.stop()
     assert len(rig.records) == 1
     assert rig.records[0]["first_playing_ms"] == 3000
+
+
+def test_mesh_recovery_does_not_reset_the_decoder_read_deadline(monkeypatch):
+    from browser_range_source import BLOCK_BYTES
+    from growing_file import Stalled
+    from test_mesh_playback_source import deadline_swarm
+
+    swarm, source, calls, original = deadline_swarm(monkeypatch)
+    with pytest.raises(Stalled):
+        source.read(BLOCK_BYTES, 1, wait=1.0)
+    assert calls == [(True, 0.75), (False, 0.5)]
+    monkeypatch.setattr(swarm, "_open", original)
+    assert source.read(BLOCK_BYTES, 1) == b"x"

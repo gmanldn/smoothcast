@@ -328,3 +328,62 @@ def test_cancel_during_witness_never_adopts_replacement(monkeypatch):
     with pytest.raises(Cancelled):
         source.read(BLOCK_BYTES, 1)
     assert source._origin == "a"
+
+
+def deadline_swarm(monkeypatch):
+    """No sleep or network: consume the read budget at exact wire boundaries."""
+    import mesh_playback_source
+
+    now = [100.0]
+    monkeypatch.setattr(mesh_playback_source.time, "monotonic", lambda: now[0])
+    swarm = Swarm()
+    source = open_source(swarm, KEY)
+    assert source.read(0, 1) == b"x"
+    del swarm.peers["a"]
+    original = swarm._open
+    calls = []
+
+    def slow(url, key, header, head, *, timeout):
+        calls.append((head, timeout))
+        conn, reply = original(url, key, header, head, timeout=timeout)
+        now[0] += 0.5 if head else timeout
+        return conn, reply
+
+    monkeypatch.setattr(swarm, "_open", slow)
+    return swarm, source, calls, original
+
+
+def test_failover_shares_read_budget_and_remains_retryable(monkeypatch):
+    swarm, source, calls, original = deadline_swarm(monkeypatch)
+    with pytest.raises(Stalled):
+        source.read(BLOCK_BYTES, 1, wait=1.0)
+    assert calls == [(True, 0.75), (False, 0.5)]
+    # No replacement payload was requested after the witness exhausted the budget.
+    monkeypatch.setattr(swarm, "_open", original)
+    assert source.read(BLOCK_BYTES, 1) == b"x"
+
+
+def test_expired_read_never_starts_peer_recovery(monkeypatch):
+    _, source, calls, _ = deadline_swarm(monkeypatch)
+    with pytest.raises(Stalled):
+        source.read(BLOCK_BYTES, 1, wait=0)
+    assert calls == []
+
+
+def test_busy_transition_lock_uses_remaining_budget(monkeypatch):
+    _, source, calls, _ = deadline_swarm(monkeypatch)
+    attempts = []
+
+    class Busy:
+        def acquire(self, *, timeout):
+            attempts.append(timeout)
+            return False
+
+        def release(self):
+            pytest.fail("unacquired transition lock released")
+
+    monkeypatch.setattr(source, "_transition_lock", Busy())
+    with pytest.raises(Stalled):
+        source.read(BLOCK_BYTES, 1, wait=2.0, stall=0.25)
+    assert attempts == [0.25]
+    assert calls == []
