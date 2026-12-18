@@ -121,6 +121,36 @@ def sort_for_listing(issues: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
     )
 
 
+_MERGED_SUBJECT = re.compile(r"\(#\d+\)\s*$")
+
+
+def landed_numbers(subjects: Iterable[str]) -> set[int]:
+    """Issue numbers named by merged-PR subjects (``... Refs #N ... (#PR)``)."""
+    found: set[int] = set()
+    for subject in subjects:
+        if _MERGED_SUBJECT.search(subject):
+            body = _MERGED_SUBJECT.sub("", subject)
+            found.update(int(n) for n in re.findall(r"Refs #(\d+)", body))  # primary ticket only
+    return found
+
+
+def recently_landed(days: int = 14) -> set[int]:
+    """Best effort: tickets already referenced by merged develop work."""
+    try:
+        out = subprocess.run(
+            ["git", "log", "origin/develop", f"--since={days}.days", "--format=%s"],
+            capture_output=True, text=True, timeout=20, check=True).stdout
+    except (OSError, subprocess.SubprocessError):
+        return set()
+    return landed_numbers(out.splitlines())
+
+
+def deprioritise_landed(issues: list[dict[str, Any]], landed: set[int]) -> list[dict[str, Any]]:
+    """Stable: tickets with merged work go last, so fresh work is picked first."""
+    return ([i for i in issues if i["number"] not in landed]
+            + [i for i in issues if i["number"] in landed])
+
+
 def sort_for_next(issues: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
     return sorted(
         issues,
@@ -593,7 +623,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                         file=sys.stderr,
                     )
                 candidates = eligible
-            selected = sort_for_next(candidates)[:1]
+            ordered = sort_for_next(candidates)
+            landed = recently_landed()
+            fresh = [i for i in ordered if i["number"] not in landed]
+            if len(fresh) != len(ordered):
+                print(f"{len(ordered) - len(fresh)} ticket(s) already referenced by merged develop "
+                      "work were ranked last; verify before coding.", file=sys.stderr)
+            selected = deprioritise_landed(ordered, landed)[:1]
             if args.json:
                 print(
                     json.dumps(
