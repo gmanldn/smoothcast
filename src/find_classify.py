@@ -49,7 +49,7 @@ def classify(query: object, lookup=None, override: object = None) -> dict:
     if callable(lookup):
         try:
             found = lookup(name)
-        except Exception:
+        except (OSError, ValueError, TypeError, KeyError, TimeoutError):
             found = None
         wanted = external_identify._normal(name)
         kinds = {_KIND_OF_CANDIDATE.get(c.get("kind"))

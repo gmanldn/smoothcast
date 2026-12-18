@@ -26,7 +26,7 @@ def fake(*entries):
     ("Dune", fake(("film", "Dune"), ("series", "Dune")), None, "unknown"),
     ("Dune", fake(("film", "Dune Part Two")), None, "unknown"),
     ("Dune", None, None, "unknown"),
-    ("Dune", lambda n: 1 / 0, None, "unknown"),
+    ("Dune", lambda n: (_ for _ in ()).throw(OSError("down")), None, "unknown"),
     ("", None, None, "unknown"),
     (None, None, None, "unknown"),
     ("Black Books", fake(("series", "Black Books")), "book", "book"),
