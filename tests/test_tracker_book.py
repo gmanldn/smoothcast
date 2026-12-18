@@ -131,8 +131,11 @@ def test_background_refresh_uses_the_task_runtime_and_releases_its_guard(tmp_pat
 
         def submit(self, work_class, scope, fn, on_done=None):
             submitted.append(work_class)
-            fn(scope)  # run inline so the test is deterministic
-            return object()
+            from concurrent.futures import Future
+
+            future = Future()
+            future.set_result(fn(scope))  # run inline so the test is deterministic
+            return future
 
     monkeypatch.setattr(task_runtime, "shared", lambda: Runtime())
     monkeypatch.setattr(tb, "refresh", lambda fetch, book: submitted.append("refreshed"))

@@ -462,3 +462,63 @@ def test_mesh_eviction_cannot_delete_an_inflight_journal_atomic_write(tmp_path, 
     assert removed == [media.name]
     assert [row["key"] for row in pending_copies.load(tmp_path)] == [first, second]
     assert not list(tmp_path.glob(f".{journal.name}-*.tmp"))
+
+
+def test_tracker_refresh_admission_survives_runtime_settlement(monkeypatch):
+    """Queued cancellation/expiry must not permanently disable refresh."""
+    from concurrent.futures import Future
+    from threading import Lock
+    from types import SimpleNamespace
+
+    import pytest
+    import task_runtime
+    import tracker_book as tb
+
+    for outcome in ("cancelled", "expired", "completed", "failed", "declined",
+                    "submit_error", "opted_out", "disabled"):
+        guard = Lock()
+        enabled = [outcome != "disabled"]
+        future = Future()
+        jobs, refreshed = [], []
+        book = SimpleNamespace(enabled=lambda: enabled[0], due=lambda: True)
+
+        def submit(lane, scope, work):
+            assert lane == "network"
+            jobs.append(work)
+            if outcome == "declined":
+                return None
+            if outcome == "submit_error":
+                raise RuntimeError("executor closed")
+            return future
+
+        with monkeypatch.context() as mp:
+            mp.setattr(tb, "_REFRESH_LOCK", guard)
+            mp.setattr(task_runtime, "shared", lambda: SimpleNamespace(
+                scope=lambda **kw: object(), submit=submit))
+            mp.setattr(tb, "refresh", lambda fetch, book: refreshed.append(book))
+            fetch = lambda *_: b""
+            if outcome == "submit_error":
+                with pytest.raises(RuntimeError, match="executor closed"):
+                    tb.refresh_in_background(fetch, book)
+            elif outcome in ("declined", "disabled"):
+                assert not tb.refresh_in_background(fetch, book)
+            else:
+                assert tb.refresh_in_background(fetch, book)
+                assert not tb.refresh_in_background(fetch, book)
+                assert len(jobs) == 1
+                assert guard.locked()
+                if outcome == "cancelled":
+                    assert future.cancel()
+                elif outcome == "expired":
+                    # Runtime.check() failed before invoking the worker body.
+                    future.set_result(None)
+                elif outcome == "failed":
+                    future.set_exception(RuntimeError("worker failed"))
+                else:
+                    if outcome == "opted_out":
+                        enabled[0] = False
+                    future.set_result(jobs[0](object()))
+            assert not guard.locked(), outcome
+            assert refreshed == ([book] if outcome == "completed" else [])
+            if outcome == "disabled":
+                assert not jobs
