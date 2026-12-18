@@ -5,6 +5,7 @@ Split from ``headless_portal`` as a mixin; same methods, same ``self`` contract.
 from __future__ import annotations
 
 from collections.abc import Callable
+from pathlib import Path
 
 import guest_messages
 from headless_portal_youtube import HeadlessYouTubeMixin
@@ -14,7 +15,7 @@ import portal_host_ops
 import portal_external_identify
 import portal_host_receivers
 import portal_sender_http
-from cast_portal_queue import PortalQueueController
+from cast_portal_queue import PortalQueueController, portal_queue_id, require_cast_target
 from portal_errors import PortalRequestError
 from settings import RoomSettings
 
@@ -34,6 +35,94 @@ class HeadlessOpsMixin(HeadlessYouTubeMixin):
         return portal_host_ops.upload_target(
             self.cfg, receiver=self.owner.snapshot()["receiver"] or "", host=view["host"],
             state=view["state"], has_info=view["has_info"], active=view["active"])
+
+    def _resolve_mesh_source(self, media: str):
+        """Worker-only resolution of an admitted queue identity, never an arbitrary URL."""
+        import house_fetch
+        from streamer import StreamPreparationError
+
+        row = self._mesh_cast_sources.get(media)
+        if row is None:
+            return None
+        mesh, key, suffix = row
+        if mesh is not getattr(self, "_mesh_library", None):
+            raise StreamPreparationError("Mesh source changed; try again.", code="media.probe_failed")
+        # A complete verified local copy always wins, including on retry/seek.
+        if house_fetch.cached(mesh.cache_dir, key, suffix) is not None:
+            return None
+        source = mesh.files.open_playback_source(key)
+        if source is None:
+            raise StreamPreparationError("Mesh source unavailable; retry after its copy is ready.",
+                                         code="media.probe_failed")
+        return source
+
+    def _try_cast_mesh_now(self, payload: dict, contributor: str | None) -> str | None:
+        """Accept eligible peer media without placing cache replication on the LOAD path."""
+        import cast_first_paint
+        import house_fetch
+        import settings
+
+        port = self.owner.bound_port()
+        mesh = getattr(self, "_mesh_library", None)
+        key = payload.get("key")
+        if (not self.queue_delivery_authorised or not callable(getattr(port, "bind_mesh_source", None))
+                or getattr(self.owner, "_spawn", None) is None or mesh is None
+                or not isinstance(key, str) or not callable(getattr(getattr(mesh, "files", None),
+                                                                   "open_playback_source", None))):
+            return None
+        # Whole-file music analysis and picture scans still require a complete copy.
+        audio = settings.AudioSettings.from_config(self.cfg)
+        if audio.music_autogain or self.cfg.get("auto_crop") is True or self.cfg.get("auto_deinterlace") is True:
+            return None
+        source = mesh.remote_source(key)
+        if source is None:
+            return None
+        suffix = str(source.get("suffix") or "").lower()
+        if suffix not in {".mp4", ".m4v", ".mov"}:
+            return None
+        try:
+            path = str(house_fetch.cache_path(mesh.cache_dir, key, suffix))
+        except house_fetch.FetchError:
+            return None
+        if not Path(path).is_absolute():
+            return None
+        pending = getattr(self, "_portal_fetching", set())
+        if key in pending or len(pending) >= 8:
+            return None
+        require_cast_target(self, payload)
+        if self.owner.bound_port() is not port:
+            raise PortalRequestError(409, "The playback device changed. Confirm Play to Device again.")
+        if self.now_playing == path:
+            return "This item is already playing."
+        live = set(self.queue)
+        if self.now_playing:
+            live.add(self.now_playing)
+        self._mesh_cast_sources = {p: v for p, v in self._mesh_cast_sources.items() if p in live}
+        if path not in self._mesh_cast_sources and len(self._mesh_cast_sources) >= 128:
+            return None
+        self._mesh_cast_sources[path] = (mesh, key, suffix)
+        self._portal_queue_display_names = getattr(self, "_portal_queue_display_names", {})
+        self._portal_queue_display_names[path] = source["title"]
+        cast_first_paint.note(self, path, source.get("duration"))
+        self._portal_enqueue_contributed(path, contributor, "library", position=0,
+                                          expected_revision=self._portal_observe_queue())
+        if path not in self.queue:
+            self._mesh_cast_sources.pop(path, None)
+            raise PortalRequestError(503, "The room could not accept this media. Retry shortly.")
+        if self.queue.index(path) > 0:
+            self._portal_queue_action("queue_move", {"id": portal_queue_id(path), "position": 0,
+                                                     "queue_revision": self._portal_observe_queue()})
+        reason = self._cast_path(Path(path), 0.0, expected_port=port)
+        # Replication is a separate queue-only operation, even if the receiver
+        # refuses preparation. Never replay a later completed copy automatically.
+        try:
+            self._portal_fetch_remote(key, contributor, payload.get("_portal_auth_key"),
+                                      placement="append", reserved_path=path)
+        except Exception:  # noqa: BLE001 - replication must not invalidate an accepted LOAD
+            self.toast("Mesh cache copy could not be scheduled; playback is independent.", error=True)
+        if reason is not None:
+            raise PortalRequestError(409, reason)
+        return "Mesh playback requested; waiting for the TV. Cache copy runs separately."
 
     def _cast_upload(self, payload: dict) -> str:
         """A guest's upload, cast now: the desktop's ``portal_cast_upload`` (#3507).
