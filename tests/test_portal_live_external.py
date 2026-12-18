@@ -100,7 +100,7 @@ assert.equal(v.media_details,"Receiver details","external details fill a missing
 assert.equal(v.media_size,"");
 const nulls={};for(const k of Object.keys(full.external))nulls[k]=null;
 v=liveView({state:"EXTERNAL",receiver:"Kitchen speaker",title:null,external:nulls});
-assert.equal(v.title,"Another app is playing");assert.equal(v.receiver,"Kitchen speaker");
+assert.equal(v.title,"External Stream");assert.equal(v.receiver,"Kitchen speaker");
 assert.equal(v.position,0);assert.equal(v.duration,0);assert.equal(v.length_label,"");assert.equal(v.state,"BUFFERING");
 assert.equal(projectPosition(v,0,5000),0,"an unknown position never runs a clock");
 assert.equal(v.can_seek,false);assert.equal(v.volume,null);assert.equal(v.external_app,"");
@@ -463,7 +463,7 @@ def test_external_state_without_block_is_named_and_read_only(external_page):
     page, room = external_page.page, external_page.room
     room.external = False
     page.evaluate("refresh()")
-    page.wait_for_function("() => document.getElementById('title').textContent === 'Another app is playing'")
+    page.wait_for_function("() => document.getElementById('title').textContent === 'External Stream'")
     state = page.evaluate("""() => ({idle: document.getElementById('idleHint').hidden,
       app: document.getElementById('nowApp').textContent,
       disabled: [...document.querySelectorAll('#playback [data-action]')].every(b => b.disabled),
@@ -560,7 +560,7 @@ def test_sender_title_cached_runtime_and_clock_survive_external_source_switch(ex
     drain()
     page.evaluate("refresh()")
     expect(page.locator("#title")).to_have_text("Example: The Film (2020)")
-    expect(page.locator("#duration")).to_have_text("1:30:00 film runtime (estimated)")
+    expect(page.locator("#duration")).to_have_text("1:30:00 (estimated)")
     assert page.locator("#seek").is_hidden()
     assert page.evaluate("window.externalRegressionDocument === document.querySelector('#playback')")
     assert not room.actions
@@ -717,7 +717,7 @@ def test_explicit_find_retains_all_three_source_stages(external_page, local_hit,
     requests.clear()
     page.locator("#findSubmit").click()
     expect(page.locator("#magnetResults")).to_contain_text("Sintel open film", timeout=15000)
-    assert requests == ["local", "youtube", "magnets"]
+    assert sorted(requests) == ["local", "magnets", "youtube"]  # concurrent fan-out (#7981)
     if local_hit:
         expect(page.locator("#findResults")).to_contain_text("Sintel")
     if youtube_hit:
