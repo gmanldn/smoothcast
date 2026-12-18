@@ -89,7 +89,7 @@ def test_upload_flow_probes_before_creating_the_upload_and_never_sends_bytes_on_
     branch = SOURCE[start:SOURCE.index('if(typeof state.existing==="string"){', start)]
     harness = r"""
 const assert=require("node:assert/strict"),events=[],retired=[],notes=[];
-let session="token",csrf=session,cancelUpload=false,batchIndex=0,batchAdded=0,queueOnly=true,quickCastFlow=false;
+let session="token",csrf=session,cancelUpload=false,batchIndex=0,batchAdded=0,queueOnly=true,quickCastFlow=false,warmIdentity=null;
 const batchFiles=[{name:"cached.mkv",size:5000},{name:"fresh.mkv",size:6000},
                   {name:"failed-redeem.mkv",size:7000}];
 const batchCastTarget=null,json={};

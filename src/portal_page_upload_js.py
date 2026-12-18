@@ -354,11 +354,11 @@ const SC_PROBE_BUDGET_MS=1500,SC_PROBE_TIERS=new Set(["library","cache","mesh"])
 // exact content. Only a "have" in a redeemable tier whose key echoes ours skips the upload; "seen",
 // "upload" (the normal reuse path handles it), errors, timeouts and forgeries all return null so the
 // ordinary upload runs unchanged.
-async function probeAlreadyHave(file,session,quick=false){
+async function probeAlreadyHave(file,session,quick=false,preparedKey=null){
   if(!(file.size>0)||!csrf||csrf!==session||cancelUpload)return null;
   const started=performance.now();
-  const key=await scQuickKey(file,{timeoutMs:quick?SC_PROBE_BUDGET_MS:20000,
-    onProgress:(done,total)=>{if(csrf===session&&!cancelUpload)monitorText("transferOperation","Checking the house library · "+Math.floor(done*100/total)+"%")}});
+  const key=await (preparedKey??scQuickKey(file,{timeoutMs:quick?SC_PROBE_BUDGET_MS:20000,
+    onProgress:(done,total)=>{if(csrf===session&&!cancelUpload)monitorText("transferOperation","Checking the house library · "+Math.floor(done*100/total)+"%")}}));
   if(!key||cancelUpload||csrf!==session)return null;
   // A quick cast must not spend the normal hash timeout waiting for an
   // optional cache hit. One deadline covers both hash and network probe.
@@ -450,14 +450,26 @@ async function firstChunkHash(file,chunkSize,version=3){
   }
   return hash.toString(16).padStart(16,"0");
 }
-async function prepareUploadAdmission(file,session,quick){
+function warmQuickCastIdentity(file,session){
+  // Purely local, bounded work while the target is being checked/confirmed.
+  // No cache probe or upload request is sent until the user agrees.
+  const fingerprint=firstChunkHash(file,MAX_UPLOAD_CHUNK_BYTES);
+  // A declined target must not leave an unhandled rejection; admission
+  // still awaits the original promise and reports any actual read error.
+  void fingerprint.catch(()=>{});
+  const key=scQuickKey(file,{timeoutMs:SC_PROBE_BUDGET_MS});
+  return {file,session,fingerprint,key};
+}
+async function prepareUploadAdmission(file,session,quick,warm=null){
   // Optional metadata must never be on the transfer critical path.
   // Keep the existing pick-time probe and send its value if ready.
   const lengthProbe=lengthFor(file);
   let duration=null;
   void lengthProbe.then(value=>{duration=value},()=>{});
+  const prepared=quick&&warm?.file===file&&warm.session===session?warm:null;
   const [fingerprint,hit]=await Promise.all([
-    firstChunkHash(file,MAX_UPLOAD_CHUNK_BYTES),probeAlreadyHave(file,session,quick)
+    prepared?.fingerprint??firstChunkHash(file,MAX_UPLOAD_CHUNK_BYTES),
+    probeAlreadyHave(file,session,quick,prepared?.key)
   ]);
   return {fingerprint,hit,duration};
 }
@@ -904,6 +916,7 @@ $("uploadButton").addEventListener("click",async()=>{
   const selected=Array.from($("videoFile").files);
   if(!batchFiles&&!selected.length)return;
   const session=csrf,json={"Content-Type":"application/json"};
+  let warmIdentity=null;
   if(!pendingUpload&&!batchFiles)resetTransferMonitor();
   uploading=true;
   cancelUpload=false;
@@ -920,6 +933,7 @@ $("uploadButton").addEventListener("click",async()=>{
       if(!session||csrf!==session)return;
       const queueIntent=pendingUpload?.queueOnly??$("uploadQueue").checked;
       if(!pendingUpload&&!queueIntent){
+        if(quickCastFlow&&selected.length===1)warmIdentity=warmQuickCastIdentity(selected[0],session);
         showError("uploadStatus","Checking the TV or speaker…");
         const target=await uploadRequest("POST","/api/uploads/target",JSON.stringify({}),json);
         if(!session||csrf!==session||cancelUpload)return;
@@ -962,7 +976,8 @@ $("uploadButton").addEventListener("click",async()=>{
         showError("uploadStatus",`Preparing ${batchIndex+1}/${batchFiles.length}: ${file.name}…`);
         // Ask first whether the host already holds this exact file (#4014).
         monitorText("transferOperation","Reading local file fingerprint");
-        const {fingerprint,hit,duration}=await prepareUploadAdmission(file,session,quickCastFlow&&!queueOnly);
+        const {fingerprint,hit,duration}=await prepareUploadAdmission(file,session,quickCastFlow&&!queueOnly,warmIdentity);
+        warmIdentity=null;
         if(cancelUpload){await discardUpload();break}
         if(!session||csrf!==session)return;
         if(hit&&await redeemAlreadyHave(hit,queueOnly,session)){
