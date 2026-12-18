@@ -3873,18 +3873,35 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
   let generation=0,busy=false,pending=null;
   // #2070: rows keyed by validated infohash, so a repeat search for the shown query
   // updates seed counts in place (focus, collapse and filter survive) instead of re-rendering.
-  const rows=new Map(),groupItems=new Map();let shownQuery="";
-  function forget(){rows.clear();groupItems.clear();shownQuery="";staleNote="";out.replaceChildren()}
-  function invalidate(){
-    generation++;pending=null;panel.hidden=true;forget();
+  const rows=new Map(),groupItems=new Map();let shownQuery="",shownSession="";
+  function forget(){rows.clear();groupItems.clear();shownQuery="";shownSession="";staleNote="";out.replaceChildren()}
+  function invalidate(event){
+    generation++;pending=null;
+    // Re-submitting the shown query is a refresh, not a new result set.
+    // Keep its controls (including acquisition request IDs) until fresh
+    // results arrive. Never reuse results across a session change.
+    if(event?.type==="sc-find-submit"&&csrf&&csrf===shownSession&&input.value.trim()===shownQuery)return;
+    panel.hidden=true;forget();
   }
   function request(){
     const q=input.value.trim(),session=csrf;
-    if(!session)return;
-    if(!linkCapabilities.magnet_search){panel.hidden=false;status.textContent=$("magnetAvailability").textContent;return}
+    if(!session){invalidate();return}
+    const current=++generation;
+    pending=null;
+    if(q!==shownQuery||session!==shownSession)forget();
+    if(!linkCapabilities.magnet_search){
+      panel.hidden=false;
+      const message=$("magnetAvailability").textContent;
+      status.textContent=message;
+      if(rows.size){
+        staleNote="Seed counts could not be refreshed ("+message+"); the counts shown are from the previous search.";
+        applyKind();
+        if(!status.textContent.includes(staleNote))status.textContent=staleNote;
+      }
+      return;
+    }
     if(q.length<3){panel.hidden=false;status.textContent="Enter at least three characters.";input.focus();return}
-    pending={q,session,generation:++generation};
-    if(q!==shownQuery)forget();
+    pending={q,session,generation:current};
     panel.hidden=false;
     status.textContent=busy?"Waiting for the previous search…":"Searching open torrents…";
     void drain();
@@ -3957,8 +3974,8 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       const seedRank=r=>Number.isSafeInteger(r.seeders)&&r.seeders>=0&&r.seeders_observed_at?r.seeders:-1;
       const results=(Array.isArray(response.results)?response.results.slice(0,8):[]).map((r,i)=>[r,i]).sort((a,b)=>(a[0]&&b[0]?seedRank(b[0])-seedRank(a[0]):0)||a[1]-b[1]).map(x=>x[0]);
       const active=document.activeElement,hadFocus=Boolean(active&&out.contains(active));
-      if(job.q!==shownQuery)forget();
-      shownQuery=job.q;
+      if(job.q!==shownQuery||job.session!==shownSession)forget();
+      shownQuery=job.q;shownSession=job.session;
       const groups={book:[],film:[],music:[],show:[],other:[]},seen=new Set();
       for(const result of results){
         if(!result||typeof result.id!=="string"||!/^[a-f0-9]{40}$/.test(result.id)||seen.has(result.id))continue;
