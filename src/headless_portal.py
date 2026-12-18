@@ -356,6 +356,9 @@ class HostedPortal:
         self.publish()
         uploads = portal_uploads.UploadManager(
             active_playback_path=lambda: host.now_playing)
+        uploads.set_receiving(lambda event, path, title, size: (
+            host._portal_queue_announce(path, title, size) if event == "add"
+            else host._portal_queue_unannounce(path)))
         self.ack = _open_command_ack()
         self.server, self.port_fallback = portal.bind_room_server(
             address, pin, host.dispatch(self.scheduler),

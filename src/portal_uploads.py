@@ -243,6 +243,8 @@ class UploadManager:
         self._clock = clock
         self._early_cast_min_bytes = max(0, int(early_cast_min_bytes))
         self._active_playback_path = active_playback_path
+        # receiving(event, path, title, size): 'add' at create, 'drop' on cancel/expiry.
+        self._receiving: Callable[[str, Path, str, int], None] | None = None
         self._uploads: dict[str, _Upload] = {}
         # Queue additions acquire these pins before publishing a path to the
         # queue. They remain until the queue checkpoint is durable.
@@ -1017,6 +1019,17 @@ class UploadManager:
                 if upload is not None:
                     upload.lock.release()
 
+    def set_receiving(self, listener: Callable[[str, Path, str, int], None] | None) -> None:
+        self._receiving = listener
+
+    def _receiving_event(self, event: str, upload: "_Upload") -> None:
+        if self._receiving is None or upload.queue_only or upload.storage_only or not upload.cast_target:
+            return
+        try:
+            self._receiving(event, upload.partial_path, Path(upload.name).stem, upload.size)
+        except Exception:
+            pass  # a queue-row hint must never fail an upload
+
     def _expire_uploads(self) -> None:
         # Called under the manager lock. An active chunk owns its upload lock.
         cutoff = self._clock() - PARTIAL_TTL_SECONDS
@@ -1047,6 +1060,7 @@ class UploadManager:
                     self._remove_metadata(upload_id)
                     _cancel_progress(upload)
                     growing_http.unregister(upload.partial_path)
+                    self._receiving_event("drop", upload)
                     self._uploads.pop(upload_id)
             finally:
                 upload.lock.release()
@@ -1170,6 +1184,7 @@ class UploadManager:
             finally:
                 if previous is not None:
                     previous.lock.release()
+            self._receiving_event("add", upload)
             held = self._announced.get(owner_key)
             if held:
                 for index, row in enumerate(held[1]):
@@ -1896,6 +1911,7 @@ class UploadManager:
             self._remove_metadata(upload_id)
             _cancel_progress(upload)
             growing_http.unregister(upload.partial_path)
+            self._receiving_event("drop", upload)
             with self._lock:
                 self._uploads.pop(upload_id, None)
 
@@ -1914,6 +1930,7 @@ class UploadManager:
             for upload_id, upload in list(self._uploads.items()):
                 if upload.owner in owner_keys:
                     _cancel_progress(upload)
+                    self._receiving_event("drop", upload)
                     targets.append(upload)
                     self._uploads.pop(upload_id, None)
         for upload in targets:
