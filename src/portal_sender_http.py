@@ -33,7 +33,7 @@ OPERATIONS = {"/api/sender/bind": "sender_bind", "/api/sender/report": "sender_r
               "/api/sender/release": "sender_release"}
 PAGE, ARCHIVE = "/companion", "/companion/smoothcast-companion.zip"
 _EXTENSION_ORIGIN = re.compile(r"chrome-extension://[a-p]{32}")
-_REPORT_FIELDS = ("title", "duration", "position", "paused", "rate")
+_REPORT_FIELDS = ("title", "duration", "position", "paused", "rate", "levels")
 # A healthy companion reports every two seconds; this leaves room for seeks and pauses.
 _LIMITS = {"sender": (12.0, 2.0)}
 
