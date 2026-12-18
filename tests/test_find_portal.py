@@ -180,7 +180,7 @@ def test_find_open_torrents_are_explicit_and_use_existing_acquisition():
     assert html.count('input.addEventListener("sc-find-external",request)') == 2
     assert 'sc-youtube-miss' not in html and 'sc-local-miss' not in html
     assert 'input.dispatchEvent(new Event("sc-find-external"))' in html
-    assert 'post("/api/search/magnets",{q:job.q})' in html
+    assert 'post("/api/search/magnets",kindOverride?{q:job.q,kind:kindOverride}:{q:job.q})' in html
     assert 'url:"magnet:?xt=urn:btih:"+result.id' in html
     assert 'job.generation===generation&&csrf===job.session' in html
 

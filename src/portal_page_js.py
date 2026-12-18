@@ -3894,6 +3894,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
   // #2070: rows keyed by validated infohash, so a repeat search for the shown query
   // updates seed counts in place (focus, collapse and filter survive) instead of re-rendering.
   const rows=new Map(),groupItems=new Map();let shownQuery="",shownSession="",searchNote="";
+  const seasonItems=new Map(),seasonOpen={};
   function forget(){rows.clear();groupItems.clear();seasonItems.clear();shownQuery="";shownSession="";staleNote="";searchNote="";out.replaceChildren()}
   function invalidate(event){
     generation++;pending=null;searchNote="";
@@ -3901,7 +3902,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     // Keep its controls (including acquisition request IDs) until fresh
     // results arrive. Never reuse results across a session change.
     if(event?.type==="sc-find-submit"&&csrf&&csrf===shownSession&&input.value.trim()===shownQuery)return;
-    panel.hidden=true;forget();kindBox.hidden=true;closeKindMenu(false);
+    panel.hidden=true;forget();if(typeof kindBox!=="undefined"&&kindBox){kindBox.hidden=true;closeKindMenu(false)}
   }
   function request(){
     const q=input.value.trim(),session=csrf;
@@ -4009,7 +4010,6 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
   }
   // #8070: additive response.seasons (ids only) nests show rows in collapsible season
   // sections: pack row first, episodes in order, anything unplaced under Other.
-  const seasonItems=new Map(),seasonOpen={};
   function seasonRows(showRows,seasons){
     if(!Array.isArray(seasons)||!seasons.length){for(const s of seasonItems.values())s.item.remove();seasonItems.clear();return showRows}
     const byRow=new Map();for(const [id,entry] of rows)byRow.set(entry.row,id);
@@ -4048,7 +4048,9 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
   // #8070: identified-kind chip + change menu; the override lives in page memory only (session).
   const kindNames={show:"TV show",film:"Film",music:"Music",book:"Book",unknown:"Not sure"};
   let kindOverride="";
-  const kindBox=document.createElement("div"),kindChip=document.createElement("button"),kindMenu=document.createElement("div");
+  let kindBox=null,kindChip=null,kindMenu=null;
+  function mountKindChip(){
+  kindBox=document.createElement("div");kindChip=document.createElement("button");kindMenu=document.createElement("div");
   kindBox.className="find-kind";kindBox.hidden=true;
   kindChip.type="button";kindChip.className="tiny secondary find-kind-chip";kindChip.setAttribute("aria-haspopup","true");kindChip.setAttribute("aria-expanded","false");
   kindMenu.className="find-kind-menu";kindMenu.hidden=true;kindMenu.setAttribute("role","group");kindMenu.setAttribute("aria-label","Change what this search is for");
@@ -4070,7 +4072,10 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     }
   });
   kindBox.append(kindChip,kindMenu);status.after(kindBox);
+  }
+  if(typeof document!=="undefined"&&status&&typeof status.after==="function")mountKindChip();
   function showKind(classification){
+    if(!kindBox)return;
     const c=classification&&typeof classification==="object"?classification:null;
     if(!c){kindBox.hidden=true;return}
     const key=Object.prototype.hasOwnProperty.call(kindNames,c.kind)?c.kind:"unknown",name=kindNames[key];
