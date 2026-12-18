@@ -1,0 +1,50 @@
+# SmoothCast Companion — Chrome Web Store preparation
+
+Owner-approved distribution policy: #7988. Engineering: #7989.
+Developer registration, payment and submission: #7990.
+
+## Build a candidate
+
+From a reviewed checkout:
+
+```sh
+python3 -m pytest -q tests/test_companion_store_package.py
+python3 scripts/build_companion_store.py --output /tmp/smoothcast-companion-store
+```
+
+Use an empty candidate output directory for each reviewed release. The builder
+reads the canonical extension source from `sender_companion_files.files()`;
+it does not copy a user's unpacked extension or local configuration.
+The ZIP has `manifest.json` at its root, contains exactly the eight expected
+extension files, and uses fixed metadata and sorted, uncompressed entries
+for deterministic packaging of identical input bytes. The accompanying
+JSON receipt records the extension version, the ZIP SHA-256 and every member
+SHA-256. Retain both with the exact reviewed commit and test evidence.
+This is a content receipt, not a signature or independent security review.
+
+The builder rejects privilege, manifest-entrypoint or inventory drift.
+Changes that require additional privileges or new files must be reviewed
+and the policy and tests updated deliberately. The current optional HTTP/S
+host patterns support user-authorised per-origin pairing and embedded players;
+they are not granted automatically. The existing unpacked development ZIP
+and its installation behaviour are unchanged by this preparation.
+
+## Publisher handoff (not yet published)
+
+- Confirm the actual extension version is strictly newer than any previously
+  uploaded version. Never reuse a store version for different source bytes.
+- Review the actual generated ZIP, privacy disclosures, listing assets,
+  protocol compatibility and browser/permission regression evidence.
+- Use the owner-controlled Chrome Web Store account to upload the reviewed
+  ZIP and select unlisted distribution. Keep credentials out of the repository,
+  build receipt and CI logs. This tool performs no submission or publication.
+- Complete Google's review and verify clean Chrome installation without
+  Developer Mode on Windows, macOS and Linux; test Edge separately.
+- Configure the official listing link in SmoothCast only after it resolves.
+  Until then, no invented ID or store URL; the developer setup remains a
+  separate path and manual metadata fallback remains available.
+
+Still required: privacy policy and accurate disclosures, listing materials,
+customer install UX, release-version ratchet against the actual store,
+compatibility and update/rollback verification, and approved publication.
+Developer registration is an external blocker only for the publishing step.
