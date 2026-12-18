@@ -414,6 +414,8 @@ def test_seek_cannot_restart_finished_owned_playback(status, owner_id, external,
     ("foreign", 1, 0, False),
     ("unknown", 1, 0, False),
     ("idle", 1, 0, False),
+    ("no_content_id", 1, 0, False),
+    ("info_raises", 1, 0, False),
     ("missing_url", 0, 0, False),
     ("wrong_device", 0, 0, False),
     ("lost_ack", 1, 1, False),
@@ -434,10 +436,14 @@ def test_normal_hls_stop_revalidates_ownership_and_always_cleans_locally(
         status["player_state"] = "IDLE"
     elif case == "unknown":
         status = None
+    elif case == "no_content_id":
+        status = {"player_state": "PLAYING"}
 
     def info(device, timeout):
         assert device == "TV" and timeout == 2.0
         events.append("read")
+        if case == "info_raises":
+            raise OSError("receiver unreachable")
         return status
 
     def command(device, action, timeout):
@@ -468,6 +474,32 @@ def test_normal_hls_stop_revalidates_ownership_and_always_cleans_locally(
     assert events.count("stop") == expected_stops
     assert events == (["caster"] + ["read"] * expected_reads
                       + ["stop"] * expected_stops + ["cleanup", "clear"])
+    assert session.state is None
+
+
+def test_direct_mode_stop_still_uses_unscoped_castctl_stop(monkeypatch, tmp_path):
+    import streamer
+
+    events = []
+    monkeypatch.setattr(streamer.castctl, "info",
+                        lambda *a, **k: pytest.fail("direct stop must not revalidate"))
+    monkeypatch.setattr(streamer.castctl, "command",
+                        lambda *a, **k: pytest.fail("direct stop must use castctl.stop"))
+    monkeypatch.setattr(streamer.castctl, "stop",
+                        lambda device: events.append(("stop", device)) or (True, ""))
+    monkeypatch.setattr(streamer, "ROOT", tmp_path)
+    monkeypatch.setattr(streamer, "clear_session", lambda: events.append("clear"))
+    monkeypatch.setattr(streamer, "_record_transcode_event", lambda *a, **k: None)
+    monkeypatch.setattr(streamer, "_terminate", lambda proc: None)
+    monkeypatch.setattr(streamer, "_terminate_all", lambda *a: None)
+    session = streamer.Session(port=1234)
+    session._stop_sampler = lambda: None
+    session.state = streamer.SessionState(
+        file="movie.mkv", mode="direct", offset=0, duration=60,
+        device="TV", title="Film", stream_url="http://127.0.0.1:1234/movie.mkv",
+    )
+    assert session.stop("TV") is True
+    assert events == [("stop", "TV"), "clear"]
     assert session.state is None
 
 
