@@ -1560,3 +1560,19 @@ def test_magnet_discovery_has_independent_bounded_slot_and_releases_on_failure(m
         acquisition._MAGNET_SEARCH_SLOT.release()
     finally:
         acquisition._SEARCH_SLOT.release()
+
+
+def test_catalogue_observation_precedes_ui_cap_and_cross_provider_dedup(monkeypatch):
+    first = {"id": "a" * 40, "title": "Open film"}
+    second = {"id": "b" * 40, "title": "Another open film"}
+    monkeypatch.setattr(acquisition, "_WEBTORRENT_FILMS",
+                        (("Open film", "open-film", first["id"]),))
+    monkeypatch.setattr(acquisition, "_webtorrent_results", lambda *_: [first])
+    monkeypatch.setattr(acquisition, "_archive_search_results", lambda *_: [first, second])
+    observations = {}
+    policy = {**acquisition.magnet_sources.DEFAULT_POLICY, "result_limit": 1}
+    results = acquisition._archive_search_command(
+        "launcher", "curl", "Open film", lambda: False, policy=policy,
+        observe=lambda provider, rows: observations.update({provider: list(rows)}))
+    assert results == [first]
+    assert observations == {"webtorrent": [first], "archive": [first, second]}

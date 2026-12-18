@@ -36,6 +36,7 @@ from urllib.parse import parse_qs, quote, urlencode, urlsplit
 from typing import Callable
 import media_tools
 import magnet_sources
+import magnet_catalogue
 import torrent_frontier
 import tracker_book
 import task_runtime
@@ -713,7 +714,7 @@ def _archive_search_results(launcher: str, curl: str, text: str, cancelled,
 
 def _archive_search_command(launcher: str, curl: str, text: str, cancelled,
                             registry: magnet_sources.Registry | None = None,
-                            policy: dict | None = None) -> list[dict]:
+                            policy: dict | None = None, *, observe=None) -> list[dict]:
     """Search applicable catalogues concurrently, under one admission and deadline."""
     if not _MAGNET_SEARCH_SLOT.acquire(blocking=False):
         raise LinkError(429, "Magnet search is busy. Try again shortly.")
@@ -804,6 +805,8 @@ def _archive_search_command(launcher: str, curl: str, text: str, cancelled,
             if provider in results:
                 if registry is not None:
                     registry.record(provider, success=True)
+                if observe is not None:
+                    observe(provider, results[provider])
                 for row in results[provider]:
                     unique.setdefault(row["id"], row)
             elif provider in failures:
@@ -1236,7 +1239,8 @@ class CommandProvider:
             raise LinkError(503, "Both magnet catalogues are disabled in host Settings.")
         self._refresh_trackers()
         return _archive_search_command(self.launcher, str(self.archive_curl), text, cancelled,
-                                       registry=magnet_sources.Registry(), policy=policy)
+                                       registry=magnet_sources.Registry(), policy=policy,
+                                       observe=magnet_catalogue.enqueue_observations)
 
     def _refresh_trackers(self) -> None:
         """Lazily re-harvest the tracker book (at most daily) without delaying the search."""
