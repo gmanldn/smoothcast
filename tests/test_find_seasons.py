@@ -1,5 +1,10 @@
 """Season/episode parsing and grouping for Find results (#8070)."""
+import sys
+from pathlib import Path
+
 import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from src.find_seasons import OTHER, Release, group_results, parse_release
 
@@ -45,3 +50,41 @@ def test_group_results_empty_and_bad_seeds():
     assert group_results([]) == []
     g = group_results([{"name": "Show S01E01", "seeds": "x"}, {"name": "Show S01E01", "seeds": 1}])
     assert g[0].episodes[0][1]["seeds"] == 1
+
+
+def test_season_groups_payload_is_additive_and_ids_only():
+    import link_acquisition as la
+
+    def row(i, title, seeds=5, kind="show"):
+        return {"id": f"{i:040x}", "title": title, "kind": kind, "seeders": seeds, "seeders_observed_at": 1}
+
+    rows = [row(1, "Show S01E02"), row(2, "Show S01E01"), row(3, "Show Season 1"),
+            row(4, "Show random"), row(5, "A Film 2020", kind="film"),
+            row(6, "Show S01E01", seeds=1)]
+    payload = la.magnet_search_response(rows)
+    assert payload["results"] is rows
+    labels = [g["label"] for g in payload["seasons"]]
+    assert labels == ["Season 1", "Other"]
+    s1 = payload["seasons"][0]
+    assert s1["pack"] == f"{3:040x}"
+    assert [e["episode"] for e in s1["episodes"]] == [1, 2]
+    assert payload["seasons"][1]["other"] == [f"{4:040x}"]
+    assert f"{5:040x}" not in str(payload["seasons"])
+
+
+def test_season_groups_absent_without_parsed_shows():
+    import link_acquisition as la
+    assert "seasons" not in la.magnet_search_response([])
+    assert "seasons" not in la.magnet_search_response([{"id": "a" * 40, "title": "Plain", "kind": "show"}])
+    assert "seasons" not in la.magnet_search_response([{"id": "a" * 40, "title": "Show S01E01", "kind": "film"}])
+
+
+def test_portal_find_pane_renders_season_sections():
+    import portal
+    html = portal._page().decode("utf-8")
+    assert "function seasonRows(showRows,seasons)" in html
+    assert "groups.show=seasonRows(groups.show,response.seasons)" in html
+    assert 'item.className="find-season"' in html
+    assert ".find-season-head" in html
+    seg = html.partition("function seasonRows")[2].partition("function coverageNote")[0]
+    assert "innerHTML" not in seg and 'section("Other"' in seg

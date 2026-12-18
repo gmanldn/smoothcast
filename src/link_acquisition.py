@@ -13,6 +13,7 @@ from concurrent.futures import wait
 from dataclasses import dataclass, field
 import error_log
 import find_query
+import find_seasons
 import guest_messages
 import hashlib
 import json
@@ -88,8 +89,34 @@ class MagnetSearchResults(list):
                                          if name in unavailable_sources)
 
 
+def season_groups(results: list[dict]) -> list[dict]:
+    """Additive season view of show rows (#8070): ids only, no new data or sources.
+
+    Empty unless at least one show row parses as a season, episode or pack. The
+    legacy ``results`` list is untouched, and rows a group drops (duplicates)
+    are simply absent so clients file them under Other.
+    """
+    rows = []
+    for r in results:
+        if not isinstance(r, dict) or r.get("kind") != "show" or not isinstance(r.get("id"), str):
+            continue
+        seeds = r.get("seeders") if r.get("seeders_observed_at") else 0
+        rows.append({"name": str(r.get("title") or ""), "seeds": seeds, "id": r["id"]})
+    groups = find_seasons.group_results(rows)
+    if not any(g.label != find_seasons.OTHER for g in groups):
+        return []
+    return [{"label": g.label, "season": g.season,
+             "pack": g.pack["id"] if g.pack else None,
+             "episodes": [{"episode": n, "id": row["id"]} for n, row in g.episodes],
+             "other": [row["id"] for row in g.others]}
+            for g in groups]
+
+
 def magnet_search_response(results: list[dict]) -> dict:
     payload = {"results": results}
+    seasons = season_groups(results)
+    if seasons:
+        payload["seasons"] = seasons
     if isinstance(results, MagnetSearchResults) and results.unavailable_sources:
         payload["unavailable_sources"] = list(results.unavailable_sources)
     return payload
