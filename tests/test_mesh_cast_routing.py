@@ -31,7 +31,10 @@ def rig(tmp_path, monkeypatch):
     class Session:
         def start_transcode(self, info, start, **kwargs):
             assert not state["fail_load"]
-            assert info.browser_source.read(0, 16) == b"x" * 16
+            if info.browser_source is None:
+                assert state.get("allow_local") is True
+            else:
+                assert info.browser_source.read(0, 16) == b"x" * 16
             calls.append(("LOAD", str(info.path), kwargs["audio_profile"]))
             self.state = SimpleNamespace(file=str(info.path), offset=start,
                                          speed=1.0, duration=120.0)
@@ -304,3 +307,36 @@ def test_cache_fallback_requires_exact_admitted_identity(rig, monkeypatch):
     monkeypatch.setattr(house_fetch, "cached", lambda *a: Path("/another/movie.mp4"))
     assert not rig.host._verified_mesh_cache(rig.path)
     assert not rig.host._verified_mesh_cache("/unknown/movie.mp4")
+
+
+def test_production_mesh_probe_recovers_with_one_local_receiver_load(rig, monkeypatch):
+    rig.host._portal_queue_action("play_key", rig.payload)
+    published = [False]
+    sources = []
+    rig.state["allow_local"] = True
+
+    def probe(source, name, **kwargs):
+        sources.append(source)
+        published[0] = True
+        raise streamer.StreamError("peer disappeared during probe")
+
+    def local_probe(path, **kwargs):
+        rig.calls.append(("local-probe", str(path)))
+        return streamer.MediaInfo(path=path, duration=120)
+
+    monkeypatch.setattr(house_fetch, "cached",
+                        lambda *a: Path(rig.path) if published[0] else None)
+    monkeypatch.setattr(streamer, "ffprobe_mesh", probe)
+    monkeypatch.setattr(streamer, "ffprobe", local_probe)
+    rig.loads.pop()()
+    assert rig.calls == [("open", KEY), ("local-probe", rig.path),
+                         ("LOAD", rig.path, "dialogue")]
+    assert rig.host.now_playing == rig.path
+    assert len(sources) == 1 and len(rig.copies) == 1
+    from growing_file import Cancelled
+
+    with pytest.raises(Cancelled):
+        sources[0].input_url()
+    work, done, _ = rig.copies.pop()
+    done(work())
+    assert len([call for call in rig.calls if call[0] == "LOAD"]) == 1
