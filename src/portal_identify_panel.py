@@ -34,7 +34,7 @@ from portal_identify_css import CSS  # noqa: F401 - re-exported for portal.py
 
 JS = r"""
 // Typed title for an unrecognised external stream (#4241). Shown only while status.external.needs_identity.
-let identifyRows=[],identifyIndex=0,identifyBusy=false,identifyRendered=null,identifyManual=false,identifySession=null,identifySourceTitle="";
+let identifyRows=[],identifyIndex=0,identifyBusy=false,identifyRendered=null,identifyManual=false,identifySession=null,identifySourceTitle="",identifyAutoSession=null;
 function identifySay(text){const n=$("identifyStatus");n.textContent=text||"";n.hidden=!text}
 // "1:02:30", "62:30" or whole minutes; null when empty, NaN when unreadable.
 function identifyClock(text){const t=String(text||"").trim();if(!t)return null;if(!/^\d{1,3}(:[0-5]?\d){0,2}$/.test(t))return NaN;const p=t.split(":").map(Number);return p.length===1?p[0]*60:p.reduce((a,b)=>a*60+b,0)}
@@ -61,7 +61,11 @@ function identifyRender(d){const s=d&&d.state&&typeof d.state==="object"?d.state
   else if(!identifyRows.length){$("identifyGuess").hidden=true;$("identifyBox").hidden=false}
   const h=x&&x.identity_hint,hint=h?[h.provider,h.length].filter(Boolean).join(" · "):"";
   $("identifyHint").textContent=hint;$("identifyHint").hidden=!hint||!need;
-  $("identifyDone").hidden=!confirmed}
+  $("identifyDone").hidden=!confirmed;
+  // One automatic guess per stream: search the title the stream itself reports, then ask "Is this X?".
+  const reported=x&&typeof x.title==="string"?x.title.trim():"";
+  if(need&&session&&!identifyBusy&&!identifyRows.length&&reported.length>=2&&identifyAutoSession!==session){
+    identifyAutoSession=session;$("identifyTitle").value=reported.slice(0,120);$("identifyBox").requestSubmit()}}
 $("identifySource").addEventListener("click",()=>{identifyManual=true;$("identifySource").hidden=true;$("identifyTitle").value=identifySourceTitle;$("identifyBox").hidden=false;$("identifyTitle").focus()});
 function identifyWorking(on){identifyBusy=on;for(const id of ["identifyFind","identifyYes","identifyNo"])$(id).disabled=on;for(const button of $("identifyChoices").children)button.disabled=on}
 $("identifyBox").addEventListener("submit",async event=>{event.preventDefault();if(identifyBusy)return;
