@@ -36,3 +36,34 @@ def test_catalogue_rejects_unreviewed_or_unlicensed_rows(tmp_path):
                                   {**row, "id": "magnet:?tr=secret"},
                                   {**row, "size": True}]) == 0
     assert db.lookup(row["id"]) == []
+
+
+def test_background_ingestion_persists_only_public_fields(tmp_path, monkeypatch):
+    from concurrent.futures import Future
+    import magnet_catalogue as mc
+
+    pending = Future()
+    jobs = []
+
+    class Runtime:
+        def scope(self):
+            return None
+
+        def submit(self, lane, scope, fn):
+            assert lane == "disk"
+            jobs.append(fn)
+            return pending
+
+    monkeypatch.setattr(mc.task_runtime, "shared", lambda: Runtime())
+    monkeypatch.setattr(mc.paths, "state_dir", lambda: tmp_path)
+    row = {"id": "ab" * 20, "title": "Open film", "size": 42,
+           "license": "https://creativecommons.org/licenses/by/3.0/",
+           "tracker": "private credential", "query": "private query"}
+    assert mc.enqueue_observations("archive", [row])
+    path = tmp_path / "magnet-catalogue" / "catalogue.sqlite"
+    assert not path.exists()
+    row["title"] = "Mutated"
+    pending.set_result(jobs[0](None))
+    saved = Catalogue(path).lookup(row["id"])
+    assert saved[0]["title"] == "Open film"
+    assert "tracker" not in saved[0] and "query" not in saved[0]
