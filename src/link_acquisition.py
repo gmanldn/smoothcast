@@ -13,6 +13,7 @@ from concurrent.futures import wait
 from dataclasses import dataclass, field
 import error_log
 import find_query
+import find_classify
 import find_seasons
 import guest_messages
 import hashlib
@@ -112,8 +113,11 @@ def season_groups(results: list[dict]) -> list[dict]:
             for g in groups]
 
 
-def magnet_search_response(results: list[dict]) -> dict:
+def magnet_search_response(results: list[dict], query: object = None, kind: object = None,
+                           lookup=None) -> dict:
     payload = {"results": results}
+    if query is not None or kind is not None:
+        payload["classification"] = find_classify.classify(query, lookup, kind)
     seasons = season_groups(results)
     if seasons:
         payload["seasons"] = seasons

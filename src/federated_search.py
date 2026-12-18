@@ -99,7 +99,7 @@ class FederatedSearch:
 
                 try:
                     future = self._runtime.submit("mesh_search", scope, work)
-                except BaseException:
+                except BaseException:  # noqa: BLE001 - release slot then re-raise
                     self._fanout_slots.release()
                     scope.cancel()
                     self._active.pop(scope, None)
