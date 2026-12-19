@@ -1,6 +1,8 @@
 import hashlib
 
-from src.torrent_block_recovery import PieceRecovery
+import pytest
+
+from src.torrent_block_recovery import PieceRecovery, make_verifier
 
 GOOD = bytes(range(256)) * 4  # 1024 bytes
 SHA = hashlib.sha1(GOOD).digest()
@@ -96,3 +98,30 @@ def test_repeated_corrupt_piece_quarantines_then_fails_within_bound():
         assert data is None
     assert st == "failed" and r.quarantined == {"a", "b"}
     assert r.inflight_bytes == 0 and not r.request("a", 0)
+
+
+def test_make_verifier_v1_v2_and_bad_length():
+    v1 = make_verifier(hashlib.sha1(GOOD).digest())
+    v2 = make_verifier(hashlib.sha256(GOOD).digest())
+    assert v1(GOOD) and v2(GOOD) and not v1(GOOD[:-1]) and not v2(b"z" * 1024)
+    with pytest.raises(ValueError):
+        make_verifier(b"short")
+
+
+def test_restart_resume_discards_partial_and_refetches_whole_piece():
+    r = PieceRecovery(1024, 256)
+    fill(r, [("a", 0, blk(GOOD, 0)), ("a", 1, blk(GOOD, 1))])
+    assert r.request("a", 2)  # in flight when the process dies
+    r = PieceRecovery(1024, 256)  # restart: no state survives
+    assert r.verify(make_verifier(SHA)) == ("incomplete", None) and r.inflight_bytes == 0
+    assert r.receive("a", 2, blk(GOOD, 2)) == "unsolicited"  # stale reply
+    fill(r, [("b", i, blk(GOOD, i)) for i in range(4)])
+    assert r.verify(make_verifier(SHA)) == ("ok", GOOD)
+
+
+def test_slow_peer_bounded_and_release_frees_budget():
+    r = PieceRecovery(1024, 256, max_inflight_bytes=512)
+    assert r.request("slow", 0) and r.request("slow", 1) and not r.request("slow", 2)
+    assert r.inflight_bytes == 512
+    r.cancel("slow")  # timeout
+    assert r.inflight_bytes == 0 and r.request("fast", 0)
