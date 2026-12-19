@@ -39,7 +39,8 @@ def test_unsolicited_and_out_of_range_rejected():
 
 def test_sole_contributor_corrupt_is_quarantined():
     r = PieceRecovery(1024, 256)
-    bad = bytearray(GOOD); bad[0] ^= 1
+    bad = bytearray(GOOD)
+    bad[0] ^= 1
     fill(r, [("a", i, blk(bytes(bad), i)) for i in range(4)])
     assert r.verify(check) == ("retry", None)
     assert r.quarantined == {"a"} and not r.request("a", 0)
@@ -47,7 +48,8 @@ def test_sole_contributor_corrupt_is_quarantined():
 
 def test_mixed_failure_blames_only_evidenced_peer_after_refetch():
     r = PieceRecovery(1024, 256)
-    bad = bytearray(GOOD); bad[300] ^= 1
+    bad = bytearray(GOOD)
+    bad[300] ^= 1
     fill(r, [("a", 0, blk(GOOD, 0)), ("b", 1, blk(bytes(bad), 1)),
              ("a", 2, blk(GOOD, 2)), ("a", 3, blk(GOOD, 3))])
     assert r.verify(check) == ("retry", None)
