@@ -38,6 +38,7 @@ import media_tools
 import magnet_sources
 import magnet_catalogue
 import torrent_frontier
+import mp4_index
 import bencode_lite
 import magnet_cache
 import tracker_book
@@ -229,6 +230,9 @@ class TorrentMedia:
     index: int
     size: int
     offset: int = 0  # bytes before this file inside the torrent's piece space
+    piece_length: int = 0
+    total_length: int = 0
+    piece_hashes: bytes = b""
 
 
 def inspect_torrent(data: bytes, identity: str) -> TorrentMedia:
@@ -295,11 +299,53 @@ def inspect_torrent(data: bytes, identity: str) -> TorrentMedia:
         if not candidates:
             raise LinkError(422, "Torrent contains no supported audio or video file.")
         size, neg_index, relative, offset = max(candidates, key=lambda item: item[:2])
-        return TorrentMedia(parser.info, relative, -neg_index, size, offset)
+        return TorrentMedia(parser.info, relative, -neg_index, size, offset,
+                            info[b"piece length"], total, pieces)
     except LinkError:
         raise
     except (KeyError, TypeError, ValueError, IndexError, RecursionError, OverflowError):
         raise LinkError(422, "Torrent metadata is invalid, unsafe or unsupported.") from None
+
+
+def verified_mp4_duration(media: TorrentMedia, read_at, *, budget=32 * 1024**2) -> float | None:
+    """Probe only independently hash-verified bytes; bound reads and temporary memory.
+
+    Shared pieces extending outside the selected file are not readable here.
+    Their metadata remains unknown until the full torrent engine can supply them.
+    """
+    length, total, hashes = media.piece_length, media.total_length, media.piece_hashes
+    if not 0 < length <= 16 * 1024**2 or not 0 < media.size <= total <= MAX_BYTES:
+        return None
+    if media.offset < 0 or media.offset + media.size > total or len(hashes) != 20 * (-(-total // length)):
+        return None
+    cache = {}
+    spent = 0
+
+    def verified(pos, size):
+        nonlocal spent
+        if pos < 0 or size <= 0 or pos + size > media.size:
+            return None
+        first, last = (media.offset + pos) // length, (media.offset + pos + size - 1) // length
+        result = bytearray()
+        for piece in range(first, last + 1):
+            start = piece * length - media.offset
+            count = min(length, total - piece * length)
+            if start < 0 or start + count > media.size:
+                return None
+            if piece not in cache:
+                if spent + count > budget or len(cache) >= 256:
+                    return None
+                spent += count
+                data = read_at(start, count)
+                if (not isinstance(data, bytes) or len(data) != count
+                        or hashlib.sha1(data).digest() != hashes[piece * 20:(piece + 1) * 20]):
+                    return None
+                cache[piece] = data
+            lo, hi = max(pos, start) - start, min(pos + size, start + count) - start
+            result.extend(cache[piece][lo:hi])
+        return bytes(result)
+
+    return mp4_index.movie_duration(verified, media.size)
 
 
 def _tree_bytes(root: Path) -> int:
@@ -1431,8 +1477,10 @@ class CommandProvider:
                 process.stdout.close()
 
     supports_frontier = True
+    supports_early_metadata = True
 
-    def acquire(self, source: Source, directory: Path, stage, progress, cancelled, frontier=None) -> Path:
+    def acquire(self, source: Source, directory: Path, stage, progress, cancelled, frontier=None,
+                metadata=None) -> Path:
         if not self.capabilities().get(source.kind):
             raise LinkError(503, guest_messages.LINK_DOWNLOADS_UNAVAILABLE)
         deadline = time.monotonic() + MAX_SECONDS
@@ -1490,10 +1538,30 @@ class CommandProvider:
             stage("downloading")
             progress(0, selected.size)
             watch = None
-            if frontier is not None:
+            if frontier is not None or metadata is not None:
                 control = payload / (str(selected.relative) + ".aria2")
-                watch = lambda: frontier(*torrent_frontier.read_playable(  # noqa: E731
-                    control, selected.offset, selected.size, TAIL_PROBE_BYTES))
+                next_probe = 0.0
+                reported = False
+
+                def watch():
+                    nonlocal next_probe, reported
+                    if frontier is not None:
+                        frontier(*torrent_frontier.read_playable(
+                            control, selected.offset, selected.size, TAIL_PROBE_BYTES))
+                    if (metadata is None or reported or cancelled() or time.monotonic() < next_probe
+                            or selected.relative.suffix.lower() not in {".mp4", ".m4v", ".mov"}):
+                        return
+                    next_probe = time.monotonic() + 5.0
+                    partial = _safe_media(payload, payload / selected.relative)
+                    with partial.open("rb") as stream:
+                        def read_at(pos, count):
+                            stream.seek(pos)
+                            return stream.read(count)
+
+                        seconds = verified_mp4_duration(selected, read_at)
+                    if seconds is not None and 0 < seconds <= MAX_SECONDS * 48 and not cancelled():
+                        metadata(seconds)
+                        reported = True
             self._run(tool, bt_download_args(common, payload, selected.index, str(clean)),
                       directory, cancelled, progress, deadline, **({"watch": watch} if watch else {}))
             path = _safe_media(payload, payload / selected.relative)
@@ -1547,6 +1615,7 @@ class _Job:
     ended_at: float = 0.0
     playable: int = 0      # contiguous bytes from the start that are verified (torrents)
     tail_ready: bool = False
+    container_duration: float | None = None  # declared movie timeline; not decoder admission
     catalogue_size: int | None = None  # advisory search metadata, not transfer total
     search_seeds: int | None = None
     search_seeds_at: float | None = None
@@ -2034,6 +2103,14 @@ class LinkJobs:
             if (job.playable, job.tail_ready) != (playable, tail_ready):
                 self._change(job, playable=playable, tail_ready=tail_ready)
 
+    def _early_duration(self, job, seconds):
+        if type(seconds) not in (int, float) or not math.isfinite(seconds) or not 0 < seconds <= MAX_SECONDS * 48:
+            return
+        with self._lock:
+            if (not self._closed and self._jobs.get(job.id) is job and job.stage == "downloading"
+                    and not job.cancel.is_set() and job.container_duration != seconds):
+                self._change(job, container_duration=float(seconds))
+
     def _progress(self, job, received, total):
         if type(received) is not int or not 0 <= received <= MAX_BYTES:
             return
@@ -2096,6 +2173,8 @@ class LinkJobs:
                     directory.mkdir(mode=0o700)
                     extra = ({"frontier": lambda n, tail: self._frontier(job, n, tail)}
                              if getattr(self.provider, "supports_frontier", False) is True else {})
+                    if getattr(self.provider, "supports_early_metadata", False) is True:
+                        extra["metadata"] = lambda seconds: self._early_duration(job, seconds)
                     path = self.provider.acquire(job.source, directory, stage,
                                                  lambda n, total: self._progress(job, n, total), cancelled, **extra)
                     path = _safe_media(directory, Path(path))
@@ -2198,6 +2277,7 @@ class LinkJobs:
                      "elapsed": (None if j.stage in TERMINAL and not j.ended_at
                                  else round((j.ended_at or time.monotonic()) - j.started_at, 1)),
                      "playable": j.playable, "tail_ready": j.tail_ready,
+                     "container_duration": j.container_duration,
                      "catalogue_size": j.catalogue_size, "search_seeds": j.search_seeds,
                      "search_seeds_at": j.search_seeds_at,
                      "executor": "room host", "interrupted": j.interrupted and j.stage == "cancelled",
