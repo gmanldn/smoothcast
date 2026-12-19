@@ -1842,6 +1842,7 @@ class Session:
         self.cancelled_load_stopped = False
         self.on_receiver_load: Callable[[str], bool] | None = None
         self._receiver_load_command: Callable[[list[str]], list[str]] | None = None
+        self.receiver_ready_info: dict | None = None
         # Let the HardwareEncoder port report platform/device availability;
         # bypassing it here hid the reason in software-encode diagnostics.
         self.used_software_fallback = False
@@ -2900,9 +2901,9 @@ class Session:
                 start_new_session=True, text=True,
             )
             self._phase("receiver_load_sent")
-            self._await_receiver(
+            self.receiver_ready_info = self._await_receiver(
                 device,
-                lambda info: playback_state.hls_session_matches(info, url, title),
+                lambda info: playback_state.hls_start_confirmed(info, url, title),
                 cancel=cancel,
             )
             if cancel is not None and cancel.is_set():
@@ -2986,7 +2987,7 @@ class Session:
         timeout: float = 40.0, interval: float = 0.25,
         reject_repeated_idle: bool = False,
         cancel: threading.Event | None = None,
-    ) -> None:
+    ) -> dict:
         """Confirm the receiver plays our media before a cast is treated as started.
 
         A fixed sleep cannot tell a successful cast from one that fails a moment
@@ -3006,12 +3007,11 @@ class Session:
         # A 10-second confirmation deadline could kill a still-connecting load.
         deadline = time.monotonic() + timeout
         if not castctl.supports_push_status():
-            self._confirm_receiver(
+            return self._confirm_receiver(
                 device, matches, deadline, interval, None,
                 reject_repeated_idle=reject_repeated_idle,
                 cancel=cancel,
             )
-            return
         updates = _ReceiverUpdates()
         watch = castctl.CastStatusWatch(updates.publish)
         try:
@@ -3019,7 +3019,7 @@ class Session:
                 subscribed = watch.select(device, True)
             except (castctl.CastError, OSError, ValueError):
                 subscribed = False
-            self._confirm_receiver(device, matches, deadline, interval,
+            return self._confirm_receiver(device, matches, deadline, interval,
                                    updates if subscribed else None,
                                    reject_repeated_idle=reject_repeated_idle,
                                    cancel=cancel)
@@ -3031,7 +3031,7 @@ class Session:
         deadline: float, interval: float, updates: _ReceiverUpdates | None, *,
         reject_repeated_idle: bool = False,
         cancel: threading.Event | None = None,
-    ) -> None:
+    ) -> dict:
         observed = False
         known_state = False
         last_status = {}
@@ -3065,7 +3065,7 @@ class Session:
                 last_status = info
                 known_state |= castctl.player_state(info) not in {"UNKNOWN", "OFFLINE"}
             if matches(info):
-                return
+                return dict(info or {})
             idle_count = idle_count + 1 if castctl.player_state(info) == "IDLE" else 0
             if reject_repeated_idle and idle_count >= 3:
                 raise DirectPlaybackRejected()

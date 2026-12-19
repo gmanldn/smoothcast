@@ -376,7 +376,13 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
             self._loaded_media = info
             self.clock.start(offset if isinstance(offset, (int, float)) else start,
                              duration if isinstance(duration, (int, float)) else 0.0,
-                             speed if isinstance(speed, (int, float)) else 1.0)
+                             speed if isinstance(speed, (int, float)) else 1.0,
+                             confirmed=False)
+            # The watch can deliver the first matching event before the LOAD
+            # worker installs its clock. Seed it from the actual readiness sample.
+            ready = getattr(session, "receiver_ready_info", None)
+            if isinstance(ready, dict):
+                self.clock.observe(ready, True)
         self.pace.start(session, media, info, quality)
         return True
 

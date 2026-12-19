@@ -500,11 +500,11 @@ function schedulePlayhead(){
   if(fast&&typeof requestAnimationFrame==="function"){playheadRaf=requestAnimationFrame(()=>{playheadRaf=0;if(document.hidden||!csrf||stalePage)return;paintPlayhead();schedulePlayhead()});return}
   playheadTimer=setTimeout(()=>{playheadTimer=null;if(document.hidden||!csrf||stalePage)return;paintPlayhead();schedulePlayhead()},fast?33:250);
 }
-// #4000 ruling 1: our own cast runs from 0:00 the moment it is accepted (starting_age_ms is
-// the host's time since then, so every starting frame agrees); the receiver confirms afterwards.
+// #7951: show the title immediately, but hold the playhead until the receiver confirms (
+// the host's time since acceptance is diagnostic, not elapsed film time.
 function startingView(s){if(!s||s.starting!==true||s.external_view||!s.active)return s;
-  const age=Number(s.starting_age_ms),p=Number(s.position);
-  return {...s,state:"PLAYING",position:(Number.isFinite(p)&&p>0?p:0)+(Number.isFinite(age)&&age>0?age/1000:0)}}
+  const p=Number(s.position);
+  return {...s,state:"BUFFERING",position:Number.isFinite(p)&&p>0?p:0}}
 function trackPlayhead(s,local){
   // Refresh the authoritative anchor, not the timer. Frequent SSE snapshots
   // must not continually postpone the next local projection tick.

@@ -16,14 +16,14 @@ class StreamClock:
         self._lock = threading.Lock()
         self.clear()
 
-    def start(self, offset: float, duration: float, speed: float = 1.0) -> None:
+    def start(self, offset: float, duration: float, speed: float = 1.0, *, confirmed: bool = True) -> None:
         offset = max(0.0, offset) if math.isfinite(offset) else 0.0
         with self._lock:
             self._offset = self._position = offset
             self._duration = duration if math.isfinite(duration) and duration > 0 else None
             self._speed = speed if math.isfinite(speed) and speed > 0 else 1.0
             self._display_base, self._display_at = offset, time.monotonic()
-            self._display_state, self._sample = "PLAYING", None
+            self._display_state, self._sample = ("PLAYING" if confirmed else "BUFFERING"), None
 
     def clear(self) -> None:
         with self._lock:

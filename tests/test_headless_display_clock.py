@@ -40,3 +40,18 @@ def test_legacy_active_sample_updates_confirmed_position(monkeypatch):
     assert clock.value() == pytest.approx(25)
     clock.observe({"current_time": 0}, False)
     assert clock.value() == pytest.approx(25)
+
+
+def test_unconfirmed_load_clock_stays_at_offset_until_exact_receiver_sample(monkeypatch):
+    now = [100.0]
+    monkeypatch.setattr(headless_position.time, "monotonic", lambda: now[0])
+    clock = headless_position.StreamClock()
+    clock.start(10, 100, confirmed=False)
+    now[0] += 15
+    assert clock.display() == (10, 1, "BUFFERING")
+    clock.observe({"current_time": 0, "player_state": "BUFFERING"}, True)
+    now[0] += 5
+    assert clock.display() == (10, 1, "BUFFERING")
+    clock.observe({"current_time": 0.5, "player_state": "PLAYING"}, True)
+    now[0] += 1
+    assert clock.display() == (11.5, 1, "PLAYING")
