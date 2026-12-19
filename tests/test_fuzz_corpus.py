@@ -18,9 +18,14 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 import bencode_lite  # noqa: E402
+import find_schema  # noqa: E402
+import link_acquisition  # noqa: E402
+import magnet_catalogue  # noqa: E402
 import mp4_index  # noqa: E402
+import peer_protocol  # noqa: E402
 import portal_media  # noqa: E402
 import subtitle_encoding  # noqa: E402
+import tracker_probe  # noqa: E402
 
 SEEDS = json.loads((ROOT / "tests" / "fuzz_corpus" / "seeds.json").read_text())
 ITERS = max(1, int(os.environ.get("SMOOTHCAST_FUZZ_ITERS", "300")))
@@ -29,7 +34,7 @@ PEAK_BYTES = 8 * 1024 * 1024
 
 
 TOKENS = [b"i", b"l", b"d", b"e", b":", b"9", b"\xff" * 4, b"\x00" * 4]
-TEXT_TOKENS = [b"-", b",", b"=", b"\n\n", b"-->", b":", b"9" * 30, b"\r", b"\xff\xfe", b"\x00"]
+TEXT_TOKENS = [b"magnet:?", b"xt=urn:btih:", b"&xt=", b"%", b"{", b"[" * 400, b"-", b",", b"=", b"\n\n", b"-->", b":", b"9" * 30, b"\r", b"\xff\xfe", b"\x00"]
 
 
 def mutate(rng: random.Random, data: bytes, tokens=TOKENS) -> bytes:
@@ -138,13 +143,48 @@ def _srt_cues(data: bytes) -> None:
     assert shifted == "" or shifted.endswith("\n\n")
 
 
+def _magnet(data: bytes) -> None:
+    text = data.decode("utf-8", "replace")
+    try:
+        source = link_acquisition.parse_link(text)
+    except link_acquisition.LinkError as exc:
+        assert exc.status == 400
+        source = None
+    if source is not None and source.kind == "magnet":
+        assert len(source.identity) == 40 and source.identity == source.identity.lower()
+        assert find_schema.canonical_infohash(text) in {None, source.identity}
+    digest = find_schema.canonical_infohash(text)
+    assert digest is None or len(digest) == 40
+    ident = magnet_catalogue.identity(text)
+    assert ident is None or len(ident) == 20
+
+
+def _scrape(data: bytes) -> None:
+    for seeds_only in (False, True):
+        count = tracker_probe.parse_scrape(data, seeds_only=seeds_only)
+        assert count is None or (type(count) is int and count >= 0)
+
+
+def _handshake(data: bytes) -> None:
+    try:
+        value = json.loads(data.decode("utf-8"))
+    except ValueError:
+        return
+    try:
+        hs = peer_protocol.parse_handshake(value)
+    except peer_protocol.PeerCompatibilityError:
+        return
+    assert 1 <= hs.min_proto <= hs.proto <= 65535 and len(hs.caps) <= peer_protocol.MAX_CAPABILITIES
+
+
 @pytest.mark.parametrize("kind,target,seed_kind", [
     ("bencode", _bencode, "bencode"), ("mp4", _mp4, "mp4"),
-    ("range", _range, "range"), ("srt_decode", _srt_decode, "srt"), ("srt_cues", _srt_cues, "srt")])
+    ("range", _range, "range"), ("magnet", _magnet, "magnet"),
+    ("scrape", _scrape, "scrape"), ("handshake", _handshake, "handshake"), ("srt_decode", _srt_decode, "srt"), ("srt_cues", _srt_cues, "srt")])
 def test_byte_parsers_hold_contract_under_mutation(kind, target, seed_kind):
     tracemalloc.start()
     try:
-        tokens = TOKENS if kind in {"bencode", "mp4"} else TEXT_TOKENS
+        tokens = TOKENS if kind in {"bencode", "mp4", "scrape"} else TEXT_TOKENS
         for data in inputs(seed_kind, kind, tokens):
             target(data)
         peak = tracemalloc.get_traced_memory()[1]
