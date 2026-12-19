@@ -173,6 +173,11 @@ def hls_session_matches(info: dict | None, saved_url: str, saved_title: str) -> 
     return True
 
 
+def hls_start_confirmed(info: dict | None, url: str, title: str) -> bool:
+    """Startup readiness is narrower than ownership: buffering is not playback."""
+    return (isinstance(info, dict) and hls_session_matches(info, url, title)
+            and str(info.get("player_state") or "").upper() in {"PLAYING", "PAUSED"})
+
 def url_cast_matches(info: dict | None, saved_url: str) -> bool:
     """Return True only while the receiver still plays the URL we sent.
 

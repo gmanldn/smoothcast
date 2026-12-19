@@ -1,6 +1,6 @@
 """First paint of a new cast (#4000 owner rulings 1, 3 and 4).
 
-1. Our own stream: known title, length and artwork at once; playhead from 0:00, running.
+1. Our own stream: known title, length and artwork at once; hold the source playhead at its accepted offset until receiver confirmation.
 3. Local files: the browser's media-header length is a provisional length; ffprobe wins.
 4. Title precedence: ours for our streams, the receiver's for external casts, never a
    generic receiver name.
@@ -254,10 +254,10 @@ def test_page_runs_our_starting_cast_from_zero_and_the_receiver_confirms():
 const film={title:"Heat",session_id:"s",active:true,state:"BUFFERING",starting:true,position:0,duration:6000,rate:1,starting_age_ms:0};
 trackPlayhead(film);
 assert.equal(shown(),0,"0:00 the moment it is accepted");
-assert.equal(frames.length,1,"and running");
-frame(1000);assert.ok(Math.abs(shown()-1)<1e-6);
-trackPlayhead({...film,starting_age_ms:1000});        // a later starting frame agrees: no snap back
-assert.ok(Math.abs(shown()-1)<1e-6);
+assert.equal(frames.length,0,"no fictitious film playback while loading");
+now+=1000;
+trackPlayhead({...film,starting_age_ms:1000});
+assert.equal(shown(),0,"acceptance age is not film position");
 now+=3000;trackPlayhead({...film,state:"PLAYING",starting:false,position:0.2,starting_age_ms:0});
 assert.ok(Math.abs(shown()-0.2)<1e-6,"the receiver's real position wins at once");
 trackPlayhead({...film,external_view:true,starting_age_ms:9000});
