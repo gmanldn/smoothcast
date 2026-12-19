@@ -114,3 +114,29 @@ def test_invalid_media_worker_namespace_never_falls_back_to_shared_root(monkeypa
     monkeypatch.setenv(paths.MEDIA_WORKER_ENV, value)
     with pytest.raises(ValueError, match="invalid media worker namespace"):
         paths.hls_cache_dir(tmp_path)
+
+def test_hls_engine_and_server_share_only_their_worker_namespace():
+    import json
+    import os
+    from pathlib import Path
+    import subprocess
+
+    src = Path(__file__).resolve().parents[1] / "src"
+    script = (
+        "import json, paths, server, streamer; "
+        "print(json.dumps([str(paths.hls_cache_dir()), str(server.ROOT), "
+        "str(streamer.ROOT), str(streamer.SESSION_FILE.parent), "
+        "str(streamer.PROGRESS_FILE.parent), server.root_fingerprint(server.ROOT)]))"
+    )
+    observed = []
+    for worker in ("a" * 32, "b" * 32):
+        env = dict(os.environ, PYTHONPATH=str(src))
+        env[paths.MEDIA_WORKER_ENV] = worker
+        result = subprocess.run([sys.executable, "-c", script], env=env, cwd=src,
+                                check=True, capture_output=True, text=True, timeout=30)
+        *roots, fingerprint = json.loads(result.stdout.strip().splitlines()[-1])
+        assert len(roots) == 5 and len(set(roots)) == 1
+        assert Path(roots[0]).name == worker
+        observed.append((roots[0], fingerprint))
+    assert observed[0][0] != observed[1][0]
+    assert observed[0][1] != observed[1][1]
