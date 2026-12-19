@@ -444,3 +444,141 @@ def test_boot_registration_leaves_other_installations_timer_alone(world, tmp_pat
     auto_update.install_timer(other, home=config, python="py", enable=False)
     boot_service.enable(root, config=config, run=run)
     assert ["systemctl", "--user", "disable", "--now", "smoothcast-update.timer"] not in calls
+
+
+def _agent_launch_fixture(root, monkeypatch):
+    import cast_agent_service as service
+
+    commit = "a" * 40
+    release = root / "releases" / commit
+    (release / "src").mkdir(parents=True)
+    (release / "src" / "cast_agent.py").write_text("# fake-only entry")
+    python = root / ".venv" / "bin" / "python"
+    active = {"current": commit, "previous": None, "seq": 1, "runtime": {}}
+    monkeypatch.setattr(service.ma, "read_active", lambda _: dict(active))
+    monkeypatch.setattr(service.ma, "generation_shadowed", lambda _: False)
+    monkeypatch.setattr(service.managed_startup, "_generation_launch",
+                        lambda *args, **kwargs: (python, release / "src/sc_core_daemon.py"))
+    return service, commit, release, python, active
+
+
+def test_independent_agent_service_is_pinned_and_not_linked_to_core(world, monkeypatch):
+    root, _, calls, run = world
+    service, commit, release, python, _ = _agent_launch_fixture(root, monkeypatch)
+    service.start_experimental_agent(root, commit, run=run)
+    command, = calls
+    assert command[:3] == ["systemd-run", "--user", "--unit=smoothcast-cast-agent.service"]
+    assert "--property=Restart=no" in command
+    assert "--property=KillMode=mixed" in command
+    assert not any("PartOf=" in arg or "BindsTo=" in arg or "smoothcast-core.service" in arg
+                   for arg in command)
+    assert "--working-directory=" + str(release) in command
+    assert command[-7:] == ["--", str(python), "-E", "-s", "-B", "-u",
+                            str(release / "src/cast_agent.py")]
+
+
+def test_agent_manager_failure_does_not_retry_or_fall_back(world, monkeypatch):
+    root, _, _, _ = world
+    service, commit, _, _, _ = _agent_launch_fixture(root, monkeypatch)
+    calls = []
+
+    def fail(command, **kwargs):
+        calls.append(command)
+        raise subprocess.TimeoutExpired(command, 15)
+
+    with pytest.raises(subprocess.TimeoutExpired):
+        service.start_experimental_agent(root, commit, run=fail)
+    assert len(calls) == 1
+
+
+def test_agent_launch_refuses_unverified_or_changed_generation(world, monkeypatch):
+    root, _, _, run = world
+    service, commit, _, _, _ = _agent_launch_fixture(root, monkeypatch)
+    with pytest.raises(ValueError, match="not active"):
+        service.start_experimental_agent(root, "b" * 40, run=run)
+    monkeypatch.setattr(service.managed_startup, "_generation_launch", lambda *a, **k: None)
+    with pytest.raises(ValueError, match="failed verification"):
+        service.start_experimental_agent(root, commit, run=run)
+    release = root / "releases" / commit
+    python = root / ".venv" / "bin" / "python"
+    def changed(*args, **kwargs):
+        return python, release / "src/sc_core_daemon.py"
+    # Use a separate mutable reference for the two reads.
+    reads = iter([{"current": commit, "previous": None, "seq": 1, "runtime": {}},
+                  {"current": commit, "previous": None, "seq": 2, "runtime": {}}])
+    monkeypatch.setattr(service.ma, "read_active", lambda _: next(reads))
+    monkeypatch.setattr(service.managed_startup, "_generation_launch", changed)
+    with pytest.raises(ValueError, match="changed during verification"):
+        service.start_experimental_agent(root, commit, run=run)
+
+def test_agent_launcher_verifies_real_staged_manifest_before_manager(world, tmp_path, monkeypatch):
+    import hashlib
+    import cast_agent_service as service
+    import managed_generations as mg
+
+    root, _, calls, run = world
+    source = tmp_path / "candidate"
+    source.mkdir()
+    commit = "c" * 40
+    entries = {}
+    for name in ("src/cast_agent.py", "src/sc_core_daemon.py", ".venv/bin/python"):
+        file = source / name
+        file.parent.mkdir(parents=True, exist_ok=True)
+        content = b"# fixture\n"
+        file.write_bytes(content)
+        entries[name] = {"size": len(content), "sha256": hashlib.sha256(content).hexdigest()}
+    release = mg.stage_local_snapshot(root, source, commit, entries)
+    monkeypatch.setattr(service.ma, "read_active", lambda _: {
+        "current": commit, "previous": None, "seq": 1, "runtime": None})
+    monkeypatch.setattr(service.ma, "generation_shadowed", lambda _: False)
+    monkeypatch.setattr(service.managed_startup.managed_probe, "default_probe", lambda *a, **kw: True)
+    service.start_experimental_agent(root, commit, run=run)
+    assert len(calls) == 1
+    (release / "src/cast_agent.py").write_bytes(b"# tampered\n")
+    with pytest.raises(ValueError, match="failed verification"):
+        service.start_experimental_agent(root, commit, run=run)
+    assert len(calls) == 1
+
+def test_real_agent_launcher_pins_profile_target_and_independent_unit(world, monkeypatch):
+    import cast_owner_auth
+    import ipc_platform
+    import paths
+
+    root, _, calls, run = world
+    service, commit, release, python, _ = _agent_launch_fixture(root, monkeypatch)
+    target = "12345678-1234-4234-8234-123456789abc"
+    stable = target.replace("-", "")
+    monkeypatch.setattr(cast_owner_auth, "is_profile_core_owner", lambda *a: True)
+    monkeypatch.setattr(ipc_platform, "default_endpoint_path",
+                        lambda: Path("/tmp/sc-test/core.sock"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(root / "profile"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(root / "state"))
+    monkeypatch.delenv("XDG_RUNTIME_DIR", raising=False)
+    service.start_experimental_agent(root, commit, target=target,
+                                     address="127.0.0.1:8009", run=run)
+    command, = calls
+    assert "--unit=smoothcast-cast-agent-" + stable + ".service" in command
+    assert "--setenv=SMOOTHCAST_REAL_CAST_WORKER=1" in command
+    assert "--setenv=XDG_CONFIG_HOME=" + str(root / "profile") in command
+    assert "--property=UnsetEnvironment=XDG_RUNTIME_DIR" in command
+    assert "--property=Restart=no" in command
+    assert "--replace" not in command
+    assert command[-8:] == [
+        "--real-target", stable, "--real-address", "127.0.0.1:8009",
+        "--socket", "/tmp/sc-test/agent-" + stable + ".sock",
+        "--state-dir", str(paths.state_dir() / "cast-agent" / stable)]
+
+
+def test_real_agent_launcher_refuses_non_owner_and_partial_request(world, monkeypatch):
+    import cast_owner_auth
+
+    root, _, calls, run = world
+    service, commit, _, _, _ = _agent_launch_fixture(root, monkeypatch)
+    target = "12345678123442348234123456789abc"
+    monkeypatch.setattr(cast_owner_auth, "is_profile_core_owner", lambda *a: False)
+    with pytest.raises(PermissionError, match="profile core ownership"):
+        service.start_experimental_agent(root, commit, target=target,
+                                         address="127.0.0.1:8009", run=run)
+    with pytest.raises(ValueError, match="target and address together"):
+        service.start_experimental_agent(root, commit, target=target, run=run)
+    assert calls == []
