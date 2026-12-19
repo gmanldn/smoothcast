@@ -1,12 +1,14 @@
 """Bounded FFprobe execution, independent of the playback session and index."""
 from __future__ import annotations
 
+import functools
 import json
 import os
 import signal
 import subprocess
 import threading
 import time
+from typing import Any
 
 from async_jobs import UserFacingError
 import media_tools
@@ -75,6 +77,11 @@ def _drain(stream, sink: bytearray, cap: int, tail: bool, over: threading.Event)
         return
 
 
+def _drain_scoped(stream, sink: bytearray, cap: int, tail: bool, over: threading.Event,
+                  _scope: task_runtime.Scope) -> None:
+    _drain(stream, sink, cap, tail, over)
+
+
 def _ffprobe_cancellable(args: list[str], cancel: threading.Event, timeout: float = 30,
                          max_stdout: int | None = None, max_stderr: int | None = None):
     """Run FFprobe as a killable child with bounded output, deadline and reaping."""
@@ -82,7 +89,7 @@ def _ffprobe_cancellable(args: list[str], cancel: threading.Event, timeout: floa
         raise StreamError("Next-item prewarm cancelled")
     cap_out = MAX_STDOUT_BYTES if max_stdout is None else max_stdout
     cap_err = MAX_STDERR_TAIL if max_stderr is None else max_stderr
-    kwargs = {}
+    kwargs: dict[str, Any] = {}
     if os.name == "posix":
         kwargs["start_new_session"] = True
     try:
@@ -96,18 +103,21 @@ def _ffprobe_cancellable(args: list[str], cancel: threading.Event, timeout: floa
     out, err, over = bytearray(), bytearray(), threading.Event()
     runtime = task_runtime.shared()
     scope = runtime.scope()
-    drains = (("probe-stdout", proc.stdout, out, cap_out, False, over),
-              ("probe-stderr", proc.stderr, err, cap_err, True, threading.Event()))
-    readers = [runtime.spawn_daemon(
-        name, scope, lambda _s, a=(stream, sink, cap, tail, flag): _drain(*a), thread_name=f"sc-{name}")
-        for name, stream, sink, cap, tail, flag in drains]
-    if any(t is None for t in readers):  # runtime shut down: leave nothing running
-        scope.cancel()
-        _kill_tree(proc)
-        proc.wait()
-        for s in (proc.stdout, proc.stderr):
-            s.close()
-        raise StreamError("ffprobe could not be started: the task runtime is shut down")
+    readers: list[threading.Thread] = []
+    for name, stream, sink, cap, tail, flag in (
+            ("probe-stdout", proc.stdout, out, cap_out, False, over),
+            ("probe-stderr", proc.stderr, err, cap_err, True, threading.Event())):
+        thread = runtime.spawn_daemon(
+            name, scope, functools.partial(_drain_scoped, stream, sink, cap, tail, flag),
+            thread_name=f"sc-{name}")
+        if thread is None:  # runtime shut down: leave nothing running
+            scope.cancel()
+            _kill_tree(proc)
+            proc.wait()
+            for s in (proc.stdout, proc.stderr):
+                s.close()
+            raise StreamError("ffprobe could not be started: the task runtime is shut down")
+        readers.append(thread)
     deadline = time.monotonic() + timeout
     failure: Exception | None = None
     try:
