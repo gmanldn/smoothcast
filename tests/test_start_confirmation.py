@@ -156,9 +156,11 @@ class HlsReadinessTests(unittest.TestCase):
         playing = {**sample, "player_state": "PLAYING", "current_time": 0.5}
         session = streamer.Session()
         session.caster = _fake_caster(code=None)
-        with mock.patch.object(streamer.castctl, "supports_push_status", return_value=False), \\
-             mock.patch.object(streamer.castctl, "info", side_effect=[sample,
-                 {**playing, "content_id": url + "?previous"}, playing]) as info, \\
-             mock.patch.object(streamer.time, "sleep"):
+        with (
+            mock.patch.object(streamer.castctl, "supports_push_status", return_value=False),
+            mock.patch.object(streamer.castctl, "info", side_effect=[sample,
+                {**playing, "content_id": url + "?previous"}, playing]) as info,
+            mock.patch.object(streamer.time, "sleep"),
+        ):
             result = session._await_receiver("TV", lambda v: playback_state.hls_start_confirmed(v, url, "Film"))
         assert result == playing and info.call_count == 3
