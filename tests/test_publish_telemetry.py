@@ -551,3 +551,47 @@ def test_unit_uses_standard_root_without_private_paths_or_secrets():
     assert "--standard-root" in unit and "opt/SmoothCast" not in unit
     assert "Restart=on-failure" in unit and "RestartSec=" in unit
     assert "TOKEN" not in unit.upper() and "/home/" not in unit
+
+
+@pytest.mark.parametrize("slack", [-1, 0, 1])
+def test_ring_byte_trim_retains_exact_maximal_suffix_with_linear_encoding(monkeypatch, slack):
+    def rich_entry(n):
+        traces = [
+            {"id": f"{i:024x}", "started_at": n,
+             "stages": [{"stage": "received", "elapsed_ms": k} for k in range(24)]}
+            for i in range(16)
+        ]
+        return dict(entry(n), command_timing={
+            "observed_at": n, "build_sha": "b" * 40, "traces": traces})
+
+    rows = [rich_entry(n) for n in range(1, 13)]
+    original_encode = telemetry.encode
+    budget = len(original_encode({"schema": 1, "snapshots": rows[-4:]})) + slack
+    monkeypatch.setattr(telemetry, "MAX_BYTES", budget)
+    expected = next(rows[i:] for i in range(len(rows))
+                    if len(original_encode({"schema": 1, "snapshots": rows[i:]})) <= budget)
+    full_encodes, row_encodes = [], []
+
+    def counted(value):
+        if "snapshots" in value:
+            full_encodes.append(len(value["snapshots"]))
+        else:
+            row_encodes.append(value["observed_at"])
+        return original_encode(value)
+
+    monkeypatch.setattr(telemetry, "encode", counted)
+    original_ring = {"schema": 1, "snapshots": rows[:-1]}
+    actual = telemetry.advance(original_ring, rows[-1])
+    assert actual["snapshots"] == expected
+    assert len(original_encode(actual)) <= budget
+    assert original_ring["snapshots"] == rows[:-1]
+    assert full_encodes == [len(rows)]
+    assert row_encodes == [row["observed_at"] for row in rows[:-len(expected)]]
+
+
+def test_single_oversized_snapshot_still_fails_closed(monkeypatch):
+    row = entry(1)
+    monkeypatch.setattr(telemetry, "MAX_BYTES",
+                        len(telemetry.encode({"schema": 1, "snapshots": [row]})) - 1)
+    with pytest.raises(ValueError, match="oversized telemetry snapshot"):
+        telemetry.advance({"schema": 1, "snapshots": []}, row)
