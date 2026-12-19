@@ -29,7 +29,8 @@ import mp4_index
 from portal_upload_identity import (  # noqa: F401 - re-exported
     FINGERPRINT_SAMPLE_BYTES, _SAMPLE_FINGERPRINT, _cached_content_stat, _content_stat, sampled_fingerprint)
 from portal_upload_names import AUDIO_SUFFIXES, VIDEO_SUFFIXES, UploadError, _safe_name  # noqa: F401
-from portal_upload_mp4 import _Mp4IndexCursor, _mp4_index_at_front, _mp4_index_state  # noqa: F401
+from portal_upload_mp4 import (  # noqa: F401
+    _Mp4IndexCursor, _mp4_index_at_front, _mp4_index_state, _mp4_tail_index_layout)
 from portal_upload_sidecar import discard_examined_sidecar, sidecar_identity
 import room_checkpoint
 import store
@@ -180,6 +181,7 @@ class _Upload:
     mp4_index_cursor: _Mp4IndexCursor = field(default_factory=_Mp4IndexCursor)
     # Validated browser box map (#7784); mp4_index.UNUSABLE when absent or invalid.
     index_plan: mp4_index.IndexPlan = mp4_index.UNUSABLE
+    tail_index: bool = False
     keep_partial: bool = False
     queue_only: bool = False
     storage_only: bool = False
@@ -1529,8 +1531,15 @@ class UploadManager:
                     "queue_only": upload.queue_only, "queue_reason": upload.queue_reason,
                     "ready_to_cast": ready,
                     "early_cast_state": upload.early_cast,
+                    "tail_index": upload.tail_index,
                     "cast_path": str(upload.partial_path) if ready else None,
                     "client": upload.client}
+
+    @staticmethod
+    def _tail_index_admissible(upload: _Upload) -> bool:
+        plan = upload.index_plan
+        return (plan.needs_tail_fetch and upload.suffix in _INDEXED_SUFFIXES
+                and _mp4_tail_index_layout(upload.partial_path) is not None)
 
     def _maybe_start_early_cast(self, upload: _Upload) -> bool:
         """Decide whether this upload can cast before it finishes arriving.
@@ -1560,6 +1569,10 @@ class UploadManager:
             # The durable prefix has not reached a complete index. Recheck
             # after the next acknowledged chunk rather than abandoning early cast.
             return False
+        if ready is False and self._tail_index_admissible(upload):
+            # moov follows mdat: admit only because the page reported a valid map. The caller
+            # must attach an owner-bound range session; without one it declines (#7784).
+            upload.tail_index = ready = True
         if not ready:
             upload.early_cast = "declined"
             return False
