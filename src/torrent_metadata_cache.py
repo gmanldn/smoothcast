@@ -7,13 +7,13 @@ No network and no threads here: the caller supplies the ``fetch`` callable.
 from __future__ import annotations
 
 import hashlib
-import os
 import threading
 import time
 from collections import OrderedDict
 from pathlib import Path
 
 from magnet_catalogue import identity
+from store import replace_bytes
 
 MAX_INFO_BYTES = 8 * 1024 * 1024
 MAX_METADATA = 64
@@ -108,20 +108,15 @@ class MetadataCache:
         path = self._path(key)
         if path is None:
             return
-        tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            tmp.write_bytes(info)
-            os.replace(tmp, path)
+            replace_bytes(path, info, durable=False)
             files = sorted(path.parent.glob("*" + DISK_SUFFIX),
                            key=lambda f: f.stat().st_mtime)
             for old in files[:max(0, len(files) - self.max_disk)]:
                 old.unlink()
         except OSError:
-            try:
-                tmp.unlink()
-            except OSError:
-                pass
+            pass
 
     def snapshot(self) -> dict:
         """Bounded counters: hit/miss totals and resolve latency in milliseconds."""
