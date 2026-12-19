@@ -77,9 +77,12 @@ class Catalogue:
         with closing(self._connect()) as db, db:
             db.executemany("""INSERT INTO observations VALUES (?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(infohash, provider) DO UPDATE SET
-                    title = CASE WHEN excluded.last_seen >= last_seen THEN excluded.title ELSE title END,
-                    license = CASE WHEN excluded.last_seen >= last_seen THEN excluded.license ELSE license END,
-                    size = CASE WHEN excluded.last_seen >= last_seen THEN excluded.size ELSE size END,
+                    title = CASE WHEN (excluded.last_seen, excluded.title, excluded.license, excluded.size) >=
+                                     (last_seen, title, license, size) THEN excluded.title ELSE title END,
+                    license = CASE WHEN (excluded.last_seen, excluded.title, excluded.license, excluded.size) >=
+                                     (last_seen, title, license, size) THEN excluded.license ELSE license END,
+                    size = CASE WHEN (excluded.last_seen, excluded.title, excluded.license, excluded.size) >=
+                                     (last_seen, title, license, size) THEN excluded.size ELSE size END,
                     first_seen = min(first_seen, excluded.first_seen),
                     last_seen = max(last_seen, excluded.last_seen)""", clean)
         return len(clean)
