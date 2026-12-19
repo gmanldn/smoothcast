@@ -326,6 +326,22 @@ def test_restarting_page_shows_splash_without_click():
 
 
 
+@pytest.mark.skipif(not shutil.which("node"), reason="Node.js not installed")
+@pytest.mark.parametrize("surface", ["room", "login"])
+def test_update_wait_keeps_existing_usable_surface_visible(surface):
+    harness = HARNESS.replace("BLOCK", _block()).split("(async()=>{")[0] + """
+(async()=>{
+  if(SURFACE==="room"){dashboard.hidden=false}
+  else {csrf="";login.hidden=false}
+  await tick({state:"restarting",needs_restart:true,casting:false,home:{state:"restarting",headline:"Restarting",busy:true}});
+  assert.deepEqual(events,["drafts"]);
+  assert.equal(waits,1);
+})().catch(e=>{console.error(e);process.exitCode=1});
+""".replace("SURFACE", '"' + surface + '"')
+    result = subprocess.run(["node", "-"], input=harness, text=True, capture_output=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+
+
 def test_preparation_happens_once_per_candidate_even_if_the_bounce_is_refused(gate):
     calls = []
     inner = SimpleNamespace(tip="c" * 40, check=lambda: None, snapshot=lambda: {"state": "available"})

@@ -9,6 +9,13 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 HTML = (ROOT / "src/portal.py").read_text(encoding="utf-8")
 JS = (ROOT / "src/portal_page_js.py").read_text(encoding="utf-8")
+# The standalone gate must exercise the same extracted build/fingerprint code
+# as the served page, rather than leave unresolved JavaScript placeholders.
+for marker, module in (("PANE_FINGERPRINT_JS", "portal_pane_fingerprint_js"),
+                       ("PAGE_BUILD_JS", "portal_page_build_js"),
+                       ("RATE_LIMIT_JS", "portal_rate_limit_js")):
+    fragment = runpy.run_path(str(ROOT / "src" / (module + ".py")))["SCRIPT"]
+    JS = JS.replace(f"@@{marker}@@\n", fragment, 1)
 # The update asset is deliberately dependency-free. Load its exported payload,
 # not its Python wrapper or the full portal (the standalone gate needs no deps).
 UPDATE_JS = runpy.run_path(str(ROOT / "src/portal_page_update_js.py"))["JS"]
