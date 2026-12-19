@@ -87,6 +87,8 @@ EARLY_CAST_MIN_BYTES = early_cast_policy.FLOOR_BYTES
 # Retry transient receiver contention at a bounded rate, not a bounded
 # number of chunks: a fast LAN must not exhaust the playback opportunity.
 EARLY_CAST_RETRY_INTERVAL = 0.5
+# How long a tail-index MP4 waits for the uploader's range channel before the full copy is used (#7784).
+EARLY_CAST_INDEX_WAIT = 10.0
 # ...but stop replaying Cast Now after this many refusals: a lasting preflight
 # failure (no receiver, target changed) falls back to the finished file (#2407).
 EARLY_CAST_MAX_TRANSIENT_RETRIES = 20
@@ -173,7 +175,7 @@ class _Upload:
     dispatch_pending: bool = False
     dispatch_queue_only: bool | None = None
     receipt_saved: bool = False
-    # "idle" -> "requested" -> "active"/"declined"; early casting state.
+    # "idle" -> ["awaiting_index" ->] "requested" -> "active"/"declined"; early casting state.
     early_cast: str = "idle"
     early_retry_at: float = 0.0
     early_retries: int = 0
@@ -182,6 +184,7 @@ class _Upload:
     # Validated browser box map (#7784); mp4_index.UNUSABLE when absent or invalid.
     index_plan: mp4_index.IndexPlan = mp4_index.UNUSABLE
     tail_index: bool = False
+    index_wait_started: float = 0.0
     keep_partial: bool = False
     queue_only: bool = False
     storage_only: bool = False
@@ -1547,6 +1550,8 @@ class UploadManager:
         Called with ``upload.lock`` held. Returns True on the single append that
         has enough buffered bytes and a complete progressive container index.
         """
+        if upload.early_cast == "awaiting_index":
+            return self._poll_awaiting_index(upload)
         if (upload.audio_only or upload.queue_only or upload.early_cast != "idle"
                 or upload.received >= upload.size
                 or self._clock() < upload.early_retry_at):
@@ -1569,13 +1574,24 @@ class UploadManager:
             # The durable prefix has not reached a complete index. Recheck
             # after the next acknowledged chunk rather than abandoning early cast.
             return False
-        if ready is False and self._tail_index_admissible(upload):
-            # moov follows mdat: admit only because the page reported a valid map. The caller
-            # must attach an owner-bound range session; without one it declines (#7784).
-            upload.tail_index = ready = True
-        if not ready:
+        tail = (ready is False and self._tail_index_admissible(upload)
+                and _mp4_tail_index_layout(upload.partial_path)[0] == upload.index_plan.mdat_offset)
+        if not ready and not tail:
             upload.early_cast = "declined"
             return False
+        if not self._publish_early_source(upload):
+            return False
+        if tail:
+            # The index is after the media data: hold dispatch until the uploader's
+            # browser range channel is serving, else fall back to the full copy.
+            upload.early_cast = "awaiting_index"
+            upload.index_wait_started = self._clock()
+            return False
+        upload.early_cast = "requested"
+        upload.keep_partial = True
+        return True
+
+    def _publish_early_source(self, upload: _Upload) -> bool:
         # Preserve the reader generation across retries: the loopback URL may
         # already be open, even if receiver preparation returned a transient error.
         if upload.early_source is None:
@@ -1588,6 +1604,22 @@ class UploadManager:
             # the normal cooldown; never expose the raw partial as a source.
             upload.early_retry_at = self._clock() + EARLY_CAST_RETRY_INTERVAL
             return False
+        return True
+
+    def _poll_awaiting_index(self, upload: _Upload) -> bool:
+        """Dispatch once the uploader's range channel serves; give up to the full copy otherwise."""
+        if (upload.cancelled or upload.received >= upload.size
+                or self._clock() - upload.index_wait_started > EARLY_CAST_INDEX_WAIT):
+            upload.early_cast = "declined"
+            return False
+        index = getattr(upload.early_source, "index", None)
+        try:
+            serving = index is not None and bool(index.is_serving())
+        except Exception:  # noqa: BLE001 - a broken side channel only means: use the full copy
+            serving = False
+        if not serving:
+            return False
+        upload.tail_index = True
         upload.early_cast = "requested"
         upload.keep_partial = True
         return True
