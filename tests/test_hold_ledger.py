@@ -6,8 +6,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from ci import hold_ledger as h  # noqa: E402
-import queue_health as q  # noqa: E402
+from ci import hold_ledger as h
+import queue_health as q
 
 HEAD, OTHER = "a" * 40, "b" * 40
 REASON = "test scopes removed from changed test files: test_x"
