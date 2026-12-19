@@ -509,7 +509,7 @@ def test_master_stays_at_top_right_and_updates_while_scrolling(tab, width, heigh
     assert heading is not None and initial is not None
     assert 0 <= initial["y"] - heading["y"] - heading["height"] <= 32
     assert page.locator("#audioToneGraph").is_hidden()
-    assert page.locator("#audioMeterB").is_hidden()
+    assert page.locator("#audioMeterB").count() == 0
     page.evaluate("""() => {
       const target = document.getElementById('audioVoiceHeading');
       target.scrollIntoView({block:'start'});
