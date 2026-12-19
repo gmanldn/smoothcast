@@ -86,7 +86,7 @@ STYLE = r"""<style>
 #audioPanel .audio-later span{color:var(--muted);font-size:.78rem}
 #audioPanel [hidden]{display:none!important}
 #audioPanel :focus-visible{outline:2px solid var(--focus);outline-offset:2px}
-@media(prefers-reduced-motion:reduce){#audioPanel .audio-meter-fill{transition:none}}
+@media(prefers-reduced-motion:reduce){#audioPanel .audio-meter-fill,#audioPanel .audio-meter-peak{transition:none!important}}
 @media(forced-colors:active){#audioPanel .audio-card,#audioPanel .audio-console{border:2px solid CanvasText}#audioPanel .audio-meter-fill{background:Highlight}#audioPanel .audio-meter-track{border:1px solid CanvasText}}
 
 /* One console, using room tokens and existing live telemetry. */
@@ -130,8 +130,7 @@ STYLE = r"""<style>
 #audioPanel .audio-tone-labels{grid-column:2;display:grid;grid-template-columns:repeat(3,1fr);text-align:center}
 #audioPanel .audio-meter{order:1;gap:var(--sc-space-sm);--meter-height:clamp(9rem,31vh,19rem)}
 #audioPanel .audio-legacy-tone{grid-column:1/-1;min-width:0;border:1px solid var(--line);border-radius:var(--sc-radius-sm);padding:var(--sc-space-sm)}
-#audioPanel .audio-legacy-tone summary,#audioPanel .audio-secondary-bus summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:650;color:var(--muted)}
-#audioPanel .audio-secondary-bus{order:3;min-width:0;border-top:1px solid var(--line)}
+#audioPanel .audio-legacy-tone summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:650;color:var(--muted)}
 @media(min-width:761px){#audioPanel .audio-console{position:sticky;top:calc(var(--bar-h,64px) + var(--sc-space-md));max-height:calc(100dvh - var(--bar-h,64px) - 2 * var(--sc-space-md));overflow-y:auto;overscroll-behavior:contain}}
 #audioPanel .audio-volume{order:2;grid-template-columns:1fr}
 #audioPanel .audio-volume output{font-size:1.1rem}
@@ -141,13 +140,15 @@ STYLE = r"""<style>
 #audioPanel .audio-meter-row:nth-child(2){grid-column:3;grid-row:1}
 #audioPanel .audio-meter-scale{grid-column:2;grid-row:1;margin:0;height:var(--meter-height);display:flex;flex-direction:column;justify-content:space-between;align-items:center;font-size:.72rem}
 #audioPanel .audio-meter-track{height:var(--meter-height);width:min(100%,2.1rem);border-radius:var(--sc-radius-sm);background:repeating-linear-gradient(to top,var(--line) 0 7px,transparent 7px 10px);border:1px solid var(--line);box-sizing:border-box}
-#audioPanel .audio-meter-fill{position:absolute;bottom:0;left:0;width:100%;height:var(--level,0%);border-radius:0;background:linear-gradient(to top,var(--ok) 0 72%,var(--warn) 72% 92%,var(--danger) 92% 100%) bottom/100% var(--meter-height);mask-image:repeating-linear-gradient(to top,black 0 7px,transparent 7px 10px);transition:height 120ms linear}
+#audioPanel .audio-meter-fill{position:absolute;bottom:0;left:0;width:100%;height:var(--level,0%);border-radius:0;background:linear-gradient(to top,var(--ok) 0 72%,var(--warn) 72% 92%,var(--danger) 92% 100%) bottom/100% var(--meter-height);mask-image:repeating-linear-gradient(to top,black 0 7px,transparent 7px 10px);transition:height 40ms linear}
+#audioPanel .audio-meter-fill[data-motion=fall]{transition:height 420ms cubic-bezier(.2,.6,.4,1)}
 #audioPanel .audio-meter:not(.live) .audio-meter-fill{height:0;background:transparent}
-#audioPanel .audio-meter-peak{inset:auto 0 calc(var(--peak,0%) - 2px);height:2px;width:100%;background:var(--text)}
+#audioPanel .audio-meter-peak{inset:auto 0 calc(var(--peak,0%) - 2px);height:2px;width:100%;background:var(--text);transition:inset 40ms linear}
+#audioPanel .audio-meter-peak[data-motion=fall]{transition:inset 700ms linear 1.5s}
 #audioPanel .audio-meter-fill.clipping{background:linear-gradient(to top,var(--ok) 0 72%,var(--warn) 72% 92%,var(--danger) 92% 100%) bottom/100% var(--meter-height)}
 #audioPanel .audio-workspace:has(>#audioShaping[hidden]){grid-template-columns:minmax(0,1fr);grid-template-areas:"master" "settings"}
 @media(max-width:760px){#audioPanel .audio-card>h3 :is(span,strong),#audioPanel .audio-row-head strong,#audioPanel .audio-row-head label{min-width:0;overflow-wrap:anywhere;white-space:normal}#audioPanel .audio-workspace{grid-template-columns:minmax(0,1fr);grid-template-areas:"tone" "voice" "master" "settings"}#audioPanel .audio-meter{--meter-height:12rem}}
-@media(prefers-reduced-motion:reduce){#audioPanel .audio-meter-fill{transition:none}}
+@media(prefers-reduced-motion:reduce){#audioPanel .audio-meter-fill,#audioPanel .audio-meter-peak{transition:none!important}}
 @media(forced-colors:active){#audioPanel .audio-console,#audioPanel .audio-card{border:2px solid CanvasText;box-shadow:none;background:Canvas}#audioPanel .audio-meter-fill{background:Highlight;mask-image:none}#audioPanel .audio-tone-grid{stroke:CanvasText}#audioPanel #audioToneGraph{color:Highlight}}
 
 #audioPanel .audio-dynamics{grid-column:1/-1;display:grid;grid-template-columns:minmax(3rem,1fr) minmax(0,3fr) minmax(3rem,1fr);gap:var(--sc-space-sm);padding:var(--sc-space-sm);border:1px solid var(--line);border-radius:var(--sc-radius-md);background:var(--input);align-items:center;text-align:center}
@@ -656,11 +657,11 @@ def panel_html() -> str:
         '<span class="audio-when now" id="audioNowHint">Straight away</span></h3>'
         '<div class="audio-volume"><label for="audioVolume"><span>TV or speaker volume</span>'
         '<output id="audioVolumeText" for="audioVolume" role="status" aria-live="polite">Volume unavailable</output></label>'
-        '<input id="audioVolume" type="range" min="0" max="100" value="0" disabled aria-describedby="audioVolumeText">'
-        '<button id="audioMute" type="button" class="secondary" disabled>Mute</button></div>'
-        '<div class="audio-meter" id="audioMeter" role="group" aria-labelledby="audioMeterLabel">'
+        '<input id="audioVolume" title="Volume of the TV or speaker playing now. Changes straight away." type="range" min="0" max="100" value="0" disabled aria-describedby="audioVolumeText">'
+        '<button id="audioMute" title="Mute or unmute the TV or speaker." type="button" class="secondary" disabled>Mute</button></div>'
+        '<div class="audio-meter" id="audioMeter" title="Master output level of the stream sent to the TV or speaker. Fast rise, slow fall; the white tick holds the recent peak." role="group" aria-labelledby="audioMeterLabel">'
         '<div class="audio-meter-head"><span id="audioMeterLabel">Master A</span>'
-        '<span class="audio-clip" id="audioClip" hidden aria-label="Master A peak: clipping">PEAK</span></div>'
+        '<span class="audio-clip" id="audioClip" title="The output reached full scale. Lower the volume or tone boosts to avoid distortion." hidden aria-label="Master A peak: clipping">PEAK</span></div>'
         '<div class="audio-meter-ladder"><div class="audio-meter-row"><span aria-hidden="true">L</span><span class="audio-meter-track" id="audioTrackL" role="meter" aria-label="Left channel output level" aria-valuemin="0" aria-valuemax="100">'
         '<span class="audio-meter-fill" id="audioMeterL"></span><span class="audio-meter-peak" id="audioMeterPeakL"></span></span></div>'
         '<div class="audio-meter-row"><span aria-hidden="true">R</span><span class="audio-meter-track" id="audioTrackR" role="meter" aria-label="Right channel output level" aria-valuemin="0" aria-valuemax="100">'
@@ -717,7 +718,12 @@ SCRIPT = r"""<script>
   const paint=(mine,theirs,name)=>{
     if(!mine||!mine.style)return;
     const value=theirs&&theirs.style?theirs.style.getPropertyValue(name):"";
-    if(mine.style.getPropertyValue(name)!==value)mine.style.setProperty(name,value||"0%");
+    if(mine.style.getPropertyValue(name)!==value){
+      // DJM-style ballistics: rise at once, fall slowly, peak tick holds before it drops.
+      const before=parseFloat(mine.style.getPropertyValue(name))||0,after=parseFloat(value)||0;
+      mine.dataset.motion=after<before?"fall":"rise";
+      mine.style.setProperty(name,value||"0%");
+    }
   };
   const mark=(node,name,on)=>{if(node&&node.classList&&node.classList.contains(name)!==on)node.classList.toggle(name,on)};
   const shaping=get("audioShaping"),guest=get("audioShapingGuest"),status=get("audioShapingStatus");

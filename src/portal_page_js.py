@@ -4351,27 +4351,27 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
 
 """
 
-from portal_pane_fingerprint_js import SCRIPT as PANE_FINGERPRINT_JS  # noqa: E402
+from portal_pane_fingerprint_js import SCRIPT as PANE_FINGERPRINT_JS
 
 JS = JS.replace("@@PANE_FINGERPRINT_JS@@\n", PANE_FINGERPRINT_JS, 1)  # #8237
 
-from portal_page_build_js import SCRIPT as PAGE_BUILD_JS  # noqa: E402
+from portal_page_build_js import SCRIPT as PAGE_BUILD_JS
 
 JS = JS.replace("@@PAGE_BUILD_JS@@\n", PAGE_BUILD_JS, 1)  # #8237
 
-from portal_rate_limit_js import SCRIPT as RATE_LIMIT_JS  # noqa: E402
+from portal_rate_limit_js import SCRIPT as RATE_LIMIT_JS
 
 JS = JS.replace("@@RATE_LIMIT_JS@@\n", RATE_LIMIT_JS, 1)  # #8237
 
-from portal_project_position_js import SCRIPT as PROJECT_POSITION_JS  # noqa: E402
+from portal_project_position_js import SCRIPT as PROJECT_POSITION_JS
 
 JS = JS.replace("@@PROJECT_POSITION_JS@@\n", PROJECT_POSITION_JS, 1)  # #8237
 
-from portal_clock_js import SCRIPT as CLOCK_JS  # noqa: E402
+from portal_clock_js import SCRIPT as CLOCK_JS
 
 JS = JS.replace("@@CLOCK_JS@@\n", CLOCK_JS, 1)  # #8237
 
-from portal_media_kind_label_js import SCRIPT as MEDIA_KIND_LABEL_JS  # noqa: E402
+from portal_media_kind_label_js import SCRIPT as MEDIA_KIND_LABEL_JS
 
 JS = JS.replace("@@MEDIA_KIND_LABEL_JS@@\n", MEDIA_KIND_LABEL_JS, 1)  # #8237
 
@@ -4380,23 +4380,23 @@ import portal_receiver_chip
 JS += portal_receiver_chip.SCRIPT  # masthead default-TV chip (#7884)
 
 # Explains the header update control (#5487). Runs first so it sees every status that control reads.
-from portal_page_update_details_js import JS as UPDATE_DETAILS_JS  # noqa: E402
+from portal_page_update_details_js import JS as UPDATE_DETAILS_JS
 
 JS += UPDATE_DETAILS_JS
 
-from portal_page_update_js import JS as UPDATE_JS  # noqa: E402
+from portal_page_update_js import JS as UPDATE_JS
 
 JS += UPDATE_JS
 
-from portal_launcher_tab import SCRIPT as LAUNCHER_TAB_JS  # noqa: E402
+from portal_launcher_tab import SCRIPT as LAUNCHER_TAB_JS
 
 JS += LAUNCHER_TAB_JS
 
 
-import portal_music_folder  # noqa: E402
+import portal_music_folder
 
 JS += portal_music_folder.SCRIPT  # folder import with order review (#3063)
 
-import portal_first_run  # noqa: E402
+import portal_first_run
 
 JS += portal_first_run.SCRIPT  # first-run Get started card (#2007, #211)

@@ -4,7 +4,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-import torrent_bandwidth as tb  # noqa: E402
+import torrent_bandwidth as tb
 
 JOBS = [tb.Job("bg", "background"), tb.Job("nx", "next"), tb.Job("pl", "playing")]
 
