@@ -59,6 +59,7 @@ if __name__ == "__main__":
 
 import castctl
 import dlna
+from dlna_test_jitter import SoapJitter
 
 SOAP_ENV = "http://schemas.xmlsoap.org/soap/envelope/"
 CM = "urn:schemas-upnp-org:service:ConnectionManager:1"
@@ -134,6 +135,7 @@ class FakeDlnaRenderer:
         self._range_requests = 0
         self._faults: dict[str, list[_Fault]] = {}
         self._delays: dict[str, float] = {}
+        self._jitter = SoapJitter()
         self._lock = threading.RLock()
         self._ssdp_socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self._ssdp_socket.bind(("127.0.0.1", 0))
@@ -292,6 +294,11 @@ class FakeDlnaRenderer:
     def delay(self, action: str, seconds: float) -> None:
         self._delays[action] = seconds
 
+    def jitter_commands(self, *, seed: int, max_ms: int = 20) -> None:
+        """Opt-in bounded seeded SOAP timing; scripted delays take precedence."""
+        with self._lock:
+            self._jitter = SoapJitter(seed, max_ms)
+
     def advance(self, seconds: float) -> None:
         """Move the fake clock: playing media progresses and may reach its end."""
         with self._lock:
@@ -416,10 +423,15 @@ class FakeDlnaRenderer:
             return
         with self._lock:
             self.calls.append((action, params))
-            delay = self._delays.get(action, 0.0)
+            scripted = action in self._delays
+            delay = self._delays[action] if scripted else self._jitter.next_delay(action)
             fault = self._take_fault(action)
         if delay:
-            time.sleep(delay)
+            if scripted:
+                time.sleep(delay)
+            elif self._ssdp_stop.wait(delay):
+                handler.close_connection = True
+                return
         if fault is not None and fault.kind == "drop":
             handler.close_connection = True
             handler.connection.close()
