@@ -994,3 +994,43 @@ def test_real_scoped_port_requires_exact_reservation_and_only_one_port(tmp_path,
     assert claim.retire_after_verified_idle(lambda _: True)
     with pytest.raises(PermissionError, match="reservation changed"):
         port._require_reserved_target()
+
+def test_real_worker_kernel_lock_owner_proof(tmp_path, monkeypatch):
+    import os
+    import sys
+    import cast_owner_auth as auth
+    import ipc_platform
+
+    if not sys.platform.startswith("linux"):
+        pytest.skip("Linux kernel flock evidence")
+    profile, core = tmp_path / "owner.lock", tmp_path / "core.sock.lock"
+    monkeypatch.setattr(auth.owner_arbitration, "owner_lock_path", lambda: profile)
+    monkeypatch.setattr(auth.owner_arbitration, "core_lock_path", lambda: core)
+    pid = os.getpid()
+    started = auth.process_identity.start_time(pid)
+    assert started > 0
+    assert not auth.is_profile_core_owner(pid, started)
+    first = ipc_platform.acquire_lock(profile)
+    second = None
+    try:
+        assert not auth.is_profile_core_owner(pid, started)
+        second = ipc_platform.acquire_lock(core)
+        assert auth.is_profile_core_owner(pid, started)
+        assert not auth.is_profile_core_owner(pid, started + 1)
+        ipc_platform.release_lock(second)
+        second = None
+        assert not auth.is_profile_core_owner(pid, started)
+    finally:
+        ipc_platform.release_lock(second)
+        ipc_platform.release_lock(first)
+
+
+def test_real_worker_owner_parser_rejects_waiters_shared_and_foreign_pid():
+    import cast_owner_auth as auth
+
+    raw = (b"1: FLOCK ADVISORY WRITE 42 08:01:123 0 EOF\n"
+           b"2: -> FLOCK ADVISORY WRITE 42 08:01:456 0 EOF\n"
+           b"3: FLOCK ADVISORY READ 42 08:01:789 0 EOF\n"
+           b"4: FLOCK ADVISORY WRITE 43 08:01:111 0 EOF\n"
+           b"5: POSIX ADVISORY WRITE 42 08:01:222 0 EOF\n")
+    assert auth._owned_keys(raw, 42) == {(8, 1, 123)}
