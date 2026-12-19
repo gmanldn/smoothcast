@@ -266,6 +266,8 @@ def test_cancelled_guarded_load_never_prepares_or_dispatches(rig):
 def test_guarded_youtube_never_launches_native_app(rig):
     from test_headless_cast_helper_connect import recovery_fixture
 
+    import native_youtube
+
     assert not rig.port.load_recovery(
-        "https://www.youtube.com/watch?v=dQw4w9WgXcQ", 0, recovery_fixture().guard)
+        native_youtube.item("dQw4w9WgXcQ"), 0, recovery_fixture().guard)
     assert not rig.local_probes and not rig.sessions
