@@ -1,3 +1,4 @@
+import legacy_codec_gap
 from legacy_codec_gap import (ALIAS, AVAILABLE, FORMATS, MISSING, OUT_OF_SCOPE_FFMPEG,
                               classify, gaps, summary)
 
@@ -36,3 +37,19 @@ def test_names_unique_per_kind_and_midi_out_of_scope():
     assert len(keys) == len(set(keys))
     assert "midi" in OUT_OF_SCOPE_FFMPEG
     assert all(f.name not in OUT_OF_SCOPE_FFMPEG for f in FORMATS)
+
+
+def test_parse_demuxers_reads_multi_name_rows_and_skips_header():
+    listing = ("Demuxers:\n D. = Demuxing supported\n ---\n"
+               " D  asf             ASF\n D  mov,mp4,m4a   QuickTime\n  E mp3  mux only\n")
+    assert legacy_codec_gap.parse_demuxers(listing) == {"asf", "mov", "mp4", "m4a"}
+    assert legacy_codec_gap.parse_demuxers("nothing here") is None
+
+
+def test_report_lists_missing_and_never_hides_out_of_scope():
+    codecs = " DEV.L. rv40  RealVideo 4.0\n"
+    demuxers = " D  rm  RealMedia\n"
+    rep = legacy_codec_gap.report(codecs, demuxers)
+    assert "codec:rv40" not in rep["missing"] and "container:rm" not in rep["missing"]
+    assert "codec:wmapro" in rep["missing"] and "midi" in rep["out_of_scope"]
+    assert legacy_codec_gap.report("", demuxers) is None
