@@ -1361,6 +1361,37 @@
         ]
       }
     },
+    "/api/flows": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Recent media flows between this computer and others: bytes, stalls and one plain cause; host only",
+        "tags": [
+          "mesh"
+        ]
+      }
+    },
     "/api/import": {
       "post": {
         "requestBody": {
