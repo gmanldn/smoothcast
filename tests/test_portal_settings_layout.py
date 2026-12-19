@@ -56,3 +56,11 @@ def test_magnet_settings_rows_are_compact_with_why_tooltips():
         assert f'aria-describedby="magnet{key}Help"' in html, key
         assert f'id="magnet{key}Help" class="field-hint setting-tooltip" role="tooltip">Why use it:' in html, key
     assert ".tracker-manager>.host-setting:has(>input[type=\"checkbox\"]))" in portal_page_css.CSS
+
+
+def test_every_tickbox_host_setting_says_why_to_use_it():
+    import settings_catalog
+
+    booleans = [k for k, v in settings_catalog.HOST_CONTROLS.items() if v["kind"] == "boolean"]
+    assert not [k for k in booleans if k not in settings_catalog.SETTING_WHY]
+    assert "Why use it:" in settings_catalog.host_controls_html()
