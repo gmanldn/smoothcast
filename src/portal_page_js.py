@@ -92,17 +92,27 @@ function showReloadPrompt(){
   if(line)line.textContent="This page is out of date. It reloads by itself when playback, uploads or unsaved changes finish, or reload now.";
   notice.hidden=false;
 }
+// The release prefix is not executable content. Only the full page hash,
+ // including its scripts and styles, plus the schema can prove compatibility.
+function samePageBuild(data){
+  if(typeof data?.build!=="string"||!data.build||data.client_schema!==CLIENT_SCHEMA)return false;
+  if(data.build===PAGE_BUILD)return true;
+  const pattern=/^[0-9]+\.[0-9]+\.[0-9]+-([0-9a-f]{12})$/;
+  const current=pattern.exec(PAGE_BUILD),next=pattern.exec(data.build);
+  return !!current&&!!next&&current[1]===next[1];
+}
 function reloadForChangedBuild(data){
   // Error responses without build metadata (including older hosts) are not
   // proof of a version change. A same-build expiry must still require login.
   if(typeof data?.build!=="string"||!data.build||!Number.isInteger(data.client_schema))return false;
-  if(data.build===PAGE_BUILD&&data.client_schema===CLIENT_SCHEMA)return false;
+  if(samePageBuild(data))return false;
   if(paneUnchanged(data)){rollSilently();return true}
   showUpdateNotice();return true;
 }
 function matchingBuild(data){
-  if(data?.build===PAGE_BUILD&&data.client_schema===CLIENT_SCHEMA)return true;
-  showUpdateNotice();return false;
+  if(samePageBuild(data))return true;
+  if(!reloadForChangedBuild(data))showUpdateNotice();
+  return false;
 }
 const clientHeaders={"X-SmoothCast-Client-Schema":String(CLIENT_SCHEMA),"X-SmoothCast-Client-Build":PAGE_BUILD};
 let rateDelayUntil=0;
