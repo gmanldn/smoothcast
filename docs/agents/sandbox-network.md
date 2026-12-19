@@ -87,3 +87,21 @@ and SHA-bound JUnit artifact; missing or pending results are UNVERIFIED.
 Use full mode only when focused coverage is insufficient. No public trigger,
 private credentials, real GUI or receiver access; private Linux feedback
 never substitutes for public cross-platform deployment qualification.
+
+
+## Owner-authorised recovery-first policy (19 December 2026, #8320)
+
+Ordinary unscoped native agent pickup now prefers a local coordinator-confirmed
+exact-head conflict with an original managed worktree and pending receipt, ahead
+of fresh implementation. Recheck the ticket lease, source journal, current PR,
+remote branch and conflict memo before assigning. A single automatic repair
+assignment per source head is recorded in the task journal; a failed or
+interrupted assignment requires explicit review, not repeated blind shipment.
+
+The repair worker resolves semantic conflicts in its claimed original worktree,
+retains tests, refreshes source-bound evidence and returns to the same serial
+coordinator. This is not permission to bypass visual, identity, security or
+qualification gates. No hosted worker may take an active foreign lease or
+overwrite an unrelated branch. Cross-host transfer and automatic verified
+duplicate closure require separate fenced implementation; preserve source,
+cross-link and verify equivalence before closure. Main remains owner-controlled.
