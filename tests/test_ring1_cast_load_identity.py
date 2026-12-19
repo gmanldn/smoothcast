@@ -1017,6 +1017,7 @@ def test_real_worker_kernel_lock_owner_proof(tmp_path, monkeypatch):
         second = ipc_platform.acquire_lock(core)
         assert auth.is_profile_core_owner(pid, started)
         assert not auth.is_profile_core_owner(pid, started + 1)
+        assert not auth.is_profile_core_owner(pid, float("nan"))
         ipc_platform.release_lock(second)
         second = None
         assert not auth.is_profile_core_owner(pid, started)

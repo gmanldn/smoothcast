@@ -149,7 +149,7 @@ def test_real_worker_launch_refuses_unconsented_or_test_lan(monkeypatch):
 
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="real IPC owner proof is Linux-only")
 def test_real_worker_private_ipc_survives_controller_reattach():
-    from test_cast_agent import Agent as Sandbox, _wait
+    from test_cast_agent import Agent as Sandbox, _wait, _connect
     from cast_agent_client import observe_sessions, session_command, AgentCommandRefused
     import ipc_platform
 
@@ -189,9 +189,32 @@ def test_real_worker_private_ipc_survives_controller_reattach():
         assert session_command("pause", {"session": sid, "op_id": "pause",
                                "expected_generation": 1}, expected_agent=second["agent"],
                                path=sandbox.socket)["state"] == "paused"
-        ipc_platform.release_lock(locks.pop())
-        with pytest.raises(AgentCommandRefused):
-            observe_sessions(sandbox.socket)
+        # A second connection from a different same-user process must not
+        # inherit the current owner's permission.
+        probe = ("import sys; from cast_agent_client import observe_sessions, AgentCommandRefused; "
+                 "\ntry: observe_sessions(sys.argv[1])\n"
+                 "except AgentCommandRefused: sys.exit(0)\n"
+                 "sys.exit(1)")
+        other = subprocess.run([sys.executable, "-c", probe, str(sandbox.socket)],
+                               cwd=root, env=env, capture_output=True, timeout=10)
+        assert other.returncode == 0, other.stderr
+        persistent = _connect(sandbox)
+        try:
+            ipc_platform.release_lock(locks.pop())
+            reply = persistent.call("stop", {"session": sid, "expected_generation": 1,
+                                             "send_stop": True})
+            assert not reply["ok"] and reply["error"]["code"] == "unauthorized"
+            with pytest.raises(AgentCommandRefused):
+                observe_sessions(sandbox.socket)
+            core_lock = owner_arbitration.core_lock_path(owner_arbitration.socket_path(env))
+            fd = ipc_platform.acquire_lock(core_lock)
+            assert fd is not None
+            locks.append(fd)
+            resumed = observe_sessions(sandbox.socket)
+            assert resumed["sessions"][0]["state"] == "paused"
+            assert resumed["sessions"][0]["generation"] == 1
+        finally:
+            persistent.close()
     finally:
         for fd in locks:
             ipc_platform.release_lock(fd)

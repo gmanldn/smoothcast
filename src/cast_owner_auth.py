@@ -8,6 +8,7 @@ No lock acquisition, signal, or owner-marker write occurs here.
 """
 from __future__ import annotations
 
+import math
 import os
 from pathlib import Path
 import stat
@@ -45,7 +46,9 @@ def is_profile_core_owner(pid: int, started: float) -> bool:
     if not sys.platform.startswith("linux") or type(pid) is not int or pid <= 1:
         return False
     try:
-        if process_identity.start_time(pid) <= 0 or abs(process_identity.start_time(pid) - started) > 0.01:
+        birth = process_identity.start_time(pid)
+        if (not math.isfinite(started) or started <= 0 or birth <= 0
+                or abs(birth - started) > 0.01):
             return False
         profile = owner_arbitration.owner_lock_path()
         core = owner_arbitration.core_lock_path()
@@ -56,7 +59,8 @@ def is_profile_core_owner(pid: int, started: float) -> bool:
             raw = stream.read(MAX_LOCK_BYTES + 1)
         if len(raw) > MAX_LOCK_BYTES or not keys <= _owned_keys(raw, pid):
             return False
-        return (keys == {_lock_key(profile), _lock_key(core)}
-                and abs(process_identity.start_time(pid) - started) <= 0.01)
+        birth = process_identity.start_time(pid)
+        return (keys == {_lock_key(profile), _lock_key(core)} and birth > 0
+                and abs(birth - started) <= 0.01)
     except (OSError, ValueError, TypeError, OverflowError):
         return False
