@@ -463,7 +463,7 @@ function renderNowIdentity(s,titleCopy){
     t.hidden=!values.length;
   }
 }
-function projectPosition(s,ageMs,sinceMs){const p=Number(s.position),d=Number(s.duration),dur=Number.isFinite(d)&&d>0?d:0;if(!Number.isFinite(p)||p<0)return 0;if(s.state!=="PLAYING")return dur?Math.min(p,dur):p;const rate=s.rate,speed=typeof rate==="number"&&Number.isFinite(rate)&&rate>=0.05&&rate<=4?rate:1;const lead=Math.min(Math.max(0,Number(ageMs)||0)+Math.max(0,Number(sinceMs)||0),21600000)/1000,v=p+lead*speed;return dur?Math.min(v,dur):v}
+@@PROJECT_POSITION_JS@@
 // #4000: playheadHold keeps an optimistic seek/pause/play painted until a pushed frame agrees
 // (or the hold expires, the media changes, or the command fails); playheadRaf is the frame-synced tick.
 let playhead=null,paintedAt=-1,playheadTimer=null,playheadRaf=0,playheadHold=null;
@@ -4356,6 +4356,10 @@ JS = JS.replace("@@PAGE_BUILD_JS@@\n", PAGE_BUILD_JS, 1)  # #8237
 from portal_rate_limit_js import SCRIPT as RATE_LIMIT_JS  # noqa: E402
 
 JS = JS.replace("@@RATE_LIMIT_JS@@\n", RATE_LIMIT_JS, 1)  # #8237
+
+from portal_project_position_js import SCRIPT as PROJECT_POSITION_JS  # noqa: E402
+
+JS = JS.replace("@@PROJECT_POSITION_JS@@\n", PROJECT_POSITION_JS, 1)  # #8237
 
 import portal_receiver_chip
 
