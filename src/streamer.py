@@ -3216,7 +3216,8 @@ class Session:
 
         def confirmed(info):
             nonlocal content_id
-            if not playback_state.direct_session_matches(info, title):
+            if (not playback_state.direct_session_matches(info, title)
+                    or castctl.player_state(info) not in {"PLAYING", "PAUSED"}):
                 return False
             content_id = playback_state.direct_content_identity(info)
             return True
