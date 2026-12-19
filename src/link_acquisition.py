@@ -89,10 +89,12 @@ class LinkError(ValueError):
 class MagnetSearchResults(list):
     """List-compatible discovery rows with advisory, reviewed source coverage."""
 
-    def __init__(self, rows, unavailable_sources=()):
+    def __init__(self, rows, unavailable_sources=(), partial_sources=()):
         super().__init__(rows)
         self.unavailable_sources = tuple(name for name in magnet_sources.ORIGINS
                                          if name in unavailable_sources)
+        self.partial_sources = tuple(name for name in magnet_sources.ORIGINS
+                                     if name in partial_sources)
 
 
 def season_groups(results: list[dict]) -> list[dict]:
@@ -131,8 +133,11 @@ def magnet_search_response(results: list[dict], query: object = None, kind: obje
     seasons = season_groups(results)
     if seasons:
         payload["seasons"] = seasons
-    if isinstance(results, MagnetSearchResults) and results.unavailable_sources:
-        payload["unavailable_sources"] = list(results.unavailable_sources)
+    if isinstance(results, MagnetSearchResults):
+        if results.unavailable_sources:
+            payload["unavailable_sources"] = list(results.unavailable_sources)
+        if results.partial_sources:
+            payload["partial_sources"] = list(results.partial_sources)
     return payload
 
 
@@ -452,6 +457,9 @@ def _youtube_search_command(launcher: str, executable: str, text: str, cancelled
 
 
 ARCHIVE_CANDIDATE_LIMIT = 12
+ARCHIVE_PAGE_SIZE = 30
+ARCHIVE_MAX_PAGES = 3
+ARCHIVE_METADATA_RESERVE = 7.0
 ARCHIVE_RESULT_LIMIT = 8
 _ARCHIVE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,119}\Z")
 _ARCHIVE_LICENSE = re.compile(
@@ -470,22 +478,35 @@ def _needed_terms(count: int) -> int:
     return max(1, count - 1) if count >= 3 else 1
 
 
-def archive_candidates(raw: bytes, query: str) -> list[dict]:
-    """Only explicit open/public-domain licence claims; popularity is downloads, not seeds."""
+def _archive_page(raw: bytes) -> tuple[list, int | None]:
+    """Read one bounded page; missing or malformed counts never trigger pagination."""
     if len(raw) > SEARCH_OUTPUT_LIMIT:
         raise LinkError(502, "Archive search returned too much data.")
     try:
         envelope = json.loads(raw)
-        rows = envelope["response"]["docs"]
+        response = envelope["response"]
+        rows = response["docs"]
     except (ValueError, KeyError, TypeError, RecursionError):
         raise LinkError(502, "Archive search returned invalid data.") from None
     if not isinstance(rows, list):
         raise LinkError(502, "Archive search returned invalid results.")
+    count = response.get("numFound")
+    count = count if type(count) is int and count >= 0 else None
+    return rows[:ARCHIVE_PAGE_SIZE], count
+
+
+def archive_candidates(raw: bytes, query: str) -> list[dict]:
+    """Only explicit open/public-domain licence claims; popularity is downloads, not seeds."""
+    rows, _ = _archive_page(raw)
+    return _rank_archive_candidates(rows, query)
+
+
+def _rank_archive_candidates(rows: list, query: str) -> list[dict]:
     phrase = " ".join(re.findall(r"[^\W_]+", query.casefold()))
     terms = set(phrase.split())
     found = []
     seen = set()
-    for row in rows[:30]:
+    for row in rows[:ARCHIVE_PAGE_SIZE * ARCHIVE_MAX_PAGES]:
         if not isinstance(row, dict):
             continue
         ident, license_url = row.get("identifier"), row.get("licenseurl")
@@ -663,15 +684,41 @@ def _archive_search_results(launcher: str, curl: str, text: str, cancelled,
                for term in terms]
     query = ('format:"Archive BitTorrent" AND mediatype:(movies OR audio) '
              'AND licenseurl:* AND ' + " AND ".join(clauses))
-    params = [("q", query), ("rows", "30"), ("output", "json")]
+    params = [("q", query), ("rows", str(ARCHIVE_PAGE_SIZE)), ("output", "json")]
     params += [("fl[]", field) for field in ("identifier", "title", "licenseurl", "downloads", "mediatype",
                                              "creator", "subject", "description")]
     raw = _archive_fetch(launcher, curl, "https://archive.org/advancedsearch.php?" + urlencode(params),
                          SEARCH_OUTPUT_LIMIT, cancelled, deadline)
+    rows, total = _archive_page(raw)
+    partial = False
+    failure: LinkError | None = None
+    for page in range(2, ARCHIVE_MAX_PAGES + 1):
+        if total is None or total <= (page - 1) * ARCHIVE_PAGE_SIZE:
+            break
+        if cancelled():
+            raise LinkError(403, guest_messages.ACCESS_REMOVED)
+        if deadline - time.monotonic() < ARCHIVE_METADATA_RESERVE:
+            partial = True
+            break
+        try:
+            raw = _archive_fetch(launcher, curl, "https://archive.org/advancedsearch.php?"
+                                 + urlencode([*params, ("page", str(page))]),
+                                 SEARCH_OUTPUT_LIMIT, cancelled, deadline - ARCHIVE_METADATA_RESERVE)
+            more, _ = _archive_page(raw)
+        except LinkError as exc:
+            if exc.status not in (502, 503, 504):
+                raise
+            partial, failure = True, exc
+            break
+        if not more:
+            partial = True
+            break
+        rows.extend(more)
+    if total is not None and len(rows) < total:
+        partial = True
     results = []
     seen = set()
-    failure: LinkError | None = None
-    for candidate in archive_candidates(raw, text):
+    for candidate in _rank_archive_candidates(rows, text):
         if cancelled():
             raise LinkError(403, guest_messages.ACCESS_REMOVED)
         if deadline - time.monotonic() < 1:
@@ -701,7 +748,7 @@ def _archive_search_results(launcher: str, curl: str, text: str, cancelled,
         raise LinkError(403, guest_messages.ACCESS_REMOVED)
     if not results and failure is not None:
         raise failure
-    return results
+    return MagnetSearchResults(results, partial_sources=("archive",) if partial or failure else ())
 
 
 def _archive_search_command(launcher: str, curl: str, text: str, cancelled,
@@ -791,10 +838,12 @@ def _archive_search_command(launcher: str, curl: str, text: str, cancelled,
         if cancelled() or scope.revoked:
             raise LinkError(403, guest_messages.ACCESS_REMOVED)
         unique = {}
+        partial_sources = set()
         failure = None
         # Stable provider priority, regardless of completion order.
         for provider, _, _ in providers:
             if provider in results:
+                partial_sources.update(getattr(results[provider], "partial_sources", ()))
                 if registry is not None:
                     registry.record(provider, success=True)
                 if observe is not None:
@@ -817,7 +866,7 @@ def _archive_search_command(launcher: str, curl: str, text: str, cancelled,
             raise failure
         return MagnetSearchResults(
             sorted(unique.values(), key=lambda row: -find_query.title_identity_rank(text, row.get("title")))[:min(ARCHIVE_RESULT_LIMIT, policy["result_limit"])],
-            unavailable_sources=failures,
+            unavailable_sources=failures, partial_sources=partial_sources,
         )
     finally:
         if scope is not None:
@@ -1245,7 +1294,7 @@ class CommandProvider:
                                         cached=magnet_catalogue.cached_results)
         self._measure_seeds(found, policy, cancelled)
         found.sort(key=lambda row: -find_query.title_identity_rank(text, row.get("title")))
-        if not found.unavailable_sources:
+        if not found.unavailable_sources and not found.partial_sources:
             _MAGNET_CACHE.put(key, found)
         return found
 
