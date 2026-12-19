@@ -719,6 +719,10 @@ input[type="file"]::file-selector-button{font:inherit;font-weight:650;min-height
 #hostSettingsControls>section>section>h5{margin:0 0 var(--sc-space-sm)}
 #hostSettingsControls .host-setting-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));align-items:stretch}
 #hostSettingsControls .host-setting{min-height:44px}
+#magnetSettingsPanel #magnetListRows .host-setting{display:grid;grid-template-columns:20px minmax(0,1fr);gap:1px var(--sc-space-md);align-items:center;padding:7px 0;border-top:var(--hair);min-height:44px}
+#magnetSettingsPanel #magnetListRows .host-setting>input{grid-column:1;grid-row:1/3;width:20px;height:20px;min-height:20px;margin:0;padding:0;accent-color:var(--accent)}
+#magnetSettingsPanel #magnetListRows .host-setting>span:nth-of-type(1){grid-column:2;font-size:.88rem;font-weight:650;line-height:1.3;text-transform:capitalize}
+#magnetSettingsPanel #magnetListRows .host-setting>.field-hint{grid-column:2;font-size:.74rem;color:var(--dim);line-height:1.35}
 #hostSettingsControls .host-setting:has(>input[type="checkbox"]){grid-template-columns:minmax(0,1fr) minmax(0,170px)}
 #queuePanel #uploadCard #videoFile::file-selector-button{display:none}
 #queuePanel #uploadCard #videoFile{padding:10px var(--sc-space-md);cursor:pointer}
