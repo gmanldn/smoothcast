@@ -179,7 +179,7 @@ def test_peer_receipt_requires_extra_checks_and_qualifies_aria2c(monkeypatch, tm
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="bundled peer launcher is Linux-only")
 def test_explicit_peer_setup_does_not_succeed_on_search_only_receipt(monkeypatch, tmp_path):
     provider, tools = _provider(monkeypatch, tmp_path)
-    Path(provider.launcher).write_text("#!/bin/sh\\n" + link_setup.link_provision._PEER_MARKER)
+    Path(provider.launcher).write_text("#!/bin/sh\n" + link_setup.link_provision._PEER_MARKER)
     monkeypatch.setattr(link_setup.link_provision, "is_peer_launcher", lambda launcher: True)
     good = _good()
     good.checks.update(dict.fromkeys(probe.PEER_CHECKS, "pass"))
