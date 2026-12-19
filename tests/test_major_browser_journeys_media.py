@@ -279,3 +279,38 @@ def test_media_links_to_the_folder_browser_for_drill_down(viewport):
             ann.assert_clean()
     finally:
         room.close()
+
+
+def test_media_primary_and_delete_slots_do_not_shift_for_mixed_rows():
+    room = Room([])
+    base = {"kind": "video", "size": 1024, "duration": 60, "state": "ready",
+            "from": "This computer", "local": True, "note": "Available"}
+    rows = [
+        {**base, "id": "fixture-library", "title": "A library film", "source": "library"},
+        {**base, "id": "fixture-upload", "title": "B uploaded film", "source": "shared"},
+        {**base, "id": "fixture-away", "title": "C unavailable film", "source": "shared",
+         "state": "gone", "from": "Guest", "local": False, "note": "Never finished arriving"},
+    ]
+    try:
+        with chromium() as browser:
+            ann = Guest(browser, room, "Ann", (1440, 900))
+            page = ann.page
+            page.route("**/api/pool?*", lambda route: route.fulfill(json={
+                "items": rows, "counts": {"video": 3}, "next": None,
+            }))
+            ann.open("mediaPanel")
+            _wait_rows(page, "n === 3")
+            actions = page.locator("#mediaList .media-action")
+            primary = [actions.nth(i).locator("button:not(.media-delete)").bounding_box()
+                       for i in range(3)]
+            deletes = [actions.nth(i).locator(".media-delete").bounding_box() for i in (1, 2)]
+            assert actions.first.locator(".media-delete").count() == 0
+            for boxes in (primary, deletes):
+                assert max(b["x"] for b in boxes) - min(b["x"] for b in boxes) <= 1
+                assert max(b["width"] for b in boxes) - min(b["width"] for b in boxes) <= 1
+                assert all(b["height"] >= 44 for b in boxes)
+            assert primary[0]["x"] + primary[0]["width"] < deletes[0]["x"]
+            assert room.app.queue == []
+            ann.assert_clean()
+    finally:
+        room.close()
