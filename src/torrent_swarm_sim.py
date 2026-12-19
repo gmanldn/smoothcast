@@ -82,6 +82,23 @@ def run(sw: Swarm, policy: str) -> dict:
     }
 
 
+def aria2_baseline(sw: Swarm) -> dict:
+    """aria2-style sequential fetch: one block at a time in order, round-robin peers, no duplicates."""
+    if not sw.latencies or min(sw.latencies) <= 0 or sw.blocks <= 0 or sw.block_bytes <= 0:
+        raise ValueError("invalid swarm")
+    t, first = 0.0, 0.0
+    for b in range(sw.blocks):
+        t += sw.latencies[b % len(sw.latencies)]
+        first = first or t
+    return {"first_byte_s": round(first, 4), "complete_s": round(t, 4), "duplicate_bytes": 0}
+
+
 def report(sw: Swarm) -> dict:
     base, cand = run(sw, "single"), run(sw, "dup")
-    return {"baseline": base, "candidate": cand, "failures": gate(base, cand)}
+    aria2 = aria2_baseline(sw)
+    failures = gate(base, cand)
+    dup_bytes = round(cand["duplicate_ratio"] * sw.blocks * sw.block_bytes)
+    if cand["complete_s"] >= aria2["complete_s"]:
+        failures.append("complete_s: not faster than aria2 sequential baseline")
+    return {"baseline": base, "candidate": cand, "aria2": {**aria2, "candidate_duplicate_bytes": dup_bytes},
+            "failures": failures}
