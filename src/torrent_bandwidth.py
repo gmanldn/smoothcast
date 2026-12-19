@@ -76,6 +76,42 @@ def arbitrate(jobs: list[Job], *, throughput_bps: int, buffer_s: float,
     return out
 
 
+PREFETCH_MAX_BYTES = 512 * 1024 * 1024   # hard cap on one speculative prefetch
+PREFETCH_DISK_FRACTION = 0.05            # at most this share of free disk
+PREFETCH_DISK_RESERVE = 5 * 1024 ** 3    # free space that is never touched
+PREFETCH_MAX_INFLIGHT = 1                # concurrent speculative prefetches
+PREFETCH_COOLDOWN_S = 30.0               # minimum gap between prefetch starts
+
+
+def prefetch_allowance(*, consent: bool, free_disk_bytes: int, inflight: int, playback,
+                       now: float = 0.0, last_start: float | None = None) -> tuple[int, str]:
+    """Pure gate for starting a speculative prefetch: ``(budget_bytes, reason)``.
+
+    Budget 0 means do not start. ``playback`` is the PlaybackFeed state (None = no fresh
+    telemetry). A prefetch needs consent, an active healthy buffer (never while throttled),
+    a free in-flight slot, no start inside the cooldown, and disk beyond the reserve.
+    """
+    if not consent:
+        return 0, "no-consent"
+    if not playback:
+        return 0, "no-playback"
+    try:
+        buffer_s = float(playback["buffer_s"])
+        throttled = next_throttled(buffer_s, bool(playback.get("was_throttled")))
+    except (KeyError, TypeError, ValueError):
+        return 0, "no-playback"
+    if throttled:
+        return 0, "buffer-low"
+    if inflight >= PREFETCH_MAX_INFLIGHT:
+        return 0, "inflight-cap"
+    if last_start is not None and now - last_start < PREFETCH_COOLDOWN_S:
+        return 0, "cooldown"
+    usable = int(free_disk_bytes) - PREFETCH_DISK_RESERVE
+    if usable <= 0:
+        return 0, "disk-low"
+    return min(PREFETCH_MAX_BYTES, int(usable * PREFETCH_DISK_FRACTION)), "ok"
+
+
 def telemetry(decisions: list[Decision], *, throughput_bps: int, buffer_s: float) -> dict:
     """JSON-safe mesh-visible snapshot: observed rate, buffered seconds, priority and reason."""
     return {
