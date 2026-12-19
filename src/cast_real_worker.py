@@ -151,9 +151,10 @@ class RealWorker:
                 or info.get("player_state") not in {"PLAYING", "PAUSED"}):
             raise OSError("Real HLS LOAD identity unconfirmed")
         self.identity = _identity(info, url)
-        self.row = {**self.row, "generation": self.row["generation"] + 1,
+        self.row = {"session": self.row["session"], "receiver": self.row["receiver"],
+                    "generation": self.row["generation"] + 1,
                     "stream_url": url, "state": info["player_state"].lower()}
-        self._readback()
+        self._observe()
         self.uncertain = False
         agent.emit("loaded", {"session": "s1", "generation": self.row["generation"],
                               "stream_url": url})

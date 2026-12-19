@@ -180,3 +180,26 @@ def test_real_worker_private_ipc_survives_controller_reattach():
                                path=sandbox.socket)["state"] == "paused"
     finally:
         sandbox.close()
+
+def test_real_worker_new_generation_never_inherits_old_position_or_duration(tmp_path, monkeypatch):
+    file = tmp_path / "film.mp4"
+    file.touch()
+    port = Port()
+    agent = cast_agent.Agent(real_worker=RealWorker(port, TARGET))
+    assert call(agent, "load", "load", 0, media=str(file))["ok"]
+    assert call(agent, "stop", "stop", 1, send_stop=True)["ok"]
+    monkeypatch.setattr(port, "position", lambda: None)
+    monkeypatch.setattr(port, "duration", lambda: None)
+    assert call(agent, "load", "replacement", 1, media=str(file))["ok"]
+    row = agent.handle("sessions", {})["result"]["sessions"][0]
+    assert row["generation"] == 2
+    assert "position" not in row and "duration" not in row
+    assert not call(agent, "stop", "old-stop", 1, send_stop=True)["ok"]
+    assert port.calls == ["load", "stop", "load"]
+
+
+@pytest.mark.parametrize("command", ["prepare", "drain", "exit_when_idle", "set_up_next"])
+def test_experimental_worker_never_grants_update_or_unimplemented_queue_authority(command):
+    agent = cast_agent.Agent(real_worker=RealWorker(Port(), TARGET))
+    assert agent.live_count() == 1
+    assert agent.handle(command, {"op_id": command})["error"]["code"] == "busy"
