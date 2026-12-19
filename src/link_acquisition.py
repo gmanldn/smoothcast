@@ -552,6 +552,17 @@ def archive_torrent_result(candidate: dict, data: bytes) -> dict:
             "seeders": None, "seed_provenance": "unknown"}
 
 
+_CURL_REASONS = {6: "could not resolve archive.org", 7: "could not connect", 22: "archive.org refused the request",
+                 35: "TLS handshake failed", 51: "TLS certificate check failed", 52: "empty reply",
+                 56: "connection dropped", 60: "TLS certificate check failed", 126: "sandbox launcher cannot run curl",
+                 127: "sandbox launcher or curl is missing"}
+
+
+def _curl_reason(code: int) -> str:
+    """A short cause for a failed sandboxed curl, so the host can tell DNS from a broken launcher (#8244)."""
+    return _CURL_REASONS.get(code, f"curl exit {code}")
+
+
 def _archive_fetch(launcher: str, curl: str, url: str, limit: int, cancelled,
                    deadline: float, *, user_agent: str | None = None) -> bytes:
     """Fixed public HTTPS URLs only, executed through the qualified egress sandbox."""
@@ -581,7 +592,7 @@ def _archive_fetch(launcher: str, curl: str, url: str, limit: int, cancelled,
                 if process.returncode == 28:
                     raise LinkError(504, "Archive search timed out.")
                 if process.returncode:
-                    raise LinkError(502, "Archive source unavailable.")
+                    raise LinkError(502, f"Archive source unavailable ({_curl_reason(process.returncode)}).")
                 output.seek(0)
                 data = output.read(limit + 1)
                 if len(data) > limit:
