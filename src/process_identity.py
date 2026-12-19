@@ -167,6 +167,21 @@ def snapshot(pid: int | None) -> Identity | None:
 
 
 def start_time(pid: int | None) -> float:
+    """Read birth identity, including our own PID, without granting signal authority.
+
+    The orphan inventory deliberately excludes self. IPC ownership proofs also
+    need the current controller's birth time, so read that one identity directly
+    without changing snapshot(), role checks or any signalling path.
+    """
+    if type(pid) is int and pid == os.getpid() and pid > 1:
+        ps = _psutil()
+        if ps is None:
+            return 0.0
+        try:
+            started = float(ps.Process(pid).create_time())
+        except Exception:  # noqa: BLE001 - unavailable process evidence fails closed
+            return 0.0
+        return started if math.isfinite(started) and started > 0 else 0.0
     identity = snapshot(pid)
     return identity.created_at if identity else 0.0
 

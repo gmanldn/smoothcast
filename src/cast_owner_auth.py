@@ -14,6 +14,7 @@ from pathlib import Path
 import stat
 import sys
 
+import ipc_platform
 import owner_arbitration
 import process_identity
 
@@ -23,7 +24,7 @@ MAX_LOCK_BYTES = 1024 * 1024
 def _lock_key(path: Path) -> tuple[int, int, int]:
     info = path.lstat()
     if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
-            or info.st_uid != os.getuid() or info.st_mode & 0o077):
+            or info.st_uid != ipc_platform.current_user() or info.st_mode & 0o077):
         raise PermissionError("profile lock identity untrusted")
     return os.major(info.st_dev), os.minor(info.st_dev), info.st_ino
 
