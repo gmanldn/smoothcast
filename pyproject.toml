@@ -97,6 +97,7 @@ py-modules = [
     "cast_ab_repeat_ui",
     "cast_agent",
     "cast_agent_client",
+    "cast_agent_port",
     "cast_agent_protocol",
     "cast_audio_sync",
     "cast_av",

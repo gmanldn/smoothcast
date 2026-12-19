@@ -798,3 +798,34 @@ def test_generation_fence_cannot_be_silently_dropped_by_client(monkeypatch, gene
         client.session_command("stop", {"session": "s1", "op_id": "stop-a", "send_stop": True,
                                        "expected_generation": generation}, expected_agent=expected)
     conversation.assert_not_called()
+
+
+def test_agent_receiver_port_freezes_mutations_after_ambiguous_delivery(monkeypatch):
+    import cast_agent_client as client
+    from cast_agent_port import AgentReceiverPort
+
+    agent = {"proto": 1, "min": 1, "max": 1, "build": "fixture", "agent_pid": 123,
+             "started_at": 1.0, "seq": 3, "generation_fence": True}
+    row = {"session": "s1", "receiver": "fake:tv", "state": "playing",
+           "generation": 1, "stream_url": "fake://tv/g1", "position": 12.0}
+    observed = {"agent": agent, "seq": 3, "sessions": [row]}
+    port = AgentReceiverPort(observed, "s1")
+    dispatch = Mock(side_effect=client.AgentUnavailable("lost reply"))
+    monkeypatch.setattr(client, "session_command", dispatch)
+    assert not port.stop() and port.uncertain
+    assert not port.resume()
+    port.close()
+    dispatch.assert_called_once()
+    assert dispatch.call_args.args[1]["expected_generation"] == 1
+    assert port.position() is None
+
+
+def test_agent_receiver_port_never_binds_production_receiver_without_migration():
+    import cast_agent_client as client
+    from cast_agent_port import AgentReceiverPort
+
+    agent = {"proto": 1, "min": 1, "max": 1, "build": "fixture", "agent_pid": 123,
+             "started_at": 1.0, "seq": 3, "generation_fence": True}
+    row = {"session": "s1", "receiver": "192.0.2.1:8009", "state": "open", "generation": 0}
+    with pytest.raises(client.AgentUnavailable, match="explicit session binding"):
+        AgentReceiverPort({"agent": agent, "seq": 3, "sessions": [row]}, "s1")
