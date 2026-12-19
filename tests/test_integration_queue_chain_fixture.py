@@ -181,3 +181,16 @@ def test_proven_duplicate_is_parked_at_exact_head_without_mutation(monkeypatch):
     with pytest.raises(q.EquivalentSource):
         q.integrate(7, True, "holder")
     assert q._parked[7] == (base, head, "exact proof")
+
+
+def test_duplicate_receipt_survives_reload_and_replaces_only_its_pr(tmp_path, monkeypatch):
+    path = tmp_path / q.DUPLICATES_NAME
+    monkeypatch.setattr(q.time, "time", lambda: 123)
+    q.remember_duplicate(7, "sc/issue-1-a", "a" * 40, "b" * 40, path=path)
+    q.remember_duplicate(8, "sc/issue-2-b", "c" * 40, "b" * 40, path=path)
+    assert q.conflicts_load(path)["7"] == {
+        "branch": "sc/issue-1-a", "head": "a" * 40, "base": "b" * 40, "observed": 123}
+    q.remember_duplicate(7, "sc/issue-1-a", "d" * 40, "e" * 40, path=path)
+    assert q.conflicts_load(path)["7"]["head"] == "d" * 40
+    assert q.conflicts_load(path)["8"]["head"] == "c" * 40
+    assert not list(tmp_path.glob("*.tmp"))

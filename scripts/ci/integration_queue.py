@@ -128,6 +128,7 @@ class Unchanged(Refused):
 # times in a day) and the owner is told once. A new head or a develop change to any of
 # those paths invalidates it, so the next sweep after the owner pushes tries again.
 CONFLICTS_NAME = "sc-integration-conflicts.json"
+DUPLICATES_NAME = "sc-integration-duplicates.json"
 
 
 _state_path: list = [None]  # set once by main(); None (tests, library use) disables the memo
@@ -162,6 +163,30 @@ def conflicts_store(data, path=None):
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
     tmp.write_text(json.dumps(data, indent=1, sort_keys=True), encoding="utf-8")
     os.replace(tmp, path)
+
+
+def remember_duplicate(number, branch, head, base, *, path=None):
+    """Persist advisory proof; only the serial coordinator writes this receipt."""
+    if path is None:
+        state = _conflicts_path()
+        if state is None:
+            return
+        path = state.with_name(DUPLICATES_NAME)
+    identity(head)
+    identity(base)
+    if type(number) is not int or number < 1 or not BRANCH.fullmatch(branch):
+        raise Refused("invalid duplicate receipt identity")
+    try:
+        memo = conflicts_load(path) if not path.exists() or path.stat().st_size <= 1_000_000 else {}
+        # Invalid historic records cannot consume the bounded receipt inventory.
+        memo = {k: v for k, v in memo.items()
+                if isinstance(v, dict) and type(v.get("observed")) is int}
+        memo[str(number)] = {"branch": branch, "head": head, "base": base,
+                             "observed": int(time.time())}
+        memo = dict(sorted(memo.items(), key=lambda item: (item[1]["observed"], item[0]))[-1000:])
+        conflicts_store(memo, path)
+    except OSError as exc:
+        print(f"PR #{number}: duplicate evidence not persisted ({type(exc).__name__})", flush=True)
 
 
 def path_blobs(base, paths):
@@ -793,6 +818,7 @@ def integrate(number, apply, holder=None, *, wait=0.0, while_waiting=None):
     except EquivalentSource as exc:
         if apply:
             _parked[number] = (base, head, str(exc))
+            remember_duplicate(number, branch, head, base)
             print(json.dumps(dict(event="duplicate_proven", pr=number, base=base,
                                   head=head, reason=str(exc), closure="not attempted")),
                   flush=True)
