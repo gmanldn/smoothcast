@@ -389,6 +389,10 @@ body:has(#dashboard:not([hidden])) .invite{max-width:none}
 .tracker-url{min-width:0;overflow-wrap:anywhere;flex:1 1 180px;font-family:ui-monospace,monospace}
 .tracker-row-actions{display:flex;gap:var(--sc-space-xs);flex-wrap:wrap}
 .tracker-row-actions button{min-height:32px}
+#magnetSettingsPanel .tracker-manager .tracker-row{padding:2px 8px;border-width:0 0 1px;border-radius:0;min-height:36px;font-size:.84rem}
+#magnetSettingsPanel .tracker-manager .tracker-row-actions button{min-height:28px;padding:2px 10px;font-size:.78rem}
+#magnetSettingsPanel .tracker-manager #magnetTrackerImport{min-height:0;height:56px;font-size:.84rem}
+#magnetSettingsPanel .tracker-manager .queue-actions button{min-height:32px;padding:4px 12px;font-size:.84rem}
 .tracker-manager details{min-width:0}
 .tracker-manager details>summary{cursor:pointer;padding:6px 0}
 #magnetManagedRows{max-height:320px;overflow:auto;overscroll-behavior:contain}

@@ -60,3 +60,11 @@ def test_magnet_settings_rows_are_compact_with_why_tooltips():
         assert f'aria-describedby="magnet{key}Help"' in html, key
         assert f'id="magnet{key}Help" class="field-hint setting-tooltip" role="tooltip">Why use it:' in html, key
     assert ".tracker-manager>.host-setting:has(>input[type=\"checkbox\"]))" in portal_page_css.CSS
+
+
+def test_my_trackers_rows_and_add_area_are_compact():
+    import portal_page_css
+
+    css = portal_page_css.CSS
+    assert "#magnetSettingsPanel .tracker-manager .tracker-row{padding:2px 8px" in css
+    assert "#magnetSettingsPanel .tracker-manager #magnetTrackerImport{min-height:0;height:56px" in css
