@@ -22,6 +22,24 @@ def armed():
     return watch, events
 
 
+def test_real_worker_stale_or_unfenced_stop_never_dispatches():
+    import cast_agent
+    from cast_real_worker import RealWorker
+
+    port = Mock()
+    worker = RealWorker(port, "12345678123442348234123456789abc")
+    worker.row.update(state="playing", generation=2, stream_url=URL)
+    agent = cast_agent.Agent(real_worker=worker)
+    for n, extra in enumerate(({}, {"expected_generation": 1})):
+        result = agent.handle("stop", {"session": "s1", "op_id": f"stop-{n}",
+                                       "send_stop": True, **extra})
+        assert result["error"]["code"] == "bad_arguments"
+    port.stop.assert_not_called()
+    port.external_info.assert_not_called()
+    assert agent.live_count() == 1
+    assert not agent.handle("prepare", {"op_id": "prepare"})["ok"]
+
+
 @pytest.mark.parametrize("stale", [OLD, ""])
 def test_unidentified_active_status_cannot_own_or_retire_a_preparing_load(stale):
     watch, events = armed()
