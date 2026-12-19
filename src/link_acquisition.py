@@ -2188,11 +2188,11 @@ class LinkJobs:
             outcome: dict | None = None
             reused: Path | None = None
 
-            def cancelled():
+            def cancelled(job=job):
                 return (scope.cancelled or job.cancel.is_set()
                         or not self.owner_active(job.owner))
 
-            def stage(value):
+            def stage(value, job=job):
                 if cancelled():
                     raise LinkError(409, guest_messages.DOWNLOAD_CANCELLED)
                 self._change(job, stage=value, received=None, total=None, rate=None, measured_at=0.0)
@@ -2210,12 +2210,12 @@ class LinkJobs:
                         directory = self.root / job.id
                     _reserve_cache_capacity(self.root)
                     directory.mkdir(mode=0o700)
-                    extra = ({"frontier": lambda n, tail: self._frontier(job, n, tail)}
+                    extra = ({"frontier": lambda n, tail, job=job: self._frontier(job, n, tail)}
                              if getattr(self.provider, "supports_frontier", False) is True else {})
                     if getattr(self.provider, "supports_early_metadata", False) is True:
-                        extra["metadata"] = lambda seconds: self._early_duration(job, seconds)
+                        extra["metadata"] = lambda seconds, job=job: self._early_duration(job, seconds)
                     path = self.provider.acquire(job.source, directory, stage,
-                                                 lambda n, total: self._progress(job, n, total), cancelled, **extra)
+                                                 lambda n, total, job=job: self._progress(job, n, total), cancelled, **extra)
                     path = _safe_media(directory, Path(path))
                     stage("verifying")
                     self._change(job, size=path.stat().st_size, digest=_sha256(path, cancelled))
