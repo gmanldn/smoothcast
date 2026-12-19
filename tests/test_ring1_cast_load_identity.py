@@ -713,3 +713,41 @@ def test_service_restart_scope_requires_both_generation_inventories(monkeypatch)
                         read_old=lambda _: None, read_new=lambda _: None)
     assert result.affected == scope.SERVICES
     assert not result.selective
+
+
+@pytest.mark.parametrize("field,value", [
+    ("agent_pid", 999), ("started_at", 2.0), ("build", "other"),
+    ("proto", 2), ("seq", 2),
+])
+def test_cast_agent_mutation_is_not_sent_to_a_changed_instance(monkeypatch, field, value):
+    import cast_agent_client as client
+
+    expected = {"proto": 1, "min": 1, "max": 1, "build": "fixture",
+                "agent_pid": 123, "started_at": 1.0, "seq": 3}
+    hello = {**expected, field: value}
+    exchange = Mock()
+    monkeypatch.setattr(client, "_exchange", exchange)
+    with pytest.raises(client.AgentUnavailable, match="instance changed"):
+        client._bound_command(Mock(), hello, 10.0, expected, "stop",
+                              {"session": "s1", "op_id": "stop-a", "send_stop": True})
+    exchange.assert_not_called()
+
+
+def test_cast_agent_command_does_not_retry_ambiguous_delivery(monkeypatch):
+    import cast_agent_client as client
+
+    expected = {"proto": 1, "min": 1, "max": 1, "build": "fixture",
+                "agent_pid": 123, "started_at": 1.0, "seq": 3}
+    conn = Mock()
+    exchange = Mock(side_effect=client.AgentUnavailable("lost reply"))
+    monkeypatch.setattr(client, "_exchange", exchange)
+    conversation = Mock(side_effect=lambda path, timeout, action: action(conn, expected, 123, 10.0))
+    monkeypatch.setattr(client, "_conversation", conversation)
+    args = {"session": "s1", "op_id": "load-a", "media": "/media/fixture.mp4"}
+    with pytest.raises(client.AgentUnavailable, match="lost reply"):
+        client.session_command("load", args, expected_agent=expected)
+    conversation.assert_called_once()
+    exchange.assert_called_once_with(conn, "load", args, 2, 10.0)
+    with pytest.raises(ValueError, match="not a session command"):
+        client.session_command("exit_when_idle", {"op_id": "exit"}, expected_agent=expected)
+    assert conversation.call_count == 1

@@ -1,4 +1,8 @@
-"""Read-only cast-agent reattachment; never create or stop a receiver session."""
+"""Private cast-agent IPC; observation and explicit instance-bound commands.
+
+No implicit retries, ownership acquisition or production routing. A transport
+failure after sending a mutation leaves its physical outcome unknown.
+"""
 from __future__ import annotations
 
 import os
@@ -16,10 +20,21 @@ import psutil
 
 MAX_SESSIONS = 4  # v1 agent: two open/live and two retained ended sessions
 STATES = frozenset({"open", "playing", "paused", "ended"})
+SESSION_COMMANDS = frozenset({"open", "load", "pause", "resume", "seek", "set_volume",
+                              "set_muted", "restart_at", "stop", "close", "set_up_next"})
+_INSTANCE_FIELDS = ("agent_pid", "started_at", "build", "proto")
 
 
 class AgentUnavailable(ConnectionError):
     """Unknown agent state; never interpret this as an empty session list."""
+
+
+class AgentCommandRefused(AgentUnavailable):
+    """An explicitly correlated refusal, as distinct from an ambiguous transport failure."""
+
+    def __init__(self, code):
+        self.code = code
+        super().__init__("cast agent refused the request")
 
 
 def _observation(hello, result, peer_pid=None):
@@ -73,18 +88,16 @@ def _exchange(conn, command, args, request_id, deadline):
             if tail:
                 raise AgentUnavailable("unsolicited cast agent data")
             reply = proto.parse_reply(proto.decode(line))
-            if type(reply.get("id")) is not int or reply["id"] != request_id or not reply["ok"]:
-                raise AgentUnavailable("cast agent refused or mismatched observation")
+            if type(reply.get("id")) is not int or reply["id"] != request_id:
+                raise AgentUnavailable("cast agent mismatched reply")
+            if not reply["ok"]:
+                raise AgentCommandRefused(reply["error"]["code"])
             return reply["result"]
     raise AgentUnavailable("incomplete or oversized cast agent reply")
 
 
-def observe_sessions(path=None, *, timeout=5.0):
-    """Read hello + sessions on one private connection; no retry or mutation.
-
-    The result is observation only, never permission to restart or assume
-    receiver ownership. Missing, malformed or inaccessible evidence raises.
-    """
+def _conversation(path, timeout, action):
+    """Authenticate once and run a bounded action on that same connection."""
     if (isinstance(timeout, bool) or not isinstance(timeout, (int, float))
             or not 0 < timeout <= 30):
         raise ValueError("invalid observation timeout")
@@ -123,8 +136,45 @@ def observe_sessions(path=None, *, timeout=5.0):
                                               "client_start": psutil.Process().create_time()}, 1, deadline)
             # Validate the negotiated identity before requesting sessions.
             _observation(hello, {"seq": proto.parse_hello_result(hello)["seq"], "sessions": []}, pid)
-            return _observation(hello, _exchange(conn, "sessions", {}, 2, deadline), pid)
+            return action(conn, hello, pid, deadline)
     except AgentUnavailable:
         raise
     except (OSError, ValueError, psutil.Error, struct.error) as exc:
-        raise AgentUnavailable("cast agent observation unavailable") from exc
+        raise AgentUnavailable("cast agent connection unavailable") from exc
+
+
+def observe_sessions(path=None, *, timeout=5.0):
+    """Read hello + sessions; observation is never ownership or restart permission."""
+    def observe(conn, hello, pid, deadline):
+        return _observation(hello, _exchange(conn, "sessions", {}, 2, deadline), pid)
+
+    return _conversation(path, timeout, observe)
+
+
+def _bound_command(conn, hello, deadline, expected, command, args):
+    current = proto.parse_hello_result(hello)
+    if (any(current[key] != expected[key] for key in _INSTANCE_FIELDS)
+            or current["seq"] < expected["seq"]):
+        raise AgentUnavailable("cast agent instance changed; reconcile sessions first")
+    return _exchange(conn, command, args, 2, deadline)
+
+
+def session_command(command, args, *, expected_agent, path=None, timeout=5.0):
+    """Send one explicit session command to the observed agent instance.
+
+    The caller owns the unique operation ID and session/intent fencing. Never
+    retry on timeout or fall back to in-process casting. The returned protocol
+    result is not independent receiver confirmation. Update/exit commands are
+    deliberately excluded; this API is not wired into the live daemon yet.
+    """
+    if not isinstance(command, str) or command not in SESSION_COMMANDS:
+        raise ValueError("not a session command")
+    expected = proto.parse_hello_result(expected_agent)
+    _observation(expected, {"seq": expected["seq"], "sessions": []})
+    _, validated, _ = proto.parse_request(proto.request(command, args), strict=True)
+    proto.encode(proto.request(command, validated, 2))  # bound before connecting
+
+    def dispatch(conn, hello, _pid, deadline):
+        return _bound_command(conn, hello, deadline, expected, command, validated)
+
+    return _conversation(path, timeout, dispatch)
