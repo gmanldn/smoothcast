@@ -140,8 +140,14 @@ residents**, and because each one is invisible to users:
 5. **Validate inputs.** Malformed requests get clear 4xx errors, never crashes
    or undefined state. Fuzz tests stay.
 
+Narrow owner-approved exception (Dec 2026, [FEDERATION.md](FEDERATION.md), #8442): an
+opt-in, default-off federation gateway on TCP 6666 may let a room span several
+LANs. It does not relax guard 1 for anything else: the portal, media listeners,
+discovery, admin, updater and OS SSH stay private, and nothing is exposed until
+the owner opts in.
+
 Out of scope by design: hostile LAN members, shared office or dorm networks,
-internet exposure, multi-tenant use. If you need those, put SmoothCast on its
+general internet exposure, multi-tenant use. If you need those, put SmoothCast on its
 own VLAN or don't run it there; we say so in the UI and in
 [SECURITY.md](../SECURITY.md).
 
