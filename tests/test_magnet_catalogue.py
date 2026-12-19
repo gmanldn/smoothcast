@@ -46,7 +46,7 @@ def test_background_ingestion_persists_only_public_fields(tmp_path, monkeypatch)
     jobs = []
 
     class Runtime:
-        def scope(self):
+        def scope(self, **_kw):
             return None
 
         def submit(self, lane, scope, fn):
