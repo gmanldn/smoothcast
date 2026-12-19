@@ -10,8 +10,10 @@ JS = r"""(function(){
   function rollOver(d){
     if(rolling||rolloverAttempted)return;rolling=true;rolloverAttempted=true;
     const joined=!!csrf&&document.getElementById("dashboard")?.hidden===false;
-    // #6927: a not-joined page views no pane, so it is announced only if the shared page changes.
-    const splash=!joined&&!(typeof aheadUnchanged==="function"&&aheadUnchanged(d));
+    // A visible sign-in is also a usable surface. Only an unhydrated page
+    // may use the splash while waiting for a genuinely changed build.
+    const splash=!joined&&document.getElementById("login")?.hidden!==false
+      &&!(typeof aheadUnchanged==="function"&&aheadUnchanged(d));
     window.scSaveDrafts?.();
     if(splash){window.scBootShow?.();window.scBootUpdate?.()}
     const back=()=>{rolling=false;busy=false;

@@ -35,15 +35,22 @@ function showUpdateNotice(){
 }
 function localWatching(){return !!window.scLocalPreview?.active?.()}
 function reloadBlocked(){return !!(uploading||casting||localWatching()||document.getElementById("queueAddDialog")?.open||document.getElementById("videoFile")?.files?.length||window.scHasDrafts?.())}
+function reloadWithGrace(){
+  window.scSaveDrafts?.();
+  // Keep the current document visible until navigation actually starts.
+  // The new document masks only a genuinely slow readiness wait.
+  try{sessionStorage.setItem("sc_silent_roll","1")}catch(_){}
+  location.reload();
+}
 function flipForward(){
   if(reloadBlocked())return false;
-  window.scSaveDrafts?.();window.scBootShow?.();location.reload();return true;
+  reloadWithGrace();return true;
 }
 window.scReloadAfterUpdate=showUpdateNotice;
 document.getElementById("reloadNow").addEventListener("click",()=>{
   if(reloadBlocked()&&
       !window.confirm("Reloading may discard selected files or unsaved changes. Reload anyway?"))return;
-  window.scSaveDrafts?.();window.scBootShow?.();location.reload();
+  reloadWithGrace();
 });
 @@PANE_FINGERPRINT_JS@@
 let silentRoll=false;
@@ -55,9 +62,7 @@ function rollSilently(){
     if(stalePage)return true;
     if(reloadBlocked())return false;
     rolled=true;
-    window.scSaveDrafts?.();
-    try{sessionStorage.setItem("sc_silent_roll","1")}catch(_){}
-    location.reload();return true;
+    reloadWithGrace();return true;
   };
   if(!tryRoll()){
     const watch=setInterval(()=>{if(tryRoll())clearInterval(watch)},1000);
@@ -3445,8 +3450,8 @@ document.addEventListener("visibilitychange",()=>{
   if(document.hidden){stopPlayhead();clearTimeout(statusTimer);statusRequest?.abort("superseded");roomEvents.stop();return}
   statusFailures=0;
   if(csrf&&!stalePage){
-    // Healthy short tab switches stay instant; long-hidden tabs validate before paint.
-    if(!lastRoomStatusAt||Date.now()-lastRoomStatusAt>15000)window.scBootShow?.();
+    // A retained room is already usable. Revalidate in place regardless of
+    // tab age; status/session recovery still owns freshness and permissions.
     paintPlayhead();schedulePlayhead();
   }
   if(!csrf){if(window.scBootPending?.())window.scRetrySession?.();else void checkUnjoinedBuild()}
