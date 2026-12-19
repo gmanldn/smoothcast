@@ -1,5 +1,7 @@
 import sys
 
+import pytest
+
 import install_store
 import paths
 
@@ -89,3 +91,26 @@ def test_two_users_never_share_install_state(monkeypatch, tmp_path):
     assert alice_path != bob_path
     assert alice_path.is_file() and bob_path.is_file()
     assert alice["install_id"] != bob["install_id"]
+
+@pytest.mark.parametrize("platform", ["linux", "darwin", "win32"])
+def test_hls_worker_namespaces_partition_the_legacy_root(monkeypatch, tmp_path, platform):
+    monkeypatch.setattr(sys, "platform", platform)
+    monkeypatch.delenv(paths.MEDIA_WORKER_ENV, raising=False)
+    root = paths.hls_cache_dir(tmp_path)
+    monkeypatch.setenv(paths.MEDIA_WORKER_ENV, "a" * 32)
+    first = paths.hls_cache_dir(tmp_path)
+    monkeypatch.setenv(paths.MEDIA_WORKER_ENV, "b" * 32)
+    second = paths.hls_cache_dir(tmp_path)
+    assert first == root / "media-workers" / ("a" * 32)
+    assert second == root / "media-workers" / ("b" * 32)
+    assert first != second and first.parent == second.parent
+    monkeypatch.delenv(paths.MEDIA_WORKER_ENV)
+    assert paths.hls_cache_dir(tmp_path) == root
+
+
+@pytest.mark.parametrize("value", ["", "..", "../legacy", "/tmp", "A" * 32,
+                                   "a" * 31, "a" * 33, "a" * 32 + "\n"])
+def test_invalid_media_worker_namespace_never_falls_back_to_shared_root(monkeypatch, tmp_path, value):
+    monkeypatch.setenv(paths.MEDIA_WORKER_ENV, value)
+    with pytest.raises(ValueError, match="invalid media worker namespace"):
+        paths.hls_cache_dir(tmp_path)

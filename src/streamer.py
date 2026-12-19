@@ -78,6 +78,7 @@ import media_tools
 import tone_knobs
 
 ROOT = paths.hls_cache_dir()
+_MEDIA_WORKER = paths.media_worker_id()
 SERVER_SCRIPT = pathlib.Path(__file__).resolve().parent / "server.py"
 # Plan (PLAN_FIRST): a `git pull` while a movie plays must not swap the HLS
 # worker under the running parent. Launch the worker from a private snapshot of
@@ -90,10 +91,17 @@ def _hls_server_script() -> str:
     global _frozen_server_script
     if _frozen_server_script is None:
         if frozen_runtime.is_frozen():
+            if _MEDIA_WORKER is not None:
+                raise StreamPreparationError("Scoped packaged worker launch is not qualified",
+                                             code="cast.stream_server_failed")
             _frozen_server_script = str(SERVER_SCRIPT)
         else:
-            _frozen_server_script = str(
-                streamer_generation.freeze_worker(SERVER_SCRIPT, ROOT))
+            candidate = str(streamer_generation.freeze_worker(SERVER_SCRIPT, ROOT))
+            if (_MEDIA_WORKER is not None
+                    and not streamer_generation.is_frozen_worker(candidate, cache_root=str(ROOT))):
+                raise StreamPreparationError("Cannot freeze scoped media worker",
+                                             code="cast.stream_server_failed")
+            _frozen_server_script = candidate
     return _frozen_server_script
 SESSION_FILE = ROOT / "session.json"
 PROGRESS_FILE = ROOT / "progress.log"
@@ -1663,7 +1671,7 @@ def _server_probe(port: int = PORT, *, deadline: float | None = None
         if root != hls_server.root_fingerprint(ROOT):
             # A foreign profile is neither reusable nor replaceable. Even an
             # identical live server script may belong to another active room.
-            if root:
+            if root or _MEDIA_WORKER is not None:
                 return True, None, None
             # A legacy server has no root header: keep the existing verified
             # process-identity replacement path, but never reuse its listener.
