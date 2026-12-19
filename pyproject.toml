@@ -717,6 +717,7 @@ py-modules = [
     "torrent_bench",
     "torrent_block_recovery",
     "torrent_deadlines",
+    "torrent_engine_qualification",
     "torrent_frontier",
     "torrent_requests",
     "torrent_swarm_sim",
