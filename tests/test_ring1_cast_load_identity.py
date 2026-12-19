@@ -751,6 +751,28 @@ def test_cast_agent_mutation_is_not_sent_to_a_changed_instance(monkeypatch, fiel
     exchange.assert_not_called()
 
 
+def test_equal_up_next_revision_never_reinserts_consumed_prefix():
+    import cast_agent
+
+    now = [100.0]
+    agent = cast_agent.Agent(clock=lambda: now[0])
+    sid = agent.handle("open", {"receiver": "fake:tv", "op_id": "open"})["result"]["session"]
+    assert agent.handle("load", {"session": sid, "media": "/media/a.mkv",
+                                 "options": {"duration": 1}, "op_id": "load"})["ok"]
+    queue = {"revision": 7, "items": [{"item_id": "b", "media": "/media/b.mkv"}]}
+    assert agent.handle("set_up_next", {"session": sid, "up_next": queue,
+                                        "op_id": "queue"})["result"]["applied"]
+    now[0] += 2
+    agent.tick()
+    before = agent.handle("status", {"session": sid})["result"]
+    assert before["generation"] == 2 and before["up_next"]["items"] == []
+    reply = agent.handle("set_up_next", {"session": sid, "up_next": queue,
+                         "expected_generation": 2, "op_id": "reattach"})
+    assert reply["result"] == {"revision": 7, "applied": False}
+    assert agent.handle("status", {"session": sid})["result"]["up_next"]["items"] == []
+    assert len(queue["items"]) == 1
+
+
 def test_cast_agent_command_does_not_retry_ambiguous_delivery(monkeypatch):
     import cast_agent_client as client
 

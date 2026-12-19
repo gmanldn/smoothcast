@@ -455,10 +455,14 @@ class Agent:
         s = self._session(args)
         new = args["up_next"]
         current = s.up_next
-        applied = current is None or new["revision"] >= current["revision"]
-        if applied or current is None:
-            s.up_next = current = new
-        return {"revision": current["revision"], "applied": applied}
+        # A revision identifies the original queue intent, not the remaining
+        # items. Autonomous advance consumes its prefix without changing that
+        # revision. A reconnect or evicted operation receipt must never restore
+        # the consumed prefix, even with a fresh playback generation fence.
+        if current is not None and new["revision"] <= current["revision"]:
+            return {"revision": current["revision"], "applied": False}
+        s.up_next = deepcopy(new)
+        return {"revision": new["revision"], "applied": True}
 
     def _start_drain(self, deadline) -> dict:
         if not self.draining:
