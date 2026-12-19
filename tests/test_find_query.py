@@ -51,3 +51,30 @@ def test_long_queries_need_most_words_not_just_one():
     found = [row["archive_id"] for row in links.archive_candidates(raw, "Inside Number 9")]
     assert found == ["all-words", "two-words"]
     assert links._needed_terms(1) == links._needed_terms(2) == 1 and links._needed_terms(3) == 2 and links._needed_terms(5) == 4
+
+
+def test_title_identity_rank_distinguishes_actual_title_from_mentions():
+    assert fq.title_identity_rank("Open Film", "OPEN: Film") == 2
+    assert fq.title_identity_rank("Open Film", "Open Film (2026)") == 1
+    assert fq.title_identity_rank("Sherlok Holmes", "Sherlock Holmes") == 1
+    assert fq.title_identity_rank("Open Film", "Open Film trailer") == 0
+    assert fq.title_identity_rank("Open Film", "News about Open Film") == 0
+    assert fq.title_identity_rank("Open Film", "Film Open") == 0
+    assert fq.title_identity_rank("Open Film 2026", "Open Film 2025") == 0
+    assert fq.title_identity_rank("", "Open Film") == 0
+
+
+def test_cached_exact_title_displaces_contextual_hits_before_result_cap(monkeypatch):
+    unrelated = [{"id": f"{i:040x}", "title": f"News about Open Film {i}"}
+                 for i in range(1, 9)]
+    exact = {"id": "a" * 40, "title": "Open Film"}
+    monkeypatch.setattr(links, "_archive_search_results", lambda *args: unrelated)
+    result = links._archive_search_command("launcher", "curl", "Open Film", lambda: False,
+                                           cached=lambda *_: [exact])
+    assert len(result) == 8
+    assert result[0] == exact
+    assert unrelated[-1] not in result
+    payload = links.magnet_search_response(result, "Open Film")
+    assert payload["results"] is result
+    assert payload["title_matches"][exact["id"]] == 2
+    assert payload["title_matches"][unrelated[0]["id"]] == 0

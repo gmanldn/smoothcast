@@ -6,6 +6,8 @@ short terms stay exact and unrelated words do not match.
 """
 from __future__ import annotations
 
+import re
+
 MIN_FUZZY_LEN = 5
 _OPERATORS = {"and", "or", "not", "to"}
 
@@ -44,3 +46,32 @@ def archive_clause(field: str, term: str) -> str:
     if len(folded) >= MIN_FUZZY_LEN and folded.isalnum() and folded not in _OPERATORS:
         return f"{field}:{folded}~1"
     return f'{field}:"{term}"'
+
+
+def title_identity_rank(query: object, title: object) -> int:
+    """2: same normalised title; 1: possible edition/typo; 0: related only.
+
+    This is lexical evidence, never a claim that a file contains the full work.
+    Extra words (trailers, reviews, clips, news) do not establish identity.
+    """
+    if not isinstance(query, str) or not isinstance(title, str):
+        return 0
+    wanted = re.findall(r"[^\W_]+", query.casefold())
+    actual = re.findall(r"[^\W_]+", title.casefold())
+    if not wanted or not actual:
+        return 0
+    if wanted == actual:
+        return 2
+    if (len(actual) == len(wanted) + 1
+            and re.fullmatch(r"(?:18|19|20)\d{2}", actual[-1])):
+        actual = actual[:-1]
+        if wanted == actual:
+            return 1
+    if len(wanted) != len(actual):
+        return 0
+    differences = [(a, b) for a, b in zip(wanted, actual) if a != b]
+    if len(differences) == 1:
+        a, b = differences[0]
+        if term_matches(a, {b}):
+            return 1
+    return 0

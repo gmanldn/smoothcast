@@ -121,6 +121,11 @@ def season_groups(results: list[dict]) -> list[dict]:
 def magnet_search_response(results: list[dict], query: object = None, kind: object = None,
                            lookup=None) -> dict:
     payload = {"results": results}
+    if isinstance(query, str):
+        payload["title_matches"] = {
+            row["id"]: find_query.title_identity_rank(query, row.get("title"))
+            for row in results if isinstance(row, dict) and isinstance(row.get("id"), str)
+        }
     if query is not None or kind is not None:
         payload["classification"] = find_classify.classify(query, lookup, kind)
     seasons = season_groups(results)
@@ -800,7 +805,7 @@ def _archive_search_command(launcher: str, curl: str, text: str, cancelled,
         if not unique and failure is not None:
             raise failure
         return MagnetSearchResults(
-            list(unique.values())[:min(ARCHIVE_RESULT_LIMIT, policy["result_limit"])],
+            sorted(unique.values(), key=lambda row: -find_query.title_identity_rank(text, row.get("title")))[:min(ARCHIVE_RESULT_LIMIT, policy["result_limit"])],
             unavailable_sources=failures,
         )
     finally:
@@ -1228,6 +1233,7 @@ class CommandProvider:
                                         observe=magnet_catalogue.commit_observations,
                                         cached=magnet_catalogue.cached_results)
         self._measure_seeds(found, policy, cancelled)
+        found.sort(key=lambda row: -find_query.title_identity_rank(text, row.get("title")))
         if not found.unavailable_sources:
             _MAGNET_CACHE.put(key, found)
         return found
