@@ -7,9 +7,11 @@ No network and no threads here: the caller supplies the ``fetch`` callable.
 from __future__ import annotations
 
 import hashlib
+import os
 import threading
 import time
 from collections import OrderedDict
+from pathlib import Path
 
 from magnet_catalogue import identity
 
@@ -17,6 +19,13 @@ MAX_INFO_BYTES = 8 * 1024 * 1024
 MAX_METADATA = 64
 MAX_PEERS = 50
 PEER_TTL = 900.0
+MAX_DISK_ENTRIES = 256
+DISK_SUFFIX = ".info"
+
+
+def default_persist_dir() -> Path:
+    from paths import data_dir
+    return data_dir() / "torrent-metadata"
 
 
 def canonical(value: object) -> str | None:
@@ -26,8 +35,15 @@ def canonical(value: object) -> str | None:
 
 class MetadataCache:
     def __init__(self, *, size: int = MAX_METADATA, peer_ttl: float = PEER_TTL,
-                 clock=time.monotonic):
+                 clock=time.monotonic, persist_dir: Path | str | None = None,
+                 max_disk: int = MAX_DISK_ENTRIES):
         self.size, self.peer_ttl, self.clock = size, peer_ttl, clock
+        self.persist_dir = Path(persist_dir) if persist_dir is not None else None
+        self.max_disk = max_disk
+        self._stats = {"hits": 0, "misses": 0, "disk_hits": 0, "disk_dropped": 0,
+                       "resolves": 0, "resolve_failures": 0,
+                       "resolve_ms_total": 0.0, "resolve_ms_max": 0.0,
+                       "resolve_ms_last": 0.0}
         self._info: OrderedDict[str, bytes] = OrderedDict()
         self._peers: dict[str, dict[tuple, tuple[float, str]]] = {}
         self._inflight: dict[str, dict] = {}
@@ -40,11 +56,81 @@ class MetadataCache:
 
     def get(self, value: object) -> bytes | None:
         key = canonical(value)
+        if key is None:
+            return None
         with self._lock:
-            if key is None or key not in self._info:
-                return None
+            info = self._lookup(key)
+            self._stats["hits" if info is not None else "misses"] += 1
+            return info
+
+    def _lookup(self, key: str) -> bytes | None:
+        """Memory then disk; caller holds the lock. Disk entries are re-verified."""
+        if key in self._info:
             self._info.move_to_end(key)
             return self._info[key]
+        info = self._load(key)
+        if info is not None:
+            self._stats["disk_hits"] += 1
+            self._remember(key, info)
+        return info
+
+    def _remember(self, key: str, info: bytes) -> None:
+        self._info[key] = info
+        self._info.move_to_end(key)
+        while len(self._info) > self.size:
+            self._info.popitem(last=False)
+
+    def _path(self, key: str) -> Path | None:
+        return self.persist_dir / (key + DISK_SUFFIX) if self.persist_dir else None
+
+    def _load(self, key: str) -> bytes | None:
+        path = self._path(key)
+        if path is None:
+            return None
+        try:
+            if path.stat().st_size > MAX_INFO_BYTES:
+                raise ValueError("oversized")
+            data = path.read_bytes()
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError):
+            data = b""
+        if self.verified(key, data):
+            return data
+        self._stats["disk_dropped"] += 1
+        try:
+            path.unlink()
+        except OSError:
+            pass
+        return None
+
+    def _persist(self, key: str, info: bytes) -> None:
+        path = self._path(key)
+        if path is None:
+            return
+        tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp.write_bytes(info)
+            os.replace(tmp, path)
+            files = sorted(path.parent.glob("*" + DISK_SUFFIX),
+                           key=lambda f: f.stat().st_mtime)
+            for old in files[:max(0, len(files) - self.max_disk)]:
+                old.unlink()
+        except OSError:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+
+    def snapshot(self) -> dict:
+        """Bounded counters: hit/miss totals and resolve latency in milliseconds."""
+        with self._lock:
+            out = dict(self._stats)
+            out["entries"] = len(self._info)
+            n = out["resolves"]
+            out["resolve_ms_avg"] = out["resolve_ms_total"] / n if n else 0.0
+            return out
 
     def resolve(self, value: object, fetch, *, wait: float = 30.0) -> bytes | None:
         """Return verified info bytes; concurrent callers share one ``fetch(infohash)``."""
@@ -52,9 +138,11 @@ class MetadataCache:
         if key is None:
             return None
         with self._lock:
-            if key in self._info:
-                self._info.move_to_end(key)
-                return self._info[key]
+            info = self._lookup(key)
+            if info is not None:
+                self._stats["hits"] += 1
+                return info
+            self._stats["misses"] += 1
             slot = self._inflight.get(key)
             leader = slot is None
             if leader:
@@ -62,16 +150,23 @@ class MetadataCache:
         if not leader:
             slot["done"].wait(wait)
             return slot["info"]
+        started = self.clock()
         try:
             info = fetch(key)
             if self.verified(key, info):
                 slot["info"] = bytes(info)
                 with self._lock:
-                    self._info[key] = slot["info"]
-                    while len(self._info) > self.size:
-                        self._info.popitem(last=False)
+                    self._remember(key, slot["info"])
+                self._persist(key, slot["info"])
         finally:
+            ms = max(0.0, (self.clock() - started) * 1000.0)
             with self._lock:
+                st = self._stats
+                st["resolves"] += 1
+                st["resolve_failures"] += slot["info"] is None
+                st["resolve_ms_total"] += ms
+                st["resolve_ms_max"] = max(st["resolve_ms_max"], ms)
+                st["resolve_ms_last"] = ms
                 self._inflight.pop(key, None)
             slot["done"].set()
         return slot["info"]
