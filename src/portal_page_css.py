@@ -102,6 +102,7 @@ main{max-width:none;padding:clamp(var(--sc-space-md),3vw,28px)}
 #findPanel .find-source{padding:var(--sc-space-md);border:1px solid var(--line);border-radius:var(--sc-radius-sm);background:var(--card);min-width:0}
 #findPanel .find-source button{width:100%;min-height:44px}
 #findPanel .find-source p{margin:6px 0 0}
+@media (max-width:520px){#findPanel .find-sources{grid-template-columns:1fr}}
 #findChips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
 #findPanel #findChips button{min-height:44px;padding:var(--sc-space-sm) 13px}
 #findPanel #findChips button[aria-pressed="true"]{background:var(--accent);color:var(--on-accent)}
