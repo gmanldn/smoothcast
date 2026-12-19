@@ -1378,15 +1378,18 @@ def ffprobe_browser(source, name: str, *, cancel: threading.Event | None = None)
 MESH_STREAM_SUFFIXES = frozenset({".mp4", ".m4v", ".mov", ".mkv", ".webm"})
 
 
+def _is_mesh_source(source) -> bool:
+    """Marker check, so the cast agent closure never imports mesh modules."""
+    return getattr(source, "is_mesh_source", False) is True
+
+
 def ffprobe_mesh(source, name: str, *, cancel: threading.Event | None = None) -> MediaInfo:
     """Probe a verified peer generation via the restricted remote MOV demuxer.
 
     The caller owns the source until playback retires. Failed probes close the
     source immediately; retries need a fresh generation.
     """
-    from mesh_playback_source import MeshPlaybackSource
-
-    if not isinstance(source, MeshPlaybackSource):
+    if not _is_mesh_source(source):
         raise TypeError("mesh probe requires a verified mesh playback source")
     try:
         if (not isinstance(name, str) or not name or len(name) > 255
@@ -1409,9 +1412,7 @@ def ffprobe_mesh(source, name: str, *, cancel: threading.Event | None = None) ->
 
 def _source_auto_trim_gain(media: MediaInfo, profile: str, track: int, downmix) -> float:
     """Cold remote mesh uses the local cold-start trim default, without a file scan."""
-    from mesh_playback_source import MeshPlaybackSource
-
-    if isinstance(media.browser_source, MeshPlaybackSource):
+    if _is_mesh_source(media.browser_source):
         return 0.0
     return _cached_auto_trim_gain(str(media.path), profile, audio_track_index=track, downmix=downmix)
 
@@ -1419,11 +1420,11 @@ def _source_auto_trim_gain(media: MediaInfo, profile: str, track: int, downmix) 
 def _browser_encoder_input(media: MediaInfo) -> list[str]:
     """Use the exact probed generation; never fall back to its display name."""
     from browser_range_transport import RangeSession
-    from mesh_playback_source import MeshPlaybackSource
 
-    if not isinstance(media.browser_source, (RangeSession, MeshPlaybackSource)):
+    mesh = _is_mesh_source(media.browser_source)
+    if not (mesh or isinstance(media.browser_source, RangeSession)):
         raise TypeError("remote encoder requires a registered range source")
-    suffix = media.path.suffix.lower() if isinstance(media.browser_source, MeshPlaybackSource) else ".mp4"
+    suffix = media.path.suffix.lower() if mesh else ".mp4"
     return [*_browser_demuxer_args(suffix), "-i", media.browser_source.input_url()]
 
 
@@ -2554,8 +2555,7 @@ class Session:
         # Browser-backed sources have no readable local path. Reject operations
         # that need a completed file before touching the existing stream.
         browser_input = None
-        from mesh_playback_source import MeshPlaybackSource
-        mesh_input = isinstance(media.browser_source, MeshPlaybackSource)
+        mesh_input = _is_mesh_source(media.browser_source)
         if media.browser_source is not None:
             if (subs_file is not None or burn_subs or embedded_subtitle_index is not None
                     or music_autogain or (not mesh_input and (AUDIO_FILTERS.get(audio_profile) or master_filters))

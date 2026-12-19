@@ -210,10 +210,9 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
             if self._mesh_resolver is not None and attempt is not None:
                 if not self._loaded.is_set() and self._load_cancel.is_set():
                     return False
-                from mesh_playback_source import MeshPlaybackSource
                 candidate = self._mesh_resolver(media)
                 if candidate is not None:
-                    if not isinstance(candidate, MeshPlaybackSource):
+                    if getattr(candidate, "is_mesh_source", False) is not True:
                         return False
                     with self._lock:
                         if candidate is self._mesh_source:

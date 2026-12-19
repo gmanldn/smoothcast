@@ -33,6 +33,9 @@ class MeshPlaybackSource:
     peer's own file stat, so they can never prove two copies equal.
     """
 
+    # Marker read by streamer via getattr, so the cast agent never imports this module.
+    is_mesh_source = True
+
     def __init__(self, files, key, origin, url, total, generation):
         self._files, self._key, self._origin, self._url = files, key, origin, url
         self.total, self._generation = total, generation
