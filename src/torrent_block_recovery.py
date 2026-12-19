@@ -10,9 +10,18 @@ Mixed-source failures never ban anyone on their own.
 from __future__ import annotations
 
 import hashlib
+import hmac
 from typing import Callable, Dict, List, Optional, Set, Tuple
 
 Verifier = Callable[[bytes], bool]
+
+
+def make_verifier(expected: bytes) -> Verifier:
+    """BitTorrent v1 (SHA-1, 20 bytes) or v2 (SHA-256, 32 bytes) piece check."""
+    algo = {20: hashlib.sha1, 32: hashlib.sha256}.get(len(expected))
+    if algo is None:
+        raise ValueError("expected hash must be 20 (v1) or 32 (v2) bytes")
+    return lambda data: hmac.compare_digest(algo(data).digest(), expected)
 
 
 class PieceRecovery:
