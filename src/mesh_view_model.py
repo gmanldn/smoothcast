@@ -97,9 +97,9 @@ def build_model(view: MeshView, *, primary_id: str | None = None,
         for client in record.clients:
             role = {"controller": "Remote", "screen": "Screen", "speaker": "Speaker"}[client.role]
             title = client.name if (show_client_names and client.name) else role
-            badges = (role,) + (("Playing",) if "playing" in client.flags else ())
+            client_badges = (role,) + (("Playing",) if "playing" in client.flags else ())
             clients.append(Row(f"client:{record.node_id}:{client.id}", "client", title,
-                               f"via {record.name}", badges, "ready", STATE_TEXT["ready"]))
+                               f"via {record.name}", client_badges, "ready", STATE_TEXT["ready"]))
     clients.sort(key=lambda r: (r.title.casefold(), r.key))
 
     targets: list[Row] = []

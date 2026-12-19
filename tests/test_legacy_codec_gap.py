@@ -53,3 +53,20 @@ def test_report_lists_missing_and_never_hides_out_of_scope():
     assert "codec:rv40" not in rep["missing"] and "container:rm" not in rep["missing"]
     assert "codec:wmapro" in rep["missing"] and "midi" in rep["out_of_scope"]
     assert legacy_codec_gap.report("", demuxers) is None
+
+
+def _runner(codecs, demuxers):
+    from types import SimpleNamespace as NS
+
+    def run(cmd, **_):
+        return NS(returncode=0, stdout=codecs if cmd[-1] == "-codecs" else demuxers)
+    return run
+
+
+def test_check_warns_with_missing_list_and_degrades_without_ffmpeg():
+    res = legacy_codec_gap.check(lambda _: "/x/ffmpeg", _runner(" DEV.L. rv40 RV\n", " D  rm  RM\n"))
+    assert res.status == "warn" and "codec:wmapro" in res.detail
+    gone = legacy_codec_gap.check(lambda _: None)
+    assert gone.status == "warn" and "unavailable" in gone.detail
+    bad = legacy_codec_gap.check(lambda _: "/x/ffmpeg", _runner("junk", "junk"))
+    assert bad.status == "warn" and "unavailable" in bad.detail

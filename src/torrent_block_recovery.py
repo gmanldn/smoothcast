@@ -10,9 +10,18 @@ Mixed-source failures never ban anyone on their own.
 from __future__ import annotations
 
 import hashlib
+import hmac
 from typing import Callable, Dict, List, Optional, Set, Tuple
 
 Verifier = Callable[[bytes], bool]
+
+
+def make_verifier(expected: bytes) -> Verifier:
+    """BitTorrent v1 (SHA-1, 20 bytes) or v2 (SHA-256, 32 bytes) piece check."""
+    algo = {20: hashlib.sha1, 32: hashlib.sha256}.get(len(expected))
+    if algo is None:
+        raise ValueError("expected hash must be 20 (v1) or 32 (v2) bytes")
+    return lambda data: hmac.compare_digest(algo(data).digest(), expected)
 
 
 class PieceRecovery:
@@ -106,3 +115,28 @@ class PieceRecovery:
         """Untried peers first, so a refetch differs from the failed mix."""
         ok = [p for p in peers if p not in self.quarantined]
         return [p for p in ok if p not in self._tried] + [p for p in ok if p in self._tried]
+
+
+def recover_piece(piece_len: int, peers: List[str], fetch: Callable[[str, int], Optional[bytes]],
+                  check: Verifier, **bounds) -> Tuple[Optional[bytes], Set[str]]:
+    """Drive PieceRecovery over ``fetch(peer, block)``; return (data|None, isolated peers).
+
+    Each retry prefers peers not yet tried, so a bad block is re-requested elsewhere.
+    """
+    rec = PieceRecovery(piece_len, **bounds)
+    while True:
+        order = rec.preferred_peers(peers)
+        if not order:
+            return None, set(rec.quarantined)
+        for block in range(rec.blocks):
+            for peer in order:
+                if rec.request(peer, block):
+                    data = fetch(peer, block)
+                    if data is not None and rec.receive(peer, block, data) == "ok":
+                        break
+                    rec.cancel(peer)
+        state, data = rec.verify(check)
+        if state == "ok":
+            return data, set(rec.quarantined)
+        if state != "retry":
+            return None, set(rec.quarantined)

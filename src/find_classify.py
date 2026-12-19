@@ -18,7 +18,7 @@ _BOOK = re.compile(r"(?<![a-z0-9])(epub|mobi|azw3?|pdf|ebook|audiobook|paperback
 _MUSIC = re.compile(r"(?<![a-z0-9])(album|discography|flac|mp3|ost|soundtrack|lossless|ep|single)(?![a-z0-9])", re.I)
 _FILM = re.compile(r"(?<![a-z0-9])(bluray|brrip|bdrip|webrip|dvdrip|remux|hdrip)(?![a-z0-9])", re.I)
 _KIND_OF_CANDIDATE = {"series": "show", "episode": "show", "programme": "show",
-                      "film": "film", "music": "music"}
+                      "film": "film", "music": "music", "book": "book"}
 MIN_LOOKUP_SCORE = 0.9
 
 
@@ -64,3 +64,40 @@ def classify(query: object, lookup=None, override: object = None) -> dict:
     if year is not None:
         return _result("film", 0.6, "title with a year")
     return _result(UNKNOWN_KIND, 0.0, "no signal")
+
+
+def classify_with_identity(query, lookup=None, override=None):
+    """One classification lookup, with separate conservative work metadata.
+
+    A title match identifies a catalogue work, not a torrent payload. Multiple
+    editions may establish the media kind but not a unique year or runtime.
+    """
+    matched = []
+
+    def observe(name):
+        found = lookup(name)
+        wanted = external_identify._normal(name)
+        if isinstance(found, list):
+            matched.extend(row for row in found if isinstance(row, dict)
+                           and external_identify._normal(row.get("title")) == wanted)
+        return found
+
+    classification = classify(query, observe if callable(lookup) else None, override)
+    kind = classification["kind"]
+    records = [row for row in matched if _KIND_OF_CANDIDATE.get(row.get("kind")) == kind
+               and isinstance(row.get("title"), str) and 0 < len(row["title"]) <= 200
+               and row["title"].isprintable()]
+    if kind not in MEDIA_KINDS or not records:
+        return classification, None
+    title = min(row["title"] for row in records)
+    work = {"title": title, "kind": kind}
+    years = {row["year"] if type(row.get("year")) is int and 1800 <= row["year"] <= 2199
+             else None for row in records}
+    if len(years) == 1 and None not in years:
+        work["year"] = next(iter(years))
+    # Only publish a runtime when the edition year is unambiguous.
+    runtimes = {row["runtime"] if type(row.get("runtime")) in (int, float)
+                and 0 < row["runtime"] <= 7 * 86400 else None for row in records}
+    if "year" in work and len(runtimes) == 1 and None not in runtimes:
+        work["runtime"] = next(iter(runtimes))
+    return classification, work

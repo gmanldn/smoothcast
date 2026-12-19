@@ -80,3 +80,11 @@ a Network/health row should render it (not yet wired into `mesh_ui.py`).
    supported where safely possible. Never silently delete fields or execute a
    new feature on a node that did not explicitly advertise it.
 6. Real Windows/macOS/native device qualifications remain in #208/#209.
+
+## API compatibility (#8240)
+
+`python3 scripts/ci/api_compat.py --base REF [--head REF|working-tree]` diffs
+`docs/api/openapi.json` base-to-head; breaking findings exit 1. Deliberate breaks
+need an entry (kind, location, reason, ticket) in `docs/api/compat-waivers.json`.
+Old-consumer fixtures in `tests/test_api_compat.py` are frozen, never regenerated.
+Ship/CI wiring is deferred.

@@ -107,6 +107,18 @@ def test_real_worker_refuses_unknown_load_outcome_and_does_not_retry(tmp_path, m
     assert port.calls == ["load"]
 
 
+@pytest.mark.parametrize("start", [-1, True, "5", None])
+def test_real_worker_refuses_non_finite_or_non_numeric_start_without_effect(tmp_path, start):
+    file = tmp_path / "film.mp4"
+    file.touch()
+    port = Port()
+    agent = cast_agent.Agent(real_worker=RealWorker(port, TARGET))
+    reply = call(agent, "load", "load", 0, media=str(file), start=start)
+    assert reply["error"]["code"] in {"bad_arguments", "busy"} and not reply["ok"]
+    assert port.calls == []
+    assert call(agent, "load", "ok", 0, media=str(file))["ok"]
+
+
 def test_real_worker_load_does_not_hold_agent_owner_lock(tmp_path, monkeypatch):
     file = tmp_path / "film.mp4"
     file.touch()
@@ -158,7 +170,8 @@ def test_real_worker_private_ipc_survives_controller_reattach():
     media.touch()
     env = sandbox.env()
     root = Path(__file__).resolve().parents[1]
-    env["PYTHONPATH"] = os.pathsep.join((str(root / "src"), str(root / "tests")))
+    env["PYTHONPATH"] = os.pathsep.join((str(root / "src"), str(root / "tests"),
+                                         str(Path(pytest.__file__).parents[1])))
     script = ("import sys, threading; from test_real_cast_worker import Port, TARGET; "
               "from cast_agent import Agent, AgentServer; from cast_real_worker import RealWorker; "
               "s = AgentServer(sys.argv[1], Agent(real_worker=RealWorker(Port(), TARGET))); "
@@ -220,6 +233,74 @@ def test_real_worker_private_ipc_survives_controller_reattach():
             ipc_platform.release_lock(fd)
         sandbox.close()
 
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="real IPC owner proof is Linux-only")
+def test_real_port_reattach_after_distinct_controller_process_releases_locks(tmp_path):
+    from cast_agent_client import AgentCommandRefused, observe_sessions
+    from cast_agent_port import RealAgentReceiverPort
+    import json
+    import ipc_platform
+    import owner_arbitration
+
+    sandbox, media = _real_agent(tmp_path)
+    env = sandbox.env()
+    root = Path(__file__).resolve().parents[1]
+    env["PYTHONPATH"] = os.pathsep.join((str(root / "src"), str(root / "tests"),
+                                         str(Path(pytest.__file__).parents[1])))
+    locks = (owner_arbitration.owner_lock_path(Path(env["XDG_CONFIG_HOME"]) / "cast-control"),
+             owner_arbitration.core_lock_path(owner_arbitration.socket_path(env)))
+    # Controller A is a separate process: it takes both locks, loads, prints a
+    # trusted checkpoint, then exits when stdin closes without stop or detach.
+    first_controller = (
+        "import json, sys, ipc_platform\n"
+        "from pathlib import Path\n"
+        "from cast_agent_client import observe_sessions, session_command\n"
+        "sock, media = sys.argv[1], sys.argv[2]\n"
+        "fds = []\n"
+        "for lock in sys.argv[3:]:\n"
+        "    Path(lock).parent.mkdir(mode=0o700, parents=True, exist_ok=True)\n"
+        "    fds.append(ipc_platform.acquire_lock(Path(lock)))\n"
+        "first = observe_sessions(sock)\n"
+        "sid = first['sessions'][0]['session']\n"
+        "session_command('load', {'session': sid, 'op_id': 'load', 'expected_generation': 0,\n"
+        "                'media': media}, expected_agent=first['agent'], path=sock)\n"
+        "seen = observe_sessions(sock)\n"
+        "row = seen['sessions'][0]\n"
+        "print(json.dumps({'agent': seen['agent'], 'seq': seen['seq'], 'receiver': row['receiver'],\n"
+        "                  'session': sid, 'generation': 1, 'stream_url': row['stream_url']}), flush=True)\n"
+        "sys.stdin.read()\n")
+    controller = subprocess.Popen([sys.executable, "-c", first_controller, str(sandbox.socket),
+                                   str(media), *map(str, locks)], cwd=root, env=env,
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    fds = []
+    try:
+        checkpoint = json.loads(controller.stdout.readline())
+        assert checkpoint["stream_url"] == URL
+        # While A lives, this process can neither take the locks nor observe.
+        for lock in locks:
+            with pytest.raises(ipc_platform.AlreadyRunning):
+                ipc_platform.acquire_lock(lock)
+        with pytest.raises(AgentCommandRefused):
+            observe_sessions(sandbox.socket)
+        controller.stdin.close()
+        assert controller.wait(timeout=10) == 0
+        for lock in locks:
+            fds.append(ipc_platform.acquire_lock(lock))
+            assert fds[-1] is not None
+        row = observe_sessions(sandbox.socket)["sessions"][0]
+        assert row["state"] == "playing" and row["generation"] == 1
+        port = RealAgentReceiverPort(checkpoint, path=sandbox.socket)
+        assert port.pause()
+        assert observe_sessions(sandbox.socket)["sessions"][0]["state"] == "paused"
+    finally:
+        if controller.poll() is None:
+            controller.kill()
+            controller.wait()
+        for fd in fds:
+            if fd is not None:
+                ipc_platform.release_lock(fd)
+        sandbox.close()
+
+
 def test_real_worker_new_generation_never_inherits_old_position_or_duration(tmp_path, monkeypatch):
     file = tmp_path / "film.mp4"
     file.touch()
@@ -242,3 +323,84 @@ def test_experimental_worker_never_grants_update_or_unimplemented_queue_authorit
     agent = cast_agent.Agent(real_worker=RealWorker(Port(), TARGET))
     assert agent.live_count() == 1
     assert agent.handle(command, {"op_id": command})["error"]["code"] == "busy"
+
+
+def _real_agent(tmp_path):
+    from test_cast_agent import Agent as Sandbox, _wait
+    sandbox = Sandbox()
+    media = sandbox.root / "film.mp4"
+    media.touch()
+    env = sandbox.env()
+    root = Path(__file__).resolve().parents[1]
+    # The sandbox HOME hides user-site packages; keep this interpreter's pytest importable.
+    env["PYTHONPATH"] = os.pathsep.join((str(root / "src"), str(root / "tests"),
+                                         str(Path(pytest.__file__).parents[1])))
+    script = ("import sys, threading; from test_real_cast_worker import Port, TARGET; "
+              "from cast_agent import Agent, AgentServer; from cast_real_worker import RealWorker; "
+              "s = AgentServer(sys.argv[1], Agent(real_worker=RealWorker(Port(), TARGET))); "
+              "s.start(); threading.Event().wait(60)")
+    sandbox.proc = subprocess.Popen([sys.executable, "-c", script, str(sandbox.socket)],
+                                    cwd=root, env=env)
+    assert _wait(sandbox.socket.is_socket)
+    return sandbox, media
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="real IPC owner proof is Linux-only")
+def test_real_port_reattaches_exact_worker_without_load_or_stop(tmp_path):
+    from cast_agent_client import AgentUnavailable, observe_sessions, session_command
+    from cast_agent_port import RealAgentReceiverPort
+    import copy
+    import ipc_platform
+    import owner_arbitration
+
+    sandbox, media = _real_agent(tmp_path)
+    env = sandbox.env()
+    fds = []
+    try:
+        for lock in (owner_arbitration.owner_lock_path(Path(env["XDG_CONFIG_HOME"]) / "cast-control"),
+                     owner_arbitration.core_lock_path(owner_arbitration.socket_path(env))):
+            lock.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            fds.append(ipc_platform.acquire_lock(lock))
+            assert fds[-1] is not None
+        first = observe_sessions(sandbox.socket)
+        sid = first["sessions"][0]["session"]
+        session_command("load", {"session": sid, "op_id": "load", "expected_generation": 0,
+                                 "media": str(media)}, expected_agent=first["agent"],
+                        path=sandbox.socket)
+        seen = observe_sessions(sandbox.socket)
+        row = seen["sessions"][0]
+        good = {"agent": seen["agent"], "seq": seen["seq"], "receiver": row["receiver"],
+                "session": sid, "generation": 1, "stream_url": URL}
+        # Negative controls: nothing below may reach the worker.
+        for key, bad in (("generation", 2), ("generation", 0), ("stream_url", URL + "x"),
+                         ("receiver", "cast:" + "0" * 32), ("session", "s9"),
+                         ("seq", seen["seq"] + 100), ("receiver", "fake:tv")):
+            changed = copy.deepcopy(good)
+            changed[key] = bad
+            with pytest.raises(AgentUnavailable):
+                RealAgentReceiverPort(changed, path=sandbox.socket)
+        foreign = copy.deepcopy(good)
+        foreign["agent"]["agent_pid"] += 1
+        with pytest.raises(AgentUnavailable):
+            RealAgentReceiverPort(foreign, path=sandbox.socket)
+        with pytest.raises(AgentUnavailable):
+            RealAgentReceiverPort({**good, "extra": 1}, path=sandbox.socket)
+        port = RealAgentReceiverPort(good, path=sandbox.socket)
+        assert not port.load(str(media)) and not port.seek(1.0)
+        assert not port.set_volume(0.5) and not port.set_muted(True)
+        assert not port.has_volume_control() and not port.uncertain
+        assert port.refresh()["state"] == "playing"
+        assert port.pause() and port.resume()
+        replacement = RealAgentReceiverPort(port.checkpoint(), path=sandbox.socket)
+        port.close()
+        assert not port.pause()
+        assert replacement.pause()
+        assert observe_sessions(sandbox.socket)["sessions"][0]["state"] == "paused"
+        assert replacement.stop()
+        with pytest.raises(AgentUnavailable):
+            RealAgentReceiverPort(replacement.checkpoint(), path=sandbox.socket)
+    finally:
+        for fd in fds:
+            if fd is not None:
+                ipc_platform.release_lock(fd)
+        sandbox.close()

@@ -25,6 +25,7 @@ class Swarm:
     cancel_ignored: tuple = ()            # peers that keep sending after a cancel
     seek_at: float = 1.0                  # virtual time the seek fences the first window
     dup_after: float = DUP_AFTER_S
+    offset: int = 0                       # first block of this reader's deadline window
 
 
 def run(sw: Swarm, policy: str) -> dict:
@@ -39,16 +40,17 @@ def run(sw: Swarm, policy: str) -> dict:
     gen = demands.seek("play")
     done: dict[int, float] = {}
     events: list[tuple[float, int, str]] = []       # (arrival, block, peer)
-    for b in range(sw.blocks):
+    ids = range(sw.offset, sw.offset + sw.blocks)
+    for b in ids:
         peer = peers[b % len(peers)]
         book.request(b, peer, 0.0)
         events.append((lat[peer], b, peer))
-    demands.demand("play", range(sw.blocks), 0.0, gen)
+    demands.demand("play", ids, 0.0, gen)
     if policy == "dup":
         arrived = {b for t, b, _p in events if t <= sw.dup_after}
         for t, b, p in sorted(e for e in events if e[0] <= sw.dup_after):
             book.complete(b, p)                          # landed before any duplicate is due
-        for block, peer in book.duplicates([b for b in range(sw.blocks) if b not in arrived], peers,
+        for block, peer in book.duplicates([b for b in ids if b not in arrived], peers,
                                            sw.dup_after, lambda p: peer_depth(1_000_000, 0.2)):
             book.request(block, peer, sw.dup_after)
             events.append((sw.dup_after + lat[peer], block, peer))
@@ -82,6 +84,34 @@ def run(sw: Swarm, policy: str) -> dict:
     }
 
 
+def aria2_baseline(sw: Swarm) -> dict:
+    """aria2-style sequential fetch: one block at a time in order, round-robin peers, no duplicates."""
+    if not sw.latencies or min(sw.latencies) <= 0 or sw.blocks <= 0 or sw.block_bytes <= 0:
+        raise ValueError("invalid swarm")
+    t, first = 0.0, 0.0
+    for b in range(sw.blocks):
+        t += sw.latencies[b % len(sw.latencies)]
+        first = first or t
+    return {"first_byte_s": round(first, 4), "complete_s": round(t, 4), "duplicate_bytes": 0}
+
+
+def multi_reader(sw: Swarm, offsets: tuple = (0, 1000)) -> dict:
+    """Two deadline readers at different offsets share the swarm: neither starves, waste stays bounded."""
+    if len(offsets) != 2 or offsets[0] == offsets[1]:
+        raise ValueError("need two distinct reader offsets")
+    from dataclasses import replace
+    readers = [run(replace(sw, offset=o), "dup") for o in offsets]
+    return {"readers": readers,
+            "duplicate_ratio": round(sum(r["duplicate_ratio"] for r in readers) / 2, 6),
+            "starved": [i for i, r in enumerate(readers) if r["rebuffers"] or r["pending_after_seek"]]}
+
+
 def report(sw: Swarm) -> dict:
     base, cand = run(sw, "single"), run(sw, "dup")
-    return {"baseline": base, "candidate": cand, "failures": gate(base, cand)}
+    aria2 = aria2_baseline(sw)
+    failures = gate(base, cand)
+    dup_bytes = round(cand["duplicate_ratio"] * sw.blocks * sw.block_bytes)
+    if cand["complete_s"] >= aria2["complete_s"]:
+        failures.append("complete_s: not faster than aria2 sequential baseline")
+    return {"baseline": base, "candidate": cand, "aria2": {**aria2, "candidate_duplicate_bytes": dup_bytes},
+            "failures": failures}

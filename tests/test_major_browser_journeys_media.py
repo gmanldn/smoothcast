@@ -160,6 +160,20 @@ def test_media_pane_browses_a_large_library_with_reachable_44px_controls(viewpor
             assert not box.evaluate("el => el.open")
             assert not box.locator("#smartUploadFiles").is_visible()
             assert not box.locator("#smartShareImportUrl").is_visible()
+            # Compare the actual cascade against SmartFind, not hard-coded colours.
+            # All primary Media controls must inherit the same paint and border.
+            same_primary = """selector => {
+                const ref = getComputedStyle(document.getElementById('findSubmit'));
+                const el = document.querySelector(selector);
+                if (!el || el.getAttribute('data-entry-action') !== 'true') return false;
+                const css = getComputedStyle(el);
+                return ['backgroundImage','backgroundColor','color','borderTopColor',
+                        'borderTopWidth','borderTopStyle','borderRadius']
+                    .every(key => css[key] === ref[key]);
+            }"""
+            for selector in (".media-upload-trigger", "#mediaBrowseFolders",
+                             "#mediaTabVideo", "#mediaList button[data-entry-action]"):
+                assert page.evaluate(same_primary, selector), selector
             collapsed_height = box.bounding_box()["height"]
             box.locator("summary").click()
             assert box.evaluate("el => el.open")
@@ -168,6 +182,10 @@ def test_media_pane_browses_a_large_library_with_reachable_44px_controls(viewpor
             assert box.locator("#smartUploadStart").is_disabled()
             assert box.locator("#smartShareOpen").is_visible()
             assert box.locator("#smartShareImportUrl").is_visible()
+            for selector in ("#smartUploadStart", "#smartShareOpen", "#smartShareImport"):
+                assert page.evaluate(same_primary, selector), selector
+            assert box.locator("#smartUploadPause").is_hidden()
+            assert box.locator("#smartUploadForget").is_hidden()
             assert box.bounding_box()["height"] > collapsed_height + 80
             box.locator("summary").click()
             assert not box.evaluate("el => el.open")
@@ -198,6 +216,9 @@ def test_media_pane_browses_a_large_library_with_reachable_44px_controls(viewpor
             assert page.evaluate("() => document.activeElement.id") == "mediaTabMusic"
             pane = page.evaluate(PANE)
             assert pane["selected"] == "mediaTabMusic"
+            assert page.evaluate(same_primary, "#mediaTabMusic")
+            assert page.locator("#mediaTabVideo").get_attribute("data-entry-action") is None
+            assert page.evaluate(same_primary, '#mediaList button[aria-label="Request Track 00000 when Den PC is back"]')
             assert "does not start a background download" in page.locator(
                 '#mediaList button[aria-label="Request Track 00000 when Den PC is back"]'
             ).get_attribute("title")

@@ -349,3 +349,39 @@ def test_splash_brand_category_rejects_wrong_token_bindings(mutation):
     assert old in LIVE_CSS
     with pytest.raises(AssertionError):
         _assert_splash_palette_contract(LIVE_CSS.replace(old, wrong, 1))
+
+def test_media_primary_actions_reuse_the_app_wide_entry_component():
+    from portal_pool_panel import panel_html
+    from portal_pool_style import STYLE
+    from portal_page_finish_css import CSS
+
+    html = panel_html()
+    import re
+    from html.parser import HTMLParser
+
+    class Controls(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.rows = {}
+
+        def handle_starttag(self, tag, attrs):
+            row = dict(attrs)
+            if row.get("id"):
+                self.rows[row["id"]] = row
+            if row.get("class") == "media-upload-trigger":
+                self.rows["uploadTrigger"] = row
+
+    controls = Controls()
+    controls.feed(html.split("<script>", 1)[0])
+    primary = {"uploadTrigger", "smartUploadStart", "smartShareOpen", "smartShareImport",
+               "mediaBrowseFolders", "mediaTabVideo"}
+    secondary = {"smartUploadPause", "smartUploadForget", "smartShareImportPause",
+                 "mediaMore", "mediaTabMusic", "mediaTabPictures", "mediaTabOther"}
+    assert all(controls.rows[key].get("data-entry-action") == "true" for key in primary)
+    assert all("data-entry-action" not in controls.rows[key] for key in secondary)
+    shared = re.search(r"#dashboard :is\(\[data-entry-action\][^\n]+\)\{([^}]+)\}", CSS)
+    assert shared and "var(--entry-fill)" in shared.group(1)
+    assert "border:2px solid var(--entry-outline)" in shared.group(1)
+    assert "var(--entry-text)" in shared.group(1)
+    assert "--entry-fill" not in STYLE and "--entry-outline" not in STYLE
+    assert 'button[aria-selected="true"]{background:' not in STYLE

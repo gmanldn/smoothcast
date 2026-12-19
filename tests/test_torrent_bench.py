@@ -45,3 +45,28 @@ def test_matrix_covers_every_profile_deterministically_and_surfaces_known_gap():
     # known gap stays visible; any new regressing profile fails here.
     assert list(first["failures"]) == ["slow_peers"]
     assert first["failures"]["slow_peers"][0].startswith("rebuffers:")
+
+
+def test_single_peer_profile_has_no_regression_and_demand_still_wins_seeks():
+    r = torrent_bench.matrix()["profiles"]["single_peer"]
+    assert r["failures"] == []
+    assert r["candidate"]["seek_recovery_p95_s"] < r["baseline"]["seek_recovery_p95_s"]
+
+
+def test_peer_stall_profile_has_no_gate_regression():
+    r = torrent_bench.matrix()["profiles"]["peer_stall"]
+    assert r["failures"] == []
+    assert r["candidate"]["rebuffers"] > 0
+
+
+def test_concurrent_jobs_profile_has_no_gate_regression_and_fewer_rebuffers():
+    r = torrent_bench.matrix()["profiles"]["concurrent_jobs"]
+    assert r["failures"] == []
+    assert r["candidate"]["rebuffers"] < r["baseline"]["rebuffers"]
+
+
+def test_multi_file_profile_reads_only_playing_file_range_without_regression():
+    r = torrent_bench.matrix()["profiles"]["multi_file"]
+    assert r["failures"] == []
+    assert r["scenario"]["pieces"] == 80
+    assert r["candidate"]["seek_recovery_p95_s"] <= r["baseline"]["seek_recovery_p95_s"]

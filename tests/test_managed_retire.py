@@ -7,6 +7,8 @@ from pathlib import Path
 import shutil
 import sys
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "setup"))
 import managed_retire as mr
 
@@ -65,6 +67,45 @@ def test_keep_count_protects_recent_even_below_current(tmp_path):
 def test_live_process_generation_is_never_retired(tmp_path):
     root = make(tmp_path, current=C[8], previous=C[7])
     assert C[0] not in mr.retirement_candidates(root, live={C[0]}, keep=0)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="activation flock required")
+def test_pending_worker_pin_survives_core_updates_without_process_evidence(tmp_path):
+    root = make(tmp_path, current=C[0], previous=None)
+    mr.pin_active_generation(root, C[0])
+    mr.pin_active_generation(root, C[0])  # same generation idempotent
+    (root / "active.json").write_text(json.dumps({
+        "current": C[8], "previous": C[7], "seq": 8, "runtime": None}))
+    assert mr.pinned_generations(root) == {C[0]}
+    assert mr.retire_generations(root, keep=2, live=set()) == C[1:7]
+    assert (root / "releases" / C[0] / "f").read_text() == "x"
+    with pytest.raises(mr.ma.ActivationError, match="not settled active"):
+        mr.pin_active_generation(root, C[1])
+
+
+@pytest.mark.skipif(os.name == "nt", reason="activation flock required")
+def test_pin_published_during_live_scan_survives_final_retirement_check(tmp_path, monkeypatch):
+    root = make(tmp_path, current=C[0], previous=None)
+
+    def scan(_root):
+        # Model a successful manager submission during the expensive live scan.
+        mr.pin_active_generation(root, C[0])
+        (root / "active.json").write_text(json.dumps({
+            "current": C[8], "previous": C[7], "seq": 8, "runtime": None}))
+        return set()
+
+    monkeypatch.setattr(mr, "live_generations", scan)
+    assert mr.retire_generations(root, keep=0, clock=lambda: 1008 + 2 * mr.STAGED_GRACE_S) == C[1:7]
+    assert (root / "releases" / C[0]).is_dir()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="activation flock required")
+def test_invalid_pin_state_never_authorises_retirement(tmp_path):
+    root = make(tmp_path, current=C[8], previous=C[7])
+    (root / mr.PIN_DIRECTORY).mkdir()
+    (root / mr.PIN_DIRECTORY / C[0]).write_text("unexpected")
+    assert mr.retire_generations(root, keep=0, live=set()) == []
+    assert len(list((root / "releases").iterdir())) == 9
 
 
 def test_retire_removes_and_leaves_no_partial_directory(tmp_path):

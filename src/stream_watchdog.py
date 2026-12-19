@@ -56,6 +56,8 @@ class StreamWatchdog:
         self._restart_at: float | None = None
         self._restart_kind = ""
         self._active_suspect_after = self.suspect_after
+        self._ahead: float | None = None
+        self._ahead_at: float | None = None
 
     @staticmethod
     def _seconds(value: object) -> float | None:
@@ -124,6 +126,7 @@ class StreamWatchdog:
         self._seen_at = now
 
         ahead = self._finite(buffer_ahead_seconds)
+        self._ahead, self._ahead_at = ahead, now if ahead is not None else None
         thin_buffer = ahead is not None and ahead <= self.thin_buffer_seconds
         encoder_timeout = self.encoder_timeout * (0.5 if thin_buffer else 1.0)
         receiver_timeout = self.receiver_timeout * (0.5 if thin_buffer else 1.0)
@@ -156,6 +159,14 @@ class StreamWatchdog:
         self._restart_at = now
         self._restart_kind = "encoder" if encoder_stalled else "receiver"
         return "encoder_stalled" if encoder_stalled else "receiver_stalled"
+
+    def fresh_buffer_ahead(self, now: float, max_age: float = 10.0) -> float | None:
+        """Last measured encoder-ahead seconds of an owned, playing stream, or None when
+        unmeasured, negative or older than ``max_age`` (monotonic ``now``). Never inferred."""
+        ahead, at = self._ahead, self._ahead_at
+        if ahead is None or at is None or ahead < 0 or not 0 <= now - at <= max_age:
+            return None
+        return ahead
 
     def status(self) -> dict:
         """What the user should see right now; pure read of the last ``observe``.

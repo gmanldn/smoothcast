@@ -136,7 +136,8 @@ class RealWorker:
             raise proto.ProtocolError("busy", "Explicit confirmed STOP required before replacement.")
         media = Path(args["media"])
         start = args.get("start", 0.0)
-        if not media.is_absolute() or not media.is_file() or start < 0 or args.get("options"):
+        if (type(start) not in (int, float) or not math.isfinite(start) or start < 0
+                or not media.is_absolute() or not media.is_file() or args.get("options")):
             raise proto.ProtocolError("bad_arguments", "Only local files and explicit start are qualified.")
         self.uncertain = True
         if self.port.load(str(media), start) is not True:

@@ -309,3 +309,32 @@ def test_ready_unknown_outcomes_and_changed_heads_escalate_by_pr_age(tmp_path):
     assert "ESCALATE: queued; head changed since last block" in by_number[4]
     assert not conflicts  # An aged replacement head is not a confirmed conflict.
     assert "  3 x queued; coordinator outcome not established: max 30 min" in grouped
+
+
+def test_duplicate_receipt_visible_only_for_exact_ready_head_and_base(tmp_path):
+    memo = tmp_path / "conflicts.json"
+    receipts = tmp_path / q.DUPLICATES_NAME
+    head, base = "a" * 40, "b" * 40
+    branch = "sc/issue-7-work"
+    receipts.write_text(json.dumps({"7": {
+        "branch": branch, "head": head, "base": base, "observed": 123}}))
+
+    pr = {**row(45, 7), "draft": False, "auto_merge": None,
+          "head": {"sha": head, "ref": branch, "repo": {"full_name": "gmanldn/smoothcast"}},
+          "base": {"ref": "develop", "sha": base}}
+
+    def status(payload):
+        return q.recovery_lines(lambda _: [payload], NOW, memo)[1]
+
+    assert "ESCALATE: exact-head/base duplicate proven" in status(pr)
+    assert "duplicate proven" not in status({**pr, "head": {**pr["head"], "sha": "c" * 40}})
+    assert "duplicate proven" not in status({**pr, "base": {**pr["base"], "sha": "c" * 40}})
+    assert "duplicate proven" not in status({**pr, "base": {"ref": "develop"}})
+    assert "duplicate proven" not in status({**pr, "draft": True})
+    assert "duplicate proven" not in status({**pr, "auto_merge": {}})
+    assert "duplicate proven" not in status({**pr, "labels": []})
+    memo.write_text(json.dumps({"7": {"head": head, "paths": ["a.py"]}}))
+    assert "exact-head conflict" in status(pr)
+    memo.unlink()
+    receipts.write_text("{bad")
+    assert "duplicate proven" not in status(pr)

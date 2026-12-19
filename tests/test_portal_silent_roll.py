@@ -98,12 +98,12 @@ def test_changed_viewed_pane_or_core_keeps_the_notice():
     _run(r"""
 blade="audioPanel";
 assert.equal(reloadForChangedBuild({build:"new",client_schema:1,pane_builds:{"*":"c1",audioPanel:"CHANGED",videoPanel:"v1"}}),true);
-assert.equal(stalePage,true);assert.equal(flag,null);
+assert.equal(stalePage,true);assert.equal(flag,"sc_silent_roll=1");
 """)
     _run(r"""
 blade="videoPanel";
 assert.equal(reloadForChangedBuild({build:"new",client_schema:1,pane_builds:{"*":"c2",audioPanel:"a1",videoPanel:"v1"}}),true);
-assert.equal(stalePage,true);assert.equal(flag,null);
+assert.equal(stalePage,true);assert.equal(flag,"sc_silent_roll=1");
 """)
 
 
@@ -113,7 +113,7 @@ blade="videoPanel";
 for(const bad of [undefined,null,{},{"*":"c1"},{"*":"c1",videoPanel:5}]){
   stalePage=false;flag=null;
   assert.equal(reloadForChangedBuild({build:"new",client_schema:1,pane_builds:bad}),true);
-  assert.equal(stalePage,true);assert.equal(flag,null);
+  assert.equal(stalePage,true);assert.equal(flag,"sc_silent_roll=1");
 }
 """)
 
@@ -162,7 +162,8 @@ def test_boot_script_hides_the_splash_for_a_silent_roll_but_not_a_slow_load():
     page = portal._page().decode()
     assert 'sessionStorage.getItem("sc_silent_roll")==="1"' in page
     assert "splash.hidden=quiet" in page and "scBootQuiet" in page
-    assert "quiet=false;\n      const hint=node(\"scBootHint\")" in page
+    assert "UPDATE_SPLASH_GRACE_MS=350" in page
+    assert "},UPDATE_SPLASH_GRACE_MS)" in page
 
 
 def test_candidate_fingerprints_announced_ahead_decide_the_not_joined_splash():

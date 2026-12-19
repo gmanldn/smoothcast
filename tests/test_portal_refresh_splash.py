@@ -9,6 +9,13 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 HTML = (ROOT / "src/portal.py").read_text(encoding="utf-8")
 JS = (ROOT / "src/portal_page_js.py").read_text(encoding="utf-8")
+# The standalone gate must exercise the same extracted build/fingerprint code
+# as the served page, rather than leave unresolved JavaScript placeholders.
+for marker, module in (("PANE_FINGERPRINT_JS", "portal_pane_fingerprint_js"),
+                       ("PAGE_BUILD_JS", "portal_page_build_js"),
+                       ("RATE_LIMIT_JS", "portal_rate_limit_js")):
+    fragment = runpy.run_path(str(ROOT / "src" / (module + ".py")))["SCRIPT"]
+    JS = JS.replace(f"@@{marker}@@\n", fragment, 1)
 # The update asset is deliberately dependency-free. Load its exported payload,
 # not its Python wrapper or the full portal (the standalone gate needs no deps).
 UPDATE_JS = runpy.run_path(str(ROOT / "src/portal_page_update_js.py"))["JS"]
@@ -107,7 +114,7 @@ def test_status_failure_does_not_claim_joined_or_reveal_splash():
     refresh = JS.split("async function refresh(){", 1)[1].split("function initials", 1)[0]
     assert "showJoinedRoom()" not in refresh
     assert "window.scBootShow?.()" in refresh
-    assert "Date.now()-lastRoomStatusAt>15000" in JS
+    assert "Date.now()-lastRoomStatusAt>15000" not in JS
     assert "window.scRestoreDrafts?.()" in JS
 
 
@@ -134,7 +141,7 @@ assert(!document.getElementById("dashboard").hidden);
 stalePage=false;dirty=false;document.getElementById("videoFile").files=[{}];showUpdateNotice();
 assert.equal(reloads,0);assert.equal(ready,2);
 stalePage=false;document.getElementById("videoFile").files=[];showUpdateNotice();
-assert.equal(reloads,1);assert.equal(saved,1);assert.equal(shows,1);
+assert.equal(reloads,1);assert.equal(saved,1);assert.equal(shows,0);
 """
     subprocess.run(["node", "-"], input=harness + source + checks, text=True, check=True, timeout=30)
 
@@ -300,7 +307,8 @@ def test_roll_over_marks_the_splash_as_an_update_restart_and_recovers_state():
     roll = UPDATE_JS.split("function rollOver(d){", 1)[1].split("function name", 1)[0]
     assert 'const joined=!!csrf&&document.getElementById("dashboard")?.hidden===false;' in roll
     assert "if(splash){window.scBootShow?.();window.scBootUpdate?.()}" in roll
-    assert "const splash=!joined&&!(typeof aheadUnchanged===\"function\"&&aheadUnchanged(d));" in roll
+    assert 'const splash=!joined&&document.getElementById("login")?.hidden!==false' in roll
+    assert '&&!(typeof aheadUnchanged==="function"&&aheadUnchanged(d));' in roll
     assert 'showError("errorDash"' not in roll
     assert "scReloadWhenBack(back)" in roll
     assert "rolling=false;busy=false;" in roll
@@ -392,6 +400,65 @@ nodes.scBoot.hidden=false;fade.clear();
 window.scBootReady();tick(1000);
 assert(!nodes.scBoot.hidden);assert(!fade.has("sc-boot-fade"));
 """)
+
+
+def test_quick_update_reload_never_reveals_splash_and_slow_reload_has_bounded_grace():
+    prelude = r"""
+globalThis.sessionStorage={getItem:()=> "1",removeItem(){}};
+"""
+    _run_with(prelude, r"""
+assert(window.scBootPending());assert(nodes.scBoot.hidden);
+tick(349);assert(nodes.scBoot.hidden);
+window.scBootReady();assert(nodes.scBoot.hidden);assert(!fade.has("sc-boot-fade"));
+tick(30001);assert(nodes.scBoot.hidden);assert.equal(timers.size,0);
+""")
+    _run_with(prelude, r"""
+tick(349);assert(nodes.scBoot.hidden);
+tick(350);assert(!nodes.scBoot.hidden);assert(window.scBootPending());
+window.scBootReady();tick(500);assert(nodes.scBoot.hidden);assert.equal(timers.size,0);
+""")
+
+
+def test_visible_room_or_login_cannot_be_covered_by_late_boot_requests():
+    _run(r"""
+window.scBootReady();tick(150);
+nodes.dashboard={hidden:false};
+window.scBootShow();window.scBootUpdate();tick(40000);
+assert(!window.scBootPending());assert(nodes.scBoot.hidden);assert(!classes.has("sc-boot"));
+nodes.dashboard.hidden=true;nodes.login.hidden=false;
+window.scBootShow();window.scBootUpdate();tick(80000);
+assert(!window.scBootPending());assert(nodes.scBoot.hidden);assert.equal(timers.size,0);
+nodes.login.hidden=true;window.scBootShow();
+assert(window.scBootPending());assert(!nodes.scBoot.hidden);
+""")
+
+
+def test_tab_return_never_masks_a_joined_room_even_after_a_long_sleep():
+    start = JS.index('document.addEventListener("visibilitychange",()=>{\n  void syncRemoteWakeLock();')
+    source = JS[start:JS.index('window.addEventListener("online"', start)]
+    harness = r"""
+const assert=require("node:assert/strict");
+let csrf="paired",stalePage=false,statusFailures=3,statusTimer=null,statusRequest=null;
+let lastRoomStatusAt=1,shows=0,reads=0,paints=0,stops=0,starts=0,listener;
+Date.now=()=>100000;
+const document={hidden:false,addEventListener(name,fn){listener=fn}};
+const roomEvents={stop(){stops++}};
+const window={scBootShow(){shows++}};
+function syncRemoteWakeLock(){}
+function stopPlayhead(){}
+function paintPlayhead(){paints++}
+function schedulePlayhead(){starts++}
+function refresh(){reads++}
+"""
+    checks = r"""
+listener();assert.equal(shows,0);assert.equal(reads,1);assert.equal(paints,1);
+assert.equal(starts,1);assert.equal(statusFailures,0);
+document.hidden=true;listener();assert.equal(stops,1);
+document.hidden=false;lastRoomStatusAt=0;listener();
+assert.equal(shows,0);assert.equal(reads,2);
+"""
+    subprocess.run(["node", "-"], input=harness + source + checks,
+                   text=True, check=True, timeout=10)
 
 
 def test_a_saved_reduce_motion_choice_hides_the_splash_without_a_fade():
