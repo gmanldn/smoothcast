@@ -458,3 +458,36 @@ def test_production_observer_reattaches_without_mutating_agent_sessions(agent):
     assert observe_sessions(agent.socket)["sessions"][0]["position"] == paused["position"]
     assert client.result("status", {"session": sid})["receiver_calls"] == ["load", "pause"]
     client.close()
+
+
+def test_instance_bound_command_transport_survives_client_reconnect(agent):
+    from cast_agent_client import AgentCommandRefused, AgentUnavailable, observe_sessions, session_command
+
+    observed = observe_sessions(agent.socket)["agent"]
+
+    def call(command, **args):
+        return session_command(command, args, expected_agent=observed, path=agent.socket)
+
+    sid = call("open", receiver="fake:transport", op_id="transport-open")["session"]
+    first = call("load", session=sid, media="/media/fixture.mp4", op_id="transport-load")
+    assert call("load", session=sid, media="/media/fixture.mp4", op_id="transport-load") == first
+    with pytest.raises(AgentCommandRefused) as rejected:
+        call("load", session=sid, media="/media/other.mp4", op_id="transport-load")
+    assert rejected.value.code == "bad_arguments"
+    for stale in ({**observed, "started_at": observed["started_at"] + 1},
+                  {**observed, "agent_pid": observed["agent_pid"] + 1},
+                  {**observed, "seq": (1 << 63) - 1}):
+        with pytest.raises(AgentUnavailable, match="instance changed"):
+            session_command("stop", {"session": sid, "send_stop": True, "op_id": "stale-stop"},
+                            expected_agent=stale, path=agent.socket)
+    inspector = _connect(agent)
+    try:
+        status = inspector.result("status", {"session": sid})
+        assert status["state"] == "playing"
+        assert status["generation"] == first["generation"]
+        assert status["stream_url"] == first["stream_url"]
+        assert status["receiver_calls"] == ["load"]
+        assert call("pause", session=sid, op_id="transport-pause")["state"] == "paused"
+        assert call("resume", session=sid, op_id="transport-resume")["state"] == "playing"
+    finally:
+        inspector.close()
