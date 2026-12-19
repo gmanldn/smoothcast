@@ -99,7 +99,7 @@ def _ffprobe_cancellable(args: list[str], cancel: threading.Event, timeout: floa
         )
     except OSError as exc:
         raise StreamError(f"ffprobe could not be started: {exc}") from exc
-    proc._sc_group = bool(kwargs)
+    setattr(proc, "_sc_group", bool(kwargs))
     out, err, over = bytearray(), bytearray(), threading.Event()
     runtime = task_runtime.shared()
     scope = runtime.scope()
@@ -115,7 +115,8 @@ def _ffprobe_cancellable(args: list[str], cancel: threading.Event, timeout: floa
             _kill_tree(proc)
             proc.wait()
             for s in (proc.stdout, proc.stderr):
-                s.close()
+                if s is not None:
+                    s.close()
             raise StreamError("ffprobe could not be started: the task runtime is shut down")
         readers.append(thread)
     deadline = time.monotonic() + timeout
@@ -154,7 +155,8 @@ def _ffprobe_cancellable(args: list[str], cancel: threading.Event, timeout: floa
             if any(t.is_alive() for t in readers):
                 break  # never block closing under a stuck reader (daemon thread)
             try:
-                s.close()
+                if s is not None:
+                    s.close()
             except (OSError, ValueError):
                 pass
     if failure is None and over.is_set():
