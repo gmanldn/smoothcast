@@ -79,13 +79,13 @@ def test_verified_movie_duration_is_available_with_missing_media_pieces():
         reads.append((pos, size))
         return data[pos:pos+size] if pos in (0, 4096) else b"\0" * size
 
-    assert la.verified_mp4_duration(media, read) == 123.456
+    assert la.verified_container_duration(media, read) == 123.456
     assert reads == [(0, 512), (4096, len(data) - 4096)]
-    assert la.verified_mp4_duration(media, lambda p, n: b"\0" * n) is None
-    assert la.verified_mp4_duration(media, read, budget=512) is None
+    assert la.verified_container_duration(media, lambda p, n: b"\0" * n) is None
+    assert la.verified_container_duration(media, read, budget=512) is None
     shared = la.TorrentMedia(b"", Path("movie.mp4"), 2, len(data) - 1, 1,
                              length, len(data), hashes)
-    assert la.verified_mp4_duration(shared, read) is None
+    assert la.verified_container_duration(shared, read) is None
 
 
 def test_duration_observation_is_fenced_to_current_downloading_job(tmp_path):
@@ -108,3 +108,27 @@ def test_duration_observation_is_fenced_to_current_downloading_job(tmp_path):
         assert jobs.snapshot("o")[0]["container_duration"] == 123.456
     finally:
         jobs.close()
+
+
+def test_verified_matroska_duration_without_media_payload():
+    import hashlib
+
+    def element(kind, payload):
+        return bytes.fromhex(kind) + bytes([0x80 | len(payload)]) + payload
+
+    header = element("1a45dfa3", element("4282", b"matroska"))
+    info = element("1549a966", element("4489", struct.pack(">d", 125000)))
+    data = header + bytes.fromhex("18538067ff") + info + b"x" * 8192
+    length = 512
+    hashes = b"".join(hashlib.sha1(data[p:p + length]).digest()
+                      for p in range(0, len(data), length))
+    media = la.TorrentMedia(b"", Path("movie.mkv"), 1, len(data), 0, length, len(data), hashes)
+    reads = []
+
+    def read(pos, size):
+        reads.append((pos, size))
+        return data[pos:pos + size] if pos == 0 else None
+
+    assert la.verified_container_duration(media, read) == 125
+    assert reads == [(0, 512)]
+    assert la.verified_container_duration(media, lambda p, n: b"\0" * n) is None
