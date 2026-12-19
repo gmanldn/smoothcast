@@ -139,7 +139,9 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
         claim = self._reservation
         if claim is None:
             return
-        if not claim.is_current():
+        if (paths.media_worker_id() != claim.receipt.worker
+                or streamer._MEDIA_WORKER != claim.receipt.worker
+                or streamer.ROOT != paths.hls_cache_dir() or not claim.is_current()):
             raise PermissionError("receiver reservation changed")
         from headless_cast_helper import verify_target_uuid
         verify_target_uuid(self.host, claim.receipt.target)
@@ -447,6 +449,12 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
             if native_youtube.session(info) != self._youtube_session:
                 return False  # never control a replacement video or unrelated app
         return bool(castctl.command(self._device, *args, timeout=TRANSPORT_TIMEOUT)[0])
+
+    def control_external(self, command: str, value: object = None) -> bool:
+        # Independent workers own their own stream, never another sender's cast.
+        if self._reservation is not None:
+            return False
+        return super().control_external(command, value)
 
     def pause(self) -> bool:
         ok = self._command("pause")

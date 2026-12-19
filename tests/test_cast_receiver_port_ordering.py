@@ -272,5 +272,6 @@ def test_reserved_real_port_binds_guard_to_hls_helper_and_refuses_retarget(tmp_p
         raise PermissionError("changed target")
     monkeypatch.setattr(helper, "verify_target_uuid", foreign)
     assert not port.pause() and not port.stop()
+    assert not port.control_external("stop")
     assert not sent
     assert not port.load("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
