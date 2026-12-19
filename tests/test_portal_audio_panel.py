@@ -367,11 +367,11 @@ def test_number_settings_get_exactly_one_slider_with_the_same_bounds():
 
 def test_every_setting_sits_in_one_named_card_with_a_takes_effect_badge(monkeypatch):
     keys = audio.shaping_keys()
-    carded = [key for _id, _title, _why, wanted in audio.CARDS for key in wanted]
+    carded = [key for _id, _title, _why, wanted in (*audio.CARDS, *audio.ADVANCED) for key in wanted]
     assert len(carded) == len(set(carded)) and set(carded) <= set(keys)
-    for heading, title, _why, _wanted in audio.CARDS:
+    for heading, title, _why, _wanted in (*audio.CARDS, *audio.ADVANCED):
         assert PANEL.count(f'id="{heading}"') == 1 and f"<span>{title}</span>" in PANEL
-    rows = re.findall(r'<div class="audio-row"><div class="audio-row-head">.*?</div>', PANEL, re.S)
+    rows = re.findall(r'<div class="audio-row"[^>]*><div class="audio-row-head">.*?</div>', PANEL, re.S)
     assert sum("audio-when" in row for row in rows) >= len(keys)
     for key in keys:
         label, now = audio.when(settings_catalog.HOST_CONTROLS[key])
@@ -482,7 +482,7 @@ def test_custom_dynamics_are_in_the_compressor_card_with_individual_help():
 
     assert audio.COMPRESSOR_KEYS == tuple(dialogue_compressor.config_key(name) for name in dialogue_compressor.RANGES)
     assert set(audio.COMPRESSOR_KEYS) == set(audio.COMPRESSOR_USAGE)
-    card = PANEL.split('aria-labelledby="audioVoiceHeading"', 1)[1].split("</section>", 1)[0]
+    card = PANEL.split('aria-labelledby="audioAdvVoiceHeading"', 1)[1].split("</section>", 1)[0]
     assert 'Custom compressor controls' in card
     assert 'id="audioCustomCompressorStatus"' in card
     for key in audio.COMPRESSOR_KEYS:
@@ -1009,3 +1009,30 @@ def test_double_click_resets_every_slider_and_knob_to_the_catalogue_default():
     assert 'range.addEventListener("dblclick",resetToDefault)' in script
     assert 'knob?.addEventListener("dblclick",resetToDefault)' in script
     assert 'fire(b,"change")' in script.split("resetToDefault=()=>")[1].split("};")[0]
+
+
+@pytest.mark.unit
+def test_every_audio_setting_tooltip_says_what_it_does_and_why_you_would_use_it():
+    """#8362: every Audio setting row and its control carries a tooltip with a "Why use it" sentence."""
+    for key in audio.shaping_keys():
+        assert audio.why(key).startswith("Why use it: "), key
+        row = re.search(rf'<div class="audio-row" title="([^"]*)">(?:(?!<div class="audio-row").)*?id="audioSetting-{key}"',
+                        PANEL, re.S)
+        assert row and "Why use it:" in row.group(1) and settings_catalog.HOST_CONTROLS[key]["description"][:20] in row.group(1), key
+
+
+@pytest.mark.unit
+def test_artisan_controls_sit_behind_one_advanced_disclosure_and_nothing_is_lost():
+    """#8362: the closed pane stays short; every setting keeps its id inside Advanced or the visible cards."""
+    advanced = PANEL.split('id="audioAdvanced"', 1)[1]
+    assert '<summary>Advanced…</summary>' in advanced and 'id="audioShapingAdvanced" hidden' in advanced
+    visible = PANEL.split('id="audioAdvanced"', 1)[0]
+    shown = {key for _id, _title, _why, wanted in audio.CARDS for key in wanted}
+    tucked = {key for _id, _title, _why, wanted in audio.ADVANCED for key in wanted}
+    assert not shown & tucked and shown | tucked == set(audio.shaping_keys())
+    for key in shown:
+        assert f'id="audioSetting-{key}"' in visible
+    for key in tucked:
+        assert f'id="audioSetting-{key}"' in advanced and f'id="audioSetting-{key}"' not in visible
+    assert 'class="audio-help"' not in PANEL and "Not in the browser yet" in advanced
+    assert 'get("audioShapingAdvanced")' in audio.SCRIPT
