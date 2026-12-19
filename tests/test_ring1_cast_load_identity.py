@@ -639,7 +639,7 @@ def test_direct_load_waits_for_readiness_before_seek_and_save(monkeypatch, tmp_p
     seen = []
     effects = []
 
-    def info(device):
+    def info(device, timeout=None):
         assert device == "TV"
         assert session.state is None
         assert not effects
