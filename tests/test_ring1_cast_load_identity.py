@@ -684,3 +684,18 @@ def test_command_trace_stage_partition_is_complete_without_wire_expansion():
     assert not telemetry.STAGES & telemetry.LOCAL_ONLY_STAGES
     assert {"upload_cast_lane", "upload_queue_requested", "upload_lane_busy",
             "early_cast_declined"} <= telemetry.LOCAL_ONLY_STAGES
+
+
+def test_cast_agent_operation_id_cannot_replay_ready_for_changed_candidate():
+    import cast_agent
+
+    agent = cast_agent.Agent(clock=lambda: 100.0)
+    handoff = {"candidate_sha": "a" * 40, "operation": "update-a",
+               "service": "core", "media_epoch": "epoch-a", "worker_instance": "worker-a"}
+    first = agent.handle("prepare", {"op_id": "prepare", "handoff": handoff})
+    assert first["ok"] and first["result"]["ready"]
+    conflict = agent.handle("prepare", {"op_id": "prepare", "handoff": {
+        **handoff, "candidate_sha": "b" * 40, "operation": "update-b"}})
+    assert not conflict["ok"] and conflict["error"]["code"] == "bad_arguments"
+    assert set(agent.handoffs) == {"update-a"}
+    assert agent.handle("prepare", {"op_id": "prepare", "handoff": handoff}) == first
