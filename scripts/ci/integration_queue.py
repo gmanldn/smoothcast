@@ -115,6 +115,10 @@ class Conflict(Refused):
         super().__init__("source conflicts with develop in: " + ", ".join(self.paths)[:200])
 
 
+class EquivalentSource(Refused):
+    """A nonempty exact source delta is already present in the current develop tree."""
+
+
 class Unchanged(Refused):
     """A remembered conflict whose PR head and develop paths are both unchanged."""
 
@@ -324,6 +328,40 @@ def source_merge_base(base, source):
     return common
 
 
+_RAW_DELTA = re.compile(r":[0-7]{6} [0-7]{6} [0-9a-f]{40} [0-9a-f]{40} [AMD]")
+
+
+def raw_delta(text):
+    """Parse full-object, no-rename, NUL-separated Git changes; reject ambiguity."""
+    if not text:
+        return frozenset()
+    fields = text.split("\0")
+    if fields.pop() != "" or len(fields) % 2:
+        return None
+    rows, paths = set(), set()
+    for index in range(0, len(fields), 2):
+        metadata, path = fields[index:index + 2]
+        if (not _RAW_DELTA.fullmatch(metadata) or not path or path in paths
+                or path in (VERSION_PATH, "CHANGELOG.md")):
+            return None
+        paths.add(path)
+        rows.add((metadata, path))
+    return frozenset(rows)
+
+
+def equivalent_source_delta(common, base, source):
+    """Exact object-and-mode inclusion, not patch-id or historical ancestry."""
+    if common in (base, source):
+        return False
+    args = ("diff", "--raw", "--no-abbrev", "--no-renames", "-z", "--no-ext-diff")
+    source_rows = raw_delta(git(*args, common, source))
+    # Develop legitimately contains coordinator-generated metadata. Exclude it
+    # from this comparison; source metadata has already been independently refused.
+    base_rows = raw_delta(git(*args, common, base, "--", ".",
+                              ":(exclude)src/version.py", ":(exclude)CHANGELOG.md"))
+    return bool(source_rows) and base_rows is not None and source_rows <= base_rows
+
+
 def prepare(base, head, branch):
     """Return a validated candidate; preserve source commits, not stale metadata."""
     identity(base)
@@ -372,6 +410,8 @@ def prepare(base, head, branch):
     if git("show", f"{rebased}:{VERSION_PATH}") != old:
         raise Refused("source merge changed version metadata")
     if not git("diff", "--name-only", base, rebased):
+        if equivalent_source_delta(common, base, source):
+            raise EquivalentSource("exact nonempty source object delta already present; no duplicate PATCH")
         raise Refused("source has no remaining change")
     # Reuse the exact current candidate without changing its check identity.
     if source == rebased and head != source:
@@ -750,6 +790,13 @@ def integrate(number, apply, holder=None, *, wait=0.0, while_waiting=None):
         require_current_runtime(base)
     try:
         candidate = prepare(base, head, branch)
+    except EquivalentSource as exc:
+        if apply:
+            _parked[number] = (base, head, str(exc))
+            print(json.dumps(dict(event="duplicate_proven", pr=number, base=base,
+                                  head=head, reason=str(exc), closure="not attempted")),
+                  flush=True)
+        raise
     except VisualApprovalRequired as exc:
         if apply:
             visual_approval_notice(number, head, str(exc))
