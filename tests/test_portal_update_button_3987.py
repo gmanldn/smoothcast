@@ -222,8 +222,8 @@ const attrs={};
 const btn={hidden:true,disabled:false,dataset:{},addEventListener(_e,fn){this.click=fn},
   setAttribute(k,v){attrs[k]=v},removeAttribute(k){delete attrs[k]}};
 const line={hidden:true,dataset:{}};
-const dashboard={hidden:true};
-const document={hidden:false,getElementById:id=>id==="updateBtn"?btn:id==="dashboard"?dashboard:line,addEventListener(){}};
+const dashboard={hidden:true},login={hidden:true};
+const document={hidden:false,getElementById:id=>id==="updateBtn"?btn:id==="dashboard"?dashboard:id==="login"?login:line,addEventListener(){}};
 const events=[];
 const window={addEventListener(){},scSaveDrafts(){events.push("drafts")},scBootShow(){events.push("splash")},
   scBootReady(){events.push("ready")}},clientHeaders={};
