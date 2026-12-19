@@ -702,6 +702,7 @@ py-modules = [
     "task_runtime",
     "thumb_strip",
     "tone_knobs",
+    "torrent_deadlines",
     "torrent_frontier",
     "track_choices",
     "tracker_book",
