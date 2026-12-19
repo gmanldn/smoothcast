@@ -3982,7 +3982,13 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     });
     row.append(info,actions);entry.row=row;entry.meta=meta;entry.title=title;entry.source=source;return entry;
   }
-  const groupKind=result=>["book","film","music","show"].includes(result.kind)?result.kind:"other";
+  const groupKind=result=>result.title_match_rank===0?"related":(["book","film","music","show"].includes(result.kind)?result.kind:"other");
+  function workSummary(work){
+    if(!work||typeof work.title!=="string"||!work.title.trim()||!["book","film","music","show"].includes(work.kind))return "";
+    const year=Number.isInteger(work.year)&&work.year>=1800&&work.year<=2199?" ("+work.year+")":"";
+    const runtime=Number.isFinite(work.runtime)&&work.runtime>0&&work.runtime<=604800?" · "+Math.round(work.runtime/60)+" min (catalogue estimate)":"";
+    return "Identified work: "+work.title+year+" · "+kindNames[work.kind]+runtime+". ";
+  }
   function catalogueId(result){
     if(result.source==="Internet Archive"||(result.provider==="archive"&&result.source==="Cached archive"))return "archive";
     if(result.source==="WebTorrent · Blender Foundation"||(result.provider==="webtorrent"&&result.source==="Cached webtorrent"))return "webtorrent";
@@ -4130,7 +4136,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       shownQuery=job.q;shownSession=job.session;
       showKind(response.classification);
       void showWatch(response,job,current);
-      const groups={book:[],film:[],music:[],show:[],other:[]},seen=new Set();
+      const groups={book:[],film:[],music:[],show:[],other:[],related:[]},seen=new Set();
       for(const result of results){
         if(!result||typeof result.id!=="string"||!/^[a-f0-9]{40}$/.test(result.id)||seen.has(result.id))continue;
         seen.add(result.id);
@@ -4143,14 +4149,14 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       }
       const retained=retainUnavailableRows(rows,seen,groups,response);
       groups.show=seasonRows(groups.show,response.seasons);
-      const heads={book:"Books",film:"Films",music:"Music",show:"TV Shows",other:"Other"};
+      const heads={book:"Books",film:"Films",music:"Music",show:"TV Shows",other:"Other",related:"Related results (different title)"};
       const order=[];
       for(const kind of Object.keys(groups)){
         const kindRows=groups[kind];let group=groupItems.get(kind);
         if(!kindRows.length){if(group){group.item.remove();groupItems.delete(kind)}continue}
         if(!group){
           const item=document.createElement("li"),box=document.createElement("details"),head=document.createElement("summary"),list=document.createElement("ul");
-          item.className="find-group";item.dataset.kind=kind;box.open=groupOpen[kind]!==false;list.className="find-list";list.setAttribute("aria-label",heads[kind]);
+          item.className="find-group";item.dataset.kind=kind;box.open=groupOpen[kind]??(kind!=="related");list.className="find-list";list.setAttribute("aria-label",heads[kind]);
           head.className="find-group-head";
           box.addEventListener("toggle",()=>{groupOpen[kind]=box.open});
           box.append(head,list);item.append(box);group={item,head,list};groupItems.set(kind,group);
@@ -4168,7 +4174,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       const shown=out.querySelectorAll(".queue-item").length;
       const scope="Search limited to reviewed Internet Archive and curated WebTorrent catalogues (up to 8 results). Trackers discover peers, not titles.";
       const relatedOnly=results.length>0&&results.every(r=>r&&r.title_match_rank===0)?"No exact or possible title matches; related results only. ":"";
-      status.textContent=lastStatus=relatedOnly+(shown?shown+" catalogue matches. "+(linkCapabilities.magnet?"Check source and licence before requesting a download.":"Copy a magnet; no qualified download worker available."):"No matches in the reviewed catalogues.")+" "+scope;
+      status.textContent=lastStatus=workSummary(response.work)+relatedOnly+(shown?shown+" catalogue results. "+(linkCapabilities.magnet?"Check source and licence before requesting a download.":"Copy a magnet; no qualified download worker available."):"No matches in the reviewed catalogues.")+" "+scope;
       if(!shown&&staleNote)status.textContent=lastStatus+" "+staleNote;
       applyKind();
     }catch(err){
