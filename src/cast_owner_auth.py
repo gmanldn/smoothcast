@@ -25,7 +25,41 @@ def _lock_key(path: Path) -> tuple[int, int, int]:
     if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
             or info.st_uid != os.getuid() or info.st_mode & 0o077):
         raise PermissionError("profile lock identity untrusted")
-    return os.major(info.st_dev), os.minor(info.st_dev), info.st_ino
+    major, minor = _superblock_dev(path, info.st_dev)
+    return major, minor, info.st_ino
+
+
+def _unescape_mount(field: str) -> str:
+    return field.replace("\\040", " ").replace("\\011", "\t").replace("\\134", "\\")
+
+
+def _superblock_dev(path: Path, st_dev: int) -> tuple[int, int]:
+    """Device number the kernel prints in /proc/locks for files on ``path``.
+
+    /proc/locks reports the superblock device. On btrfs ``stat`` reports a
+    per-subvolume anonymous device instead, so a st_dev compare never matches.
+    /proc/self/mountinfo carries the superblock device: use st_dev when it is a
+    known mount device, otherwise the device of the longest covering mount.
+    """
+    plain = os.major(st_dev), os.minor(st_dev)
+    target = os.path.realpath(path)
+    best_len, best = -1, None
+    seen = set()
+    with Path("/proc/self/mountinfo").open("r", encoding="utf-8", errors="replace") as stream:
+        for line in stream.read(MAX_LOCK_BYTES).splitlines():
+            fields = line.split()
+            if len(fields) < 5:
+                continue
+            maj, _, mnr = fields[2].partition(":")
+            dev = (int(maj), int(mnr))
+            seen.add(dev)
+            mount = _unescape_mount(fields[4])
+            if (target == mount or target.startswith(mount.rstrip("/") + "/")) \
+                    and len(mount) > best_len:
+                best_len, best = len(mount), dev
+    if plain in seen or best is None:
+        return plain
+    return best
 
 
 def _owned_keys(raw: bytes, pid: int) -> set[tuple[int, int, int]]:
