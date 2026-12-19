@@ -138,3 +138,20 @@ def gate(baseline: dict, candidate: dict, thresholds: dict | None = None) -> lis
 def report(s: Scenario, baseline_policy: str = "sequential", candidate_policy: str = "demand") -> dict:
     base, cand = run(s, baseline_policy), run(s, candidate_policy)
     return {"scenario": asdict(s), "baseline": base, "candidate": cand, "failures": gate(base, cand)}
+
+
+# Named fault profiles; every one is seeded so results are reproducible.
+SCENARIOS = {
+    "clean": Scenario(loss=0.0, corrupt=0.0),
+    "lossy": Scenario(loss=0.25),
+    "corrupt_heavy": Scenario(corrupt=0.15),
+    "slow_peers": Scenario(peer_bps=500_000, peers=2),
+    "seek_burst": Scenario(seeks=(0.3, 0.6, 0.8, 0.95), seek_after=3.0),
+}
+
+
+def matrix(scenarios: dict | None = None) -> dict:
+    """Run baseline vs candidate on every profile; ``failures`` maps name to regressions."""
+    out = {name: report(s) for name, s in (scenarios or SCENARIOS).items()}
+    return {"profiles": out,
+            "failures": {n: r["failures"] for n, r in out.items() if r["failures"]}}

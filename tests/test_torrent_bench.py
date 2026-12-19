@@ -1,5 +1,6 @@
 import pytest
 
+import torrent_bench
 from torrent_bench import Scenario, gate, report, run
 
 
@@ -34,3 +35,13 @@ def test_invalid_scenario_rejected(bad):
 def test_unknown_policy_rejected():
     with pytest.raises(ValueError):
         run(Scenario(), "nope")
+
+
+def test_matrix_covers_every_profile_deterministically_and_surfaces_known_gap():
+    first, second = torrent_bench.matrix(), torrent_bench.matrix()
+    assert first == second
+    assert set(first["profiles"]) == set(torrent_bench.SCENARIOS)
+    # Honest baseline: demand rebuffers 25 vs 24 under slow peers. Pinned so the
+    # known gap stays visible; any new regressing profile fails here.
+    assert list(first["failures"]) == ["slow_peers"]
+    assert first["failures"]["slow_peers"][0].startswith("rebuffers:")
