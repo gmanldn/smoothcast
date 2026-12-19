@@ -57,3 +57,9 @@ def test_peer_stall_profile_has_no_gate_regression():
     r = torrent_bench.matrix()["profiles"]["peer_stall"]
     assert r["failures"] == []
     assert r["candidate"]["rebuffers"] > 0
+
+
+def test_concurrent_jobs_profile_has_no_gate_regression_and_fewer_rebuffers():
+    r = torrent_bench.matrix()["profiles"]["concurrent_jobs"]
+    assert r["failures"] == []
+    assert r["candidate"]["rebuffers"] < r["baseline"]["rebuffers"]
