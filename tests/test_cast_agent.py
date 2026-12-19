@@ -514,3 +514,56 @@ def test_generation_fenced_transport_rejects_stale_stop_after_new_load(agent):
         assert call("pause", session=sid, expected_generation=2, op_id="current-pause")["state"] == "paused"
     finally:
         inspector.close()
+
+
+def test_receiver_port_adapter_keeps_independent_session_across_reattach(agent):
+    from cast_agent_client import observe_sessions, session_command
+    from cast_agent_port import AgentReceiverPort
+
+    observed = observe_sessions(agent.socket)
+    sid = session_command("open", {"receiver": "fake:adapter", "op_id": "adapter-open"},
+                          expected_agent=observed["agent"], path=agent.socket)["session"]
+    port = AgentReceiverPort(observe_sessions(agent.socket), sid, path=agent.socket)
+    assert port.load("/media/adapter.mkv", start=10.0)
+    assert port.pause()
+    assert port.seek(30.0)
+    assert port.position() == 30.0
+    port.close()
+    assert not port.resume()
+    after = observe_sessions(agent.socket)
+    row, = after["sessions"]
+    assert row["state"] == "paused" and row["generation"] == 1
+    replacement = AgentReceiverPort(after, sid, path=agent.socket)
+    assert replacement.resume()
+    assert replacement.set_muted(True)
+    assert replacement.audio()["muted"] is True
+    inspector = _connect(agent)
+    try:
+        status = inspector.result("status", {"session": sid})
+        assert status["stream_url"] == row["stream_url"]
+        assert status["receiver_calls"] == ["load", "pause", "seek", "resume", "set_muted"]
+        assert replacement.stop()
+        assert inspector.result("status", {"session": sid})["receiver_calls"][-1] == "stop"
+    finally:
+        inspector.close()
+
+
+def test_receiver_port_refuses_delayed_stop_after_external_generation_change(agent):
+    from cast_agent_client import observe_sessions, session_command
+    from cast_agent_port import AgentReceiverPort
+
+    inspector = _connect(agent)
+    try:
+        sid = _play(inspector)
+        observed = observe_sessions(agent.socket)
+        port = AgentReceiverPort(observed, sid, path=agent.socket)
+        session_command("load", {"session": sid, "media": "/media/new.mkv", "op_id": "new-load",
+                                 "expected_generation": 1},
+                        expected_agent=observed["agent"], path=agent.socket)
+        assert not port.stop() and port.uncertain
+        assert not port.pause()
+        status = inspector.result("status", {"session": sid})
+        assert status["generation"] == 2 and status["state"] == "playing"
+        assert status["receiver_calls"] == ["load", "load"]
+    finally:
+        inspector.close()
