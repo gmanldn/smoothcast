@@ -210,10 +210,17 @@ def advance(ring, entry):
                 == {k: v for k, v in entry.items() if k != "observed_at"}):
         return ring
     updated = {"schema": 1, "snapshots": (old + [entry])[-CAPACITY:]}
-    while len(encode(updated)) > MAX_BYTES and len(updated["snapshots"]) > 1:
-        updated["snapshots"].pop(0)
-    if len(encode(updated)) > MAX_BYTES:
+    size = len(encode(updated))
+    snapshots = updated["snapshots"]
+    first = 0
+    while size > MAX_BYTES and first < len(snapshots) - 1:
+        # Canonical encoding has one newline per standalone row; removing
+        # a row from a non-singleton array removes one comma instead.
+        size -= len(encode(snapshots[first]))
+        first += 1
+    if size > MAX_BYTES:
         raise ValueError("oversized telemetry snapshot")
+    updated["snapshots"] = snapshots[first:]
     return updated
 
 
