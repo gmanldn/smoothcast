@@ -165,7 +165,12 @@ def test_mock_torrent_reaches_queue_once(mock_torrent, entry):
     jobs = fixture.jobs
     receipt = jobs.submit(OWNER, url, "fixture-request")
     assert jobs.submit(OWNER, url, "fixture-request") == receipt
-    assert jobs.snapshot(OWNER)[0]["stage"] == "pending" and not fixture.delivered
+    pending = jobs.snapshot(OWNER)[0]
+    assert pending["stage"] == "pending" and not fixture.delivered
+    assert pending["title"] == (TITLE if entry == "find" else "BitTorrent media")
+    assert pending["catalogue_size"] == (len(PAYLOAD) if entry == "find" else None)
+    assert pending["search_seeds"] is None and pending["total"] is None
+    assert fixture.digest not in json.dumps(pending)
     _drain(fixture)
     assert fixture.commands == ["metadata", "payload"]
     assert len(fixture.probes) == len(fixture.delivered) == 1
