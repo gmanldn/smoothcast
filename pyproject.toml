@@ -282,6 +282,7 @@ py-modules = [
     "idle_timers",
     "importers",
     "input_adapter_matrix",
+    "input_capture_descriptor",
     "input_live_descriptor",
     "input_playlist_descriptor",
     "input_url_policy",
