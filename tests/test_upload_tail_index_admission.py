@@ -16,7 +16,11 @@ def _first_chunk(tmp_path, boxes):
 
 
 def test_valid_tail_map_admits_before_the_index_arrives(tmp_path):
-    _uploads, _uid, result = _first_chunk(tmp_path, BOXES)
+    uploads, uid, result = _first_chunk(tmp_path, BOXES)
+    # The map is admitted, but dispatch holds until the uploader's range channel serves.
+    assert result["ready_to_cast"] is False and result["early_cast_state"] == "awaiting_index"
+    uploads._uploads[uid].early_source.index = type("Serving", (), {"is_serving": lambda self: True})()
+    result = uploads.append("owner", uid, "bytes 36-39/44", 4, BytesIO(INDEXED_MP4[36:40]))
     assert result["ready_to_cast"] is True and result["tail_index"] is True
 
 

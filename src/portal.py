@@ -526,7 +526,7 @@ class _PortalHTTPServer(ThreadingHTTPServer):
         A lost chunk acknowledgement or a paused browser must not strand an
         active decoder. Never allocate a new source or replay Cast Now here.
         """
-        if (result.get("queue_only") or result.get("early_cast_state") not in {"requested", "active"}
+        if (result.get("queue_only") or result.get("early_cast_state") not in {"requested", "active", "awaiting_index"}
                 or result["received"] >= result["size"]):
             return
         key = self._session_key(owner)
@@ -2678,9 +2678,11 @@ class _Handler(BaseHTTPRequestHandler):
             owner = self._cookie_token() or ""
             result = self.server.uploads.append(
                 owner, upload_id, self.headers.get("Content-Range", ""), length, self.rfile)
-            if result.get("ready_to_cast"):
+            if result.get("ready_to_cast") or result.get("early_cast_state") == "awaiting_index":
                 source_id = self.server.open_upload_index(owner, upload_id, result["size"])
-                if result.get("tail_index") and source_id is None:
+                if not result.get("ready_to_cast"):
+                    pass  # holding for the uploader's range channel; the next chunk re-checks it
+                elif result.get("tail_index") and source_id is None:
                     # The index sits after mdat: without the uploader's range session it cannot start.
                     self.server.uploads.mark_early_cast(upload_id, accepted=False)
                     result["ready_to_cast"] = False
