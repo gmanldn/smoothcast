@@ -696,7 +696,7 @@ function releaseQueuePointer(){
 // Click follows pointerup, so retain the pressed button until its click runs.
 document.addEventListener("pointerup",()=>setTimeout(releaseQueuePointer,0));
 document.addEventListener("pointercancel",releaseQueuePointer);
-function mediaKindLabel(kind){return kind==="audio"?"Audio":kind==="video"?"Video":""}
+@@MEDIA_KIND_LABEL_JS@@
 function clearQueueWatchLinks(){
   for(const row of queueElement.children)row._resetWatchLink?.();
 }
@@ -4370,6 +4370,10 @@ JS = JS.replace("@@PROJECT_POSITION_JS@@\n", PROJECT_POSITION_JS, 1)  # #8237
 from portal_clock_js import SCRIPT as CLOCK_JS  # noqa: E402
 
 JS = JS.replace("@@CLOCK_JS@@\n", CLOCK_JS, 1)  # #8237
+
+from portal_media_kind_label_js import SCRIPT as MEDIA_KIND_LABEL_JS  # noqa: E402
+
+JS = JS.replace("@@MEDIA_KIND_LABEL_JS@@\n", MEDIA_KIND_LABEL_JS, 1)  # #8237
 
 import portal_receiver_chip
 
