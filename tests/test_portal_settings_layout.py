@@ -36,3 +36,13 @@ def test_browser_and_room_toggles_are_compact_rows_with_why_tooltips():
         row = html.split(f'<label class="host-setting" for="{key}">', 1)[1].split("</label>", 1)[0]
         assert f'aria-describedby="{key}Help"' in row and "Why use it:" in row and 'role="tooltip"' in row
     assert "#settingsYou .host-setting:has(>input[type=\"checkbox\"])" in portal_page_css.CSS
+
+
+def test_host_setting_default_sits_on_the_title_line_not_a_second_row():
+    import settings_catalog
+
+    html = settings_catalog.host_controls_html()
+    row = html.split('<label class="host-setting"', 1)[1].split("</label>", 1)[0]
+    title = row.split("<strong>", 1)[1].split("</strong>", 1)[0]
+    assert 'class="setting-default"' in title
+    assert "#hostSettingsControls .setting-default{display:inline" in portal_page_css.CSS
