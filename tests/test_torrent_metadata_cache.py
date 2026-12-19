@@ -49,3 +49,53 @@ def test_peers_expire_with_provenance():
     now[0] = 10
     assert cache.peers(HASH) == []
     assert cache.observe_peers("bad", [("1.2.3.4", 1)], "x") == 0
+
+
+class FakeClock:
+    def __init__(self):
+        self.now = 100.0
+
+    def __call__(self):
+        return self.now
+
+
+def test_persistence_survives_restart_and_reverifies(tmp_path):
+    first = MetadataCache(persist_dir=tmp_path)
+    assert first.resolve(HASH, lambda h: INFO) == INFO
+    assert not list(tmp_path.glob("*.tmp"))
+    second = MetadataCache(persist_dir=tmp_path)
+    assert second.get(HASH) == INFO
+    assert second.snapshot()["disk_hits"] == 1
+
+
+def test_corrupt_disk_entry_dropped(tmp_path):
+    (tmp_path / (HASH + ".info")).write_bytes(b"tampered")
+    cache = MetadataCache(persist_dir=tmp_path)
+    assert cache.get(HASH) is None
+    assert not (tmp_path / (HASH + ".info")).exists()
+    assert cache.snapshot()["disk_dropped"] == 1
+
+
+def test_disk_entries_bounded(tmp_path):
+    cache = MetadataCache(persist_dir=tmp_path, max_disk=2)
+    for i in range(4):
+        info = b"d1:ai%dee" % i
+        cache.resolve(hashlib.sha1(info).hexdigest(), lambda h, info=info: info)
+    assert len(list(tmp_path.glob("*.info"))) == 2
+
+
+def test_latency_counters_with_fake_clock():
+    clock = FakeClock()
+    cache = MetadataCache(clock=clock)
+
+    def fetch(h):
+        clock.now += 0.25
+        return INFO
+
+    cache.resolve(HASH, fetch)
+    cache.resolve(HASH, fetch)
+    cache.resolve(HASH, lambda h: b"bad")
+    snap = cache.snapshot()
+    assert (snap["hits"], snap["misses"], snap["resolves"]) == (2, 1, 1)
+    assert snap["resolve_ms_last"] == 250.0 and snap["resolve_ms_max"] == 250.0
+    assert snap["resolve_ms_avg"] == 250.0 and snap["resolve_failures"] == 0
