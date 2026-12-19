@@ -76,3 +76,10 @@ def test_room_cards_use_the_same_compact_text_buttons_and_inputs():
     assert "#advancedPanel .preference-map>p{margin:0 0 6px;font-size:.84rem" in css
     assert "#advancedPanel .preference-map :is(.queue-actions,p)>button{min-height:32px" in css
     assert '#advancedPanel .preference-map form>input:not([type="checkbox"]){min-height:34px' in css
+
+
+def test_room_access_and_receivers_lists_are_compact_hairline_rows():
+    css = portal_page_css.CSS
+    assert "#roomAccessPanel>ul,#hostReceiversPanel>ul{list-style:none;margin:0 0 6px;padding:0" in css
+    assert "#roomAccessPanel>ul>li,#hostReceiversPanel>ul>li{display:flex;align-items:center" in css
+    assert "min-height:40px;padding:4px 0;border-top:var(--hair)}" in css
