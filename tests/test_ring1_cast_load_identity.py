@@ -11,6 +11,20 @@ URL = "http://127.0.0.1:5000/movie-new.m3u8"
 OLD = "http://127.0.0.1:5000/movie-old.m3u8"
 
 
+def test_independent_agent_service_refuses_non_exact_generation_before_manager(monkeypatch, tmp_path):
+    from pathlib import Path
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "setup"))
+    import cast_agent_service as service
+
+    verify = Mock()
+    monkeypatch.setattr(service.ma, "read_active", verify)
+    for commit in ("develop", "", "a" * 39, "A" * 40):
+        with pytest.raises(ValueError, match="exact managed commit"):
+            service.launch_command(tmp_path, commit)
+    verify.assert_not_called()
+
+
 def row(state, content=URL, **extra):
     return {"player_state": state, "content_id": content, **extra}
 
