@@ -387,3 +387,35 @@ def test_busy_transition_lock_uses_remaining_budget(monkeypatch):
         source.read(BLOCK_BYTES, 1, wait=2.0, stall=0.25)
     assert attempts == [0.25]
     assert calls == []
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_retiring_mesh_source_revokes_relay_even_if_cache_cancel_fails(monkeypatch, fail):
+    import growing_http
+
+    source = open_source(Wire(), KEY)
+    relay = "http://127.0.0.1:12345/fixture"
+    revoked = []
+    monkeypatch.setattr(growing_http, "publish", lambda item: relay)
+    monkeypatch.setattr(growing_http, "unpublish", revoked.append)
+    assert source.input_url() == relay
+    cancel = source._source.cancel
+
+    if fail:
+        def fail_cancel():
+            raise RuntimeError("fixture: cancellation failed")
+
+        monkeypatch.setattr(source._source, "cancel", fail_cancel)
+        with pytest.raises(RuntimeError, match="cancellation failed"):
+            source.cancel()
+        monkeypatch.setattr(source._source, "cancel", cancel)
+    else:
+        source.cancel()
+
+    assert revoked == [relay]
+    with pytest.raises(Cancelled):
+        source.input_url()
+    with pytest.raises(Cancelled):
+        source.read(0, 1)
+    source.close()
+    assert revoked == [relay]

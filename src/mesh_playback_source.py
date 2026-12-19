@@ -66,9 +66,11 @@ class MeshPlaybackSource:
         with self._relay_lock:
             self._closed = True
             url, self._relay_url = self._relay_url, None
-        self._source.cancel()
-        if url is not None:
-            growing_http.unpublish(url)
+        try:
+            self._source.cancel()
+        finally:
+            if url is not None:
+                growing_http.unpublish(url)
 
     close = cancel
 
