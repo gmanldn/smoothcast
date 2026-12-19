@@ -7,7 +7,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-import agent  # noqa: E402
+import agent
 
 SCRIPT = ROOT / "scripts" / "ci" / "ship_retention.py"
 BODY = "def test_one():\n    assert 1\n\n\ndef test_two():\n    assert 2\n"
