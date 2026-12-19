@@ -2480,15 +2480,12 @@ class _Handler(BaseHTTPRequestHandler):
                     raise link_acquisition.LinkError(403, guest_messages.ACCESS_REMOVED)
                 # Read-only discovery can use a qualified HTTPS provider even
                 # if there is no peer-capable or storage-backed download worker.
-                results = (search(owner, body.get("q")) if jobs is not None
-                           else search(body.get("q"), cancelled))
-                if cancelled():
-                    raise link_acquisition.LinkError(403, guest_messages.ACCESS_REMOVED)
-                seed = getattr(self.server, "youtube_metadata_seed", None)
-                if handler_name == "search_youtube" and callable(seed):
-                    seed(results)
-                lookup = getattr(self.server, "find_lookup", None)
+                def discover():
+                    return (search(owner, body.get("q")) if jobs is not None
+                            else search(body.get("q"), cancelled))
+
                 if handler_name == "search_magnets":
+                    lookup = getattr(self.server, "find_lookup", None)
                     verified = getattr(provider, "_read_only_verified", None)
                     if callable(verified) and verified("curl", getattr(provider, "archive_curl", None)):
                         def live_identity(name, stopped, deadline):
@@ -2496,9 +2493,16 @@ class _Handler(BaseHTTPRequestHandler):
                             fetch = portal_external_identify._fetcher(provider, stopped, deadline)
                             return external_identify.candidates(name, fetch, stopped, limit=50)
                         lookup = find_lookup.with_live_fallback(lookup, live_identity, cancelled)
-                payload = (link_acquisition.magnet_search_response(
-                               results, body.get("q"), body.get("kind"), lookup)
-                           if handler_name == "search_magnets" else {"results": results})
+                    payload = link_acquisition.magnet_discovery_response(
+                        discover, body.get("q"), body.get("kind"), lookup, cancelled)
+                else:
+                    results = discover()
+                    if cancelled():
+                        raise link_acquisition.LinkError(403, guest_messages.ACCESS_REMOVED)
+                    seed = getattr(self.server, "youtube_metadata_seed", None)
+                    if callable(seed):
+                        seed(results)
+                    payload = {"results": results}
                 if cancelled():
                     raise link_acquisition.LinkError(403, guest_messages.ACCESS_REMOVED)
                 if handler_name == "search_magnets" and portal_find_watch.available(self.server):
