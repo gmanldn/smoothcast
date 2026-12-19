@@ -265,3 +265,14 @@ def test_mock_torrent_setup_never_enables_unqualified_worker(monkeypatch, tmp_pa
     assert attempts == [str(wrapper)]
     assert wrapper.read_bytes() == selected
     assert not links.CommandProvider(("magnet",)).capabilities()["magnet"]
+
+
+def test_expired_catalogue_row_not_used_at_admission(mock_torrent, monkeypatch):
+    fixture = mock_torrent
+    url = _search(fixture)
+    cache = links._MAGNET_CACHE
+    monkeypatch.setattr(cache, "clock", lambda: 1e12)
+    fixture.jobs.submit(OWNER, url, "expired-request")
+    pending = fixture.jobs.snapshot(OWNER)[0]
+    assert pending["title"] == "BitTorrent media"
+    assert pending["catalogue_size"] is None
