@@ -107,6 +107,18 @@ def test_real_worker_refuses_unknown_load_outcome_and_does_not_retry(tmp_path, m
     assert port.calls == ["load"]
 
 
+@pytest.mark.parametrize("start", [float("nan"), float("inf"), -1, True, "5", None])
+def test_real_worker_refuses_non_finite_or_non_numeric_start_without_effect(tmp_path, start):
+    file = tmp_path / "film.mp4"
+    file.touch()
+    port = Port()
+    agent = cast_agent.Agent(real_worker=RealWorker(port, TARGET))
+    reply = call(agent, "load", "load", 0, media=str(file), start=start)
+    assert reply["error"]["code"] in {"bad_arguments", "busy"} and not reply["ok"]
+    assert port.calls == []
+    assert call(agent, "load", "ok", 0, media=str(file))["ok"]
+
+
 def test_real_worker_load_does_not_hold_agent_owner_lock(tmp_path, monkeypatch):
     file = tmp_path / "film.mp4"
     file.touch()
