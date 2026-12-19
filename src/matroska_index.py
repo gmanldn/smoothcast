@@ -7,7 +7,6 @@ import struct
 MAX_ELEMENTS = 256
 EBML, SEGMENT = 0x1A45DFA3, 0x18538067
 INFO, SEEK_HEAD = 0x1549A966, 0x114D9B74
-CLUSTER = 0x1F43B675
 
 
 class _Unknown(ValueError):
@@ -96,9 +95,12 @@ def segment_duration(read_verified, file_size: int) -> float | None:
         kind, start, pos, unknown = element(0, file_size)
         if kind != EBML or unknown:
             return None
-        doctypes = [read(body, stop - body, stop)
-                    for kind, body, stop in children(start, pos)
-                    if kind == 0x4282 and stop - body in (4, 8)]
+        doctypes = []
+        for kind, body, stop in children(start, pos):
+            if kind == 0x4282:
+                if stop - body not in (4, 8):
+                    return None
+                doctypes.append(read(body, stop - body, stop))
         if doctypes not in ([b"matroska"], [b"webm"]):
             return None
         while pos < file_size:
