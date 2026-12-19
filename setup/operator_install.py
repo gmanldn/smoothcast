@@ -66,8 +66,58 @@ def _consent_bounce(clean: bool) -> bool:
         return False
 
 
+def persist_update_consent(profile: Path | None = None) -> None:
+    """Persist explicit opt-in using the canonical, locked config writer.
+
+    Called in the installed runtime while the installer owns the update lock
+    and no old primary is running. Do not change the user's selected channel,
+    overwrite an unreadable profile or substitute a second config format.
+    """
+    import config_control
+    import config_defaults
+    import paths
+
+    profile = paths.config_dir() / "config.json" if profile is None else profile
+    if profile.exists() or profile.is_symlink():
+        raw = config_control._read_object(profile)
+        if raw is None:
+            raise ValueError("Existing settings cannot be read; no update consent saved.")
+        if raw.get("update_channel", "develop") != "develop":
+            raise ValueError("Existing update channel is not develop; change it in Preferences first.")
+    cfg = config_control.load_file(profile, config_defaults.DEFAULTS)
+    if cfg.get("update_channel") != "develop":
+        raise ValueError("Existing update channel is not develop.")
+    cfg["auto_update_installed"] = True
+    if not config_control.save_file(profile, cfg):
+        raise RuntimeError("Could not save update consent: " + config_control.last_save_error())
+    saved = config_control._read_object(profile)
+    if (saved is None or saved.get("auto_update_installed") is not True
+            or saved.get("update_channel", "develop") != "develop"):
+        raise RuntimeError("Automatic update consent was not confirmed.")
+
+
+def _enable_auto_updates(root: Path) -> None:
+    """Verify the existing scheduler before enabling its consent preference."""
+    import auto_update
+
+    unit = f"{auto_update.UNIT}.timer"
+    for check in ("is-enabled", "is-active"):
+        result = subprocess.run(["systemctl", "--user", check, "--quiet", unit],
+                                timeout=30, check=False, capture_output=True)
+        if result.returncode:
+            raise RuntimeError(f"Automatic update timer is not confirmed ({check}).")
+    env = explicit_launch._env()
+    env["PYTHONPATH"] = os.pathsep.join((str(root / "setup"), str(root / "src")))
+    result = subprocess.run(
+        [str(root / ".venv/bin/python"), "-c",
+         "import operator_install; operator_install.persist_update_consent()"],
+        cwd=root, env=env, timeout=30, check=False)
+    if result.returncode:
+        raise RuntimeError("Automatic update consent could not be saved.")
+
+
 def run(target: str, launcher_root: Path, *, destination=None, yes=False,
-        clean=False, launch_args=None) -> int:
+        clean=False, launch_args=None, auto_updates=False) -> int:
     """Install the latest verified official develop and launch its registered copy."""
     import auto_update
     import managed_fetch
@@ -78,6 +128,7 @@ def run(target: str, launcher_root: Path, *, destination=None, yes=False,
     launch_args = ["--web-daemon"] if launch_args is None else list(launch_args)
     suspended = False
     lan_offer_done = False
+    update_consent_ok = True
     root = None
     previous = None
     try:
@@ -106,6 +157,8 @@ def run(target: str, launcher_root: Path, *, destination=None, yes=False,
         elif registered is None or registered.resolve() != root.resolve():
             raise ValueError("Refusing to overwrite an unregistered source tree.")
         clean = choose_clean(yes=yes, clean=clean)
+        if auto_updates and (target != "linux" or clean):
+            raise ValueError("--auto-updates requires a standard Linux installation.")
         print(f"SmoothCast: installation directory: {root}", flush=True)
         print("SmoothCast: checking the latest official develop before stopping any processes.", flush=True)
         print("SmoothCast: existing node, settings and media remain protected during source acquisition.", flush=True)
@@ -147,6 +200,9 @@ def run(target: str, launcher_root: Path, *, destination=None, yes=False,
             if install_location.boot_service_registered(registered):
                 raise RuntimeError("Disable the old registered boot service before changing installation directory.")
         persistent = install_location.boot_service_registered(root)
+        if auto_updates and persistent:
+            raise ValueError("The registered boot service has separate update maintenance; "
+                             "automatic timer consent was not changed.")
         primaries = launch.gui_instances(all_installations=True)
         print("SmoothCast: recognised primary processes: " +
               (", ".join(map(str, primaries)) if primaries else "none detected"), flush=True)
@@ -183,6 +239,14 @@ def run(target: str, launcher_root: Path, *, destination=None, yes=False,
                 raise RuntimeError("Installed launcher does not select the requested develop revision.")
             if not stop_first and not explicit_launch._stop(root, stage, *extra_roots, maintenance=clean):
                 raise RuntimeError("Application installed, but prior processes could not be safely cleaned; no launch attempted.")
+            if auto_updates:
+                try:
+                    _enable_auto_updates(root)
+                except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+                    update_consent_ok = False
+                    print(f"SmoothCast: automatic updates not confirmed ({exc}). "
+                          "Check Preferences > Updates and the user timer.",
+                          file=sys.stderr, flush=True)
         if suspended:
             lan_offer_done = _offer_lan_before_restore(root, yes=yes)
             _service(root, "--enable")
@@ -230,7 +294,10 @@ def run(target: str, launcher_root: Path, *, destination=None, yes=False,
         print("  Mesh readiness    : not independently verified")
         print("  LAN entry         : see native verification and fallback above")
         install_summary.report(root)
-        return 0
+        if auto_updates:
+            print("  Automatic updates : " + ("enabled; timer verified" if update_consent_ok else "not confirmed"),
+                  flush=True)
+        return 0 if update_consent_ok else 1
     except (OSError, ValueError, RuntimeError, ImportError, subprocess.SubprocessError) as exc:
         if suspended and root is not None:
             try:
@@ -252,6 +319,8 @@ def main(target: str, launcher_root: Path, argv=None) -> int:
     parser.add_argument("--install-dir")
     parser.add_argument("-y", "--yes", action="store_true", help="accept default folder; no administrator consent")
     parser.add_argument("--clean-runtime", action="store_true", help="rebuild only the app-owned Python runtime")
+    parser.add_argument("--auto-updates", action="store_true",
+                        help="explicitly enable automatic develop updates on a standard Linux install")
     args = parser.parse_args(argv)
     return run(target, launcher_root, destination=args.install_dir,
-               yes=args.yes, clean=args.clean_runtime)
+               yes=args.yes, clean=args.clean_runtime, auto_updates=args.auto_updates)
