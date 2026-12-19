@@ -2679,8 +2679,14 @@ class _Handler(BaseHTTPRequestHandler):
             result = self.server.uploads.append(
                 owner, upload_id, self.headers.get("Content-Range", ""), length, self.rfile)
             if result.get("ready_to_cast"):
-                self.server.open_upload_index(owner, upload_id, result["size"])
-                result["early_cast_pending"] = self.server.schedule_early_cast(owner, upload_id, result)
+                source_id = self.server.open_upload_index(owner, upload_id, result["size"])
+                if result.get("tail_index") and source_id is None:
+                    # The index sits after mdat: without the uploader's range session it cannot start.
+                    self.server.uploads.mark_early_cast(upload_id, accepted=False)
+                    result["ready_to_cast"] = False
+                    result["early_cast_pending"] = False
+                else:
+                    result["early_cast_pending"] = self.server.schedule_early_cast(owner, upload_id, result)
             if result.get("complete"):
                 self.server.close_upload_index(upload_id)
             self.server.include_upload_index(owner, upload_id, result)
