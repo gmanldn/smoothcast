@@ -120,3 +120,13 @@ def test_repeated_seeks_do_not_grow_pending_state_unboundedly():
         assert not b.request("overflow", "peer", 1.0)
         assert b.drop_peer("peer") == []
     assert b.request("new", "peer", 2.0)
+
+
+def test_scarce_pieces_are_not_starved_by_common_ones_and_ties_are_stable():
+    avail = {p: 8 for p in range(20)}
+    avail[17] = 1
+    avail[3] = 1
+    order = fill_order(lambda _p: False, avail, {}, 3)
+    assert order[:2] == [3, 17]
+    assert order == fill_order(lambda _p: False, avail, {}, 3)
+    assert fill_order(lambda _p: False, {9: 0}, {9: 2}, 5) == []

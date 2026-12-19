@@ -40,3 +40,11 @@ def test_invalid_swarm_rejected(bad):
 def test_unknown_policy_rejected():
     with pytest.raises(ValueError):
         run(Swarm(), "x")
+
+
+def test_effectively_dead_peer_is_routed_around_by_duplicates():
+    sw = Swarm(latencies=(0.2, 0.25, 3600.0))
+    base, cand = run(sw, "single"), run(sw, "dup")
+    assert base["complete_s"] >= 3600.0
+    assert cand["complete_s"] < 5.0
+    assert cand["rebuffers"] == 0 or cand["rebuffers"] < base["rebuffers"]
