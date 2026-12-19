@@ -75,3 +75,14 @@ def test_telemetry_exposes_rate_buffer_priority_reason():
     assert snap["throughput_bps"] == 1_000_000 and snap["buffer_s"] == 5.0
     assert [(j["job_id"], j["priority"], j["reason"]) for j in snap["jobs"]] == [
         ("p", 0, "playback"), ("b", 2, "buffer-low")]
+
+
+def test_download_limit_arg_default_unchanged_without_playback():
+    assert tb.download_limit_arg(None) == "8M"
+    assert tb.download_limit_arg({"buffer_s": 1}) == "8M"  # malformed state falls back
+
+
+def test_download_limit_arg_throttles_on_low_buffer_only():
+    low = {"throughput_bps": 4_000_000, "buffer_s": 5, "playback_bps": 1_000_000}
+    assert tb.download_limit_arg(low) == str(tb.WARM_FLOOR_BPS)
+    assert tb.download_limit_arg({**low, "buffer_s": 60}) == "8M"
