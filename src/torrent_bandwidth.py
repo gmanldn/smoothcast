@@ -74,3 +74,13 @@ def arbitrate(jobs: list[Job], *, throughput_bps: int, buffer_s: float,
         else:
             out.append(Decision(job.job_id, 0, pri, "buffer-healthy"))
     return out
+
+
+def telemetry(decisions: list[Decision], *, throughput_bps: int, buffer_s: float) -> dict:
+    """JSON-safe mesh-visible snapshot: observed rate, buffered seconds, priority and reason."""
+    return {
+        "throughput_bps": max(0, int(throughput_bps)),
+        "buffer_s": round(max(0.0, float(buffer_s)), 1),
+        "jobs": [{"job_id": d.job_id, "limit_bps": d.limit_bps, "priority": d.priority,
+                  "reason": d.reason} for d in decisions],
+    }
