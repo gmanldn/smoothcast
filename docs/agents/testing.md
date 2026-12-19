@@ -139,3 +139,9 @@ serve an **external room source** to a TV/speaker. Never stop, restart or starve
 [Live-node constraints](../TESTING.md#live-node-verification-and-host-constraints): staging policy, restart audit, earlyoom warning.
 
 Queued PR "CONFLICTING" is expected; rebase only on coordinator request ([COORDINATION](../COORDINATION.md)).
+
+## Opt-in scale tests (#8061)
+
+`SMOOTHCAST_SCALE_TESTS=1 python3 -m pytest -q tests/test_magnet_catalogue_scale.py`
+fills a temp magnet catalogue with 200,000 rows and asserts `search()` keeps its
+limit, time and memory bounds. Skipped by default so normal runs stay fast.
