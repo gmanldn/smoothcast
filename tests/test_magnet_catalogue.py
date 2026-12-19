@@ -256,3 +256,63 @@ def test_search_returns_partial_rows_when_deadline_interrupts(tmp_path, monkeypa
     assert 1 <= len(results) <= 5
     assert all(r["source"] == "Cached archive" and r["seeders"] is None for r in results)
     assert len({r["id"] for r in results}) == len(results)
+
+
+def test_cached_provenance_survives_restart_and_rejects_unsafe_ids(tmp_path):
+    path = tmp_path / "catalogue" / "magnets.sqlite"
+    lic = "https://creativecommons.org/licenses/by/4.0/"
+    film = {"id": "ab" * 20, "title": "Open film", "size": 42, "license": lic,
+            "kind": "film", "archive_id": "open-film-2026",
+            "seeders": 99, "tracker": "private", "query": "private"}
+    cat = Catalogue(path, clock=lambda: 100)
+    assert cat.observe("archive", [film, {**film, "id": "cd" * 20,
+                       "title": "Open music", "kind": "music",
+                       "archive_id": "../unsafe"}]) == 2
+    result = Catalogue(path).search("open film")[0]
+    assert result["kind"] == "film" and result["archive_id"] == "open-film-2026"
+    assert result["source"] == "Cached archive" and result["seeders"] is None
+    assert "tracker" not in result and "query" not in result
+    result = Catalogue(path).search("open music")[0]
+    assert result["kind"] == "music" and "archive_id" not in result
+    assert cat.observe("webtorrent", [film]) == 1
+    result = cat.search("open film", providers=("webtorrent",))[0]
+    assert result["kind"] == "film" and "archive_id" not in result
+
+
+def test_legacy_writer_does_not_attach_old_details_to_new_metadata(tmp_path):
+    from contextlib import closing
+    import sqlite3
+
+    path = tmp_path / "catalogue" / "magnets.sqlite"
+    row = {"id": "ab" * 20, "title": "Open film", "size": 42,
+           "license": "https://creativecommons.org/licenses/by/4.0/",
+           "kind": "film", "archive_id": "open-film"}
+    cat = Catalogue(path, clock=lambda: 100)
+    cat.observe("archive", [row])
+    assert cat.search("open film")[0]["archive_id"] == "open-film"
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("UPDATE observations SET title=?, last_seen=? WHERE infohash=?",
+                   ("Open music", 200, bytes.fromhex(row["id"])))
+    fresh = Catalogue(path).search("open music")[0]
+    assert fresh["kind"] == "unknown" and "archive_id" not in fresh
+    Catalogue(path, clock=lambda: 300).observe("archive", [
+        {**row, "title": "Open music", "kind": "music", "archive_id": "open-music"}])
+    fresh = Catalogue(path).search("open music")[0]
+    assert fresh["kind"] == "music" and fresh["archive_id"] == "open-music"
+
+
+def test_old_catalogue_schema_remains_readable_without_inventing_metadata(tmp_path):
+    import sqlite3
+    from contextlib import closing
+
+    path = tmp_path / "catalogue.sqlite"
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("""CREATE TABLE observations (
+            infohash BLOB NOT NULL, provider TEXT NOT NULL, title TEXT NOT NULL,
+            license TEXT NOT NULL, size INTEGER NOT NULL, first_seen INTEGER NOT NULL,
+            last_seen INTEGER NOT NULL, PRIMARY KEY (infohash, provider)) WITHOUT ROWID""")
+        db.execute("INSERT INTO observations VALUES (?, ?, ?, ?, ?, ?, ?)",
+                   (bytes.fromhex("ab" * 20), "archive", "Open film",
+                    "https://creativecommons.org/licenses/by/4.0/", 42, 100, 100))
+    result = Catalogue(path).search("open film")[0]
+    assert result["kind"] == "unknown" and "archive_id" not in result
