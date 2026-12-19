@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import os
+import signal
 import subprocess
 import threading
 import time
@@ -19,50 +21,128 @@ class StreamPreparationError(StreamError, UserFacingError):
     """An expected playback preparation failure with copy safe to display."""
 
 
-def _ffprobe_cancellable(args: list[str], cancel: threading.Event, timeout: float = 30):
-    """Run FFprobe as a killable child for speculative queue metadata reads."""
+def _env_limit(name: str, default: int) -> int:
+    try:
+        return max(1024, int(os.environ.get(name, default)))
+    except ValueError:
+        return default
+
+
+# Documented maxima (override with the environment variables named here).
+MAX_STDOUT_BYTES = _env_limit("SMOOTHCAST_PROBE_MAX_STDOUT", 32 * 1024 * 1024)
+MAX_STDERR_TAIL = _env_limit("SMOOTHCAST_PROBE_MAX_STDERR", 64 * 1024)
+_CHUNK = 65536
+_REAP_SECONDS = 2.0
+_LIMIT_MESSAGE = "ffprobe output exceeded the safe size limit for this file"
+
+
+def _kill_tree(proc) -> None:
+    """Kill the owned child (and its own session group on POSIX); never others."""
+    try:
+        if os.name == "posix" and getattr(proc, "pid", None) and getattr(proc, "_sc_group", False):
+            os.killpg(proc.pid, signal.SIGKILL)
+        else:
+            proc.kill()
+    except (OSError, ProcessLookupError):
+        try:
+            proc.kill()
+        except OSError:
+            pass
+
+
+def _drain(stream, sink: bytearray, cap: int, tail: bool, over: threading.Event) -> None:
+    """Read chunks until EOF; keep at most ``cap`` bytes (head or tail)."""
+    try:
+        while True:
+            chunk = stream.read(_CHUNK)
+            if not chunk:
+                return
+            if tail:
+                sink += chunk
+                if len(sink) > cap:
+                    del sink[:len(sink) - cap]
+            else:
+                room = cap - len(sink)
+                sink += chunk[:max(room, 0)]
+                if len(chunk) > room:
+                    over.set()
+                    return
+    except (OSError, ValueError):
+        return
+
+
+def _ffprobe_cancellable(args: list[str], cancel: threading.Event, timeout: float = 30,
+                         max_stdout: int | None = None, max_stderr: int | None = None):
+    """Run FFprobe as a killable child with bounded output, deadline and reaping."""
     if cancel.is_set():
         raise StreamError("Next-item prewarm cancelled")
+    cap_out = MAX_STDOUT_BYTES if max_stdout is None else max_stdout
+    cap_err = MAX_STDERR_TAIL if max_stderr is None else max_stderr
+    kwargs = {}
+    if os.name == "posix":
+        kwargs["start_new_session"] = True
     try:
         proc = subprocess.Popen(
-            args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-            env=process_identity.tagged_environment("probe"),
+            args, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            env=process_identity.tagged_environment("probe"), **kwargs,
         )
     except OSError as exc:
         raise StreamError(f"ffprobe could not be started: {exc}") from exc
+    proc._sc_group = bool(kwargs)
+    out, err, over = bytearray(), bytearray(), threading.Event()
+    readers = [
+        threading.Thread(target=_drain, args=(proc.stdout, out, cap_out, False, over), daemon=True),
+        threading.Thread(target=_drain, args=(proc.stderr, err, cap_err, True, threading.Event()), daemon=True),
+    ]
+    for t in readers:
+        t.start()
     deadline = time.monotonic() + timeout
-    while True:
-        if cancel.is_set():
-            try:
-                proc.terminate()
-            except OSError:
-                pass
-            try:
-                proc.communicate(timeout=1)
-            except subprocess.TimeoutExpired:
-                try:
-                    proc.kill()
-                except OSError:
-                    pass
-                proc.communicate()
-            raise StreamError("Next-item prewarm cancelled")
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            try:
-                proc.kill()
-            except OSError:
-                pass
-            proc.communicate()
-            raise StreamPreparationError("ffprobe timed out while reading this file", code="media.probe_failed")
-        try:
-            stdout, stderr = proc.communicate(timeout=min(0.1, remaining))
-            # communicate has reaped the child, but cancellation may have
-            # arrived while it was returning. Never publish cancelled metadata.
+    failure: Exception | None = None
+    try:
+        while True:
             if cancel.is_set():
-                raise StreamError("Next-item prewarm cancelled")
-            return subprocess.CompletedProcess(args, proc.returncode, stdout, stderr)
+                failure = StreamError("Next-item prewarm cancelled")
+            elif over.is_set():
+                failure = StreamPreparationError(_LIMIT_MESSAGE, code="media.probe_limit")
+            elif time.monotonic() >= deadline:
+                failure = StreamPreparationError("ffprobe timed out while reading this file", code="media.probe_failed")
+            if failure is not None:
+                break
+            if proc.poll() is not None:
+                break
+            readers[0].join(0.05)
+    finally:
+        if failure is not None or proc.poll() is None:
+            _kill_tree(proc)
+        try:
+            proc.wait(timeout=_REAP_SECONDS)
         except subprocess.TimeoutExpired:
-            continue
+            pass
+        # A descendant may still hold a pipe: bounded join, then close ours.
+        end = time.monotonic() + _REAP_SECONDS
+        for t in readers:
+            t.join(max(0.0, end - time.monotonic()))
+        if any(t.is_alive() for t in readers):
+            _kill_tree(proc)  # owned session group: ends the pipe holders
+            end = time.monotonic() + _REAP_SECONDS
+            for t in readers:
+                t.join(max(0.0, end - time.monotonic()))
+        for s in (proc.stdout, proc.stderr):
+            if any(t.is_alive() for t in readers):
+                break  # never block closing under a stuck reader (daemon thread)
+            try:
+                s.close()
+            except (OSError, ValueError):
+                pass
+    if failure is None and over.is_set():
+        failure = StreamPreparationError(_LIMIT_MESSAGE, code="media.probe_limit")
+    if failure is None and cancel.is_set():
+        failure = StreamError("Next-item prewarm cancelled")
+    if failure is not None:
+        raise failure
+    return subprocess.CompletedProcess(
+        args, proc.returncode, bytes(out).decode("utf-8", "replace"),
+        bytes(err).decode("utf-8", "replace"))
 
 
 MATROSKA_SUFFIXES = frozenset({".mkv", ".webm"})
@@ -88,8 +168,7 @@ def _run_ffprobe_json(input_name: str, *, cancel: threading.Event | None,
             args += _browser_demuxer_args(suffix)
         args += ["-print_format", "json", "-show_format", "-show_streams",
                  "-show_chapters", input_name]
-        result = (_ffprobe_cancellable(args, cancel) if cancel is not None else
-                  subprocess.run(args, capture_output=True, text=True, timeout=30))
+        result = _ffprobe_cancellable(args, cancel if cancel is not None else threading.Event())
     except FileNotFoundError as exc:
         raise StreamPreparationError("ffprobe is not installed or not on PATH", code="ffmpeg.probe_missing") from exc
     except subprocess.TimeoutExpired as exc:
