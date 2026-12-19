@@ -55,4 +55,4 @@ def test_magnet_settings_rows_are_compact_with_why_tooltips():
     for key in ("Archive", "Webtorrent", "Limit", "Dht", "Harvested"):
         assert f'aria-describedby="magnet{key}Help"' in html, key
         assert f'id="magnet{key}Help" class="field-hint setting-tooltip" role="tooltip">Why use it:' in html, key
-    assert "#magnetSettingsPanel .host-setting-grid>.host-setting:has(" in portal_page_css.CSS
+    assert ".tracker-manager>.host-setting:has(>input[type=\"checkbox\"]))" in portal_page_css.CSS
