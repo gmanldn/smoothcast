@@ -123,7 +123,77 @@ def breaking(findings) -> list[tuple[str, str, str]]:
     return [f for f in findings if f[0] == "breaking"]
 
 
+SPEC = "docs/api/openapi.json"
+WAIVERS = "docs/api/compat-waivers.json"
+
+
+def load_waivers(text: str | None) -> set[tuple[str, str]]:
+    """Parse reviewed waivers: [{kind, location, reason, ticket}]; incomplete entries are refused."""
+    if not text:
+        return set()
+    entries = json.loads(text)
+    if not isinstance(entries, list):
+        raise ValueError("waivers must be a JSON list")
+    out = set()
+    for entry in entries:
+        if not isinstance(entry, dict) or not all(
+            str(entry.get(k, "")).strip() for k in ("kind", "location", "reason", "ticket")
+        ):
+            raise ValueError("each waiver needs kind, location, reason and ticket")
+        out.add((entry["kind"], entry["location"]))
+    return out
+
+
+def unwaived(found, waivers) -> list[tuple[str, str, str]]:
+    return [f for f in breaking(found) if (f[1], f[2]) not in waivers]
+
+
+def _git_show(repo: str, ref: str, path: str) -> str | None:
+    import subprocess
+
+    done = subprocess.run(
+        ["git", "-C", repo, "show", f"{ref}:{path}"], capture_output=True, text=True, check=False
+    )
+    return done.stdout if done.returncode == 0 else None
+
+
+def run_ref(base_ref: str, head_ref: str | None, repo: str = ".") -> int:
+    """Compare SPEC at base_ref with head_ref (default: working tree); waivers come from the head."""
+    base_text = _git_show(repo, base_ref, SPEC)
+    if head_ref:
+        head_text, waiver_text = _git_show(repo, head_ref, SPEC), _git_show(repo, head_ref, WAIVERS)
+    else:
+        def read(name):
+            try:
+                with open(f"{repo}/{name}", encoding="utf-8") as handle:
+                    return handle.read()
+            except OSError:
+                return None
+        head_text, waiver_text = read(SPEC), read(WAIVERS)
+    try:
+        if base_text is None or head_text is None:
+            raise ValueError(f"{SPEC} missing at base or head")
+        found = compare(json.loads(base_text), json.loads(head_text))
+        waivers = load_waivers(waiver_text)
+    except ValueError as exc:  # json errors are ValueError too
+        print(f"refused: {exc}", file=sys.stderr)
+        return 2
+    for severity, kind, where in found:
+        mark = " (waived)" if severity == "breaking" and (kind, where) in waivers else ""
+        print(f"{severity}\t{kind}\t{where}{mark}")
+    return 1 if unwaived(found, waivers) else 0
+
+
 def main(argv: list[str]) -> int:
+    args = argv[1:]
+    if args and args[0] == "--base":
+        head = None
+        if len(args) == 4 and args[2] == "--head":
+            head = None if args[3] == "working-tree" else args[3]
+        elif len(args) != 2:
+            print("usage: api_compat.py --base REF [--head REF|working-tree]", file=sys.stderr)
+            return 2
+        return run_ref(args[1], head)
     if len(argv) != 3:
         print("usage: api_compat.py BASE.json HEAD.json", file=sys.stderr)
         return 2
