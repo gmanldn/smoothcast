@@ -1421,6 +1421,7 @@ function queueTransferFacts(row,rate,label){
       ["Seeds at search",Number.isSafeInteger(row.searchSeeds)&&row.searchSeeds>=0&&Number.isFinite(row.searchSeedsAt)&&row.searchSeedsAt>0?row.searchSeeds+" (tracker observation; not live)":"Unknown"],
       ["Verified prefix",row.stage==="downloading"&&Number.isSafeInteger(row.playable)&&row.playable>0?fileUnits(row.playable):"Not reported"],
       ["Verified tail window",row.stage==="downloading"&&row.tailReady===true?"Present":"Not established"],
+      ["Container duration",Number.isFinite(row.containerDuration)&&row.containerDuration>0?clock(row.containerDuration)+" (declared movie timeline)":"Unknown"],
       ["Early playback","Not available yet"]);
   }
   if(row.local)for(const [name,id] of [["Operation","transferOperation"],["Elapsed","transferElapsed"],["In flight","transferInFlight"],["Host response","transferResponse"],["Delivery","transferDelivery"],["Confirmed offset","transferAck"],["Room speaker","transferRoomState"],["Route destination","transferDestination"],["Current stage","transferStage"],["Recent activity","transferEvents"]])facts.push([name,$(id)?.textContent||"—"]);
@@ -1471,8 +1472,8 @@ function paintIncoming(){
       received:Number.isSafeInteger(job.received)?job.received:null,size:Number.isSafeInteger(job.total)?job.total:0,
       rate:job.rate,elapsed:job.elapsed,kind:job.kind,source:job.executor||"Room host",
       catalogueSize:job.catalogue_size,searchSeeds:job.search_seeds,searchSeedsAt:job.search_seeds_at,
-      playable:job.playable,tailReady:job.tail_ready,
-      note:job.error?type+" · "+job.error:type+" download",
+      playable:job.playable,tailReady:job.tail_ready,containerDuration:job.container_duration,
+      note:job.error?type+" · "+job.error:type+" download"+(Number.isFinite(job.container_duration)&&job.container_duration>0?" · "+clock(job.container_duration)+" (container)":""),
       cancel:verb?{kind:"link",id:String(job.id),verb}:null,cancelling:!!job.cancelling,
       remove:job.stage==="failed"&&job.can_remove?{kind:"link",id:String(job.id),verb:"remove"}:null,
       watch:job.kind==="youtube"&&job.stage==="failed"&&job.can_watch===true&&/^[0-9a-f]{24}$/.test(String(job.id))?String(job.id):null});
