@@ -556,6 +556,15 @@ def test_master_stays_at_top_right_and_updates_while_scrolling(tab, width, heigh
     page.wait_for_function("() => !document.getElementById('audioMeter').classList.contains('live')")
 
 
+def test_selects_keep_their_own_height_beside_taller_neighbours(tab):
+    """#8308: Sound profile and Compressor preset must not stretch to the tallest control in their grid row."""
+    page = tab(1180, 1000, "dark")
+    open_advanced(page)
+    heights = page.evaluate("""() => Object.fromEntries([...document.querySelectorAll('#audioPanel .audio-row select')]
+      .filter(n => n.offsetHeight).map(n => [n.id, Math.round(n.getBoundingClientRect().height)]))""")
+    assert heights and max(heights.values()) <= 48, heights
+
+
 def test_eq_bands_sit_on_one_line_each_at_desktop_width(tab):
     """#8303: a band is type, Hz, dB, Q and On in one row; the old stacked layout was 96px or more."""
     page = tab(1180, 1000, "dark")
