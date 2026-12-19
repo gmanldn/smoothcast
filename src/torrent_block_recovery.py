@@ -1,0 +1,108 @@
+"""Hash-verified block recovery and evidence-only bad-peer isolation (#8195).
+
+Pure, I/O-free policy.  Blocks are accepted only if they were requested from
+that peer; a piece is exposed (``verify`` returns bytes) only after its hash
+matches.  A failed piece is re-fetched with the contributing peers rotated out.
+A peer is blamed only on evidence: it was the sole contributor to a failed
+piece, or its block digest differs from the block of a later verified copy.
+Mixed-source failures never ban anyone on their own.
+"""
+from __future__ import annotations
+
+import hashlib
+from typing import Callable, Dict, List, Optional, Set, Tuple
+
+Verifier = Callable[[bytes], bool]
+
+
+class PieceRecovery:
+    def __init__(self, piece_len: int, block_len: int = 16384,
+                 max_attempts: int = 4, max_inflight_bytes: int = 4 << 20,
+                 max_peer_queue: int = 16) -> None:
+        if piece_len <= 0 or block_len <= 0:
+            raise ValueError("lengths must be positive")
+        self.piece_len = piece_len
+        self.block_len = block_len
+        self.max_attempts = max_attempts
+        self.max_inflight_bytes = max_inflight_bytes
+        self.max_peer_queue = max_peer_queue
+        self._pending: Dict[Tuple[str, int], int] = {}  # (peer, block) -> size
+        self._got: Dict[int, Tuple[str, bytes]] = {}  # block -> (peer, data)
+        self._history: Dict[int, Dict[str, str]] = {}  # block -> peer -> digest
+        self._attempts = 0
+        self._tried: Set[str] = set()
+        self.quarantined: Set[str] = set()
+
+    @property
+    def blocks(self) -> int:
+        return -(-self.piece_len // self.block_len)
+
+    def _size(self, block: int) -> int:
+        return min(self.block_len, self.piece_len - block * self.block_len)
+
+    @property
+    def inflight_bytes(self) -> int:
+        return sum(self._pending.values())
+
+    def request(self, peer: str, block: int) -> bool:
+        """Reserve a request; False when bounded, quarantined or redundant."""
+        if peer in self.quarantined or not 0 <= block < self.blocks:
+            return False
+        if block in self._got or any(b == block for _, b in self._pending):
+            return False
+        if sum(1 for p, _ in self._pending if p == peer) >= self.max_peer_queue:
+            return False
+        if self.inflight_bytes + self._size(block) > self.max_inflight_bytes:
+            return False
+        self._pending[(peer, block)] = self._size(block)
+        return True
+
+    def cancel(self, peer: str) -> None:
+        for key in [k for k in self._pending if k[0] == peer]:
+            del self._pending[key]
+
+    def receive(self, peer: str, block: int, data: bytes) -> str:
+        """Return 'ok' or a rejection reason; rejected data is discarded."""
+        if not 0 <= block < self.blocks:
+            return "out-of-range"
+        if (peer, block) not in self._pending:
+            return "unsolicited"
+        if len(data) != self._size(block):
+            del self._pending[(peer, block)]
+            return "bad-length"
+        del self._pending[(peer, block)]
+        self._got[block] = (peer, bytes(data))
+        self._history.setdefault(block, {})[peer] = hashlib.sha256(data).hexdigest()
+        return "ok"
+
+    def complete(self) -> bool:
+        return len(self._got) == self.blocks
+
+    def verify(self, check: Verifier) -> Tuple[str, Optional[bytes]]:
+        """Return ('ok', data), ('retry', None), ('failed', None) or ('incomplete', None)."""
+        if not self.complete():
+            return "incomplete", None
+        data = b"".join(self._got[i][1] for i in range(self.blocks))
+        contributors = {p for p, _ in self._got.values()}
+        if check(data):
+            self._blame_against(self._got)
+            return "ok", data
+        self._attempts += 1
+        self._tried |= contributors
+        if len(contributors) == 1:
+            self.quarantined |= contributors
+        self._got = {}
+        self._pending.clear()
+        return ("failed" if self._attempts >= self.max_attempts else "retry"), None
+
+    def _blame_against(self, good: Dict[int, Tuple[str, bytes]]) -> None:
+        for block, (_, data) in good.items():
+            ref = hashlib.sha256(data).hexdigest()
+            for peer, digest in self._history.get(block, {}).items():
+                if digest != ref:
+                    self.quarantined.add(peer)
+
+    def preferred_peers(self, peers: List[str]) -> List[str]:
+        """Untried peers first, so a refetch differs from the failed mix."""
+        ok = [p for p in peers if p not in self.quarantined]
+        return [p for p in ok if p not in self._tried] + [p for p in ok if p in self._tried]
