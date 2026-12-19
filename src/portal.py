@@ -103,6 +103,7 @@ import portal_route_label
 import portal_routing
 import portal_screens_http
 import portal_external_identify
+import find_lookup
 from portal_external_memory import ConfirmedMatches
 import portal_identify_panel
 import portal_sender_http
@@ -2486,10 +2487,20 @@ class _Handler(BaseHTTPRequestHandler):
                 seed = getattr(self.server, "youtube_metadata_seed", None)
                 if handler_name == "search_youtube" and callable(seed):
                     seed(results)
+                lookup = getattr(self.server, "find_lookup", None)
+                if handler_name == "search_magnets":
+                    verified = getattr(provider, "_read_only_verified", None)
+                    if callable(verified) and verified("curl", getattr(provider, "archive_curl", None)):
+                        def live_identity(name, stopped, deadline):
+                            import external_identify
+                            fetch = portal_external_identify._fetcher(provider, stopped, deadline)
+                            return external_identify.candidates(name, fetch, stopped, limit=50)
+                        lookup = find_lookup.with_live_fallback(lookup, live_identity, cancelled)
                 payload = (link_acquisition.magnet_search_response(
-                               results, body.get("q"), body.get("kind"),
-                               getattr(self.server, "find_lookup", None))
+                               results, body.get("q"), body.get("kind"), lookup)
                            if handler_name == "search_magnets" else {"results": results})
+                if cancelled():
+                    raise link_acquisition.LinkError(403, guest_messages.ACCESS_REMOVED)
                 if handler_name == "search_magnets" and portal_find_watch.available(self.server):
                     payload["watch_available"] = True
                 return self._send(200, payload)

@@ -52,3 +52,38 @@ def test_override_wins():
 def test_magnet_response_carries_classification():
     payload = la.magnet_search_response([], "Black Books", None, lookup_for(SHOW))
     assert payload["classification"]["kind"] == "show"
+
+
+def test_live_metadata_fallback_only_on_exact_cache_miss():
+    from find_lookup import with_live_fallback
+    calls = []
+
+    def live(name, stopped, deadline):
+        assert not stopped()
+        calls.append(name)
+        return [{"kind": "film", "title": name}]
+
+    lookup = with_live_fallback(lookup_for([{"kind": "film", "title": "Other"}]),
+                                live, lambda: False)
+    assert classify("Example Film", lookup)["kind"] == "film"
+    assert calls == ["Example Film"]
+    cached = with_live_fallback(lookup_for(SHOW), live, lambda: False)
+    assert classify("Black Books", cached)["kind"] == "show"
+    assert calls == ["Example Film"]
+
+
+def test_live_identity_preserves_ambiguity_override_and_cancellation():
+    from find_lookup import with_live_fallback
+    calls = []
+
+    def live(name, stopped, deadline):
+        calls.append(name)
+        return [{"kind": "film", "title": name}, {"kind": "series", "title": name}]
+
+    lookup = with_live_fallback(None, live, lambda: False)
+    assert classify("Example", lookup)["kind"] == "unknown"
+    assert classify("Example", lookup, "book")["kind"] == "book"
+    assert calls == ["Example"]
+    assert with_live_fallback(None, live, lambda: True)("Example") == []
+    assert calls == ["Example"]
+    assert classify("Example", lookup_for([{"kind": "book", "title": "Example"}]))["kind"] == "book"
