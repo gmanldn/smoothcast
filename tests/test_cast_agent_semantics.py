@@ -347,9 +347,47 @@ def test_an_older_up_next_revision_never_replaces_a_newer_one(rig):
     sid = rig.play(duration=5.0)
     assert rig.ok("set_up_next", session=sid, up_next=_up_next(5, ("new", 5.0))) == {"revision": 5, "applied": True}
     assert rig.ok("set_up_next", session=sid, up_next=_up_next(4, ("stale", 5.0))) == {"revision": 5, "applied": False}
-    assert rig.ok("set_up_next", session=sid, up_next=_up_next(5, ("same", 5.0))) == {"revision": 5, "applied": True}
+    # An equal revision is immutable; a different queue needs a new revision.
+    assert rig.ok("set_up_next", session=sid, up_next=_up_next(5, ("same", 5.0))) == {"revision": 5, "applied": False}
     rig.run(6)
-    assert rig.status(sid)["item_id"] == "same"
+    assert rig.status(sid)["item_id"] == "new"
+
+
+def test_equal_revision_cannot_restore_consumed_queue_after_reconnect(rig):
+    sid = rig.play(duration=2.0)
+    original = _up_next(7, ("b", 4.0), ("c", 3.0))
+    receipt = rig.ok("set_up_next", session=sid, up_next=original,
+                     expected_generation=1, op_id="original-queue")
+    rig.run(2.5)
+    assert rig.status(sid)["item_id"] == "b"
+    remaining = _up_next(7, ("c", 3.0))
+    assert rig.status(sid)["up_next"] == remaining
+    # Even after the bounded idempotency cache evicts the original receipt,
+    # neither its op-id nor a new op-id can restore the consumed prefix.
+    for i in range(cast_agent.OP_CACHE):
+        rig.ok("set_volume", session=sid, level=0.5, op_id=f"fill-{i}")
+    assert receipt == {"revision": 7, "applied": True}
+    for operation in ("original-queue", "reconnected-controller"):
+        assert rig.ok("set_up_next", session=sid, up_next=original,
+                      expected_generation=2, op_id=operation) == {"revision": 7, "applied": False}
+    assert rig.status(sid)["up_next"] == remaining
+    rig.run(4.0)
+    assert rig.status(sid)["item_id"] == "c"
+    rig.run(4.0)
+    assert rig.status(sid)["ended_reason"] == "up_next_empty"
+    assert [e["data"]["item_id"] for e in rig.events() if e["event"] == "advanced"] == ["b", "c"]
+
+
+def test_only_new_queue_revision_changes_remaining_items(rig):
+    sid = rig.play(duration=2.0)
+    rig.ok("set_up_next", session=sid, up_next=_up_next(7, ("b", 4.0), ("c", 3.0)))
+    rig.run(2.5)
+    assert rig.ok("set_up_next", session=sid, expected_generation=2,
+                  up_next=_up_next(8, ("d", 3.0))) == {"revision": 8, "applied": True}
+    assert rig.ok("set_up_next", session=sid, expected_generation=2,
+                  up_next=_up_next(7, ("c", 3.0))) == {"revision": 8, "applied": False}
+    rig.run(4.0)
+    assert rig.status(sid)["item_id"] == "d"
 
 
 def test_an_up_next_item_with_a_bad_duration_still_plays_with_the_default(rig):
