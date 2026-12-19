@@ -52,6 +52,7 @@ import peer_discovery
 import participant_panel
 import paths
 import portal_room
+import portal_find_watch
 import portal_host_receivers
 import portal_live_poster
 import portal_local_preview
@@ -1865,6 +1866,11 @@ class _Handler(BaseHTTPRequestHandler):
             return
         return self._send(200, {"ok": True, **magnet_sources.settings_snapshot()})
 
+    def _get_tmdb_settings(self) -> None:
+        if not self._authorized("/api/settings/tmdb", "GET") or self._throttle("read"):
+            return
+        return portal_find_watch.read_key(self)
+
     def _post_state_import(self, body: dict) -> None:
         """Host-only watched-state import; dry run unless ``apply`` is true (#2094, #435)."""
         import base64
@@ -1911,6 +1917,7 @@ class _Handler(BaseHTTPRequestHandler):
         "session": lambda self, path: self._get_session(),
         "settings": lambda self, path: self._get_host_settings(),
         "magnet_settings": lambda self, path: self._get_magnet_settings(),
+        "tmdb_settings": lambda self, path: self._get_tmdb_settings(),
         "status": lambda self, path: self._get_status(),
         "pool": lambda self, path: self._pool_read(path),
         "network": lambda self, path: self._pool_read(path),
@@ -2108,7 +2115,7 @@ class _Handler(BaseHTTPRequestHandler):
             portal_cover.route(self, "POST", path)
             return
         if (handler_name in {"login", "action", "profile", "room_rename", "room_access", "survey_prefs", "host_receivers", "settings_update", "state_import",
-                             "link_jobs", "link_jobs_cancel", "link_jobs_retry", "link_jobs_remove", "link_jobs_playback", "magnet_settings_update",
+                             "link_jobs", "link_jobs_cancel", "link_jobs_retry", "link_jobs_remove", "link_jobs_playback", "magnet_settings_update", "find_watch", "tmdb_settings_update",
                              "search_youtube", "search_magnets"}
                 or path.startswith("/api/uploads")) and not self._client_compatible():
             return
@@ -2432,6 +2439,10 @@ class _Handler(BaseHTTPRequestHandler):
             except OSError:
                 return self._error(503, "Could not save magnet discovery settings.")
             return self._send(200, {"ok": True, **magnet_sources.settings_snapshot()})
+        if handler_name == "find_watch":
+            return portal_find_watch.lookup(self, body)
+        if handler_name == "tmdb_settings_update":
+            return portal_find_watch.save_key(self, body)
         if handler_name == "state_import":
             return self._post_state_import(body)
         if handler_name == "settings_update":
@@ -2479,6 +2490,8 @@ class _Handler(BaseHTTPRequestHandler):
                                results, body.get("q"), body.get("kind"),
                                getattr(self.server, "find_lookup", None))
                            if handler_name == "search_magnets" else {"results": results})
+                if handler_name == "search_magnets" and portal_find_watch.available(self.server):
+                    payload["watch_available"] = True
                 return self._send(200, payload)
             except link_acquisition.LinkError as exc:
                 return self._error(exc.status, exc.message)
@@ -3299,7 +3312,8 @@ def _page_template() -> str:
                          .replace("/*TOKENS*/", design_tokens.css() + ui_tokens.web_css())
                          .replace("__SC_SETTINGS_NAV__", settings_catalog.settings_jump_html())
                          .replace("__SC_SETTINGS_CATALOG__", settings_catalog.web_overview_html() + magnet_sources.panel_html()
-                                  + portal_room_access.panel_html() + portal_host_receivers.panel_html())
+                                  + portal_room_access.panel_html() + portal_host_receivers.panel_html()
+                                  + portal_find_watch.panel_html())
                          .replace("__SC_MAGNET_SCRIPT__", magnet_sources.settings_script())
                          .replace("__SC_PEOPLE_ACCESS__", portal_room_access.people_html())
                          .replace("__SC_LIVE_POSTER__", portal_live_poster.panel_html() + portal_toasts.panel_html())
