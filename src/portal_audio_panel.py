@@ -188,7 +188,9 @@ STYLE = r"""<style>
 #audioPanel .audio-eq-band{display:flex;flex-wrap:wrap;gap:var(--sc-space-sm);align-items:center}
 #audioPanel .audio-eq-band label{display:inline-flex;gap:var(--sc-space-sm);align-items:center}
 #audioPanel .audio-eq-band input[type=number]{width:5.5em;min-height:44px}
-#audioPanel .audio-eq-type{min-width:6.5em;min-height:44px;max-width:100%}
+#audioPanel .audio-eq-type{width:auto;flex:0 1 9em;min-width:6.5em;min-height:44px;max-width:100%}
+#audioPanel .audio-eq-band{flex-wrap:nowrap}
+@media (max-width:620px){#audioPanel .audio-eq-band{flex-wrap:wrap}}
 #audioPanel .audio-eq-band .audio-eq-band-label{font-weight:650;font-variant-numeric:tabular-nums}
 </style>"""
 

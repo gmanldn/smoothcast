@@ -534,3 +534,11 @@ def test_master_stays_at_top_right_and_updates_while_scrolling(tab, width, heigh
     assert page.locator("#audioTrackL").get_attribute("aria-valuenow") == "50"
     page.evaluate("renderLevels(null)")
     page.wait_for_function("() => !document.getElementById('audioMeter').classList.contains('live')")
+
+
+def test_eq_bands_sit_on_one_line_each_at_desktop_width(tab):
+    """#8303: a band is type, Hz, dB, Q and On in one row; the old stacked layout was 96px or more."""
+    page = tab(1180, 1000, "dark")
+    heights = page.evaluate("""() => [...document.querySelectorAll('#audioPanel .audio-eq-band:not([hidden])')]
+      .map(row => Math.round(row.getBoundingClientRect().height))""")
+    assert heights and max(heights) <= 70, heights
