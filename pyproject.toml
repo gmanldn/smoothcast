@@ -278,6 +278,7 @@ py-modules = [
     "idle_timers",
     "importers",
     "input_adapter_matrix",
+    "input_url_policy",
     "install_store",
     "ipc_platform",
     "issue_report",
