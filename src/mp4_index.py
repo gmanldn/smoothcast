@@ -9,6 +9,7 @@ Pure; no GTK, process or network dependency.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Callable
 
 MAX_BOXES = 256
 MAX_MOOV_BYTES = 64 * 1024 * 1024
@@ -56,3 +57,60 @@ def plan(boxes: object, file_size: int) -> IndexPlan:
     if position != file_size or moov is None or mdat is None:
         return UNUSABLE
     return IndexPlan("faststart" if moov[0] < mdat else "tail", moov[0], moov[1], mdat)
+
+
+@dataclass(frozen=True)
+class IndexDiscovery:
+    """A candidate moov range or the next header needed; never a playback admission."""
+    state: str  # "index", "need_header", "unusable"
+    offset: int = 0
+    size: int = 0
+
+
+def discover_index(read_verified: Callable[[int, int], bytes | None],
+                   file_size: int) -> IndexDiscovery:
+    """Find moov by bounded top-level header reads, without reading media payloads.
+
+    The reader MUST return exactly the requested verified bytes, or None when
+    unavailable. Offsets are file-relative. An index result identifies a range
+    to acquire and validate, not evidence that the index or media is playable.
+    This also locates the initialisation moov of fragmented MP4 files.
+    """
+    unusable = IndexDiscovery("unusable")
+    if type(file_size) is not int or not 8 <= file_size < 1 << 64:
+        return unusable
+    offset = 0
+    for _ in range(MAX_BOXES):
+        remaining = file_size - offset
+        if remaining < 8:
+            return unusable
+        header = read_verified(offset, 8)
+        if header is None:
+            return IndexDiscovery("need_header", offset, 8)
+        if len(header) != 8:
+            return unusable
+        size = int.from_bytes(header[:4], "big")
+        kind = header[4:8]
+        header_size = 8
+        if size == 1:
+            if remaining < 16:
+                return unusable
+            extended = read_verified(offset + 8, 8)
+            if extended is None:
+                return IndexDiscovery("need_header", offset + 8, 8)
+            if len(extended) != 8:
+                return unusable
+            size = int.from_bytes(extended, "big")
+            header_size = 16
+        elif size == 0:
+            size = remaining
+        if kind == b"uuid":
+            header_size += 16
+        if not header_size <= size <= remaining:
+            return unusable
+        if kind == b"moov":
+            if size > MAX_MOOV_BYTES:
+                return unusable
+            return IndexDiscovery("index", offset, size)
+        offset += size
+    return unusable
