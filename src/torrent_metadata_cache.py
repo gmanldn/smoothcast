@@ -147,7 +147,7 @@ class MetadataCache:
     def _allowed(self, peer: object, key: str) -> bool:
         try:
             ok = isinstance(peer, PeerAuth) and bool(self.gate(peer, key))
-        except Exception:  # a failing policy denies
+        except Exception:  # noqa: BLE001 - a failing policy denies
             ok = False
         if not ok:
             with self._lock:
