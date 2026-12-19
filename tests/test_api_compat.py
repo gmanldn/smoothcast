@@ -81,3 +81,41 @@ def test_cli_exit_codes_and_real_spec_is_self_compatible(tmp_path, capsys):
     doc["paths"].pop("/api/network")
     broken.write_text(json.dumps(doc), encoding="utf-8")
     assert api_compat.main(["x", str(spec), str(broken)]) == 1
+
+
+def _repo(tmp_path, base_doc, head_doc, waivers=None):
+    import subprocess
+
+    def git(*a):
+        subprocess.run(["git", "-C", str(tmp_path), *a], check=True, capture_output=True)
+
+    git("init", "-q")
+    (tmp_path / "docs" / "api").mkdir(parents=True)
+    spec = tmp_path / "docs" / "api" / "openapi.json"
+    spec.write_text(json.dumps(base_doc))
+    git("add", ".")
+    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base")
+    git("tag", "base")
+    spec.write_text(json.dumps(head_doc))
+    if waivers is not None:
+        (tmp_path / "docs" / "api" / "compat-waivers.json").write_text(json.dumps(waivers))
+    return str(tmp_path)
+
+
+def test_base_ref_mode_and_waivers(tmp_path):
+    doc = json.loads(Path("docs/api/openapi.json").read_text())
+    broken = copy.deepcopy(doc)
+    first = sorted(broken["paths"])[0]
+    del broken["paths"][first]
+    repo = _repo(tmp_path, doc, broken)
+    assert api_compat.run_ref("base", None, repo) == 1
+    waiver = [{"kind": "path-removed", "location": first, "reason": "intentional", "ticket": "#1"}]
+    (tmp_path / "docs" / "api" / "compat-waivers.json").write_text(json.dumps(waiver))
+    assert api_compat.run_ref("base", None, repo) == 0
+    (tmp_path / "docs" / "api" / "compat-waivers.json").write_text(json.dumps([{"kind": "path-removed", "location": first}]))
+    assert api_compat.run_ref("base", None, repo) == 2
+
+
+def test_base_ref_missing_spec_is_refused(tmp_path):
+    repo = _repo(tmp_path, {"paths": {}}, {"paths": {}})
+    assert api_compat.run_ref("base", None, repo) == 2
