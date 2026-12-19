@@ -67,3 +67,12 @@ def test_every_tickbox_host_setting_says_why_to_use_it():
 
     assert not [k for k in settings_catalog.HOST_CONTROLS if k not in settings_catalog.SETTING_WHY]
     assert "Why use it:" in settings_catalog.host_controls_html()
+
+
+def test_room_cards_use_the_same_compact_text_buttons_and_inputs():
+    import portal_page_css
+
+    css = portal_page_css.CSS
+    assert "#advancedPanel .preference-map>p{margin:0 0 6px;font-size:.84rem" in css
+    assert "#advancedPanel .preference-map :is(.queue-actions,p)>button{min-height:32px" in css
+    assert '#advancedPanel .preference-map form>input:not([type="checkbox"]){min-height:34px' in css
