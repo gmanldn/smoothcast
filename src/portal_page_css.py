@@ -694,6 +694,15 @@ input[type="file"]::file-selector-button{font:inherit;font-weight:650;min-height
 #hostSettingsControls .setting-tooltip{position:absolute;inset:auto 0 calc(100% + 4px);z-index:20;margin:0;padding:10px var(--sc-space-md);border:1px solid var(--line);border-radius:var(--r-md);background:var(--card);color:var(--text);box-shadow:0 4px 16px var(--shadow);font-size:.84rem;line-height:1.5;white-space:normal;overflow-wrap:anywhere;visibility:hidden;opacity:0;pointer-events:none}
 #hostSettingsControls .host-setting:hover,#hostSettingsControls .host-setting:focus-within{z-index:2}
 #hostSettingsControls .host-setting:hover>.setting-tooltip,#hostSettingsControls .host-setting:focus-within>.setting-tooltip{visibility:visible;opacity:1}
+#settingsYou .host-setting{grid-template-columns:minmax(0,1fr) minmax(0,170px);gap:1px var(--sc-space-md);align-items:center;padding:7px 0;border-top:var(--hair);min-height:44px}
+#settingsYou .host-setting>strong{font-size:.88rem;font-weight:650;line-height:1.3}
+#settingsYou .host-setting:has(>input[type="checkbox"]){grid-template-columns:minmax(0,1fr) auto}
+#settingsYou .host-setting>select,#settingsYou .host-setting>input{grid-column:2;grid-row:1/3;justify-self:end;width:100%;min-height:36px;margin:0;padding:var(--sc-space-xs) var(--sc-space-sm);font-size:.86rem}
+#settingsYou .host-setting>input[type="checkbox"]{width:20px;height:20px;min-height:20px;padding:0;accent-color:var(--accent)}
+#settingsYou .host-setting{position:relative}
+#settingsYou .setting-tooltip{position:absolute;inset:auto 0 calc(100% + 4px);z-index:20;margin:0;padding:10px var(--sc-space-md);border:1px solid var(--line);border-radius:var(--r-md);background:var(--card);color:var(--text);box-shadow:0 4px 16px var(--shadow);font-size:.84rem;line-height:1.5;white-space:normal;overflow-wrap:anywhere;visibility:hidden;opacity:0;pointer-events:none}
+#settingsYou .host-setting:hover,#settingsYou .host-setting:focus-within{z-index:2}
+#settingsYou .host-setting:hover>.setting-tooltip,#settingsYou .host-setting:focus-within>.setting-tooltip{visibility:visible;opacity:1}
 #advancedPanel .preference-catalog{grid-template-columns:minmax(0,1fr);align-items:stretch}
 #advancedPanel .preference-catalog>section{width:100%;box-sizing:border-box;min-width:0}
 #hostSettingsControls>section>section{margin:10px 0;padding:var(--sc-space-md) 14px;border:1px solid var(--line);border-radius:var(--r-md);min-width:0}

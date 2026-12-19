@@ -26,3 +26,13 @@ def test_maintenance_playback_state_loads_when_host_controls_show_not_at_parse_t
 def test_transfer_panel_shares_the_maintenance_row_rules():
     css = portal_page_css.CSS
     assert "#hostMaintenance .host-setting,#hostTransfer .host-setting{display:grid" in css
+
+
+def test_browser_and_room_toggles_are_compact_rows_with_why_tooltips():
+    import portal
+
+    html = portal._page().decode("utf-8")
+    for key in ("lockControls", "keepScreenOn", "reduceMotion", "musicAutogain"):
+        row = html.split(f'<label class="host-setting" for="{key}">', 1)[1].split("</label>", 1)[0]
+        assert f'aria-describedby="{key}Help"' in row and "Why use it:" in row and 'role="tooltip"' in row
+    assert "#settingsYou .host-setting:has(>input[type=\"checkbox\"])" in portal_page_css.CSS
