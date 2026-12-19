@@ -65,6 +65,39 @@ PREFERENCES = (
 )
 
 
+SETTING_WHY: dict[str, str] = {
+    "quality_auto": "you want a sensible quality tier without testing your computer by hand.",
+    "direct": "the film already plays on the TV and you want the fastest, sharpest start.",
+    "keep_streaming": "the cast should carry on after you close this window.",
+    "auto_crop": "films with black bars waste screen space on your TV.",
+    "auto_deinterlace": "old broadcast recordings show combing lines or jagged motion.",
+    "music_autogain": "tracks play at very different volumes back to back.",
+    "eq_bypass": "you want to hear the original sound for a moment without losing your EQ curve.",
+    "external_duration_lookup": "a YouTube cast shows no length or scrubber.",
+    "external_title_duration_lookup": "casts from other apps show no poster, year or length.",
+    "burn_subs": "your TV cannot show separate captions.",
+    "auto_theme": "you want a light screen by day and a dark one at night without switching.",
+    "autonext": "you want an evening to run on without picking the next film.",
+    "loop": "you want one film or song to repeat, such as background video.",
+    "loop_all": "you want the whole queue to start again when it ends.",
+    "auto_shutdown": "SmoothCast should close itself once the last film ends.",
+    "notifications": "you want a record of finished, failed or offline events to look back on.",
+    "show_cover_art": "you want album art on the Live pane and the TV.",
+    "portal_screens": "phones and TVs in the house should act as screens or speakers.",
+    "house_pin_enabled": "people you do not trust share your Wi-Fi.",
+    "portal_link_youtube": "you want to add authorised YouTube links from the browser.",
+    "portal_link_magnet": "you want to add authorised public torrents from the browser.",
+    "mesh_remote_acquisition": "another computer in your mesh is better placed to fetch the file.",
+    "mesh_accept_acquisition": "you want trusted peers to use this computer for downloads.",
+    "idle_join_slate": "guests need an easy way to join the room from the TV.",
+    "check_release_updates": "you want to hear about new versions without checking.",
+    "release_check_verify": "you only want signed updates to be offered.",
+    "auto_update_installed": "this computer should stay current without you running updates.",
+    "lower_ffmpeg_priority": "converting video makes the computer sluggish.",
+    "jank_watchdog": "you are chasing a stall and want it recorded for a diagnostics bundle.",
+}
+
+
 def group_description(page: str, group: str) -> str:
     """Return the single shared description used by GTK and web Preferences."""
     for page_name, groups in PREFERENCES:
@@ -946,6 +979,8 @@ def host_controls_html() -> str:
         reason = ADVANCED_SETTING_REASONS.get(key)
         advanced = ' <small class="setting-advanced">Advanced</small>' if reason else ""
         explanation = f'{descriptor["description"]} {default_text}. {descriptor["apply_timing"]}'
+        if key in SETTING_WHY:
+            explanation += " Why use it: " + SETTING_WHY[key]
         if reason:
             explanation += " When to change: " + reason
         field_html = (
