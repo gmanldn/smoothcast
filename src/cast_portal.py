@@ -97,6 +97,11 @@ class PortalController:
                                          preferred_port=settings.PortalSettings.from_config(w.cfg).port,
                                          link_sources=tuple(kind for kind in ("youtube", "magnet")
                                                             if w.cfg.get("portal_link_" + kind) is True))
+            provider = getattr(w._portal.server, "link_readiness_provider", None)
+            if provider is not None:
+                import link_playback_feed
+                provider.playback_state = link_playback_feed.PlaybackFeed(
+                    lambda: getattr(w, "_stream_watchdog", None))
         except (OSError, portal.PortalError):
             retry.failed()
             self._close_kept_uploads()
