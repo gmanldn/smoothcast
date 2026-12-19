@@ -1481,6 +1481,9 @@ class _Job:
     ended_at: float = 0.0
     playable: int = 0      # contiguous bytes from the start that are verified (torrents)
     tail_ready: bool = False
+    catalogue_size: int | None = None  # advisory search metadata, not transfer total
+    search_seeds: int | None = None
+    search_seeds_at: float | None = None
     error: str = ""
     # Verified retained media (#590): byte size and SHA-256 taken before the first
     # queue dispatch. The file is found again by content, never by a stored name.
@@ -1863,6 +1866,22 @@ class LinkJobs:
                 if value == expired.id:
                     self._requests.pop(key)
         job = _Job(secrets.token_hex(12), owner, request, source, title=source.label)
+        if source.kind == "magnet":
+            # Advisory display facts only: never trust them for worker admission,
+            # file selection, progress denominators or playback eligibility.
+            row = _MAGNET_CACHE.lookup(source.identity)
+            if row:
+                title = _search_label(row.get("title"), 120)
+                title = re.sub(re.escape(source.identity), "[source]", title, flags=re.I)
+                job.title = title or source.label
+                size = row.get("size")
+                if type(size) is int and 0 < size <= MAX_BYTES:
+                    job.catalogue_size = size
+                seeds, at = row.get("seeders"), row.get("seeders_observed_at")
+                if (row.get("seed_provenance") == "observed"
+                        and type(seeds) is int and 0 <= seeds <= 2**31 - 1
+                        and type(at) in (int, float) and 0 < at <= time.time()):
+                    job.search_seeds, job.search_seeds_at = seeds, at
         if retained is not None:  # deliberate re-queue: no second download (#590)
             job.size, job.digest = retained.size, retained.digest
             job.home = retained.home or retained.id
@@ -2113,6 +2132,8 @@ class LinkJobs:
                      "elapsed": (None if j.stage in TERMINAL and not j.ended_at
                                  else round((j.ended_at or time.monotonic()) - j.started_at, 1)),
                      "playable": j.playable, "tail_ready": j.tail_ready,
+                     "catalogue_size": j.catalogue_size, "search_seeds": j.search_seeds,
+                     "search_seeds_at": j.search_seeds_at,
                      "executor": "room host", "interrupted": j.interrupted and j.stage == "cancelled",
                      "cancelling": j.cancel.is_set() and j.stage not in TERMINAL,
                      "can_cancel": adopter and bool(j.owner) and j.owner == owner and j.stage not in TERMINAL | {"queueing"},
