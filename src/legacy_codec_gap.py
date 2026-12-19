@@ -113,3 +113,29 @@ def report(codecs_listing: str, demuxers_listing: str) -> dict | None:
     return {"total": len(rows), "missing": [f"{r.kind}:{r.name}" for r in gaps(rows)],
             "alias": [f"{r.kind}:{r.name}" for r in rows if r.status == ALIAS],
             "out_of_scope": list(OUT_OF_SCOPE_FFMPEG)}
+
+
+def check(which, run=None):
+    """Doctor result: advertised legacy/specialist coverage, never a playback claim."""
+    import subprocess
+    from doctor_contract import PASS, WARN, Result
+    run = run or subprocess.run
+    name, unavailable = "legacy_formats", "FFmpeg legacy format inventory unavailable"
+    exe = which("ffmpeg")
+    if not exe:
+        return Result(name, WARN, unavailable)
+    try:
+        out = [run([exe, "-hide_banner", flag], capture_output=True, text=True,
+                   errors="replace", timeout=5) for flag in ("-codecs", "-demuxers")]
+    except (OSError, subprocess.SubprocessError):
+        return Result(name, WARN, unavailable)
+    if any(o.returncode != 0 for o in out):
+        return Result(name, WARN, unavailable)
+    rep = report(out[0].stdout, out[1].stdout)
+    if rep is None:
+        return Result(name, WARN, unavailable)
+    if rep["missing"]:
+        return Result(name, WARN, "Legacy formats not advertised: " + ", ".join(rep["missing"]),
+                      "Use a full FFmpeg build; VLC opens these. Playback is not verified.")
+    return Result(name, PASS, f"{rep['total']} legacy/specialist formats advertised; "
+                  "playback not verified")
