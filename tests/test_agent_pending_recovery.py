@@ -91,3 +91,48 @@ def test_recovery_rechecks_under_claim_and_never_creates_worktree(monkeypatch, p
     args.recovery_expected = (100, "sc/issue-1-a")
     assert agent._start_ticket(args, 1) == 3
     assert events == ["claim", "resume", "live", "release"]
+
+
+def test_ordinary_start_prefers_coordinator_conflict_over_new_work(monkeypatch):
+    request = agent.agent_repair.Request(100, "a" * 40, ("src/a.py",))
+    expected = (100, "sc/issue-42-repair")
+    monkeypatch.setattr(agent, "git", lambda *a, **k: "")
+    monkeypatch.setattr(agent, "sync_owner_quietly", lambda: None)
+    monkeypatch.setattr(agent, "live_claims_for_cap", lambda: [])
+    monkeypatch.setattr(agent, "cap_refusal", lambda *a, **k: "")
+    monkeypatch.setattr(agent, "conflict_requests", lambda: {100: request})
+    monkeypatch.setattr(agent, "open_ticket_prs", lambda: {42: [expected]})
+    monkeypatch.setattr(agent, "pending_recovery_candidates",
+                        lambda pending, *, repairs: [(42, expected)])
+    monkeypatch.setattr(agent, "ranked_candidates", lambda _: pytest.fail("new work ranked first"))
+
+    def start(args, number):
+        assert number == 42 and args.recovery_expected == expected
+        assert args.conflict_repair == request and args.files == "src/a.py"
+        return 0
+
+    monkeypatch.setattr(agent, "_start_ticket", start)
+    assert agent.cmd_start(agent.build_parser().parse_args(["start", "--worker-slot", "1"])) == 0
+
+
+def test_conflict_dispatch_only_falls_back_after_definite_contention(monkeypatch):
+    request = agent.agent_repair.Request(100, "a" * 40, ("src/a.py",))
+    expected = (100, "sc/issue-42-repair")
+    monkeypatch.setattr(agent, "conflict_requests", lambda: {100: request})
+    monkeypatch.setattr(agent, "open_ticket_prs", lambda: {42: [expected]})
+    monkeypatch.setattr(agent, "pending_recovery_candidates",
+                        lambda pending, *, repairs: [(42, expected)])
+
+    def refused(args, number):
+        args.retry_selection = True
+        return 3
+
+    monkeypatch.setattr(agent, "_start_ticket", refused)
+    assert agent.start_conflict_repair(agent.build_parser().parse_args(["start"])) is None
+
+    def uncertain(args, number):
+        args.retry_selection = False
+        return 3
+
+    monkeypatch.setattr(agent, "_start_ticket", uncertain)
+    assert agent.start_conflict_repair(agent.build_parser().parse_args(["start"])) == 3
