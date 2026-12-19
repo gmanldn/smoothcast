@@ -152,6 +152,12 @@ def default_upload_root() -> Path:
     return selected / "portal-uploads" if selected is not None else default
 
 
+# Closed telemetry vocabulary for early-cast admission (#7784): never media identifiers.
+EARLY_CAST_REASONS = frozenset({
+    "front_index_ready", "awaiting_range_channel", "tail_index_admitted", "no_range_session",
+    "map_invalid", "no_front_index", "receiver_declined"})
+
+
 @dataclass
 class _Upload:
     upload_id: str
@@ -184,7 +190,7 @@ class _Upload:
     # Validated browser box map (#7784); mp4_index.UNUSABLE when absent or invalid.
     index_plan: mp4_index.IndexPlan = mp4_index.UNUSABLE
     tail_index: bool = False
-    # Fixed vocabulary, never media identifiers (#7784): tail_index_admitted | no_range_session | map_invalid.
+    # Fixed vocabulary, never media identifiers (#7784): see EARLY_CAST_REASONS.
     early_cast_reason: str = ""
     index_wait_started: float = 0.0
     keep_partial: bool = False
@@ -1308,6 +1314,8 @@ class UploadManager:
                                    else upload.queue_only), "queue_reason": upload.queue_reason,
                     "ready_to_cast": upload.early_cast in {"requested", "active"},
                     "early_cast_state": upload.early_cast,
+                    "early_cast_reason": (upload.early_cast_reason
+                                          if upload.early_cast_reason in EARLY_CAST_REASONS else ""),
                     "receipt_saved": upload.receipt_saved,
                     "dispatch_state": ("stored" if upload.storage_only and upload.receipt_saved else
                                        "accepted" if upload.cast_submitted else
@@ -1427,8 +1435,11 @@ class UploadManager:
                 upload.early_cast = "idle"
             elif upload.early_cast == "requested":
                 upload.early_cast = "active" if accepted else "declined"
+                if not accepted:
+                    upload.early_cast_reason = "receiver_declined"
             elif upload.early_cast == "active" and not accepted:
                 upload.early_cast = "declined"
+                upload.early_cast_reason = "receiver_declined"
 
     @update_admission.shared.wrap(_update_draining)
     def append(self, owner: str, upload_id: str, content_range: str,
@@ -1536,7 +1547,8 @@ class UploadManager:
                     "queue_only": upload.queue_only, "queue_reason": upload.queue_reason,
                     "ready_to_cast": ready,
                     "early_cast_state": upload.early_cast,
-                    "early_cast_reason": upload.early_cast_reason,
+                    "early_cast_reason": (upload.early_cast_reason
+                                          if upload.early_cast_reason in EARLY_CAST_REASONS else ""),
                     "tail_index": upload.tail_index,
                     "cast_path": str(upload.partial_path) if ready else None,
                     "client": upload.client}
@@ -1584,6 +1596,8 @@ class UploadManager:
             if (upload.suffix in _INDEXED_SUFFIXES and not upload.index_plan.needs_tail_fetch
                     and _mp4_tail_index_layout(upload.partial_path) is not None):
                 upload.early_cast_reason = "map_invalid"
+            else:
+                upload.early_cast_reason = "no_front_index"
             return False
         if not self._publish_early_source(upload):
             return False
@@ -1591,9 +1605,11 @@ class UploadManager:
             # The index is after the media data: hold dispatch until the uploader's
             # browser range channel is serving, else fall back to the full copy.
             upload.early_cast = "awaiting_index"
+            upload.early_cast_reason = "awaiting_range_channel"
             upload.index_wait_started = self._clock()
             return False
         upload.early_cast = "requested"
+        upload.early_cast_reason = "front_index_ready"
         upload.keep_partial = True
         return True
 
