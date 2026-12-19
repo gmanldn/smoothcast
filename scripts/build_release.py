@@ -121,7 +121,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="Only verify build dependencies")
     parser.add_argument("--debian", action="store_true", help="Build a native amd64 .deb package")
-    parser.add_argument("--debian-target", choices=("debian-13", "ubuntu-24.04"),
+    parser.add_argument("--debian-target", choices=("debian-13", "ubuntu-24.04", "ubuntu-26.04"),
                         help="Explicit native build target (default: Debian 13)")
     parser.add_argument(
         "--debian-dependencies",
@@ -159,7 +159,7 @@ def main(argv: list[str] | None = None) -> int:
             build()
         else:
             print("Native PyInstaller build prerequisites are available.")
-    except (BuildError, subprocess.CalledProcessError, OSError) as exc:
+    except (BuildError, subprocess.CalledProcessError, OSError, ValueError) as exc:
         print(f"Packaging failed: {exc}", file=sys.stderr)
         return 1
     return 0

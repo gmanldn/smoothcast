@@ -15,7 +15,8 @@ import subprocess
 import tempfile
 
 
-BUILD_TARGETS = {"debian-13": ("debian", "13"), "ubuntu-24.04": ("ubuntu", "24.04")}
+BUILD_TARGETS = {"debian-13": ("debian", "13"), "ubuntu-24.04": ("ubuntu", "24.04"),
+                 "ubuntu-26.04": ("ubuntu", "26.04")}
 
 
 def validate_build_target(target: str, release_text: str, architecture: str) -> None:

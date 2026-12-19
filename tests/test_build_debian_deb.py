@@ -12,14 +12,17 @@ from scripts.ci.build_debian_deb import build, validate_build_target
 
 _OS_RELEASE = Path("/etc/os-release")
 _OS_TEXT = _OS_RELEASE.read_text(encoding="utf-8") if _OS_RELEASE.is_file() else ""
-_TARGET = "ubuntu-24.04" if "ID=ubuntu" in _OS_TEXT.splitlines() else "debian-13"
+_TARGET = ("ubuntu-26.04" if 'VERSION_ID="26.04"' in _OS_TEXT.splitlines()
+           else "ubuntu-24.04") if "ID=ubuntu" in _OS_TEXT.splitlines() else "debian-13"
 
 pytestmark = pytest.mark.skipif(
     platform.machine() not in {"x86_64", "AMD64"}
     or not shutil.which("dpkg-deb")
     or not (("ID=debian" in _OS_TEXT.splitlines() and 'VERSION_ID="13"' in _OS_TEXT.splitlines())
-            or ("ID=ubuntu" in _OS_TEXT.splitlines() and 'VERSION_ID="24.04"' in _OS_TEXT.splitlines())),
-    reason="native Debian 13 or Ubuntu 24.04 packaging fixture",
+            or ("ID=ubuntu" in _OS_TEXT.splitlines()
+                and any(f'VERSION_ID="{version}"' in _OS_TEXT.splitlines()
+                        for version in ("24.04", "26.04")))),
+    reason="native Debian 13 or supported Ubuntu LTS packaging fixture",
 )
 
 
