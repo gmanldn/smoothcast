@@ -48,3 +48,13 @@ def test_effectively_dead_peer_is_routed_around_by_duplicates():
     assert base["complete_s"] >= 3600.0
     assert cand["complete_s"] < 5.0
     assert cand["rebuffers"] == 0 or cand["rebuffers"] < base["rebuffers"]
+
+
+def test_aria2_sequential_baseline_recorded_and_beaten():
+    r = report(Swarm())
+    a = r["aria2"]
+    assert a["duplicate_bytes"] == 0
+    assert a["first_byte_s"] == 0.2
+    assert r["candidate"]["complete_s"] < a["complete_s"]
+    assert a["candidate_duplicate_bytes"] == 0
+    assert r["failures"] == []
