@@ -60,7 +60,7 @@ STYLE = r"""
 #mediaPanel .media-item button,#mediaPanel .media-ask button{min-height:44px;min-width:44px;padding:6px 8px;font-size:.78rem;max-width:100%;white-space:normal;overflow-wrap:anywhere}
 #mediaPanel .media-item.away{background:transparent}
 #mediaPanel .media-item.away .media-glyph{background:var(--tint);color:var(--dim)}
-#mediaPanel .media-item.back{border-left:2px solid var(--accent)}
+#mediaPanel .media-item.back{box-shadow:inset 2px 0 var(--accent)}
 #mediaPanel .media-label{display:none}
 @media(max-width:850px){
 #mediaPanel .media-columns{display:none}
