@@ -69,7 +69,7 @@ def _group(page, name: str):
 
 def _search(ann: Guest) -> None:
     ann.page.locator("#magnetSearch").click()
-    ann.page.locator("#magnetSearchStatus").filter(has_text="compatible open torrents").wait_for(timeout=8000)
+    ann.page.locator("#magnetSearchStatus").filter(has_text="catalogue matches").wait_for(timeout=8000)
 
 
 def test_find_torrent_groups_work_by_keyboard_on_a_320px_phone():
