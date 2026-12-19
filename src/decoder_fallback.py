@@ -17,6 +17,14 @@ UNRESOLVED = "unresolved"
 FIDELITY = {"direct": "lossless", "remux": "lossless",
             "selective": "partial re-encode", "transcode": "full re-encode",
             UNRESOLVED: "none"}
+# User-visible explanation shown when a rung is chosen (what changes, if anything).
+REASONS = {
+    "direct": "Playing the original file unchanged.",
+    "remux": "Repackaging into a compatible container; audio and video are not re-encoded.",
+    "selective": "Re-encoding only the streams the target cannot decode; the rest are copied.",
+    "transcode": "Re-encoding the whole stream; quality may be reduced.",
+    UNRESOLVED: "No automatic option can play this; it is recorded as an unresolved gap.",
+}
 
 
 @dataclass(frozen=True)
@@ -25,6 +33,7 @@ class FallbackStep:
     fidelity: str
     skipped: tuple     # ((rung, reason), ...) rungs passed over
     note: str
+    reason: str = ""   # user-visible, per rung
 
 
 def next_step(failed: Iterable[str], *, unavailable: Mapping[str, str] | None = None,
@@ -47,6 +56,6 @@ def next_step(failed: Iterable[str], *, unavailable: Mapping[str, str] | None = 
             skipped.append((rung, blocked[rung]))
             continue
         return FallbackStep(rung, FIDELITY[rung], tuple(skipped),
-                            f"Trying {rung} after {len(done)} failed attempt(s).")
+                            f"Trying {rung} after {len(done)} failed attempt(s).", REASONS[rung])
     return FallbackStep(UNRESOLVED, FIDELITY[UNRESOLVED], tuple(skipped),
-                        "Every permitted rung failed or was unavailable; recorded as an unresolved gap.")
+                        "Every permitted rung failed or was unavailable; recorded as an unresolved gap.", REASONS[UNRESOLVED])
