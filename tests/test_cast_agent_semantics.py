@@ -964,3 +964,39 @@ def test_generation_fence_survives_autonomous_advance_and_exact_replay(rig):
     assert rig.status(sid)["state"] == "playing"
     assert rig.status(sid)["generation"] == 3
     assert rig.calls(sid) == ["load", "load", "pause", "load"]
+
+@pytest.mark.parametrize("stale", [False, True])
+def test_subscription_ack_and_backlog_leave_owner_free_and_preserve_live_boundary(rig, monkeypatch, stale):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    sid = rig.play()
+    if stale:
+        for _ in range(proto.EVENT_RING + 1):
+            rig.agent.emit("paused", {"session": sid})
+    seq = rig.agent.seq
+    expected = [] if stale else rig.events()
+    sent = []
+    conn = Mock()
+    conn.recv.return_value = b""
+    stop = Mock()
+    stop.is_set.return_value = False
+    monkeypatch.setattr(cast_agent.select, "select", lambda *_: ([conn], [], []))
+
+    def send(sock, message):
+        assert sock is conn and not rig.agent.lock._is_owned()
+        sent.append(message)
+        if len(sent) == 1:
+            assert message == proto.ok({"seq": seq}, 9)
+            # Model playback progressing while the socket is slow. The live
+            # event must be queued after the captured backlog, never lost.
+            rig.ok("pause", session=sid)
+
+    server = SimpleNamespace(agent=rig.agent, _stop=stop, _send=send)
+    cast_agent.AgentServer._subscribe(server, conn, 0, 9)
+    prefix = [proto.event("resync", seq)] if stale else expected
+    assert sent[1:-1] == prefix
+    assert sent[-1] == proto.event("paused", seq + 1, {"session": sid})
+    assert rig.status(sid)["state"] == "paused"
+    assert rig.calls(sid) == ["load", "pause"]
+    assert not rig.agent.subscribers
