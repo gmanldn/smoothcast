@@ -396,7 +396,7 @@ def test_every_setting_sits_in_one_named_card_with_a_takes_effect_badge(monkeypa
 
 
 @pytest.mark.unit
-def test_master_is_a_single_labelled_meter_with_no_bus_b_and_dj_ballistics():
+def test_master_a_is_labelled_and_bus_b_is_honestly_unavailable_not_a_copy():
     """One real output stream: there is no Master B, and the meter rises fast, falls slowly, holds peaks."""
     html = PANEL
     assert 'id="audioMeterLabel">Master A<' in html and ">PEAK</span>" in html
