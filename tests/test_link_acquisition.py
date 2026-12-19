@@ -1604,3 +1604,43 @@ def test_retained_catalogue_preserves_provider_failure_warning(monkeypatch):
         cached=lambda text, p: [retained])
     assert results == [retained]
     assert results.unavailable_sources == ("archive",)
+
+
+def test_archive_title_identity_beats_popular_incidental_mentions():
+    licence = "https://creativecommons.org/licenses/by/4.0/"
+    rows = [
+        {"identifier": "context", "title": "A popular documentary",
+         "description": "Open Orchestra", "downloads": 999999},
+        {"identifier": "partial", "title": "Orchestra history",
+         "subject": "Open", "downloads": 99999},
+        {"identifier": "typo", "title": "Open Orchesta live", "downloads": 8000},
+        {"identifier": "tokens", "title": "Orchestra performing Open", "downloads": 7000},
+        {"identifier": "edition", "title": "Open Orchestra 2026 recording", "downloads": 1},
+        {"identifier": "exact", "title": "Open Orchestra", "downloads": 0},
+        {"identifier": "unlicensed", "title": "Open Orchestra", "downloads": 1000000},
+    ]
+    for row in rows[:-1]:
+        row["licenseurl"] = licence
+    results = acquisition.archive_candidates(
+        json.dumps({"response": {"docs": rows}}).encode(), "Open Orchestra")
+    assert [row["archive_id"] for row in results] == [
+        "exact", "edition", "tokens", "typo", "partial", "context",
+    ]
+
+
+def test_archive_title_variants_survive_bounded_candidate_budget():
+    licence = "https://creativecommons.org/licenses/by/4.0/"
+    rows = [
+        {"identifier": f"context-{n:02d}", "title": "Concert discussion",
+         "creator": "Open Orchestra", "downloads": 1000, "licenseurl": licence}
+        for n in range(acquisition.ARCHIVE_CANDIDATE_LIMIT + 2)
+    ]
+    rows.append({"identifier": "variant", "title": "Open Orchestra rehearsal",
+                 "downloads": 0, "licenseurl": licence})
+    results = acquisition.archive_candidates(
+        json.dumps({"response": {"docs": rows}}).encode(), "Open Orchestra")
+    assert len(results) == acquisition.ARCHIVE_CANDIDATE_LIMIT
+    assert results[0]["archive_id"] == "variant"
+    assert [row["archive_id"] for row in results[1:]] == [
+        f"context-{n:02d}" for n in range(acquisition.ARCHIVE_CANDIDATE_LIMIT - 1)
+    ]

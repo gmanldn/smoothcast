@@ -503,18 +503,31 @@ def archive_candidates(raw: bytes, query: str) -> list[dict]:
         overlap = find_query.count_matches(terms, title_terms | context_terms)
         if overlap < _needed_terms(len(terms)):
             continue
-        exact = int(bool(phrase) and title_phrase == phrase)
         title_overlap = find_query.count_matches(terms, title_terms)
+        exact_title_hits = len(terms & title_terms)
+        # Select the best title candidates before spending the bounded torrent
+        # metadata budget. Context-only hits remain useful for artist/subject
+        # searches, but must not displace a matching title or edition.
+        if phrase and title_phrase == phrase:
+            title_rank = 4
+        elif phrase and f" {phrase} " in f" {title_phrase} ":
+            title_rank = 3
+        elif title_overlap == len(terms):
+            title_rank = 2
+        elif title_overlap:
+            title_rank = 1
+        else:
+            title_rank = 0
         kind = {"movies": "film", "audio": "music"}.get(_archive_field(row.get("mediatype"), 16), "unknown")
         downloads = row.get("downloads")
         downloads = downloads if type(downloads) is int and 0 <= downloads <= 10**12 else 0
         seen.add(ident)
-        found.append((exact, overlap, title_overlap, downloads, ident, {
+        found.append((title_rank, exact_title_hits, title_overlap, overlap, downloads, ident, {
             "archive_id": ident, "title": title, "license": license_url,
             "downloads": downloads, "creator": creator, "kind": kind,
         }))
-    found.sort(key=lambda item: (-item[0], -item[1], -item[2], -item[3], item[4]))
-    return [item[5] for item in found[:ARCHIVE_CANDIDATE_LIMIT]]
+    found.sort(key=lambda item: (-item[0], -item[1], -item[2], -item[3], -item[4], item[5]))
+    return [item[6] for item in found[:ARCHIVE_CANDIDATE_LIMIT]]
 
 
 def archive_torrent_result(candidate: dict, data: bytes) -> dict:
