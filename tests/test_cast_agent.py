@@ -567,3 +567,51 @@ def test_receiver_port_refuses_delayed_stop_after_external_generation_change(age
         assert status["receiver_calls"] == ["load", "load"]
     finally:
         inspector.close()
+
+
+def test_cast_worker_reservation_survives_abrupt_process_exit(tmp_path):
+    import media_worker_reservation as reservations
+
+    target = "12345678123442348234123456789abc"
+    root = tmp_path / "reservations"
+    env = dict(os.environ, PYTHONPATH=str(ROOT / "src"))
+    code = (
+        "import os, sys; from pathlib import Path; "
+        "from media_worker_reservation import reserve_cast_target; "
+        "claim = reserve_cast_target(sys.argv[1], root=Path(sys.argv[2])); "
+        "print(claim.receipt.worker, flush=True); os._exit(0)"
+    )
+    result = subprocess.run([sys.executable, "-c", code, target, str(root)],
+                            env=env, check=True, capture_output=True, text=True, timeout=15)
+    worker = result.stdout.strip().splitlines()[-1]
+    assert len(worker) == 32
+    record = root / ("cast-" + target + ".json")
+    before = record.read_bytes()
+    assert json.loads(before)["worker"] == worker
+    with pytest.raises(reservations.TargetReserved):
+        reservations.reserve_cast_target(target, root=root)
+    assert record.read_bytes() == before
+    other = reservations.reserve_cast_target("22345678123442348234123456789abc", root=root)
+    assert other.retire_after_verified_idle(lambda _: True)
+
+
+def test_concurrent_cast_reservations_have_one_winner(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    import media_worker_reservation as reservations
+
+    root = tmp_path / "reservations"
+    target = "12345678123442348234123456789abc"
+    barrier = Barrier(8)
+
+    def claim(_):
+        barrier.wait(timeout=5)
+        try:
+            return reservations.reserve_cast_target(target, root=root)
+        except reservations.TargetReserved:
+            return None
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        winners = [result for result in pool.map(claim, range(8)) if result is not None]
+    assert len(winners) == 1
+    assert winners[0].retire_after_verified_idle(lambda _: True)
