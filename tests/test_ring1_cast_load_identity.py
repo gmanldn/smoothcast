@@ -951,3 +951,28 @@ def test_cast_reservation_never_retires_corrupt_or_replaced_receipt(tmp_path):
     with pytest.raises(reservations.TargetReserved):
         reservations.reserve_cast_target(target, root=root)
     assert record.read_bytes() == b"corrupt"
+
+
+def test_real_scoped_port_requires_exact_reservation_and_only_one_port(tmp_path, monkeypatch):
+    import cast_receiver_port as engine
+    import media_worker_reservation as reservations
+    import paths
+
+    claim = reservations.reserve_cast_target("12345678123442348234123456789abc",
+                                             root=tmp_path / "reservations")
+    monkeypatch.setenv(paths.MEDIA_WORKER_ENV, claim.receipt.worker)
+    monkeypatch.setattr(engine.streamer, "_MEDIA_WORKER", claim.receipt.worker)
+    monkeypatch.setattr(engine.streamer, "ROOT", paths.hls_cache_dir())
+    monkeypatch.setattr(engine, "_scoped_port_created", False)
+    with pytest.raises(PermissionError, match="exact current reservation"):
+        engine.CastReceiverPort("127.0.0.1:8009")
+    monkeypatch.setattr(engine.streamer, "_MEDIA_WORKER", "b" * 32)
+    with pytest.raises(PermissionError, match="exact current reservation"):
+        engine.CastReceiverPort("127.0.0.1:8009", reservation=claim)
+    monkeypatch.setattr(engine.streamer, "_MEDIA_WORKER", claim.receipt.worker)
+    port = engine.CastReceiverPort("127.0.0.1:8009", reservation=claim)
+    with pytest.raises(PermissionError, match="already owns"):
+        engine.CastReceiverPort("127.0.0.1:8009", reservation=claim)
+    assert claim.retire_after_verified_idle(lambda _: True)
+    with pytest.raises(PermissionError, match="reservation changed"):
+        port._require_reserved_target()
