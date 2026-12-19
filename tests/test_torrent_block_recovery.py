@@ -155,3 +155,15 @@ def test_verified_container_duration_recover_hook_default_unchanged():
     assert la.verified_container_duration(
         m, lambda s, c: b"q" * c, recover=lambda *a: calls.append(a) or piece) is None
     assert calls == [(0, 100, hashlib.sha1(piece).digest())]
+
+
+def test_verified_container_duration_survives_a_raising_recover_hook():
+    from pathlib import Path
+    from src import link_acquisition as la
+    piece = b"z" * 100
+    m = la.TorrentMedia(b"", Path("a.mp4"), 0, 100, 0, 100, 100, hashlib.sha1(piece).digest())
+
+    def boom(*_args):
+        raise OSError("peer fetch failed")
+
+    assert la.verified_container_duration(m, lambda s, c: b"q" * c, recover=boom) is None
