@@ -338,7 +338,7 @@ def inspect_torrent(data: bytes, identity: str) -> TorrentMedia:
         raise LinkError(422, "Torrent metadata is invalid, unsafe or unsupported.") from None
 
 
-def verified_container_duration(media: TorrentMedia, read_at, *, budget=32 * 1024**2) -> float | None:
+def verified_container_duration(media: TorrentMedia, read_at, *, budget=32 * 1024**2, recover=None) -> float | None:
     """Probe only independently hash-verified bytes; bound reads and temporary memory.
 
     Shared pieces extending outside the selected file are not readable here.
@@ -368,9 +368,13 @@ def verified_container_duration(media: TorrentMedia, read_at, *, budget=32 * 102
                     return None
                 spent += count
                 data = read_at(start, count)
+                expected = hashes[piece * 20:(piece + 1) * 20]
                 if (not isinstance(data, bytes) or len(data) != count
-                        or hashlib.sha1(data).digest() != hashes[piece * 20:(piece + 1) * 20]):
-                    return None
+                        or hashlib.sha1(data).digest() != expected):
+                    # Optional #8195 hook: re-request from other peers, hash-verified.
+                    data = recover(piece, count, expected) if recover else None
+                    if not isinstance(data, bytes) or len(data) != count or hashlib.sha1(data).digest() != expected:
+                        return None
                 cache[piece] = data
             lo, hi = max(pos, start) - start, min(pos + size, start + count) - start
             result.extend(cache[piece][lo:hi])
