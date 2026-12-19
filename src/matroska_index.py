@@ -113,7 +113,7 @@ def segment_duration(read_verified, file_size: int) -> float | None:
         else:
             return None
 
-        visited = set()
+        visited: set[int] = set()
 
         def seek_info(start, stop):
             for kind, body, entry_end in children(start, stop):

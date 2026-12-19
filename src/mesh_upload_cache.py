@@ -138,7 +138,10 @@ def note_outcome(server, upload_id: object, outcome: str) -> None:
 def row_note(server, upload_id: object) -> str:
     """Plain-words Media pane note for an upload that was not cached, or ''."""
     notes = getattr(server, "mesh_cache_notes", None)
-    return _NOTES.get(notes.get(upload_id), "") if isinstance(notes, dict) else ""
+    if not isinstance(notes, dict):
+        return ""
+    outcome = notes.get(upload_id)
+    return _NOTES.get(outcome, "") if isinstance(outcome, str) else ""
 
 
 def key_of(path: object) -> str | None:
