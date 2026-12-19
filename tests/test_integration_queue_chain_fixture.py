@@ -128,3 +128,56 @@ def test_source_merge_base_refuses_malformed_identity(monkeypatch, raw):
     monkeypatch.setattr(q, "git", git)
     with pytest.raises(q.Refused, match="immutable SHA"):
         q.source_merge_base("a" * 40, "b" * 40)
+
+
+def test_divergent_exact_duplicate_source_is_proven_without_patch(fixture):
+    root, source, _ = fixture
+    _git(".", "checkout", "-q", "develop")
+    Path("a.py").write_text("a = 1\n")
+    Path("b.py").write_text("b = 2\n")
+    _git(".", "commit", "-qam", "independent equivalent delivery and unrelated work")
+    base = _git(".", "rev-parse", "HEAD")
+    assert q.equivalent_source_delta(root, base, source)
+    with pytest.raises(q.EquivalentSource, match="exact nonempty source object delta"):
+        q.prepare(base, source, "sc/issue-1-a")
+
+
+def test_modified_or_reverted_path_is_not_duplicate_equivalence(fixture):
+    root, source, _ = fixture
+    _git(".", "checkout", "-q", "develop")
+    Path("a.py").write_text("a = 2\n")
+    _git(".", "commit", "-qam", "different implementation")
+    base = _git(".", "rev-parse", "HEAD")
+    assert not q.equivalent_source_delta(root, base, source)
+    _git(".", "revert", "--no-edit", "HEAD")
+    assert not q.equivalent_source_delta(root, _git(".", "rev-parse", "HEAD"), source)
+    assert not q.equivalent_source_delta(root, base, root)
+
+
+def test_raw_delta_requires_full_unambiguous_object_records():
+    record = ":100644 100644 " + "a" * 40 + " " + "b" * 40 + " M"
+    assert q.raw_delta(record + "\0a.py\0") == frozenset({(record, "a.py")})
+    assert q.raw_delta("") == frozenset()
+    assert q.raw_delta(record + "\0a.py") is None
+    assert q.raw_delta(record + "\0src/version.py\0") is None
+    assert q.raw_delta(record + "\0a.py\0" + record + "\0a.py\0") is None
+    assert q.raw_delta(record.replace(" M", " R100") + "\0a.py\0b.py\0") is None
+
+
+def test_proven_duplicate_is_parked_at_exact_head_without_mutation(monkeypatch):
+    base, head = "a" * 40, "b" * 40
+    monkeypatch.setattr(q, "_parked", {})
+    monkeypatch.setattr(q, "require_lease", lambda holder: None)
+    monkeypatch.setattr(q, "inspect", lambda n: {"headRefName": "sc/issue-1-a", "headRefOid": head})
+    monkeypatch.setattr(q, "remembered_conflict", lambda *a: False)
+    monkeypatch.setattr(q, "refresh_ticket", lambda *a: base)
+
+    def duplicate(*args):
+        raise q.EquivalentSource("exact proof")
+
+    monkeypatch.setattr(q, "prepare", duplicate)
+    monkeypatch.setattr(q, "git", lambda *a, **k: pytest.fail("unexpected mutation"))
+    monkeypatch.setattr(q, "gh", lambda *a: pytest.fail("unexpected remote mutation"))
+    with pytest.raises(q.EquivalentSource):
+        q.integrate(7, True, "holder")
+    assert q._parked[7] == (base, head, "exact proof")
