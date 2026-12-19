@@ -82,6 +82,12 @@ class Reservation:
         except OSError:
             return False
 
+    def is_current(self) -> bool:
+        """Local receipt still belongs to this process; not receiver evidence."""
+        with self._lock:
+            return (not self._retired and os.getpid() == self.receipt.pid
+                    and self._matches())
+
     def retire_after_verified_idle(self, verify: Callable[[Receipt], bool]) -> bool:
         """Release only after caller proves receiver and all owned helpers safe.
 
