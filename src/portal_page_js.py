@@ -4027,7 +4027,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     // the same bounded result set; never treat old seed counts as fresh.
     for(const [id,entry] of rows){
       if(seen.has(id))continue;
-      if(seen.size<8&&entry.provider&&unavailable.includes(entry.provider)){
+      if(seen.size<8&&entry.provider&&(unavailable.includes(entry.provider)||(Array.isArray(response.partial_sources)&&response.partial_sources.includes(entry.provider)))){
         entry.meta.textContent=entry.freshMeta+" · Previous result; seed count not refreshed";
         groups[entry.kind].push(entry.row);seen.add(id);retained++;
       }else{entry.row.remove();rows.delete(id)}
@@ -4067,9 +4067,12 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
   }
   function coverageNote(response){
     const unavailable=Array.isArray(response.unavailable_sources)?response.unavailable_sources:[];
-    const names=[["archive","Internet Archive"],["webtorrent","WebTorrent"]]
-      .filter(([id])=>unavailable.includes(id)).map(([,name])=>name);
-    return names.length?"Incomplete search: "+names.join(" and ")+" unavailable. Other sources may have more results.":"";
+    const partial=Array.isArray(response.partial_sources)?response.partial_sources:[];
+    const sources=[["archive","Internet Archive"],["webtorrent","WebTorrent"]];
+    const names=sources.filter(([id])=>unavailable.includes(id)).map(([,name])=>name);
+    const limited=sources.filter(([id])=>partial.includes(id)&&!unavailable.includes(id)).map(([,name])=>name);
+    return [names.length?"Incomplete search: "+names.join(" and ")+" unavailable. Other sources may have more results.":"",
+      limited.length?"Partial catalogue coverage: "+limited.join(" and ")+". More candidates may exist.":""].filter(Boolean).join(" ");
   }
   // #8070: identified-kind chip + change menu; the override lives in page memory only (session).
   const kindNames={show:"TV show",film:"Film",music:"Music",book:"Book",unknown:"Not sure"};
@@ -4191,6 +4194,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       const scope="Search limited to reviewed Internet Archive and curated WebTorrent catalogues (up to 8 results). Trackers discover peers, not titles.";
       const relatedOnly=results.length>0&&results.every(r=>r&&r.title_match_rank===0)?"No exact or possible title matches; related results only. ":"";
       status.textContent=lastStatus=relatedOnly+(shown?shown+" catalogue matches. "+(linkCapabilities.magnet?"Check source and licence before requesting a download.":"Copy a magnet; no qualified download worker available."):"No matches in the reviewed catalogues.")+" "+scope;
+      if(!shown&&staleNote)status.textContent=lastStatus+" "+staleNote;
       applyKind();
     }catch(err){
       if(!current())return;
