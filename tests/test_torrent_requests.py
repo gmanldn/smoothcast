@@ -58,3 +58,65 @@ def test_fill_finishes_started_then_rarest():
     assert fill_order(have, avail, {2: 1, 0: 4, 3: 1, 5: 1}, 10) == [2, 0, 1, 4]
     assert fill_order(have, avail, {}, 2) == [1, 4]
     assert fill_order(have, avail, {}, 0) == []
+
+
+def test_unsolicited_response_does_not_erase_legitimate_requests():
+    b = RequestBook()
+    assert b.request("x", "a", 0.0)
+    assert b.request("x", "b", 1.0)
+    assert b.complete("x", "intruder") == []
+    assert b.copies("x") == 2
+    assert b.complete("x", "a") == ["b"]
+
+
+def test_seek_cancellation_cannot_consume_new_generation_request():
+    b = RequestBook(block_bytes=100)
+    assert b.request("x", "a", 0.0)
+    assert b.request("other-reader", "a", 0.0)
+    assert b.cancel_blocks(["x", "x", "unknown"]) == [("x", "a")]
+    assert b.copies("other-reader") == 1
+    assert not b.request("x", "a", 1.0)
+    assert b.request("x", "b", 1.0)
+    assert b.complete("x", "a") == []
+    assert b.duplicate_bytes == 100 and b.copies("x") == 1
+    assert b.complete("x", "b") == []
+    assert b.copies("x") == 0
+
+
+def test_cancel_tombstones_share_a_hard_request_budget():
+    b = RequestBook(max_tracked=2)
+    assert b.request("x", "a", 0.0)
+    assert b.request("y", "b", 0.0)
+    assert b.cancel_blocks(["x", "y"]) == [("x", "a"), ("y", "b")]
+    assert not b.request("z", "c", 1.0)
+    b.cancelled("x", "a")
+    b.cancelled("x", "a")
+    assert b.request("z", "c", 1.0)
+    assert not b.request("w", "d", 1.0)
+    assert b.drop_peer("b") == []
+    assert b.request("w", "d", 2.0)
+    assert b.drop_peer("c") == ["z"]
+    assert b.request("q", "e", 3.0)
+
+
+def test_duplicate_plan_respects_cancel_fences_and_global_capacity():
+    b = RequestBook(max_tracked=4)
+    assert b.request("x", "a", 0.0)
+    assert b.cancel_blocks(["x"]) == [("x", "a")]
+    assert b.request("x", "b", 0.0)
+    assert b.request("y", "a", 0.0)
+    assert b.duplicates(["x", "x", "y"], ["a", "a", "c"], 2.0, depth) == [("x", "c")]
+    assert b.request("x", "c", 2.0)
+    assert b.duplicates(["y"], ["b"], 3.0, depth) == []
+
+
+def test_repeated_seeks_do_not_grow_pending_state_unboundedly():
+    b = RequestBook(max_tracked=8)
+    for generation in range(100):
+        for block in range(8):
+            assert b.request((generation, block), "peer", 0.0)
+        retired = b.cancel_blocks((generation, block) for block in range(8))
+        assert len(retired) == 8
+        assert not b.request("overflow", "peer", 1.0)
+        assert b.drop_peer("peer") == []
+    assert b.request("new", "peer", 2.0)
