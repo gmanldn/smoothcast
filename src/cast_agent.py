@@ -271,7 +271,8 @@ class Agent:
     def hello_result(self) -> dict:
         return {"proto": proto.PROTO_VERSION, "min": proto.MIN_SUPPORTED,
                 "max": proto.MAX_SUPPORTED, "build": version.__version__,
-                "agent_pid": os.getpid(), "started_at": self.started_at, "seq": self.seq}
+                "agent_pid": os.getpid(), "started_at": self.started_at, "seq": self.seq,
+                "generation_fence": True}
 
     # -- commands --------------------------------------------------------------------
 
@@ -294,6 +295,8 @@ class Agent:
                 self.ops.move_to_end(op_id)
                 return deepcopy(previous_reply)
             try:
+                if "expected_generation" in args:
+                    self._check_generation(args)
                 reply = {"ok": True, "result": getattr(self, "_cmd_" + cmd)(args)}
             except proto.ProtocolError as exc:
                 reply = {"ok": False, "error": {"code": exc.code, "message": str(exc)}}
@@ -309,6 +312,11 @@ class Agent:
         if s is None:
             raise proto.ProtocolError("unknown_session", "No such session.")
         return s
+
+    def _check_generation(self, args: dict) -> None:
+        generation = args["expected_generation"]
+        if type(generation) is not int or generation != self._session(args).generation:
+            raise proto.ProtocolError("bad_arguments", "Playback generation changed.")
 
     def _live(self, args: dict) -> Session:
         s = self._session(args)

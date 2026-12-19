@@ -156,13 +156,16 @@ def _bound_command(conn, hello, deadline, expected, command, args):
     if (any(current[key] != expected[key] for key in _INSTANCE_FIELDS)
             or current["seq"] < expected["seq"]):
         raise AgentUnavailable("cast agent instance changed; reconcile sessions first")
+    if "expected_generation" in args and current.get("generation_fence") is not True:
+        raise AgentUnavailable("cast agent does not support generation fencing")
     return _exchange(conn, command, args, 2, deadline)
 
 
 def session_command(command, args, *, expected_agent, path=None, timeout=5.0):
     """Send one explicit session command to the observed agent instance.
 
-    The caller owns the unique operation ID and session/intent fencing. Never
+    The caller owns the unique operation ID. For generation-fenced mutations,
+    include expected_generation; both observed and connected agent must support it. Never
     retry on timeout or fall back to in-process casting. The returned protocol
     result is not independent receiver confirmation. Update/exit commands are
     deliberately excluded; this API is not wired into the live daemon yet.
@@ -172,6 +175,11 @@ def session_command(command, args, *, expected_agent, path=None, timeout=5.0):
     expected = proto.parse_hello_result(expected_agent)
     _observation(expected, {"seq": expected["seq"], "sessions": []})
     _, validated, _ = proto.parse_request(proto.request(command, args), strict=True)
+    if "expected_generation" in validated:
+        if validated["expected_generation"] < 0:
+            raise ValueError("invalid playback generation")
+        if expected.get("generation_fence") is not True:
+            raise AgentUnavailable("cast agent does not support generation fencing")
     proto.encode(proto.request(command, validated, 2))  # bound before connecting
 
     def dispatch(conn, hello, _pid, deadline):

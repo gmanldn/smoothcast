@@ -751,3 +751,37 @@ def test_cast_agent_command_does_not_retry_ambiguous_delivery(monkeypatch):
     with pytest.raises(ValueError, match="not a session command"):
         client.session_command("exit_when_idle", {"op_id": "exit"}, expected_agent=expected)
     assert conversation.call_count == 1
+
+def test_generation_fenced_command_refuses_old_agent_before_dispatch(monkeypatch):
+    import cast_agent_client as client
+
+    expected = {"proto": 1, "min": 1, "max": 1, "build": "fixture",
+                "agent_pid": 123, "started_at": 1.0, "seq": 3}
+    args = {"session": "s1", "op_id": "stop-a", "send_stop": True, "expected_generation": 1}
+    conversation = Mock()
+    monkeypatch.setattr(client, "_conversation", conversation)
+    with pytest.raises(client.AgentUnavailable, match="generation fencing"):
+        client.session_command("stop", args, expected_agent=expected)
+    conversation.assert_not_called()
+    exchange = Mock()
+    monkeypatch.setattr(client, "_exchange", exchange)
+    with pytest.raises(client.AgentUnavailable, match="generation fencing"):
+        client._bound_command(Mock(), expected, 10.0, {**expected, "generation_fence": True}, "stop", args)
+    exchange.assert_not_called()
+
+
+def test_agent_same_process_stale_stop_cannot_touch_new_media():
+    import cast_agent
+
+    agent = cast_agent.Agent(clock=lambda: 100.0)
+    sid = agent.handle("open", {"op_id": "open", "receiver": "fake:tv"})["result"]["session"]
+    for generation in (0, 1):
+        reply = agent.handle("load", {"op_id": f"load-{generation}", "session": sid,
+                                      "media": f"/media/{generation}.mp4", "expected_generation": generation})
+        assert reply["ok"]
+    refused = agent.handle("stop", {"op_id": "old-stop", "session": sid,
+                                    "send_stop": True, "expected_generation": 1})
+    assert not refused["ok"] and refused["error"]["code"] == "bad_arguments"
+    status = agent.handle("status", {"session": sid})["result"]
+    assert status["state"] == "playing" and status["generation"] == 2
+    assert status["receiver_calls"] == ["load", "load"]

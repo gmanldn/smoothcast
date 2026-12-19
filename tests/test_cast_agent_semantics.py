@@ -933,3 +933,34 @@ def test_operation_receipt_is_detached_from_subsequent_session_and_caller_change
     assert replay["up_next"] == _up_next(1, ("next", 60.0))
     assert rig.status(sid)["state"] == "playing"
     assert rig.calls(sid) == ["load", "pause", "resume", "load"]
+
+@pytest.mark.parametrize("command,extra", [
+    ("load", {"media": "/media/stale.mkv"}),
+    ("pause", {}), ("resume", {}), ("seek", {"position": 45.0}),
+    ("set_volume", {"level": 0.3}), ("set_muted", {"muted": True}),
+    ("restart_at", {"position": 10.0}), ("stop", {"send_stop": True}),
+    ("close", {}), ("set_up_next", {"up_next": {"revision": 1, "items": []}}),
+])
+def test_generation_fence_rejects_all_stale_session_mutations(rig, command, extra):
+    sid = rig.play()
+    rig.ok("load", session=sid, media="/media/new.mkv", expected_generation=1)
+    before = rig.status(sid)
+    assert before["generation"] == 2
+    assert rig.err(command, session=sid, expected_generation=1, **extra) == "bad_arguments"
+    assert rig.status(sid) == before
+    assert rig.calls(sid) == ["load", "load"]
+
+
+def test_generation_fence_survives_autonomous_advance_and_exact_replay(rig):
+    sid = rig.play(duration=2.0)
+    rig.ok("set_up_next", session=sid, expected_generation=1,
+           up_next=_up_next(1, ("next", 60.0)))
+    rig.run(3)
+    assert rig.status(sid)["generation"] == 2
+    assert rig.err("stop", session=sid, send_stop=True, expected_generation=1) == "bad_arguments"
+    paused = rig.ok("pause", session=sid, expected_generation=2, op_id="pause-current")
+    rig.ok("load", session=sid, media="/media/new.mkv", expected_generation=2)
+    assert rig.ok("pause", session=sid, expected_generation=2, op_id="pause-current") == paused
+    assert rig.status(sid)["state"] == "playing"
+    assert rig.status(sid)["generation"] == 3
+    assert rig.calls(sid) == ["load", "load", "pause", "load"]

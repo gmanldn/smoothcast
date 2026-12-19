@@ -81,6 +81,10 @@
    "options": [
     "obj",
     false
+   ],
+   "expected_generation": [
+    "int",
+    false
    ]
   },
   "pause": {
@@ -91,6 +95,10 @@
    "session": [
     "str",
     true
+   ],
+   "expected_generation": [
+    "int",
+    false
    ]
   },
   "resume": {
@@ -101,6 +109,10 @@
    "session": [
     "str",
     true
+   ],
+   "expected_generation": [
+    "int",
+    false
    ]
   },
   "seek": {
@@ -115,6 +127,10 @@
    "position": [
     "num",
     true
+   ],
+   "expected_generation": [
+    "int",
+    false
    ]
   },
   "set_volume": {
@@ -129,6 +145,10 @@
    "level": [
     "num",
     true
+   ],
+   "expected_generation": [
+    "int",
+    false
    ]
   },
   "set_muted": {
@@ -143,6 +163,10 @@
    "muted": [
     "bool",
     true
+   ],
+   "expected_generation": [
+    "int",
+    false
    ]
   },
   "restart_at": {
@@ -161,6 +185,10 @@
    "options": [
     "obj",
     false
+   ],
+   "expected_generation": [
+    "int",
+    false
    ]
   },
   "stop": {
@@ -175,6 +203,10 @@
    "send_stop": [
     "bool",
     true
+   ],
+   "expected_generation": [
+    "int",
+    false
    ]
   },
   "close": {
@@ -185,6 +217,10 @@
    "session": [
     "str",
     true
+   ],
+   "expected_generation": [
+    "int",
+    false
    ]
   },
   "set_up_next": {
@@ -199,6 +235,10 @@
    "up_next": [
     "up_next",
     true
+   ],
+   "expected_generation": [
+    "int",
+    false
    ]
   },
   "drain": {
@@ -428,6 +468,10 @@
   "seq": [
    "int",
    true
+  ],
+  "generation_fence": [
+   "bool",
+   false
   ]
  },
  "session_snapshot": {
