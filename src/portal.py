@@ -1860,6 +1860,20 @@ class _Handler(BaseHTTPRequestHandler):
             result = {**result, "storage_folder": str(upload_root)}
         return self._send(200, {"ok": True, "settings": result})
 
+    def _get_shared_settings(self) -> None:
+        """Guest-readable shared media settings; admin keys stay on the host route (#7615)."""
+        if not self._authorized("/api/settings/shared", "GET") or self._throttle("read"):
+            return
+        try:
+            result = self.server.dispatch("settings_shared_read", {
+                "_portal_auth_key": self.server._session_key(self._cookie_token() or ""),
+            })
+        except PortalRequestError as exc:
+            return self._exception_error(exc)
+        if not isinstance(result, dict):
+            return self._error(503, "Shared settings are unavailable")
+        return self._send(200, {"ok": True, "settings": result})
+
     def _get_magnet_settings(self) -> None:
         if not self._authorized("/api/settings/magnets", "GET") or self._throttle("read"):
             return
@@ -1910,6 +1924,7 @@ class _Handler(BaseHTTPRequestHandler):
         "mesh_file": lambda self, path: portal_library_http.mesh_file(self, path, head=False),
         "session": lambda self, path: self._get_session(),
         "settings": lambda self, path: self._get_host_settings(),
+        "settings_shared": lambda self, path: self._get_shared_settings(),
         "magnet_settings": lambda self, path: self._get_magnet_settings(),
         "status": lambda self, path: self._get_status(),
         "pool": lambda self, path: self._pool_read(path),

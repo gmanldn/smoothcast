@@ -104,6 +104,8 @@ class HeadlessOpsMixin(HeadlessMeshCastMixin, HeadlessYouTubeMixin):
             raise PortalRequestError(401, guest_messages.ACCESS_REMOVED)
         if operation in {"queue_youtube", "youtube_watch"}:
             return self._portal_youtube_operation(operation, payload, key)
+        if operation == "settings_shared_read":
+            return portal_host_ops.settings_shared_read(self.cfg)
         if operation in {"settings_read", "settings_update", "room_rename"}:
             portal_host_ops.require_host(server, key, portal_host_ops.HOST_ONLY_SETTINGS)
             if operation == "settings_read":
