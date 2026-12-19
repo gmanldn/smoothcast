@@ -83,9 +83,7 @@ function matchingBuild(data){
 }
 const clientHeaders={"X-SmoothCast-Client-Schema":String(CLIENT_SCHEMA),"X-SmoothCast-Client-Build":PAGE_BUILD};
 let rateDelayUntil=0;
-// 429 helpers: honour Retry-After (whole seconds, capped so a bad header cannot park the page).
-function retryAfterSeconds(r){return Math.min(60,Math.max(1,Math.ceil(Number(r.headers.get("Retry-After"))||1)))}
-function waitCopy(seconds){return "Try again in "+seconds+" s."}
+@@RATE_LIMIT_JS@@
 const STALE_PAGE_COPY="This page is out of date. Reload it to keep controlling the room.";
 const FAILED_REQUEST_COPY="The SmoothCast computer could not finish that. Check your connection and try again.";
 const OFFLINE_COPY="Can't reach SmoothCast. Check your phone is still on the same Wi-Fi as the computer; rejoin it if not.";
@@ -4349,6 +4347,10 @@ JS = JS.replace("@@PANE_FINGERPRINT_JS@@\n", PANE_FINGERPRINT_JS, 1)  # #8237
 from portal_page_build_js import SCRIPT as PAGE_BUILD_JS  # noqa: E402
 
 JS = JS.replace("@@PAGE_BUILD_JS@@\n", PAGE_BUILD_JS, 1)  # #8237
+
+from portal_rate_limit_js import SCRIPT as RATE_LIMIT_JS  # noqa: E402
+
+JS = JS.replace("@@RATE_LIMIT_JS@@\n", RATE_LIMIT_JS, 1)  # #8237
 
 import portal_receiver_chip
 
