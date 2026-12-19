@@ -3808,7 +3808,8 @@ def _cmd_ship(a: argparse.Namespace) -> int:
                         if central else None)
                 if central:
                     if not owed:
-                        print("Cannot record central test debt; retry ship before publishing the PR.")
+                        print("Cannot record central test debt; retry ship before publishing the PR."
+                              + (f" (reason: {ship_impact.LAST_DEFER_ERROR})" if getattr(ship_impact, "LAST_DEFER_ERROR", "") else ""))
                         return abandon_generated(remote_before, 1)
                     where = f"ledger id {owed}"
                     print(f"  tests: {len(central)} file(s) left to central certification ({where}); "
