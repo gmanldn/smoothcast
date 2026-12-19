@@ -19,6 +19,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 import bencode_lite  # noqa: E402
 import mp4_index  # noqa: E402
+import portal_media  # noqa: E402
+import subtitle_encoding  # noqa: E402
 
 SEEDS = json.loads((ROOT / "tests" / "fuzz_corpus" / "seeds.json").read_text())
 ITERS = max(1, int(os.environ.get("SMOOTHCAST_FUZZ_ITERS", "300")))
@@ -26,7 +28,11 @@ MAX_LEN = 4096
 PEAK_BYTES = 8 * 1024 * 1024
 
 
-def mutate(rng: random.Random, data: bytes) -> bytes:
+TOKENS = [b"i", b"l", b"d", b"e", b":", b"9", b"\xff" * 4, b"\x00" * 4]
+TEXT_TOKENS = [b"-", b",", b"=", b"\n\n", b"-->", b":", b"9" * 30, b"\r", b"\xff\xfe", b"\x00"]
+
+
+def mutate(rng: random.Random, data: bytes, tokens=TOKENS) -> bytes:
     out = bytearray(data)
     for _ in range(rng.randint(1, 4)):
         op = rng.randrange(5)
@@ -40,16 +46,16 @@ def mutate(rng: random.Random, data: bytes) -> bytes:
         elif op == 3:
             out = out[:pos]
         else:
-            out += rng.choice([b"i", b"l", b"d", b"e", b":", b"9", b"\xff" * 4, b"\x00" * 4])
+            out += rng.choice(tokens)
     return bytes(out[:MAX_LEN])
 
 
-def inputs(kind: str, label: str):
+def inputs(kind: str, label: str, tokens=TOKENS):
     seeds = [bytes.fromhex(h) for h in SEEDS[kind]]
     yield from seeds
     rng = random.Random(f"{label}:{kind}")
     for _ in range(ITERS):
-        yield mutate(rng, rng.choice(seeds))
+        yield mutate(rng, rng.choice(seeds), tokens)
 
 
 def _bencode(data: bytes) -> None:
@@ -104,11 +110,42 @@ def _plan_inputs():
         yield boxes
 
 
-@pytest.mark.parametrize("kind,target", [("bencode", _bencode), ("mp4", _mp4)])
-def test_byte_parsers_hold_contract_under_mutation(kind, target):
+def _range(data: bytes) -> None:
+    size = len(data) * 7
+    try:
+        result = portal_media.parse_range(data.decode("latin-1"), size)
+    except portal_media.MediaError as exc:
+        assert exc.status == 416
+        return
+    assert result is None or 0 <= result[0] <= result[1] < size
+
+
+def _srt_decode(data: bytes) -> None:
+    try:
+        out, codec = subtitle_encoding.decode_srt(data)
+    except subtitle_encoding.SubtitleEncodingError:
+        return
+    assert b"-->" in out and b"\r" not in out and codec
+
+
+def _srt_cues(data: bytes) -> None:
+    text = data.decode("utf-8", "replace")
+    for suffix in (".srt", ".ass"):
+        cues = subtitle_encoding._parse_timed_cues(text, suffix)
+        assert len(cues.cues) == len(cues.starts) == len(cues.max_ends)
+        assert all(0 <= a < b for a, b, _ in cues.cues)
+    shifted = subtitle_encoding.shift_srt_text(text, len(data) % 90, 1.5)
+    assert shifted == "" or shifted.endswith("\n\n")
+
+
+@pytest.mark.parametrize("kind,target,seed_kind", [
+    ("bencode", _bencode, "bencode"), ("mp4", _mp4, "mp4"),
+    ("range", _range, "range"), ("srt_decode", _srt_decode, "srt"), ("srt_cues", _srt_cues, "srt")])
+def test_byte_parsers_hold_contract_under_mutation(kind, target, seed_kind):
     tracemalloc.start()
     try:
-        for data in inputs(kind, kind):
+        tokens = TOKENS if kind in {"bencode", "mp4"} else TEXT_TOKENS
+        for data in inputs(seed_kind, kind, tokens):
             target(data)
         peak = tracemalloc.get_traced_memory()[1]
     finally:
