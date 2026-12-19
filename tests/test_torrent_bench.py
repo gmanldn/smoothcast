@@ -45,3 +45,9 @@ def test_matrix_covers_every_profile_deterministically_and_surfaces_known_gap():
     # known gap stays visible; any new regressing profile fails here.
     assert list(first["failures"]) == ["slow_peers"]
     assert first["failures"]["slow_peers"][0].startswith("rebuffers:")
+
+
+def test_single_peer_profile_has_no_regression_and_demand_still_wins_seeks():
+    r = torrent_bench.matrix()["profiles"]["single_peer"]
+    assert r["failures"] == []
+    assert r["candidate"]["seek_recovery_p95_s"] < r["baseline"]["seek_recovery_p95_s"]
