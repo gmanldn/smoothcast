@@ -69,7 +69,8 @@ def _group(page, name: str):
 
 def _search(ann: Guest) -> None:
     ann.page.locator("#magnetSearch").click()
-    ann.page.locator("#magnetSearchStatus").filter(has_text="compatible open torrents").wait_for(timeout=8000)
+    ann.page.locator("#magnetSearchStatus").filter(has_text="catalogue matches").wait_for(timeout=8000)
+    assert "Search limited to reviewed Internet Archive and curated WebTorrent catalogues" in ann.page.locator("#magnetSearchStatus").inner_text()
 
 
 def test_find_torrent_groups_work_by_keyboard_on_a_320px_phone():
@@ -103,7 +104,7 @@ def test_find_torrent_groups_work_by_keyboard_on_a_320px_phone():
             unknown = page.locator("#magnetResults .queue-item").filter(has_text="unknown seeds")
             assert unknown.get_by_text("Seeds not measured").is_visible()
             zero = page.locator("#magnetResults .queue-item").filter(has_text="zero seeds")
-            assert zero.get_by_text("0 seeds").is_visible(), "a measured zero is not unknown"
+            assert zero.get_by_text("0 seeds (tracker-reported)").is_visible(), "a measured zero is not unknown"
 
             # Mobile: nothing in the Find pane spills sideways at 320 px.
             overflow = page.evaluate(
