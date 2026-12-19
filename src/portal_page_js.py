@@ -373,7 +373,7 @@ function expireSession(){
   $(PIN_REQUIRED?"pin":"name").focus();
   if(window.scBootReady)window.scBootReady();
 }
-function clock(s){if(s==null||!Number.isFinite(s))return "--:--";s=Math.floor(Math.max(0,s));const h=Math.floor(s/3600),m=Math.floor((s%3600)/60),sec=s%60;return h?`${h}:${String(m).padStart(2,"0")}:${String(sec).padStart(2,"0")}`:`${m}:${String(sec).padStart(2,"0")}`}
+@@CLOCK_JS@@
 // Format only recognisable dot-separated episode release names; preserve original in tooltip.
 // #2076: only dotted release names that end in a quality tag are rewritten; anything else is shown as given.
 function nowPlayingTitle(title){const text=String(title||"");
@@ -4366,6 +4366,10 @@ JS = JS.replace("@@RATE_LIMIT_JS@@\n", RATE_LIMIT_JS, 1)  # #8237
 from portal_project_position_js import SCRIPT as PROJECT_POSITION_JS  # noqa: E402
 
 JS = JS.replace("@@PROJECT_POSITION_JS@@\n", PROJECT_POSITION_JS, 1)  # #8237
+
+from portal_clock_js import SCRIPT as CLOCK_JS  # noqa: E402
+
+JS = JS.replace("@@CLOCK_JS@@\n", CLOCK_JS, 1)  # #8237
 
 import portal_receiver_chip
 
