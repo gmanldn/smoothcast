@@ -76,3 +76,31 @@ def test_provider_sorts_by_measured_seeders_and_answers_repeats_from_cache(monke
     assert first[2]["seed_provenance"] == "unknown" and first[2]["seeders"] is None
     again = provider.search_magnets("sintel   FILM", lambda: False)
     assert [row["id"] for row in again] == [row["id"] for row in first] and len(calls) == 1
+
+
+def test_missing_infohash_or_complete_is_unknown_for_seed_observation():
+    infohash = hashlib.sha1(b"unknown hash").digest()
+    missing_hash = b"d5:filesdee"
+    missing_complete = b"d5:filesd20:" + infohash + b"d10:incompletei9eeee"
+    negative_complete = _scrape(infohash, -1)
+    for reply in (missing_hash, missing_complete, negative_complete):
+        assert tp.parse_scrape(reply, infohash, seeds_only=True) is None
+    assert tp.parse_scrape(missing_hash, infohash) == 0  # responding health, not a seed observation
+    assert tp.parse_scrape(_scrape(infohash, 0), infohash, seeds_only=True) == 0
+
+
+def test_unknown_hash_tries_next_reviewed_tracker_within_existing_budget():
+    infohash = hashlib.sha1(b"unknown on first tracker").digest()
+    asked = []
+
+    def fetch(url, _limit):
+        asked.append(url)
+        return b"d5:filesdee" if "first" in url else _scrape(infohash, 17)
+
+    trackers = ["https://first.example.org/announce", "https://second.example.org/announce",
+                "https://third.example.org/announce"]
+    assert tp.seeders(fetch, trackers, infohash.hex()) == 17
+    assert len(asked) == 2
+    asked.clear()
+    assert tp.seeders(fetch, trackers, infohash.hex(), tries=1) is None
+    assert len(asked) == 1
