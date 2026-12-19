@@ -355,3 +355,43 @@ def test_verified_sparse_http_tail_and_missing_range():
         assert exc.value.code == 404
     finally:
         srv.close()
+
+
+def test_verified_sparse_http_simultaneous_readers_wake_independently():
+    from growing_file import VerifiedSparse
+    from torrent_frontier import Control
+
+    data = bytes(range(24))
+    condition = threading.Condition()
+    snapshot = Control(4, 24, b"\x84")  # pieces 0 and 5 only
+    src = VerifiedSparse(24, 0, 24, 4, control=lambda: snapshot,
+                         read_at=lambda p, n: data[p:p + n], demand=lambda p, n: None,
+                         active=lambda: True, cancelled=lambda: False, changed=condition)
+    srv = GrowingServer(wait=3.0, stall=3.0)
+    url = srv.add(src)
+    srv.start()
+    results = {}
+
+    def reader(name, rng):
+        with _get(url, rng) as response:
+            results[name] = response.read()
+
+    threads = [threading.Thread(target=reader, args=("a", "bytes=4-7")),
+               threading.Thread(target=reader, args=("b", "bytes=8-11"))]
+    try:
+        for t in threads:
+            t.start()
+        time.sleep(0.3)
+        assert results == {}                     # both block; no sparse zeros, no EOF
+        with condition:
+            snapshot = Control(4, 24, b"\xa4")   # piece 2 arrives first
+            condition.notify_all()
+        threads[1].join(5)
+        assert results == {"b": data[8:12]}      # b is served while a still waits
+        with condition:
+            snapshot = Control(4, 24, b"\xe4")   # then piece 1
+            condition.notify_all()
+        threads[0].join(5)
+        assert results == {"a": data[4:8], "b": data[8:12]}
+    finally:
+        srv.close()
