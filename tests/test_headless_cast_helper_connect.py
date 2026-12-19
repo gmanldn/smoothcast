@@ -237,3 +237,67 @@ def test_session_dispatch_never_downgrades_refused_recovery(monkeypatch):
     assert not normal
     assert ordinary._receiver_load_argv(args) == ["normal", *args]
     assert normal == [args]
+
+
+@pytest.mark.parametrize("identities,expected", [
+    (["wrong"], []),
+    (["right", "wrong"], []),
+    (["right", "right", "wrong"], ["app"]),
+    (["right", "right", "right"], ["app", "load", "active"]),
+])
+def test_scoped_real_helper_checks_target_at_dispatch(monkeypatch, identities, expected):
+    from types import SimpleNamespace
+    import sys
+    import headless_cast_helper as h
+
+    target = "12345678123442348234123456789abc"
+    monkeypatch.setenv(h.paths.MEDIA_WORKER_ENV, "a" * 32)
+    seen = []
+    values = iter(identities)
+    def verify(host, uuid):
+        assert host == "127.0.0.1" and uuid == target
+        if next(values) != "right":
+            raise PermissionError("changed receiver")
+
+    cast = SimpleNamespace(
+        wait=lambda **kw: None,
+        start_app=lambda *a: seen.append("app"),
+        media_controller=SimpleNamespace(
+            play_media=lambda *a, **kw: seen.append("load"),
+            block_until_active=lambda **kw: seen.append("active")))
+    monkeypatch.setattr(h, "verify_target_uuid", verify)
+    monkeypatch.setitem(sys.modules, "pychromecast", SimpleNamespace(
+        get_chromecast_from_host=lambda *a, **kw: cast))
+    monkeypatch.setitem(sys.modules, "pychromecast.error", SimpleNamespace(NotConnected=Down))
+    rc = h.main(["127.0.0.1:8009", "--sc-target-uuid", target, "-d", "TV", "cast",
+                 "--stream-type", "BUFFERED", "-l", "Film", "http://host/movie.m3u8"])
+    assert seen == expected
+    assert rc == (0 if "active" in expected else 1)
+
+
+def test_scoped_helper_refuses_missing_target_before_connection(monkeypatch):
+    import headless_cast_helper as h
+
+    monkeypatch.setenv(h.paths.MEDIA_WORKER_ENV, "a" * 32)
+    assert h.main(["127.0.0.1:8009", "-d", "TV", "cast", "http://host/movie.m3u8"]) == 1
+
+@pytest.mark.parametrize("observed", [None, "22345678123442348234123456789abc",
+                                     "12345678-1234-4234-8234-123456789ABC"])
+def test_target_uuid_uses_read_only_device_identity(monkeypatch, observed):
+    from types import SimpleNamespace
+    import sys
+    import headless_cast_helper as h
+
+    target = "12345678123442348234123456789abc"
+    calls = []
+    def read(host, *, timeout):
+        calls.append((host, timeout))
+        return SimpleNamespace(uuid=observed) if observed is not None else None
+
+    monkeypatch.setitem(sys.modules, "pychromecast.dial", SimpleNamespace(get_device_info=read))
+    if observed is None or observed.startswith("2"):
+        with pytest.raises(PermissionError, match="identity changed"):
+            h.verify_target_uuid("127.0.0.1", target)
+    else:
+        h.verify_target_uuid("127.0.0.1", target)
+    assert calls == [("127.0.0.1", 2.0)]

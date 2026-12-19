@@ -665,7 +665,8 @@ class AgentServer(local_api_transport.LocalApiServer):
                     return
                 authed = True
                 with self.agent.lock:
-                    self._send(conn, proto.ok(self.agent.hello_result(), rid))
+                    hello = self.agent.hello_result()
+                self._send(conn, proto.ok(hello, rid))
                 continue
             if not authed:
                 self._send(conn, proto.error("unauthorized", "Send hello first.", rid))
@@ -679,14 +680,18 @@ class AgentServer(local_api_transport.LocalApiServer):
 
     def _subscribe(self, conn: socket.socket, since, rid) -> None:
         sub = Subscriber()
-        with self.agent.lock:
-            backlog = self.agent.events_since(since) if since is not None else None
-            self.agent.subscribers.add(sub)
-            self._send(conn, proto.ok({"seq": self.agent.seq}, rid))
         try:
+            # Register at the same sequence as the backlog snapshot. Events
+            # produced while the acknowledgement is being sent are queued;
+            # neither a slow nor a disconnected client may hold the owner lock.
+            with self.agent.lock:
+                backlog = self.agent.events_since(since) if since is not None else None
+                self.agent.subscribers.add(sub)
+                seq = self.agent.seq
+            self._send(conn, proto.ok({"seq": seq}, rid))
             if backlog is not None:
                 if backlog["resync"] or backlog["more"]:
-                    sub.overflow = True
+                    self._send(conn, proto.event("resync", seq))
                 else:
                     for message in backlog["events"]:
                         self._send(conn, message)

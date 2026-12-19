@@ -17,6 +17,8 @@ import threading
 import time
 
 from cast_connect_retry import retry_while_connecting
+from media_worker_reservation import canonical_cast_uuid
+import paths
 
 DEFAULT_APP = "CC1AD845"
 RECEIVER_NAMESPACE = "urn:x-cast:com.google.cast.receiver"
@@ -173,10 +175,26 @@ def parse(argv: list[str]) -> tuple[str, str, str]:
     return url, title, stream_type
 
 
+def verify_target_uuid(host: str, expected: str) -> None:
+    """Read the actual device UUID, never infer identity from address or name."""
+    from pychromecast.dial import get_device_info
+
+    info = get_device_info(host, timeout=2.0)
+    if (info is None or not getattr(info, "uuid", None)
+            or canonical_cast_uuid(str(info.uuid)) != canonical_cast_uuid(expected)):
+        raise PermissionError("Cast target identity changed")
+
+
 def main(argv: list[str]) -> int:
     try:
         address, args = argv[0], argv[1:]
         guard = None
+        target = None
+        if args[:1] == ["--sc-target-uuid"]:
+            target = canonical_cast_uuid(args[1])
+            args = args[2:]
+        if paths.media_worker_id() is not None and target is None:
+            raise PermissionError("scoped Cast helper requires target UUID")
         if args[:1] == ["--sc-recovery-guard"]:
             guard = json.loads(args[1])
             _guard_identity(guard)
@@ -193,6 +211,10 @@ def main(argv: list[str]) -> int:
                 allowed = False
             if not allowed:
                 raise PermissionError("test context refuses non-loopback Cast receiver")
+        if target is not None:
+            if guard is not None:
+                raise PermissionError("scoped recovery LOAD is not qualified")
+            verify_target_uuid(host, target)
         import pychromecast
         cast = pychromecast.get_chromecast_from_host(
             (host, int(port), None, "SmoothCast receiver", address), tries=1, retry_wait=0.2, timeout=5)
@@ -201,12 +223,21 @@ def main(argv: list[str]) -> int:
         if guard is not None:
             conditional_load(cast, guard, url, title, stream_type)
             return 0
-        retry_while_connecting(lambda: cast.start_app(DEFAULT_APP), not_connected=NotConnected)
+        def start_app():
+            if target is not None:
+                verify_target_uuid(host, target)
+            return cast.start_app(DEFAULT_APP)
+
+        retry_while_connecting(start_app, not_connected=NotConnected)
         controller = cast.media_controller
         content_type = "application/vnd.apple.mpegurl" if ".m3u8" in url else "video/mp4"
-        retry_while_connecting(
-            lambda: controller.play_media(url, content_type, title=title, stream_type=stream_type),
-            not_connected=NotConnected)
+
+        def load():
+            if target is not None:
+                verify_target_uuid(host, target)
+            return controller.play_media(url, content_type, title=title, stream_type=stream_type)
+
+        retry_while_connecting(load, not_connected=NotConnected)
         controller.block_until_active(timeout=10)
         return 0
     except Exception as exc:  # noqa: BLE001 - the helper's contract is an exit status plus one line

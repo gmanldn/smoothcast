@@ -798,3 +798,181 @@ def test_generation_fence_cannot_be_silently_dropped_by_client(monkeypatch, gene
         client.session_command("stop", {"session": "s1", "op_id": "stop-a", "send_stop": True,
                                        "expected_generation": generation}, expected_agent=expected)
     conversation.assert_not_called()
+
+
+def test_agent_receiver_port_freezes_mutations_after_ambiguous_delivery(monkeypatch):
+    import cast_agent_client as client
+    from cast_agent_port import AgentReceiverPort
+
+    agent = {"proto": 1, "min": 1, "max": 1, "build": "fixture", "agent_pid": 123,
+             "started_at": 1.0, "seq": 3, "generation_fence": True}
+    row = {"session": "s1", "receiver": "fake:tv", "state": "playing",
+           "generation": 1, "stream_url": "fake://tv/g1", "position": 12.0}
+    observed = {"agent": agent, "seq": 3, "sessions": [row]}
+    port = AgentReceiverPort(observed, "s1")
+    dispatch = Mock(side_effect=client.AgentUnavailable("lost reply"))
+    monkeypatch.setattr(client, "session_command", dispatch)
+    assert not port.stop() and port.uncertain
+    assert not port.resume()
+    port.close()
+    dispatch.assert_called_once()
+    assert dispatch.call_args.args[1]["expected_generation"] == 1
+    assert port.position() is None
+
+
+def test_agent_receiver_port_never_binds_production_receiver_without_migration():
+    import cast_agent_client as client
+    from cast_agent_port import AgentReceiverPort
+
+    agent = {"proto": 1, "min": 1, "max": 1, "build": "fixture", "agent_pid": 123,
+             "started_at": 1.0, "seq": 3, "generation_fence": True}
+    row = {"session": "s1", "receiver": "192.0.2.1:8009", "state": "open", "generation": 0}
+    with pytest.raises(client.AgentUnavailable, match="explicit session binding"):
+        AgentReceiverPort({"agent": agent, "seq": 3, "sessions": [row]}, "s1")
+
+def test_scoped_hls_worker_refuses_unidentified_legacy_listener(monkeypatch):
+    import streamer
+
+    monkeypatch.setattr(streamer, "_MEDIA_WORKER", "a" * 32)
+    connection = Mock()
+    response = connection.getresponse.return_value
+    response.status = 200
+    response.read.return_value = streamer.hls_server.HEALTH_BODY
+    headers = {"X-SmoothCast-Pid": "123", "X-SmoothCast-Bind": "127.0.0.1"}
+    response.getheader.side_effect = lambda key, default=None: headers.get(key, default)
+    monkeypatch.setattr(streamer, "HTTPConnection", Mock(return_value=connection))
+    assert streamer._server_probe(8767) == (True, None, None)
+    headers["X-SmoothCast-Root"] = "foreign"
+    assert streamer._server_probe(8767) == (True, None, None)
+    headers["X-SmoothCast-Root"] = streamer.hls_server.root_fingerprint(streamer.ROOT)
+    assert streamer._server_probe(8767) == (True, "127.0.0.1", 123)
+
+
+def test_scoped_hls_worker_cannot_fall_back_to_shared_live_server_script(monkeypatch):
+    import streamer
+
+    monkeypatch.setattr(streamer, "_MEDIA_WORKER", "a" * 32)
+    monkeypatch.setattr(streamer, "_frozen_server_script", None)
+    monkeypatch.setattr(streamer.frozen_runtime, "is_frozen", lambda: False)
+    monkeypatch.setattr(streamer.streamer_generation, "freeze_worker", lambda script, root: script)
+    with pytest.raises(streamer.StreamPreparationError, match="Cannot freeze scoped media worker"):
+        streamer._hls_server_script()
+    assert streamer._frozen_server_script is None
+    monkeypatch.setattr(streamer, "_MEDIA_WORKER", None)
+    assert streamer._hls_server_script() == str(streamer.SERVER_SCRIPT)
+
+def test_agent_hello_reply_does_not_hold_playback_lock(monkeypatch):
+    import cast_agent
+    import cast_agent_protocol as proto
+
+    agent = cast_agent.Agent(clock=lambda: 100.0)
+    conn = Mock()
+    request = proto.request("hello", {"proto_max": 1, "client_pid": 123,
+                                     "client_start": 1.0}, request_id=5)
+    conn.recv.side_effect = [proto.encode(request), b""]
+    stop = Mock()
+    stop.is_set.return_value = False
+    monkeypatch.setattr(cast_agent, "peer_uid", lambda _: 42)
+    monkeypatch.setattr(cast_agent, "_authorised", lambda *_: True)
+
+    def send(sock, reply):
+        assert sock is conn
+        assert not agent.lock._is_owned()
+        assert reply["ok"] and reply["id"] == 5
+        assert reply["result"]["agent_pid"] == agent.hello_result()["agent_pid"]
+
+    server = SimpleNamespace(agent=agent, _stop=stop, _uid=42, _token=None,
+                             _send=Mock(side_effect=send))
+    cast_agent.AgentServer._converse(server, conn)
+    server._send.assert_called_once()
+
+
+def test_agent_failed_subscription_ack_releases_owner_and_registration():
+    import cast_agent
+
+    agent = cast_agent.Agent(clock=lambda: 100.0)
+    conn = Mock()
+
+    def broken_send(sock, reply):
+        assert sock is conn and reply["ok"]
+        assert not agent.lock._is_owned()
+        assert len(agent.subscribers) == 1
+        raise OSError("disconnected")
+
+    server = SimpleNamespace(agent=agent, _send=Mock(side_effect=broken_send))
+    with pytest.raises(OSError, match="disconnected"):
+        cast_agent.AgentServer._subscribe(server, conn, None, 5)
+    assert not agent.subscribers
+    server._send.assert_called_once()
+
+
+def test_cast_worker_reservation_normalises_uuid_and_refuses_competing_owner(tmp_path):
+    import media_worker_reservation as reservations
+
+    target = "12345678-1234-4234-8234-123456789abc"
+    root = tmp_path / "reservations"
+    first = reservations.reserve_cast_target(target, root=root)
+    with pytest.raises(reservations.TargetReserved):
+        reservations.reserve_cast_target(target.replace("-", "").upper(), root=root)
+    assert not first.retire_after_verified_idle(lambda _: False)
+    with pytest.raises(reservations.TargetReserved):
+        reservations.reserve_cast_target(target, root=root)
+    assert first.retire_after_verified_idle(lambda receipt: receipt == first.receipt)
+    second = reservations.reserve_cast_target(target, root=root)
+    assert first.receipt.worker != second.receipt.worker
+    assert not first.retire_after_verified_idle(lambda _: True)
+    with pytest.raises(reservations.TargetReserved):
+        reservations.reserve_cast_target(target, root=root)
+    assert second.retire_after_verified_idle(lambda _: True)
+
+
+@pytest.mark.parametrize("target", ["", "TV", "192.0.2.1:8009", "../escape",
+                                    "00000000-0000-0000-0000-000000000000"])
+def test_cast_reservation_rejects_non_identity_target(tmp_path, target):
+    import media_worker_reservation as reservations
+
+    root = tmp_path / "reservations"
+    with pytest.raises(ValueError):
+        reservations.reserve_cast_target(target, root=root)
+    assert not root.exists()
+
+
+def test_cast_reservation_never_retires_corrupt_or_replaced_receipt(tmp_path):
+    import media_worker_reservation as reservations
+
+    root = tmp_path / "reservations"
+    target = "12345678123442348234123456789abc"
+    claim = reservations.reserve_cast_target(target, root=root)
+    record = root / ("cast-" + target + ".json")
+    verify = Mock(return_value=True)
+    record.write_bytes(b"corrupt")
+    assert not claim.retire_after_verified_idle(verify)
+    verify.assert_not_called()
+    with pytest.raises(reservations.TargetReserved):
+        reservations.reserve_cast_target(target, root=root)
+    assert record.read_bytes() == b"corrupt"
+
+
+def test_real_scoped_port_requires_exact_reservation_and_only_one_port(tmp_path, monkeypatch):
+    import cast_receiver_port as engine
+    import media_worker_reservation as reservations
+    import paths
+
+    claim = reservations.reserve_cast_target("12345678123442348234123456789abc",
+                                             root=tmp_path / "reservations")
+    monkeypatch.setenv(paths.MEDIA_WORKER_ENV, claim.receipt.worker)
+    monkeypatch.setattr(engine.streamer, "_MEDIA_WORKER", claim.receipt.worker)
+    monkeypatch.setattr(engine.streamer, "ROOT", paths.hls_cache_dir())
+    monkeypatch.setattr(engine, "_scoped_port_created", False)
+    with pytest.raises(PermissionError, match="exact current reservation"):
+        engine.CastReceiverPort("127.0.0.1:8009")
+    monkeypatch.setattr(engine.streamer, "_MEDIA_WORKER", "b" * 32)
+    with pytest.raises(PermissionError, match="exact current reservation"):
+        engine.CastReceiverPort("127.0.0.1:8009", reservation=claim)
+    monkeypatch.setattr(engine.streamer, "_MEDIA_WORKER", claim.receipt.worker)
+    port = engine.CastReceiverPort("127.0.0.1:8009", reservation=claim)
+    with pytest.raises(PermissionError, match="already owns"):
+        engine.CastReceiverPort("127.0.0.1:8009", reservation=claim)
+    assert claim.retire_after_verified_idle(lambda _: True)
+    with pytest.raises(PermissionError, match="reservation changed"):
+        port._require_reserved_target()

@@ -236,7 +236,7 @@ def test_newest_metadata_wins_independent_of_arrival_order(tmp_path):
     for index, timestamps in enumerate(((100, 200), (200, 100))):
         path = tmp_path / str(index) / "catalogue.sqlite"
         for timestamp in timestamps:
-            db = Catalogue(path, clock=lambda: timestamp)
+            db = Catalogue(path, clock=lambda timestamp=timestamp: timestamp)
             db.observe("archive", [{**row, "title": "New" if timestamp == 200 else "Z old"}])
         saved = Catalogue(path).lookup(row["id"])[0]
         assert saved["title"] == "New"

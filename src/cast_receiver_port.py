@@ -30,6 +30,8 @@ import headless_position
 import reliability_metrics
 import low_end_policy
 import native_youtube
+import paths
+import media_worker_reservation
 import playback_state
 import streamer
 import settings
@@ -48,6 +50,8 @@ ATTACH_RETRY = 30.0  # back-off after a failed passive attach for external obser
 # oldest segments while the receiver fetches them, and the receiver needs whole
 # segments ahead of the target to resume without buffering.
 SEEK_WINDOW_MARGIN = 2 * streamer.HLS_SEGMENT_SECONDS
+_SCOPED_PORT_LOCK = threading.Lock()
+_scoped_port_created = False
 
 
 def hls_window_contains(encoded: float, stream: float, *, finished: bool = False) -> bool:
@@ -76,11 +80,14 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
 
     def __init__(self, address: str, *, cfg: dict | None = None,
                  backend_factory: Callable[[Callable], Any] | None = None,
-                 session_factory: Callable[[], Any] = streamer.Session) -> None:
+                 session_factory: Callable[[], Any] = streamer.Session,
+                 reservation: media_worker_reservation.Reservation | None = None) -> None:
         host, _, port = address.rpartition(":")
         if not host or not port.isdigit():
             raise ValueError("receiver must be host:port")
+        self._reservation = reservation
         self.host, self.port = host, int(port)
+        self._claim_worker_slot()
         self.name = f"{host}:{port}"
         self._cfg = dict(config_defaults.DEFAULTS if cfg is None else cfg)
         self._audio_settings = None
@@ -111,6 +118,33 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
         self.pace = headless_pace.PaceWatch()  # #5549: an encode slower than playback
         self._metrics_clock: Callable[[], float] = time.monotonic
         self._metrics: reliability_metrics.SessionMetrics | None = None  # the loaded stream's record
+
+    def _claim_worker_slot(self) -> None:
+        """Exactly one real port in a scoped engine; no legacy shared fallback."""
+        global _scoped_port_created
+        worker = paths.media_worker_id()
+        if worker is None and self._reservation is None and streamer._MEDIA_WORKER is None:
+            return
+        claim = self._reservation
+        if (claim is None or worker is None or streamer._MEDIA_WORKER != worker
+                or streamer.ROOT != paths.hls_cache_dir() or claim.receipt.worker != worker
+                or not claim.is_current()):
+            raise PermissionError("real worker requires its exact current reservation and HLS namespace")
+        with _SCOPED_PORT_LOCK:
+            if _scoped_port_created:
+                raise PermissionError("real worker already owns a receiver port")
+            _scoped_port_created = True
+
+    def _require_reserved_target(self) -> None:
+        claim = self._reservation
+        if claim is None:
+            return
+        if (paths.media_worker_id() != claim.receipt.worker
+                or streamer._MEDIA_WORKER != claim.receipt.worker
+                or streamer.ROOT != paths.hls_cache_dir() or not claim.is_current()):
+            raise PermissionError("receiver reservation changed")
+        from headless_cast_helper import verify_target_uuid
+        verify_target_uuid(self.host, claim.receipt.target)
 
     # -- connection -------------------------------------------------------
     def _attach(self) -> str:
@@ -154,14 +188,17 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
         subscription or failed encoder must never wake a TV via HDMI-CEC.
         """
         with self._lock:
+            self._require_reserved_target()
             device = self._attach()
             if not self._routing_bound:
                 # Process-wide engine routing follows the receiver we cast to; a passive
                 # observer (another discovered receiver, #3920) never takes it.
                 castctl.set_backend(self._backend)
+                target = (["--sc-target-uuid", self._reservation.receipt.target]
+                          if self._reservation is not None else [])
                 castctl.set_cast_helper(lambda args: [
                     sys.executable, str(pathlib.Path(__file__).with_name("headless_cast_helper.py")),
-                    self.name, *args])
+                    self.name, *target, *args])
                 self._passive = False
                 self._routing_bound = True
             return device
@@ -196,6 +233,8 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
         attempt = None
         accepted = False
         try:
+            if self._reservation is not None and (guarded or native_youtube.video_id(media) is not None):
+                return False  # these paths need separate scoped-worker qualification
             if guarded:
                 from headless_cast_helper import _guard_identity
                 session, media_session, content = _guard_identity(guard)
@@ -399,6 +438,10 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
         # A timeout is not permission to send to an unsettled receiver.
         if not self._loaded.wait(LOAD_SETTLE_TIMEOUT) or not self._device:
             return False
+        try:
+            self._require_reserved_target()
+        except Exception:  # noqa: BLE001 - unknown target identity never authorises transport
+            return False
         if self._native_unconfirmed and args[0] in {"play", "pause", "seek", "stop"}:
             return False
         if self._youtube_session is not None and args[0] in {"play", "pause", "seek", "stop"}:
@@ -406,6 +449,12 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
             if native_youtube.session(info) != self._youtube_session:
                 return False  # never control a replacement video or unrelated app
         return bool(castctl.command(self._device, *args, timeout=TRANSPORT_TIMEOUT)[0])
+
+    def control_external(self, command: str, value: object = None) -> bool:
+        # Independent workers own their own stream, never another sender's cast.
+        if self._reservation is not None:
+            return False
+        return super().control_external(command, value)
 
     def pause(self) -> bool:
         ok = self._command("pause")
@@ -528,6 +577,10 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
     def stop(self) -> bool:
         if not self.wait_loaded():
             return False  # never clear a session while its LOAD is still preparing
+        try:
+            self._require_reserved_target()
+        except Exception:  # noqa: BLE001 - do not stop an unidentified replacement receiver
+            return False
         if self._native_unconfirmed:
             return False  # no acknowledged ownership, never send a blind STOP
         if self._youtube_session is not None:

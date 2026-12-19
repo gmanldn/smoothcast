@@ -514,3 +514,104 @@ def test_generation_fenced_transport_rejects_stale_stop_after_new_load(agent):
         assert call("pause", session=sid, expected_generation=2, op_id="current-pause")["state"] == "paused"
     finally:
         inspector.close()
+
+
+def test_receiver_port_adapter_keeps_independent_session_across_reattach(agent):
+    from cast_agent_client import observe_sessions, session_command
+    from cast_agent_port import AgentReceiverPort
+
+    observed = observe_sessions(agent.socket)
+    sid = session_command("open", {"receiver": "fake:adapter", "op_id": "adapter-open"},
+                          expected_agent=observed["agent"], path=agent.socket)["session"]
+    port = AgentReceiverPort(observe_sessions(agent.socket), sid, path=agent.socket)
+    assert port.load("/media/adapter.mkv", start=10.0)
+    assert port.pause()
+    assert port.seek(30.0)
+    assert port.position() == 30.0
+    port.close()
+    assert not port.resume()
+    after = observe_sessions(agent.socket)
+    row, = after["sessions"]
+    assert row["state"] == "paused" and row["generation"] == 1
+    replacement = AgentReceiverPort(after, sid, path=agent.socket)
+    assert replacement.resume()
+    assert replacement.set_muted(True)
+    assert replacement.audio()["muted"] is True
+    inspector = _connect(agent)
+    try:
+        status = inspector.result("status", {"session": sid})
+        assert status["stream_url"] == row["stream_url"]
+        assert status["receiver_calls"] == ["load", "pause", "seek", "resume", "set_muted"]
+        assert replacement.stop()
+        assert inspector.result("status", {"session": sid})["receiver_calls"][-1] == "stop"
+    finally:
+        inspector.close()
+
+
+def test_receiver_port_refuses_delayed_stop_after_external_generation_change(agent):
+    from cast_agent_client import observe_sessions, session_command
+    from cast_agent_port import AgentReceiverPort
+
+    inspector = _connect(agent)
+    try:
+        sid = _play(inspector)
+        observed = observe_sessions(agent.socket)
+        port = AgentReceiverPort(observed, sid, path=agent.socket)
+        session_command("load", {"session": sid, "media": "/media/new.mkv", "op_id": "new-load",
+                                 "expected_generation": 1},
+                        expected_agent=observed["agent"], path=agent.socket)
+        assert not port.stop() and port.uncertain
+        assert not port.pause()
+        status = inspector.result("status", {"session": sid})
+        assert status["generation"] == 2 and status["state"] == "playing"
+        assert status["receiver_calls"] == ["load", "load"]
+    finally:
+        inspector.close()
+
+
+def test_cast_worker_reservation_survives_abrupt_process_exit(tmp_path):
+    import media_worker_reservation as reservations
+
+    target = "12345678123442348234123456789abc"
+    root = tmp_path / "reservations"
+    env = dict(os.environ, PYTHONPATH=str(ROOT / "src"))
+    code = (
+        "import os, sys; from pathlib import Path; "
+        "from media_worker_reservation import reserve_cast_target; "
+        "claim = reserve_cast_target(sys.argv[1], root=Path(sys.argv[2])); "
+        "print(claim.receipt.worker, flush=True); os._exit(0)"
+    )
+    result = subprocess.run([sys.executable, "-c", code, target, str(root)],
+                            env=env, check=True, capture_output=True, text=True, timeout=15)
+    worker = result.stdout.strip().splitlines()[-1]
+    assert len(worker) == 32
+    record = root / ("cast-" + target + ".json")
+    before = record.read_bytes()
+    assert json.loads(before)["worker"] == worker
+    with pytest.raises(reservations.TargetReserved):
+        reservations.reserve_cast_target(target, root=root)
+    assert record.read_bytes() == before
+    other = reservations.reserve_cast_target("22345678123442348234123456789abc", root=root)
+    assert other.retire_after_verified_idle(lambda _: True)
+
+
+def test_concurrent_cast_reservations_have_one_winner(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    import media_worker_reservation as reservations
+
+    root = tmp_path / "reservations"
+    target = "12345678123442348234123456789abc"
+    barrier = Barrier(8)
+
+    def claim(_):
+        barrier.wait(timeout=5)
+        try:
+            return reservations.reserve_cast_target(target, root=root)
+        except reservations.TargetReserved:
+            return None
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        winners = [result for result in pool.map(claim, range(8)) if result is not None]
+    assert len(winners) == 1
+    assert winners[0].retire_after_verified_idle(lambda _: True)

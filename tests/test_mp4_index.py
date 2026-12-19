@@ -77,7 +77,7 @@ def test_discovery_handles_extended_sizes_and_fragment_initialisation():
 
 def test_discovery_rejects_invalid_or_oversized_boxes_and_bounds_header_work():
     for header in (_header(b"mdat", 7), _header(b"mdat", 101), _header(b"uuid", 8), b"bad"):
-        assert mi.discover_index(lambda _o, _n: header, 100).state == "unusable"
+        assert mi.discover_index(lambda _o, _n, header=header: header, 100).state == "unusable"
     huge = mi.MAX_MOOV_BYTES + 1
     assert mi.discover_index(lambda _o, _n: _header(b"moov", huge), huge).state == "unusable"
     assert mi.discover_index(lambda _o, _n: _header(b"mdat", 0), 100).state == "unusable"

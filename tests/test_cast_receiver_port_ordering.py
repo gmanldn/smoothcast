@@ -240,3 +240,38 @@ def test_a_backend_that_raises_is_still_a_refusal_for_external_media(monkeypatch
 
     monkeypatch.setattr(port, "_own_backend", lambda name: boom)
     assert port.control_external("pause") is False
+
+
+def test_reserved_real_port_binds_guard_to_hls_helper_and_refuses_retarget(tmp_path, monkeypatch):
+    import headless_cast_helper as helper
+    import media_worker_reservation as reservations
+    import paths
+
+    target = "12345678123442348234123456789abc"
+    claim = reservations.reserve_cast_target(target, root=tmp_path / "reservations")
+    monkeypatch.setenv(paths.MEDIA_WORKER_ENV, claim.receipt.worker)
+    monkeypatch.setattr(cast_receiver_port.streamer, "_MEDIA_WORKER", claim.receipt.worker)
+    monkeypatch.setattr(cast_receiver_port.streamer, "ROOT", paths.hls_cache_dir())
+    monkeypatch.setattr(cast_receiver_port, "_scoped_port_created", False)
+    port = cast_receiver_port.CastReceiverPort("127.0.0.1:8009", reservation=claim)
+    seen = []
+    monkeypatch.setattr(helper, "verify_target_uuid", lambda host, uuid: seen.append((host, uuid)))
+    monkeypatch.setattr(port, "_attach", lambda: "TV")
+    monkeypatch.setattr(cast_receiver_port.castctl, "set_backend", lambda _: None)
+    builders = []
+    monkeypatch.setattr(cast_receiver_port.castctl, "set_cast_helper", builders.append)
+    assert port._connect() == "TV"
+    args = ["-d", "TV", "cast", "http://host/movie.m3u8"]
+    assert builders[0](args)[2:] == ["127.0.0.1:8009", "--sc-target-uuid", target, *args]
+    assert seen == [("127.0.0.1", target)]
+    port._device = "TV"
+    sent = []
+    monkeypatch.setattr(cast_receiver_port.castctl, "command",
+                        lambda *a, **kw: (sent.append(a) or True, ""))
+    def foreign(*args):
+        raise PermissionError("changed target")
+    monkeypatch.setattr(helper, "verify_target_uuid", foreign)
+    assert not port.pause() and not port.stop()
+    assert not port.control_external("stop")
+    assert not sent
+    assert not port.load("https://www.youtube.com/watch?v=dQw4w9WgXcQ")

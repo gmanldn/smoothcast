@@ -324,3 +324,14 @@ Open questions (Q2 and Q3 remain open):
 - Q5 Should the agent start at login on its own (unit enabled), or only when the daemon
   needs it?
 - Q6 Session cap: one active cast per receiver, two receivers max by default?
+
+## Local production target reservation (#8269, 2.9)
+
+The isolated Cast worker must reserve the discovered stable Cast UUID before
+receiver effects, and use the reservation's worker token as its media namespace.
+The reservation is exclusive and survives worker death; PID death alone cannot
+prove a TV has stopped consuming a surviving helper's stream. Only verified
+idle/foreign receiver and complete helper retirement permit the original worker
+to release it. Explicit orphan recovery is still required. The reservation is
+local to the shared user profile, not a replacement for mesh ownership/quorum,
+and is not wired to production launch yet.
