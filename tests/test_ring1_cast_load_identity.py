@@ -673,3 +673,14 @@ def test_direct_load_waits_for_readiness_before_seek_and_save(monkeypatch, tmp_p
     assert effects == [("seek", "TV", 12.0), ("save", URL)]
     assert session.state.direct_content_id == URL
     assert session.state.offset == 12.0
+
+
+def test_command_trace_stage_partition_is_complete_without_wire_expansion():
+    """Every newly recorded stage must have a deliberate privacy disposition."""
+    import command_trace
+    import developer_command_telemetry as telemetry
+
+    assert command_trace._STAGE_NAMES == telemetry.STAGES | telemetry.LOCAL_ONLY_STAGES
+    assert not telemetry.STAGES & telemetry.LOCAL_ONLY_STAGES
+    assert {"upload_cast_lane", "upload_queue_requested", "upload_lane_busy",
+            "early_cast_declined"} <= telemetry.LOCAL_ONLY_STAGES

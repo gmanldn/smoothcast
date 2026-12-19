@@ -240,3 +240,22 @@ def test_one_unexportable_trace_does_not_take_the_others_with_it(tmp_path, monke
     telemetry.persist(db)
     value = telemetry.read(db, int(telemetry.time.time()))
     assert [trace["id"] for trace in value["traces"]] == [good.id]
+
+
+def test_upload_route_stages_preserve_approved_trace_evidence(tmp_path, monkeypatch):
+    db = _enrolled_db(tmp_path, monkeypatch)
+    local_stages = ("upload_cast_lane", "upload_queue_requested",
+                    "upload_lane_busy", "early_cast_declined")
+    expected = {}
+    for name in local_stages:
+        with command_trace.scope("portal", "play") as trace:
+            command_trace.stage(name)
+            command_trace.stage("receiver_ack")
+        expected[trace.id] = [event for event in trace.stages
+                              if event["stage"] != name]
+    telemetry.persist(db)
+    value = telemetry.read(db, int(telemetry.time.time()))
+    assert value is not None
+    assert {trace["id"]: trace["stages"] for trace in value["traces"]} == expected
+    assert all(name not in json.dumps(value) for name in local_stages)
+    assert telemetry.valid(value, value["observed_at"])
