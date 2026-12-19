@@ -37,6 +37,7 @@ from typing import Callable
 import media_tools
 import magnet_sources
 import magnet_catalogue
+import torrent_bandwidth
 import torrent_frontier
 import mp4_index
 import matroska_index
@@ -1198,6 +1199,7 @@ class CommandProvider:
         self.probe = media_tools.find_media_tool("ffprobe")
         self.archive_curl = shutil.which("curl")
         self.kinds = frozenset(kinds)
+        self.playback_state = None  # optional callable -> playback dict (#8193); None keeps defaults
 
     def _isolation_verified(self, kind: str) -> bool:
         """A passing isolation check for this launcher and the current worker tools."""
@@ -1523,7 +1525,9 @@ class CommandProvider:
                 *magnet_sources.tracker_options(policy, ranked),
                 "--enable-dht6=false", "--bt-enable-lpd=false",
                 "--enable-peer-exchange=false", "--file-allocation=none",
-                "--bt-max-peers=32", "--max-overall-download-limit=8M",
+                "--bt-max-peers=32",
+                "--max-overall-download-limit=" + torrent_bandwidth.download_limit_arg(
+                    self.playback_state() if self.playback_state else None),
                 "--max-overall-upload-limit=128K", "--summary-interval=1",
                 "--human-readable=false", "--bt-stop-timeout=120",
                 "--dht-file-path=" + str(directory / "dht.dat"),

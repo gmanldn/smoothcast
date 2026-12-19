@@ -84,3 +84,24 @@ def telemetry(decisions: list[Decision], *, throughput_bps: int, buffer_s: float
         "jobs": [{"job_id": d.job_id, "limit_bps": d.limit_bps, "priority": d.priority,
                   "reason": d.reason} for d in decisions],
     }
+
+
+DEFAULT_DOWNLOAD_LIMIT = "8M"
+
+
+def download_limit_arg(playback=None, *, job_id: str = "bg", default: str = DEFAULT_DOWNLOAD_LIMIT) -> str:
+    """aria2 ``--max-overall-download-limit`` value for a background queue download.
+
+    ``playback`` is None unless a playback job is active, or a mapping with ``throughput_bps``,
+    ``buffer_s``, ``playback_bps`` and optionally ``was_throttled``. Without it, or when the
+    arbiter leaves the job unthrottled, ``default`` is returned unchanged.
+    """
+    if not playback:
+        return default
+    try:
+        decision = arbitrate([Job(job_id, "background")], throughput_bps=playback["throughput_bps"],
+                             buffer_s=playback["buffer_s"], playback_bps=playback["playback_bps"],
+                             was_throttled=bool(playback.get("was_throttled")))[0]
+    except (KeyError, TypeError, ValueError):
+        return default
+    return str(decision.limit_bps) if decision.limit_bps else default
