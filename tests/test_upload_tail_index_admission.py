@@ -22,6 +22,7 @@ def test_valid_tail_map_admits_before_the_index_arrives(tmp_path):
     uploads._uploads[uid].early_source.index = type("Serving", (), {"is_serving": lambda self: True})()
     result = uploads.append("owner", uid, "bytes 36-39/44", 4, BytesIO(INDEXED_MP4[36:40]))
     assert result["ready_to_cast"] is True and result["tail_index"] is True
+    assert result["early_cast_reason"] == "tail_index_admitted"
 
 
 def test_missing_or_invalid_map_keeps_waiting_for_the_whole_file(tmp_path):
@@ -29,3 +30,16 @@ def test_missing_or_invalid_map_keeps_waiting_for_the_whole_file(tmp_path):
         _uploads, _uid, result = _first_chunk(tmp_path, boxes)
         assert result["ready_to_cast"] is False and result["tail_index"] is False
         assert result["early_cast_state"] == "declined"
+
+
+def test_decline_reasons_are_fixed_codes(tmp_path):
+    _u, _uid, result = _first_chunk(tmp_path, None)
+    assert result["early_cast_reason"] == "map_invalid"
+    now = [100.0]
+    uploads = manager(tmp_path / "w", early_cast_min_bytes=1)
+    uploads._clock = lambda: now[0]
+    created = uploads.create("owner", "film.mp4", len(INDEXED_MP4), "192.168.1.5", mp4_boxes=BOXES)
+    uploads.append("owner", created["id"], f"bytes 0-{len(HEAD) - 1}/{len(INDEXED_MP4)}", len(HEAD), BytesIO(HEAD))
+    now[0] += 60
+    result = uploads.append("owner", created["id"], "bytes 36-39/44", 4, BytesIO(INDEXED_MP4[36:40]))
+    assert result["early_cast_state"] == "declined" and result["early_cast_reason"] == "no_range_session"
