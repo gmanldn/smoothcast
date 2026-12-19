@@ -77,7 +77,15 @@ CONFLICTS_NAME = "sc-integration-conflicts.json"  # integration_queue's own memo
 DUPLICATES_NAME = "sc-integration-duplicates.json"
 
 
+# The installed coordinator keeps its memos in its own clone, not in whichever checkout runs the
+# report; reading the caller's clone showed every held PR as "outcome not established" (#8387).
+SERVICE_STATE_DIR = Path.home() / ".local/share/smoothcast-integration/repo/.git"
+
+
 def _memo_path():
+    service = SERVICE_STATE_DIR / CONFLICTS_NAME
+    if service.exists():
+        return service
     try:
         out = subprocess.run(["git", "rev-parse", "--git-common-dir"], capture_output=True, text=True, timeout=5)
     except (OSError, subprocess.SubprocessError):
