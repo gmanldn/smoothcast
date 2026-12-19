@@ -1064,27 +1064,27 @@ def test_real_worker_owner_parser_rejects_waiters_shared_and_foreign_pid():
            b"3: FLOCK ADVISORY READ 42 08:01:789 0 EOF\n"
            b"4: FLOCK ADVISORY WRITE 43 08:01:111 0 EOF\n"
            b"5: POSIX ADVISORY WRITE 42 08:01:222 0 EOF\n")
-    assert auth._owned_keys(raw, 42) == {(8, 1, 123)}
+    assert auth._owned_inodes(raw, 42) == {123}
 
 
-def test_superblock_dev_uses_mountinfo_when_stat_dev_is_anonymous(tmp_path, monkeypatch):
-    import io
+def test_owner_proof_ignores_proc_device_numbering(tmp_path):
+    """btrfs: stat() device != /proc device. Proof must not depend on either."""
     import os
-    from pathlib import Path
+    import sys
 
     import cast_owner_auth as auth
+    import ipc_platform
 
-    mounts = ("1 0 0:28 / / rw - btrfs /dev/x rw\n"
-              f"2 1 0:40 / {tmp_path.parent} rw - tmpfs tmpfs rw\n")
-    real_open = auth.Path.open
-
-    def fake_open(self, *a, **k):
-        if str(self) == "/proc/self/mountinfo":
-            return io.StringIO(mounts)
-        return real_open(self, *a, **k)
-
-    monkeypatch.setattr(auth.Path, "open", fake_open)
-    anonymous = os.makedev(0, 29)
-    assert auth._superblock_dev(tmp_path / "x.lock", anonymous) == (0, 40)
-    assert auth._superblock_dev(tmp_path / "x.lock", os.makedev(0, 40)) == (0, 40)
-    assert auth._superblock_dev(Path("/nonexistent/a"), anonymous) == (0, 28)
+    if not sys.platform.startswith("linux"):
+        pytest.skip("Linux fdinfo evidence")
+    lock = tmp_path / "x.lock"
+    held = ipc_platform.acquire_lock(lock)
+    try:
+        ident = auth._lock_identity(lock)
+        assert auth._holds_exclusive_lock(os.getpid(), ident)
+        # Same inode on a different (fake) device is not our file.
+        assert not auth._holds_exclusive_lock(os.getpid(), (ident[0] + 1, ident[1]))
+        assert not auth._holds_exclusive_lock(os.getpid(), (ident[0], ident[1] + 1))
+    finally:
+        ipc_platform.release_lock(held)
+    assert not auth._holds_exclusive_lock(os.getpid(), ident)
