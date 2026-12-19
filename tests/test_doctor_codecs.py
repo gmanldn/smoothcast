@@ -34,5 +34,6 @@ def test_unavailable_inventory_is_not_a_pass():
     assert codecs.check(lambda name: "/selected", timeout).status == "warn"
     for code, stdout in ((1, " D.V... h264 AVC"), (0, "malformed")):
         result = codecs.check(lambda name: "/selected",
-                              lambda *a, **k: SimpleNamespace(returncode=code, stdout=stdout))
+                              lambda *a, code=code, stdout=stdout, **k: SimpleNamespace(
+                                  returncode=code, stdout=stdout))
         assert result.status == "warn" and "unavailable" in result.detail
