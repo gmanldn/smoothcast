@@ -51,3 +51,9 @@ def test_single_peer_profile_has_no_regression_and_demand_still_wins_seeks():
     r = torrent_bench.matrix()["profiles"]["single_peer"]
     assert r["failures"] == []
     assert r["candidate"]["seek_recovery_p95_s"] < r["baseline"]["seek_recovery_p95_s"]
+
+
+def test_peer_stall_profile_has_no_gate_regression():
+    r = torrent_bench.matrix()["profiles"]["peer_stall"]
+    assert r["failures"] == []
+    assert r["candidate"]["rebuffers"] > 0
