@@ -60,10 +60,14 @@ def link_setup_status() -> dict:
                 "message": _link["message"] or ("Not available here: " + reason + "." if reason else "")}
 
 
-def start_link_setup(on_ready=None) -> dict:
+def start_link_setup(on_ready=None, *, peer=False) -> dict:
     """Install and attack-test the link-isolation launcher off the request thread."""
     import link_setup
-    if link_setup.link_provision.unsupported_reason():
+    if peer:
+        reason = link_setup.link_provision.unsupported_reason(peer=True)
+        if reason:
+            return {"ok": False, "status": 409, "error": "BitTorrent setup unavailable: " + reason + "."}
+    elif link_setup.link_provision.unsupported_reason():
         return {"ok": False, "status": 409, "error": link_setup_status()["message"]}
     with _link_lock:
         if _link["state"] == "running":
@@ -79,7 +83,10 @@ def start_link_setup(on_ready=None) -> dict:
         with _link_lock:
             _link.update(state="ok" if ok else "failed", message=text)
 
-    link_setup.start_setup(done)
+    if peer:
+        link_setup.start_setup(done, peer=True)
+    else:
+        link_setup.start_setup(done)
     return {"ok": True, "status": 202, "state": "running"}
 
 
@@ -88,7 +95,11 @@ def link_setup_response(handler) -> None:
     if not _is_host(handler):
         handler._error(403, "Only the host computer can use this")
         return
-    result = start_link_setup(getattr(handler.server, "refresh_link_readiness", None))
+    peer = getattr(handler, "_body_cache", {}).get("peer", False)
+    if type(peer) is not bool:
+        handler._error(400, "Invalid link isolation setup mode")
+        return
+    result = start_link_setup(getattr(handler.server, "refresh_link_readiness", None), peer=peer)
     if result.pop("ok"):
         handler._send(result.pop("status"), {"ok": True, **result})
     else:
@@ -360,7 +371,8 @@ _PANEL = r"""<section id="hostMaintenance" class="preference-map" hidden aria-la
 <select id="hostSleep" aria-label="Sleep timer"></select></div>
 <div class="host-setting"><strong>Set up link isolation</strong>
 <span id="hostLinkSetupStatus" class="field-hint" role="status">Installs the bundled launcher and attack-tests it. Nothing is enabled for guests.</span>
-<button id="hostLinkSetup" type="button" class="secondary">Set up</button></div>
+<span><button id="hostLinkSetup" type="button" class="secondary">Set up</button>
+<button id="hostPeerSetup" type="button" class="secondary">Set up BitTorrent worker (Linux)</button></span></div>
 <div class="host-setting"><strong>Save diagnostics bundle</strong>
 <span><button id="hostDiagnosticsPreview" type="button" class="secondary">Preview</button>
 <button id="hostDiagnosticsSave" type="button" class="secondary">Save</button></span>
@@ -384,7 +396,7 @@ const box=document.getElementById("hostMaintenance"),gate=document.getElementByI
 if(!box||!gate)return;
 const status=document.getElementById("hostMaintenanceStatus"),list=document.getElementById("hostReleaseNotesList");
 const upStatus=document.getElementById("hostUpdateStatus"),upCheck=document.getElementById("hostUpdateCheck"),upApply=document.getElementById("hostUpdateApply");
-const linkStatus=document.getElementById("hostLinkSetupStatus"),linkButton=document.getElementById("hostLinkSetup");
+const linkStatus=document.getElementById("hostLinkSetupStatus"),linkButton=document.getElementById("hostLinkSetup"),peerButton=document.getElementById("hostPeerSetup");
 let loaded=false;
 function showUpdate(d){
   const h=d.home,words=h?h.headline+(h.detail?" - "+h.detail:""):(d.message||"Not checked yet.");
@@ -408,7 +420,7 @@ async function loadUpdate(shared=false){
       d=await r.json();if(!r.ok)throw Error(d.error||"Update status is unavailable");
     }
     showUpdate(d);
-    if(d.link_setup){linkStatus.textContent=d.link_setup.message||linkStatus.textContent;linkButton.disabled=!d.link_setup.supported||d.link_setup.state==="running"}
+    if(d.link_setup){linkStatus.textContent=d.link_setup.message||linkStatus.textContent;linkButton.disabled=!d.link_setup.supported||d.link_setup.state==="running";if(peerButton)peerButton.disabled=linkButton.disabled}
     if(!loaded){loaded=true;list.replaceChildren(...(d.notes&&d.notes.length?d.notes:["No release notes in this build."]).map(text=>{const li=document.createElement("li");li.textContent=text;return li}))}
     return d;
   }catch(error){upStatus.textContent=error.message||"Update status is unavailable"}
@@ -621,14 +633,16 @@ function addSettingsSearch(){
   });
 }
 addSettingsSearch();
-linkButton.addEventListener("click",async()=>{
-  linkButton.disabled=true;linkStatus.textContent="Testing isolation… this takes a few seconds.";
+async function setupLinkWorker(peer=false){
+  linkButton.disabled=true;if(peerButton)peerButton.disabled=true;linkStatus.textContent="Testing isolation… this takes a few seconds.";
   try{
-    await post("/api/update",{action:"link_setup"});
+    await post("/api/update",peer?{action:"link_setup",peer:true}:{action:"link_setup"});
     for(let n=0;n<40;n++){await new Promise(done=>setTimeout(done,2000));const d=await loadUpdate();if(d&&d.link_setup&&d.link_setup.state!=="running")break}
   }catch(error){linkStatus.textContent=error.message||"Could not start link isolation setup."}
   finally{loadUpdate()}
-});
+}
+linkButton.addEventListener("click",()=>setupLinkWorker());
+if(peerButton)peerButton.addEventListener("click",()=>setupLinkWorker(true));
 (()=>{
   const box=document.getElementById("hostConsole"),log=document.getElementById("hostConsoleLog"),empty=document.getElementById("hostConsoleEmpty");
   const refresh=document.getElementById("hostConsoleRefresh");

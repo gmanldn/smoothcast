@@ -174,3 +174,29 @@ def test_peer_receipt_requires_extra_checks_and_qualifies_aria2c(monkeypatch, tm
     assert provider.magnet_search_available(), "search remains independent of peer acquisition"
     monkeypatch.setattr(link_setup.link_provision, "is_peer_launcher", lambda launcher: False)
     assert not provider.magnet_search_available(), "stale peer policy must not remain trusted"
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="bundled peer launcher is Linux-only")
+def test_explicit_peer_setup_does_not_succeed_on_search_only_receipt(monkeypatch, tmp_path):
+    provider, tools = _provider(monkeypatch, tmp_path)
+    Path(provider.launcher).write_text("#!/bin/sh\n" + link_setup.link_provision._PEER_MARKER)
+    monkeypatch.setattr(link_setup.link_provision, "is_peer_launcher", lambda launcher: True)
+    good = _good()
+    good.checks.update(dict.fromkeys(probe.PEER_CHECKS, "pass"))
+    monkeypatch.setattr(probe, "qualify", lambda *a, **k: good)
+    monkeypatch.setattr(link_setup.subprocess, "run", lambda command, **kw:
+                        SimpleNamespace(returncode=int(command[1] == tools["aria2c"])))
+    ok, detail = link_setup._qualify_builtin(provider, provider.launcher, require_peer=True)
+    assert not ok and "aria2c" in detail
+    assert provider.magnet_search_available() and not provider.capabilities()["magnet"]
+    monkeypatch.setattr(link_setup.subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=0))
+    ok, detail = link_setup._qualify_builtin(provider, provider.launcher, require_peer=True)
+    assert ok and "BitTorrent worker qualified" in detail
+    assert provider.capabilities()["magnet"]
+
+
+def test_explicit_peer_setup_preserves_custom_launcher(monkeypatch):
+    monkeypatch.setenv("SMOOTHCAST_LINK_SANDBOX", "/custom")
+    monkeypatch.setattr(link_setup.link_provision, "install",
+                        lambda **kw: pytest.fail("custom launcher must not be replaced"))
+    assert not link_setup.setup_and_qualify(peer=True)[0]

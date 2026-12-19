@@ -435,3 +435,45 @@ def test_preview_button_posts_shows_text_only_and_reports_failure_plainly(tmp_pa
     done = subprocess.run(["node", str(script)], capture_output=True, text=True, timeout=60)
     assert done.returncode == 0, done.stderr
     assert "OK" in done.stdout
+
+
+def test_peer_setup_is_explicit_host_only_and_single_flight(monkeypatch):
+    import link_setup
+
+    started = []
+    monkeypatch.setattr(link_setup.link_provision, "unsupported_reason", lambda *, peer=False: "")
+    monkeypatch.setattr(link_setup, "start_setup", lambda cb, *, peer=False: started.append((cb, peer)))
+    hm._link.update(state="idle", message="")
+    try:
+        guest = _Handler(host=False)
+        guest._body_cache = {"peer": True}
+        hm.link_setup_response(guest)
+        assert guest.errors[0][0] == 403 and not started
+        host = _Handler()
+        host._body_cache = {"peer": "true"}
+        hm.link_setup_response(host)
+        assert host.errors[0][0] == 400 and not started
+        host._body_cache = {"peer": True}
+        hm.link_setup_response(host)
+        assert host.sent == [(202, {"ok": True, "state": "running"})]
+        assert len(started) == 1 and started[0][1] is True
+        again = _Handler()
+        again._body_cache = {"peer": True}
+        hm.link_setup_response(again)
+        assert again.errors[0][0] == 409 and len(started) == 1
+        started[0][0](False, "BitTorrent worker qualification incomplete: aria2c.")
+        assert hm.link_setup_status()["state"] == "failed"
+    finally:
+        hm._link.update(state="idle", message="")
+
+
+def test_peer_setup_missing_native_prerequisites_does_not_start(monkeypatch):
+    import link_setup
+
+    monkeypatch.setattr(link_setup.link_provision, "unsupported_reason",
+                        lambda *, peer=False: "install slirp4netns" if peer else "")
+    monkeypatch.setattr(link_setup, "start_setup", lambda *a, **k: (_ for _ in ()).throw(AssertionError("started")))
+    handler = _Handler()
+    handler._body_cache = {"peer": True}
+    hm.link_setup_response(handler)
+    assert handler.errors == [(409, "BitTorrent setup unavailable: install slirp4netns.")]
