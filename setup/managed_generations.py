@@ -15,15 +15,17 @@ import re
 import shutil
 import stat
 import tempfile
+import time
 import unicodedata
 
 MAX_FILES = 100_000
+MAX_MANIFEST_BYTES = 16 << 20
 MAX_FILE_BYTES = 1 << 30
 MAX_TOTAL_BYTES = 4 << 30
 BUFFER = 1 << 20
 BUILD_MARKER = "src/.smoothcast-build"
 _COMMIT = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
-_DISPLAY_DATE = re.compile(r"\d{4}-\d{2}-\d{2} \d{4}\Z")
+_DISPLAY_DATE = re.compile(r"\d{4}-\d{2}-\d{2} \d{4}(?:\d{2})?\Z")
 _HASH = re.compile(r"[0-9a-f]{64}\Z")
 
 
@@ -112,7 +114,7 @@ def _manifest(entries: object) -> list[tuple[str, int, str]]:
     return sorted(planned)
 
 
-def _open_source_file(source: Path) -> int:
+def _open_source_file(source: Path, *, single_link: bool = True) -> int:
     """Open one ordinary source file without following its final link.
 
     POSIX uses ``O_NOFOLLOW``. Windows opens the reparse point itself and
@@ -153,7 +155,7 @@ def _open_source_file(source: Path) -> int:
     invalid = ctypes.c_void_p(-1).value
     if handle == invalid:
         error = ctypes.get_last_error()
-        raise OSError(error, os.strerror(error), str(source))
+        raise ctypes.WinError(error)
 
     try:
         information = _ByHandleFileInformation()
@@ -163,8 +165,8 @@ def _open_source_file(source: Path) -> int:
         get_information.restype = wintypes.BOOL
         if not get_information(handle, ctypes.byref(information)):
             error = ctypes.get_last_error()
-            raise OSError(error, os.strerror(error), str(source))
-        if information.attributes & 0x400 or information.links != 1:
+            raise ctypes.WinError(error)
+        if information.attributes & 0x400 or (single_link and information.links != 1):
             raise StageError("Source is a reparse point or hard link")
         return msvcrt.open_osfhandle(int(handle), os.O_RDONLY | getattr(os, "O_BINARY", 0))
     except BaseException:
@@ -225,28 +227,73 @@ def _sync_dir(path: Path) -> None:
         os.close(fd)
 
 
+ABANDONED_STAGING_AGE_S = 3600.0
+
+
+def _sweep_abandoned_staging(releases: Path, now: float | None = None) -> None:
+    """Remove ``.staging-*`` scratch left by a killed or power-lost stage (never a recent one).
+
+    A stamp far in the future is as untrustworthy as an old one. Best effort: published
+    releases never match the prefix, and a sweep failure never blocks staging.
+    """
+    now = time.time() if now is None else now
+    try:
+        entries = list(releases.glob(".staging-*"))
+    except OSError:
+        return
+    for entry in entries:
+        try:
+            info = entry.lstat()
+            if not stat.S_ISDIR(info.st_mode) or abs(now - info.st_mtime) <= ABANDONED_STAGING_AGE_S:
+                continue
+        except OSError:
+            continue
+        shutil.rmtree(entry, ignore_errors=True)
+
+
 def stage_local_snapshot(root: Path, source: Path, commit: str, entries: object,
                          commit_date: str | None = None) -> Path:
     """Stage a locally supplied candidate; NEVER switch the active generation.
 
     The manifest/signature trust decision belongs to the future downloader.
     The returned path is a checksum-verified, non-activated release directory.
-    ``commit_date`` ("YYYY-MM-DD HHMM") is recorded beside the SHA so the running
+    ``commit_date`` ("YYYY-MM-DD HHMMSS", legacy HHMM accepted) is recorded beside the SHA so the running
     app can show the commit time; anything malformed is dropped, never invented.
     """
-    # Do not silently weaken race-resistant source handles on Windows.
-    # Win32 FILE_FLAG_OPEN_REPARSE_POINT verification is a later #580 gate.
+    # Require a race-resistant final-component open on every platform.
     if os.name != "nt" and not hasattr(os, "O_NOFOLLOW"):
         raise StageError("Secure source staging requires no-follow file handles")
     if not isinstance(commit, str) or not _COMMIT.fullmatch(commit):
         raise StageError("Candidate commit must be an immutable lowercase SHA")
     planned = _manifest(entries)  # Reject unsafe names before any source I/O.
+    stamp = commit_date if isinstance(commit_date, str) and _DISPLAY_DATE.fullmatch(commit_date) else None
+    marker = (commit + "\n" + (stamp + "\n" if stamp else "")).encode("ascii")
+    marker_entry = (len(marker), hashlib.sha256(marker).hexdigest())
+    # Older Windows archive writers translated LF to CRLF. Accept only the
+    # exact same SHA/date encoded with those line endings, then regenerate
+    # the canonical LF marker. Every other supplied marker remains forbidden.
+    legacy_marker = marker.replace(b"\n", b"\r\n")
+    legacy_entry = (len(legacy_marker), hashlib.sha256(legacy_marker).hexdigest())
+    planned = [item for item in planned
+               if not (item[0] == BUILD_MARKER and item[1:] in (marker_entry, legacy_entry))]
     for name, _size, _digest in planned:
         folded = name.casefold()
         if (folded == BUILD_MARKER or folded.startswith(BUILD_MARKER + "/")
                 or BUILD_MARKER.startswith(folded + "/")
                 or (folded.startswith("src/") and not name.startswith("src/"))):
             raise StageError("Candidate conflicts with the reserved build marker")
+    byte_count = sum(size for _name, size, _digest in planned)
+    if len(planned) + 1 > MAX_FILES:
+        raise StageError("Build marker makes an oversized generation manifest")
+    if byte_count + len(marker) > MAX_TOTAL_BYTES:
+        raise StageError("Generation exceeds staging byte budget including build marker")
+    payload = {name: {"size": size, "sha256": digest}
+               for name, size, digest in planned}
+    payload[BUILD_MARKER] = {"size": len(marker),
+                             "sha256": hashlib.sha256(marker).hexdigest()}
+    manifest = json.dumps({"commit": commit, "files": payload}, sort_keys=True).encode("ascii")
+    if len(manifest) > MAX_MANIFEST_BYTES:
+        raise StageError("Generation manifest exceeds activation size limit")
     root, source = Path(root), Path(source)
     if root.is_symlink() or source.is_symlink():
         raise StageError("Refusing a linked root/source")
@@ -257,10 +304,11 @@ def stage_local_snapshot(root: Path, source: Path, commit: str, entries: object,
     releases = root / "releases"
     _directory(root)
     _directory(releases)
+    _sweep_abandoned_staging(releases)
     target = releases / commit
     if target.exists() or target.is_symlink():
         raise StageError("Generation already exists; never overwrite a verified release")
-    if shutil.disk_usage(releases).free < sum(size for _name, size, _sha in planned) * 2:
+    if shutil.disk_usage(releases).free < (byte_count + len(marker) + len(manifest)) * 2:
         raise StageError("Insufficient free space to stage and preserve rollback")
     temporary = Path(tempfile.mkdtemp(prefix=".staging-", dir=releases))
     published = False
@@ -268,29 +316,19 @@ def stage_local_snapshot(root: Path, source: Path, commit: str, entries: object,
         for name, size, digest in planned:
             _copy_one(source.joinpath(*name.split("/")),
                       temporary.joinpath(*name.split("/")), size, digest)
-        payload = {name: {"size": size, "sha256": digest}
-                   for name, size, digest in planned}
-        # Record the generation's own identity so a launched copy can prove the
-        # exact commit it loaded (src/version.py reads this same marker).
-        if BUILD_MARKER in payload:
-            raise StageError("Candidate supplies the reserved build marker")
-        stamp = commit_date if isinstance(commit_date, str) and _DISPLAY_DATE.fullmatch(commit_date) else None
-        marker = (commit + "\n" + (stamp + "\n" if stamp else "")).encode("ascii")
+        # Record the generation identity that src/version.py reads on launch.
         marker_path = temporary / BUILD_MARKER
         marker_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         # The build marker is part of the verified generation, not just
         # metadata. Flush its bytes before publishing the release directory.
-        with os.fdopen(os.open(marker_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as output:
+        with os.fdopen(os.open(marker_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL
+                                    | getattr(os, "O_BINARY", 0), 0o600), "wb") as output:
             output.write(marker)
             output.flush()
             os.fsync(output.fileno())
-        payload[BUILD_MARKER] = {"size": len(marker),
-                                 "sha256": hashlib.sha256(marker).hexdigest()}
         manifest_file = temporary / "stage-manifest.json"
-        if manifest_file.exists():
-            raise StageError("Reserved manifest path supplied by candidate")
-        with manifest_file.open("x", encoding="utf-8") as output:
-            json.dump({"commit": commit, "files": payload}, output, sort_keys=True)
+        with manifest_file.open("xb") as output:
+            output.write(manifest)
             output.flush()
             os.fsync(output.fileno())
         if os.name != "nt":

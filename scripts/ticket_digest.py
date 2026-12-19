@@ -1,18 +1,22 @@
 #!/usr/bin/env python3
 """Bounded, read-only GitHub Issue digest for SmoothCast agents.
 
-GitHub Issues remain the only backlog authority. This command prints compact
-metadata so an agent can choose one issue without downloading every body or
-comment. It never creates, edits, assigns, comments on or closes an issue, and
-it does not keep a committed cache that could become a second backlog.
+GitHub Issues are the sole backlog authority. Compact metadata helps select
+one issue without downloading all bodies and comments. Read-only; no committed
+backlog cache or issue mutations.
 
 Typical use:
     python3 scripts/ticket_digest.py --next
     python3 scripts/ticket_digest.py --priority P0 --limit 20
-    python3 scripts/ticket_digest.py --show 23 [--comments]
+    python3 scripts/ticket_digest.py --show 23 --history 6
+    python3 scripts/ticket_digest.py --show 23 [--comments]  # diagnostic, unbounded
 
-The printed sizes are characters/bytes, not measured model tokens. Provider
-token savings still require an A/B run with real usage accounting.
+`--history KEEP` is the sanctioned cold-start read: the newest durable records,
+byte-capped, with explicit kept/omitted counts. `--comments` prints every
+comment and grows with each receipt, so prefer `--history` for agent context.
+
+`--next` skips tickets with a live claim or open ticket PR (#2433).
+Sizes are characters/bytes, not measured model tokens.
 """
 from __future__ import annotations
 
@@ -25,6 +29,8 @@ import subprocess
 import sys
 from typing import Any, Iterable, Sequence
 
+import gh_tally
+
 DEFAULT_REPOSITORY = "gmanldn/smoothcast"
 DEFAULT_LIMIT = 30
 DEFAULT_SCAN = 300
@@ -36,9 +42,17 @@ PRIORITY_RE = re.compile(r"^\[(P[0-2])\]")
 LEGACY_RE = re.compile(r"\[(SC-\d{3})\]")
 DISPLAY_PREFIX_RE = re.compile(r"^\[P[0-2]\](?:\[SC-\d{3}\])?\s*")
 PRIORITY_RANK = {"P0": 0, "P1": 1, "P2": 2, "P3": 3}
-SKIP_LABELS = {"epic", "icebox", "needs-human", "in-flight", "needs-split", "verify-close"}
+SKIP_LABELS = {"epic", "icebox", "needs-human", "in-flight", "needs-split", "verify-close",
+               "awaiting-verification"}
 LIST_FIELDS = "number,title,state,labels,assignees,updatedAt,url"
 VIEW_FIELDS = "number,title,state,labels,assignees,updatedAt,url,body"
+# Cold-start history budget (#1749). A fresh session needs the newest durable
+# records, not the whole receipt log; the issue page keeps the full history.
+HISTORY_MAX_BYTES = 4096
+HISTORY_RECORD_BYTES = 512
+HISTORY_FIELDS = ("Progress", "Implementation", "Handover", "Remaining",
+                  "Commit", "Verification", "Files", "Checklist", "Test", "Blocker")
+HISTORY_FIELD_RE = re.compile(r"^(?:%s):\s*\S" % "|".join(HISTORY_FIELDS))
 
 
 class DigestError(RuntimeError):
@@ -108,6 +122,40 @@ def sort_for_listing(issues: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
     )
 
 
+_MERGED_SUBJECT = re.compile(r"\(#\d+\)\s*$")
+
+
+def landed_numbers(subjects: Iterable[str]) -> set[int]:
+    """Issue numbers named by merged-PR subjects (``... Refs #N ... (#PR)``)."""
+    found: set[int] = set()
+    for subject in subjects:
+        if _MERGED_SUBJECT.search(subject):
+            body = _MERGED_SUBJECT.sub("", subject)
+            found.update(int(n) for n in re.findall(r"Refs #(\d+)", body))  # primary ticket only
+            # "fix(ui): thing (#ticket) (#pr)": the first of two trailing refs is the ticket.
+            pair = re.search(r"\(#(\d+)\)\s*$", body)
+            if pair:
+                found.add(int(pair.group(1)))
+    return found
+
+
+def recently_landed(days: int = 14) -> set[int]:
+    """Best effort: tickets already referenced by merged develop work."""
+    try:
+        out = subprocess.run(
+            ["git", "log", "origin/develop", f"--since={days}.days", "--format=%s"],
+            capture_output=True, text=True, timeout=20, check=True).stdout
+    except (OSError, subprocess.SubprocessError):
+        return set()
+    return landed_numbers(out.splitlines())
+
+
+def deprioritise_landed(issues: list[dict[str, Any]], landed: set[int]) -> list[dict[str, Any]]:
+    """Stable: tickets with merged work go last, so fresh work is picked first."""
+    return ([i for i in issues if i["number"] not in landed]
+            + [i for i in issues if i["number"] in landed])
+
+
 def sort_for_next(issues: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
     return sorted(
         issues,
@@ -170,6 +218,7 @@ def priority_counts(issues: Iterable[dict[str, Any]]) -> dict[str, int]:
 
 
 def _run_gh(args: Sequence[str], timeout: int = 30) -> str:
+    gh_tally.note(args)
     if shutil.which("gh") is None:
         raise DigestError(
             "GitHub CLI 'gh' is not installed. Install it and run 'gh auth login'."
@@ -388,6 +437,55 @@ def _print_issue(issue: dict[str, Any], comments: bool) -> None:
             print("---")
 
 
+def durable_records(comments: Iterable[Any]) -> list[tuple[str, str]]:
+    """Return ``(created, text)`` for comments carrying a durable field.
+
+    Only the durable lines survive; receipt bookkeeping and long narrative stay
+    on the issue page so a fresh session never downloads the whole log.
+    """
+    records: list[tuple[str, str]] = []
+    for comment in comments:
+        if not isinstance(comment, dict):
+            continue
+        fields = [line.strip() for line in str(comment.get("body") or "").splitlines()
+                  if HISTORY_FIELD_RE.match(line.strip())]
+        if fields:
+            records.append((str(comment.get("createdAt") or ""), "\n".join(fields)))
+    return records
+
+
+def render_history(issue: dict[str, Any], keep: int, *,
+                   max_bytes: int = HISTORY_MAX_BYTES) -> dict[str, Any]:
+    """Newest-first durable history, byte-capped, with explicit omission counts.
+
+    The result never contains a raw comment body and reports how many records
+    and bytes were left on the issue page, so a bounded read is never mistaken
+    for the complete history.
+    """
+    records = durable_records(issue.get("comments") or [])
+    wanted = records[-keep:] if keep and keep > 0 else []
+    omitted = len(records) - len(wanted)
+    chunks: list[str] = []
+    used = 0
+    capped_bytes = 0
+    for created, text in reversed(wanted):          # newest first survives a cap
+        if len(text) > HISTORY_RECORD_BYTES:
+            capped_bytes += len(text) - HISTORY_RECORD_BYTES
+            text = text[:HISTORY_RECORD_BYTES] + "\n[record abbreviated]"
+        piece = f"@{created or 'unknown'}\n{text}"
+        if used + len(piece) > max_bytes - 200:
+            omitted += 1
+            capped_bytes += len(piece)
+            continue
+        chunks.append(piece)
+        used += len(piece)
+    footer = (f"history: kept {len(chunks)} of {len(records)} durable records; "
+              f"omitted {omitted} record(s), {capped_bytes} bytes capped "
+              f"(cap {max_bytes}); full history: {issue.get('url') or 'the issue page'}")
+    return {"text": "\n---\n".join(chunks), "kept": len(chunks),
+            "records": len(records), "omitted": omitted, "footer": footer}
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Print a bounded, read-only SmoothCast GitHub issue digest.",
@@ -443,10 +541,17 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--show", type=int, metavar="NUMBER", help="read one issue body"
     )
-    parser.add_argument(
+    history_group = parser.add_mutually_exclusive_group()
+    history_group.add_argument(
         "--comments",
         action="store_true",
-        help="with --show, include the issue comments",
+        help="with --show, include every comment (diagnostic; unbounded)",
+    )
+    history_group.add_argument(
+        "--history",
+        type=int,
+        metavar="KEEP",
+        help="with --show, print only the newest KEEP durable records (bounded, #1749)",
     )
     parser.add_argument("--json", action="store_true", help="machine-readable output")
     return parser
@@ -455,8 +560,10 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    if args.comments and args.show is None:
-        parser.error("--comments requires --show")
+    if (args.comments or args.history is not None) and args.show is None:
+        parser.error("--comments and --history require --show")
+    if args.history is not None and args.history < 1:
+        parser.error("--history must be a positive count")
     if args.next and args.claimed:
         parser.error("--next finds unclaimed work; drop --claimed")
     if args.show is not None and args.show < 1:
@@ -464,11 +571,30 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     try:
         if args.show is not None:
-            issue = fetch_issue(args.repo, args.show, args.comments)
+            issue = fetch_issue(args.repo, args.show,
+                                args.comments or args.history is not None)
+            if args.history is not None:
+                result = render_history(issue, args.history)
+                if args.json:
+                    print(json.dumps({"number": issue["number"], **result},
+                                     ensure_ascii=False, separators=(",", ":")))
+                else:
+                    if result["text"]:
+                        print("--- durable history (newest first) ---")
+                        print(result["text"])
+                    print(result["footer"])
+                return 0
             if args.json:
                 print(json.dumps(issue, ensure_ascii=False, separators=(",", ":")))
             else:
                 _print_issue(issue, args.comments)
+                if args.comments:
+                    raw = sum(len(str(c.get("body") or "").encode("utf-8"))
+                              for c in issue.get("comments") or [] if isinstance(c, dict))
+                    if raw > HISTORY_MAX_BYTES:
+                        print(f"note: --comments printed {raw} bytes > {HISTORY_MAX_BYTES}; "
+                              f"prefer --history 6 for a bounded cold-start read",
+                              file=sys.stderr)
             return 0
 
         scanned = fetch_issues(
@@ -483,6 +609,12 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         if args.next:
             candidates = [issue for issue in matched if not issue["claim"]]
+            try:  # live claims and open ticket PRs too (#2433)
+                sys.path.insert(0, str(__import__("pathlib").Path(__file__).parent))
+                candidates = __import__("agent_pick").drop_owned(candidates)
+            except Exception as exc:  # noqa: BLE001 - refuse, never guess
+                print(f"Cannot check claims/PRs: {exc}; use agent.py next", file=sys.stderr)
+                return 2
             if not args.include_skipped:
                 eligible = [
                     issue for issue in candidates
@@ -496,7 +628,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                         file=sys.stderr,
                     )
                 candidates = eligible
-            selected = sort_for_next(candidates)[:1]
+            ordered = sort_for_next(candidates)
+            landed = recently_landed()
+            fresh = [i for i in ordered if i["number"] not in landed]
+            if len(fresh) != len(ordered):
+                print(f"{len(ordered) - len(fresh)} ticket(s) already referenced by merged develop "
+                      "work were ranked last; verify before coding.", file=sys.stderr)
+            selected = deprioritise_landed(ordered, landed)[:1]
             if args.json:
                 print(
                     json.dumps(

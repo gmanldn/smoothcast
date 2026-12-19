@@ -20,6 +20,11 @@ import wix_payload as wx  # noqa: E402
     ["COM¹.bin"],
     ["LPT9/child.dll"],
     ["PRN .dll"],
+    ["_internal/$(var.PayloadDir).dll"],
+    ["_internal/!(bind.FileSource.x).dll"],
+    ["_internal/$$(escaped).dll"],
+    ["_internal/" + "x" * 256 + ".dll"],
+    ["_internal/\U0001F600" + "y" * 254],
     [None],
 ])
 def test_invalid_paths_rejected_by_both_public_entrypoints(tmp_path, paths):
@@ -43,3 +48,8 @@ def test_valid_shared_directory_preserves_all_components():
 def test_msi_version_requires_ascii_and_exact_end(value):
     with pytest.raises(wx.WixError):
         wx.msi_version(value)
+
+
+@pytest.mark.parametrize("name", ["a$b.dll", "price!.dll", "x(1).dll", "[x].dll", "_internal/" + "x" * 251 + ".dll"])
+def test_harmless_special_characters_still_allowed(name):
+    assert wx.render(["SmoothCast.exe", "SmoothCastCLI.exe", name]).count("<Component ") == 3

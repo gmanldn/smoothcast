@@ -72,6 +72,9 @@ if [[ -z "$python" ]]; then
             exit 1
         }
         NONINTERACTIVE=1 /bin/bash "$temp/install.sh"
+        # The final exec skips the EXIT trap, so clean up explicitly.
+        rm -rf "$temp"
+        trap - EXIT
         brew="$(find_brew || true)"
         if [[ -z "$brew" ]]; then
             echo "Homebrew is still unavailable. Complete any requested macOS Command Line Tools installation and rerun." >&2

@@ -1,6 +1,6 @@
 """Ratchet (ARCH-02, #690): no new ``sys.path`` mutation in src/ or setup/.
 
-Each hack hides a layering violation. The allowlist holds today's two and may only shrink.
+Each hack hides a layering violation. The allowlist holds today's debt and may only shrink.
 """
 from __future__ import annotations
 
@@ -9,8 +9,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 ALLOWED = {
-    "setup/fresh_start.py": 1,
-    "setup/launch.py": 1,
 }
 _MUTATION = re.compile(r"sys\.path\s*(?:\.\s*(?:insert|append|extend)\s*\(|\+=|\[\s*:\s*\]\s*=)")
 
@@ -18,7 +16,7 @@ _MUTATION = re.compile(r"sys\.path\s*(?:\.\s*(?:insert|append|extend)\s*\(|\+=|\
 def test_sys_path_mutation_never_grows():
     found = {}
     for folder in ("src", "setup"):
-        for path in (ROOT / folder).rglob("*.py"):
+        for path in sorted((ROOT / folder).rglob("*.py")):
             count = len(_MUTATION.findall(path.read_text(encoding="utf-8", errors="replace")))
             if count:
                 found[str(path.relative_to(ROOT))] = count

@@ -10,6 +10,7 @@ import ipaddress
 import socket
 from collections.abc import Mapping
 
+import lan_peer_identity
 import network_scoring
 
 psutil = _UNSET = object()   # imported on first use: ~25 ms we keep off the startup path (#463)
@@ -20,14 +21,14 @@ SETTING = "network_interface"
 
 def configured_interface(path=None) -> str | None:
     """Adapter name the user pinned in config.json, or None; never raises (#210)."""
-    import json
+    import config_read
     try:
         if path is None:
             import paths
             path = paths.config_dir() / "config.json"
-        raw = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError, RuntimeError):
         return None
+    raw = config_read.read_config(path)  # bounded, BOM-tolerant, never raises (#5759)
     value = raw.get(SETTING) if isinstance(raw, dict) else None
     return value.strip() if isinstance(value, str) and 0 < len(value.strip()) <= 64 else None
 
@@ -135,3 +136,11 @@ def select_private_lan_ip(
         if len(item) >= 5 and (ip := _private_address(item[4][0])) is not None
     })
     return resolved[0] if resolved else None
+
+
+def owns_live_peer_address(client: str, *, interface_addrs=None, interface_stats=None) -> bool:
+    """Exact live peer ownership; keep the portable psutil loader at this boundary."""
+    return lan_peer_identity.owns_live_peer_address(
+        client, load_psutil=_load_psutil,
+        interface_addrs=interface_addrs, interface_stats=interface_stats,
+    )

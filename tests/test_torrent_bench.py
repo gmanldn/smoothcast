@@ -1,0 +1,53 @@
+import pytest
+
+import torrent_bench
+from torrent_bench import Scenario, gate, report, run
+
+
+def test_deterministic():
+    s = Scenario(seed=7)
+    assert run(s, "demand") == run(s, "demand")
+    assert run(s, "demand") != run(Scenario(seed=8), "demand")
+
+
+def test_demand_policy_recovers_seeks_faster_than_sequential():
+    r = report(Scenario(seed=3, loss=0.1, corrupt=0.05))
+    assert r["candidate"]["seek_recovery_p95_s"] < r["baseline"]["seek_recovery_p95_s"]
+    assert not any(f.startswith(("first_byte_s", "seek_recovery")) for f in r["failures"])
+
+
+def test_gate_flags_regression_and_missing_metric():
+    base = run(Scenario(), "demand")
+    worse = dict(base, first_byte_s=base["first_byte_s"] * 2 + 1, rebuffers=base["rebuffers"] + 1)
+    failures = gate(base, worse)
+    assert any(f.startswith("first_byte_s") for f in failures)
+    assert any(f.startswith("rebuffers") for f in failures)
+    assert gate(base, base) == []
+    assert gate(base, {}) and all("missing" in f for f in gate(base, {}))
+
+
+@pytest.mark.parametrize("bad", [dict(pieces=0), dict(loss=1.0), dict(seeks=(1.0,)), dict(peers=0)])
+def test_invalid_scenario_rejected(bad):
+    with pytest.raises(ValueError):
+        run(Scenario(**bad), "demand")
+
+
+def test_unknown_policy_rejected():
+    with pytest.raises(ValueError):
+        run(Scenario(), "nope")
+
+
+def test_matrix_covers_every_profile_deterministically_and_surfaces_known_gap():
+    first, second = torrent_bench.matrix(), torrent_bench.matrix()
+    assert first == second
+    assert set(first["profiles"]) == set(torrent_bench.SCENARIOS)
+    # Honest baseline: demand rebuffers 25 vs 24 under slow peers. Pinned so the
+    # known gap stays visible; any new regressing profile fails here.
+    assert list(first["failures"]) == ["slow_peers"]
+    assert first["failures"]["slow_peers"][0].startswith("rebuffers:")
+
+
+def test_single_peer_profile_has_no_regression_and_demand_still_wins_seeks():
+    r = torrent_bench.matrix()["profiles"]["single_peer"]
+    assert r["failures"] == []
+    assert r["candidate"]["seek_recovery_p95_s"] < r["baseline"]["seek_recovery_p95_s"]

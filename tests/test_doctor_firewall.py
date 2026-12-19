@@ -25,8 +25,14 @@ def test_unknown_state_is_warn_not_pass_or_fail():
 
 
 def test_other_platforms_are_warn_with_manual_guidance():
+    r = fw.firewall(fake({}), "darwin")
+    assert r.status == doctor.WARN and "darwin" in r.detail
+
+
+def test_windows_guidance_explains_private_vs_public_and_adds_no_rule():
     r = fw.firewall(fake({}), "win32")
-    assert r.status == doctor.WARN and "win32" in r.detail
+    assert r.status == doctor.WARN and "Private" in r.fix and "Public" in r.fix
+    assert "never adds" in r.detail
 
 
 def test_doctor_main_runs_the_firewall_check(monkeypatch, capsys):

@@ -1,7 +1,7 @@
 <!--
 Maintainers: Claude Code reads this file INSTEAD of AGENTS.md when both exist,
 so the import below keeps one source of truth. Put rules every agent needs in
-AGENTS.md (hard limit: 2,500 characters, enforced by tests). Put only
+AGENTS.md (hard limit: 3,500 characters, enforced by tests). Put only
 Claude-Code-specific guidance here. Keep this file short; review both files
 with `/doctor prompt-audit`. Block comments like this one are not loaded.
 -->
@@ -19,6 +19,10 @@ with `/doctor prompt-audit`. Block comments like this one are not loaded.
 - **Plan first** (plan mode) before changing receiver or stream ownership:
   `src/cast_session.py`, `src/streamer.py`, `src/startup_cleanup.py`,
   `src/dlna.py`.
-- **Subagents** only for substantial independent investigations; see
-  [efficiency](docs/agents/efficiency.md).
+- **Subagents** default to zero. When explicitly authorised, delegate only
+  independent, bounded investigations with named scope and deliverable.
+  No nested delegation; parent owns the claim, edits, tests and shipment.
+  Reuse existing evidence and hand off by exact SHA and failing test.
+  Keep local model, concurrency and hardware preferences outside this repo.
+  See [efficiency](docs/agents/efficiency.md).
 - Personal preferences go in `CLAUDE.local.md` (gitignored).

@@ -10,7 +10,8 @@ from __future__ import annotations
 import pathlib
 
 import retry_component
-from cast_widgets import fmt_time
+import web_recovery
+from castctl import fmt_time
 
 
 class RetryController:
@@ -39,8 +40,19 @@ class RetryController:
         label = retry_component.action_label(option.kind, option.device)
         selection = self.w._device()
         identity = self.receiver_identity()
+        self.pending = web_recovery.Pending(
+            token, path, plan.position, option.kind, option.device, selection, identity,
+            label, option.reason)
         return label, lambda: self.retry_cast(
             token, path, plan.position, option.kind, option.device, selection, identity)
+
+    def web_offer(self):
+        """Public recovery offer for the room page (#3062), or None when stale or unsafe."""
+        return web_recovery.offer(self)
+
+    def web_recover(self, token) -> str | None:
+        """Run the offered recovery for ``token``; returns a refusal message or None."""
+        return web_recovery.recover(self, token)
 
     def select_receiver(self, name: str) -> bool:
         """Switch receivers through the normal dropdown handler (it refuses mid-cast)."""

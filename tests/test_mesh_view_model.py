@@ -206,10 +206,18 @@ assert.equal($("meshRoomQueue").textContent,"2 waiting items");
 assert.equal($("meshRoomStreams").textContent,"1 reported active receiver stream");
 assert.equal(elements.meshStreamList.children[0].children[2].value,30);
 assert.equal(elements.meshStreamList.children[0].children[2].max,120);
-assert.equal(elements.meshStreamList.children[0].children[3].textContent,"0:30 / 2:00");
+assert.equal(elements.meshStreamList.children[0].children[3].textContent,"0:30 / 2:00 · Awaiting fresh report");
 window.scRenderMeshRoom({});
 assert.equal($("meshRoomQueue").textContent,"Queue status unavailable");
 assert.equal($("meshRoomStreams").textContent,"Receiver activity unavailable");
 """
     subprocess.run(["node", "-"], input=harness + helpers + scenario,
-                   text=True, check=True, timeout=10)
+                   text=True, check=True, timeout=30)
+
+
+def test_mesh_panel_radii_use_shared_web_tokens():
+    import portal_mesh_panel
+    src = open(portal_mesh_panel.__file__, encoding="utf-8").read()
+    assert "var(--sc-radius-pill)" in src and "var(--sc-radius-sm)" in src
+    for old in ("999px", "8px", "11px", "12px"):
+        assert f"border-radius:{old}" not in src

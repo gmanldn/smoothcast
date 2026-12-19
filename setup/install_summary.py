@@ -27,7 +27,7 @@ revision = version.read_checkout_revision(root)
 print(json.dumps({
     "version": version.label(),
     "commit": revision[:12] if revision else "unknown",
-    "name": commit_identity.codename(revision) or "unknown",
+    "name": version.identity_label().rsplit(" - ", 1)[-1] if revision else "unknown",
     "commit_date": (commit_identity.read_checkout_commit_date(root, revision)
                     if revision else None) or "unknown",
 }))

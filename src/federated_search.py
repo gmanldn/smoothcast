@@ -8,14 +8,18 @@ from __future__ import annotations
 
 import base64
 import binascii
-from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from concurrent.futures import FIRST_COMPLETED, Future, wait
+import threading
 import time
 from typing import Callable, Iterator
 
+import library_replication
 import search_engine
+import task_runtime
 
 FANOUT_DEADLINE = 0.3
 MAX_MERGE = 300
+MAX_FANOUT_TASKS = 16  # one full replica roster across concurrent queries
 
 
 def _copy(origin: str, info: dict) -> dict:
@@ -48,7 +52,7 @@ def merge(local_rows: list[dict], replica_rows: list[dict], origins: dict[str, d
         entry["copies"].sort(key=lambda c: (not c["online"], c["origin"] != "local", c["origin"]))
         entry["_online"] = any(c["online"] for c in entry["copies"])
         out.append(entry)
-    out.sort(key=lambda e: (not e["_online"], e["_rank"], e["sort_title"], e["content_key"]))
+    out.sort(key=lambda e: (not e["_online"], e["_rank"], str(e.get("sort_title") or ""), e["content_key"]))
     for entry in out:
         entry.pop("_rank", None)
         entry.pop("_online", None)
@@ -64,11 +68,61 @@ class FederatedSearch:
                  deadline: float = FANOUT_DEADLINE) -> None:
         self.local, self.replicas, self.origins = local, replicas, origins
         self.fetch, self.clock, self.deadline = fetch, clock, deadline
-        self._pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="fanout")
+        self._runtime = task_runtime.shared()
+        self._active: dict[task_runtime.Scope, set[Future]] = {}
+        self._lock = threading.Lock()
+        self._closed = False
+        self._fanout_slots = threading.BoundedSemaphore(MAX_FANOUT_TASKS)
 
     def close(self) -> None:
-        """Stop the fan-out worker pool; pending live queries are dropped."""
-        self._pool.shutdown(wait=False, cancel_futures=True)
+        """Cancel this service's pending live queries without stopping shared work."""
+        with self._lock:
+            self._closed = True
+            active = tuple(self._active.items())
+        for scope, _futures in active:
+            scope.cancel()
+
+    def _submit(self, targets: list[str], text: str, limit: int,
+                timeout: float) -> tuple[task_runtime.Scope | None, dict[Future, str]]:
+        with self._lock:
+            if self._closed:
+                return None, {}
+            scope = self._runtime.scope(deadline=max(0.01, timeout))
+            futures: dict[Future, str] = {}
+            self._active[scope] = set()
+            for origin_id in targets:
+                if not self._fanout_slots.acquire(blocking=False):
+                    break
+
+                def work(_scope: task_runtime.Scope, oid: str = origin_id) -> list[dict] | None:
+                    return self._ask(oid, text, limit)
+
+                try:
+                    future = self._runtime.submit("mesh_search", scope, work)
+                except BaseException:  # noqa: BLE001 - release slot then re-raise
+                    self._fanout_slots.release()
+                    scope.cancel()
+                    self._active.pop(scope, None)
+                    raise
+                if future is None:
+                    self._fanout_slots.release()
+                    continue
+                futures[future] = origin_id
+                self._active[scope].add(future)
+                # The slot covers queued work as well as running I/O. Do not
+                # release it when a caller's deadline expires.
+                future.add_done_callback(lambda _future: self._fanout_slots.release())
+            return scope, futures
+
+    def _finish(self, scope: task_runtime.Scope | None,
+                futures: dict[Future, str]) -> None:
+        # Cancelling a queued Future marks it done before the executor
+        # removes its work item. Cancel the scope instead, so admission stays
+        # held until the runtime actually dequeues and skips expired work.
+        if scope is not None:
+            scope.cancel()
+            with self._lock:
+                self._active.pop(scope, None)
 
     def _targets(self, origins: dict[str, dict]) -> list[str]:
         return [oid for oid, info in origins.items()
@@ -80,14 +134,20 @@ class FederatedSearch:
         rows = merge(self.local(text, MAX_MERGE), self.replicas(text, MAX_MERGE), origins)
         return rows, origins
 
-    def _ask(self, origin_id: str, text: str, limit: int) -> list[dict]:
+    def _ask(self, origin_id: str, text: str, limit: int) -> list[dict] | None:
+        # Enforce the same page limit at the peer boundary, before validating
+        # or merging replies. A peer may ignore the requested limit.
+        try:
+            limit = max(1, min(int(limit), 100))
+        except (TypeError, ValueError, OverflowError):
+            limit = 50
         status, body = self.fetch(origin_id, "/mesh/library/search", {"q": text, "limit": limit})
         if status != 200 or not isinstance(body, dict):
-            return []
+            return None
         entries = body.get("entries")
-        return [{**e, "origin_id": origin_id} for e in entries
-                if isinstance(e, dict) and isinstance(e.get("content_key"), str)] \
-            if isinstance(entries, list) else []
+        return [{**e, "origin_id": origin_id} for e in entries[:limit]
+                if library_replication.validate_entry(e)] \
+            if isinstance(entries, list) else None
 
     def _page(self, rows: list[dict], limit: int, cursor: str | None, pending: list[str],
               partial: bool, text: str) -> dict:
@@ -122,20 +182,29 @@ class FederatedSearch:
         targets = self._targets(origins)
         pending: list[str] = []
         if targets:
-            futures = {self._pool.submit(self._ask, oid, text, limit): oid for oid in targets}
-            done, not_done = wait(futures, timeout=self.deadline)
-            extra: list[dict] = []
-            for future in done:
-                try:
-                    extra += future.result()
-                except Exception:  # noqa: BLE001 - a failed peer contributes nothing
-                    pass
-            pending = [futures[f] for f in not_done]
-            for future in not_done:
-                future.cancel()
-            if extra:
-                rows = merge([r for r in rows if any(c["origin"] == "local" for c in r["copies"])],
-                             [*self._flatten(rows), *extra], origins)
+            scope, futures = self._submit(targets, text, limit, self.deadline)
+            try:
+                done, not_done = wait(futures, timeout=self.deadline)
+                extra: list[dict] = []
+                checked = set()
+                for future, origin in futures.items():
+                    if future not in done:
+                        continue
+                    try:
+                        answer = future.result()
+                        if answer is not None:
+                            extra += answer
+                            checked.add(origin)
+                    except Exception:  # noqa: BLE001 - a failed peer contributes nothing
+                        pass
+                # Admission refusal, cancellation, timeout and failed replies
+                # are incomplete coverage, not a successful empty result.
+                pending = [origin for origin in targets if origin not in checked]
+                if extra:
+                    rows = merge([r for r in rows if any(c["origin"] == "local" for c in r["copies"])],
+                                 [*self._flatten(rows), *extra], origins)
+            finally:
+                self._finish(scope, futures)
         return self._page(rows, limit, cursor, pending, False, text)
 
     @staticmethod
@@ -154,21 +223,29 @@ class FederatedSearch:
         rows, origins = self._cached(text, limit)
         targets = self._targets(origins)
         yield "results", self._page(rows, limit, None, list(targets), False, text)
+        unresolved = set(targets)
         if targets:
-            futures = {self._pool.submit(self._ask, oid, text, limit): oid for oid in targets}
-            end = self.clock() + max(self.deadline * 6, 1.5)
-            remaining = dict(futures)
-            while remaining and self.clock() < end:
-                done, _ = wait(remaining, timeout=0.05, return_when=FIRST_COMPLETED)
-                for future in done:
-                    oid = remaining.pop(future)
-                    try:
-                        extra = future.result()
-                    except Exception:  # noqa: BLE001 - a failed peer contributes nothing
-                        extra = []
-                    if extra:
-                        rows = merge([r for r in rows if any(c["origin"] == "local" for c in r["copies"])],
-                                     [*self._flatten(rows), *extra], origins)
-                        yield "more", {**self._page(rows, limit, None, list(remaining.values()),
-                                                    False, text), "origin": oid}
-        yield "done", {"q": text[:200]}
+            stream_deadline = max(self.deadline * 6, 1.5)
+            scope, futures = self._submit(targets, text, limit, stream_deadline)
+            try:
+                end = self.clock() + stream_deadline
+                remaining = dict(futures)
+                while remaining and self.clock() < end:
+                    done, _ = wait(remaining, timeout=0.05, return_when=FIRST_COMPLETED)
+                    for future in done:
+                        oid = remaining.pop(future)
+                        try:
+                            extra = future.result()
+                        except Exception:  # noqa: BLE001 - a failed peer contributes nothing
+                            extra = None
+                        if extra is not None:
+                            unresolved.discard(oid)
+                        if extra:
+                            rows = merge([r for r in rows if any(c["origin"] == "local" for c in r["copies"])],
+                                         [*self._flatten(rows), *extra], origins)
+                            yield "more", {**self._page(rows, limit, None, list(remaining.values()),
+                                                        False, text), "origin": oid}
+            finally:
+                self._finish(scope, futures)
+        yield "done", {"q": text[:200], "partial": bool(unresolved),
+                       "unavailable_origins": [oid for oid in targets if oid in unresolved]}

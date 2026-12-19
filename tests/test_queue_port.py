@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import room_events
-from room_events import QueuePort, QueueState, QueueStore
+from room_events import QueuePort, QueueSnapshot, QueueState, QueueStore
 
 
 class FakeQueue:
@@ -13,6 +13,13 @@ class FakeQueue:
     def __init__(self):
         self.state = QueueState([], 0)
         self._seen = {}
+
+    @property
+    def revision(self):
+        return self.state.revision
+
+    def snapshot(self):
+        return QueueSnapshot(tuple(self.state.items), self.revision)
 
     def submit(self, command_id, kind, *args, expected_revision=None):
         if command_id in self._seen:
@@ -52,43 +59,48 @@ def port(request) -> QueuePort:
 def test_add_dedupes_and_orders(port):
     port.submit("1", "add", ["a", "b"])
     port.submit("2", "add", ["b", "c"])
-    assert list(port.state.items) == ["a", "b", "c"]
+    assert list(port.snapshot().items) == ["a", "b", "c"]
 
 
 def test_move_remove_clear(port):
     port.submit("1", "add", ["a", "b", "c"])
     port.submit("2", "move", 2, 0)
-    assert list(port.state.items) == ["c", "a", "b"]
+    assert list(port.snapshot().items) == ["c", "a", "b"]
     port.submit("3", "remove", 1)
-    assert list(port.state.items) == ["c", "b"]
+    assert list(port.snapshot().items) == ["c", "b"]
     port.submit("4", "clear")
-    assert list(port.state.items) == []
+    assert list(port.snapshot().items) == []
 
 
 def test_command_ids_are_idempotent(port):
     port.submit("1", "add", ["a"])
     port.submit("1", "add", ["z"])
-    assert list(port.state.items) == ["a"]
+    assert list(port.snapshot().items) == ["a"]
 
 
 def test_revision_fence_rejects_stale_edit(port):
     port.submit("1", "add", ["a"])
-    rev = port.state.revision
+    rev = port.snapshot().revision
     port.submit("2", "add", ["b"])
     assert port.submit("3", "clear", expected_revision=rev) == ()
-    assert list(port.state.items) == ["a", "b"]
+    assert list(port.snapshot().items) == ["a", "b"]
 
 
 def test_host_selection_adds_through_queue_port():
     from cast_queue import QueueController
+    from queue_preview import QueuePreviewController
 
     window = SimpleNamespace(
         queue=[], selected_index=None,
         queue_list=SimpleNamespace(get_row_at_index=lambda _index: None),
         now_playing=None, busy=True, external=False, session=None,
-        _rebuild_queue=Mock(), _refresh_controls=Mock(),
+        _rebuild_queue=Mock(), _refresh_controls=Mock(), _select_queue_path=Mock(),
     )
-    QueueController(window).set_selection("/media/film.mkv")
+    controller = QueueController(window)
+    window._submit_queue = controller._submit_queue
+    window._pin_upload_paths = controller._pin_upload_paths
+    window._release_upload_pins = controller._release_upload_pins
+    QueuePreviewController(window).set_selection("/media/film.mkv")
 
     assert window.queue == ["/media/film.mkv"]
     assert isinstance(window._queue_store, QueueStore)
@@ -99,6 +111,7 @@ def test_host_selection_adds_through_queue_port():
 
 def test_host_selection_uses_the_room_service_queue_facade():
     from cast_queue import QueueController
+    from queue_preview import QueuePreviewController
     from room_service import RoomService
 
     paths = []
@@ -108,10 +121,14 @@ def test_host_selection_uses_the_room_service_queue_facade():
         queue=paths, selected_index=None, _room_service=service,
         queue_list=SimpleNamespace(get_row_at_index=lambda _index: None),
         now_playing=None, busy=True, external=False, session=None,
-        _rebuild_queue=Mock(), _refresh_controls=Mock(),
+        _rebuild_queue=Mock(), _refresh_controls=Mock(), _select_queue_path=Mock(),
     )
 
-    QueueController(window).set_selection("/private/film.mkv")
+    controller = QueueController(window)
+    window._submit_queue = controller._submit_queue
+    window._pin_upload_paths = controller._pin_upload_paths
+    window._release_upload_pins = controller._release_upload_pins
+    QueuePreviewController(window).set_selection("/private/film.mkv")
 
     assert paths == ["/private/film.mkv"]
     assert room_events.replay(store.log).items == paths

@@ -43,10 +43,12 @@ def test_gps_and_exif_removed_image_data_preserved():
 
 def test_plan_clamps_caps_shuffles_deterministically_and_counts_skips():
     names = [f"{i}.jpg" for i in range(310)] + ["doc.pdf", "x.heic"]
-    p = ps.plan(names, 99); assert len(p["items"]) == 300 and p["seconds"] == 15 and p["skipped"] == 12 and p["total_s"] == 4500
+    p = ps.plan(names, 99)
+    assert len(p["items"]) == 300 and p["seconds"] == 15 and p["skipped"] == 12 and p["total_s"] == 4500
     assert ps.plan(["a.jpg"], 1)["seconds"] == 3 and ps.plan(["a.jpg"], float("nan"))["seconds"] == 6
     assert ps.plan(["x.HEIC"], 6, decodable_heic=True)["items"] == ["x.HEIC"]
-    a = ps.plan(names[:50], 6, True, 7); assert a == ps.plan(names[:50], 6, True, 7) and a["items"] != names[:50] and sorted(a["items"]) == sorted(names[:50])
+    a = ps.plan(names[:50], 6, True, 7)
+    assert a == ps.plan(names[:50], 6, True, 7) and a["items"] != names[:50] and sorted(a["items"]) == sorted(names[:50])
 
 
 def test_concat_list_repeats_last_and_escapes_quotes():
@@ -56,10 +58,41 @@ def test_concat_list_repeats_last_and_escapes_quotes():
 
 def test_ephemeral_end_keep_startup_crash_cleanup(tmp_path):
     e = ps.Ephemeral(tmp_path)
-    p = e.save("s1", "a.jpg", jpeg(gps=True)); assert p and b"GPS" not in p.read_bytes()
+    p = e.save("s1", "a.jpg", jpeg(gps=True))
+    assert p and b"GPS" not in p.read_bytes()
     assert e.save("s1", "evil.sh", b"x") is None and e.save("../../x", "a.png", b"png").parent.parent == tmp_path
-    e.save("s2", "b.jpg", jpeg()); e.keep("s2"); e.save("s3", "c.jpg", jpeg())
+    e.save("s2", "b.jpg", jpeg())
+    e.keep("s2")
+    e.save("s3", "c.jpg", jpeg())
     assert e.end("s1") and not (tmp_path / "s1").exists() and not e.end("s2") and (tmp_path / "s2").exists()
     # crash: s3 and the traversal dir were never ended
     assert ps.Ephemeral(tmp_path).cleanup_startup(live=set()) >= 2 and not (tmp_path / "s3").exists() and (tmp_path / "s2").exists()
     assert "removed from this computer" in ps.PRIVACY_NOTE
+
+
+def test_plan_seconds_hostile_numbers():
+    names = ["a.jpg"]
+    assert ps.plan(names, 10**400)["seconds"] == ps.MAX_S
+    assert ps.plan(names, -10**400)["seconds"] == ps.MIN_S
+    assert ps.plan(names, float("inf"))["seconds"] == ps.MAX_S
+    assert ps.plan(names, float("-inf"))["seconds"] == ps.MIN_S
+    assert ps.plan(names, float("nan"))["seconds"] == ps.DEFAULT_S
+    assert ps.plan(names, -3)["seconds"] == ps.MIN_S
+
+
+def test_save_leaves_no_temp_and_failure_keeps_old_file(tmp_path, monkeypatch):
+    import pytest
+    e = ps.Ephemeral(tmp_path)
+    p = e.save("s1", "a.jpg", jpeg())
+    assert [f.name for f in p.parent.iterdir()] == [p.name]
+    old = p.read_bytes()
+
+    def boom(*_a, **_k):
+        raise OSError("disk full")
+    monkeypatch.setattr(ps.store, "_replace", boom)
+    with pytest.raises(OSError):
+        ps.store.replace_bytes(p, b"new")
+    with pytest.raises(OSError):
+        e.save("s1", "b.jpg", jpeg())
+    assert p.read_bytes() == old
+    assert [f.name for f in p.parent.iterdir()] == [p.name]

@@ -6,6 +6,7 @@ count those as unread badges. The policy needs no GTK or receiver.
 """
 from __future__ import annotations
 
+import settings
 import state_labels
 
 FINISHED = "finished"
@@ -16,7 +17,7 @@ EVENTS = frozenset({FINISHED, ERROR, DEVICE_LOST})
 
 def enabled(cfg: dict) -> bool:
     """In-app playback notices default on; explicit false disables them."""
-    return bool(cfg.get("notifications", True))
+    return settings.NotificationsSettings.from_config(cfg).enabled
 
 
 def should_notify(cfg: dict, event: str, *, window_active: bool) -> bool:

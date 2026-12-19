@@ -16,6 +16,7 @@ upload retention only warn, because a hard gate must never be flaky.
 from __future__ import annotations
 
 import argparse
+import gc
 import json
 import os
 from pathlib import Path
@@ -119,10 +120,11 @@ def settle(timeout: float = 1.0, stable_reads: int = 4, interval: float = 0.02) 
     growth between samples. Python-version agnostic: no thread-name assumptions.
     """
     deadline = time.monotonic() + timeout
-    last, steady = threading.active_count(), 1
+    gc.collect()  # unreferenced sockets/files close here, not at an arbitrary later sample
+    last, steady = (threading.active_count(), _fds()), 1
     while steady < stable_reads and time.monotonic() < deadline:
         time.sleep(interval)
-        now = threading.active_count()
+        now = (threading.active_count(), _fds())
         steady, last = (steady + 1, now) if now == last else (1, now)
 
 

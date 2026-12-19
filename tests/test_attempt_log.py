@@ -35,6 +35,19 @@ def test_redaction_strips_paths_and_secrets():
     assert "failed" in out
 
 
+def test_redaction_covers_header_values_and_prefixed_secret_keys():
+    for raw, secret in [
+        ("-headers 'Authorization: Bearer abc123def'", "abc123def"),
+        ("Authorization: Basic dXNlcjpwYXNz", "dXNlcjpwYXNz"),
+        ("Cookie: sid=s3cr3t; other=zzz9", "zzz9"),
+        ("Cookie: sid=s3cr3t; other=zzz9", "s3cr3t"),
+        ("GET /x?access_token=qwe789 failed", "qwe789"),
+        ("password: 'two words'", "words"),
+    ]:
+        assert secret not in al.redact(raw), raw
+    assert "ffmpeg exited" in al.redact("ffmpeg exited with code 1")
+
+
 def test_bundle_is_redacted_and_never_raises_on_missing_root(tmp_path):
     a = al.begin(tmp_path, argv=["ffmpeg", "-i", "/home/alice/a.mkv"])
     a.write("ffmpeg.log", "error in /home/alice/a.mkv")
@@ -54,3 +67,22 @@ def test_attempt_defaults_to_the_active_command_trace_id(tmp_path):
 def test_unsafe_correlation_id_cannot_escape_the_attempts_folder(tmp_path):
     a = al.begin(tmp_path, correlation_id="../../etc/x y")
     assert a.folder.parent == tmp_path / "attempts" and "/" not in a.folder.name
+
+
+def test_windows_paths_are_redacted_in_native_and_json_escaped_forms():
+    paths = [
+        r"C:\Users\bob\private-holiday-video.mkv",
+        r"C:\Users\bob/private-holiday-video.mkv",
+        "C:/Users/bob/private-holiday-video.mkv",
+        json.dumps([r"C:\Users\bob\private-holiday-video.mkv"]),
+        json.dumps([r"C:\Users\Bob Smith\private-holiday-video.mkv"]),
+        r'"C:\Users\Bob Smith\private-holiday-video.mkv"',
+        r'"\\server\share\private-holiday-video.mkv"',
+    ]
+    for path in paths:
+        out = al.redact(f"error opening {path} failed")
+        assert "private-holiday-video" not in out, out
+        assert "Bob Smith" not in out, out
+        assert "error opening" in out and "failed" in out
+    assert json.loads(al.redact(paths[4])) == ["<path>"]
+

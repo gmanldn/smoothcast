@@ -38,19 +38,24 @@ def test_timeout_rolls_back_and_never_stops_source():
 
 
 def test_wrong_position_does_not_count_as_confirmed():
-    h = fm.Handoff("h", "a", "b", SNAP, 0); h.prepared(0, 500.0); h.started(0)
+    h = fm.Handoff("h", "a", "b", SNAP, 0)
+    h.prepared(0, 500.0)
+    h.started(0)
     assert h.target_status(True, 0.0, 1) is None and h.state == fm.CONFIRMING
 
 
 def test_source_loss_continues_target_but_not_before_it_plays():
-    h = fm.Handoff("h", "a", "b", SNAP, 0, target_name="Kitchen"); h.prepared(0, 5); h.started(0)
+    h = fm.Handoff("h", "a", "b", SNAP, 0, target_name="Kitchen")
+    h.prepared(0, 5)
+    h.started(0)
     assert h.source_lost(False) is None and h.state == fm.CONFIRMING
     assert h.source_lost(True)["message"] == "Moved to Kitchen." and h.state == fm.DONE
 
 
 def test_idempotent_ids_and_busy_and_same_room():
     m = fm.Mover()
-    h, why = m.begin("x", "a", "b", SNAP, 0); h2, why2 = m.begin("x", "a", "b", SNAP, 1)
+    h, why = m.begin("x", "a", "b", SNAP, 0)
+    h2, why2 = m.begin("x", "a", "b", SNAP, 1)
     assert h2 is h and why2 == "duplicate"
     assert m.begin("y", "c", "b", SNAP, 1)[0] is None and m.begin("z", "q", "q", SNAP, 1)[1] == "Already playing there."
 

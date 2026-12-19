@@ -52,3 +52,18 @@ def test_pending_names_only_the_bounced_pid(tmp_path):
     ri.write(tmp_path, 42, now=100)
     assert ri.pending(tmp_path, 42, now=101) and not ri.pending(tmp_path, 7, now=101)
     assert not ri.pending(tmp_path, 42, now=100 + ri.TTL + 1)
+
+
+@pytest.mark.parametrize("expires", ["NaN", "Infinity", "1e18", "true"])
+def test_non_finite_or_far_future_expiry_is_refused(tmp_path, expires):
+    path = tmp_path / ri.NAME
+    path.write_text('{"nonce": "ab", "pid": 42, "state": "requested", "expires": %s}' % expires)
+    os.chmod(path, 0o600)
+    assert not ri.grant(tmp_path, 42, now=100)
+    assert not ri.pending(tmp_path, 42, now=100)
+
+
+def test_clear_survives_an_undeletable_path(tmp_path):
+    (tmp_path / ri.NAME).mkdir()                 # unlink() raises IsADirectory/Permission
+    ri.clear(tmp_path)                           # must not raise
+    assert not ri.consume(tmp_path, now=100)

@@ -31,4 +31,5 @@ def test_room_revision_conflicts_and_rate_limit():
     assert not r.set("bass", 5, 1, 0.1)[0]               # too fast
     assert r.set("bass", 5, 1, 1)[0] and r.gains["bass"] == 5.0
     assert not r.set("loud", 1, 2, 5)[0]
-    r.reset(); assert tk.is_neutral(r.gains)
+    r.reset()
+    assert tk.is_neutral(r.gains)

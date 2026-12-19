@@ -15,6 +15,9 @@ import struct
 import subprocess
 import sys
 import tempfile
+import xml.parsers.expat
+
+import web_first
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -26,12 +29,13 @@ def install_linux() -> None:
     )
 
 
-def app_launcher(python: Path, launch_script: Path) -> str:
-    """Shell script for a user-local macOS .app launcher."""
+def app_launcher(python: Path, launch_script: Path, web: list[str] | None = None) -> str:
+    """Shell script for a user-local macOS .app launcher (``web``: web-first flags)."""
+    flags = "".join(f"{shlex.quote(flag)} " for flag in web or ())
     return (
         "#!/bin/sh\n"
         f"exec {shlex.quote(str(python))} "
-        f"{shlex.quote(str(launch_script))} \"$@\"\n"
+        f"{shlex.quote(str(launch_script))} {flags}\"$@\"\n"
     )
 
 
@@ -51,7 +55,9 @@ def install_macos(*, home: Path | None = None) -> Path:
         try:
             with (destination / "Contents" / "Info.plist").open("rb") as fh:
                 existing = plistlib.load(fh)
-        except (OSError, plistlib.InvalidFileException, ValueError):
+        except (OSError, plistlib.InvalidFileException, ValueError,
+                xml.parsers.expat.ExpatError, OverflowError, RecursionError):
+            # Malformed XML plists raise ExpatError, which is not a ValueError.
             raise ValueError(
                 f"Refusing to replace unrecognized application bundle: {destination}"
             ) from None
@@ -76,8 +82,8 @@ def install_macos(*, home: Path | None = None) -> Path:
                 for pixels, name in ((16, "icon_16x16.png"), (32, "icon_16x16@2x.png"),
                                      (32, "icon_32x32.png"), (64, "icon_32x32@2x.png"),
                                      (128, "icon_128x128.png"), (256, "icon_128x128@2x.png"),
-                                     (256, "icon_256x256@2x.png"), (512, "icon_512x512.png"),
-                                     (512, "icon_512x512@2x.png"), (1024, "icon_512x512@2x.png")):
+                                     (256, "icon_256x256.png"), (512, "icon_256x256@2x.png"),
+                                     (512, "icon_512x512.png"), (1024, "icon_512x512@2x.png")):
                     subprocess.run(["sips", "-s", "format", "png", "-z", str(pixels),
                                     str(pixels), str(icon), "--out", str(iconset / name)],
                                    stdout=subprocess.DEVNULL, check=True, timeout=30)
@@ -87,7 +93,8 @@ def install_macos(*, home: Path | None = None) -> Path:
         executable = staging / "Contents" / "MacOS" / "SmoothCast"
         executable.parent.mkdir(parents=True)
         executable.write_text(
-            app_launcher(Path(sys.executable), ROOT / "sc.py"),
+            app_launcher(Path(sys.executable), ROOT / "sc.py",
+                         web_first.web_arguments(ROOT)),
             encoding="utf-8",
         )
         executable.chmod(0o755)
@@ -144,9 +151,13 @@ def _version() -> str:
         return "1.0.0"
 
 
+_PS_QUOTES = "'\u2018\u2019\u201a\u201b"
+
+
 def ps_literal(value: str | Path) -> str:
     """Single-quote a Windows PowerShell literal; do not evaluate paths."""
-    return "'" + str(value).replace("'", "''") + "'"
+    # PowerShell also treats the typographic single quotes as quote characters.
+    return "'" + "".join(c * 2 if c in _PS_QUOTES else c for c in str(value)) + "'"
 
 
 def windows_shortcut_command(
@@ -178,6 +189,8 @@ def write_windows_icon(source: Path, destination: Path) -> None:
     png = source.read_bytes()
     if not png.startswith(b"\x89PNG\r\n\x1a\n") or png[12:16] != b"IHDR":
         raise ValueError("SmoothCast icon must be a PNG image")
+    if len(png) < 24:
+        raise ValueError("SmoothCast icon PNG header is truncated")
     width, height = struct.unpack(">II", png[16:24])
     if not (1 <= width <= 256 and 1 <= height <= 256):
         raise ValueError("SmoothCast icon must be 1–256 pixels for ICO conversion")
@@ -194,7 +207,12 @@ def write_windows_icon(source: Path, destination: Path) -> None:
 
 
 def install_windows(*, appdata: Path | None = None) -> Path:
-    roaming = appdata if appdata is not None else Path(os.environ["APPDATA"])
+    if appdata is None:
+        configured = os.environ.get("APPDATA", "")
+        if not configured.strip() or "\0" in configured:
+            raise ValueError("APPDATA is not set; cannot create the Start Menu shortcut")
+        appdata = Path(configured)
+    roaming = appdata
     menu = roaming / "Microsoft" / "Windows" / "Start Menu" / "Programs"
     menu.mkdir(parents=True, exist_ok=True)
     shortcut = menu / "SmoothCast.lnk"

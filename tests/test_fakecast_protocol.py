@@ -22,8 +22,15 @@ def wait_for(predicate, timeout: float = 3.0) -> bool:
     return bool(predicate())
 
 
-def test_receiver_accepts_tls_castv2_and_answers_backend_cast_command():
+@pytest.mark.parametrize("jitter_seed", [
+    pytest.param(None, id="baseline"),
+    pytest.param(7, id="jitter-seed-7"),
+    pytest.param(29, id="jitter-seed-29"),
+])
+def test_receiver_accepts_tls_castv2_and_answers_backend_cast_command(jitter_seed):
     with FakeCastReceiver() as receiver:
+        if jitter_seed is not None:
+            receiver.jitter_commands(seed=jitter_seed, max_ms=20)
         cast = pychromecast.get_chromecast_from_host(
             (
                 receiver.host,
@@ -79,6 +86,32 @@ def test_receiver_accepts_tls_castv2_and_answers_backend_cast_command():
             backend.close()
 
 
+def test_repeated_passive_sender_restart_never_launches_or_loads_receiver():
+    """A new daemon/backend generation may observe, but never claim HDMI input."""
+    with FakeCastReceiver() as receiver:
+        for _ in range(3):
+            cast = pychromecast.get_chromecast_from_host(
+                (receiver.host, receiver.port, uuid.uuid4(), "test-model", "Loopback Receiver"),
+                tries=1, retry_wait=0.1, timeout=1,
+            )
+            def discover(*, callback, **_kwargs):
+                callback(cast)
+                return SimpleNamespace(stop_discovery=lambda: None)
+            backend = PyChromecastBackend(discover=discover)
+            try:
+                assert backend.scan(timeout=0)
+                cast.wait(timeout=2)
+                backend.subscribe("Loopback Receiver", lambda status: None)
+                backend._refresh_status(str(cast.uuid))
+                assert wait_for(lambda: any(ns == NS_RECEIVER and data.get("type") == "GET_STATUS"
+                                            for ns, data in receiver.calls))
+            finally:
+                backend.close()
+            assert not [data for ns, data in receiver.calls if data.get("type") in
+                        {"LAUNCH", "LOAD", "PLAY", "STOP", "SET_VOLUME"}], receiver.calls
+            receiver.calls.clear()
+
+
 def test_backend_reconnects_and_refreshes_status_after_receiver_reboot():
     with FakeCastReceiver() as receiver:
         cast = pychromecast.get_chromecast_from_host(
@@ -126,16 +159,28 @@ def test_backend_reconnects_and_refreshes_status_after_receiver_reboot():
                 ),
                 timeout=15,
             ), "receiver status was not refreshed after the socket reconnected"
-            assert (backend.info("Loopback Receiver") or {}).get("player_state") == "UNKNOWN"
+            # The cleared UNKNOWN refresh was observed in the updates above; by now a later
+            # genuine idle status may have replaced the stored player state.
+            info = backend.info("Loopback Receiver") or {}
+            assert info.get("player_state") in {"UNKNOWN", "IDLE"}, info
             assert any(namespace == NS_RECEIVER and data.get("type") == "GET_STATUS"
                        for namespace, data in receiver.calls)
 
+            assert not [data for _, data in receiver.calls if data.get("type") in {"LAUNCH", "LOAD"}]
+
             # The same persistent backend can issue control after reconnection.
             assert backend.command("Loopback Receiver", "volumemute", "true", timeout=3) == (True, "")
+            # Mute goes to the media namespace (per-stream volume) when a session is live and to
+            # the receiver namespace otherwise; which one depends on host timing, so accept both.
+            # The command was accepted above; hosted macOS/Windows runners deliver it to the
+            # fake receiver well after Linux does, so allow a generous (still bounded) wait.
             assert wait_for(lambda: any(
-                namespace == NS_RECEIVER and data.get("type") == "SET_VOLUME"
+                namespace in {NS_RECEIVER, NS_MEDIA} and data.get("type") == "SET_VOLUME"
                 for namespace, data in receiver.calls
-            ))
+            ), timeout=10), (
+                f"SET_VOLUME never reached the receiver; calls since reboot="
+                f"{receiver.calls[-10:]}; info={backend.info('Loopback Receiver')}"
+            )
             unsubscribe()
         finally:
             backend.close()

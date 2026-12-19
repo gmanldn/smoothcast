@@ -334,3 +334,177 @@ def test_keepalive_comments_flow_when_idle(http_rig, monkeypatch):
     line = resp.fp.readline().decode()
     assert line.startswith(": keepalive")
     c.close()
+
+
+def test_slow_browser_snapshot_does_not_block_mesh_publication(monkeypatch):
+    r = Rig()
+    stream = r.feed.open("slow")
+    entered, release, published = threading.Event(), threading.Event(), threading.Event()
+    frames = []
+    original = r.feed._snapshot_frame
+
+    def slow(view, primary, cursor):
+        entered.set()
+        assert release.wait(3)
+        return original(view, primary, cursor)
+
+    monkeypatch.setattr(r.feed, "_snapshot_frame", slow)
+    reader = threading.Thread(target=lambda: frames.extend(stream.poll()), daemon=True)
+    writer = threading.Thread(target=lambda: (r.put(rec(A)), published.set()), daemon=True)
+    reader.start()
+    try:
+        assert entered.wait(2)
+        writer.start()
+        assert published.wait(1), "browser encoding holds mesh publication lock"
+    finally:
+        release.set()
+        reader.join(3)
+        if writer.ident is not None:
+            writer.join(3)
+    assert frames[0].startswith(b"id: g1:0\n")
+    assert {n["node_id"] for n in data_of(frames[0])["nodes"]} == {ME}
+    delta = stream.poll()
+    assert delta[0].startswith(b"id: g1:1\n")
+    assert data_of(delta[0])["changes"][0]["node_id"] == A
+
+
+def test_browser_snapshot_cached_until_published_view_changes():
+    r = Rig()
+    first = r.feed.open("a").poll()[0]
+    assert r.feed.open("b").poll()[0] is first
+    r.put(rec(A))
+    newer = r.feed.open("c").poll()[0]
+    assert newer is not first
+    assert r.feed.open("d").poll()[0] is newer
+    assert data_of(newer)["generation"] == r.pub.view.generation
+
+
+@pytest.mark.parametrize("overflow", [False, True])
+def test_missed_publications_force_snapshot_for_connected_and_resuming_clients(overflow):
+    r = Rig()
+    old = r.feed.open("old")
+    old.poll()
+    r.feed._sub._on_ready = None
+    if overflow:
+        r.feed._sub._limit = 1
+    r.put(rec(A, targets=(tv(1),)))
+    r.put(rec(A, 2, targets=(tv(2),)))
+    r.feed.pump()
+    frames = old.poll()
+    assert len(frames) == 1 and data_of(frames[0])["type"] == "snapshot"
+    assert frames[0].startswith(b"id: g1:1\n")
+    assert b"TV 2" in frames[0] and b"TV 1" not in frames[0]
+    resumed = r.feed.open("resume", "g1:0")
+    assert data_of(resumed.poll()[0])["type"] == "snapshot"
+    r.feed._sub._on_ready = r.feed.pump
+    r.put(rec(A, 3, targets=(tv(3),)))
+    assert old.poll()[0].startswith(b"id: g1:2\n")
+    assert resumed.poll()[0].startswith(b"id: g1:2\n")
+
+
+def test_http_snapshot_cursor_matches_published_view_even_before_pump(http_rig):
+    r, h = http_rig
+    r.feed._sub._on_ready = None
+    r.put(rec(A))
+    assert r.pub.view.generation != r.feed._published_view.generation
+    c, response = h.open("/api/mesh", h.login())
+    try:
+        body = json.loads(response.read())
+        assert response.status == 200
+        assert body["event"] == "g1:0"
+        assert {n["node_id"] for n in body["mesh"]["nodes"]} == {ME}
+    finally:
+        c.close()
+    stream = r.feed.open("resume", body["event"])
+    r.feed.pump()
+    assert data_of(stream.poll()[0])["changes"][0]["node_id"] == A
+
+
+@pytest.mark.parametrize("last", ["g1:" + "9" * 5000, "g1:²", "g1:١"])
+def test_unparseable_resume_cursor_uses_snapshot(last):
+    r = Rig()
+    r.put(rec(A))
+    assert data_of(r.feed.open("resume", last).poll()[0])["type"] == "snapshot"
+
+
+def test_closed_feed_rejects_new_clients_and_http_snapshots(http_rig):
+    r, h = http_rig
+    cookie = h.login()
+    r.feed.close()
+    r.feed.close()
+    with pytest.raises(mcl.FeedClosed):
+        r.feed.open("late")
+    with pytest.raises(mcl.FeedClosed):
+        r.feed.snapshot()
+    for path in ("/api/mesh", "/api/mesh/events"):
+        c, response = h.open(path, cookie)
+        try:
+            assert response.status == 503
+            response.read()
+        finally:
+            c.close()
+    assert r.feed.stream_count == 0
+
+
+def test_close_during_snapshot_projection_discards_frame(monkeypatch):
+    r = Rig()
+    stream = r.feed.open("late")
+    original = r.feed._snapshot_frame
+
+    def close_during_projection(*args):
+        stream.close()
+        return original(*args)
+
+    monkeypatch.setattr(r.feed, "_snapshot_frame", close_during_projection)
+    assert stream.poll() == []
+    assert r.feed.stream_count == 0
+
+
+def test_sse_header_failure_releases_stream_slot():
+    from types import SimpleNamespace
+
+    r = Rig()
+    stream = r.feed.open("early-disconnect")
+
+    def disconnected(*args):
+        raise BrokenPipeError("browser disconnected")
+
+    handler = SimpleNamespace(connection=SimpleNamespace(settimeout=lambda _: None),
+                              send_response=disconnected)
+    portal_mesh_http._serve(handler, stream)
+    assert stream.closed and r.feed.stream_count == 0
+
+
+def test_continuously_busy_sse_stream_expires_by_monotonic_time(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    stream = Mock()
+    stream.closed = False
+    stream.key = "active"
+    stream.poll.return_value = [b"event"]
+    clock = iter(range(20))
+    monkeypatch.setattr(portal_mesh_http.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(portal_mesh_http, "MAX_STREAM_SECONDS", 5)
+    handler = Mock()
+    handler.server = SimpleNamespace(session_key_active=lambda key: True)
+    portal_mesh_http._serve(handler, stream)
+    assert handler.wfile.write.call_count == 2
+    stream.wait.assert_not_called()
+    stream.close.assert_called_once()
+
+
+def test_sse_revocation_during_poll_never_writes_frame():
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    stream = Mock()
+    stream.closed = False
+    stream.key = "revoked"
+    stream.poll.return_value = [b"must not be sent"]
+    decisions = iter([True, False])
+    handler = Mock()
+    handler.server = SimpleNamespace(session_key_active=lambda key: next(decisions))
+    portal_mesh_http._serve(handler, stream)
+    handler.wfile.write.assert_not_called()
+    stream.close.assert_called_once()

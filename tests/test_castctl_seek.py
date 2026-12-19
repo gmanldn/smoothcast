@@ -52,7 +52,7 @@ class SeekRoundingTests(unittest.TestCase):
             castctl, "command", return_value=(False, castctl.COMMAND_TIMEOUT_MESSAGE),
         ) as cmd:
             self.assertEqual(
-                castctl.stop("TV"), (False, castctl.COMMAND_TIMEOUT_MESSAGE),
+                castctl.seek("TV", 30), (False, castctl.COMMAND_TIMEOUT_MESSAGE),
             )
         self.assertEqual(cmd.call_count, 2)
 

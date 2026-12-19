@@ -51,7 +51,11 @@ def set_private(room: dict, owners: list[str], actor: str, role: str) -> tuple[b
 def share(room: dict, actor: str, seconds: float, now: float) -> tuple[bool, str]:
     if actor not in (room.get("private_to") or []):
         return False, "Only the owner can share this room."
-    room["share_until"] = now + max(0.0, min(float(seconds), SHARE_MAX_S))
+    try:
+        span = float(seconds)
+    except OverflowError:  # huge int: clamp by sign like +/-inf
+        span = SHARE_MAX_S if seconds > 0 else 0.0
+    room["share_until"] = now + max(0.0, min(span, SHARE_MAX_S))
     return True, ""
 
 

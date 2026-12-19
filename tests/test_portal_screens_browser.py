@@ -287,3 +287,74 @@ const event={preventDefault(){}};
 """
     subprocess.run(["node", "-"], input=harness + script + scenario,
                    check=True, text=True, timeout=12)
+
+
+@pytest.fixture(scope="module")
+def spatial_browser():
+    playwright = pytest.importorskip("playwright.sync_api")
+    with playwright.sync_playwright() as pw:
+        try:
+            browser = pw.chromium.launch(headless=True, executable_path=shutil.which("chromium"))
+        except playwright.Error as exc:
+            pytest.skip(f"headless Chromium unavailable: {exc}")
+        yield browser
+        browser.close()
+
+
+@pytest.fixture
+def spatial_page(spatial_browser):
+    context = spatial_browser.new_context(viewport={"width": 800, "height": 600}, service_workers="block")
+    page = context.new_page()
+    page.route("**/*", lambda route: route.abort())
+    page.set_content('''<style>button,input{position:absolute;width:80px;height:44px}</style>
+      <div id="slate" hidden><button id="fsSlate">Slate</button></div>
+      <div id="player"><div id="tools">
+      <button id="center" style="left:300px;top:250px">Center</button>
+      <button id="below" style="left:300px;top:380px">Below</button>
+      <button id="left" style="left:120px;top:250px">Left</button>
+      <button id="above" style="left:300px;top:100px">Above</button>
+      <button id="fsButton" style="left:500px;top:250px">Right</button>
+      <button id="disabled" disabled style="left:400px;top:250px">Disabled</button>
+      <button id="invisible" style="visibility:hidden;left:420px;top:250px">Invisible</button>
+      <button id="negative" tabindex="-1" style="left:440px;top:250px">Negative</button>
+      </div></div><div id="loginView" hidden><input id="pin" value="1234"></div>''')
+    html = portal_screen_page.screen_page().decode()
+    block = "// One keydown" + html.split("// One keydown", 1)[1].split(
+        '$("startButton").addEventListener("click",begin);', 1)[0]
+    page.add_script_tag(content='const $=id=>document.getElementById(id);function wake(){}\n' + block)
+    yield page
+    context.close()
+
+
+@pytest.mark.parametrize("key,target", [("ArrowRight", "fsButton"), ("ArrowDown", "below"),
+                                        ("ArrowLeft", "left"), ("ArrowUp", "above")])
+def test_screen_arrows_follow_spatial_direction(spatial_page, key, target):
+    spatial_page.locator("#center").focus()
+    spatial_page.keyboard.press(key)
+    assert spatial_page.evaluate("document.activeElement.id") == target
+
+
+def test_screen_focus_wraps_and_native_activation_remains(spatial_page):
+    page = spatial_page
+    page.locator("#fsButton").focus()
+    page.keyboard.press("ArrowRight")
+    assert page.evaluate("document.activeElement.id") == "center"
+    page.evaluate("() => {window.activations=0;document.querySelector('#center').onclick=()=>{window.activations++}}")
+    page.keyboard.press("Enter")
+    assert page.evaluate("window.activations") == 1
+    page.keyboard.press("Escape")
+    assert page.evaluate("document.activeElement===document.body")
+
+
+def test_screen_pin_keeps_native_editing_and_tab_navigation(spatial_page):
+    page = spatial_page
+    page.evaluate("document.querySelector('#loginView').hidden=false")
+    pin = page.locator("#pin")
+    pin.focus()
+    pin.evaluate("el=>el.setSelectionRange(2,2)")
+    page.keyboard.press("ArrowLeft")
+    assert pin.evaluate("el=>el.selectionStart") == 1
+    assert page.evaluate("document.activeElement.id") == "pin"
+    page.locator("#center").focus()
+    page.keyboard.press("Tab")
+    assert page.evaluate("document.activeElement.id") == "below"

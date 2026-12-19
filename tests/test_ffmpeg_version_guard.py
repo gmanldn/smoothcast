@@ -14,6 +14,10 @@ import pytest
 import ffmpeg_compat
 import failure_boundary
 import streamer
+from gui_source import requires_gui_modules
+
+# Reads only surviving engine modules: verified under SMOOTHCAST_GUI_ABSENT=doomed.
+pytestmark = requires_gui_modules()
 
 
 @pytest.mark.parametrize("header,expected", [
@@ -121,8 +125,8 @@ def test_ui_checks_runtime_before_stopping_existing_cast_for_new_or_restart():
     restart = actions["_restart_at"].split("def work():", 1)[1]
     # The check runs in the parallel preflight; its result is collected (and any
     # failure raised) before the previous cast is stopped.
-    assert "workers.submit(streamer.require_compatible_ffmpeg)" in cast
-    assert cast.index("ffmpeg_future.result()") < cast.index("previous.stop(device")
+    assert 'streamer.require_compatible_ffmpeg, "encoder_ready")' in cast
+    assert cast.index("collect(ffmpeg_future)") < cast.index("previous.stop(device")
     assert restart.index("streamer.require_compatible_ffmpeg()") < (
         restart.index("session.stop(device, send_stop=False)")
     )
@@ -150,3 +154,49 @@ def test_good_version_is_remembered_per_binary(monkeypatch, tmp_path):
     assert ffmpeg_compat.require_supported_ffmpeg() == (7, 1)
     assert ffmpeg_compat.require_supported_ffmpeg() == (7, 1)
     assert len(calls) == 1
+
+
+def test_verified_version_reports_the_cached_floor_or_none(monkeypatch):
+    monkeypatch.setattr(ffmpeg_compat, "_verified", {})
+    assert ffmpeg_compat.verified_version() is None
+    monkeypatch.setattr(ffmpeg_compat, "_verified", {("a",): (6, 0), ("b",): (7, 1)})
+    assert ffmpeg_compat.verified_version() == (6, 0)     # lowest verified release
+
+
+def test_verified_version_survives_a_restart_until_the_binary_changes(monkeypatch, tmp_path):
+    # #2395: the first cast after an update restart must not depend on a slow probe.
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    binary = tmp_path / "ffmpeg"
+    binary.write_text("x")
+    monkeypatch.setattr(ffmpeg_compat.media_tools, "resolve_media_tool", lambda n: str(binary))
+    calls = []
+
+    def fake(args, **kw):
+        calls.append(args)
+        return subprocess.CompletedProcess(args, 0, stdout="ffmpeg version 7.1.5", stderr="")
+    monkeypatch.setattr(ffmpeg_compat.subprocess, "run", fake)
+    ffmpeg_compat._verified.clear()
+    assert ffmpeg_compat.require_supported_ffmpeg() == (7, 1)
+    ffmpeg_compat._verified.clear()                       # a new process after restart
+
+    def hung(args, **kw):
+        raise subprocess.TimeoutExpired(args, 15)
+    monkeypatch.setattr(ffmpeg_compat.subprocess, "run", hung)
+    assert ffmpeg_compat.require_supported_ffmpeg() == (7, 1)
+    assert len(calls) == 1
+
+    binary.write_text("replaced binary")                  # new identity: must probe again
+    ffmpeg_compat._verified.clear()
+    with pytest.raises(ffmpeg_compat.FFmpegVersionError):
+        ffmpeg_compat.require_supported_ffmpeg()
+
+
+def test_unsaved_version_cache_is_logged_with_a_stable_code(monkeypatch, tmp_path):
+    import error_log
+    seen = []
+    monkeypatch.setattr(ffmpeg_compat, "_store_path", lambda: tmp_path / "v.json")
+    monkeypatch.setattr(ffmpeg_compat.store, "replace_bytes",
+                        lambda *a, **k: (_ for _ in ()).throw(OSError("disk full")))
+    monkeypatch.setattr(error_log, "log", lambda message, **kw: seen.append((message, kw.get("code"))))
+    ffmpeg_compat._persist(("/x", 1, 2), (7, 1))
+    assert seen == [("FFmpeg version cache not saved: OSError", "ffmpeg.version_cache_unsaved")]

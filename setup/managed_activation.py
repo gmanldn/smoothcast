@@ -33,9 +33,13 @@ from typing import Callable
 import managed_generations as mg
 
 ACTIVE, JOURNAL, LEASE = "active.json", "journal.json", "activation.lease"
-TERMINAL = {"acked", "rolled_back", "aborted"}
+MARKER = "install-marker.json"  # written by the installer (#3106)
+TERMINAL = {"acked", "settled", "rolled_back", "aborted"}
 MAX_JSON = 1 << 20
 DEFAULT_ACK_SECONDS = 300.0
+# No lease this module writes outlives this; a lease expiring further ahead was stamped by a
+# wrong (later corrected) clock and must not wedge activation and recovery.
+MAX_LEASE_SECONDS = 3600.0
 
 
 class ActivationError(RuntimeError):
@@ -50,6 +54,7 @@ def _atomic_write(path: Path, payload: dict, hook: Callable[[str], None]) -> Non
     data = json.dumps(payload, sort_keys=True).encode("utf-8")
     tmp = path.with_name(f".{path.name}.{secrets.token_hex(6)}.tmp")
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    flags |= getattr(os, "O_BINARY", 0)
     try:
         fd = os.open(tmp, flags, 0o600)
         with os.fdopen(fd, "wb") as out:
@@ -66,21 +71,24 @@ def _atomic_write(path: Path, payload: dict, hook: Callable[[str], None]) -> Non
         tmp.unlink(missing_ok=True)
 
 
-def _read(path: Path, *, single_link: bool = False) -> dict | None:
+def _read(path: Path, *, single_link: bool = False, max_bytes: int | None = None) -> dict | None:
+    limit = MAX_JSON if max_bytes is None else max_bytes
     try:
         # A malicious/corrupt FIFO must not hang startup before fstat.
         flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
-        with os.fdopen(os.open(path, flags), "rb") as handle:
+        fd = (mg._open_source_file(path, single_link=single_link)
+              if os.name == "nt" else os.open(path, flags))
+        with os.fdopen(fd, "rb") as handle:
             info = os.fstat(handle.fileno())
             if not stat.S_ISREG(info.st_mode) or (single_link and info.st_nlink != 1):
                 raise ActivationError(f"{path.name} is not an ordinary private file")
-            raw = handle.read(MAX_JSON + 1)
+            raw = handle.read(limit + 1)
     except FileNotFoundError:
         return None
-    except OSError as exc:
-        raise ActivationError(f"Cannot read {path.name}: {exc.strerror or exc}") from exc
+    except (OSError, mg.StageError) as exc:
+        raise ActivationError(f"Cannot read {path.name}: {exc}") from exc
     try:
-        value = json.loads(raw) if len(raw) <= MAX_JSON else None
+        value = json.loads(raw) if len(raw) <= limit else None
     except (ValueError, RecursionError):
         value = None
     if not isinstance(value, dict):
@@ -174,7 +182,21 @@ def _load_journal(root: Path) -> dict | None:
     _commit(data.get("prev_before"), True)
     _runtime_record(data.get("runtime"))
     _runtime_record(data.get("runtime_before"))
+    if "equivalent_to" in data:
+        if (_commit(data["equivalent_to"]) != data.get("from")
+                or data.get("runtime") is None or data.get("runtime") != data.get("runtime_before")):
+            raise ActivationError("Equivalent activation journal is corrupt")
+    elif state == "settled":
+        raise ActivationError("Equivalent activation journal is missing its baseline")
     return data
+
+
+def activation_outcome(root: Path) -> tuple[str | None, str | None]:
+    """Return the validated last activation state and target for retry policy."""
+    journal = _load_journal(Path(root))
+    if journal is None:
+        return None, None
+    return journal["state"], journal["to"]
 
 
 def read_active(root: Path) -> dict:
@@ -190,38 +212,69 @@ def read_active(root: Path) -> dict:
             "runtime": _runtime_record(data.get("runtime"))}
 
 
+_BYTECODE_CACHE_DIR = "__pycache__"
+_BYTECODE_SUFFIXES = (".pyc", ".pyo")
+
+
+def _is_bytecode_cache(relative: str) -> bool:
+    """Derived interpreter bytecode, never authoritative release content.
+
+    Running a managed generation with Python writes ``__pycache__`` back into
+    the release. Those files are regenerable, are absent from the plan and
+    appear only *after* the build has run, so counting them as unexpected would
+    make every used generation fail its own verification and disable its update
+    path. A planned file is never treated as cache.
+    """
+    parts = relative.split("/")
+    return _BYTECODE_CACHE_DIR in parts[:-1] and relative.endswith(_BYTECODE_SUFFIXES)
+
+
+def _is_reparse(info: os.stat_result) -> bool:
+    return bool(getattr(info, "st_file_attributes", 0) & 0x400)
+
+
 def verify_release(root: Path, commit: str) -> None:
-    """Re-hash a staged generation; any dirty/missing/extra/linked file fails."""
+    """Re-hash a staged generation; any dirty/missing/extra/linked source fails."""
     _commit(commit)
     root = Path(root)
     release = root / "releases" / commit
-    if not hasattr(os, "O_NOFOLLOW"):
+    if os.name != "nt" and not hasattr(os, "O_NOFOLLOW"):
         raise ActivationError("Secure release verification requires no-follow file handles")
-    if any(path.is_symlink() for path in (root, release.parent, release)) or not release.is_dir():
-        raise ActivationError("Generation is not staged in an ordinary release directory")
-    meta = _read(release / "stage-manifest.json", single_link=True)
+    for directory in (root, release.parent, release):
+        try:
+            info = directory.lstat()
+            if not stat.S_ISDIR(info.st_mode) or _is_reparse(info):
+                raise ActivationError("Generation is not staged in an ordinary release directory")
+        except OSError as exc:
+            raise ActivationError("Generation is not staged in an ordinary release directory") from exc
+    meta = _read(release / "stage-manifest.json", single_link=True, max_bytes=mg.MAX_MANIFEST_BYTES)
     if meta is None or meta.get("commit") != commit:
         raise ActivationError("Generation manifest is missing or for another commit")
     try:
         planned = mg._manifest(meta.get("files"))
     except mg.StageError as exc:
         raise ActivationError("Generation manifest has invalid file metadata or paths") from exc
+    planned_names = {name for name, _size, _sha in planned}
     try:
         seen = set()
         for path in release.rglob("*"):
+            relative = path.relative_to(release).as_posix()
             info = path.lstat()
+            if _is_reparse(info) or stat.S_ISLNK(info.st_mode):
+                raise ActivationError("Generation contains a link or special file")
             if stat.S_ISDIR(info.st_mode):
                 continue
             if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
                 raise ActivationError("Generation contains a link or special file")
-            seen.add(path.relative_to(release).as_posix())
-        if seen != {name for name, _size, _sha in planned} | {"stage-manifest.json"}:
+            if relative not in planned_names and _is_bytecode_cache(relative):
+                continue                     # interpreter cache, not release content
+            seen.add(relative)
+        if seen != planned_names | {"stage-manifest.json"}:
             raise ActivationError("Generation has missing or unexpected files (dirty source)")
-        flags = os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0)
         for name, expected_size, expected_hash in planned:
             digest, size = hashlib.sha256(), 0
             path = release.joinpath(*name.split("/"))
-            with os.fdopen(os.open(path, flags), "rb") as handle:
+            with os.fdopen(mg._open_source_file(path), "rb") as handle:
                 info = os.fstat(handle.fileno())
                 if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
                         or info.st_size != expected_size):
@@ -233,8 +286,8 @@ def verify_release(root: Path, commit: str) -> None:
                     digest.update(block)
             if size != expected_size or not hmac.compare_digest(digest.hexdigest(), expected_hash):
                 raise ActivationError(f"Generation file failed verification: {name}")
-    except OSError as exc:
-        raise ActivationError("Cannot safely read staged generation") from exc
+    except (OSError, mg.StageError) as exc:
+        raise ActivationError(f"Cannot safely read staged generation: {exc}") from exc
 
 
 def _finite_time(value: object) -> bool:
@@ -263,16 +316,20 @@ def _lease_live(root: Path, now: float) -> bool:
     if not _finite_time(now):
         raise ActivationError("Invalid activation clock")
     lease = _validated_lease(root)
-    return lease is not None and lease["expires"] > now
+    return (lease is not None and lease["expires"] > now
+            and lease["expires"] - now <= MAX_LEASE_SECONDS)
 
 
 def _take_lease(root: Path, txn: str, now: float, ttl: float, hook) -> None:
     """Exclusive acquire: a complete lease file is hard-linked into place, so
     exactly one concurrent caller wins and no reader sees a partial lease. An
     EXPIRED lease is first renamed away (only one caller can win that rename)."""
+    if ttl > MAX_LEASE_SECONDS:
+        raise ActivationError("Invalid activation lease duration or clock")
     lease = {"txn": txn, "uid": os.getuid() if os.name != "nt" else 0, "expires": now + ttl}
     scratch = root / f".{LEASE}.{secrets.token_hex(6)}.tmp"
     _atomic_write(scratch, lease, hook)
+    lock_fd = _lock_takeover(root)
     try:
         for _attempt in range(3):
             try:
@@ -291,6 +348,30 @@ def _take_lease(root: Path, txn: str, now: float, ttl: float, hook) -> None:
         raise ActivationError("Another activation holds this installation's lease")
     finally:
         scratch.unlink(missing_ok=True)
+        if lock_fd is not None:
+            os.close(lock_fd)       # closing drops the flock
+
+
+def _lock_takeover(root: Path) -> int | None:
+    """Serialise lease takeover (#5570). Judging a lease expired and renaming it away are two
+    steps; without this a second taker can install a live lease in between and have it
+    renamed away by the first. The lock is held only across that short sequence. Returns the
+    open fd (None where flock is unavailable: the hard-link create still excludes a plain
+    race there)."""
+    try:
+        import fcntl
+    except ImportError:
+        return None
+    try:
+        fd = os.open(root / f".{LEASE}.lock", os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    except OSError as exc:
+        raise ActivationError(f"Cannot take activation lease: {exc.strerror or exc}") from exc
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+    except OSError as exc:
+        os.close(fd)
+        raise ActivationError(f"Cannot take activation lease: {exc.strerror or exc}") from exc
+    return fd
 
 
 def _save(root: Path, journal: dict, state: str, hook) -> dict:
@@ -320,8 +401,40 @@ def _rollback(root: Path, journal: dict, hook) -> str:
     return _finish(root, journal, "rolled_back", hook)
 
 
+def _equivalent_release(root: Path, baseline: str, candidate: str) -> bool:
+    """Prove equivalence from verified immutable generations, never staged.json."""
+    import restart_scope
+
+    def manifest(commit: str) -> dict:
+        verify_release(root, commit)
+        release = root / "releases" / commit
+        meta = _read(release / "stage-manifest.json", single_link=True,
+                     max_bytes=mg.MAX_MANIFEST_BYTES)
+        if meta is None or meta.get("commit") != commit:
+            raise ActivationError("Equivalent activation requires a verified manifest")
+        files = dict(meta["files"])
+        # Generated provenance is verified by verify_release and must bind to
+        # this generation. It is not executable content.
+        with (release / mg.BUILD_MARKER).open("rb") as handle:
+            marker = handle.read(129)
+        if len(marker) > 128 or marker.splitlines()[:1] != [commit.encode("ascii")]:
+            raise ActivationError("Equivalent activation build marker is invalid")
+        files.pop(mg.BUILD_MARKER)
+        return files
+
+    def reader(commit: str):
+        def read(relative: str) -> bytes:
+            with (root / "releases" / commit / relative).open("rb") as handle:
+                return handle.read(restart_scope.MAX_VERSION_BYTES + 1)
+        return read
+
+    verdict = restart_scope.classify(manifest(baseline), manifest(candidate),
+                                     read_old=reader(baseline), read_new=reader(candidate))
+    return verdict.scope == restart_scope.SCOPE_NONE
+
+
 def activate(root: Path, commit: str, *, probe: Callable[[Path], bool],
-             runtime: Path | str | None = None,
+             runtime: Path | str | None = None, equivalent_to: str | None = None,
              clock: Callable[[], float] = time.time, ack_seconds: float = DEFAULT_ACK_SECONDS,
              hook: Callable[[str], None] = _noop) -> str:
     """Make *commit* current. Returns the transaction id awaiting acknowledgement.
@@ -330,10 +443,17 @@ def activate(root: Path, commit: str, *, probe: Callable[[Path], bool],
     is verified and recorded with the switch (None records none). Any failure
     before the single switch leaves ``active.json`` untouched. Re-activating the
     current commit is refused unless a newly verified runtime is being recorded.
+
+    Explicit equivalent mode instead settles the transaction without a new
+    primary acknowledgement. The caller must establish the loaded baseline
+    and hold the install-wide lock. Only a matching managed current reference,
+    unchanged runtime and independently verified no-restart diff qualify.
     """
     root = Path(root)
     mg._directory(root)
     commit = str(_commit(commit))
+    if equivalent_to is not None:
+        _commit(equivalent_to)
     runtime_ref = runtime_reference(root, runtime) if runtime is not None else None
     now = clock()
     if (not _finite_time(now) or not _finite_time(ack_seconds)
@@ -344,8 +464,14 @@ def activate(root: Path, commit: str, *, probe: Callable[[Path], bool],
     try:
         prior = _load_journal(root)
         if prior is not None and prior.get("state") not in TERMINAL:
+            if equivalent_to is not None:
+                raise ActivationError("Equivalent activation refuses an open transaction")
             _settle(root, prior, hook)  # we hold the lease, so its owner's has expired
         active = read_active(root)
+        if equivalent_to is not None and (
+                active["current"] != equivalent_to or runtime_ref is None
+                or active["runtime"] != runtime_ref or generation_shadowed(root)):
+            raise ActivationError("Equivalent activation baseline or runtime changed")
         if active["current"] == commit and active["runtime"] == runtime_ref:
             raise ActivationError("Generation is already current")
     except Exception:  # a simulated hard crash (BaseException) must leave state as-is
@@ -354,6 +480,8 @@ def activate(root: Path, commit: str, *, probe: Callable[[Path], bool],
     journal = {"txn": txn, "to": commit, "from": active["current"],
                "prev_before": active["previous"], "runtime": runtime_ref,
                "runtime_before": active["runtime"], "state": "planned"}
+    if equivalent_to is not None:
+        journal["equivalent_to"] = equivalent_to
     try:
         _save(root, journal, "planned", hook)
         verify_release(root, commit)
@@ -361,15 +489,29 @@ def activate(root: Path, commit: str, *, probe: Callable[[Path], bool],
             raise ActivationError("Health probe rejected the staged generation")
         journal = _save(root, journal, "probed", hook)
         hook("before_switch")
+        if equivalent_to is not None:
+            if (not _equivalent_release(root, equivalent_to, commit)
+                    or read_active(root) != active or not runtime_matches(root, runtime_ref)
+                    or generation_shadowed(root)):
+                raise ActivationError("Equivalent activation proof failed")
+            lease = _validated_lease(root)
+            if lease is None or lease["txn"] != txn or lease["expires"] <= clock():
+                raise ActivationError("Equivalent activation lease expired")
         _atomic_write(root / ACTIVE, {"current": commit, "previous": active["current"],
                                       "seq": active["seq"] + 1, "runtime": runtime_ref}, hook)
         hook("after_switch")
-        _save(root, journal, "switched", hook)
-    except ActivationError:
-        _abort_or_rollback(root, journal, hook)
-        raise
+        journal = _save(root, journal, "switched", hook)
+        if equivalent_to is not None:
+            # Distinct terminal outcome: no claim that a new process started.
+            _finish(root, journal, "settled", hook)
     except Exception as exc:
-        _abort_or_rollback(root, journal, hook)
+        # In equivalent mode the caller also owns the installation-wide lock.
+        # Never undo another transaction if its activation lease was replaced.
+        lease = _validated_lease(root) if equivalent_to is not None else None
+        if equivalent_to is None or (lease is not None and lease["txn"] == txn):
+            _abort_or_rollback(root, journal, hook)
+        if isinstance(exc, ActivationError):
+            raise
         raise ActivationError(f"Activation failed safely: {type(exc).__name__}") from exc
     return txn
 
@@ -390,7 +532,8 @@ def acknowledge(root: Path, txn: str, commit: str, *,
     root = Path(root)
     journal = _load_journal(root)
     if (journal is None or journal.get("txn") != txn
-            or journal.get("state") not in ("switched", "awaiting_launch")):
+            or journal.get("state") not in ("switched", "awaiting_launch")
+            or "equivalent_to" in journal):
         raise ActivationError("No matching activation awaits acknowledgement")
     lease = _validated_lease(root)
     if lease is not None and lease["txn"] != txn:
@@ -413,7 +556,8 @@ def defer_for_launch(root: Path, txn: str, commit: str, *,
     root = Path(root)
     journal = _load_journal(root)
     if (journal is None or journal.get("txn") != txn
-            or journal.get("state") != "switched" or journal.get("to") != commit
+            or journal.get("state") != "switched" or "equivalent_to" in journal
+            or journal.get("to") != commit
             or read_active(root)["current"] != commit):
         raise ActivationError("No matching switched generation can be deferred")
     lease = _validated_lease(root)
@@ -468,7 +612,7 @@ def rollback(root: Path, txn: str, *, hook: Callable[[str], None] = _noop) -> st
 
 def recover(root: Path, *, clock: Callable[[], float] = time.time,
             hook: Callable[[str], None] = _noop) -> str:
-    """Replay after a crash. Idempotent; returns idle|busy|aborted|rolled_back|acked."""
+    """Replay after a crash. Idempotent; returns idle|busy|aborted|rolled_back|acked|settled."""
     root = Path(root)
     journal = _load_journal(root)
     terminal = journal is not None and journal.get("state") in TERMINAL
@@ -501,3 +645,110 @@ def staged_notice(root: Path, running_commit: str | None) -> str | None:
     if current is None or current == running_commit:
         return None
     return "An update is staged but not yet running. Restart SmoothCast when you are ready."
+
+
+def write_install_marker(root: Path, *, hook: Callable[[str], None] = _noop) -> None:
+    """Record, explicitly, the activation sequence a manual install observed.
+
+    A generation activated at or before this sequence predates the flat tree the
+    installer just wrote and must not shadow it. No mtimes are involved. A
+    transaction still open at install time is recorded too: rolling it back later
+    restores a pre-install reference, which must stay shadowed.
+    """
+    root = Path(root)
+    marker = {"active_seq": read_active(root)["seq"]}
+    try:
+        journal = _load_journal(root)
+    except ActivationError:
+        journal = None
+    if journal is not None and journal.get("state") not in TERMINAL:
+        marker["open_txn"] = journal.get("txn")
+    _atomic_write(root / MARKER, marker, hook)
+
+
+def generation_shadowed(root: Path) -> bool:
+    """True when the installer marker says the flat install is newer than the
+    activated generation (no activation happened since the install).
+
+    No marker (legacy installs), a corrupt marker or unreadable state never
+    shadow a generation: today's behaviour is kept.
+    """
+    try:
+        marker = _read(Path(root) / MARKER, max_bytes=4096)
+        if marker is None or type(marker.get("active_seq")) is not int:
+            return False
+        active = read_active(root)
+    except ActivationError:
+        return False
+    if active["current"] is None and active["previous"] is None:
+        return False
+    if active["seq"] <= marker["active_seq"]:
+        return True
+    # The only reference change since the install undid a switch that was already
+    # in flight then: the restored generation predates the install.
+    open_txn = marker.get("open_txn")
+    if not isinstance(open_txn, str) or active["seq"] != marker["active_seq"] + 1:
+        return False
+    try:
+        journal = _load_journal(Path(root))
+    except ActivationError:
+        return False
+    return (journal is not None and journal.get("txn") == open_txn
+            and journal.get("state") == "rolled_back")
+
+
+def reconcile_install(root: Path, *, clock: Callable[[], float] = time.time,
+                      ttl: float = 60.0, hook: Callable[[str], None] = _noop) -> str:
+    """After a manual (re)install, retire the stale generation reference.
+
+    Runs under the activation lease and journal, so a crash at any point is
+    replayed by ``recover``: ``releases/`` is never touched and the previous
+    state is restorable until the single ``active.json`` replace. Returns
+    ``flat`` (nothing to do), ``retired`` or ``busy`` (a live activation owns
+    the lease; it is never stolen and the marker guard keeps the flat tree
+    running). The marker is written whenever an activation reference exists.
+    """
+    root = Path(root)
+    if not (root / ACTIVE).is_file():
+        return "flat"
+    try:
+        active = read_active(root)
+        if active["current"] is None and active["previous"] is None:
+            write_install_marker(root, hook=hook)
+            return "retired"
+        now = clock()
+        if not _finite_time(now) or not _finite_time(ttl) or ttl <= 0:
+            raise ActivationError("Invalid activation clock")
+        txn = secrets.token_hex(8)
+        try:
+            _take_lease(root, txn, now, ttl, hook)
+        except ActivationError:
+            write_install_marker(root, hook=hook)
+            return "busy"
+        try:
+            prior = _load_journal(root)
+            if prior is not None and prior.get("state") not in TERMINAL:
+                _settle(root, prior, hook)
+            active = read_active(root)
+            anchor = active["current"] or active["previous"]
+            if anchor is None:
+                write_install_marker(root, hook=hook)
+                return "retired"
+            journal = {"txn": txn, "to": anchor, "from": active["current"],
+                       "prev_before": active["previous"], "runtime": None,
+                       "runtime_before": active["runtime"], "state": "planned",
+                       "retired": True}
+            _save(root, journal, "planned", hook)
+            hook("before_switch")
+            _atomic_write(root / ACTIVE, {"current": None, "previous": None,
+                                          "seq": active["seq"] + 1, "runtime": None}, hook)
+            hook("after_switch")
+            write_install_marker(root, hook=hook)
+            _finish(root, journal, "aborted", hook)  # known terminal state for status/retry
+            return "retired"
+        finally:
+            lease = _read(root / LEASE)
+            if lease and lease.get("txn") == txn:
+                (root / LEASE).unlink(missing_ok=True)
+    except ActivationError:
+        return "busy"

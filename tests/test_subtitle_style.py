@@ -10,7 +10,6 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-import ast
 import config_control
 import streamer
 import subtitle_style
@@ -52,12 +51,8 @@ class PresetPolicyTests(unittest.TestCase):
             self.assertRegex(body, r"^[A-Za-z]+=[&H0-9A-Fa-f.]+(,[A-Za-z]+=[&H0-9A-Fa-f.]+)*$")
 
     def test_config_is_validated_and_defaulted(self):
-        # cast_widgets imports GTK, so read its DEFAULTS literal from source.
-        source = (Path(__file__).resolve().parents[1] / "src/cast_widgets.py").read_text()
-        node = next(n for n in ast.parse(source).body
-                    if isinstance(n, ast.AnnAssign) and getattr(n.target, "id", "") == "DEFAULTS")
-        defaults = ast.literal_eval(
-            ast.get_source_segment(source, node.value).replace("castctl.DEFAULT_DEVICE", "'TV'"))
+        from config_defaults import DEFAULTS
+        defaults = DEFAULTS
         self.assertEqual(defaults["subtitle_style"], "default")
         for good in subtitle_style.PRESETS:
             cfg = config_control.sanitise_config({"subtitle_style": good}, defaults)

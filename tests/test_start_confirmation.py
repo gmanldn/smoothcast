@@ -7,7 +7,6 @@ reports our media, or fail with a clear message.
 """
 from __future__ import annotations
 
-import inspect
 import pathlib
 import sys
 import unittest
@@ -98,17 +97,22 @@ class StartDirectConfirmationTests(unittest.TestCase):
             root = pathlib.Path(work)
             session = streamer.Session()
             with mock.patch.object(streamer, "_save_session"), \
-                 mock.patch.object(streamer.time, "sleep"), \
+                 mock.patch.object(streamer.time, "sleep") as sleep, \
                  mock.patch.object(streamer.castctl, "info",
                                    return_value={"player_state": "PLAYING",
-                                                 "title": "Film"}) as info, \
+                                                 "title": "Film",
+                                                 "content_id": "http://host:9000/movie.mp4"}) as info, \
                  mock.patch.object(streamer.subprocess, "Popen",
                                    return_value=_fake_caster(code=0)):
                 session.start_direct(
                     self._media(root), device="TV", title="Film",
                     subs_file=None, subs_disabled=True)
             self.assertIsNotNone(session.state)
+            self.assertEqual(session.state.direct_content_id, "http://host:9000/movie.mp4")
+            self.assertEqual(session._smoothcast_direct_content_id, session.state.direct_content_id)
             self.assertEqual(info.call_args.args[0], "TV")
+            # confirmation is polled, never a fixed settle sleep (#238)
+            self.assertNotIn(mock.call(2.5), sleep.call_args_list)
 
     def test_start_direct_fails_when_the_receiver_never_confirms(self):
         from tempfile import TemporaryDirectory
@@ -128,13 +132,35 @@ class StartDirectConfirmationTests(unittest.TestCase):
                         subs_file=None, subs_disabled=True)
             self.assertIsNone(session.state)
 
-    def test_start_functions_no_longer_sleep_a_fixed_time(self):
-        for name, banned in (("start_transcode", "time.sleep(2.0)"),
-                             ("start_direct", "time.sleep(2.5)")):
-            body = inspect.getsource(getattr(streamer.Session, name))
-            self.assertNotIn(banned, body)
-            self.assertIn("_await_receiver", body)
-
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HlsReadinessTests(unittest.TestCase):
+    def test_ownership_is_not_playback_confirmation(self):
+        import playback_state
+        url = "http://192.168.1.10:9000/current.m3u8"
+        buffering = {"player_state": "BUFFERING", "content_id": url, "title": "Film"}
+        assert playback_state.hls_session_matches(buffering, url, "Film")
+        assert not playback_state.hls_start_confirmed(buffering, url, "Film")
+        assert not playback_state.hls_start_confirmed({**buffering, "player_state": "PLAYING",
+                                                     "content_id": url + "?old"}, url, "Film")
+        assert playback_state.hls_start_confirmed({**buffering, "player_state": "PLAYING"}, url, "Film")
+        assert playback_state.hls_start_confirmed({**buffering, "player_state": "PAUSED"}, url, "Film")
+
+    def test_wait_skips_matching_buffering_and_wrong_media(self):
+        import playback_state
+        url = "http://192.168.1.10:9000/current.m3u8"
+        sample = {"player_state": "BUFFERING", "content_id": url, "title": "Film"}
+        playing = {**sample, "player_state": "PLAYING", "current_time": 0.5}
+        session = streamer.Session()
+        session.caster = _fake_caster(code=None)
+        with (
+            mock.patch.object(streamer.castctl, "supports_push_status", return_value=False),
+            mock.patch.object(streamer.castctl, "info", side_effect=[sample,
+                {**playing, "content_id": url + "?previous"}, playing]) as info,
+            mock.patch.object(streamer.time, "sleep"),
+        ):
+            result = session._await_receiver("TV", lambda v: playback_state.hls_start_confirmed(v, url, "Film"))
+        assert result == playing and info.call_count == 3

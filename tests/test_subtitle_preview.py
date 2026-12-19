@@ -8,7 +8,10 @@ from unittest import mock
 import pytest
 
 import subtitle_encoding as enc
-from gui_source import main_window_methods
+from gui_source import main_window_methods, requires_gui_modules
+
+# Reads only surviving engine modules: verified under SMOOTHCAST_GUI_ABSENT=doomed.
+pytestmark = requires_gui_modules()
 
 
 def test_srt_cues_at_source_timestamps_and_markup(tmp_path):

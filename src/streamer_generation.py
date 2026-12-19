@@ -16,6 +16,8 @@ import re
 import shutil
 from pathlib import Path
 
+from generation_prune import prune_generations
+
 GENERATION_PREFIX = "hls-generation-"
 
 
@@ -72,6 +74,7 @@ def freeze_worker(script: Path, cache_root: Path) -> Path:
     target = cache_root / f"{GENERATION_PREFIX}{digest.hexdigest()[:12]}"
     snapshot = target / script.name
     if snapshot.is_file():
+        prune_generations(cache_root, target)
         return snapshot
     try:
         cache_root.mkdir(parents=True, exist_ok=True)
@@ -86,6 +89,8 @@ def freeze_worker(script: Path, cache_root: Path) -> Path:
             shutil.rmtree(staging, ignore_errors=True)
             if not snapshot.is_file():
                 return script
+        if snapshot.is_file():
+            prune_generations(cache_root, target)
         return snapshot if snapshot.is_file() else script
     except OSError:
         return script

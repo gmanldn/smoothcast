@@ -1,5 +1,8 @@
 """Small transport-adjacent window controls used by the session mixin."""
 
+import settings
+from config_persistence import save_config
+
 
 class SessionControlsMixin:
     def _skip_back1(self) -> None:
@@ -37,16 +40,12 @@ class SessionControlsMixin:
         self.toast("Theater mode " + ("on" if self.is_maximized() else "off"))
 
     def _toggle_auto_shutdown(self) -> None:
-        from cast_widgets import save_config
-
-        self.cfg["auto_shutdown"] = not self.cfg.get("auto_shutdown", False)
+        self.cfg["auto_shutdown"] = not settings.PlaybackSettings.from_config(self.cfg).auto_shutdown
         save_config(self.cfg)
         self.toast("Auto-shutdown " + ("on" if self.cfg["auto_shutdown"] else "off"))
 
     def _toggle_auto_theme(self) -> None:
-        from cast_widgets import save_config
-
-        self.cfg["auto_theme"] = not self.cfg.get("auto_theme", False)
+        self.cfg["auto_theme"] = not settings.AppearanceSettings.from_config(self.cfg).auto_theme
         save_config(self.cfg)
         self._apply_color_scheme()
         self.toast("Auto theme " + ("on" if self.cfg["auto_theme"] else "off"))

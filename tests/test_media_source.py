@@ -69,3 +69,18 @@ def test_library_file_inside_any_root_resolves(tmp_path):
     b.mkdir()
     (b / "f.mkv").write_bytes(b"x")
     assert ms.library_source([a, b], b / "f.mkv") == (b / "f.mkv").resolve()
+
+
+def test_bare_name_resolves_in_root_not_working_directory(tmp_path, monkeypatch):
+    # #2369: the media pool re-adds a previous upload by its stored name.
+    root = tmp_path / "uploads"
+    root.mkdir()
+    (root / "abc.mkv").write_bytes(b"x")
+    elsewhere = tmp_path / "cwd"
+    elsewhere.mkdir()
+    (elsewhere / "decoy.mkv").write_bytes(b"d")
+    monkeypatch.chdir(elsewhere)
+    assert ms.resolve_under(root, "abc.mkv") == (root / "abc.mkv").resolve()
+    for name in ("decoy.mkv", "../cwd/decoy.mkv", "../secret.txt"):
+        with pytest.raises(ms.SourceError):
+            ms.resolve_under(root, name)

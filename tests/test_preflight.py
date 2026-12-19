@@ -12,10 +12,13 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from gui_source import main_window_methods
+from gui_source import main_window_methods, requires_gui_modules
 
 import preflight
 import streamer
+
+# Reads only surviving engine modules: verified under SMOOTHCAST_GUI_ABSENT=doomed.
+pytestmark = requires_gui_modules()
 
 
 class PreflightTests(unittest.TestCase):
@@ -166,6 +169,10 @@ class PreflightTests(unittest.TestCase):
         work = body.split("def work():", 1)[1].split("def done(", 1)[0]
         self.assertIn('path.suffix.lower() == ".mkv"', work)
         self.assertIn("preflight.fingerprint(", work)
+        self.assertIn("runtime.scope(deadline=35.0)", work)
+        self.assertIn('"cpu", scope', work)
+        self.assertIn("if cancel.is_set():", work)
+        self.assertIn("scope.cancel()", work)
         self.assertLess(work.index("preflight.check_media("),
                         work.index("previous.stop(device, send_stop="))
         self.assertIn("self._preflight_ok.add(fingerprint)", work)

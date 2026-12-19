@@ -10,9 +10,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 import cast_lifecycle
-import cast_session
 import playback_state
-from gui_shortcuts import installed_shortcuts
 
 
 class FrameStepTests(unittest.TestCase):
@@ -44,25 +42,8 @@ class FrameStepTests(unittest.TestCase):
         unknown._frame_step(1)
         self.assertEqual(unknown.skips, [1.0])
 
-    def test_step_keys_are_wired_to_the_frame_step(self):
-        class Window:
-            def __init__(self):
-                self.steps = []
-
-            _skip_back1 = cast_session.SessionMixin._skip_back1
-            _skip_forward1 = cast_session.SessionMixin._skip_forward1
-
-            def _frame_step(self, direction):
-                self.steps.append(direction)
-
-            def __getattr__(self, name):
-                return lambda *a, **kw: None
-
-        window = Window()
-        keys = installed_shortcuts(window)
-        keys["comma"]()
-        keys["period"]()
-        self.assertEqual(window.steps, [-1, 1])
+    # The GTK comma/period accelerators were dropped with the window (#2007); the web
+    # shortcut map owns frame stepping now.
 
 
 if __name__ == "__main__":

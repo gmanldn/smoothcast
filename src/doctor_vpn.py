@@ -4,7 +4,7 @@ from __future__ import annotations
 import platform
 
 import address_policy
-from doctor import FAIL, PASS, WARN, Result, receiver  # noqa: F401 - FAIL re-exported for callers
+from doctor_contract import FAIL, PASS, WARN, Result, receiver  # noqa: F401 - FAIL re-exported for callers
 
 
 def vpn_route(interface: str | None) -> Result:

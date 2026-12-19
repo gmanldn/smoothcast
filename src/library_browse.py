@@ -29,29 +29,53 @@ def clean_path(path: object) -> str:
     return text + "/" if text else ""
 
 
-def _like_prefix(prefix: str) -> str:
-    return prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+_TOP = "\U0010ffff"      # sorts after any character a path can hold
 
 
-def listing(conn: sqlite3.Connection, table: str, scope_sql: str, scope_args: list,
-            path: str, offset: int = 0, limit: int = PAGE) -> tuple[list[dict], list[str], bool]:
-    """One folder level: (directories with counts, content keys of files, more?)."""
+def _bounds(prefix: str) -> tuple[str, str]:
+    """Half-open ``rel_path`` range holding exactly the entries under ``prefix``.
+
+    A range, not LIKE, so the ``(scope, rel_path)`` index can serve it.
+    """
+    return prefix, prefix + _TOP
+
+
+def page(conn: sqlite3.Connection, table: str, scope_sql: str, scope_args: list,
+         path: str, cursor: tuple[str, int | str] | None = None, limit: int = PAGE,
+         ) -> tuple[list[dict], list[str], tuple[str, int | str] | None]:
+    """One page of one folder level: (directories, content keys of files, next cursor).
+
+    Directories come first (``("d", offset)`` cursor), then files in path order
+    (``("f", last_name)`` keyset cursor). A file page reads the index from just
+    past the last name served, so its work does not grow with the folder (#6301).
+    """
     prefix = clean_path(path)
-    cut = len(prefix) + 1
-    rest = f"substr(rel_path, {cut})"
+    low, high = _bounds(prefix)
+    rest = f"substr(rel_path, {len(prefix) + 1})"
+    dirs: list[dict] = []
+    room = limit
+    after = ""
+    if cursor is None or cursor[0] == "d":
+        offset = int(cursor[1]) if cursor else 0
+        rows = conn.execute(
+            f"SELECT seg, COUNT(*) FROM (SELECT substr({rest}, 1, instr({rest}, '/') - 1) AS seg"
+            f" FROM {table} WHERE {scope_sql} AND rel_path >= ? AND rel_path < ?"
+            f" AND instr({rest}, '/') > 1) GROUP BY seg ORDER BY seg LIMIT ? OFFSET ?",
+            [*scope_args, low, high, limit + 1, offset]).fetchall()
+        dirs = [{"name": seg, "count": count} for seg, count in rows[:limit]]
+        if len(rows) > limit:
+            return dirs, [], ("d", offset + limit)
+        room = limit - len(dirs)
+    else:
+        after = str(cursor[1])
+    start, comparison = (prefix + after, ">") if after else (low, ">=")
     rows = conn.execute(
-        f"SELECT seg, is_dir, MIN(content_key), COUNT(*) FROM ("
-        f" SELECT CASE WHEN instr({rest}, '/') > 0 THEN substr({rest}, 1, instr({rest}, '/') - 1)"
-        f"        ELSE {rest} END AS seg,"
-        f"        instr({rest}, '/') > 0 AS is_dir, content_key"
-        f" FROM {table} WHERE {scope_sql} AND rel_path LIKE ? ESCAPE '\\')"
-        f" GROUP BY seg, is_dir ORDER BY is_dir DESC, seg LIMIT ? OFFSET ?",
-        [*scope_args, _like_prefix(prefix), limit + 1, offset]).fetchall()
-    more = len(rows) > limit
-    rows = rows[:limit]
-    dirs = [{"name": seg, "count": count} for seg, is_dir, _key, count in rows if is_dir and seg]
-    keys = [key for _seg, is_dir, key, _count in rows if not is_dir]
-    return dirs, keys, more
+        f"SELECT {rest}, content_key FROM {table} WHERE {scope_sql} AND rel_path {comparison} ?"
+        f" AND rel_path < ? AND instr({rest}, '/') = 0 AND {rest} != '' ORDER BY rel_path LIMIT ?",
+        [*scope_args, start, high, room + 1]).fetchall()
+    served = rows[:room]
+    more = ("f", served[-1][0]) if len(rows) > room and served else (("f", "") if len(rows) > room else None)
+    return dirs, [key for _name, key in served], more
 
 
 def rows_for(conn: sqlite3.Connection, source: search_engine.Source, scope_sql: str,

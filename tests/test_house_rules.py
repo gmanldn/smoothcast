@@ -45,7 +45,8 @@ def test_fade_only_when_quiet_just_started_and_too_loud():
 
 def test_block_new_message_host_bypass_and_override_expires_after_one_hour():
     e = hr.effective([{**HOUSE, "days": list(hr.DAYS)}], at(1, 23, 10))
-    ok, why = hr.can_start(e); assert not ok and "quiet time" in why and hr.can_start(e, host=True)[0]
+    ok, why = hr.can_start(e)
+    assert not ok and "quiet time" in why and hr.can_start(e, host=True)[0]
     until = hr.override(1000.0)
     assert until == 1000 + 3600
     r = [{**HOUSE, "days": list(hr.DAYS)}]

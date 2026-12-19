@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import subprocess
 import sys
 import textwrap
@@ -11,7 +12,8 @@ from unittest import mock
 sys.path.insert(0, "src")
 
 import castctl
-from gui_source import main_window_methods
+import lifecycle_core
+from gui_source import main_window_methods, requires_gui_modules
 
 
 def test_catt_adapter_satisfies_the_transitional_protocol():
@@ -125,6 +127,7 @@ def test_status_watch_switches_receivers_and_releases_subscriptions():
         stops[1].assert_called_once_with()
 
 
+@requires_gui_modules("cast_discovery.py")
 def test_queue_status_uses_push_events_without_receiver_polling():
     backend = SimpleNamespace(supports_push_status=True)
     backend.subscribe = mock.Mock()
@@ -139,7 +142,7 @@ def test_queue_status_uses_push_events_without_receiver_polling():
     backend.subscribe.side_effect = subscribe
     namespace = {
         "castctl": castctl,
-        "GLib": SimpleNamespace(idle_add=lambda callback, *args: callback(*args)),
+        "owner_loop": SimpleNamespace(idle_add=lambda callback, *args: callback(*args)),
         "Async": SimpleNamespace(run=mock.Mock()),
         "dlna": SimpleNamespace(info=mock.Mock()),
     }
@@ -167,7 +170,9 @@ def test_queue_status_uses_push_events_without_receiver_polling():
         stopped.assert_called_once_with()
         assert listener["device"] == "Receiver B"
         window._cast_status_watch.close()
-        assert "_cast_status_watch" in main_window_methods()["_on_close"]
+        # The close sequence moved to the GTK-free lifecycle_core; the window delegates to it.
+    assert "lifecycle_core.shutdown(" in main_window_methods()["_on_close"]
+    assert "_cast_status_watch" in inspect.getsource(lifecycle_core)
 
 
 def test_passive_scan_never_waits_for_an_unresponsive_receiver():
@@ -216,9 +221,10 @@ def test_named_cast_and_status_share_verified_private_ip_route():
         check.assert_not_called()
 
 
+@requires_gui_modules("cast_discovery.py")
 def test_missing_dlna_receiver_does_not_fall_through_to_google_cast():
     namespace = {
-        "castctl": castctl, "GLib": SimpleNamespace(idle_add=mock.Mock()),
+        "castctl": castctl, "owner_loop": SimpleNamespace(idle_add=mock.Mock()),
         "Async": SimpleNamespace(run=mock.Mock()),
     }
     source = main_window_methods()["_poll_device"]
@@ -233,3 +239,29 @@ def test_missing_dlna_receiver_does_not_fall_through_to_google_cast():
         window._poll_device()
     window._poll_done.assert_called_once_with(None)
     namespace["Async"].run.assert_not_called()
+
+
+def test_empty_passive_scan_retries_compatibility_with_remaining_budget():
+    tv = castctl.Device("TV", "192.168.1.20", 8009, uuid="u1")
+    backend = castctl.CattBackend()
+    with mock.patch.object(castctl, "_passive_cast_scan", return_value=[]), \
+         mock.patch.object(castctl, "_catt_scan", return_value=[tv]) as fallback:
+        assert backend.scan(timeout=20) == [tv]
+        assert 0 < fallback.call_args.args[0] <= 20
+    assert backend.receiver_route("TV") == "TV"
+
+
+def test_successful_passive_scan_does_not_launch_compatibility_scan():
+    tv = castctl.Device("TV", "192.168.1.20", 8009, uuid="u1")
+    with mock.patch.object(castctl, "_passive_cast_scan", return_value=[tv]), \
+         mock.patch.object(castctl, "_catt_scan") as fallback:
+        assert castctl.CattBackend().scan(timeout=20) == [tv]
+        fallback.assert_not_called()
+
+
+def test_empty_passive_scan_at_deadline_does_not_extend_budget():
+    with mock.patch.object(castctl, "_passive_cast_scan", return_value=[]), \
+         mock.patch.object(castctl.time, "monotonic", side_effect=[10.0, 15.0]), \
+         mock.patch.object(castctl, "_catt_scan") as fallback:
+        assert castctl.CattBackend().scan(timeout=5) == []
+        fallback.assert_not_called()

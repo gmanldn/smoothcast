@@ -32,11 +32,12 @@ def can_play_pause(device_state: str, session: object, external: bool,
 
 
 def can_stop(device_state: str, session: object, external: bool, preview_path: object,
-             busy: bool, dlna_cancel: object) -> bool:
+             busy: bool, dlna_cancel: object, *, restart_pending: bool = False) -> bool:
+    if busy:
+        return dlna_cancel is not None or (restart_pending and session is not None and not external)
     active = playback_active(session, external)
     local = local_preview_ready(preview_path, session, external)
-    return (not busy and ((receiver_online(device_state) and active) or local)) or (
-        busy and dlna_cancel is not None)
+    return (receiver_online(device_state) and active) or local
 
 
 def can_volume(device_state: str, volume_available: bool) -> bool:
@@ -57,3 +58,28 @@ def can_select_audio_track(session: object, external: bool, busy: bool, media: o
     return bool(session is not None and state is not None and not external and not busy
                 and getattr(session, "mode", None) != "dlna" and tracks
                 and str(getattr(media, "path", "")) == getattr(state, "file", None))
+
+
+def can_select_subtitle_track(session: object, external: bool, busy: bool, media: object) -> bool:
+    """Embedded-subtitle selection needs cached text tracks for the exact active session."""
+    state = getattr(session, "state", None)
+    tracks = getattr(media, "subtitle_tracks", ()) if media is not None else ()
+    text = [track for track in tracks if getattr(track, "is_supported", False)]
+    return bool(session is not None and state is not None and not external and not busy
+                and getattr(session, "mode", None) != "dlna" and text
+                and str(getattr(media, "path", "")) == getattr(state, "file", None))
+
+
+def can_adjust_picture(session: object, external: bool, busy: bool, media: object) -> bool:
+    """Colour adjustment needs the exact active, restartable local session."""
+    state = getattr(session, "state", None)
+    return bool(session is not None and state is not None and not external and not busy
+                and getattr(session, "mode", None) != "dlna" and media is not None
+                and str(getattr(media, "path", "")) == getattr(state, "file", None))
+
+
+def can_adjust_audio_delay(session: object, external: bool, busy: bool, media: object) -> bool:
+    """Lip-sync needs a local film in hand: the live session or the selected media."""
+    state = getattr(session, "state", None)
+    return bool(not busy and not external
+                and (getattr(state, "file", "") or getattr(media, "path", "")))

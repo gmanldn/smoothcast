@@ -42,3 +42,12 @@ def test_short_issues_are_never_abbreviated(monkeypatch):
     assert body in packet
     assert "background abbreviated" not in packet
     assert "No prior handover" in packet
+
+
+def test_pickup_brief_routes_agents_to_the_bounded_history_read(monkeypatch):
+    """#1749: every brief names the capped read and flags the unbounded one."""
+    monkeypatch.setattr(agent, "brief_topic_line", lambda _words: "Topic route: read source")
+    packet = agent.issue_context_packet(512, {"title": "Errors", "body": "B"}, [], "f" * 40)
+    assert "ticket_digest.py --show 512 --history 6" in packet
+    assert "gh issue view --comments" in packet
+    assert len(packet) < 8600          # the pointer must not reopen the brief budget

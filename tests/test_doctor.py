@@ -49,3 +49,30 @@ def test_vpn_route_warns_only_for_tunnel_interfaces():
     assert "LAN" in doctor_vpn.vpn_route("tun0").fix
     assert doctor_vpn.vpn_route("eth0").status == doctor_vpn.PASS
     assert doctor_vpn.vpn_route(None).status == doctor_vpn.PASS
+
+
+def test_probe_filters_parses_ffmpeg_listing_and_fails_soft():
+    listing = ("Filters:\n  T.. = Timeline support\n ... acompressor      A->A       Audio compressor.\n"
+               " T.C subtitles        V->V       Render text subtitles onto input video.\n"
+               " .S. overlay          VV->V      Overlay a video source.\n")
+
+    def run(cmd, **kw):
+        assert cmd[0] == "/x" and "-filters" in cmd and kw["timeout"] <= 5
+        return SimpleNamespace(returncode=0, stdout=listing)
+    assert doctor.probe_filters(run, lambda t: "/x") == {"acompressor", "subtitles", "overlay"}
+    assert doctor.probe_filters(run, lambda t: None) is None
+    assert doctor.probe_filters(lambda *a, **k: SimpleNamespace(returncode=1, stdout=""), lambda t: "/x") is None
+
+    def boom(*a, **k):
+        raise OSError
+    assert doctor.probe_filters(boom, lambda t: "/x") is None
+
+
+def test_doctor_main_checks_filters_for_real(monkeypatch, capsys):
+    monkeypatch.setattr(doctor, "probe_filters", lambda: set(doctor.REQUIRED_FILTERS))
+    monkeypatch.setattr(doctor.media_tools, "find_media_tool", lambda name: "/x")
+    names = []
+    real_run = doctor.run
+    monkeypatch.setattr(doctor, "run", lambda checks: names.extend(c() for c in checks[:2]) or real_run([]))
+    doctor.main(["--json"])
+    assert [r.status for r in names] == ["pass", "pass"] and "all required filters" in names[1].detail

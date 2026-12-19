@@ -8,16 +8,19 @@ a budget-limited cache. GTK-free.
 from __future__ import annotations
 
 from http.client import HTTPConnection, HTTPException
+import errno
 import os
+import stat
 from pathlib import Path
 import re
 import shutil
 import time
 from typing import Callable
-from urllib.parse import urlsplit
 
 import fingerprint
-import lan_guard
+import egress
+import pending_copies
+import store
 
 CHUNK = 1024 * 1024
 TIMEOUT = 10.0
@@ -72,11 +75,36 @@ def _response_total(reply, have: int) -> int:
     return total
 
 
+def _complete_partial(part: Path, key: str) -> bool:
+    """Recognise a fully received, unpublished copy using normal cache identity."""
+    try:
+        return stat.S_ISREG(part.lstat().st_mode) and fingerprint.quick_hash(part) == key
+    except OSError:
+        return False
+
+
+def _publish_verified(part: Path, final: Path, cancelled: Callable[[], bool]) -> Path:
+    if cancelled():
+        raise FetchError("Cancelled.")
+    try:
+        store.promote_file(part, final, keep_source=True)
+    except OSError as exc:
+        raise FetchError("The copied file could not be saved.") from exc
+    return final
+
+
 def fetch(url: str, key: str, dest_dir: Path, *, suffix: str = ".bin",
           progress: Callable[[int, int], None] | None = None,
           cancelled: Callable[[], bool] = lambda: False,
-          connect=HTTPConnection, min_free: int = MIN_FREE_BYTES) -> Path:
-    """Copy ``key`` from the peer at ``url`` into ``dest_dir``; return the verified path."""
+          connect=HTTPConnection, min_free: int = MIN_FREE_BYTES,
+          admit_read: Callable[[int, Callable[[], bool]], int] | None = None) -> Path:
+    """Copy ``key`` from the peer at ``url`` into ``dest_dir``; return the verified path.
+
+    Optional worker-side admission reserves up to the requested bytes from a
+    shared budget before each socket read. It must return a positive grant
+    no larger than requested, or zero on cancellation. A caller must never
+    invoke this blocking copy on the urgent mesh or GUI thread.
+    """
     if cancelled():
         raise FetchError("Cancelled.")
     dest_dir = Path(dest_dir)
@@ -88,18 +116,24 @@ def fetch(url: str, key: str, dest_dir: Path, *, suffix: str = ".bin",
         return existing
     final = cache_path(dest_dir, key, suffix)
     part = final.with_name(final.name + ".part")
-    parts = urlsplit(url)
-    host = parts.hostname or ""
-    if not lan_guard.is_lan_address(host):
-        raise FetchError("That computer is not on your home network.")
+    # A shutdown after the last byte (or failed atomic rename) leaves a
+    # complete partial. Recover it without an EOF Range request or re-copy.
+    if _complete_partial(part, key):
+        return _publish_verified(part, final, cancelled)
+    try:
+        target = egress.check_url(url, schemes=("http",), allow_lan=True, allow_loopback=True,
+                                allow_public=False)
+    except egress.EgressDenied as exc:
+        raise FetchError("That computer is not on your home network.") from exc
+    host = target.host
     have = part.stat().st_size if part.exists() else 0
     for attempt in range(4):
         if cancelled():
             raise FetchError("Cancelled.")
         conn = None
         try:
-            conn = connect(host, parts.port or 80, timeout=TIMEOUT)
-            headers = {"Host": f"{host}:{parts.port}", "X-SmoothCast-Hop": "1"}
+            conn = connect(host, target.port, timeout=TIMEOUT)
+            headers = {"Host": f"[{host}]:{target.port}" if ":" in host else f"{host}:{target.port}", "X-SmoothCast-Hop": "1"}
             if have:
                 headers["Range"] = f"bytes={have}-"
             conn.request("GET", f"/mesh/file/{key}", headers=headers)
@@ -117,10 +151,18 @@ def fetch(url: str, key: str, dest_dir: Path, *, suffix: str = ".bin",
             if shutil.disk_usage(dest_dir).free < total - have + min_free:
                 raise FetchError("There isn't enough free disk space to copy that file.")
             with open(part, "ab") as out:
-                while True:
+                while have < total:
                     if cancelled():
                         raise FetchError("Cancelled.")
-                    chunk = reply.read(CHUNK)
+                    requested = min(CHUNK, total - have)
+                    grant = requested
+                    if admit_read is not None:
+                        grant = admit_read(requested, cancelled)
+                        if cancelled():
+                            raise FetchError("Cancelled.")
+                        if type(grant) is not int or not 0 < grant <= requested:
+                            raise FetchError("Invalid background transfer budget.")
+                    chunk = reply.read(grant)
                     if not chunk:
                         break
                     if len(chunk) > total - have:
@@ -133,6 +175,9 @@ def fetch(url: str, key: str, dest_dir: Path, *, suffix: str = ".bin",
                 raise OSError("connection dropped")
             break
         except (OSError, ValueError, HTTPException) as exc:
+            if getattr(exc, "errno", None) in (errno.ENOSPC, getattr(errno, "EDQUOT", -1)):
+                part.unlink(missing_ok=True)  # retrying cannot help, and the partial holds the space
+                raise FetchError("There isn't enough free disk space to copy that file.") from exc
             if attempt == 3:
                 raise FetchError("The copy was interrupted; try again when the other "
                                  "computer is reachable.") from exc
@@ -149,25 +194,37 @@ def fetch(url: str, key: str, dest_dir: Path, *, suffix: str = ".bin",
             raise FetchError("The file changed on the other computer; search again.")
     except OSError as exc:
         raise FetchError("The copied file could not be read.") from exc
-    if cancelled():
-        raise FetchError("Cancelled.")
-    os.replace(part, final)
-    return final
+    return _publish_verified(part, final, cancelled)
 
 
 def evict(dest_dir: Path, budget_bytes: int, keep: set[str] | None = None) -> list[str]:
     """Delete least-recently-used cached files until under budget; never those in ``keep``."""
     keep = {os.path.realpath(p) for p in (keep or set())}
-    files = [p for p in Path(dest_dir).glob("*") if p.is_file() and not p.name.endswith(".part")]
-    total = sum(p.stat().st_size for p in files)
+    entries = []
+    try:
+        listing = list(Path(dest_dir).glob("*"))
+    except OSError:
+        return []
+    for path in listing:
+        if path.name.endswith(".part") or pending_copies.owns_file(path.name):
+            continue
+        try:
+            info = path.lstat()      # a link is never a cache file: do not count or follow its target
+        except OSError:
+            continue                 # vanished mid-scan
+        if stat.S_ISREG(info.st_mode):
+            entries.append((info.st_mtime, info.st_size, path))
+    total = sum(size for _mtime, size, _path in entries)
     removed = []
-    for path in sorted(files, key=lambda p: p.stat().st_mtime):
+    for _mtime, size, path in sorted(entries, key=lambda row: row[0]):
         if total <= budget_bytes:
             break
         if os.path.realpath(path) in keep:
             continue
-        size = path.stat().st_size
-        path.unlink(missing_ok=True)
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            continue                 # read-only or busy: a failed trim never fails the fetch
         total -= size
         removed.append(path.name)
     return removed

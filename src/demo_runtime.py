@@ -15,9 +15,10 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 import importlib.util
 import json
-import os
 from pathlib import Path
 import secrets
+import config_read
+import store
 from typing import Callable, Iterator
 
 from demo_session import DemoSession, isolated_demo_profile
@@ -53,11 +54,13 @@ class DemoRuntime:
 def _register_target(session: DemoSession, host: str, port: int) -> None:
     """Point the disposable profile at the fake receiver and its media folder."""
     path = session.config_file
-    config = json.loads(path.read_text(encoding="utf-8"))
+    config = config_read.read_config(path)
+    if not isinstance(config, dict):
+        raise OSError(f"demo profile config is missing or unreadable: {path}")
     config["device"] = DEMO_DEVICE_NAME
     config["cast_targets"] = [{"name": DEMO_DEVICE_NAME, "host": host, "port": port}]
     config["library_folders"] = [str(session.media_dir)]
-    path.write_text(json.dumps(config, sort_keys=True) + "\n", encoding="utf-8")
+    store.replace_bytes(path, (json.dumps(config, sort_keys=True) + "\n").encode("utf-8"))
 
 
 @contextmanager
@@ -77,10 +80,8 @@ def demo_runtime(parent: Path | None = None, *, run: Callable[..., object] | Non
                 raise RuntimeError("demo receiver must be loopback-only")
             _register_target(session, receiver.host, receiver.port)
             token = secrets.token_hex(32)
-            fd = os.open(session.runtime_dir / ".smoothcast-demo-token",
-                         os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-            with os.fdopen(fd, "w", encoding="ascii") as marker:
-                marker.write(token)
+            store.create_exclusive(session.runtime_dir / ".smoothcast-demo-token",
+                                   token.encode("ascii"), mode=0o600)
             yield DemoRuntime(session, receiver.host, receiver.port, tuple(media), token)
         finally:
             receiver.stop()

@@ -8,8 +8,8 @@ import lan_guard
 
 _ROOM_URL = re.compile(r"http://(?:[0-9]{1,3}\.){3}[0-9]{1,3}:[0-9]{1,5}/")
 # The stable mDNS entry address (``smoothcast.local`` and numbered fallbacks) with
-# a required port; validated by ``lan_guard.is_entry_host`` so both lists agree.
-_ENTRY_URL = re.compile(r"http://([a-z0-9][a-z0-9.-]*:[0-9]{1,5})/", re.IGNORECASE)
+# an optional port; validated by ``lan_guard.is_entry_host`` so both lists agree.
+_ENTRY_URL = re.compile(r"http://([a-z0-9][a-z0-9.-]*)(?::([0-9]{1,5}))?/", re.IGNORECASE)
 
 
 def is_room_url(url: object) -> bool:
@@ -30,7 +30,7 @@ def is_join_url(url: object) -> bool:
         return True
     match = _ENTRY_URL.fullmatch(url) if isinstance(url, str) else None
     return bool(match and lan_guard.is_entry_host(match.group(1))
-                and 1 <= int(match.group(1).rsplit(":", 1)[1]) <= 65535)
+                and (match.group(2) is None or 1 <= int(match.group(2)) <= 65535))
 
 
 def qr_png(url: str) -> bytes:

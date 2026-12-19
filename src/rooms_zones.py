@@ -5,11 +5,11 @@ tombstones:{room_id: deleted_at}}. A receiver lives in at most one room.
 """
 from __future__ import annotations
 
-import json
-import os
 import secrets
-import tempfile
 from pathlib import Path
+
+import store
+from name_key import name_key
 
 VERSION = 1
 ICONS = ("tv", "sofa", "bed", "kitchen", "garden", "office")
@@ -21,19 +21,23 @@ class Rooms:
         self.path = Path(path) if path else None
         self.rooms: dict[str, dict] = {}
         self.tombstones: dict[str, float] = {}
-        if self.path:
-            try:
-                d = json.loads(self.path.read_text("utf-8"))
-                if d.get("version") == VERSION:
-                    self.rooms = {r["id"]: r for r in d.get("rooms", []) if isinstance(r, dict) and "id" in r}
-                    self.tombstones = {k: float(v) for k, v in d.get("tombstones", {}).items()}
-            except (OSError, ValueError, AttributeError, KeyError, TypeError):
-                pass
+        self._store = store.Store(self.path, VERSION) if self.path else None
+        if self._store is not None:
+            d = self._store.read()
+            if d.get("version") == VERSION:
+                rooms = d.get("rooms", [])
+                tombstones = d.get("tombstones", {})
+                if isinstance(rooms, list) and isinstance(tombstones, dict):
+                    self.rooms = {r["id"]: r for r in rooms if isinstance(r, dict) and "id" in r}
+                    try:
+                        self.tombstones = {k: float(v) for k, v in tombstones.items()}
+                    except (ValueError, TypeError, OverflowError):
+                        self.tombstones = {}
 
     # -- editing -------------------------------------------------------
     def add(self, name: str, icon: str, now: float) -> str | None:
         name = (name or "").strip()[:MAX_NAME]
-        if not name or len(self.rooms) >= MAX_ROOMS or any(r["name"].lower() == name.lower() for r in self.rooms.values()):
+        if not name or len(self.rooms) >= MAX_ROOMS or any(name_key(r["name"]) == name_key(name) for r in self.rooms.values()):
             return None
         rid = "room" + secrets.token_hex(4)
         self.rooms[rid] = {"id": rid, "name": name, "icon": icon if icon in ICONS else "tv", "receivers": [],
@@ -47,7 +51,7 @@ class Rooms:
 
     def rename(self, rid: str, name: str, now: float) -> bool:
         name = (name or "").strip()[:MAX_NAME]
-        if rid not in self.rooms or not name or any(k != rid and r["name"].lower() == name.lower() for k, r in self.rooms.items()):
+        if rid not in self.rooms or not name or any(k != rid and name_key(r["name"]) == name_key(name) for k, r in self.rooms.items()):
             return False
         self.rooms[rid]["name"] = name
         self._touch(rid, now)
@@ -106,7 +110,7 @@ class Rooms:
                 if cur is None or ts > cur["updated_at"]:
                     self.rooms[rid] = {**r, "receivers": list(r.get("receivers") or [])}
                     changed += 1
-        except (KeyError, TypeError, ValueError, AttributeError):
+        except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
             return changed
         if changed:
             self._dedupe_receivers()
@@ -139,14 +143,5 @@ class Rooms:
         return [d for d in receivers if d["id"] not in claimed and d["id"] not in dismissed]
 
     def _save(self) -> None:
-        if not self.path:
-            return
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(dir=self.path.parent, prefix=".rooms")
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                json.dump(self.state(), fh)
-            os.replace(tmp, self.path)
-        finally:
-            if os.path.exists(tmp):
-                os.unlink(tmp)
+        if self._store is not None:
+            self._store.write(self.state())

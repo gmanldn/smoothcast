@@ -6,6 +6,10 @@ import pytest
 import castctl
 import join_slate_ui
 from join_slate_policy import DEFAULT_MEDIA_RECEIVER_APP_ID
+from gui_source import requires_gui_modules
+
+# Reads only surviving engine modules: verified under SMOOTHCAST_GUI_ABSENT=doomed.
+pytestmark = requires_gui_modules()
 
 ROOM = "http://192.168.1.20:8080/"
 URL = ROOM + "join-slate.png"
@@ -194,10 +198,12 @@ def test_turning_the_setting_off_takes_down_only_our_slate(rig, monkeypatch):
     assert stopped == ["Lounge"] and host._slate_cast is None
 
 
+@requires_gui_modules("preferences_ui.py", "preferences_room_ui.py", "cast_discovery.py")
 def test_setting_and_wiring_are_registered():
     from pathlib import Path
     src = Path(__file__).resolve().parents[1] / "src"
-    assert '"idle_join_slate": False' in (src / "cast_widgets.py").read_text()
+    from config_defaults import DEFAULTS  # defaults moved out of cast_widgets
+    assert DEFAULTS["idle_join_slate"] is False
     prefs = (src / "preferences_ui.py").read_text()
     assert "join_slate_ui.add_switch(self, room)" in (src / "preferences_room_ui.py").read_text()
     assert '"Show join code on the TV when idle"' in (src / "join_slate_ui.py").read_text()

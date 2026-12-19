@@ -17,6 +17,7 @@ import math
 import os
 
 import fingerprint as content_identity
+import settings
 
 EVENTS = frozenset({"start", "stop", "completed", "resumed"})
 SOURCES = frozenset({"preview", "cast"})
@@ -196,7 +197,7 @@ def latest_position(history, path, fingerprint=None, content_key=None) -> float 
 
 def saved_position(cfg, path, content_key=None):
     """Return a resumable position from the positions map or watch state."""
-    saved = _finite((cfg.get("positions") or {}).get(str(path)))
+    saved = _finite(settings.HistorySettings.from_config(cfg).positions.get(str(path)))
     if saved is not None:
         return saved
     return latest_position(

@@ -83,14 +83,14 @@ def handle_command(topic: str, payload: str, node: str, rooms: list[dict], contr
     try:
         d = json.loads(payload)
         action, arg = (d.get("command"), d.get("value")) if isinstance(d, dict) else (None, None)
-    except ValueError:
+    except (ValueError, RecursionError):
         action, arg = (payload or "").strip().lower(), None
     if action not in COMMANDS:
         return {"ok": False, "reason": "unknown_command"}
     if action == "volume_set":
         try:
             arg = max(0, min(100, int(round(float(arg) * (100 if isinstance(arg, float) and arg <= 1 else 1)))))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return {"ok": False, "reason": "bad_value"}
     elif action in ("select_source", "move_to"):
         if not isinstance(arg, str) or not any(publishable(x) and x["name"] == arg for x in rooms) and action == "move_to":
@@ -105,7 +105,7 @@ class Backoff:
         self.base, self.cap, self.n = base, cap, 0
 
     def next(self) -> float:
-        d = min(self.cap, self.base * 2 ** self.n)
+        d = min(self.cap, self.base * 2 ** min(self.n, 32))  # unbounded n overflows float after ~1000 retries
         self.n += 1
         return d
 

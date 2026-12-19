@@ -52,12 +52,14 @@ _SUFFIX_MIME: dict[str, tuple[str, str]] = {
     ".mkv": ("video", "video/x-matroska"), ".ogv": ("video", "video/ogg"),
     ".avi": ("video", ""), ".wmv": ("video", ""), ".ts": ("video", ""),
     ".mpg": ("video", ""), ".mpeg": ("video", ""), ".flv": ("video", ""),
-    ".m2ts": ("video", ""),
+    ".m2ts": ("video", ""), ".mts": ("video", ""), ".vob": ("video", ""),
+    ".3gp": ("video", ""), ".3g2": ("video", ""),
     ".mp3": ("audio", "audio/mpeg"), ".m4a": ("audio", "audio/mp4"),
     ".aac": ("audio", "audio/aac"), ".flac": ("audio", "audio/flac"),
     ".ogg": ("audio", "audio/ogg"), ".oga": ("audio", "audio/ogg"),
     ".opus": ("audio", "audio/ogg"), ".wav": ("audio", "audio/wav"),
     ".aiff": ("audio", ""), ".aif": ("audio", ""), ".wma": ("audio", ""),
+    ".mka": ("audio", ""),
 }
 # MIME types a screen may claim support for. Anything else is ignored.
 KNOWN_MIMES = frozenset(mime for _kind, mime in _SUFFIX_MIME.values() if mime)
@@ -147,7 +149,10 @@ def clean_capabilities(value: object) -> frozenset[str]:
 def _number(value: object, upper: float = MAX_POSITION) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    number = float(value)
+    try:
+        number = float(value)
+    except OverflowError:  # an oversized JSON integer: clamp, or reject if negative
+        return float(upper) if value > 0 else None
     if not math.isfinite(number) or number < 0:
         return None
     return min(number, upper)

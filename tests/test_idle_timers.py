@@ -7,6 +7,10 @@ from pathlib import Path
 import pytest
 
 from idle_timers import active_deadline, timer_plan
+from gui_source import requires_gui_modules
+
+# Reads only surviving engine modules: verified under SMOOTHCAST_GUI_ABSENT=doomed.
+pytestmark = requires_gui_modules()
 
 
 @pytest.mark.parametrize("bad", [None, 0, -5, True, "bad", float("inf"), float("nan")])
@@ -55,6 +59,7 @@ def test_sleep_fader_restores_after_cancellation():
     assert disabled.sleep_ms == 5000 and disabled.fade_ms is None
 
 
+@requires_gui_modules("cast_control.py")
 def test_no_unconditional_visual_timers_and_close_cleans_sources():
     src = Path(__file__).parents[1] / "src"
     control = (src / "cast_control.py").read_text()
@@ -68,8 +73,9 @@ def test_no_unconditional_visual_timers_and_close_cleans_sources():
     for text in (control, timers):
         assert "GLib.timeout_add(100, self._meter_tick)" not in text
         assert "GLib.timeout_add(500, self._tick)" not in text
-    lifecycle = (Path(__file__).parents[1] / "src/cast_lifecycle.py").read_text()
-    assert 'plan.run("ui_timers", w._stop_ui_timers)' in lifecycle
+    # The ordered close moved into the GTK-free lifecycle_core (#3070); same step.
+    lifecycle = (Path(__file__).parents[1] / "src/lifecycle_core.py").read_text()
+    assert 'plan.run("ui_timers", host._stop_ui_timers)' in lifecycle
 
 
 def test_real_window_timer_callbacks_under_fake_glib_clock():
@@ -131,14 +137,22 @@ def test_real_window_timer_callbacks_under_fake_glib_clock():
         for name in names
     )
     clock = Clock()
-    namespace = {"GLib": clock, "idle_timers": idle_timers, "sleep_fade": sleep_fade,
-                 "stream_watchdog": __import__("stream_watchdog")}
+    namespace = {"GLib": clock, "owner_loop": clock, "idle_timers": idle_timers,
+                 "sleep_fade": sleep_fade,
+                 "stream_watchdog": __import__("stream_watchdog"),
+                 "settings": __import__("settings")}
     exec(compile(code, "<headless-timers>", "exec"), namespace)  # noqa: S102
     window = namespace["Window"]()
     window.w = window
-    import cast_portal_room
-    window._sync_portal_activity_timer = cast_portal_room.PortalRoomController(
-        window, glib=clock)._sync_portal_activity_timer
+    # The room-refresh timer is the windowless host's own method, run against the fake clock.
+    import cast_host
+    import inspect
+    import portal_room_core
+    timer_ns = {"portal_room_core": portal_room_core, "owner_loop": clock}
+    exec(compile("class Timer:\n" + textwrap.indent(textwrap.dedent(inspect.getsource(
+        cast_host.HeadlessHost._sync_portal_activity_timer)), "    "), "<host-timer>", "exec"),  # noqa: S102
+        timer_ns)
+    window._sync_portal_activity_timer = timer_ns["Timer"]._sync_portal_activity_timer.__get__(window)
     window._timers_enabled = True
     window._closing = False
     window._timer_ids = {}

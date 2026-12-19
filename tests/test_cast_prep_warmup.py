@@ -13,8 +13,8 @@ import streamer
 def test_window_timers_warm_the_ffmpeg_version_check_off_thread(monkeypatch):
     queued = []
     monkeypatch.setattr(cast_ui_timers.Async, "run", lambda fn, *a, **kw: queued.append(fn))
-    monkeypatch.setattr(cast_ui_timers.GLib, "timeout_add", lambda *a, **kw: 0)
-    monkeypatch.setattr(cast_ui_timers.GLib, "timeout_add_seconds", lambda *a, **kw: 0)
+    monkeypatch.setattr(cast_ui_timers.owner_loop, "_backend", SimpleNamespace(
+        timeout_add=lambda *a, **kw: 0, timeout_add_seconds=lambda *a, **kw: 0))
     class Window(SimpleNamespace):
         def __getattr__(self, name):                 # every other window method is a harmless no-op
             return lambda *a, **kw: None

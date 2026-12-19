@@ -1,0 +1,26 @@
+"""Mutation gate for the selective staging tree builder (#4696): every guard must be tested."""
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
+import selective_mutation as sm
+
+
+def test_baseline_passes_and_every_mutant_is_killed():
+    assert sm.run_tests(None) == []
+    assert sm.survivors() == [], "a guard in selective_tree.py has no test; add one that fails without it"
+
+
+def test_the_harness_detects_a_surviving_mutant():
+    original = sm.SOURCE.read_text(encoding="utf-8")
+    # Mutating a comment-free docstring word changes no behaviour, so it must survive.
+    assert sm.run_tests(original.replace("Only regular files are supported.", "Only regular files work.")) == []
+
+
+def test_anchor_must_be_unique():
+    with pytest.raises(ValueError):
+        sm.mutate("a a", "a", "b")
+    with pytest.raises(ValueError):
+        sm.mutate("a", "z", "b")

@@ -6,13 +6,11 @@ import hashlib
 import hmac
 import json
 from http.client import HTTPSConnection
-from ipaddress import IPv4Address, IPv4Network
 import re
 import ssl
 
-_LAN_NETWORKS = tuple(IPv4Network(block) for block in (
-    "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
-))
+from egress import is_rfc1918
+
 _CERTIFICATE = re.compile(
     r"-----BEGIN CERTIFICATE-----\s+[A-Za-z0-9+/=\r\n]+-----END CERTIFICATE-----"
 )
@@ -35,8 +33,7 @@ class PeerEndpoint:
     def __post_init__(self) -> None:
         if not isinstance(self.address, str):
             raise ValueError("Expected a numeric private LAN address")
-        address = IPv4Address(self.address)
-        if not any(address in network for network in _LAN_NETWORKS):
+        if not is_rfc1918(self.address):
             raise ValueError("Expected a numeric private LAN address")
         if type(self.port) is not int or not 1 <= self.port <= 65535:
             raise ValueError("Peer port must be between 1 and 65535")

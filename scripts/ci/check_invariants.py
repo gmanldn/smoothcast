@@ -16,18 +16,67 @@ MARKER = re.compile(r"<!--\s*invariant:\s*([^>]+)\s*-->")
 ROW = re.compile(r"^\|\s*(INV-\d{3})\s*\|")
 
 
-def _test_node(tree: ast.Module, node_id: str):
-    parts = node_id.split("::")
-    scope: list[ast.stmt] = tree.body
-    selected = None
-    for part in parts:
-        selected = next((node for node in scope
+def _test_scopes(tree: ast.Module, node_id: str) -> list[ast.AST]:
+    scopes: list[ast.AST] = [tree]
+    for part in node_id.split("::"):
+        selected = next((node for node in scopes[-1].body
                          if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef,
                                               ast.ClassDef)) and node.name == part), None)
         if selected is None:
-            return None
-        scope = getattr(selected, "body", [])
-    return selected if isinstance(selected, (ast.FunctionDef, ast.AsyncFunctionDef)) else None
+            return []
+        scopes.append(selected)
+    return scopes if isinstance(scopes[-1], (ast.FunctionDef, ast.AsyncFunctionDef)) else []
+
+
+def _name(node: ast.AST) -> str:
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        return f"{_name(node.value)}.{node.attr}"
+    return ""
+
+
+_DISABLED_MARKS = frozenset({
+    "pytest.mark.skip", "pytest.mark.skipif", "pytest.mark.xfail",
+    "unittest.skip", "unittest.skipIf", "unittest.skipUnless", "unittest.expectedFailure",
+})
+_DISABLED_CALLS = frozenset({"pytest.skip", "pytest.xfail", "self.skipTest"})
+
+
+def _disabled_guard(scopes: list[ast.AST]) -> bool:
+    for scope in scopes:
+        marks = list(getattr(scope, "decorator_list", ()))
+        for statement in scope.body:
+            if isinstance(statement, ast.Assign) and any(
+                    isinstance(target, ast.Name) and target.id == "pytestmark"
+                    for target in statement.targets):
+                marks.append(statement.value)
+            elif (isinstance(statement, ast.AnnAssign) and isinstance(statement.target, ast.Name)
+                  and statement.target.id == "pytestmark" and statement.value is not None):
+                marks.append(statement.value)
+        if any(_name(part) in _DISABLED_MARKS for mark in marks for part in ast.walk(mark)):
+            return True
+    return any(isinstance(part, ast.Call) and _name(part.func) in _DISABLED_CALLS
+               for part in ast.walk(scopes[-1]))
+
+
+def _observes_value(expression: ast.AST) -> bool:
+    return any(isinstance(part, (ast.Name, ast.Attribute, ast.Call, ast.Subscript))
+               for part in ast.walk(expression))
+
+
+def _has_observing_assertion(node: ast.AST) -> bool:
+    for child in ast.walk(node):
+        if isinstance(child, ast.Assert) and _observes_value(child.test):
+            return True
+        if isinstance(child, ast.Call) and isinstance(child.func, ast.Attribute):
+            name = child.func.attr
+            # Mock assertions inspect call history even with no arguments.
+            if name.startswith("assert_"):
+                return True
+            if name.startswith("assert") and any(_observes_value(arg) for arg in child.args):
+                return True
+    return False
 
 
 def validate(root: Path = ROOT) -> list[str]:
@@ -74,21 +123,18 @@ def validate(root: Path = ROOT) -> list[str]:
         except (OSError, SyntaxError) as exc:
             errors.append(f"{identifier}: guard test unavailable: {exc}")
             continue
-        node = _test_node(tree, "::".join(node_parts))
-        if node is None or not node.name.startswith("test_"):
+        scopes = _test_scopes(tree, "::".join(node_parts))
+        if not scopes or not scopes[-1].name.startswith("test_"):
             errors.append(f"{identifier}: named pytest guard does not exist: {node_id}")
             continue
+        node = scopes[-1]
+        if _disabled_guard(scopes):
+            errors.append(f"{identifier}: guard has explicit skip/xfail: {node_id}")
         docstring = ast.get_docstring(node) or ""
         if identifier not in docstring:
             errors.append(f"{identifier}: guarding test docstring lacks bidirectional reference: {node_id}")
-        has_assert = any(
-            isinstance(child, ast.Assert)
-            or (isinstance(child, ast.Call) and isinstance(child.func, ast.Attribute)
-                and child.func.attr.startswith("assert"))
-            for child in ast.walk(node)
-        )
-        if not has_assert:
-            errors.append(f"{identifier}: guard has no direct assertion: {node_id}")
+        if not _has_observing_assertion(node):
+            errors.append(f"{identifier}: guard has no direct assertion observing a value: {node_id}")
 
     for identifier in sorted(set(markers) - set(rows)):
         errors.append(f"{identifier}: architecture marker has no matrix row")

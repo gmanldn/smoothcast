@@ -5,9 +5,11 @@ import textwrap
 import json
 from types import SimpleNamespace
 
-from gui_source import main_window_methods
+from gui_source import main_window_methods, requires_gui_modules
+import queue_core
 import room_checkpoint
 import room_checkpoint_ui
+import room_events
 
 
 def recovery_type():
@@ -18,10 +20,30 @@ def recovery_type():
     )
     namespace = {
         "room_checkpoint": room_checkpoint,
+        "queue_core": queue_core,
         "ROOM_CHECKPOINT_FILE": None,
     }
     exec(compile(source, "<room-recovery-test>", "exec"), namespace)
     return namespace["Recovery"]
+
+
+class _TestQueueController:
+    """Mirrors production: the window has no ``_submit_queue``; its controller does.
+
+    ``cast_control`` exposes the queue as ``self._queue_ctl``, so a harness that
+    defines the method on the window cannot catch a caller using the wrong shape
+    (#1903).
+    """
+
+    def __init__(self, window):
+        self._w = window
+
+    def _submit_queue(self, kind, *args, expected_revision=None):
+        self._w._queue_commands += 1
+        return self._w._queue_store.submit(
+            f"test:{self._w._queue_commands}", kind, *args,
+            expected_revision=expected_revision,
+        )
 
 
 def window(checkpoint, *, selftest=False, live_room=True):
@@ -35,12 +57,15 @@ def window(checkpoint, *, selftest=False, live_room=True):
             self._room_checkpoint_last = None
             self._room_checkpoint_error_shown = False
             self.queue = []
+            self._queue_store = room_events.QueueStore(self.queue)
+            self._queue_commands = 0
             self.queue_durations = {}
             self.selected_index = None
             self.rebuilds = 0
             self.toasts = []
             self.logs = []
             ctl = room_checkpoint_ui.RoomCheckpointController(self)
+            self._queue_ctl = _TestQueueController(self)
             self._offer_room_recovery = ctl.offer_recovery
             self._recover_room_checkpoint = ctl.recover
             self._discard_room_checkpoint = ctl.discard
@@ -57,6 +82,7 @@ def window(checkpoint, *, selftest=False, live_room=True):
     return TestWindow()
 
 
+@requires_gui_modules("cast_queue.py")
 def test_startup_restores_paths_automatically_without_prompt_or_playback(tmp_path):
     files = []
     for index in range(10):
@@ -66,11 +92,14 @@ def test_startup_restores_paths_automatically_without_prompt_or_playback(tmp_pat
     checkpoint = tmp_path / "room.json"
     room_checkpoint.write_checkpoint(checkpoint, files)
     host = window(checkpoint)
+    queue_list = host.queue
 
     owned_session, tracker = host.session, host.tracker
     host._offer_room_recovery()
 
     assert host.queue == files
+    assert host.queue is queue_list
+    assert host._queue_store.log[-1].kind == "replaced"
     assert host.selected_index is None
     assert host.queue_durations == {}
     assert host.rebuilds == 1
@@ -78,6 +107,7 @@ def test_startup_restores_paths_automatically_without_prompt_or_playback(tmp_pat
     assert host.session is owned_session and host.tracker is tracker
 
 
+@requires_gui_modules("cast_queue.py")
 def test_startup_recovers_available_items_and_reports_missing_ones(tmp_path):
     present = tmp_path / "present.mkv"
     present.write_bytes(b"film")
@@ -93,6 +123,7 @@ def test_startup_recovers_available_items_and_reports_missing_ones(tmp_path):
     assert host.toasts == [("Recovered 1 item(s); skipped 1 unavailable item(s)", False)]
 
 
+@requires_gui_modules("cast_queue.py")
 def test_damaged_checkpoint_is_kept_for_inspection_without_a_prompt(tmp_path):
     checkpoint = tmp_path / "room.json"
     checkpoint.write_text("{bad json", encoding="utf-8")
@@ -107,6 +138,7 @@ def test_damaged_checkpoint_is_kept_for_inspection_without_a_prompt(tmp_path):
     assert "kept for inspection" in host.logs[0].lower()
 
 
+@requires_gui_modules("cast_queue.py")
 def test_guest_and_queue_auth_state_are_not_checkpointed(tmp_path):
     checkpoint = tmp_path / "room.json"
     media = tmp_path / "movie.mkv"
@@ -125,6 +157,7 @@ def test_guest_and_queue_auth_state_are_not_checkpointed(tmp_path):
     assert set(stored) == {"schema_version", "items"}
 
 
+@requires_gui_modules("cast_queue.py")
 def test_selftest_mode_never_reads_or_writes_room_state(tmp_path):
     checkpoint = tmp_path / "room.json"
     saved = tmp_path / "film.mkv"
@@ -139,6 +172,7 @@ def test_selftest_mode_never_reads_or_writes_room_state(tmp_path):
     assert room_checkpoint.load_checkpoint(checkpoint).items == (str(saved),)
 
 
+@requires_gui_modules("cast_queue.py")
 def test_empty_or_local_only_queue_does_not_create_a_room_checkpoint(tmp_path):
     checkpoint = tmp_path / "room.json"
     host = window(checkpoint, live_room=False)
@@ -152,6 +186,7 @@ def test_empty_or_local_only_queue_does_not_create_a_room_checkpoint(tmp_path):
     assert not checkpoint.exists()
 
 
+@requires_gui_modules("cast_queue.py")
 def test_name_only_change_is_saved_and_restored_before_queue_rebuild(tmp_path):
     checkpoint = tmp_path / "room.json"
     media = tmp_path / "opaque.mp4"
@@ -173,6 +208,7 @@ def test_name_only_change_is_saved_and_restored_before_queue_rebuild(tmp_path):
     assert restored.rebuilds == 1
 
 
+@requires_gui_modules("cast_queue.py")
 def test_discard_clears_saved_room(tmp_path):
     checkpoint = tmp_path / "room.json"
     media = tmp_path / "movie.mkv"
@@ -185,6 +221,7 @@ def test_discard_clears_saved_room(tmp_path):
     assert room_checkpoint.load_checkpoint(checkpoint).items == ()
 
 
+@requires_gui_modules("cast_queue.py")
 def test_injected_checkpoint_path_never_needs_gtk(tmp_path, monkeypatch):
     """All controller operations must use the injected path before a GUI import."""
     import pytest
@@ -202,3 +239,22 @@ def test_injected_checkpoint_path_never_needs_gtk(tmp_path, monkeypatch):
     assert host.queue == [str(media)]
     host._discard_room_checkpoint()
     assert room_checkpoint.load_checkpoint(checkpoint).items == ()
+
+
+@requires_gui_modules("cast_queue.py")
+def test_recovery_survives_a_window_without_a_queue_controller(tmp_path):
+    """#1903: recovery must not require a window-level _submit_queue."""
+    checkpoint = tmp_path / "room.json"
+    item = tmp_path / "film.mkv"
+    item.write_bytes(b"media")
+    room_checkpoint.write_checkpoint(checkpoint, [str(item)])
+
+    controlled = window(checkpoint)
+    assert not hasattr(controlled, "_submit_queue")   # production shape
+    controlled._recover_room_checkpoint()
+    assert tuple(controlled.queue) == (str(item),)
+
+    fallback = window(checkpoint)
+    fallback._queue_ctl = None                        # no controller installed
+    fallback._recover_room_checkpoint()
+    assert tuple(fallback.queue) == (str(item),)

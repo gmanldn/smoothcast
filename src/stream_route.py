@@ -32,7 +32,10 @@ filtered to currently eligible steps and tried in order on failure)::
 
 Startup buffer bytes use the slower of the source and target transfer legs;
 unmeasured legs use the 8 Mbps cold-start estimate. One measured request RTT is
-added to the startup window, and a known file size caps the result.
+added to the startup window, and a known file size caps the result. For
+original-byte routes with both measured legs and a known finite size, also
+reserve the constant-rate cumulative shortfall; this is not proof of VBR
+continuity or verified playable bytes.
 
 Never returned: any ``direct_*``/``progressive_*`` route for an unplayable codec,
 any route at all for an offline/refused source, and any route for a
@@ -42,6 +45,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Literal
+
+from stream_runway import finite_deficit_bytes
 
 Route = Literal[
     "direct_browser_range",
@@ -273,11 +278,28 @@ def choose_stream_route(source: Source, destination: Destination,
     buffer_bytes = _required_buffer(source, measurements, policy)
 
     playable = _playable(source, capabilities)
+    # For original-byte routes, account for the entire finite session rather
+    # than only inflating the first few seconds. Transcoding changes bitrate,
+    # so the original-media forecast is not valid for a transcoded route.
+    if playable:
+        deficit = finite_deficit_bytes(
+            source.size_bytes, source.bitrate_bps,
+            source_bps=measurements.source_throughput_bps,
+            target_bps=measurements.target_throughput_bps, warm=measurements.warm)
+        if deficit:
+            buffer_bytes = max(buffer_bytes, deficit)
+            reasons.append("sustained_rate_deficit")
+        elif (measurements.warm and not source.size_bytes and
+              0 < min(measurements.source_throughput_bps,
+                      measurements.target_throughput_bps) < source.bitrate_bps):
+            reasons.append("finite_runway_unproven")
     # A zero disk budget means unmeasured, not known exhausted. A positive
     # budget is an explicit bound on paths that need a local staged copy.
     budget = measurements.disk_budget_bytes
     complete_fits = not budget or (source.size_bytes > 0 and source.size_bytes <= budget)
-    progressive_fits = not budget or buffer_bytes <= budget
+    # Progressive ingest retains the growing staged file, not just its startup
+    # buffer. A known budget must cover the complete object as well.
+    progressive_fits = complete_fits and (not budget or buffer_bytes <= budget)
     range_ok = source.range_supported and capabilities.range_supported
     eligible: list[Route] = []
     if playable:

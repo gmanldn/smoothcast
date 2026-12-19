@@ -22,12 +22,25 @@ import guest_messages
 import link_acquisition as links
 import mesh_acquisition_assignment as core
 import mesh_acquisition_rpc as wire
+import mesh_acquisition_transfer as transfer
+import task_runtime
+import update_admission
 
 REPORT_INTERVAL = 1.0
 RESULT_TTL = 1800.0  # a verified copy nobody collected is dropped (ticket lasts 900 s)
 REAP_EVERY = 30.0
 FINAL_ATTEMPTS = 3
 FINAL_RETRY_SECONDS = 1.0
+REMOVE_DELAYS = (0.05, 0.1, 0.2, 0.4, 0.8, 1.2)  # a sender that was just revoked releases its file within a chunk
+
+
+def _remove_tree(path: Path) -> None:
+    """Delete *path*, retrying while a just-revoked sender still holds a file (Windows refuses to delete it)."""
+    for delay in (*REMOVE_DELAYS, None):
+        shutil.rmtree(path, ignore_errors=True)
+        if not path.exists() or delay is None:
+            return
+        time.sleep(delay)
 
 
 class RemoteExecutor:
@@ -39,13 +52,21 @@ class RemoteExecutor:
         self.provider, self._send, self._clock, self._wait = provider, send_to_host, clock, retry_wait
         self.worker: wire.WorkerService | None = None
         self._lock = threading.Lock()
+        self._runtime = task_runtime.shared()
         self._cancel: dict[str, threading.Event] = {}
+        self._scopes: dict[str, task_runtime.Scope] = {}
         self._threads: dict[str, threading.Thread] = {}
         self.live: dict[str, dict] = {}  # job -> {kind, stage, received, total, rate}
         self.finished_at: dict[str, float] = {}
         self._last_reap = 0.0
         self.results: dict[str, tuple[int, Path, str, int]] = {}  # job -> (gen, file, sha256, size)
         self.sweep_orphans()  # nothing runs yet: a previous run's directories own nothing
+        update_admission.shared.register_probe(self.update_busy)
+
+    def update_busy(self) -> bool:
+        """Protect running workers and verified media awaiting remote collection."""
+        with self._lock:
+            return bool(self._threads or self._cancel or self.results)
 
     def sweep_orphans(self) -> int:
         """Delete working directories no live job or verified result owns (e.g. left by
@@ -97,21 +118,46 @@ class RemoteExecutor:
     # -- WorkerService callbacks ---------------------------------------------
     def start(self, job: str, gen: int, key: str, kind: str, src: str, sender: str | None) -> None:
         cancel = threading.Event()
+        scope = self._runtime.scope()
         with self._lock:
             self._cancel[job] = cancel
-            thread = threading.Thread(target=self._run, args=(job, gen, key, kind, src, sender, cancel),
-                                      name="mesh-remote-acquisition", daemon=True)
+            self._scopes[job] = scope
+        start_gate = threading.Event()
+
+        def run(task_scope: task_runtime.Scope) -> None:
+            start_gate.wait()
+            self._run(job, gen, key, kind, src, sender, cancel, task_scope)
+
+        thread = self._runtime.spawn_daemon(
+            f"mesh-acquisition-{job}", scope,
+            run,
+            thread_name="mesh-remote-acquisition")
+        if thread is None:
+            cancel.set()
+            scope.cancel()
+            with self._lock:
+                self._cancel.pop(job, None)
+                self._scopes.pop(job, None)
+            if self.worker is not None:
+                self.worker.guard.done(job, gen)
+            raise RuntimeError("mesh acquisition runtime is closed")
+        with self._lock:
             self._threads[job] = thread
-        thread.start()
+        start_gate.set()
 
     def ticket(self, job: str, gen: int) -> dict | None:
         """One-job download ticket for the host, only for the current verified result."""
-        result = self.results.get(job)
+        with self._lock:
+            result = self.results.get(job)
         if self.server is None or result is None or result[0] != gen:
             return None
         _, path, _digest, size = result
-        return {"port": self.server.port, "token": self.server.register(job, path, size),
-                "size": size, "ext": path.suffix.lower()}
+        reply = {"port": self.server.port, "token": self.server.register(job, path, size),
+                 "size": size, "ext": path.suffix.lower()}
+        name = transfer.display_name(path.stem)  # optional display title; old hosts ignore it
+        if name:
+            reply["name"] = name
+        return reply
 
     def discard(self, job: str) -> None:
         """Revoke the ticket and delete the verified file (cancel or host-finished)."""
@@ -122,15 +168,18 @@ class RemoteExecutor:
             result = self.results.pop(job, None)
             self.finished_at.pop(job, None)
         if result is not None:
-            shutil.rmtree(self.root / job, ignore_errors=True)
+            _remove_tree(self.root / job)
 
     def stop(self, job: str) -> None:
         if self.server is not None:
             self.server.revoke(job)
         with self._lock:
             event = self._cancel.get(job)
+            scope = self._scopes.get(job)
         if event is not None:
             event.set()
+        if scope is not None:
+            scope.cancel()
 
     def join(self, timeout: float = 5.0) -> None:
         for thread in list(self._threads.values()):
@@ -151,12 +200,12 @@ class RemoteExecutor:
                 self._wait(FINAL_RETRY_SECONDS)
         return False
 
-    def _run(self, job, gen, key, kind, src, sender, cancel) -> None:
+    def _run(self, job, gen, key, kind, src, sender, cancel, scope) -> None:
         directory = self.root / job
         last = [0.0]
 
         def cancelled() -> bool:
-            return cancel.is_set()
+            return cancel.is_set() or scope.cancelled
 
         def report(stage: str, received: int = 0, total: int = 0) -> None:
             shown = {"resolving": "resolving", "metadata": "resolving", "downloading": "downloading",
@@ -200,21 +249,26 @@ class RemoteExecutor:
             digest = links._sha256(path, cancelled)
             if cancelled():
                 raise links.LinkError(409, guest_messages.DOWNLOAD_CANCELLED)
-            self.results[job] = (gen, path, digest, path.stat().st_size)
-            self.finished_at[job] = self._clock()
+            size = path.stat().st_size
+            with self._lock:
+                self.results[job] = (gen, path, digest, size)
+                self.finished_at[job] = self._clock()
             self._notify(sender, wire.build("finished", job=job, gen=gen, content=digest), final=True)
         except Exception as exc:  # noqa: BLE001
-            self.results.pop(job, None)
+            with self._lock:
+                self.results.pop(job, None)
             shutil.rmtree(directory, ignore_errors=True)
             if not cancelled() and not (isinstance(exc, links.LinkError) and exc.status == 409):
                 self._notify(sender, wire.build("failed", job=job, gen=gen), final=True)
         finally:
             if cancelled():
                 shutil.rmtree(directory, ignore_errors=True)
-                self.results.pop(job, None)
+                with self._lock:
+                    self.results.pop(job, None)
             if self.worker is not None:
                 self.worker.guard.done(job, gen)
             with self._lock:
                 self._cancel.pop(job, None)
+                self._scopes.pop(job, None)
                 self._threads.pop(job, None)
                 self.live.pop(job, None)

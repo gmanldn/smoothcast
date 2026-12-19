@@ -43,8 +43,13 @@ class MeshState:
         self._clock = clock
         self._own = own
         self._records: dict[str, mm.NodeRecord] = {}
+        # Records are immutable. Charge each canonical encoding only once
+        # per accepted revision instead of re-serializing the whole mesh.
+        self._sizes: dict[str, int] = {own.node_id: mm.encoded_size(own)}
+        self._mesh_bytes = self._sizes[own.node_id]
         self._dead: OrderedDict[tuple[str, str], float] = OrderedDict()
         self.version = 0                    # bumps on every change
+        self._digest_hash_cache: tuple[int, str] | None = None
 
     # -- own record -----------------------------------------------------------
     @property
@@ -56,6 +61,9 @@ class MeshState:
             raise ValueError("own record must keep this node's identity")
         if record.rev < self._own.rev:
             raise ValueError("own revision must not go backwards")
+        size = mm.encoded_size(record)
+        self._mesh_bytes += size - self._sizes[record.node_id]
+        self._sizes[record.node_id] = size
         self._own = record
         self.version += 1
 
@@ -74,7 +82,11 @@ class MeshState:
         return mm.digest_of(self.records().values())
 
     def digest_hash(self) -> str:
-        return mm.digest_hash(self.digest())
+        cached = self._digest_hash_cache
+        if cached is None or cached[0] != self.version:
+            cached = (self.version, mm.digest_hash(self.digest()))
+            self._digest_hash_cache = cached
+        return cached[1]
 
     def newer_for(self, remote: Mapping[str, tuple[str, int]]) -> list[mm.NodeRecord]:
         """Records the holder of *remote* lacks or may hold an older version of.
@@ -116,8 +128,14 @@ class MeshState:
             elif current_boot is None and (record.boot_epoch, record.boot_id) <= (
                     held.boot_epoch, held.boot_id):
                 return Accept.OLD_BOOT          # unverified older boot
-        elif mm.would_exceed_mesh_limits(self.records(), record):
+        elif len(self._records) + 1 >= mm.MAX_NODES:
             return Accept.FULL
+        size = mm.encoded_size(record)
+        # Preserve established-node update semantics even at the size cap.
+        if held is None and self._mesh_bytes + size > mm.MAX_MESH_BYTES:
+            return Accept.FULL
+        self._mesh_bytes += size - self._sizes.get(record.node_id, 0)
+        self._sizes[record.node_id] = size
         self._records[record.node_id] = record
         self.version += 1
         return Accept.ACCEPTED
@@ -132,6 +150,7 @@ class MeshState:
             while len(self._dead) > DEAD_BOOT_MEMORY:
                 self._dead.popitem(last=False)
         if held is not None:
+            self._mesh_bytes -= self._sizes.pop(node_id)
             self.version += 1
         return held is not None
 
@@ -285,11 +304,13 @@ class ViewPublisher:
 
     def __init__(self, *, clock: Clock, state: MeshState,
                  is_alive: Callable[[str], bool], coalesce_s: float = 0.05,
-                 max_subscribers: int = 64) -> None:
+                 max_subscribers: int = 64,
+                 schedule_publication: Callable[[float, Callable[[], None]], TimerHandle] | None = None) -> None:
         self._clock = clock
         self._state = state
         self._is_alive = is_alive
         self._coalesce_s = coalesce_s
+        self._schedule_publication = schedule_publication or clock.call_later
         self._max_subscribers = max_subscribers
         self._subscribers: list[Subscription] = []
         self._timer: TimerHandle | None = None
@@ -313,7 +334,10 @@ class ViewPublisher:
         """State or liveness changed: publish soon, coalescing bursts."""
         if self._closed or self._timer is not None:
             return
-        self._timer = self._clock.call_later(self._coalesce_s, self._publish)
+        timer = self._schedule_publication(self._coalesce_s, self._publish)
+        # A retired/refusing scheduler must not strand the coalescing latch.
+        if not getattr(timer, "cancelled", False):
+            self._timer = timer
 
     def flush(self) -> MeshView:
         """Publish immediately (tests, shutdown)."""
@@ -325,6 +349,8 @@ class ViewPublisher:
 
     def _publish(self) -> None:
         self._timer = None
+        if self._closed:
+            return
         candidate = self._build(self._view.generation + 1)
         changes = diff_views(self._view, candidate)
         if not changes:

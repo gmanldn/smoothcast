@@ -11,6 +11,15 @@ from dataclasses import dataclass, field
 
 ADD, REMOVE, MOVE, CLEAR = "add", "remove", "move", "clear"
 
+# Retry horizon (#6043): the store answers a repeated command key from memory for the
+# most recent MAX_SEEN_KEYS keys, accepted or rejected, so memory stays bounded however
+# long the process runs. A client retries within seconds, so it would have to send this
+# many distinct commands between an attempt and its retry to fall outside. Beyond the
+# horizon a repeat is treated as a new command by a memory-only store. Durable
+# committed keys instead live as long as their retained journal records: reusing
+# one would create an unrecoverable duplicate key. Rejected keys stay bounded.
+MAX_SEEN_KEYS = 10_000
+
 
 @dataclass(frozen=True)
 class Command:
@@ -39,21 +48,67 @@ class Result:
     duplicate: bool = False
 
 
-def apply(queue: list[tuple[str, str]], event: Event) -> list[tuple[str, str]]:
-    """Pure transition; replay is a fold of this over the event log."""
+@dataclass(frozen=True)
+class Snapshot:
+    """Immutable queue contents and revision from the same event prefix."""
+
+    items: tuple[tuple[str, str], ...]
+    revision: int
+
+
+def _is_int(value) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _validate(queue: list[tuple[str, str]], event: Event, ids: set | None = None) -> None:
+    """Reject an event the store could never have committed, before any mutation."""
+    if not isinstance(event, Event):
+        raise ValueError("not a room event")
+    if not _is_int(event.seq) or event.seq < 1:
+        raise ValueError(f"event seq {event.seq!r} is invalid")
+    if event.kind not in (ADD, REMOVE, MOVE, CLEAR):
+        raise ValueError(f"unknown event kind {event.kind!r}")
+    if not isinstance(event.title, str) or not _is_int(event.index):
+        raise ValueError(f"event {event.seq} has a malformed title or index")
+    if event.kind == CLEAR:
+        return
+    if not isinstance(event.item, str) or not event.item:
+        raise ValueError(f"event {event.seq} needs a non-empty item id")
+    present = event.item in ids if ids is not None else any(e[0] == event.item for e in queue)
+    if event.kind == ADD and present:
+        raise ValueError(f"event {event.seq} adds duplicate item")
+    if event.kind != ADD and not present:
+        raise ValueError(f"event {event.seq} targets an unknown item")
+
+
+def apply(queue: list[tuple[str, str]], event: Event,
+          ids: set | None = None) -> list[tuple[str, str]]:
+    """Pure transition; replay is a fold of this over the event log.
+
+    Atomic: a malformed event raises ``ValueError`` and the input is untouched.
+    ``ids`` is an optional set of the queue's item ids that the caller keeps in step;
+    it turns the membership test from a queue scan into a lookup and is advanced here
+    only after the event is known to be valid (#6029).
+    """
+    _validate(queue, event, ids)
     q = list(queue)
     if event.kind == ADD:
         entry = (event.item, event.title)
         q.insert(len(q) if event.index < 0 else min(event.index, len(q)), entry)
+        if ids is not None:
+            ids.add(event.item)
     elif event.kind == REMOVE:
         q = [e for e in q if e[0] != event.item]
+        if ids is not None:
+            ids.discard(event.item)
     elif event.kind == MOVE:
-        entry = next((e for e in q if e[0] == event.item), None)
-        if entry is not None:
-            q.remove(entry)
-            q.insert(max(0, min(event.index, len(q))), entry)
-    elif event.kind == CLEAR:
+        entry = next(e for e in q if e[0] == event.item)
+        q.remove(entry)
+        q.insert(max(0, min(event.index, len(q))), entry)
+    else:
         q = []
+        if ids is not None:
+            ids.clear()
     return q
 
 
@@ -68,20 +123,67 @@ def replay(events: list[Event]) -> list[tuple[str, str]]:
 class RoomStore:
     events: list[Event] = field(default_factory=list)
     _seen: dict = field(default_factory=dict)
+    journal: object | None = None       # optional durable committed-event log (#1231)
+    recovery_notice: str | None = None  # user-visible note when a bad journal tail was quarantined (#2817)
+    _folded: tuple | None = field(default=None, init=False, repr=False, compare=False)
+    # Only journal-backed committed receipts; bounded by the journal's record
+    # limit. Values reference existing events, not copies of their payloads.
+    _durable_seen: dict[str, Event] = field(default_factory=dict, init=False, repr=False, compare=False)
 
     @property
     def revision(self) -> int:
         return len(self.events)
 
+    def _fold(self) -> tuple[list[tuple[str, str]], set]:
+        """The replayed queue and its item-id set, folding only new events (#5970, #6029).
+
+        The cache is reused only while it is the same list, still holds the event it
+        last folded at the same position, and has only grown; anything else replays.
+        Callers must not mutate the returned values.
+        """
+        events, total = self.events, len(self.events)
+        cached = self._folded
+        if (cached is not None and cached[0] is events and 0 < cached[1] <= total
+                and events[cached[1] - 1] is cached[2]):
+            queue, ids, start = cached[3], cached[4], cached[1]
+        else:
+            queue, ids, start = [], set(), 0
+        if start < total:
+            self._folded = None  # a failed fold must not leave a half-advanced id set cached
+            for index in range(start, total):
+                queue = apply(queue, events[index], ids)
+            self._folded = (events, total, events[total - 1], queue, ids)
+        elif not total:
+            self._folded = None
+        return queue, ids
+
     @property
     def queue(self) -> list[tuple[str, str]]:
-        return replay(self.events)
+        return list(self._fold()[0])
+
+    def snapshot(self) -> Snapshot:
+        """Publish one detached view without exposing mutable replay state."""
+        return Snapshot(tuple(self.queue), self.revision)
 
     def events_since(self, seq: int) -> list[Event]:
         """Events a client at revision ``seq`` is missing (rejoin / catch-up)."""
         return self.events[max(0, int(seq)):]
 
+    def restore_keys(self, records: list[tuple[Event, str]]) -> None:
+        """Rebuild idempotency answers from a recovered durable prefix (#1231)."""
+        seen = self._durable_seen if self.journal is not None else self._seen
+        for event, key in records:
+            seen.setdefault(key, event)
+        self._trim_seen()
+
+    def _trim_seen(self) -> None:
+        """Forget the oldest keys beyond the retry horizon (dicts keep insertion order)."""
+        while len(self._seen) > MAX_SEEN_KEYS:
+            del self._seen[next(iter(self._seen))]
+
     def submit(self, cmd: Command) -> Result:
+        if cmd.key in self._durable_seen:
+            return Result(True, "duplicate", self._durable_seen[cmd.key], duplicate=True)
         if cmd.key in self._seen:                      # retry: same answer, no second effect
             first = self._seen[cmd.key]
             if isinstance(first, Result):              # a rejection stays rejected; use a new key to try again
@@ -90,12 +192,60 @@ class RoomStore:
         result = self._decide(cmd)
         if not result.ok:
             self._seen[cmd.key] = result
+            self._trim_seen()
         return result
+
+    def submit_batch(self, key: str, kind: str, paths: list[str], direction: str = "",
+                     *, expected_revision: int | None = None) -> tuple[Event, ...]:
+        """Plan the complete selection before publishing one in-memory transaction.
+
+        RoomService holds its lock for the whole operation. Use ordinary replay
+        events, so replicas/checkpoints need no new wire format. A journal-backed
+        store must not split a batch into separately durable writes.
+        """
+        if (key in self._seen or key in self._durable_seen
+                or (expected_revision is not None and expected_revision != self.revision)):
+            return ()
+        if (kind not in {"remove_many", "move_many"} or not isinstance(paths, (list, tuple))
+                or not 1 <= len(paths) <= 1000
+                or any(not isinstance(path, str) or not path for path in paths)
+                or len(set(paths)) != len(paths)
+                or (kind == "move_many" and direction not in {"earlier", "later"})):
+            raise ValueError("invalid queue batch")
+        selected = set(paths)
+        ordered = [item for item, _ in self.queue]
+        if not selected.issubset(ordered):
+            return ()
+        planned: list[Event] = []
+
+        def event(action: str, item: str, index: int = -1) -> None:
+            planned.append(Event(self.revision + len(planned) + 1, action, item, index=index))
+
+        if kind == "remove_many":
+            for item in ordered:
+                if item in selected:
+                    event(REMOVE, item)
+        else:
+            step = -1 if direction == "earlier" else 1
+            indices = range(1, len(ordered)) if step == -1 else range(len(ordered) - 2, -1, -1)
+            for index in indices:
+                other = index + step
+                if ordered[index] in selected and ordered[other] not in selected:
+                    event(MOVE, ordered[index], other)
+                    ordered[index], ordered[other] = ordered[other], ordered[index]
+        if not planned:
+            return ()
+        if self.journal is not None:
+            raise RuntimeError("Atomic journal batch commit is unavailable")
+        self.events.extend(planned)
+        self._seen[key] = planned[-1]
+        self._trim_seen()
+        return tuple(planned)
 
     def _decide(self, cmd: Command) -> Result:
         if cmd.base_revision is not None and cmd.base_revision != self.revision:
             return Result(False, "stale_revision")
-        ids = [i for i, _ in self.queue]
+        ids = self._fold()[1]
         if cmd.kind == ADD:
             if not cmd.item or cmd.item in ids:
                 return Result(False, "duplicate_item" if cmd.item else "missing_item")
@@ -105,8 +255,20 @@ class RoomStore:
         elif cmd.kind != CLEAR:
             return Result(False, "unknown_command")
         event = Event(self.revision + 1, cmd.kind, cmd.item, cmd.title, cmd.index)
+        # Commit boundary: an event is committed only once durably journaled, so a
+        # failed write never diverges the in-memory queue from the log (#1231).
+        if self.journal is not None and not self.journal.append(event, cmd.key):
+            # An fsynced record with uncertain watermark publication is not
+            # a confirmed rejection. Recover before retrying with a new key.
+            if getattr(self.journal, "recovery_error", None) == "journal_commit_uncertain":
+                return Result(False, "journal_uncertain")
+            return Result(False, "journal_unavailable")
         self.events.append(event)
-        self._seen[cmd.key] = event
+        if self.journal is not None:
+            self._durable_seen[cmd.key] = event
+        else:
+            self._seen[cmd.key] = event
+            self._trim_seen()
         return Result(True, event=event)
 
 
@@ -121,11 +283,21 @@ class Replica:
     queue: list[tuple[str, str]] = field(default_factory=list)
 
     def ingest(self, events: list[Event]) -> bool:
-        for event in sorted(events, key=lambda e: e.seq):
-            if event.seq <= self.revision:
+        """Fold new events atomically; a gap or a malformed event changes nothing."""
+        try:
+            ordered = sorted(events, key=lambda e: e.seq)
+        except (AttributeError, TypeError):
+            return False
+        queue, revision = self.queue, self.revision
+        for event in ordered:
+            if event.seq <= revision:
                 continue
-            if event.seq != self.revision + 1:
+            if event.seq != revision + 1:
                 return False
-            self.queue = apply(self.queue, event)
-            self.revision = event.seq
+            try:
+                queue = apply(queue, event)
+            except ValueError:
+                return False
+            revision = event.seq
+        self.queue, self.revision = queue, revision
         return True

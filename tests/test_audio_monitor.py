@@ -14,8 +14,7 @@ class AudioMonitorAudioSelectionTests(unittest.TestCase):
         from tempfile import TemporaryDirectory
         with TemporaryDirectory() as folder:
             monitor = AudioMonitor()
-            with mock.patch.object(audio_monitor.subprocess, "Popen") as popen, \
-                 mock.patch.object(audio_monitor.threading, "Thread"):
+            with mock.patch.object(audio_monitor.subprocess, "Popen") as popen:
                 popen.return_value.poll.return_value = 0
                 monitor.start(Path(folder) / "movie.mkv", [], offset=33,
                               audio_track_index=1)
@@ -24,6 +23,23 @@ class AudioMonitorAudioSelectionTests(unittest.TestCase):
                 self.assertIn("[0:a:1]aformat=", filtergraph)
                 self.assertIn("-ss", args)
                 monitor.stop()
+
+    def test_stop_cancels_and_joins_the_owned_sampler(self):
+        from task_runtime import Runtime
+
+        monitor = AudioMonitor()
+        runtime = Runtime()
+        with mock.patch.object(audio_monitor.subprocess, "Popen") as popen, \
+             mock.patch.object(audio_monitor.task_runtime, "shared", return_value=runtime):
+            popen.return_value.poll.return_value = None
+            monitor.start("unused.mkv", [])
+            thread, scope = monitor._thread, monitor._scope
+            self.assertIsNotNone(thread)
+            self.assertIsNotNone(scope)
+            monitor.stop()
+            self.assertTrue(scope.cancelled)
+            self.assertFalse(thread.is_alive())
+        self.assertTrue(runtime.shutdown())
 
 
 class AudioMonitorPairingTests(unittest.TestCase):
@@ -185,5 +201,209 @@ class AudioMonitorReadBoundsTests(unittest.TestCase):
             self.assertEqual(len(reader.records), 4000)
 
 
+    def test_finished_decoder_drains_all_chunks_without_sleeping(self):
+        from tempfile import TemporaryDirectory
+
+        for input_count, output_count in ((6000, 6000), (6000, 4500), (0, 0)):
+            with self.subTest(input_count=input_count, output_count=output_count):
+                with TemporaryDirectory() as work:
+                    monitor = AudioMonitor()
+                    for side, count, rms in (("in", input_count, -24), ("out", output_count, -16)):
+                        path = Path(work) / (side + ".txt")
+                        # No final newline: EOF must also finalise the last partial record.
+                        payload = "\n".join(
+                            f"frame:{i} pts:{i * 4096} pts_time:{i / 10:.1f}\n"
+                            f"lavfi.astats.Overall.RMS_level={rms}"
+                            for i in range(count)
+                        )
+                        path.write_text(payload)
+                        if count:
+                            self.assertGreater(path.stat().st_size, 2 * audio_monitor._MAX_READ_BYTES)
+                        setattr(monitor, "_r" + side, audio_monitor._Reader(path))
+                    monitor._proc = mock.Mock()
+                    monitor._proc.poll.return_value = 0
+                    scope = mock.Mock()
+                    scope.cancelled = False
+                    try:
+                        monitor._pump(scope)
+                        expected = min(input_count, output_count)
+                        self.assertEqual(len(monitor._times), expected)
+                        scope.wait.assert_not_called()
+                        if expected:
+                            sample = monitor.sample_at((expected - 1) / 10 + .01)
+                            self.assertIsNotNone(sample)
+                            self.assertAlmostEqual(sample.gain_db, 8)
+                    finally:
+                        monitor.stop()
+
+    def test_finished_decoder_drain_checks_cancellation_between_chunks(self):
+        monitor = AudioMonitor()
+        monitor._proc = mock.Mock()
+        monitor._proc.poll.return_value = 0
+        scope = mock.Mock()
+        scope.cancelled = False
+        monitor._rin = mock.Mock(records=[])
+        monitor._rout = mock.Mock(records=[])
+
+        def cancel_after_read():
+            scope.cancelled = True
+            return True
+
+        monitor._rin.poll.side_effect = cancel_after_read
+        monitor._rout.poll.return_value = True
+        monitor._pump(scope)
+        monitor._rin.poll.assert_called_once()
+        monitor._rout.poll.assert_called_once()
+        scope.wait.assert_not_called()
+        monitor._rin.finish.assert_not_called()
+        monitor._rout.finish.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_reader_parses_per_channel_peak_levels(tmp_path):
+    import audio_monitor
+    path = tmp_path / "m.txt"
+    path.write_text("frame:0 pts:0 pts_time:0.0\nlavfi.astats.1.Peak_level=-3.5\n"
+                    "lavfi.astats.2.Peak_level=-inf\n")
+    reader = audio_monitor._Reader(path)
+    reader.poll()
+    reader.finish()
+    assert reader.records[0]["pl"] == -3.5 and reader.records[0]["pr"] == audio_monitor.FLOOR_DB
+
+
+def test_real_ffmpeg_reports_independent_channel_peaks_through_the_meter(tmp_path):
+    """Measured end to end: a generated stereo file with L 20 dB louder than R."""
+    import shutil
+    import subprocess
+    import time
+    import pytest
+    import live_levels
+    if not shutil.which("ffmpeg"):
+        pytest.skip("ffmpeg not installed")
+    wav = tmp_path / "asym.wav"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=f=440:d=2:sample_rate=44100",
+                    "-f", "lavfi", "-i", "sine=f=660:d=2:sample_rate=44100,volume=0.1",
+                    "-filter_complex", "[0][1]amerge=inputs=2", str(wav)], check=True, timeout=60)
+    monitor = AudioMonitor()
+    try:
+        monitor.start(wav, ["volume=-6dB"])
+        deadline = time.monotonic() + 30
+        history = []  # (seconds since start, analyzed_until), kept only when it moves
+        began = time.monotonic()
+        while monitor.analyzed_until < 1.0 and time.monotonic() < deadline:
+            if not history or history[-1][1] != monitor.analyzed_until:
+                history.append((round(time.monotonic() - began, 2), monitor.analyzed_until))
+            time.sleep(0.05)
+        sample = monitor.sample_at(0.5)
+        running = monitor.started
+    finally:
+        monitor.stop()
+    detail = (f"analyzed_until history (s, pos)={history[-12:]}, final={monitor.analyzed_until}, "
+              f"still running={running}, waited={time.monotonic() - began:.1f}s of 30s, "
+              f"ffmpeg={shutil.which('ffmpeg')}, ffmpeg stderr={monitor.stderr_tail!r}")
+    assert sample is not None, "no sample at 0.5 s: " + detail
+    assert sample.out_peak_l is not None and sample.out_peak_r is not None, "missing channel peak: " + detail
+    assert sample.out_peak_l - sample.out_peak_r == pytest.approx(20.0, abs=0.5)
+    assert sample.out_peak_l == pytest.approx(sample.in_peak - 6.0, abs=0.5)  # the chain's -6 dB, measured
+    meter = live_levels.Meter()
+    meter.update(sample, now=0.0)
+    payload = meter.payload(now=0.1)
+    assert payload["peak_l"] - payload["peak_r"] == pytest.approx(20.0, abs=0.6)
+
+
+# -- filtergraph path escaping (Windows drive colon and backslashes) ----------------------
+
+def _graph_unescape(text: str) -> str:
+    """Undo one level of ffmpeg filtergraph escaping (backslash escapes the next char)."""
+    out, i = [], 0
+    while i < len(text):
+        if text[i] == "\\" and i + 1 < len(text):
+            i += 1
+        out.append(text[i])
+        i += 1
+    return "".join(out)
+
+
+def test_filter_path_escapes_a_windows_drive_path_for_both_parser_levels():
+    value = audio_monitor._filter_path(r"C:\Users\RUNNER~1\AppData\Local\Temp\cast-mon-x\in.txt")
+    # Parse as ffmpeg does: the graph parser unescapes once, then the option parser splits
+    # on ':' and unescapes again. The path must survive as one value with forward slashes.
+    option_text = _graph_unescape(value)
+    assert ":" not in option_text.replace("\\:", ""), option_text  # no bare option separator
+    assert _graph_unescape(option_text) == "C:/Users/RUNNER~1/AppData/Local/Temp/cast-mon-x/in.txt"
+
+
+def test_filter_path_leaves_a_posix_temp_path_byte_identical():
+    for path in ("/tmp/cast-mon-ab_1/in.txt", "/var/folders/xy/T/cast-mon-9/out.txt"):
+        assert audio_monitor._filter_path(path) == path
+
+
+def test_start_builds_the_filter_with_the_escaped_metadata_paths(tmp_path, monkeypatch):
+    seen = {}
+
+    class _Proc:
+        def poll(self):
+            return 0
+
+    def fake_popen(args, **_kw):
+        seen["args"] = args
+        return _Proc()
+
+    monkeypatch.setattr(audio_monitor.subprocess, "Popen", fake_popen)
+    colon_dir = tmp_path / "C:Temp"
+    colon_dir.mkdir()
+    monkeypatch.setattr(audio_monitor.tempfile, "mkdtemp", lambda prefix="": str(colon_dir))
+    monitor = AudioMonitor()
+    try:
+        monitor.start(tmp_path / "a.wav", [])
+    finally:
+        monitor.stop()
+    graph = seen["args"][seen["args"].index("-filter_complex") + 1]
+    assert "/C\\\\:Temp/in.txt:direct" in graph and "/C\\\\:Temp/out.txt:direct" in graph, graph
+
+
+def test_real_ffmpeg_writes_metadata_to_a_directory_whose_name_has_a_colon(tmp_path):
+    """A colon in the path (a drive letter on Windows) must not split the option; runs on POSIX."""
+    import shutil
+    import subprocess
+    import pytest
+    if not shutil.which("ffmpeg"):
+        pytest.skip("ffmpeg not installed")
+    target = tmp_path / "C:dir" / "in.txt"
+    target.parent.mkdir()
+    graph = ("[0:a]asetnsamples=1024,astats=metadata=1:reset=1,"
+             f"ametadata=mode=print:file={audio_monitor._filter_path(target)}:direct=1[o]")
+    run = subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=d=0.2", "-filter_complex", graph,
+                          "-map", "[o]", "-f", "null", "-"], capture_output=True, text=True, timeout=60)
+    assert run.returncode == 0 and "lavfi.astats" in target.read_text(), run.stderr
+
+
+def test_selected_audio_track_is_the_one_measured(tmp_path):
+    """Measured: track 0 is loud (0 dB), track 1 is -20 dB; selecting 1 must meter -20 dB."""
+    import shutil
+    import subprocess
+    import time
+    import pytest
+    if not shutil.which("ffmpeg"):
+        pytest.skip("ffmpeg not installed")
+    mkv = tmp_path / "two.mkv"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=f=440:d=2:sample_rate=44100",
+                    "-f", "lavfi", "-i", "sine=f=440:d=2:sample_rate=44100,volume=-20dB",
+                    "-map", "0:a", "-map", "1:a", "-c:a", "pcm_s16le", str(mkv)], check=True, timeout=60)
+    peaks = {}
+    for track in (0, 1):
+        monitor = AudioMonitor()
+        try:
+            monitor.start(mkv, [], audio_track_index=track)
+            deadline = time.monotonic() + 30
+            while monitor.analyzed_until < 1.0 and time.monotonic() < deadline:
+                time.sleep(0.05)
+            sample = monitor.sample_at(0.5)
+        finally:
+            monitor.stop()
+        assert sample is not None, f"track {track}: no sample"
+        peaks[track] = sample.in_peak
+    assert peaks[0] - peaks[1] == pytest.approx(20.0, abs=0.7), peaks

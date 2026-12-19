@@ -11,11 +11,14 @@ from types import SimpleNamespace
 from unittest import mock
 
 import pytest
-from gui_source import handler_globals, main_window_methods
+from gui_source import handler_globals, main_window_methods, requires_gui_modules
 
 import castctl
 import streamer
 import subtitle_restart
+
+# Reads only surviving engine modules: verified under SMOOTHCAST_GUI_ABSENT=doomed.
+pytestmark = requires_gui_modules()
 
 
 def state(*, subs="", burn=False, embedded=-1):
@@ -204,6 +207,8 @@ def test_invalid_saved_choice_keeps_original_cast_running(kind, tmp_path):
     session.start_transcode.assert_not_called()
     assert window.session is session
     assert window.tracker.playing is True
+    window._refresh_controls.assert_called_once()
+    window._refresh_controls.reset_mock()
     window.busy = True
     failed(str(problem.value))
     assert window.busy is False
@@ -252,7 +257,7 @@ def test_restarted_cast_gets_exact_saved_sidecar_and_embedded_index(tmp_path):
 def test_handler_validation_precedes_destructive_stop_and_keeps_gui_under_budget():
     """INV-004: Subtitle validation must precede existing cast cleanup."""
     text = main_window_methods()["_restart_at"]
-    assert text.index("subtitle_restart.validate_restart(state, media, delay)") < (
+    assert text.index("subtitle_restart.validate_restart(") < (
         text.index("session.stop(device, send_stop=False)")
     )
     assert "subs_file=captions.external" in text

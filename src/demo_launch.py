@@ -1,7 +1,8 @@
 """Launch the real app against the demo runtime (#454/#523). GTK-free.
 
-``smoothcast --demo`` prepares :func:`demo_runtime.demo_runtime`, then starts
-``src/cast_control.py`` as a child with the demo environment. It never looks
+``smoothcast --demo`` prepares :func:`demo_runtime.demo_runtime`, then starts the
+windowless daemon (``src/sc_core_daemon.py``) as a child with the demo environment,
+owning the fake receiver and serving the web UI on loopback only (#2007). It never looks
 for, activates or stops the user's running SmoothCast: no single-instance
 handoff, no installed-copy redirect, no D-Bus session. Network use is limited
 to loopback by :mod:`demo_mode`.
@@ -33,10 +34,11 @@ def child_environment(base: Mapping[str, str], runtime: demo_runtime.DemoRuntime
     # HOME is the throwaway profile; keep the caller's user site-packages importable.
     import site
     env.setdefault("PYTHONUSERBASE", site.getuserbase())
-    env["GDK_BACKEND"] = "x11"
-    env["GSETTINGS_BACKEND"] = "memory"
-    env["GTK_USE_PORTAL"] = "0"
-    env["NO_AT_BRIDGE"] = "1"
+    # The daemon owns the demo's fake receiver and serves the portal on loopback only.
+    env["SMOOTHCAST_RECEIVER"] = f"{runtime.host}:{runtime.port}"
+    env["SMOOTHCAST_PORTAL_BIND"] = "127.0.0.1"
+    env["SMOOTHCAST_PORTAL_PORT"] = "0"
+    env["SMOOTHCAST_PORTAL_PIN_REQUIRED"] = "0"
     return env
 
 
@@ -60,7 +62,7 @@ def run(args: list[str], python: str | None = None, base_env: Mapping[str, str] 
     try:
         with demo_runtime.demo_runtime(parent, run=media_run) as runtime:
             print("SmoothCast demo: isolated profile, fake receiver on loopback.", file=out, flush=True)
-            command = [python or sys.executable, str(ROOT / "src" / "cast_control.py"), *(extra or [])]
+            command = [python or sys.executable, str(ROOT / "src" / "sc_core_daemon.py"), *(extra or [])]
             return int(spawn(command, cwd=ROOT, env=child_environment(base, runtime)))
     except (OSError, subprocess.SubprocessError) as exc:
         print(f"SmoothCast demo could not start: {exc}", file=out)
@@ -74,7 +76,7 @@ def smoke(seconds: float = 8.0) -> int:
         print("demo smoke needs FFmpeg", file=sys.stderr)
         return 2
     with demo_runtime.demo_runtime() as runtime:
-        process = subprocess.Popen([sys.executable, str(ROOT / "src" / "cast_control.py")], cwd=ROOT,
+        process = subprocess.Popen([sys.executable, str(ROOT / "src" / "sc_core_daemon.py")], cwd=ROOT,
                                    env=child_environment(os.environ, runtime))
         try:
             code = process.wait(timeout=seconds)

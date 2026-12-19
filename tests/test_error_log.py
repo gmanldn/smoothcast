@@ -1,6 +1,7 @@
 """Tests for src/error_log.py ring-buffer error logger."""
 
 import sys
+import pytest
 import threading
 from pathlib import Path
 from types import SimpleNamespace
@@ -63,21 +64,27 @@ def test_clear_empties_log(tmp_path):
     assert el.read() == []
 
 
-def test_install_excepthook_replaces_hook():
+def test_install_excepthook_replaces_hook(monkeypatch):
+    previous_main, previous_thread = mock.Mock(), mock.Mock()
+    monkeypatch.setattr(sys, "excepthook", previous_main)
+    monkeypatch.setattr(threading, "excepthook", previous_thread)
     error_log.install_excepthook()
-    assert sys.excepthook is not sys.__excepthook__
+    assert sys.excepthook is not previous_main
+    assert threading.excepthook is not previous_thread
 
 
-def test_log_module_level(tmp_path):
+def test_log_module_level(tmp_path, monkeypatch):
     log_file = tmp_path / "errors.log"
-    error_log.LOG = error_log.ErrorLog(log_file)
+    monkeypatch.setattr(error_log, "LOG", error_log.ErrorLog(log_file))
     error_log.log("module level message")
     assert any("module level message" in line for line in error_log.LOG.read())
 
 
 def test_default_path_is_config_dir():
     el = error_log.ErrorLog()
-    assert el._path == Path.home() / ".config" / "cast-control" / "errors.log"
+    import paths
+
+    assert el._path == paths.config_dir() / "errors.log"
 
 def test_explicit_exception_tuple_outside_except_records_real_traceback(tmp_path):
     el = error_log.ErrorLog(tmp_path / "errors.log")
@@ -286,3 +293,42 @@ def test_unknown_format_value_falls_back_to_plain_text(tmp_path, monkeypatch):
     log = error_log.ErrorLog(tmp_path / "errors.log")
     log.add("hello")
     assert not (tmp_path / "errors.log").read_text("utf-8").startswith("{")
+
+
+def test_code_prefix_and_grouping(tmp_path):
+    el = error_log.ErrorLog(tmp_path / "errors.log")
+    el.add("encoder stalled", code="ffmpeg.encoder_stalled")
+    el.add("encoder stalled again", code="ffmpeg.encoder_stalled")
+    el.add("boom")
+    assert "[code:ffmpeg.encoder_stalled] encoder stalled" in el.read()[0]
+    assert error_log.group_by_code(el.read()) == {
+        "ffmpeg.encoder_stalled": 2, error_log.UNCODED: 1}
+
+
+def test_code_grouping_survives_jsonl_format(tmp_path, monkeypatch):
+    monkeypatch.setenv(error_log.FORMAT_ENV, "jsonl")
+    el = error_log.ErrorLog(tmp_path / "errors.log")
+    el.add("x", code="cast.failed")
+    assert error_log.group_by_code(el.read()) == {"cast.failed": 1}
+
+
+@pytest.mark.parametrize("fmt", ["", "jsonl"])
+def test_lone_surrogate_message_is_logged_not_raised(tmp_path, monkeypatch, fmt):
+    monkeypatch.setenv(error_log.FORMAT_ENV, fmt)
+    el = error_log.ErrorLog(tmp_path / "errors.log")
+    el.add("cannot open bad\udcffname.mp4", code="x.y")
+    assert "udcffname.mp4" in el.read()[0]
+    assert "udcffname.mp4" in (tmp_path / "errors.log").read_text("utf-8")
+
+
+def test_persist_goes_through_store_replace_bytes_and_leaves_no_tmp(tmp_path):
+    from unittest import mock
+    import error_log
+    import store
+    logger = error_log.ErrorLog(tmp_path / "errors.log")
+    logger.add("one")
+    with mock.patch.object(store, "replace_bytes", wraps=store.replace_bytes) as rb:
+        logger._persist()
+    assert rb.called
+    assert not list(tmp_path.glob("*.tmp"))
+    assert "one" in (tmp_path / "errors.log").read_text(encoding="utf-8")

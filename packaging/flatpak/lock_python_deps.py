@@ -2,7 +2,7 @@
 """Regenerate the Flatpak's pinned Python dependency module (#263).
 
 Resolves pyproject's runtime dependencies (plus the setuptools/wheel build
-backend) to exact wheels for the GNOME SDK's CPython on x86_64, using pip's
+backend) to exact wheels for the manifest's own CPython on x86_64, using pip's
 own resolver in --dry-run mode: nothing is installed or executed. Writes
 python3-deps.json (a flatpak-builder module whose every source carries a
 sha256) and requirements.lock.txt (the same pins, human-readable).
@@ -22,7 +22,7 @@ import tomllib
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-PYTHON = "3.14"  # CPython in org.gnome.Sdk//51 (CI-probed 3.14.9)
+PYTHON = "3.13"  # CPython built from source by the manifest (python3 module)
 ABI = "cp" + PYTHON.replace(".", "")
 PLATFORMS = ("manylinux_2_28_x86_64", "manylinux_2_17_x86_64", "manylinux2014_x86_64", "any")
 BUILD_BACKEND = ("setuptools", "wheel")

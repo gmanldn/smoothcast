@@ -2,6 +2,8 @@ import os
 import stat
 from collections import namedtuple
 
+import json
+
 import pytest
 
 import storage_folder as sf
@@ -16,7 +18,9 @@ def _plenty(_p):
 def test_good_folder_gets_a_private_marked_subfolder(tmp_path):
     out = sf.choose(tmp_path / "data", app_root=tmp_path / "app", disk_usage=_plenty)
     assert out.ok and out.folder == (tmp_path / "data").resolve() / sf.MARKER
-    assert stat.S_IMODE(out.folder.stat().st_mode) == 0o700 and out.warning == ""
+    if os.name != "nt":  # POSIX permission bits do not exist on Windows
+        assert stat.S_IMODE(out.folder.stat().st_mode) == 0o700
+    assert out.warning == ""
 
 
 def test_low_free_space_is_accepted_with_a_warning(tmp_path):
@@ -81,7 +85,7 @@ def test_configured_uses_a_valid_choice_and_ignores_bad_ones(tmp_path):
     assert sf.configured(app, config_file=cfg) is None                       # no file
     cfg.write_text('{"storage_folder": "relative"}')
     assert sf.configured(app, config_file=cfg) is None                       # invalid
-    cfg.write_text('{"storage_folder": "%s"}' % (tmp_path / "big"))
+    cfg.write_text(json.dumps({"storage_folder": str(tmp_path / "big")}))  # escapes backslashes
     got = sf.configured(app, config_file=cfg)
     assert got == (tmp_path / "big").resolve() / sf.MARKER
     cfg.write_text("[1]")

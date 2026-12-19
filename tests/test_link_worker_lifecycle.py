@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import threading
 import time
 
 import pytest
@@ -68,6 +69,13 @@ def test_worker_crash_is_a_plain_failure(tmp_path):
     with pytest.raises(acquisition.LinkError) as err:
         _run(_provider(tmp_path), tmp_path, "exit 3")
     assert err.value.status == 502
+
+
+def test_progress_reader_is_joined_before_acquisition_returns(tmp_path):
+    before = {thread.ident for thread in threading.enumerate()}
+    _run(_provider(tmp_path), tmp_path, "printf 'SC_PROGRESS 1 2\\n'")
+    assert not any(thread.name == "link-acquisition-progress" and thread.ident not in before
+                   for thread in threading.enumerate())
 
 
 def test_over_quota_stops_and_kills_the_whole_process_tree(tmp_path, monkeypatch):

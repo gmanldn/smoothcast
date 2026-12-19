@@ -3,9 +3,11 @@ from __future__ import annotations
 
 from pathlib import Path
 import sys
+import threading
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+import mesh_clients
 import mesh_heartbeat
 import mesh_model as mm
 import mesh_state
@@ -134,6 +136,11 @@ class _Feed:
         self._publisher = type("P", (), {"view": view})()
         self._primary = primary
 
+    def snapshot(self):
+        # Same contract as mesh_clients.MeshFeed.snapshot: guest view + cursor.
+        return (mesh_clients.guest_snapshot(self._publisher.view, self._primary()),
+                f"{self.generation}:{self.last_event}")
+
 
 class _Server:
     def __init__(self, feed, heartbeat):
@@ -149,6 +156,11 @@ class _Handler:
         self.errors = None
 
     def _authenticated(self):
+        return self._authed
+
+    def _authorized(self, path, method, *, csrf=False):
+        if not self._authed:
+            self._error(401, "Enter the PIN shown in SmoothCast")
         return self._authed
 
     def _send(self, code, body):
@@ -186,3 +198,45 @@ def test_heartbeat_route_requires_auth_and_a_running_mesh():
     handler = _Handler(_Server(None, lambda: {"seq": 1}))
     assert portal_mesh_http.route(handler, "GET", "/api/mesh/heartbeat") is True
     assert handler.errors == (503, "The mesh is not running")
+
+
+def test_blocked_sampler_does_not_block_start_or_publish_after_stop(monkeypatch):
+    entered, release = threading.Event(), threading.Event()
+    calls = []
+
+    def sample():
+        calls.append(True)
+        entered.set()
+        assert release.wait(3)
+        return {"mesh_state": "running", "primary_id": "a" * 32}
+
+    monkeypatch.setattr(mesh_heartbeat, "JOIN_TIMEOUT_S", 0.02)
+    hb = mesh_heartbeat.HeartbeatCoordinator(sample=sample, interval_s=0.05)
+    try:
+        hb.start()
+        assert entered.wait(1)
+        original = hb._thread
+        assert hb.stop() is False
+        assert hb.running
+        hb.start()
+        assert hb._thread is original and len(calls) == 1
+        assert hb.snapshot()["seq"] == 0
+    finally:
+        release.set()
+        original = hb._thread
+        if original is not None:
+            original.join(2)
+        hb.stop()
+    assert not hb.running
+    assert hb.snapshot()["seq"] == 0
+
+
+def test_heartbeat_snapshot_does_not_expose_mutable_internal_state():
+    hb = coordinator({"mesh_state": "running", "primary_id": "a" * 32,
+                      "activities": ["working"]})
+    hb.beat()
+    snap = hb.snapshot()
+    snap["primary"]["id"] = "changed"
+    snap["activities"].append("changed")
+    assert hb.snapshot()["primary"]["id"] == "a" * 32
+    assert hb.snapshot()["activities"] == ["working"]

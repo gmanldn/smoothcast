@@ -19,6 +19,9 @@ from typing import Any, Callable
 REPOSITORY = "gmanldn/smoothcast"
 GATE = "Develop regression gate"
 VERDICT_JOB = "Exact-SHA regression verdict"
+# A PATCH-class push gate passes by policy with every suite skipped (#3555).
+PATCH_VERDICT_JOB = "PATCH: not qualified (no suites run)"
+PATCH_WORKFLOW = "Automatic develop PATCH"
 SHA = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
 REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z")
 
@@ -61,9 +64,18 @@ def _head(payload: dict[str, Any]) -> str:
 
 def _run_number(run: dict[str, Any]) -> tuple[int, int]:
     try:
+        if isinstance(run["id"], bool):
+            raise TypeError("boolean run id")
         return int(run["id"]), int(run.get("run_attempt") or 1)
-    except (KeyError, TypeError, ValueError) as exc:
+    except (KeyError, TypeError, ValueError, OverflowError) as exc:
         raise VerdictError("malformed GitHub Actions run identity") from exc
+
+
+def _count(value: Any, default: int) -> int:
+    """A usable non-negative API count; null/bool/garbage falls back to default."""
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return default
+    return value
 
 
 def _pending(conclusion: str | None, status: str) -> bool:
@@ -87,7 +99,7 @@ def inspect(
     result: dict[str, Any] = {
         "repository": repository, "head": current, "run": None, "url": None,
         "software": "unknown", "release": "not_applicable", "verdict": "unknown",
-        "software_qualified": False,
+        "software_qualified": False, "suites": "unknown",
         "checks": {}, "blockers": [],
     }
     if expected_sha is not None and expected_sha != current:
@@ -98,7 +110,7 @@ def inspect(
     runs = runs_payload.get("workflow_runs")
     if not isinstance(runs, list):
         raise VerdictError("GitHub Actions runs list missing")
-    if len(runs) > 50 or runs_payload.get("total_count", 0) > 50:
+    if len(runs) > 50 or _count(runs_payload.get("total_count"), 0) > 50:
         raise VerdictError("too many runs for one SHA: narrow the API query")
     selected = [
         item for item in runs if isinstance(item, dict)
@@ -112,7 +124,8 @@ def inspect(
     gate = max(gate_runs, key=_run_number)
     run_id = _run_number(gate)[0]
     result["run"] = run_id
-    result["url"] = gate.get("html_url") or (
+    url = gate.get("html_url")
+    result["url"] = url if isinstance(url, str) and url else (
         f"https://github.com/{repository}/actions/runs/{run_id}"
     )
     other: dict[str, dict[str, Any]] = {}
@@ -137,7 +150,7 @@ def inspect(
     jobs = jobs_payload.get("jobs")
     if not isinstance(jobs, list) or len(jobs) > 100:
         raise VerdictError("GitHub Actions job list missing or oversized")
-    if jobs_payload.get("total_count", len(jobs)) > 100:
+    if _count(jobs_payload.get("total_count"), len(jobs)) > 100:
         raise VerdictError("more than 100 jobs; cannot verify all required checks")
     by_name: dict[str, dict[str, Any]] = {}
     for job in jobs:
@@ -150,6 +163,10 @@ def inspect(
     problems = []
     pending = []
     verdict_job = by_name.get(VERDICT_JOB)
+    untested = verdict_job is None and PATCH_VERDICT_JOB in by_name
+    if untested:  # policy pass, not test evidence: never software-qualified
+        verdict_job = by_name[PATCH_VERDICT_JOB]
+    result["suites"] = "not_run" if untested else "ran"
     if verdict_job is None:
         pending.append(f"missing required job: {VERDICT_JOB}")
     elif _pending(verdict_job.get("conclusion"), verdict_job.get("status")):
@@ -157,6 +174,8 @@ def inspect(
     elif verdict_job.get("status") != "completed" or verdict_job.get("conclusion") != "success":
         problems.append(f"{VERDICT_JOB}: {verdict_job.get('conclusion') or 'unknown'}")
     for name, state in statuses.items():
+        if name == PATCH_WORKFLOW:
+            continue
         if state == "failed":
             problems.append(f"{name}: failed")
         elif state == "pending":
@@ -173,9 +192,13 @@ def inspect(
         result["software"] = "pending"
     else:
         result["software"] = "passed"
-    # This report covers software regression only. Publishing and device checks
-    # remain owner-directed and must never be inferred from this gate.
-    result["release"] = "not_applicable"
+    # Keep administrative failure visible without calling it a regression.
+    # The aggregate verdict and deployment eligibility remain fail-closed.
+    result["release"] = statuses.get(PATCH_WORKFLOW, "not_applicable")
+    if result["release"] == "failed":
+        problems.append(f"{PATCH_WORKFLOW}: failed")
+    elif result["release"] == "pending":
+        pending.append(f"{PATCH_WORKFLOW}: pending")
     result["blockers"] = (problems + pending)[:12]
     if problems:
         result["verdict"] = "failed"
@@ -193,7 +216,9 @@ def inspect(
         # A protected-main policy refusal is not a failure of the validated
         # software. Never infer success from a partial run or missing checks.
         result["software_qualified"] = bool(
-            result["software"] == "passed"
+            not untested
+            and result["software"] == "passed"
+            and result["verdict"] == "green"
             and gate.get("status") == "completed"
             and gate.get("conclusion") == "success"
         )
@@ -225,6 +250,8 @@ def main(argv: list[str] | None = None) -> int:
         )
         if result["url"]:
             print(result["url"])
+        if result["suites"] == "not_run":
+            print(f"  note: {PATCH_VERDICT_JOB}; untested, not exact-SHA test evidence")
         for blocker in result["blockers"]:
             print(f"  - {blocker}")
     if args.software_only:

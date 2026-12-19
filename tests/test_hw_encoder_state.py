@@ -13,6 +13,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import cli
 import hw_encoder_state as hw
+import paths
 import streamer
 import media_tools
 
@@ -93,7 +94,8 @@ class StateTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)
             hw.record_failure(root / hw.STATE_NAME, KEY)
-            with mock.patch.object(streamer, "ROOT", root), \
+            with mock.patch.object(paths, "hls_cache_dir", return_value=root), \
+                 mock.patch.dict(sys.modules, {"streamer": None}), \
                  mock.patch.object(sys, "argv", ["smoothcast", "--reprobe-encoder"]):
                 self.assertEqual(cli.main(), 0)
             self.assertFalse((root / hw.STATE_NAME).exists())
@@ -152,6 +154,20 @@ class StartupBehaviourTests(unittest.TestCase):
             self.assertEqual([c.args[0] for c in wait.call_args_list], [15, 30])
             self.assertTrue(hw.is_known_bad(root / hw.STATE_NAME, KEY))
         self.assertFalse(session._vaapi_stalled)
+
+    def test_stall_on_an_arriving_upload_does_not_blame_the_gpu(self):
+        # #2347: an early cast reads a still-arriving upload over loopback; a
+        # starved input stalls any encoder, so VAAPI must stay enabled.
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            with mock.patch.object(streamer.growing_http, "input_for",
+                                   return_value="http://127.0.0.1:1/arriving"):
+                session, popen, wait, error = self.run_start(root, [False, True])
+            self.assertIsNone(error)
+            self.assertEqual([c.args[0] for c in wait.call_args_list], [15, 30])
+            self.assertIn("http://127.0.0.1:1/arriving", popen.call_args_list[0].args[0])
+            self.assertFalse(hw.is_known_bad(root / hw.STATE_NAME, KEY))
+        self.assertTrue(session.used_software_fallback)
 
     def test_software_failure_too_does_not_blame_the_gpu(self):
         with tempfile.TemporaryDirectory() as work:

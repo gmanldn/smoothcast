@@ -11,8 +11,9 @@ from types import SimpleNamespace
 import textwrap
 from unittest import mock
 
-from gui_source import main_window_methods
+from gui_source import main_window_methods, requires_gui_modules
 import screenshot as screenshot_module
+import settings
 
 
 CURRENT = str(Path("/films/playing.mkv"))
@@ -29,7 +30,7 @@ def make_window():
     jobs = []
     capture = mock.Mock(return_value=Path("/screens/active.png"))
     ns = {
-        "pathlib": pathlib,
+        "pathlib": pathlib, "settings": settings,
         "screenshot": SimpleNamespace(
             capture_frame=capture, owned_frame_time=screenshot_module.owned_frame_time,
             FramePositionError=screenshot_module.FramePositionError,
@@ -58,6 +59,7 @@ def make_window():
     w.queue_search = SimpleNamespace(get_text=lambda: "")
     w.np_title = mock.Mock()
     w._refresh_controls = mock.Mock()
+    w._select_queue_path = mock.Mock()
     w.toast = mock.Mock()
     w._rebuild_queue = mock.Mock()
     return w, jobs, capture
@@ -71,12 +73,13 @@ def run_capture(w, jobs):
     done(result)
 
 
+@requires_gui_modules("queue_selection.py")
 def test_selecting_other_queue_row_does_not_change_cast_or_screenshot_target():
     w, jobs, capture = make_window()
     playing = w.media
     original_state = w.session.state
-    # Rows carry their path as source_path; tooltips no longer expose it (#449).
-    row = SimpleNamespace(source_path=OTHER, get_tooltip_text=lambda: None)
+    # Recycled rows carry their path as QueueItem.path; tooltips no longer expose it (#449).
+    row = SimpleNamespace(path=OTHER, get_tooltip_text=lambda: None)
     w._on_queue_selected(None, row)
     assert w.selected_index == 1
     assert w.media is playing
@@ -94,6 +97,7 @@ def test_selecting_other_queue_row_does_not_change_cast_or_screenshot_target():
     assert w._rebuild_queue.call_count == 0
 
 
+@requires_gui_modules("queue_selection.py")
 def test_unknown_cast_position_does_not_silently_capture_first_frame():
     w, jobs, capture = make_window()
     w.tracker.value = lambda: None
@@ -104,6 +108,7 @@ def test_unknown_cast_position_does_not_silently_capture_first_frame():
     assert "position is unknown" in w.toast.call_args.args[0]
 
 
+@requires_gui_modules("queue_selection.py")
 def test_mismatched_cast_metadata_does_not_capture_selected_queue_film():
     w, jobs, capture = make_window()
     w.session.state.file = OTHER
@@ -113,6 +118,7 @@ def test_mismatched_cast_metadata_does_not_capture_selected_queue_film():
     assert "do not match" in w.toast.call_args.args[0]
 
 
+@requires_gui_modules("queue_selection.py")
 def test_external_tv_content_is_not_captured_from_stale_local_media():
     w, jobs, capture = make_window()
     w.session = None
@@ -123,6 +129,7 @@ def test_external_tv_content_is_not_captured_from_stale_local_media():
     assert "another application" in w.toast.call_args.args[0]
 
 
+@requires_gui_modules("queue_selection.py")
 def test_external_takeover_with_stale_session_cannot_capture_old_film():
     w, jobs, capture = make_window()
     # The former local session can persist while a different application
@@ -134,6 +141,7 @@ def test_external_takeover_with_stale_session_cannot_capture_old_film():
     assert "another application" in w.toast.call_args.args[0]
 
 
+@requires_gui_modules("queue_selection.py")
 def test_local_video_uses_decoder_timestamp_not_selected_queue_or_cast_clock():
     w, jobs, capture = make_window()
     w.session = None
@@ -145,6 +153,7 @@ def test_local_video_uses_decoder_timestamp_not_selected_queue_or_cast_clock():
     )
 
 
+@requires_gui_modules("queue_selection.py")
 def test_invalid_local_decoder_timestamp_never_falls_back_to_frame_zero():
     w, jobs, capture = make_window()
     w.session = None
@@ -156,6 +165,7 @@ def test_invalid_local_decoder_timestamp_never_falls_back_to_frame_zero():
     assert "local playback position is unknown" in w.toast.call_args.args[0]
 
 
+@requires_gui_modules("queue_selection.py")
 def test_invalid_local_decoder_can_use_same_film_scrubbed_still():
     w, jobs, capture = make_window()
     w.session = None
@@ -169,6 +179,7 @@ def test_invalid_local_decoder_can_use_same_film_scrubbed_still():
     )
 
 
+@requires_gui_modules("queue_selection.py")
 def test_unknown_cast_identity_is_fail_closed_without_attribute_error():
     w, jobs, capture = make_window()
     w.session = object()  # state not yet published
@@ -178,6 +189,7 @@ def test_unknown_cast_identity_is_fail_closed_without_attribute_error():
     assert "do not match" in w.toast.call_args.args[0]
 
 
+@requires_gui_modules("queue_selection.py")
 def test_preview_source_timestamp_is_used_and_unrelated_preview_rejected():
     w, jobs, capture = make_window()
     w.session = None
@@ -194,6 +206,7 @@ def test_preview_source_timestamp_is_used_and_unrelated_preview_rejected():
     assert "Select and preview" in w.toast.call_args.args[0]
 
 
+@requires_gui_modules("queue_selection.py")
 def test_screenshot_worker_failure_shows_recovery_copy_without_private_path():
     w, jobs, _capture = make_window()
     w._screenshot()

@@ -40,19 +40,23 @@ from __future__ import annotations
 
 import paths
 import argparse
+import re
 import hmac
 import ipaddress
 import json
 import os
 from pathlib import Path
 import secrets
+import socket
 import sys
 import threading
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 import cli_control
+from http_listener import ThreadingHTTPServer
+import store
 import command_trace
 import version
 
@@ -62,13 +66,14 @@ MIN_TOKEN_LENGTH = 16
 MAX_BODY = 64 * 1024
 REQUEST_TIMEOUT = 10.0
 MAX_FIELD = 4096
+_BAD_TEXT = re.compile(r"[\x00-\x1f\x7f]")  # NUL and other control characters
 _MODES = ("auto", "direct", "transcode")
 _QUALITIES = ("high", "balanced", "saver")
 _AUDIO = ("original", "dialogue", "night")
 _HTTP_FOR_EXIT = {cli_control.EXIT_USAGE: 400, cli_control.EXIT_UNREACHABLE: 503,
                   cli_control.EXIT_MEDIA: 422, cli_control.EXIT_FAILED: 502}
 _ERROR_NAMES = {400: "bad_request", 401: "unauthorized", 403: "forbidden",
-                404: "not_found", 405: "method_not_allowed", 413: "too_large",
+                404: "not_found", 408: "timeout", 405: "method_not_allowed", 413: "too_large",
                 422: "media", 502: "failed", 503: "unreachable", 500: "internal"}
 
 
@@ -126,9 +131,10 @@ def load_token(path: Path | None = None, *, create: bool = False) -> str:
         if not create:
             raise ControlApiError(f"no token: run 'smoothcast --control-api token' (expected {token_path})")
         token_path.parent.mkdir(parents=True, exist_ok=True)
-        fd = os.open(token_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w") as handle:
-            handle.write(secrets.token_urlsafe(32) + "\n")
+        try:
+            store.create_exclusive(token_path, (secrets.token_urlsafe(32) + "\n").encode("ascii"))
+        except FileExistsError:
+            pass  # another creator won the race; read its token below
     if os.name == "posix" and token_path.stat().st_mode & 0o077:
         raise ControlApiError(f"{token_path} must not be readable by others (chmod 600)")
     token = token_path.read_text(encoding="utf-8").strip()
@@ -158,8 +164,12 @@ def _text(body: dict, key: str, *, required: bool = False, max_len: int = MAX_FI
         if required:
             raise RequestError(400, f"missing field: {key}")
         return ""
-    if len(text) > max_len or "\x00" in text:
+    if len(text) > max_len or _BAD_TEXT.search(text):
         raise RequestError(400, f"invalid field: {key}")
+    try:
+        text.encode("utf-8")  # a lone surrogate would crash path/OS calls downstream (500)
+    except UnicodeEncodeError as exc:
+        raise RequestError(400, f"invalid field: {key}") from exc
     return text
 
 
@@ -201,7 +211,12 @@ def build_args(command: str, body: dict, roots: list[Path]) -> argparse.Namespac
         args["file"] = str(_check_media(_text(body, "file", required=True), roots, what="file"))
         subs = _text(body, "subs")
         args["subs"] = str(_check_media(subs, roots, what="subtitle file")) if subs else None
-        args["no_subs"] = bool(body.get("no_subs", False))
+        no_subs = body.get("no_subs")
+        if no_subs is None:
+            no_subs = False
+        if type(no_subs) is not bool:  # "false" or 0 must not silently mean true/false
+            raise RequestError(400, "no_subs must be true or false")
+        args["no_subs"] = no_subs
         args["mode"] = _choice(body, "mode", _MODES, "auto")
         args["quality"] = _choice(body, "quality", _QUALITIES, "balanced")
         args["audio"] = _choice(body, "audio", _AUDIO, "original")
@@ -223,6 +238,10 @@ class ControlServer(ThreadingHTTPServer):
         self.command_lock = threading.Lock()  # one receiver command at a time
 
 
+_LINGER_SECONDS = 0.25   # bounded: a refused request never holds a worker thread long
+_LINGER_BYTES = 256 * 1024
+
+
 class _Handler(BaseHTTPRequestHandler):
     server: ControlServer
     protocol_version = "HTTP/1.1"
@@ -231,7 +250,32 @@ class _Handler(BaseHTTPRequestHandler):
     sys_version = ""
 
     def log_message(self, format: str, *args: object) -> None:  # noqa: A002
-        sys.stderr.write(f"control-api {self.command} {self.path.split('?')[0]} {args[1] if len(args) > 1 else ''}\n")
+        # A request line over the stdlib limit is refused (414) before command/path are parsed.
+        command = getattr(self, "command", None) or "-"
+        path = (getattr(self, "path", None) or "-").split("?")[0]
+        sys.stderr.write(f"control-api {command} {path} {args[1] if len(args) > 1 else ''}\n")
+
+    def finish(self) -> None:
+        """Lingering close: a refused request may leave unread bytes behind.
+
+        Closing a socket with unread input makes macOS send a TCP reset that can
+        discard the reply already written (an overlong request line then looks
+        like a dropped connection). Send FIN, then drain a bounded amount.
+        """
+        super().finish()
+        if not self.close_connection:
+            return
+        try:
+            self.connection.shutdown(socket.SHUT_WR)
+            self.connection.settimeout(_LINGER_SECONDS)
+            drained = 0
+            while drained < _LINGER_BYTES:
+                chunk = self.connection.recv(65536)
+                if not chunk:
+                    break
+                drained += len(chunk)
+        except OSError:
+            pass  # peer already gone; nothing left to protect
 
     # -- plumbing ----------------------------------------------------------
     def _send(self, status: int, payload: dict) -> None:
@@ -259,18 +303,21 @@ class _Handler(BaseHTTPRequestHandler):
             supplied.strip().encode(), self.server.token.encode())
 
     def _body(self) -> dict:
-        try:
-            length = int(self.headers.get("Content-Length") or 0)
-        except ValueError as exc:
-            raise RequestError(400, "bad Content-Length") from exc
-        if length < 0:
+        raw_length = (self.headers.get("Content-Length") or "0").strip()
+        if not (raw_length.isascii() and raw_length.isdigit()):  # int() would accept "+5", "1_0", unicode digits
             raise RequestError(400, "bad Content-Length")
+        length = int(raw_length)
         if length > MAX_BODY:
             raise RequestError(413, f"body larger than {MAX_BODY} bytes")
-        raw = self.rfile.read(length) if length else b"{}"
+        try:
+            raw = self.rfile.read(length) if length else b"{}"
+        except TimeoutError as exc:  # slow/stalled client: clean 408, not a crashed handler
+            raise RequestError(408, "timed out reading request body") from exc
+        except OSError as exc:  # connection reset mid-body
+            raise RequestError(400, "could not read request body") from exc
         try:
             body = json.loads(raw.decode("utf-8") or "{}")
-        except (ValueError, UnicodeDecodeError) as exc:
+        except (ValueError, UnicodeDecodeError, RecursionError) as exc:
             raise RequestError(400, "body must be a JSON object") from exc
         if not isinstance(body, dict):
             raise RequestError(400, "body must be a JSON object")

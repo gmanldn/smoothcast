@@ -241,3 +241,32 @@ def test_each_encoder_start_generates_unreused_url_and_segment_template():
                 assert str(root / f"segment-{token}-%05d.ts") in ffmpeg_args
                 assert url in popen.call_args_list[-1].args[0]
             assert len(set(urls)) == 2
+
+
+def test_the_segment_file_is_closed_before_the_client_has_the_whole_body():
+    """Windows cannot delete an open file: the descriptor must be released before the last byte is sent."""
+    import time as _time
+    token = "e" * 32
+    with TemporaryDirectory() as directory:
+        root = Path(directory)
+        (root / f"segment-{token}-00000.ts").write_bytes(b"FRAME" * 10)
+        closed = []
+        real_close = server.os.close
+
+        def slow_close(fd):
+            _time.sleep(0.3)            # the old order sent the body first, so the client got ahead of this
+            real_close(fd)
+            closed.append(fd)
+
+        with mock.patch.object(server, "ROOT", root), mock.patch.object(server.os, "close", slow_close):
+            httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.H)
+            threading.Thread(target=httpd.serve_forever, daemon=True).start()
+            try:
+                conn = HTTPConnection("127.0.0.1", httpd.server_address[1], timeout=3)
+                conn.request("GET", f"/segment-{token}-00000.ts")
+                assert conn.getresponse().read() == b"FRAME" * 10
+                assert closed, "the client received the body while the server still held the file open"
+                conn.close()
+            finally:
+                httpd.shutdown()
+                httpd.server_close()

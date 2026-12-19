@@ -8,7 +8,7 @@ media and poll reads need the cookie only.
 from __future__ import annotations
 
 from collections import OrderedDict
-import guest_messages
+from ipaddress import IPv4Address
 import re
 import threading
 import time
@@ -16,8 +16,10 @@ from urllib.parse import parse_qs, urlsplit
 
 import portal_join
 import portal_media
+import portal_local_preview_http
 import portal_screen_page
 import portal_screens
+import portal_routing
 
 _SCREEN_ROUTE = re.compile(r"^/api/screens/([a-f0-9]{8})(?:/(poll|report|command))?$")
 _MEDIA_ROUTE = re.compile(r"^/api/media/([A-Za-z0-9_-]{1,64})$")
@@ -59,6 +61,8 @@ def attach(server) -> None:
     server.screens = portal_screens.ScreenRegistry(
         clock=server.clock, can_transcode=portal_media.can_transcode)
     server.media_paths = _PathCache(clock=server.clock)
+    server.local_renditions = portal_local_preview_http.Renditions()
+    server.local_progressive = portal_local_preview_http.Progressive()
 
 
 def _room_url(server) -> str:
@@ -69,17 +73,39 @@ def _room_url(server) -> str:
             url = getter()
         except Exception:  # noqa: BLE001 - a URL getter failure means no URL
             url = None
-        if isinstance(url, str) and url:
+        if portal_join.is_join_url(url):
             return url
     ip, port = server.server_address[:2]
     return f"http://{ip}:{port}/"
 
 
+def _invite_addresses(server) -> dict:
+    """Current shareable addresses; a loopback-only room cannot invite LAN guests."""
+    ip, port = server.server_address[:2]
+    direct = f"http://{ip}:{port}/"
+    url = _room_url(server)
+    try:
+        lan = not IPv4Address(ip).is_loopback and portal_join.is_room_url(direct)
+    except ValueError:
+        lan = False
+    # A real named entry is only established by LAN presence, never by Host input.
+    return {"url": url if lan or (url != direct and portal_join.is_join_url(url)) else None,
+            "direct_url": direct if lan else None}
+
+
 def route(handler, method: str, path: str) -> bool:
+    if path == "/join-info.json" and method == "GET":
+        handler._send(200, _invite_addresses(handler.server))
+        return True
     if path == "/join-qr.png" and method == "GET":
-        # The stable entry name when claimed, else the bound IPv4 endpoint; never a PIN.
+        # The QR and copy link must use the same snapshot. Never encode client input.
+        url = _room_url(handler.server)
+        expected = parse_qs(urlsplit(handler.path).query, keep_blank_values=True).get("url")
+        if expected is not None and expected != [url]:
+            handler._error(409, "Room address changed; refresh the invitation")
+            return True
         try:
-            png = portal_join.qr_png(_room_url(handler.server))
+            png = portal_join.qr_png(url)
         except (ValueError, ImportError):
             handler._error(503, "Room join QR unavailable on this network")
         else:
@@ -97,40 +123,53 @@ def route(handler, method: str, path: str) -> bool:
             handler._send(200, png, content_type="image/png")
         return True
     if path == "/screen" and method == "GET":
-        handler._send(200, portal_screen_page.screen_page(),
+        handler._send(200, portal_screen_page.screen_page(pin_required=handler.server.pin_required),
                       content_type="text/html; charset=utf-8")
         return True
     if path == "/api/screens" and method in {"GET", "POST"}:
         _guarded(handler, lambda: _list(handler) if method == "GET"
-                 else _register(handler), csrf=method == "POST")
+                 else _register(handler), method=method, path=path,
+                 csrf=method == "POST")
         return True
     match = _SCREEN_ROUTE.fullmatch(path)
     if match is not None:
         screen_id, verb = match.groups()
         if verb == "poll" and method == "GET":
-            _guarded(handler, lambda: _poll(handler, screen_id))
+            _guarded(handler, lambda: _poll(handler, screen_id), method=method, path=path)
         elif verb == "report" and method == "POST":
-            _guarded(handler, lambda: _report(handler, screen_id), csrf=True)
+            _guarded(handler, lambda: _report(handler, screen_id), method=method,
+                     path=path, csrf=True)
         elif verb == "command" and method == "POST":
-            _guarded(handler, lambda: _command(handler, screen_id), csrf=True)
+            _guarded(handler, lambda: _command(handler, screen_id), method=method,
+                     path=path, csrf=True)
+        elif verb is None and method == "GET":
+            _guarded(handler, lambda: _show(handler, screen_id), method=method, path=path)
         elif verb is None and method == "DELETE":
-            _guarded(handler, lambda: _remove(handler, screen_id), csrf=True)
+            _guarded(handler, lambda: _remove(handler, screen_id), method=method,
+                     path=path, csrf=True)
         else:
             handler._error(405, "Method not allowed")
         return True
     match = _MEDIA_ROUTE.fullmatch(path)
     if match is not None and method in {"GET", "HEAD"}:
-        _guarded(handler, lambda: _media(handler, match.group(1), method == "HEAD"))
+        _guarded(handler, lambda: _media(handler, match.group(1), method == "HEAD"),
+                 method=method, path=path)
         return True
     return False
 
 
-def _guarded(handler, action, *, csrf: bool = False) -> None:
-    if not handler._authenticated(csrf=csrf):
-        status = 403 if csrf else 401
-        message = (guest_messages.SESSION_ENDED if csrf
-                   else "Enter the PIN shown in SmoothCast")
-        return handler._error(status, message)
+def _guarded(handler, action, *, method: str, path: str, csrf: bool = False) -> None:
+    # Authorize through the central capability check (#702, #2888); HEAD is the
+    # read of the same resource, so it carries the GET capability.
+    policy = portal_routing.match(method, path)
+    if policy is None or policy.auth:
+        csrf = policy.csrf if policy is not None else csrf
+        if not handler._authorized(path, "GET" if method == "HEAD" else method, csrf=csrf):
+            return
+    if policy is not None:
+        # POST is throttled by do_POST; GET and DELETE arrive here first.
+        if method != "POST" and policy.throttle and handler._throttle(policy.throttle):
+            return
     try:
         action()
     except portal_screens.ScreenError as exc:
@@ -224,7 +263,7 @@ def _queue_rows(handler) -> list[dict]:
             and isinstance(row.get("id"), str)] if isinstance(rows, list) else []
 
 
-def _resolve(handler, item: str, *, allow_cached: bool = True) -> dict:
+def _resolve(handler, item: str, *, allow_cached: bool = True, cache_result: bool = True) -> dict:
     """Ask the GTK owner for a queue item's path; validate it before use."""
     if allow_cached:
         cached = handler.server.media_paths.get(item)
@@ -235,7 +274,8 @@ def _resolve(handler, item: str, *, allow_cached: bool = True) -> dict:
     if (not isinstance(info, dict) or not isinstance(info.get("path"), str)
             or not info["path"]):
         raise portal_media.MediaError(404, "That item is no longer in the queue")
-    handler.server.media_paths.put(item, info)
+    if cache_result:
+        handler.server.media_paths.put(item, info)
     return info
 
 
@@ -312,6 +352,15 @@ def _command(handler, screen_id: str) -> None:
     handler._send(202, receipt)
 
 
+def _show(handler, screen_id: str) -> None:
+    """One screen's public state (the same row ``GET /api/screens`` lists)."""
+    for row in handler.server.screens.snapshot():
+        if row.get("id") == screen_id:
+            handler._send(200, {"ok": True, "screen": row})
+            return
+    raise portal_screens.ScreenError(404, "That screen is no longer registered")
+
+
 def _remove(handler, screen_id: str) -> None:
     if not handler.server.screens.remove(screen_id, _key(handler)):
         raise portal_screens.ScreenError(404, "That screen is no longer registered")
@@ -319,10 +368,16 @@ def _remove(handler, screen_id: str) -> None:
 
 
 def _media(handler, item: str, head: bool) -> None:
-    info = _resolve(handler, item)
+    try:
+        query = parse_qs(urlsplit(handler.path).query, keep_blank_values=True, max_num_fields=8)
+    except ValueError:
+        raise portal_media.MediaError(400, "Invalid media request") from None
+    local = "preview" in query
+    if not local and set(query) & {"prepare", "rendition", "generation", "retry"}:
+        raise portal_media.MediaError(400, "Local preview flag required")
+    info = _resolve(handler, item, allow_cached=not local, cache_result=not local)
     path = info["path"]
     suffix = portal_media.safe_suffix(path)
-    query = _query(handler)
     mode = (query.get("mode") or [""])[0]
     start = 0.0
     try:
@@ -350,6 +405,9 @@ def _media(handler, item: str, head: bool) -> None:
     # short request timeout used for ordinary API calls.
     handler.connection.settimeout(_STREAM_TIMEOUT)
     handler.close_connection = True
+    if local:
+        portal_local_preview_http.serve(handler, info, query, head=head, write_headers=write_headers)
+        return
     with portal_media.stream_slot():
         if mode == "transcode":
             mime = "video/mp4" if kind == "video" else "audio/mp4"

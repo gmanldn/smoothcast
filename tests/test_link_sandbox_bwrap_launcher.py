@@ -111,3 +111,45 @@ def test_no_residual_proxy_socket_or_processes_after_a_run(tmp_path):
     before = set(glob.glob("/tmp/smoothcast-egress-*"))
     assert run_launcher(tmp_path, "pass").returncode == 0
     assert set(glob.glob("/tmp/smoothcast-egress-*")) == before
+
+
+def test_installed_venv_youtube_console_script_imports_without_exposing_home(tmp_path, monkeypatch):
+    import os
+    import venv
+
+    available(tmp_path)
+    home = tmp_path / "home"
+    home.mkdir()
+    prefix = home / "installation" / ".venv"
+    venv.EnvBuilder(with_pip=False).create(prefix)
+    python = prefix / "bin" / "python"
+    library = Path(subprocess.check_output(
+        [str(python), "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"],
+        text=True, timeout=10).strip())
+    package = library / "fixture_youtube.py"
+    package.write_text("MARKER = 'loaded from installed venv'\n", encoding="utf-8")
+    (home / "private-canary").write_text("not visible", encoding="utf-8")
+    tool = prefix / "bin" / "yt-dlp"
+    tool.write_text(
+        f"#!{python}\n"
+        "import fixture_youtube, json, pathlib\n"
+        "try:\n"
+        "    with open(fixture_youtube.__file__, 'a') as f: f.write('bad')\n"
+        "    writable = True\n"
+        "except OSError:\n"
+        "    writable = False\n"
+        "print(json.dumps({'marker': fixture_youtube.MARKER, "
+        "'home_visible': (pathlib.Path.home() / 'private-canary').exists(), "
+        "'writable': writable}))\n",
+        encoding="utf-8")
+    tool.chmod(0o700)
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    done = subprocess.run([str(python), str(LAUNCHER), str(tool), "--version"],
+                          cwd=staging, capture_output=True, text=True, timeout=60,
+                          env={**os.environ, "PYTHONPATH": ""})
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout) == {
+        "marker": "loaded from installed venv", "home_visible": False, "writable": False}
+    assert package.read_text(encoding="utf-8") == "MARKER = 'loaded from installed venv'\n"

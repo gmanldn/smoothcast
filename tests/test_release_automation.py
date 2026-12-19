@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import shutil
 import tempfile
 import unittest
 
@@ -18,6 +19,25 @@ VERSION = "MAJOR = 1\nMINOR = 0\nPATCH = {}\n"
 ENV = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
        "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid",
        "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull}
+
+
+
+def _bash_works() -> bool:
+    """True only if bash really runs: Windows runners ship a WSL stub that cannot."""
+    exe = shutil.which("bash")
+    if not exe:
+        return False
+    try:
+        # Probe the bare name the code under test spawns: CreateProcess resolves it to the
+        # System32 WSL stub even when shutil.which finds Git's bash first.
+        done = subprocess.run(["bash", "-c", "echo ok; git --version >/dev/null"], capture_output=True,
+                              timeout=20)
+        return done.returncode == 0 and done.stdout.strip() == b"ok"
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+NO_BASH = not _bash_works()
 
 
 class Repo:
@@ -143,7 +163,7 @@ class BumpTests(unittest.TestCase):
             self.assertIn("PATCH = 10", path.read_text())
 
     def test_bumped_real_file_round_trips_through_the_release_tooling(self):
-        text, version = bv.bump((ROOT / "src" / "version.py").read_text("utf-8"))
+        text, version = bv.bump(ROOT.joinpath("src", "version.py").read_text("utf-8"))
         self.assertEqual("v" + version, pr.label(pr.parse_version(text)))
 
 
@@ -208,6 +228,7 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("scripts/ci/guard_branch.py", config)
 
 
+@unittest.skipIf(NO_BASH, "requires a working Bash")
 class MainSyncRecoveryTests(unittest.TestCase):
     """Exercise the actual main-sync shell against disposable local Git repos.
 
@@ -269,6 +290,7 @@ class MainSyncRecoveryTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
         self.assertEqual(self.remote_sha("develop"), tip)
 
+    @unittest.skipIf(NO_BASH, "requires a working Bash")
     def test_divergent_main_is_merged_without_erasing_develop_changes(self):
         self.source.git("checkout", "-q", "-b", "develop")
         previous = self.source.commit({"develop.txt": "unreleased"}, "unreleased")

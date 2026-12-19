@@ -51,6 +51,6 @@ def sync_percent(scale, gtk, value: float | None) -> None:
 def _finite(value: float | None) -> float:
     try:
         number = float(value or 0.0)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return 0.0
     return number if math.isfinite(number) else 0.0

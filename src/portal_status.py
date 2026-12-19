@@ -1,11 +1,12 @@
 """GTK-free publication of detached room status for HTTP readers."""
 from __future__ import annotations
 
-from copy import deepcopy
 from dataclasses import dataclass
 import threading
 import time
 from typing import Callable
+
+from status_clone import detach as _detach
 
 
 @dataclass(frozen=True)
@@ -26,6 +27,8 @@ class PublishedStatus:
     def __init__(self, *, clock: Callable[[], float] = time.monotonic) -> None:
         self._clock = clock
         self._lock = threading.Lock()
+        # #4000: room event streams wait here so a new revision is pushed at once.
+        self._changed = threading.Condition(self._lock)
         self._version = 0
         self._current: _Published | None = None
 
@@ -40,7 +43,7 @@ class PublishedStatus:
                 return current.version
 
         # Prepare potentially large snapshots without holding up readers.
-        detached = deepcopy(state)
+        detached = _detach(state)
         with self._lock:
             current = self._current
             if current is not None and current.state == state:
@@ -51,6 +54,7 @@ class PublishedStatus:
             self._version += 1
             current = _Published(self._version, self._clock(), detached)
             self._current = current
+            self._changed.notify_all()
             return current.version
 
     def peek(self) -> tuple[int, dict] | None:
@@ -59,12 +63,19 @@ class PublishedStatus:
             current = self._current
         return None if current is None else (current.version, current.state)
 
+    def wait_newer(self, version: int, timeout: float) -> int:
+        """Block until a revision newer than ``version`` is published, or ``timeout``
+        elapses; returns the current revision. Heartbeat republishes do not wake."""
+        with self._changed:
+            self._changed.wait_for(lambda: self._version != version, timeout=max(0.0, timeout))
+            return self._version
+
     def read(self) -> dict | None:
         with self._lock:
             current = self._current
         if current is None:
             return None
-        result = deepcopy(current.state)
+        result = _detach(current.state)
         result["snapshot_version"] = current.version
         result["snapshot_age_ms"] = max(0, int((self._clock() - current.at) * 1000))
         return result

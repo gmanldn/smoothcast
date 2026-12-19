@@ -243,3 +243,17 @@ def test_notifier_serialises_concurrent_duplicate_failures():
         assert first_read.wait(2)
         second = pool.submit(notifier.allow, failure)
         assert [first.result(timeout=3), second.result(timeout=3)] == [True, False]
+
+
+def test_detail_names_the_raising_site_without_a_path():
+    # #2393: a repeating portal fault must be locatable from the private log.
+    def spread_a_string():
+        return {**"not a mapping"}
+
+    try:
+        spread_a_string()
+    except TypeError as exc:
+        detail = fb.describe(exc).detail
+    assert "TypeError" in detail
+    assert "test_failure_boundary.py:" in detail and "spread_a_string" in detail
+    assert "/" not in detail.split("@", 1)[1]

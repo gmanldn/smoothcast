@@ -3,12 +3,14 @@ from __future__ import annotations
 
 from http.client import HTTPConnection
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
 import tempfile
 import unittest
 from dataclasses import replace
+from types import SimpleNamespace
 from unittest import mock
 
 import dlna
@@ -145,6 +147,25 @@ class DlnaCapabilityTests(unittest.TestCase):
             with self.assertRaisesRegex(dlna.DlnaError, "no supported MP4 or MPEG-TS"):
                 dlna.negotiate_media_type(renderer)
 
+    def test_port_and_format_faults_carry_catalogue_codes(self):
+        with self.assertRaises(dlna.DlnaError) as caught:
+            dlna._url("http://192.168.12.25:99999/desc.xml")
+        self.assertEqual(getattr(caught.exception, "code", None), "dlna.port_invalid")
+        renderer = dlna.parse_renderer(DESCRIPTION, LOCATION, "192.168.12.25")
+        with mock.patch.object(dlna, "advertised_http_formats", return_value={"video/webm"}):
+            with self.assertRaises(dlna.DlnaError) as caught:
+                dlna.negotiate_media_type(renderer)
+        self.assertEqual(getattr(caught.exception, "code", None), "dlna.format_unsupported")
+
+    def test_unsupported_media_type_carries_catalogue_code(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            media = Path(tmp) / "clip.mp4"
+            media.write_bytes(b"x")
+            with self.assertRaises(dlna.DlnaError) as caught:
+                dlna.ProgressiveFileServer(media, receiver_ip="192.168.12.25",
+                                           media_type="video/webm")
+            self.assertEqual(getattr(caught.exception, "code", None), "dlna.media_unsupported")
+
     def test_mixed_sink_entries_choose_compatible_http_video_in_every_order(self):
         from dataclasses import replace
         from itertools import permutations
@@ -236,6 +257,29 @@ class DlnaDiscoveryTests(unittest.TestCase):
         with self.assertRaisesRegex(dlna.DlnaError, "private LAN HTTP"):
             dlna.parse_renderer(malicious, LOCATION, "192.168.12.25")
 
+    def test_receiver_description_faults_carry_catalogue_codes(self):
+        cases = (
+            (DESCRIPTION.replace(b"/upnp/control/av", b"http://192.168.12.99/x"),
+             "dlna.renderer_untrusted", "private LAN HTTP"),
+            (b"<not-xml", "dlna.description_invalid", "Invalid DLNA receiver XML"),
+            (DESCRIPTION.replace(b"MediaRenderer:1", b"MediaServer:1"),
+             "dlna.not_renderer", "not a UPnP MediaRenderer"),
+            (DESCRIPTION.replace(b"AVTransport:1", b"AVTransportX:1"),
+             "dlna.no_transport", "no AVTransport service"),
+        )
+        for xml, code, message in cases:
+            with self.assertRaises(dlna.DlnaError) as caught:
+                dlna.parse_renderer(xml, LOCATION, "192.168.12.25")
+            self.assertIn(message, str(caught.exception))
+            self.assertEqual(getattr(caught.exception, "code", None), code)
+
+    def test_renderer_url_faults_carry_catalogue_codes(self):
+        for url, code in (("http://[", "dlna.renderer_malformed"),
+                          ("http://192.168.12.9:1400/desc.xml", "dlna.renderer_untrusted")):
+            with self.assertRaises(dlna.DlnaError) as caught:
+                dlna._url(url, expected_host="192.168.12.25")
+            self.assertEqual(getattr(caught.exception, "code", None), code)
+
     def test_urlbase_same_host_different_port_and_relative_controls(self):
         location = "http://192.168.12.25:1400/devices/desc.xml"
         base = b"http://192.168.12.25:1520/upnp/root/"
@@ -282,6 +326,14 @@ class DlnaDiscoveryTests(unittest.TestCase):
         self.assertEqual(dlna._seconds("NaN"), 0)
         self.assertEqual(dlna._clock(3725.8), "01:02:05")
         self.assertEqual(dlna._clock(-5), "00:00:00")
+
+    def test_non_finite_times_never_escape(self):
+        # A renderer-supplied "inf" must not become a playhead; seeking to a
+        # non-finite target must not raise out of the command path.
+        self.assertEqual(dlna._seconds("00:00:inf"), 0)
+        self.assertEqual(dlna._seconds("0:0:1e999"), 0)
+        self.assertEqual(dlna._clock(float("nan")), "00:00:00")
+        self.assertEqual(dlna._clock(float("inf")), "00:00:00")
 
 
 class DlnaSOAPTests(unittest.TestCase):
@@ -372,6 +424,17 @@ class DlnaSOAPTests(unittest.TestCase):
         self.assertIn(b"SetAVTransportURI", args.kwargs["body"])
         self.assertIn(b"A &amp;amp; &amp;lt;B&amp;gt;", args.kwargs["body"])
         self.assertIn("AVTransport:1#SetAVTransportURI", args.kwargs["headers"]["SOAPACTION"])
+
+    def test_set_uri_hostile_titles_still_send_well_formed_xml(self):
+        envelope = b"<s:Envelope xmlns:s='urn:test'><s:Body /></s:Envelope>"
+        for title in ("a\udcffb", "a\x00b\x01c", "x\r\ny", "t" * (1 << 20)):
+            connection = mock.MagicMock()
+            connection.getresponse.return_value = self._reply(envelope)
+            with mock.patch.object(dlna, "HTTPConnection", return_value=connection):
+                dlna.set_uri(self.renderer, "http://192.168.12.2:9000/media/token", title)
+            body = connection.request.call_args.kwargs["body"]
+            root = dlna.ET.fromstring(body)  # raises on NUL / control characters
+            self.assertIsNotNone(root)
 
     def test_set_uri_advertises_the_selected_mpeg_ts_mime(self):
         conn = mock.MagicMock()
@@ -523,6 +586,15 @@ class DlnaRangeServerTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(body, b"")
 
+    def test_server_loop_is_owned_and_cancelled_on_close(self):
+        thread = self.server.thread
+        scope = self.server._server_scope
+        self.assertTrue(thread.is_alive())
+        self.assertFalse(scope.cancelled)
+        self.server.close()
+        self.assertTrue(scope.cancelled)
+        self.assertFalse(thread.is_alive())
+
     def test_mpeg_ts_response_advertises_negotiated_content_type(self):
         server = dlna.ProgressiveFileServer(
             self.path, receiver_ip="192.168.12.25", media_type=dlna.MPEG_TS_MEDIA_TYPE,
@@ -572,6 +644,29 @@ class DlnaRangeServerTests(unittest.TestCase):
         self.assertEqual(body, b"")
         # A malformed client must not kill the server's accept loop.
         self.assertEqual(self._request("GET", path)[0], 200)
+
+    def test_the_media_file_is_released_before_the_last_bytes_are_sent(self):
+        # Windows refuses to delete a file a handler still holds open, and a client that
+        # has the whole body may do exactly that at once (WinError 32 in tearDown).
+        import socketserver
+        opened, states = [], []
+        real_open, real_write = Path.open, socketserver._SocketWriter.write
+
+        def tracking_open(path, *args, **kwargs):
+            handle = real_open(path, *args, **kwargs)
+            if path == self.path:
+                opened.append(handle)
+            return handle
+
+        def tracking_write(writer, data):
+            if len(data) == len(self.data) and opened:
+                states.append(opened[-1].closed)
+            return real_write(writer, data)
+
+        with mock.patch.object(Path, "open", tracking_open), \
+                mock.patch.object(socketserver._SocketWriter, "write", tracking_write):
+            self.assertEqual(self._request("GET", "/media/" + self.server.token)[0], 200)
+        self.assertEqual(states, [True])
 
     def test_receiver_routed_binding_is_exact_and_never_wildcard(self):
         # No NIC or TV required: assert the actual socket bind arguments.
@@ -650,6 +745,38 @@ class DlnaPrepareTests(unittest.TestCase):
             args = run.call_args.args[0]
             self.assertEqual(args[args.index("-f") + 1], "mpegts")
             self.assertNotIn("-movflags", args)
+
+    def test_he_aac_audio_is_reencoded_not_copied_to_the_renderer(self):
+        """HE-AAC reports codec aac; copying it leaves TVs silent (#2253)."""
+        def run(profile):
+            with tempfile.TemporaryDirectory() as dirname:
+                source = Path(dirname) / "episode.mkv"
+                source.write_bytes(b"mock film")
+                media = streamer.MediaInfo(
+                    path=source, vcodec="hevc", acodec="aac", acodec_profile=profile,
+                    pix_fmt="yuv420p", width=1280, height=720, fps=24, duration=5,
+                    audio_streams=[streamer.AudioTrack(
+                        index=0, codec="aac", channels=2, layout="stereo", profile=profile)],
+                )
+                target = Path(dirname) / "prepared.mp4"
+
+                def make_file(args, **kwargs):
+                    Path(args[-1]).write_bytes(b"mock mp4")
+                    proc = mock.MagicMock()
+                    proc.poll.return_value = 0
+                    proc.returncode = 0
+                    return proc
+
+                with mock.patch.object(dlna.subprocess, "Popen", side_effect=make_file) as ffmpeg:
+                    dlna.prepare_mp4(media, target, audio_track=0)
+                return ffmpeg.call_args.args[0]
+
+        for profile in ("HE-AAC", "HE-AACv2", "xHE-AAC"):
+            args = run(profile)
+            self.assertEqual(args[args.index("-c:a") + 1], "aac", profile)
+            self.assertEqual(args[args.index("-ac") + 1], "2", profile)
+        for profile in ("LC", ""):
+            self.assertEqual(run(profile)[run(profile).index("-c:a") + 1], "copy", profile)
 
     def test_selected_dts_is_encoded_without_needlessly_reencoding_h264(self):
         with tempfile.TemporaryDirectory() as dirname:
@@ -798,6 +925,35 @@ class DlnaPrepareTests(unittest.TestCase):
             process.terminate.assert_called_once()
             self.assertFalse(output.exists())
 
+    def test_preparation_faults_carry_catalogue_codes(self):
+        with tempfile.TemporaryDirectory() as dirname:
+            root = Path(dirname)
+            source = root / "film.mkv"
+            source.write_bytes(b"fake video")
+            output = root / "prepared" / "out.mp4"
+            media = streamer.MediaInfo(
+                path=source, vcodec="h264", acodec="aac", pix_fmt="yuv420p",
+                width=1280, height=720, fps=24, duration=85,
+            )
+            with self.assertRaises(dlna.DlnaError) as caught:
+                dlna.prepare_mp4(media, output, muxer="mkv")
+            self.assertEqual(getattr(caught.exception, "code", None), "dlna.output_unsupported")
+
+            gone = replace(media, path=root / "gone.mkv")
+            with self.assertRaises(dlna.DlnaError) as caught:
+                dlna.prepare_mp4(gone, output)
+            self.assertEqual(getattr(caught.exception, "code", None), "media.unavailable")
+
+            with self.assertRaises(dlna.DlnaError) as caught:
+                dlna.prepare_mp4(media, output, subtitle_file=root / "missing.srt")
+            self.assertEqual(getattr(caught.exception, "code", None), "subtitle.unavailable")
+
+            with mock.patch.object(dlna.shutil, "disk_usage",
+                                   return_value=SimpleNamespace(free=0)):
+                with self.assertRaises(dlna.DlnaError) as caught:
+                    dlna.prepare_mp4(media, output)
+            self.assertEqual(getattr(caught.exception, "code", None), "media.disk_full")
+
 
 class DlnaSessionStartTests(unittest.TestCase):
     def _renderer(self):
@@ -829,6 +985,173 @@ class DlnaSessionStartTests(unittest.TestCase):
         self.assertFalse(session._owns_renderer)
         self.assertIsNone(session.tmp)
         self.assertIsNone(session.state)
+
+
+class DlnaPreparedReuseTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.cache = self.root / "cache"
+        self.source = self.root / "film.mkv"
+        self.source.write_bytes(b"source bytes")
+        self.media = streamer.MediaInfo(
+            path=self.source, vcodec="hevc", acodec="dts",
+            width=1280, height=720, fps=24, duration=30)
+        cache_patch = mock.patch.object(dlna, "prepared_cache_root", return_value=self.cache)
+        cache_patch.start()
+        self.addCleanup(cache_patch.stop)
+        self.built = []
+
+        def fake(media, output, **options):
+            self.built.append(Path(output))
+            Path(output).write_bytes(b"prepared output")
+            return Path(output)
+
+        prepare_patch = mock.patch.object(dlna, "prepare_mp4", side_effect=fake)
+        prepare_patch.start()
+        self.addCleanup(prepare_patch.stop)
+
+    def build(self, **overrides):
+        options = {"suffix": ".mp4", "scratch_dir": self.root / "scratch", "muxer": "mp4",
+                   "subtitle_file": None, "embedded_subtitle_index": None, "audio_track": 0,
+                   "subtitle_delay_ms": 0, "audio_delay_ms": 0, "audio_profile": "original",
+                   "aspect_mode": "original", "cancel": None, "scratch_lease_fd": None}
+        options.update(overrides)
+        return dlna.prepared_or_build(self.media, **options)
+
+    def published(self):
+        return [p for p in self.cache.iterdir() if ".staging" not in p.name]
+
+    def test_failed_publish_keeps_the_built_file(self):
+        with mock.patch.object(dlna.store, "_replace", side_effect=OSError("denied")):
+            result = self.build()
+        self.assertTrue(Path(result).is_file())
+        self.assertEqual(Path(result).read_bytes(), b"prepared output")
+        self.assertEqual(self.published(), [])
+
+    def test_replay_reuses_a_completed_preparation(self):
+        first = self.build()
+        second = self.build()
+        self.assertEqual(first, second)
+        self.assertEqual(len(self.built), 1)
+        self.assertTrue(Path(first).is_file())
+
+    def test_changed_track_forces_a_fresh_preparation(self):
+        first = self.build(audio_track=0)
+        second = self.build(audio_track=1)
+        self.assertNotEqual(first, second)
+        self.assertEqual(len(self.built), 2)
+
+    def test_changed_container_and_aspect_are_distinct_entries(self):
+        mp4 = self.build()
+        playlist = self.build(suffix=".ts", muxer="mpegts")
+        stretched = self.build(aspect_mode="16:9")
+        self.assertEqual(len({mp4, playlist, stretched}), 3)
+        self.assertEqual(len(self.built), 3)
+
+    def test_video_policy_flags_change_the_cache_key(self):
+        with mock.patch.object(dlna.video_policy, "load_flags", return_value=(False, False)):
+            plain = self.build()
+        with mock.patch.object(dlna.video_policy, "load_flags", return_value=(True, False)):
+            cropped = self.build()
+        with mock.patch.object(dlna.video_policy, "load_flags", return_value=(False, True)):
+            deinterlaced = self.build()
+        self.assertEqual(len({plain, cropped, deinterlaced}), 3)
+        self.assertEqual(len(self.built), 3)
+
+    def test_failed_preparation_never_publishes_a_partial_file(self):
+        def boom(media, output, **options):
+            Path(output).write_bytes(b"partial")
+            raise dlna.DlnaError("ffmpeg failed")
+
+        with mock.patch.object(dlna, "prepare_mp4", side_effect=boom):
+            with self.assertRaises(dlna.DlnaError):
+                self.build()
+        # Only the never-served staging leftover remains, if anything.
+        self.assertEqual(self.published(), [])
+        # A later successful preparation publishes the complete output.
+        target = self.build()
+        self.assertEqual(Path(target).read_bytes(), b"prepared output")
+
+    def test_cache_is_bounded_by_entry_count(self):
+        with mock.patch.object(dlna, "MAX_PREPARED_CACHE_ENTRIES", 2):
+            newest = [self.build(audio_track=index) for index in range(4)][-1]
+        remaining = self.published()
+        self.assertEqual(len(remaining), 2)
+        self.assertIn(Path(newest), remaining)
+
+    def test_cache_byte_bound_follows_the_configured_cap(self):
+        mb = 1024 * 1024
+        with mock.patch.object(dlna.cache_policy, "configured_cap_mb", return_value=2):
+            self.assertEqual(dlna.prepared_cache_byte_cap(), 2 * mb)
+        with mock.patch.object(dlna.cache_policy, "configured_cap_mb", return_value=0):
+            self.assertEqual(dlna.prepared_cache_byte_cap(), dlna.MAX_PREPARED_CACHE_BYTES)
+        with mock.patch.object(dlna.cache_policy, "configured_cap_mb", return_value=10**6):
+            self.assertEqual(dlna.prepared_cache_byte_cap(), dlna.MAX_PREPARED_CACHE_BYTES)
+
+    def test_prune_respects_a_small_configured_cap(self):
+        root = self.cache
+        root.mkdir(parents=True, exist_ok=True)
+        mb = 1024 * 1024
+        old, new = root / ("a" * 8 + ".mp4"), root / ("b" * 8 + ".mp4")
+        for index, path in enumerate((old, new)):
+            path.write_bytes(b"x" * mb)
+            os.utime(path, (1000 + index, 1000 + index))
+        with mock.patch.object(dlna.cache_policy, "configured_cap_mb", return_value=1):
+            dlna.prune_prepared_cache(root, keep=new)
+        self.assertFalse(old.exists())
+        self.assertTrue(new.exists())
+
+
+class DlnaSessionReplayTests(unittest.TestCase):
+    def test_immediate_replay_reuses_one_preparation(self):
+        with tempfile.TemporaryDirectory() as dirname:
+            base = Path(dirname)
+            source = base / "film.mkv"
+            source.write_bytes(b"source bytes")
+            media = streamer.MediaInfo(
+                path=source, vcodec="hevc", acodec="dts",
+                width=1280, height=720, fps=24, duration=30)
+            renderer = dlna.Renderer(
+                name="TV", host="192.168.12.25", location=LOCATION,
+                transport_url="http://192.168.12.25/upnp/control/av",
+                transport_service="urn:schemas-upnp-org:service:AVTransport:1")
+
+            class FakeServer:
+                def __init__(self, path, **_kwargs):
+                    self.path = Path(path)
+
+                def url(self, _local_ip):
+                    return "http://192.168.12.2/media/token"
+
+                def close(self):
+                    pass
+
+            built = []
+
+            def fake(media, output, **options):
+                built.append(Path(output))
+                Path(output).write_bytes(b"prepared output")
+                return Path(output)
+
+            session = dlna.Session()
+            with mock.patch.object(dlna, "prepared_cache_root", return_value=base / "cache"), \
+                 mock.patch.object(dlna, "prepare_mp4", side_effect=fake), \
+                 mock.patch.object(dlna, "ProgressiveFileServer", FakeServer), \
+                 mock.patch.object(dlna, "set_uri"), \
+                 mock.patch.object(dlna, "play"), \
+                 mock.patch.object(dlna, "stop"):
+                session.start(media, renderer=renderer, local_ip="192.168.12.2",
+                              offset=0.0, title="Film")
+                served_first = session.http.path
+                session.stop(renderer.key)
+                session.start(media, renderer=renderer, local_ip="192.168.12.2",
+                              offset=0.0, title="Film")
+                served_second = session.http.path
+                session.stop(renderer.key)
+            self.assertEqual(len(built), 1)
+            self.assertEqual(served_first, served_second)
 
 
 if __name__ == "__main__":

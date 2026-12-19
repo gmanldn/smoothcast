@@ -17,9 +17,12 @@ CONFIG_KEY = "device_presets"
 
 
 def _number(value) -> float | None:
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    return float(value)
+    try:  # ints beyond the float range (JSON allows them) raise OverflowError
+        return float(value) if math.isfinite(value) else None
+    except OverflowError:
+        return None
 
 
 def clean(raw) -> dict:

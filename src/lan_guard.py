@@ -6,23 +6,18 @@ listener answers to, so every HTTP listener can refuse the rest of the world.
 """
 from __future__ import annotations
 
-import ipaddress
+import egress
 
 ENTRY_NAME = "smoothcast.local"
 
 
 def is_lan_address(value: object) -> bool:
-    """True for loopback, link-local and private (RFC 1918 / ULA) addresses."""
-    if not isinstance(value, str):
-        return False
-    text = value.split("%", 1)[0]  # drop an IPv6 zone id
-    try:
-        address = ipaddress.ip_address(text)
-    except ValueError:
-        return False
-    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
-        address = address.ipv4_mapped
-    return bool(address.is_loopback or address.is_link_local or address.is_private)
+    """True for loopback, link-local and private (RFC 1918 / ULA) addresses.
+
+    Delegates to the one shared predicate in ``egress``: cloud metadata and
+    NAT64/6to4/Teredo wrapper addresses are never LAN.
+    """
+    return egress.is_lan_address(value)
 
 
 def allowed_hosts(bind_ips: list[str], port: int, names: list[str] | tuple[str, ...] = ()) -> set[str]:

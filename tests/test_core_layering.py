@@ -6,7 +6,6 @@ importing any other ``src`` module is an upward import. Today's violations are f
 """
 from __future__ import annotations
 
-from pathlib import Path
 
 from test_core_purity import CORE, SRC, _imports
 

@@ -34,14 +34,16 @@ def test_evicted_downloads_marked_and_range_resume_matches_sha():
     assert m["a"]["state"] == "ready" and m["b"]["state"] == "needs_redownload"
     data = bytes(range(256)) * 400
     part = data[:30000]
-    hdr = orl.range_header(len(part), len(data)); assert hdr == "bytes=30000-"
+    hdr = orl.range_header(len(part), len(data))
+    assert hdr == "bytes=30000-"
     start = int(hdr.split("=")[1].rstrip("-"))
     assert hashlib.sha256(part + data[start:]).hexdigest() == hashlib.sha256(data).hexdigest()
     assert orl.range_header(len(data), len(data)) is None
 
 
 def test_token_expires_and_is_bound_to_session_and_item():
-    k = b"s" * 32; t = orl.sign(k, "qh:1", "sess", 1000)
+    k = b"s" * 32
+    t = orl.sign(k, "qh:1", "sess", 1000)
     assert orl.verify(k, t, "qh:1", "sess", 1000 + orl.TOKEN_TTL_S)
     assert not orl.verify(k, t, "qh:1", "sess", 1000 + orl.TOKEN_TTL_S + 1)
     assert not orl.verify(k, t, "qh:2", "sess", 1001) and not orl.verify(k, t, "qh:1", "other", 1001)

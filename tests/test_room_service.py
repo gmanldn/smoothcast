@@ -62,6 +62,36 @@ def test_live_room_queue_facade_shares_desktop_store_and_hides_paths():
     assert stale["reason"] == "stale_revision" and paths[0] == "/private/two.mkv"
 
 
+def test_live_room_queue_snapshot_survives_non_utf8_filename():
+    """A surrogateescape'd filename must not crash the snapshot (#2691)."""
+    queue = room_events.QueueStore(["/music/\udcff.mp3", "/music/ok.mp3"])
+    room = svc.RoomService(queue_store=queue)
+    items = room.snapshot()["queue"]["items"]
+    assert len({item["item"] for item in items}) == 2
+
+
+def test_live_queue_reconciles_desktop_edit_before_checking_browser_revision():
+    paths = ["/media/first.mkv"]
+    queue = room_events.QueueStore(paths)
+    room = svc.RoomService(queue_store=queue)
+    initial_revision = room.queue_revision()
+
+    paths.append("/media/second.mkv")
+    command = {"kind": "clear", "key": "browser-clear", "base_revision": initial_revision}
+    assert room.command(command) == {
+        "ok": False, "reason": "stale_revision", "duplicate": False,
+        "revision": initial_revision + 1,
+    }
+    assert paths == ["/media/first.mkv", "/media/second.mkv"]
+    assert room_events.replay(queue.log).items == paths
+
+    command["base_revision"] += 1
+    assert room.command(command)["ok"]
+    assert paths == []
+    assert room.command(command)["duplicate"]
+    assert room.queue_revision() == initial_revision + 2
+
+
 def test_second_controller_cannot_take_a_held_receiver():
     r = svc.RoomService()
     r.command({"kind": "claim", "key": "k1", "owner": "gui", "receiver": "tv"})
@@ -79,7 +109,7 @@ def test_duplicate_key_is_idempotent_and_reported():
 def test_bad_payloads_are_rejected_without_raising():
     r = svc.RoomService()
     for bad in (None, [], {}, {"kind": 1, "key": "k"}, {"kind": "add"}, {"kind": "add", "key": "k", "item": 5},
-                {"kind": "add", "key": "k", "item": "x" * 600}, {"kind": "move", "key": "k", "item": "a", "index": True},
+                {"kind": "add", "key": "k", "item": "x" * (svc.MAX_ITEM + 1)}, {"kind": "move", "key": "k", "item": "a", "index": True},
                 {"kind": "add", "key": "k", "base_revision": "0"}, {"kind": "explode", "key": "k"}):
         out = r.command(bad)
         assert out["ok"] is False and out["reason"] in ("bad_payload", "unknown_kind"), bad
@@ -188,3 +218,14 @@ def test_standalone_queue_revision_matches_snapshot():
     assert room.queue_revision() == 0
     assert room.command({"kind": "add", "key": "k", "item": "one"})["ok"]
     assert room.queue_revision() == room.snapshot()["queue"]["revision"] == 1
+
+
+def test_item_limit_covers_every_path_the_room_checkpoint_can_save():
+    import room_checkpoint
+    assert svc.MAX_ITEM >= room_checkpoint.MAX_PATH_CHARS
+
+
+def test_a_600_char_item_is_accepted_but_oversized_titles_are_still_refused():
+    r = svc.RoomService()
+    assert r.command({"kind": "add", "key": "k1", "item": "/" + "x" * 599})["ok"] is True
+    assert r.command({"kind": "add", "key": "k2", "item": "/b", "title": "t" * 600})["reason"] == "bad_payload"

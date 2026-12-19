@@ -80,13 +80,15 @@ def test_xspf_reader_refuses_entity_declarations(tmp_path):
 
 def test_cli_exports_from_the_user_config_without_gtk(tmp_path, monkeypatch, capsys):
     import room_checkpoint
-    config_dir = tmp_path / "xdg/cast-control"
+    import paths
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    monkeypatch.setenv("APPDATA", str(tmp_path / "xdg"))  # the Windows config root
+    config_dir = paths.config_dir()
     config_dir.mkdir(parents=True)
     (config_dir / "config.json").write_text(json.dumps(CONFIG), encoding="utf-8")
     item = tmp_path / "film.mkv"
     item.write_bytes(b"x")
     room_checkpoint.write_checkpoint(config_dir / "room-checkpoint.json", [str(item)])
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
     assert exporters.main(["--to", str(tmp_path / "out")]) == 0
     assert "Exported 1 queued item(s)" in capsys.readouterr().out
     assert exporters.read_m3u8(tmp_path / "out/queue.m3u8") == [str(item)]
@@ -97,3 +99,34 @@ def test_exporter_never_imports_gtk():
     src = Path(__file__).resolve().parents[1] / "src"
     code = f"import sys; sys.path.insert(0, {str(src)!r}); import exporters; assert 'gi' not in sys.modules"
     subprocess.run([sys.executable, "-c", code], check=True)
+
+
+def test_surrogate_and_control_text_never_crashes_or_corrupts_export(tmp_path):
+    good = "/m/ok.mp4"
+    names = {good: "T\x01\x00itle\ud800 one"}
+    written = exporters.export(tmp_path, config={"positions": {"/m/a\udcffb.mp4": 5},
+                                                 "language": "\udcff"},
+                               queue=[good], names=names)
+    assert len(written) == 5
+    assert exporters.read_xspf(tmp_path / "queue.xspf") == [good]
+    assert "Title one" in (tmp_path / "queue.xspf").read_text("utf-8")
+    assert "Title one" in (tmp_path / "queue.m3u8").read_text("utf-8")
+
+
+def test_queue_path_that_is_not_valid_text_is_a_clean_export_error():
+    with pytest.raises(exporters.ExportError):
+        exporters.bundle(config={}, queue=["/m/a\udcffb.mp4"])
+
+
+def test_export_write_leaves_no_temp_and_failure_keeps_old_file(tmp_path, monkeypatch):
+    exporters.export(tmp_path, config={}, queue=["/m/ok.mp4"])
+    assert not [p for p in tmp_path.iterdir() if p.name.endswith(".tmp")]
+    old = (tmp_path / "queue.m3u8").read_bytes()
+
+    def boom(*_a, **_k):
+        raise OSError("disk full")
+    monkeypatch.setattr(exporters.store, "_replace", boom)
+    with pytest.raises(exporters.ExportError):
+        exporters.export(tmp_path, config={}, queue=["/m/other.mp4"])
+    assert (tmp_path / "queue.m3u8").read_bytes() == old
+    assert not [p for p in tmp_path.iterdir() if p.name.endswith(".tmp")]

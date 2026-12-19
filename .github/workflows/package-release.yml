@@ -10,3 +10,35 @@ permissions:
 jobs:
   package:
     uses: ./.github/workflows/package.yml
+
+  # A release tag must also carry the Windows installer. release.yml publishes the sdist and
+  # wheel; this attaches the MSI and its checksum from the packaging run of the same tag. It
+  # signs nothing: the MSI is exactly what package.yml built and qualified, so it is unsigned
+  # until the owner approves a signing route (#536). Nothing is attached unless the MSI name
+  # carries the tag's version and its checksum matches (scripts/ci/attach_release_msi.py).
+  attach-msi:
+    name: Attach the verified MSI to the GitHub release
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: smoothcast-windows
+          path: msi
+      - name: Refuse an MSI that does not match the tag
+        run: python3 scripts/ci/attach_release_msi.py msi "$TAG" | tee msi-files.txt
+      - name: Wait for the release to exist, then attach the MSI and checksum
+        run: |
+          for _ in $(seq 1 60); do
+            gh release view "$TAG" >/dev/null 2>&1 && break
+            sleep 20
+          done
+          gh release view "$TAG" >/dev/null
+          xargs -a msi-files.txt gh release upload "$TAG"

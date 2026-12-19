@@ -1,0 +1,38 @@
+"""Settings pane rows share one compact grid (#8122): the magnet panel is styled like the catalogue."""
+from __future__ import annotations
+
+import portal_page_css
+
+
+def test_magnet_panel_rows_use_the_same_compact_row_grid_as_the_catalogue():
+    css = portal_page_css.CSS
+    catalogue = "#hostSettingsControls .host-setting{grid-template-columns:minmax(0,1fr) minmax(0,170px)"
+    magnet = "#magnetSettingsPanel .host-setting{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,170px)"
+    assert catalogue in css and magnet in css
+
+
+def test_magnet_panel_checkboxes_are_small_not_centred_blocks():
+    css = portal_page_css.CSS
+    assert '#magnetSettingsPanel .host-setting>input[type="checkbox"]{width:20px;height:20px' in css
+
+
+def test_maintenance_playback_state_loads_when_host_controls_show_not_at_parse_time():
+    import portal_host_maintenance as m
+
+    assert "\nvoid loadPlayback();" not in m._PANEL
+    assert "void loadUpdate(true);startPlayback()}" in m._PANEL
+
+
+def test_transfer_panel_shares_the_maintenance_row_rules():
+    css = portal_page_css.CSS
+    assert "#hostMaintenance .host-setting,#hostTransfer .host-setting{display:grid" in css
+
+
+def test_browser_and_room_toggles_are_compact_rows_with_why_tooltips():
+    import portal
+
+    html = portal._page().decode("utf-8")
+    for key in ("lockControls", "keepScreenOn", "reduceMotion", "musicAutogain"):
+        row = html.split(f'<label class="host-setting" for="{key}">', 1)[1].split("</label>", 1)[0]
+        assert f'aria-describedby="{key}Help"' in row and "Why use it:" in row and 'role="tooltip"' in row
+    assert "#settingsYou .host-setting:has(>input[type=\"checkbox\"])" in portal_page_css.CSS

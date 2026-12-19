@@ -3,6 +3,7 @@ import supervisor
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+import cast_portal
 from cast_portal import PortalController
 
 
@@ -39,6 +40,11 @@ def test_start_failure_is_contained_by_the_supervisor():
     assert sup.start("portal") == "failed"
 
 
+def test_portal_status_output_does_not_abort_when_stdout_is_closed():
+    with patch("builtins.print", side_effect=BrokenPipeError):
+        cast_portal._status_log("SmoothCast web GUI: http://192.168.1.2:8767/")
+
+
 def test_restart_backoff_doubles_to_a_bound_and_resets_after_recovery():
     now = [10.0]
     policy = portal_service.RestartBackoff(
@@ -66,7 +72,7 @@ def test_unhealthy_portal_is_stopped_and_restart_is_backed_off():
     window = SimpleNamespace(
         _closing=False, _portal_ip="192.168.1.2", _portal=object(),
         _portal_service=service, _portal_restart_backoff=policy,
-        session=object(), portal_status_label=Mock(),
+        session=object(),
     )
     session = window.session
     window._stop_portal = Mock(side_effect=lambda: setattr(window, "_portal_service", None))
@@ -75,7 +81,4 @@ def test_unhealthy_portal_is_stopped_and_restart_is_backed_off():
     window._stop_portal.assert_called_once_with()
     assert window._portal_service is None
     assert window.session is session
-    window.portal_status_label.set_text.assert_called_once_with(
-        "The web room is recovering; an active cast is left running."
-    )
     assert not policy.ready()

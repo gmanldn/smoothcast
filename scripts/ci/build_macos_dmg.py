@@ -11,8 +11,11 @@ from pathlib import Path
 import platform
 import subprocess
 import sys
+import tempfile
+import time
 
 ROOT = Path(__file__).resolve().parents[2]
+RETRY_DELAY = 10.0  # hosted macOS runners sometimes fail hdiutil once (#7515)
 
 
 def build(dist: Path, *, system: str | None = None) -> Path:
@@ -31,23 +34,37 @@ def build(dist: Path, *, system: str | None = None) -> Path:
     if temporary.exists():
         raise FileExistsError(f"stale partial disk image: {temporary}")
     try:
-        subprocess.run(
-            ["hdiutil", "create", "-srcfolder", str(app), "-volname", "SmoothCast",
-             "-format", "UDZO", "-fs", "HFS+", str(temporary)],
-            check=True, timeout=300, capture_output=True, text=True,
-        )
+        command = ["hdiutil", "create", "-srcfolder", str(app), "-volname", "SmoothCast",
+                   "-format", "UDZO", "-fs", "HFS+", str(temporary)]
+        for attempt in (1, 2):
+            try:
+                subprocess.run(command, check=True, timeout=300, capture_output=True, text=True)
+                break
+            except subprocess.CalledProcessError as exc:
+                # Show why: capture_output otherwise hides hdiutil's own diagnosis (#7515).
+                print(f"hdiutil attempt {attempt} failed ({exc.returncode}): "
+                      f"{(exc.stderr or exc.stdout or '').strip()}", file=sys.stderr)
+                temporary.unlink(missing_ok=True)
+                if attempt == 2:
+                    raise
+                time.sleep(RETRY_DELAY)
         if not temporary.is_file() or temporary.stat().st_size == 0:
             raise RuntimeError("hdiutil returned success without a nonempty disk image")
         digest = hashlib.sha256()
         with temporary.open("rb") as stream:
             for chunk in iter(lambda: stream.read(1024 * 1024), b""):
                 digest.update(chunk)
-        os.replace(temporary, destination)
-        try:
-            checksum.write_text(f"{digest.hexdigest()}  {destination.name}\n", encoding="ascii")
-        except OSError:
-            destination.unlink(missing_ok=True)
-            raise
+        # Stage the sidecar before exposing either final output. A failed
+        # write must not leave a partial checksum that blocks a later retry.
+        with tempfile.TemporaryDirectory(prefix=".smoothcast-dmg-checksum-", dir=dist) as scratch:
+            staged_checksum = Path(scratch) / checksum.name
+            staged_checksum.write_text(f"{digest.hexdigest()}  {destination.name}\n", encoding="ascii")
+            os.replace(temporary, destination)
+            try:
+                os.replace(staged_checksum, checksum)
+            except OSError:
+                destination.unlink(missing_ok=True)
+                raise
         return destination
     finally:
         temporary.unlink(missing_ok=True)

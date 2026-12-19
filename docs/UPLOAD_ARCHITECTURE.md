@@ -10,8 +10,8 @@ Source of truth: `src/portal_uploads.py` (`UploadManager`). Tests:
   the current `received` offset. Gaps and overlaps are rejected. At most
   `MAX_ACTIVE_UPLOADS` (3) run at once; disk quota and `MIN_FREE_BYTES` apply.
 - **Chunks.** The server advertises `chunk_size` (`CHUNK_SIZE`, 8 MiB). A request
-  is read in `READ_SIZE` (64 KiB) blocks so RAM stays bounded and the GTK thread
-  is never involved.
+  is read in `READ_SIZE` (64 KiB) blocks so RAM stays bounded and the interactive control path
+  is never blocked by the byte-copy loop.
 - **Two offsets.** `received` counts bytes written to the file; `committed`
   counts bytes made durable by `fsync`. Both are reported in status responses.
   Clients that only read `received` keep working unchanged.
@@ -50,6 +50,10 @@ Source of truth: `src/portal_uploads.py` (`UploadManager`). Tests:
   its casting session stops; the completed-file, probe and subtitle paths stay
   local and unchanged. Receiver confirmation remains the boundary for reporting
   playback as started.
+
+## Owner-directed durability and Smart Upload (9 December 2026)
+
+The current transfer contract is not full distributed recovery proof. #1244 and #3968 require stable owner-bound transfer identity, automatic resume across restart/upgrade and eligible node failover, seven-day incomplete retention, checksum verification, durable storage and catalogue registration before completion. Show received versus durable bytes, rate, ETA, phase, route and actionable recovery. Test interruption, lost acknowledgement, corruption, disk-full, revocation and duplicate completion. #4930 adds the planned prominent Media Smart Upload workflow: identify, deduplicate verified bytes, harvest permitted international metadata/art and register in the authorised mesh store; no implicit playback or queue entry. Unknown metadata must not prevent safe storage. These are acceptance requirements, not a claim of end-to-end implementation.
 
 ## 100 MiB RAM-backed comparison (27 Nov 2026)
 

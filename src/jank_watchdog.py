@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import os
+import paths
 import re
 import time
 from typing import Callable, Iterable, Mapping
@@ -34,7 +35,7 @@ class Stall:
 
 def scrub_frames(frames: Iterable[str], *, home: str | None = None) -> tuple[str, ...]:
     """Drop the user's home prefix and opaque identifiers from frame names."""
-    prefix = os.path.expanduser("~") if home is None else home
+    prefix = str(paths.home()) if home is None else home
     cleaned = []
     for frame in frames:
         text = str(frame)

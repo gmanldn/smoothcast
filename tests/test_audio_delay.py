@@ -17,6 +17,8 @@ import config_control
 import dlna
 import streamer
 from test_restart_settings import run_restart, state, window
+from test_session_engine_characterisation import rig as session_rig
+from gui_source import requires_gui_modules
 
 
 # --- pure maths ------------------------------------------------------------------
@@ -64,11 +66,46 @@ def test_get_and_put_are_per_film_bounded_and_clear_at_zero():
     assert len(cfg[ad.CONFIG_KEY]) == ad.MAX_ENTRIES and ad.get(cfg, f"/m/{ad.MAX_ENTRIES + 19}.mkv") == 50
 
 
+def test_zero_film_override_survives_when_default_is_nonzero():
+    cfg: dict = {}
+    assert ad.put(cfg, "/m/a.mkv", 0, default_ms=300) == 0
+    assert cfg == {ad.CONFIG_KEY: {"/m/a.mkv": 0}}
+    loaded = config_control.sanitise_config(cfg, {ad.CONFIG_KEY: {}})
+    assert ad.get(loaded, "/m/a.mkv", 300) == 0
+    ad.put(cfg, "/m/a.mkv", 0)  # explicit reset removes the override
+    assert cfg.get(ad.CONFIG_KEY) == {}
+
+
+def test_default_delay_applies_only_when_a_film_has_no_saved_value():
+    path = "/m/a.mkv"
+    assert ad.get({}, path, 250) == 250
+    assert ad.get(None, path, -150) == -150
+    assert ad.get({ad.CONFIG_KEY: {path: 300}}, path, -150) == 300
+    assert ad.get({ad.CONFIG_KEY: {path: 0}}, path, 300) == 0
+    assert ad.get({ad.CONFIG_KEY: {path: "bad"}}, path, 300) == 0
+    assert ad.get({}, path, 99999) == ad.LIMIT_MS
+
+
+def test_reading_or_editing_one_film_never_rewrites_another_stored_offset():
+    """#5134: the user's stored offset changes only by their explicit edit of that film."""
+    cfg = {ad.CONFIG_KEY: {"/m/a.mkv": 150, "/m/b.mkv": -300}}
+    before = {k: dict(v) if isinstance(v, dict) else v for k, v in cfg.items()}
+    for _ in range(3):
+        assert ad.get(cfg, "/m/a.mkv") == 150 and ad.filters(ad.get(cfg, "/m/b.mkv"))
+        assert ad.get(cfg, "/m/unseen.mkv") == 0
+    assert cfg == before                                                    # reads are pure
+    ad.put(cfg, "/m/a.mkv", 200)
+    assert ad.get(cfg, "/m/b.mkv") == -300 and ad.get(cfg, "/m/a.mkv") == 200
+    out_of_range = {ad.CONFIG_KEY: {"/m/a.mkv": 99999}}
+    assert ad.get(out_of_range, "/m/a.mkv") == ad.LIMIT_MS                  # clamped on use...
+    assert out_of_range == {ad.CONFIG_KEY: {"/m/a.mkv": 99999}}             # ...never rewritten silently
+
+
 def test_config_loader_keeps_only_sane_per_film_delays():
     raw = {"audio_delay_by_file": {"/a.mkv": 300, "/b.mkv": -5000, "/c.mkv": 5001, "/d.mkv": 0,
                                    "/e.mkv": 1.5, "/f.mkv": "9", "": 100, 7: 100, "/g.mkv": True}}
     out = config_control.sanitise_config(raw, {"audio_delay_by_file": {}})["audio_delay_by_file"]
-    assert out == {"/a.mkv": 300, "/b.mkv": -5000}
+    assert out == {"/a.mkv": 300, "/b.mkv": -5000, "/d.mkv": 0}
     for junk in ([], "x", None, 5):
         assert config_control.sanitise_config({"audio_delay_by_file": junk},
                                               {"audio_delay_by_file": {}})["audio_delay_by_file"] == {}
@@ -201,10 +238,46 @@ def test_dlna_copies_compatible_audio_unless_a_delay_needs_a_re_encode(tmp_path)
     assert af(negative) == "atrim=start=0.300,asetpts=PTS-STARTPTS"
 
 
-def test_dlna_start_does_not_play_a_file_as_is_when_a_delay_is_set():
-    source = (ROOT / "src" / "dlna.py").read_text(encoding="utf-8")
-    start = source.split("    def start(self, media", 1)[1].split("def stop", 1)[0]
-    assert "audio_delay.normalize(audio_delay_ms) == 0" in start and "audio_delay_ms=audio_delay_ms" in start
+def test_dlna_start_does_not_play_a_file_as_is_when_a_delay_is_set(tmp_path, monkeypatch):
+    source = tmp_path / "film.mp4"
+    source.write_bytes(b"source")
+    media = streamer.MediaInfo(path=source, vcodec="h264", acodec="aac", pix_fmt="yuv420p",
+                               width=1280, height=720, fps=24, duration=30,
+                               audio_streams=[streamer.AudioTrack(index=0, codec="aac", default=True)])
+    renderer = dlna.Renderer(name="TV", host="192.168.1.20", location="http://192.168.1.20/desc.xml",
+                             transport_url="http://192.168.1.20/upnp/control/av",
+                             transport_service="urn:schemas-upnp-org:service:AVTransport:1")
+    prepared = []
+    output = tmp_path / "prepared.mp4"
+
+    def prepare(_media, **options):
+        prepared.append(options)
+        output.write_bytes(b"prepared")
+        return output
+
+    class Server:
+        def __init__(self, path, **_kwargs):
+            self.path = Path(path)
+
+        def url(self, _local_ip):
+            return "http://127.0.0.1/media/token"
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(dlna, "prepared_or_build", prepare)
+    monkeypatch.setattr(dlna, "ProgressiveFileServer", Server)
+    monkeypatch.setattr(dlna, "set_uri", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(dlna, "play", lambda *_args, **_kwargs: None)
+    session = dlna.Session()
+    session.start(media, renderer=renderer, local_ip="127.0.0.1", offset=0, title="Film",
+                  audio_delay_ms=300)
+    try:
+        assert len(prepared) == 1
+        assert prepared[0]["audio_delay_ms"] == 300
+        assert session.http.path == output
+    finally:
+        session.stop(renderer.key, send_stop=False)
 
 
 # --- live adjustment (the real mixin methods, no GTK) ---------------------------------------
@@ -284,6 +357,26 @@ def test_direct_play_is_not_restarted_and_says_why():
     assert "direct play cannot be shifted" in w.toast.call_args.args[0] and w.busy is False
 
 
+def test_default_delay_nudge_starts_from_default_and_reset_restores_it():
+    w = adjust_window(preview="/film.mkv")
+    w.cfg["audio_sync_ms"] = 150
+    w._adjust_audio_delay(1)
+    assert audio_delay_cfg(w) == {"/film.mkv": 200}
+    assert "Audio delay +0.2 s" in w.toast.call_args.args[0]
+    w._adjust_audio_delay(0)
+    assert audio_delay_cfg(w) == {}
+    assert ad.get(w.cfg, "/film.mkv", 150) == 150
+    assert "reset to default (+0.15 s)" in w.toast.call_args.args[0]
+
+
+def test_nudge_to_zero_overrides_a_nonzero_default():
+    w = adjust_window(preview="/film.mkv")
+    w.cfg["audio_sync_ms"] = 50
+    w._adjust_audio_delay(-1)
+    assert audio_delay_cfg(w) == {"/film.mkv": 0}
+    assert ad.get(w.cfg, "/film.mkv", 50) == 0
+
+
 def test_a_busy_window_ignores_the_key_press():
     w = adjust_window(transcode_session(), busy=True)
     w._adjust_audio_delay(1)
@@ -295,6 +388,7 @@ def test_a_busy_window_ignores_the_key_press():
 def test_restart_passes_the_saved_delay_to_the_new_encode():
     w, jobs, _ = window("_restart_at")
     w.jobs = jobs
+    w.cfg["audio_sync_ms"] = 400
     w.cfg[ad.CONFIG_KEY] = {str(Path("/film.mkv")): -250}   # the restart keys by str(media.path)
     session = mock.Mock()
     session.mode = "transcode"
@@ -307,20 +401,43 @@ def test_restart_passes_the_saved_delay_to_the_new_encode():
     session2 = mock.Mock()
     session2.mode = "transcode"
     session2.state = state()
+    w2.cfg["audio_sync_ms"] = -150
     run_restart(w2, session2, paused=False)
-    assert session2.start_transcode.call_args.kwargs["audio_delay_ms"] == 0
+    assert session2.start_transcode.call_args.kwargs["audio_delay_ms"] == -150
 
 
 # --- wiring ---------------------------------------------------------------------------------------
 
-def test_cast_path_forces_a_transcode_and_passes_the_delay_to_every_encoder():
-    text = "".join((ROOT / "src" / name).read_text(encoding="utf-8")
-                   for name in ("cast_session.py", "cast_path.py"))
-    assert "adelay = audio_delay.get(cfg, path)" in text and "and not adelay" in text
-    assert text.count("audio_delay_ms=adelay") == 2                          # DLNA start and HLS transcode
-    assert "audio_delay_ms=audio_delay.get(self.cfg, file_path)" in text    # restarts
+@pytest.fixture
+def cast_rig(tmp_path):
+    yield from session_rig.__wrapped__(tmp_path)
+
+def test_cast_path_forces_a_transcode_and_passes_the_delay_to_every_encoder(cast_rig, monkeypatch):
+    from pathlib import Path
+
+    cast_rig.cfg[ad.CONFIG_KEY] = {cast_rig.films[0]: 300}
+    starts = []
+
+    def stop_at_encoder_start(_session, *_args, **kwargs):
+        starts.append(kwargs)
+        raise streamer.StreamError("captured transcode startup")
+
+    monkeypatch.setattr(streamer.Session, "start_transcode", stop_at_encoder_start)
+    assert cast_rig._cast_path(Path(cast_rig.films[0]), 0.0) is None
+    cast_rig.async_.pump()
+
+    assert len(starts) == 1
+    assert starts[0]["audio_delay_ms"] == 300
 
 
+def test_audio_delay_is_packaged_and_stored_per_file():
+    toml = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    for name in ('"audio_delay"', '"cast_audio_sync"', "src/audio_delay.py"):
+        assert name in toml
+    assert '"audio_delay_by_file": {}' in (ROOT / "src" / "config_defaults.py").read_text(encoding="utf-8")
+
+
+@requires_gui_modules("cast_ui.py", "cast_control.py")
 def test_menu_actions_and_shortcuts_exist():
     ui = (ROOT / "src" / "cast_ui.py").read_text(encoding="utf-8")
     for action in ("audio-earlier", "audio-later", "audio-reset"):
@@ -331,10 +448,6 @@ def test_menu_actions_and_shortcuts_exist():
     for direction, action in ((-1, "audio-earlier"), (1, "audio-later"), (0, "audio-reset")):
         assert f'simple("{action}", lambda *a: self._window()._adjust_audio_delay({direction}))' in control
     assert "AudioSyncController" in control and "AudioSyncMixin" not in control
-    toml = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    for name in ('"audio_delay"', '"cast_audio_sync"', "src/audio_delay.py"):
-        assert name in toml
-    assert '"audio_delay_by_file": {}' in (ROOT / "src" / "cast_widgets.py").read_text(encoding="utf-8")
 
 
 def test_the_extracted_helper_namespace_covers_the_new_module():

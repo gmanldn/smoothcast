@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+import glob
 import os
 from pathlib import Path
 import sqlite3
@@ -25,6 +26,8 @@ import time
 
 import mesh_model as mm
 from mesh_state import MeshView
+from sqlite_busy import connect_bounded
+from store import is_sqlite_corruption
 
 SCHEMA_VERSION = 1
 PEER_TTL_S = 7 * 86400
@@ -35,6 +38,11 @@ MAX_EDGES = 8192
 MAX_QUARANTINED = 2
 MIN_RELIABILITY_SAMPLES = 3
 PRUNE_EVERY_WRITES = 200
+MAX_ROUTES = 4096
+ROUTE_TTL_S = 14 * 86400
+ROUTE_FRESH_S = 6 * 3600
+ROUTE_SOURCES = ("measured", "probe", "playback")
+_ROUTE_KEY_LEN = 64
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -50,6 +58,12 @@ CREATE TABLE IF NOT EXISTS edges (
   node_id TEXT NOT NULL, target_id TEXT NOT NULL, ok_count INTEGER NOT NULL DEFAULT 0,
   fail_count INTEGER NOT NULL DEFAULT 0, rtt_ms INTEGER, last_seen INTEGER NOT NULL,
   PRIMARY KEY (node_id, target_id));
+CREATE TABLE IF NOT EXISTS route_outcomes (
+  node_id TEXT NOT NULL, target_id TEXT NOT NULL, route TEXT NOT NULL,
+  ok_count INTEGER NOT NULL DEFAULT 0, fail_count INTEGER NOT NULL DEFAULT 0,
+  last_ok INTEGER, last_fail INTEGER, rtt_ms INTEGER, source TEXT NOT NULL,
+  last_seen INTEGER NOT NULL, PRIMARY KEY (node_id, target_id, route));
+CREATE INDEX IF NOT EXISTS route_outcomes_seen ON route_outcomes(last_seen);
 CREATE INDEX IF NOT EXISTS peers_seen ON peers(last_seen);
 CREATE INDEX IF NOT EXISTS targets_seen ON targets(last_seen);
 CREATE INDEX IF NOT EXISTS edges_seen ON edges(last_seen);
@@ -81,10 +95,40 @@ class CachedTarget:
 
 
 @dataclass(frozen=True)
+class RouteOutcome:
+    """Measured result of one route (``node_id`` reaching ``target_id`` via ``route``).
+
+    ``fresh`` is False once the newest sample is older than ``ROUTE_FRESH_S``;
+    stale history is context only and must not drive a route choice.
+    """
+    node_id: str
+    target_id: str
+    route: str
+    ok_count: int
+    fail_count: int
+    last_ok: int | None
+    last_fail: int | None
+    rtt_ms: int | None
+    source: str
+    last_seen: int
+    fresh: bool
+
+
+@dataclass(frozen=True)
 class CachedMesh:
     peers: tuple[CachedPeer, ...]
     targets: tuple[CachedTarget, ...]
     last_primary: str
+
+
+class _Unusable(sqlite3.DatabaseError):
+    """The file opened but this cache found it damaged or from a newer release."""
+
+
+def _is_unusable(exc: sqlite3.DatabaseError) -> bool:
+    """Quarantine only on positive evidence; full disk, read-only and permission
+    failures leave a healthy cache where it is."""
+    return isinstance(exc, _Unusable) or is_sqlite_corruption(exc)
 
 
 class MeshCache:
@@ -106,7 +150,9 @@ class MeshCache:
             self._chmod(self.path.parent, 0o700)
             try:
                 self._db = self._connect()
-            except sqlite3.DatabaseError:
+            except sqlite3.DatabaseError as exc:
+                if not _is_unusable(exc):
+                    raise  # lock, full disk, permissions: never quarantine a healthy file
                 self._quarantine()
                 self._db = self._connect()
             self._prune_locked()
@@ -121,15 +167,15 @@ class MeshCache:
                     self._db = None
 
     def _connect(self) -> sqlite3.Connection:
-        db = sqlite3.connect(self.path, check_same_thread=False, timeout=5.0)
+        db = connect_bounded(self.path, "background", check_same_thread=False)
         try:
             db.execute("PRAGMA journal_mode=WAL")
             db.execute("PRAGMA synchronous=NORMAL")
             if db.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
-                raise sqlite3.DatabaseError("integrity check failed")
+                raise _Unusable("integrity check failed")
             version = db.execute("PRAGMA user_version").fetchone()[0]
             if version > SCHEMA_VERSION:
-                raise sqlite3.DatabaseError("cache is from a newer SmoothCast")
+                raise _Unusable("cache is from a newer SmoothCast")
             db.executescript(_SCHEMA)
             db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
             db.commit()
@@ -161,7 +207,7 @@ class MeshCache:
                         source.unlink()
                 except OSError:
                     pass
-        old = sorted(self.path.parent.glob(self.path.name + ".corrupt-*"))
+        old = sorted(self.path.parent.glob(glob.escape(self.path.name) + ".corrupt-*"))
         for stale in old[:-MAX_QUARANTINED]:
             try:
                 stale.unlink()
@@ -217,6 +263,88 @@ class MeshCache:
             else:
                 self._cap_locked()
 
+    def record_route_outcome(self, node_id: str, target_id: str, route: str, ok: bool, *,
+                             rtt_ms: int | None = None, source: str = "measured") -> bool:
+        """Persist one measured route result; returns False for rejected input.
+
+        Only identifiers, a short route label, counters, rtt and provenance are
+        kept. Unknown provenance is rejected so guesses are never stored as facts.
+        """
+        if (source not in ROUTE_SOURCES
+                or not all(isinstance(v, str) and 0 < len(v) <= _ROUTE_KEY_LEN
+                           for v in (node_id, target_id, route))):
+            return False
+        if rtt_ms is not None and (type(rtt_ms) is not int or not 0 <= rtt_ms < 2**31):
+            rtt_ms = None
+        now = int(self._wall())
+        good, bad = (1, 0) if ok else (0, 1)
+        with self._lock:
+            db = self._conn()
+            db.execute(
+                "INSERT INTO route_outcomes(node_id,target_id,route,ok_count,fail_count,"
+                "last_ok,last_fail,rtt_ms,source,last_seen) VALUES(?,?,?,?,?,?,?,?,?,?)"
+                " ON CONFLICT(node_id,target_id,route) DO UPDATE SET"
+                " ok_count=ok_count+?, fail_count=fail_count+?,"
+                " last_ok=COALESCE(excluded.last_ok, last_ok),"
+                " last_fail=COALESCE(excluded.last_fail, last_fail),"
+                " rtt_ms=COALESCE(excluded.rtt_ms, rtt_ms), source=excluded.source,"
+                " last_seen=excluded.last_seen",
+                (node_id, target_id, route, good, bad, now if ok else None,
+                 None if ok else now, rtt_ms, source, now, good, bad))
+            db.commit()
+            self._writes += 1
+            if self._writes % PRUNE_EVERY_WRITES == 0:
+                self._prune_locked()
+            else:
+                self._cap_locked()
+        return True
+
+    def route_outcomes(self, target_id: str) -> tuple[RouteOutcome, ...]:
+        """Remembered outcomes for a target, newest first, each marked fresh or stale."""
+        now = int(self._wall())
+        with self._lock:
+            rows = self._conn().execute(
+                "SELECT node_id,target_id,route,ok_count,fail_count,last_ok,last_fail,rtt_ms,"
+                "source,last_seen FROM route_outcomes WHERE target_id=?"
+                " ORDER BY last_seen DESC, node_id, route", (target_id,)).fetchall()
+        return tuple(
+            RouteOutcome(
+                node_id=row[0],
+                target_id=row[1],
+                route=row[2],
+                ok_count=row[3],
+                fail_count=row[4],
+                last_ok=row[5],
+                last_fail=row[6],
+                rtt_ms=row[7],
+                source=row[8],
+                last_seen=row[9],
+                fresh=now - row[9] <= ROUTE_FRESH_S,
+            )
+            for row in rows
+        )
+
+    def invalidate_routes(self, *, target_id: str | None = None,
+                          node_id: str | None = None) -> int:
+        """Drop route history after a topology change; at least one key is required."""
+        clauses, args = [], []
+        for column, value in (("target_id", target_id), ("node_id", node_id)):
+            if value is not None:
+                clauses.append(f"{column}=?")
+                args.append(value)
+        if not clauses:
+            return 0
+        with self._lock:
+            db = self._conn()
+            removed = db.execute("DELETE FROM route_outcomes WHERE " + " AND ".join(clauses),
+                                 args).rowcount
+            db.commit()
+            return removed
+
+    def route_count(self) -> int:
+        with self._lock:
+            return self._conn().execute("SELECT COUNT(*) FROM route_outcomes").fetchone()[0]
+
     def set_last_primary(self, node_id: str) -> None:
         if not isinstance(node_id, str) or len(node_id) != 32:
             return
@@ -235,7 +363,7 @@ class MeshCache:
                     Path(str(self.path) + suffix).unlink()
                 except FileNotFoundError:
                     pass
-            for stale in self.path.parent.glob(self.path.name + ".corrupt-*"):
+            for stale in self.path.parent.glob(glob.escape(self.path.name) + ".corrupt-*"):
                 try:
                     stale.unlink()
                 except OSError:
@@ -248,6 +376,7 @@ class MeshCache:
         db.execute("DELETE FROM peers WHERE last_seen < ?", (now - PEER_TTL_S,))
         db.execute("DELETE FROM targets WHERE last_seen < ?", (now - TARGET_TTL_S,))
         db.execute("DELETE FROM edges WHERE last_seen < ?", (now - TARGET_TTL_S,))
+        db.execute("DELETE FROM route_outcomes WHERE last_seen < ?", (now - ROUTE_TTL_S,))
         db.commit()
         self._cap_locked()
 
@@ -259,6 +388,8 @@ class MeshCache:
                        f" ORDER BY last_seen DESC LIMIT -1 OFFSET ?)", (cap,))
         db.execute("DELETE FROM edges WHERE rowid IN (SELECT rowid FROM edges"
                    " ORDER BY last_seen DESC LIMIT -1 OFFSET ?)", (MAX_EDGES,))
+        db.execute("DELETE FROM route_outcomes WHERE rowid IN (SELECT rowid FROM route_outcomes"
+                   " ORDER BY last_seen DESC LIMIT -1 OFFSET ?)", (MAX_ROUTES,))
         db.commit()
 
     # -- reads -----------------------------------------------------------------------
@@ -311,6 +442,74 @@ class MeshCache:
             return {r[0] for r in self._conn().execute("SELECT target_id FROM targets")}
 
 
+def persist_control_timing(read: Callable[[], dict], generation: str, *,
+                           db_path: Path | None = None) -> bool:
+    """Developer-enrolled local snapshot only; call on the cache worker.
+
+    The installed process supplies its own revision, not the publisher's
+    checkout identity. A single atomic file replaces the previous sample.
+    """
+    import re
+    import install_store
+    import store
+    import version
+
+    target = db_path if db_path is not None else install_store.database_path()
+    marker = target.with_name("developer-telemetry.enabled")
+    if marker.is_symlink() or not marker.is_file():
+        return False
+    if not re.fullmatch(r"[0-9a-f]{16}", generation):
+        return False
+    timing = read()
+    lanes = ("urgent_wait", "normal_lateness", "urgent_run", "normal_run", "reader_run")
+    buckets = [10, 50, 100, 250]
+
+    def bounded(value):
+        return type(value) is int and 0 <= value < 2**53
+
+    if not isinstance(timing, dict) or timing.get("bucket_upper_ms") != buckets:
+        return False
+    pending, hist = timing.get("pending"), timing.get("histograms")
+    if not isinstance(pending, dict) or not isinstance(hist, dict):
+        return False
+    if any(not bounded(pending.get(key)) for key in ("urgent", "normal")):
+        return False
+    clean = {}
+    for lane in lanes:
+        item = hist.get(lane)
+        if not isinstance(item, dict):
+            return False
+        counts, maximum = item.get("counts"), item.get("max_ms")
+        if (not isinstance(counts, list) or len(counts) != len(buckets) + 1
+                or not all(bounded(n) for n in counts) or not bounded(maximum)):
+            return False
+        clean[lane] = {"counts": list(counts), "max_ms": maximum}
+    revision = version.RUNNING_REVISION
+    payload = {
+        "observed_at": int(time.time()),
+        "build_sha": revision if re.fullmatch(r"[0-9a-f]{40}", revision or "") else "",
+        "generation": generation,
+        "bucket_upper_ms": buckets,
+        "pending": {key: pending[key] for key in ("urgent", "normal")},
+        "histograms": clean,
+    }
+    if "slow_callbacks" in timing:
+        from mesh_udp import valid_slow_callbacks
+        slow = timing["slow_callbacks"]
+        if not valid_slow_callbacks(slow):
+            return False
+        payload["slow_callbacks"] = {kind: dict(stats) for kind, stats in slow.items()}
+    if "timer_admission" in timing:
+        from mesh_udp import valid_timer_admission
+        admission = timing["timer_admission"]
+        if not valid_timer_admission(admission):
+            return False
+        payload["timer_admission"] = dict(admission)
+    from sqlite_observe import metrics as db_metrics
+    payload["sqlite_timing"] = db_metrics.snapshot()
+    return store.Store(target.with_name("control-timing.json")).write(payload)
+
+
 class CacheWriter:
     """One generation-owned writer, with at most one pending view and primary.
 
@@ -319,9 +518,11 @@ class CacheWriter:
     Closing discards pending advisory metadata and the worker owns final close.
     """
 
-    def __init__(self, cache: MeshCache, on_error: Callable[[BaseException], None]) -> None:
+    def __init__(self, cache: MeshCache, on_error: Callable[[BaseException], None], *,
+                 sample_control: Callable[[], bool] | None = None) -> None:
         self._cache = cache
         self._on_error = on_error
+        self._sample_control = sample_control
         self._condition = threading.Condition()
         self._view: MeshView | None = None
         self._primary: str | None = None
@@ -370,6 +571,8 @@ class CacheWriter:
                     self._view = self._primary = None
                 if view is not None:
                     self._write(lambda: self._cache.record_view(view))
+                    if self._sample_control is not None and not scope.cancelled:
+                        self._write(self._sample_control)
                 if primary is not None:
                     with self._condition:
                         if self._closed:
@@ -378,7 +581,7 @@ class CacheWriter:
         finally:
             self._write(self._cache.close)
 
-    def _write(self, operation: Callable[[], None]) -> None:
+    def _write(self, operation: Callable[[], object]) -> None:
         try:
             operation()
         except Exception as exc:  # noqa: BLE001 - cache is advisory, failure must not kill networking
@@ -392,4 +595,4 @@ def cached_records(cache: CachedMesh, live_ids: set[str]) -> list[mm.NodeRecord]
             for p in cache.peers if p.node_id not in live_ids]
 
 
-__all__ = ["CachedMesh", "CachedPeer", "CachedTarget", "MeshCache", "cached_records"]
+__all__ = ["CachedMesh", "CachedPeer", "CachedTarget", "MeshCache", "RouteOutcome", "cached_records"]

@@ -41,10 +41,19 @@ class CleanupReport:
     retained_stream: bool = False
 
 
+# Only the isolated explicit-maintenance child supplies additional exact
+# registered application paths. No executable-name-only matching is allowed.
+EXTRA_SERVER_SCRIPTS: tuple[str, ...] = ()
+
+
+def _server_script(argv: tuple[str, ...]) -> str:
+    return argv[1] if len(argv) > 1 and argv[1] in EXTRA_SERVER_SCRIPTS else str(streamer.SERVER_SCRIPT)
+
+
 def process_kind(argv: tuple[str, ...]) -> str | None:
     """Only helper roles with project-specific markers, not generic catt."""
     kind = process_identity.role_of(
-        argv, server_script=str(streamer.SERVER_SCRIPT),
+        argv, server_script=_server_script(argv),
         progress_file=str(streamer.PROGRESS_FILE),
     )
     return kind if kind in {"server", "encoder", "monitor", "local"} else None
@@ -97,7 +106,7 @@ def discover_portable() -> list[Process]:
             if (info := inspect_portable(candidate.pid)) is not None:
                 result.append(info)
         return result
-    except Exception:  # Permission failures cannot authorise termination.
+    except Exception:  # noqa: BLE001 - an unreadable or permission-denied process must not authorise termination
         return []
 
 
@@ -131,7 +140,7 @@ def _stop_orphans(processes: list[Process], proc_root: Path,
                 process.pid, process.kind,
                 expected_start=process.start_ticks / 1_000_000,
                 expected_argv=process.argv,
-                server_script=str(streamer.SERVER_SCRIPT),
+                server_script=_server_script(process.argv),
                 progress_file=str(streamer.PROGRESS_FILE),
                 force=force,
             )
@@ -235,6 +244,19 @@ def cleanup_before_window(
                     report.files_removed += 1
             except OSError as exc:
                 report.errors.append(f"cleanup {file.name}: {exc}")
+        # A crash before stop() leaves the per-cast subtitle font directories.
+        # Only SmoothCast's own fonts-<token> names; never follow a symlink.
+        for fonts in root.glob("fonts-*"):
+            try:
+                if (re.fullmatch(r"fonts-[0-9a-f]{32}", fonts.name)
+                        and fonts.is_dir() and not fonts.is_symlink()):
+                    for child in fonts.iterdir():
+                        if child.is_file() and not child.is_symlink():
+                            child.unlink()
+                    fonts.rmdir()
+                    report.files_removed += 1
+            except OSError as exc:
+                report.errors.append(f"cleanup {fonts.name}: {exc}")
 
     # A crash seconds before startup must not leave temporary meter debris.
     # Only remove our own directories, never those referenced by a still-live

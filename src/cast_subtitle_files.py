@@ -5,12 +5,16 @@ from __future__ import annotations
 import pathlib
 import re
 
+import cue_search
 import streamer
 import subtitle_delay
 import subtitle_encoding
 import subtitle_style
 
-from cast_widgets import Async, fmt_time, save_config
+from castctl import fmt_time
+from config_persistence import save_config
+from ui_async import Async
+from settings import TrackSettings
 
 
 class SubtitleFileController:
@@ -24,12 +28,11 @@ class SubtitleFileController:
         self._caption_hover_position: float | None = None
 
     def subs_file_chosen(self, dialog, result) -> None:
-        import gi
-        gi.require_version("Gtk", "4.0")
-        from gi.repository import GLib
         try:
             gfile = dialog.open_finish(result)
-        except GLib.Error:
+        except Exception as exc:  # noqa: BLE001 - only the toolkit's dismissed/cancelled error is expected
+            if not type(exc).__module__.startswith("gi."):
+                raise
             self._sync_subtitle_selection()
             return
         if not self._select_subtitle_file(gfile):
@@ -78,6 +81,17 @@ class SubtitleFileController:
         return True
 
 
+    def find_caption(self, query: str) -> list[tuple[float, str]]:
+        """Matches for *query* in the already-loaded cue cache; never loads or blocks (#5150)."""
+        cached = self._caption_cue_cache
+        if cached is None:
+            return []
+        hits = cue_search.search_cues(cached[1], query)
+        if hits:
+            self.w.subs_detail.set_text(
+                f"{self.w._subs_status_text()}\nFound at {fmt_time(hits[0][0])}: {hits[0][1]}")
+        return hits
+
     def _timed_subtitle_preview(self, at: float | None) -> None:
         """Show the selected caption at the hovered source time; never block GTK."""
         self._caption_hover_position = at
@@ -93,7 +107,7 @@ class SubtitleFileController:
         subtitles = self.w._resolve_subs(pathlib.Path(source_film)) if mode in {"pick", "auto"} else None
         track = None
         if subtitles is None and mode == "embedded" and media is not None:
-            saved = self.w.cfg.get("subtitle_track_by_file") or {}
+            saved = TrackSettings.from_config(self.w.cfg).subtitle_by_file
             requested = saved.get(source_film, -1) if isinstance(saved, dict) else -1
             track = streamer.preferred_embedded_subtitle(media, requested)
             if track is None or not track.is_text:
@@ -123,7 +137,7 @@ class SubtitleFileController:
                 return False
             if track is not None:
                 current_media = self.w.media
-                choices = self.w.cfg.get("subtitle_track_by_file") or {}
+                choices = TrackSettings.from_config(self.w.cfg).subtitle_by_file
                 requested_now = choices.get(source_film, -1) if isinstance(choices, dict) else -1
                 selected_now = streamer.preferred_embedded_subtitle(current_media, requested_now) \
                     if current_media is media else None

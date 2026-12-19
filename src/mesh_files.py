@@ -14,13 +14,13 @@ from pathlib import Path
 from typing import Callable
 from urllib.parse import urlsplit
 
-import lan_guard
-from mesh_file_wire import (_CONTENT_RANGE, _matches_request, _valid_resume as _valid_resume,
+import egress
+import media_activity
+from mesh_file_wire import (KEY, _CONTENT_RANGE, _matches_request, _valid_resume as _valid_resume,
                             drop_range_for_if_range, identity_body, parse_wire_uint, pump_stream,
                             valid_unsatisfied_range)
 import portal_media
 
-KEY = re.compile(r"qh:[0-9a-f]{32}")
 CHUNK = 1024 * 1024
 MAX_RETRIES = 3
 TIMEOUT = 5.0
@@ -33,6 +33,9 @@ def _safe_peer_content_type(value: str | None) -> str:
     if re.fullmatch(r"(?:audio|video)/[a-z0-9][a-z0-9.+_-]*", media_type):
         return media_type
     return "application/octet-stream"
+
+
+_GENERATION = re.compile(r"[0-9A-Za-z._-]{1,128}")
 
 
 def key_from_path(path: str) -> str | None:
@@ -50,6 +53,11 @@ class MeshFiles:
                  connect=HTTPConnection) -> None:
         self.resolve_local, self.peers_with, self.peer_url = resolve_local, peers_with, peer_url
         self._connect = connect
+
+    def open_playback_source(self, key: str):
+        """Worker-only admission for a peer-held decoder source (no full copy)."""
+        from mesh_playback_source import open_source
+        return open_source(self, key)
 
     # -- entry point -------------------------------------------------------
     def serve(self, handler, key: str, *, head: bool, write_headers) -> None:
@@ -72,13 +80,17 @@ class MeshFiles:
         raise portal_media.MediaError(404, "That media is not available right now")
 
     # -- proxy -------------------------------------------------------------
-    def _open(self, url: str, key: str, range_header: str | None, head: bool):
+    def _open(self, url: str, key: str, range_header: str | None, head: bool, *,
+              timeout: float = TIMEOUT):
         parts = urlsplit(url)
         host = parts.hostname or ""
-        if not lan_guard.is_lan_address(host):
-            raise OSError("peer is not on the home LAN")
-        conn = self._connect(host, parts.port or 80, timeout=TIMEOUT)
-        headers = {"Host": f"{host}:{parts.port}", HOP_HEADER: "1"}
+        egress.check_url(url, schemes=("http",), allow_lan=True, allow_loopback=True,
+                         allow_public=False)  # EgressDenied is an OSError: not on the home LAN
+        conn = self._connect(host, parts.port or 80, timeout=timeout)
+        authority = f"[{host}]" if ":" in host else host
+        if parts.port:
+            authority = f"{authority}:{parts.port}"
+        headers = {"Host": authority, HOP_HEADER: "1"}
         if range_header:
             headers["Range"] = range_header
         try:
@@ -93,7 +105,7 @@ class MeshFiles:
         range_header = handler.headers.get("Range")
         try:
             conn, reply = self._open(url, key, range_header, head)
-        except (OSError, HTTPException):
+        except (OSError, HTTPException, ValueError):  # ValueError: malformed peer URL (port, IPv6)
             return False
         try:
             if reply.status not in (200, 206):
@@ -111,6 +123,10 @@ class MeshFiles:
                        "Accept-Ranges": "bytes",
                        "Content-Security-Policy": "default-src 'none'; sandbox"}
             generation = reply.getheader("X-SmoothCast-Generation")
+            if generation is not None and _GENERATION.fullmatch(generation) is None:
+                # A peer value is copied into our response line by line; a folded, CRLF or
+                # oversized value must fail this route, never reach send_header.
+                return False
             if generation is not None:
                 # Internal generation only; do not expose origin filesystem identity.
                 headers["X-SmoothCast-Generation"] = generation
@@ -142,10 +158,16 @@ class MeshFiles:
                 return True
             # Acquire capacity BEFORE sending HTTP success. A full stream pool
             # must produce a real 503, not corrupt an already committed 200/206.
-            with portal_media.stream_slot():
+            with portal_media.stream_slot(), media_activity.shared.serving(
+                    portal_media._peer(handler), "mesh") as sent:
                 write_headers(reply.status, headers)
-                self._pump(handler, key, url, conn, reply, start, length, total,
-                           reply.getheader("ETag"), generation)
+                wfile = handler.wfile
+                handler.wfile = media_activity.CountedWriter(wfile, sent)
+                try:
+                    self._pump(handler, key, url, conn, reply, start, length, total,
+                               reply.getheader("ETag"), generation)
+                finally:
+                    handler.wfile = wfile
             return True
         finally:
             conn.close()

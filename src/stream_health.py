@@ -9,10 +9,13 @@ from __future__ import annotations
 import json
 import math
 import os
+import secrets
 import statistics
 import time
 from collections import deque
 from dataclasses import dataclass, field
+
+import store
 
 WINDOW = 60                # samples kept per series
 EVENT_WINDOW = 200         # events kept
@@ -35,6 +38,9 @@ class StreamHealth:
     segments_ok: int = 0
     segments_failed: int = 0
     recoveries: int = 0
+    # One ephemeral identity per counter lifetime; never a node or user ID.
+    _generation: str = field(default_factory=lambda: secrets.token_hex(16),
+                             init=False, repr=False, compare=False)
 
     def throughput(self, kbps: object) -> None:
         if (v := _num(kbps)) is not None:
@@ -68,7 +74,8 @@ class StreamHealth:
             return {"last": series[-1], "median": statistics.median(series),
                     "p95": ordered[min(len(ordered) - 1, int(0.95 * len(ordered)))], "samples": len(series)}
         total = self.segments_ok + self.segments_failed
-        return {"throughput_kbps": stat(self._throughput), "latency_ms": stat(self._latency),
+        return {"counter_generation": self._generation,
+                "throughput_kbps": stat(self._throughput), "latency_ms": stat(self._latency),
                 "decoder": self.decoder, "segments_ok": self.segments_ok,
                 "segments_failed": self.segments_failed,
                 "failure_rate": (self.segments_failed / total) if total else None,
@@ -84,11 +91,8 @@ def write_snapshot(directory, snapshot: dict, *, now: float | None = None) -> No
     """Best-effort atomic publish for another process; never raises."""
     try:
         target = os.path.join(os.fspath(directory), SNAPSHOT_NAME)
-        tmp = f"{target}.{os.getpid()}.tmp"
         payload = {"at": time.time() if now is None else now, "snapshot": snapshot}
-        with open(tmp, "w", encoding="utf-8") as handle:
-            json.dump(payload, handle)
-        os.replace(tmp, target)
+        store.Store(target).write(payload)
     except (OSError, TypeError, ValueError):
         pass
 

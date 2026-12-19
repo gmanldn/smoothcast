@@ -56,10 +56,24 @@ def _label(value: object) -> str | None:
     if not isinstance(value, str):
         return None
     value = unicodedata.normalize("NFC", value.strip())
+    try:
+        value.encode("utf-8")  # a lone surrogate would make the UTF-8 config write fail
+    except UnicodeEncodeError:
+        return None
     if (not value or len(value) > MAX_LABEL
             or any(ord(char) < 32 or ord(char) == 127 for char in value)):
         return None
     return value
+
+
+def _in_range(number: object) -> bool:
+    """True for a real int/float in [0, 1e12]; huge ints (no float form) are rejected."""
+    if type(number) not in (int, float):
+        return False
+    try:
+        return math.isfinite(number) and 0 <= number <= 1e12
+    except OverflowError:
+        return False
 
 
 def clean(value: object) -> list[dict]:
@@ -75,10 +89,7 @@ def clean(value: object) -> list[dict]:
         position, created = item.get("position"), item.get("created")
         if (not isinstance(digest, str) or HASH_RE.fullmatch(digest) is None
                 or name is None or media is None
-                or type(position) not in (int, float) or not math.isfinite(position)
-                or not 0 <= position <= 1e12
-                or type(created) not in (int, float) or not math.isfinite(created)
-                or not 0 <= created <= 1e12):
+                or not _in_range(position) or not _in_range(created)):
             continue
         result.append({
             "fingerprint": digest, "name": name, "media": media,

@@ -101,3 +101,10 @@ def choose(media: Media, caps: Capabilities) -> tuple[EncodePlan, bool]:
         if speed is None or speed >= MIN_REALTIME:     # unmeasured: trust the plan, probe later
             return plan, index > 0
     return plans[-1], True
+
+
+def diagnostics(plan: EncodePlan, degraded: bool) -> dict:
+    """Flat, JSON-safe record of the chosen plan for diagnostics; argv is excluded (it may embed paths later)."""
+    return {"profile": plan.profile, "encoder": plan.encoder, "height": plan.height,
+            "preset": plan.preset, "reason": plan.reason, "degraded": degraded,
+            "notice": f"Using a lighter {plan.height}p video profile to keep playback smooth" if degraded else ""}

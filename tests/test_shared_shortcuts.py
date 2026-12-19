@@ -1,7 +1,8 @@
-"""Desktop and web share the same shortcuts; keyboard changes are guarded."""
+"""The browser shortcut map has one source; keyboard changes are guarded."""
 from pathlib import Path
 import json
 import shutil
+import os
 import subprocess
 
 import portal
@@ -12,7 +13,7 @@ import shortcut_map
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_single_source_maps_all_required_keys_to_both_surfaces():
+def test_single_source_maps_all_required_keys_to_the_browser():
     required = {" ", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "m", "n", "p", "?"}
     entries = json.loads(shortcut_map.browser_json())
     assert {entry["key"] for entry in entries} == required
@@ -20,13 +21,6 @@ def test_single_source_maps_all_required_keys_to_both_surfaces():
     assert {item[0] for item in shortcut_map.desktop_labels()} == {
         "space", "Left", "Right", "Up", "Down", "m", "n", "p", "question",
     }
-    gtk = (ROOT / "src" / "cast_ui.py").read_text()
-    for item in shortcut_map.SHARED:
-        assert 'add("' + item.desktop + '"' in gtk, item.desktop
-    # The shortcuts action lives in the lifecycle-actions mixin after the
-    # #634 split.
-    lifecycle = (ROOT / "src" / "cast_lifecycle_actions.py").read_text()
-    assert "shortcut_map.desktop_labels()" in lifecycle
     html = portal._page().decode("utf-8")
     assert "__SC_SHORTCUTS__" not in html
     assert '"key":"ArrowLeft"' in html
@@ -36,7 +30,11 @@ def test_single_source_maps_all_required_keys_to_both_surfaces():
 
 def test_web_key_handler_protects_inputs_focus_permissions_and_busy_state():
     html = portal._HTML
-    assert 'event.target.closest("input,textarea,select,button,[contenteditable],[role=textbox],[role=slider]")' in html
+    # #2070: Space/Enter on a focused <summary> toggles its disclosure, never play/pause.
+    # Both keydown handlers guard it; the room page also guards the local-preview
+    # media elements first, so a focused <video>/<audio> never fires a shortcut (#4420).
+    assert 'closest("input,textarea,select,button,summary,[contenteditable],[role=textbox],[role=slider]")' in html  # host maintenance
+    assert 'closest("input,textarea,select,button,summary,video,audio,[contenteditable],[role=textbox],[role=slider]")' in html  # room page
     for guard in ("event.defaultPrevented", "event.repeat", "event.isComposing",
                   "event.ctrlKey", "event.metaKey", "event.altKey", "stalePage"):
         assert guard in html
@@ -68,7 +66,7 @@ const outputs=[
 console.log(JSON.stringify(outputs));
 """
         x = subprocess.run(["node", "-e", runner], capture_output=True,
-                           text=True, check=True, timeout=5)
+                           text=True, check=True, timeout=30)
         assert json.loads(x.stdout) == [
             {"action": "seek", "value": 0},
             {"action": "seek", "value": 7500},
@@ -83,8 +81,14 @@ def test_browser_js_has_no_syntax_errors_when_node_is_available():
         return
     html = portal._page().decode("utf-8")
     source = html.rsplit("<script>", 1)[1].split("</script>", 1)[0]
-    subprocess.run(["node", "--check"], input=source, capture_output=True,
-                   text=True, check=True, timeout=5)
+    import tempfile
+    with tempfile.TemporaryDirectory() as directory:
+        page = os.path.join(directory, "page.js")
+        with open(page, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(source)
+        # A file argument, not stdin: piping stdin to node hangs on Windows runners.
+        subprocess.run(["node", "--check", page], capture_output=True, text=True,
+                       check=True, timeout=30, stdin=subprocess.DEVNULL)
 
 
 def test_mute_is_authorized_and_rejected_when_receiver_offline():

@@ -1,6 +1,7 @@
 """Two bridges over a loopback fake of the mesh RPC: assignment end to end (#589)."""
 from __future__ import annotations
 
+from concurrent.futures import Future
 from types import SimpleNamespace as NS
 
 import mesh_acquisition_assignment as core
@@ -108,6 +109,15 @@ def test_lost_reply_is_ambiguous_never_reassigned():
     assert outcome == "ambiguous" and p.ledger.jobs[job].ambiguous
 
 
+def test_unverified_reply_names_the_rpc_error_code_not_just_its_type():
+    """A hosted-runner failure must say why the reply was refused (#2142)."""
+    p = pair()
+    p.net.drop = True
+    with pytest.raises(ConnectionError) as caught:
+        p.hb.send(WORK, wire.build("cancel", job=JOB, gen=1))
+    assert "rpc error timeout" in str(caught.value) and "reply is not an object" in str(caught.value)
+
+
 @pytest.mark.parametrize("tamper", ["node", "boot", "target", "target_boot", "source"])
 def test_identity_and_source_must_all_match(tamper):
     p = pair()
@@ -195,3 +205,95 @@ def test_search_worker_is_bounded_to_authenticated_owner_and_returns_projected_m
     assert reply == {"ok": True, "verdict": "ready", "results": [
         {"id": URL, "title": "music", "channel": "", "duration": None}]}
     assert p.wb._search_job is None
+
+
+def test_search_worker_scope_cancels_queued_expiry_and_releases_owner(monkeypatch):
+    class Scope:
+        def __init__(self):
+            self.cancelled = False
+
+        def cancel(self):
+            self.cancelled = True
+
+    class Runtime:
+        def __init__(self):
+            self.pending = []
+            self.errors = []
+
+        def scope(self, *, deadline):
+            assert deadline == 26.0
+            scope = Scope()
+            return scope
+
+        def submit(self, work_class, scope, fn):
+            assert work_class == "network"
+            future = Future()
+            self.pending.append((scope, fn, future))
+            return future
+
+        def finish_next(self):
+            scope, fn, future = self.pending.pop(0)
+            if not scope.cancelled:
+                fn(scope)
+            future.set_result(None)
+
+    runtime = Runtime()
+    monkeypatch.setattr(bridge.task_runtime, "shared", lambda: runtime)
+    p = pair()
+    p.wb.search_provider = NS(
+        capabilities=lambda: {"youtube": True},
+        search_youtube=lambda q, cancelled: [{"id": URL, "title": q}],
+    )
+    peer = p.wb.members()[0]
+    p.hb.record(WORK).capabilities = (bridge.HINT, bridge.SEARCH_HINT)
+
+    first = "1" * 32
+    assert p.wb._search_answer(peer, {"t": "search_start", "id": first, "q": "music"})[
+        "verdict"] == "pending"
+    runtime.finish_next()
+    assert p.wb._search_job["done"].is_set()
+    assert p.wb._search_answer(peer, {"t": "search_poll", "id": first})["verdict"] == "ready"
+
+    second = "2" * 32
+    assert p.wb._search_answer(peer, {"t": "search_start", "id": second, "q": "other"})[
+        "verdict"] == "pending"
+    queued_job = p.wb._search_job
+    assert p.wb._search_answer(peer, {"t": "search_cancel", "id": second})[
+        "verdict"] == "cancelled"
+    assert queued_job["cancel"].is_set() and queued_job["scope"].cancelled
+    runtime.finish_next()  # Runtime skipped the canceled task before invoking its worker.
+    assert queued_job["done"].is_set()
+
+    third = "3" * 32
+    assert p.wb._search_answer(peer, {"t": "search_start", "id": third, "q": "next"})[
+        "verdict"] == "pending"
+    third_job = p.wb._search_job
+    p.wb._search_answer(peer, {"t": "search_cancel", "id": third})
+    runtime.finish_next()
+    assert third_job["done"].is_set()
+
+
+@pytest.mark.parametrize("kind", [[], {}, ["offer"], {"a": 1}, 7, None, True, 1.5])
+def test_non_text_message_type_is_refused_without_raising(kind):
+    """An unhashable ``t`` must not blow up the ``in frozenset`` test (#588)."""
+    p = pair()
+    body = {"hello": p.hb.hello.wire(), "node": HOST, "boot": BOOT_H,
+            "target": WORK, "target_boot": BOOT_W, "msg": {"v": 1, "t": kind}}
+    assert p.net.nodes[WORK](ADDR[HOST], body) is None
+    assert p.started == []
+
+
+def test_dispatch_refusal_does_not_wait_for_a_nonexistent_reply(monkeypatch):
+    p = pair()
+    attempts = []
+
+    class NoWait:
+        def wait(self, timeout):
+            pytest.fail("refused dispatch must not wait for an RPC reply")
+
+    monkeypatch.setattr(bridge.threading, "Event", NoWait)
+    p.hb.call_soon = lambda fn: attempts.append(fn) or False
+    with pytest.raises(ConnectionError, match="mesh loop refused acquisition dispatch"):
+        p.hb.send(WORK, wire.build("cancel", job=JOB, gen=1))
+    assert len(attempts) == 1
+    assert not p.started

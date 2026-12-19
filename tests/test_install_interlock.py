@@ -4,6 +4,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "setup"))
@@ -17,6 +18,24 @@ class InstallInterlockTests(unittest.TestCase):
         self.root = Path(tmp.name)
         self.destination = self.root / "installed"
 
+    def test_boot_registration_fences_update_and_source_copy_between_restarts(self):
+        self.destination.mkdir()
+        marker = self.destination / install_location.BOOT_SERVICE_MARKER
+        marker.write_text("registered")
+        source = self.root / "checkout"
+        with self.assertRaisesRegex(install_location.InstallBusy, "boot service"):
+            with install_location.update_lock(self.destination):
+                self.fail("update entered registered installation")
+        with self.assertRaisesRegex(install_location.InstallBusy, "boot service"):
+            with install_location.installed_sources(source, self.destination):
+                self.fail("source-copy entered registered installation")
+        with install_location.boot_service_lock(self.destination):
+            with self.assertRaises(install_location.InstallBusy):
+                install_location.check_install_idle(self.destination, allow_update=True)
+        marker.unlink()
+        with install_location.update_lock(self.destination):
+            pass
+
     def test_second_writer_and_launch_preflight_refused(self):
         with install_location._transaction_lock(self.destination):
             with self.assertRaises(install_location.InstallBusy):
@@ -25,6 +44,12 @@ class InstallInterlockTests(unittest.TestCase):
             with self.assertRaises(install_location.InstallBusy):
                 install_location.check_install_idle(self.destination)
         install_location.check_install_idle(self.destination)
+
+    def test_launch_preflight_obeys_update_lock_but_allows_marked_updater_child(self):
+        with install_location.update_lock(self.destination):
+            with self.assertRaises(install_location.InstallBusy):
+                install_location.check_install_idle(self.destination)
+            install_location.check_install_idle(self.destination, allow_update=True)
 
     def test_different_destinations_are_independent(self):
         with install_location._transaction_lock(self.destination):
@@ -50,6 +75,45 @@ class InstallInterlockTests(unittest.TestCase):
     def test_missing_lock_preflight_is_read_only(self):
         install_location.check_install_idle(self.destination)
         self.assertFalse(install_location._lock_path(self.destination).exists())
+
+    def test_launcher_waits_for_setup_then_proceeds(self):
+        now = [0.0]
+        attempts = [0]
+        notices = []
+
+        def check(_destination, *, allow_update=False):
+            attempts[0] += 1
+            if attempts[0] < 3:
+                raise install_location.InstallBusy("busy")
+
+        def sleep(seconds):
+            now[0] += seconds
+
+        with mock.patch.object(install_location, "check_install_idle", side_effect=check):
+            install_location.wait_install_idle(
+                self.destination, timeout=1.0, poll_interval=0.25,
+                sleep=sleep, clock=lambda: now[0], on_wait=lambda: notices.append("wait"),
+            )
+        self.assertEqual(attempts[0], 3)
+        self.assertEqual(notices, ["wait"])
+
+    def test_launcher_wait_is_bounded_and_keeps_lock_exclusive(self):
+        now = [0.0]
+        notices = []
+
+        def sleep(seconds):
+            now[0] += seconds
+
+        with mock.patch.object(install_location, "check_install_idle",
+                               side_effect=install_location.InstallBusy("busy")) as check:
+            with self.assertRaises(install_location.InstallBusy):
+                install_location.wait_install_idle(
+                    self.destination, timeout=0.5, poll_interval=0.25,
+                    sleep=sleep, clock=lambda: now[0],
+                    on_wait=lambda: notices.append("wait"),
+                )
+        self.assertEqual(notices, ["wait"])
+        self.assertEqual(check.call_count, 3)
 
     def test_lock_covers_source_transaction_and_rollback(self):
         source = self.root / "checkout"

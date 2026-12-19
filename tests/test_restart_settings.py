@@ -14,7 +14,7 @@ from unittest import mock
 
 import pytest
 
-from gui_source import handler_globals, main_window_methods
+from gui_source import handler_globals, main_window_methods, requires_gui_modules
 import audio_delay
 import castctl
 import playback_state
@@ -73,12 +73,13 @@ def window(*names, playing=True):
             self.session = None
             self.media = None
             self.busy = False
+            self._closing = False
             self.device_state = "PLAYING"
             self.tracker = position_tracker.PositionTracker()
             self.tracker.start(10.0, 200.0, playing)
             if "_restart_at" not in names:
                 self._restart_at = mock.Mock()
-            for name in ("_update_audio_choices", "_start_monitor",
+            for name in ("_update_audio_choices", "_start_monitor", "_sync_encoder_supervision",
                          "_set_levels_hint", "_refresh_controls", "_poll_device",
                          "_cast_failed", "toast"):
                 setattr(self, name, mock.Mock())
@@ -93,6 +94,7 @@ def window(*names, playing=True):
 
 
 def run_restart(w, session, *, paused):
+    w.session = session
     w.device_state = "PAUSED" if paused else "PLAYING"
     w.tracker.start(10.0, 200.0, not paused)
     media = SimpleNamespace(path=pathlib.Path("/film.mkv"), duration=200.0)
@@ -122,6 +124,42 @@ def test_restart_applies_current_preferences_not_stale_session_settings():
     assert kwargs["audio_track_index"] == -1
 
 
+@requires_gui_modules("cast_discovery.py")
+def test_takeover_before_queued_restart_work_prevents_receiver_commands():
+    w, jobs, _ = window("_restart_at", "_detect_external")
+    w.external = False
+    session = mock.Mock()
+    session.mode = "transcode"
+    session.state = state()
+    session.state.mode = "transcode"
+    session.state.stream_url = "http://192.0.2.4/movie-owned.m3u8"
+    w.session = session
+    w._playback_attempt = object()
+    w.device_info = {
+        "player_state": "PLAYING",
+        "content_id": "http://192.0.2.4/other.m3u8",
+        "title": "Other app",
+    }
+    w.device_state = "PLAYING"
+    w._join_slate_showing = lambda _info: False
+    cast_attempt = w._playback_attempt
+
+    w._restart_at(session, 42.0)
+    work, done, _failed = jobs.pop()
+    w._detect_external()
+
+    result = work()
+    done(result)
+
+    assert result is None
+    assert w.external is True
+    assert w._restart_token is None
+    assert w._playback_attempt is not cast_attempt
+    session.stop.assert_not_called()
+    session.start_transcode.assert_not_called()
+    assert w.busy is False
+
+
 def test_paused_restart_seeks_and_stays_paused():
     w, jobs, _ = window("_restart_at")
     w.jobs = jobs
@@ -144,6 +182,7 @@ def test_recovery_after_long_pause_restores_play_and_two_x_source_clock():
     session.mode = "transcode"
     session.state = state()
     session.state.speed = 2.0
+    w.session = session
     media = SimpleNamespace(path=pathlib.Path("/film.mkv"), duration=200.0)
     with mock.patch.object(streamer, "ffprobe", return_value=media), \
          mock.patch.object(streamer, "require_compatible_ffmpeg", return_value=(7, 0)), \
@@ -177,6 +216,7 @@ def test_restart_uses_requested_speed_override():
     session = mock.Mock()
     session.mode = "transcode"
     session.state = state()
+    w.session = session
     media = SimpleNamespace(path=pathlib.Path("/film.mkv"), duration=200.0)
     with mock.patch.object(streamer, "ffprobe", return_value=media), \
          mock.patch.object(streamer, "require_compatible_ffmpeg", return_value=(7, 0)), \
@@ -202,3 +242,43 @@ def test_rejected_live_speed_change_is_not_saved():
     assert w.cfg["playback_speed"] == 2.0
     assert saves and saves[-1]["playback_speed"] == 2.0
     w._restart_at.assert_called_once()
+
+
+def test_restart_applies_current_master_strip_and_monitor_uses_emitted_chain():
+    w, jobs, _ = window("_restart_at")
+    w.jobs = jobs
+    w.cfg.update(strip_mode="manual", strip_bass=5, strip_trim=-3)
+    session = mock.Mock()
+    session.mode = "transcode"
+    session.state = state()
+    session.audio_chain = ["bass=g=5.0:f=100:w=0.7", "volume=-3.0dB"]
+    run_restart(w, session, paused=False)
+    assert session.start_transcode.call_args.kwargs["master_strip"].strip_bass == 5
+    assert w._start_monitor.call_args.args[2] == session.audio_chain
+
+
+@pytest.mark.parametrize("overrides,has_eq,dialogue", [
+    ({"eq_preset": "bass_boost", "strip_mode": "autogain"}, True, {}),
+    ({"compressor_preset": "cinema", "strip_mode": "autogain"}, False, {}),
+    ({"compressor_preset": "custom", "compressor_ratio": 4,
+      "compressor_threshold_db": -30, "strip_mode": "autogain"},
+     False, {"ratio": 4.0, "threshold_db": -30.0}),
+])
+def test_restart_keeps_saved_eq_and_custom_compressor_in_every_strip_mode(
+        overrides, has_eq, dialogue):
+    """#7033: a restart must not drop the EQ or Custom compressor the first cast applied."""
+    w, jobs, _ = window("_restart_at")
+    w.jobs = jobs
+    w.cfg.update(overrides)
+    typed_audio = settings.AudioSettings.from_config(w.cfg)
+    assert streamer.master_audio_active(typed_audio)
+    session = mock.Mock()
+    session.mode = "transcode"
+    session.state = state()
+    run_restart(w, session, paused=False)
+    master = session.start_transcode.call_args.kwargs["master_strip"]
+    assert master == typed_audio
+    assert bool(streamer.eq_filters(master)) is has_eq
+    # The compressor resolves to a full preset (#6225): the saved Custom values must be in it.
+    preset = streamer.dialogue_preset(master) or {}
+    assert {key: preset.get(key) for key in dialogue} == dialogue

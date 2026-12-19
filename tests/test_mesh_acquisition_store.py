@@ -139,3 +139,32 @@ else:
     assert result.returncode == 0, result.stderr
     assert store.path.exists()  # do not silently erase a damaged ledger
 
+
+
+def test_deeply_nested_json_is_damage_not_a_recursion_crash(tmp_path):
+    store = LedgerStore(tmp_path)
+    (tmp_path / NAME).write_bytes(b"[" * 200000 + b"]" * 200000)
+    with pytest.raises(ma.LedgerError):
+        store.load()
+    ledger, reason = store.load_or_quarantine()
+    assert reason and not ledger.jobs
+
+
+@pytest.mark.parametrize("raw", [b'{"v":1,"jobs":[[1]]}', b'{"v":1,"jobs":[null]}',
+                                 b'{"v":1,"jobs":[{"job_id":["x"]}]}', b'NaN', b'"x"'])
+def test_malformed_rows_raise_ledger_error_only(tmp_path, raw):
+    (tmp_path / NAME).write_bytes(raw)
+    with pytest.raises(ma.LedgerError):
+        LedgerStore(tmp_path).load()
+
+
+def test_save_reports_unusable_directory_and_non_finite_values_as_ledger_error(tmp_path):
+    blocker = tmp_path / "file"
+    blocker.write_text("x")
+    ledger, _node, _gen = running_ledger()
+    with pytest.raises(ma.LedgerError):
+        LedgerStore(blocker / "sub").save(ledger)
+    ledger.jobs[JOB].seen_at = float("nan")
+    with pytest.raises(ma.LedgerError):
+        LedgerStore(tmp_path / "ok").save(ledger)
+    assert not list((tmp_path / "ok").glob("*"))

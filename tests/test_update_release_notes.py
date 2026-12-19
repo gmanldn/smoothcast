@@ -17,7 +17,7 @@ def test_parse_hides_bookkeeping_strips_links_and_dedupes():
 def test_limit_and_missing_file(tmp_path):
     assert N.parse(SAMPLE, limit=1) == ["fix: cast volume slider controls stream volume"]
     assert N.load(tmp_path) == []
-    (tmp_path / "CHANGELOG.md").write_text(SAMPLE)
+    (tmp_path / "CHANGELOG.md").write_text(SAMPLE, encoding="utf-8")
     assert len(N.load(tmp_path)) == 2
 
 

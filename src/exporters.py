@@ -11,15 +11,17 @@ from __future__ import annotations
 import argparse
 from collections.abc import Iterable, Mapping
 import json
-import os
 from pathlib import Path
 import re
 import sys
+import unicodedata
 from urllib.parse import quote, unquote, urlparse
+from urllib.request import url2pathname
 from xml.etree import ElementTree
 
 import cache_policy
 import room_checkpoint
+import store
 import watch_history
 
 FILES = ("queue.m3u8", "queue.xspf", "history.json", "rooms.json", "preferences.json")
@@ -41,8 +43,25 @@ def _clean_items(items: Iterable[str]) -> list[str]:
     for item in items:
         if not isinstance(item, str) or not item or any(c in item for c in "\n\r\0"):
             raise ExportError("Queue contains an invalid media path")
+        try:
+            item.encode("utf-8")
+        except UnicodeEncodeError:  # e.g. a non-UTF-8 filename (lone surrogate)
+            raise ExportError("Queue contains a media path that is not valid text") from None
         result.append(item)
     return result
+
+
+def _title(value: object) -> str:
+    """Display text safe for M3U/XML: no surrogates, no control characters."""
+    return "".join(c for c in str(value)
+                   if unicodedata.category(c) not in ("Cs", "Cc") or c in "\t\n\r"
+                   ).replace("\ufffe", "").replace("\uffff", "")
+
+
+def _json(value: object, **kwargs) -> str:
+    """JSON text that always encodes as UTF-8 (lone surrogates stay as ``\\udXXX`` escapes)."""
+    text = json.dumps(value, ensure_ascii=False, **kwargs)
+    return text.encode("utf-8", "backslashreplace").decode("utf-8") + "\n"
 
 
 def m3u8_text(items: Iterable[str], names: Mapping[str, str] | None = None) -> str:
@@ -50,7 +69,7 @@ def m3u8_text(items: Iterable[str], names: Mapping[str, str] | None = None) -> s
     names = names or {}
     lines = ["#EXTM3U"]
     for item in _clean_items(items):
-        title = " ".join(str(names.get(item) or Path(item).stem).split())
+        title = " ".join(_title(names.get(item) or Path(item).stem).split())
         lines += [f"#EXTINF:-1,{title}", item]
     return "\n".join(lines) + "\n"
 
@@ -68,8 +87,8 @@ def xspf_text(items: Iterable[str], names: Mapping[str, str] | None = None) -> s
     for item in _clean_items(items):
         track = ElementTree.SubElement(tracks, f"{{{XSPF_NS}}}track")
         ElementTree.SubElement(track, f"{{{XSPF_NS}}}location").text = _location(item)
-        if names.get(item):
-            ElementTree.SubElement(track, f"{{{XSPF_NS}}}title").text = names[item]
+        if _title(names.get(item) or ""):
+            ElementTree.SubElement(track, f"{{{XSPF_NS}}}title").text = _title(names[item])
     ElementTree.indent(root)
     return ('<?xml version="1.0" encoding="UTF-8"?>\n'
             + ElementTree.tostring(root, encoding="unicode") + "\n")
@@ -90,14 +109,16 @@ def read_xspf(path: Path) -> list[str]:
     for node in root.iter(f"{{{XSPF_NS}}}location"):
         text = (node.text or "").strip()
         parsed = urlparse(text)
-        result.append(unquote(parsed.path) if parsed.scheme == "file" else unquote(text))
+        result.append(url2pathname(parsed.path) if parsed.scheme == "file" else unquote(text))
     return result
 
 
 def read_m3u8(path: Path) -> list[str]:
     """Entries in order, without resolving or dropping missing files."""
-    lines = Path(path).read_text(encoding="utf-8-sig").splitlines()
-    return [line.strip() for line in lines if line.strip() and not line.startswith("#")]
+    text = Path(path).read_text(encoding="utf-8-sig")
+    # Only CR/LF end an entry: str.splitlines() would also cut a path at U+2028, U+0085, FF, VT...
+    lines = re.split(r"\r\n|\r|\n", text)
+    return [line.strip(" \t") for line in lines if line.strip(" \t") and not line.startswith("#")]
 
 
 def preferences(config: Mapping) -> dict:
@@ -125,31 +146,39 @@ def history(config: Mapping) -> dict:
 
 
 def _write_atomic(path: Path, text: str) -> None:
-    temp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    try:
-        temp.write_text(text, encoding="utf-8")
-        temp.replace(path)
-    finally:
-        temp.unlink(missing_ok=True)
+    store.replace_bytes(path, text.encode("utf-8"))
+
+
+def bundle(*, config: Mapping, queue: Iterable[str],
+           names: Mapping[str, str] | None = None) -> dict[str, str]:
+    """Text of every export file, keyed by file name (no I/O)."""
+    items = _clean_items(queue)
+    names = dict(names or {})
+    return {
+        "queue.m3u8": m3u8_text(items, names),
+        "queue.xspf": xspf_text(items, names),
+        "history.json": _json(history(config), indent=2),
+        "rooms.json": _json({"schema_version": 1, "rooms": [
+            {"name": "This room", "queue": items,
+             "display_names": {k: _title(v) for k, v in names.items() if k in items}}]},
+            indent=2),
+        "preferences.json": _json(preferences(config), indent=2, sort_keys=True),
+    }
+
+
+def local_bundle() -> dict[str, str]:
+    """Bundle for this computer's saved settings and room queue (host web export)."""
+    config_file = cache_policy.config_path()
+    config = _load_config(config_file)
+    checkpoint = room_checkpoint.load_checkpoint(config_file.parent / "room-checkpoint.json")
+    return bundle(config=config, queue=checkpoint.items, names=dict(checkpoint.display_names))
 
 
 def export(destination: Path, *, config: Mapping, queue: Iterable[str],
            names: Mapping[str, str] | None = None) -> list[Path]:
     """Write every export file into ``destination``; return the paths written."""
     destination = Path(destination).expanduser()
-    items = _clean_items(queue)
-    names = dict(names or {})
-    contents = {
-        "queue.m3u8": m3u8_text(items, names),
-        "queue.xspf": xspf_text(items, names),
-        "history.json": json.dumps(history(config), indent=2, ensure_ascii=False) + "\n",
-        "rooms.json": json.dumps({"schema_version": 1, "rooms": [
-            {"name": "This room", "queue": items,
-             "display_names": {k: v for k, v in names.items() if k in items}}]},
-            indent=2, ensure_ascii=False) + "\n",
-        "preferences.json": json.dumps(preferences(config), indent=2, ensure_ascii=False,
-                                       sort_keys=True) + "\n",
-    }
+    contents = bundle(config=config, queue=queue, names=names)
     try:
         destination.mkdir(parents=True, exist_ok=True)
         written = []
@@ -167,7 +196,7 @@ def _load_config(path: Path) -> dict:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return {}
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         raise ExportError(f"Cannot read settings {path}: {exc}") from exc
     return payload if isinstance(payload, dict) else {}
 

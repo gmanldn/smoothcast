@@ -6,12 +6,12 @@ must not follow a symlink in place of the cache directory.
 """
 from __future__ import annotations
 
-import json
 import os
 from pathlib import Path
 import stat
-import tempfile
 from typing import Any
+
+from store import Store
 
 
 def ensure_private_directory(path: Path) -> None:
@@ -46,26 +46,10 @@ def write_private_json_atomic(path: Path, data: Any) -> None:
     """Atomically replace session state using a fresh private 0600 temp file.
 
     Never truncate the previous session before a complete new JSON document is
-    fsynced. The temporary file uses O_EXCL, and failures remove only that
-    temporary file; an existing session is retained.
+    fsynced. Store's unframed mode preserves the existing JSON shape; its
+    unique 0600 temporary file and transaction lock retain private atomic writes.
     """
     ensure_private_directory(path.parent)
-    payload = json.dumps(data)
-    fd, name = tempfile.mkstemp(prefix=f".{path.name}-", suffix=".tmp",
-                                dir=str(path.parent))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            if os.name != "nt":
-                os.fchmod(handle.fileno(), 0o600)
-            handle.write(payload)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(name, path)
-    except BaseException:  # noqa: BLE001 - remove the temp file then re-raise
-        # The original session remains untouched when serialization, fsync or
-        # the atomic replacement fails. Never unlink the destination here.
-        try:
-            os.unlink(name)
-        except FileNotFoundError:
-            pass
-        raise
+    record = Store(path, schema=None)
+    if not record.write(data, raise_errors=True):
+        raise OSError(f"Could not write private JSON ({record.last_error or 'io_error'})")

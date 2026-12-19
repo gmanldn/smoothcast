@@ -6,6 +6,7 @@ PUT /api/transfers/<id>/data, POST /api/transfers/<id>/finalise, DELETE /api/tra
 """
 from __future__ import annotations
 
+import json
 import re
 import secrets
 
@@ -45,10 +46,46 @@ def guard(host: str | None, origin: str | None, on_lan: bool) -> tuple[int, dict
 
 
 class Transfers:
-    def __init__(self, clock, rng=None) -> None:
+    def __init__(self, clock, rng=None, journal=None) -> None:
         self.clock, self.rng = clock, rng or (lambda: secrets.token_hex(16))
         self.s: dict[str, dict] = {}
         self.ops: dict[tuple, str] = {}
+        self.journal = journal
+        if journal is not None:
+            self._restore(journal)
+
+    def _restore(self, journal) -> None:
+        """Rebuild unfinished transfers; resume continues from the committed offset (#5763).
+
+        A journal row that cannot be rebuilt (unparseable or malformed meta) is forgotten,
+        so a damaged row never stops start-up.
+        """
+        for tid, row in journal.restore().items():
+            if row["done"]:
+                journal.forget(tid)  # finished before a crash: never restored, so do not keep the row
+                continue
+            x = self._rebuild(tid, row)
+            if x is None:
+                journal.forget(tid)
+                continue
+            self.s[tid] = x
+            self.ops[(x["owner"], x["op"])] = tid
+
+    def _rebuild(self, tid: str, row: dict) -> dict | None:
+        try:
+            x = json.loads(row["meta"])
+            if not isinstance(x, dict) or x.get("id") != tid:
+                return None
+            x["fp"] = tuple(x["fp"])
+            x["received_bytes"] = x["durable_bytes"] = row["committed"]
+            # every byte durable: the crash came before finalise, so finalise must still work
+            x["state"] = ("negotiating" if not row["committed"]
+                          else "buffering" if row["committed"] >= row["size"] else "transferring")
+            x["expires_at"] = self.clock() + IDLE_TTL_S
+            x["owner"], x["op"], x["size"]  # the fields every later call relies on
+        except (TypeError, ValueError, KeyError):
+            return None
+        return x
 
     # ---- helpers
     def _pending_bytes(self) -> int:
@@ -66,6 +103,8 @@ class Transfers:
 
     def _end(self, x, state, error=None) -> None:
         x["state"], x["error"] = state, error
+        if self.journal is not None:
+            self.journal.forget(x["id"])
 
     def _touch(self, x) -> None:
         x["expires_at"] = self.clock() + IDLE_TTL_S
@@ -122,6 +161,9 @@ class Transfers:
              "early_stream": bool(body.get("early_stream")), "error": None, "expires_at": self.clock() + IDLE_TTL_S}
         self.s[tid] = x
         self.ops[(owner, op)] = tid
+        if self.journal is not None:
+            self.journal.begin(tid, owner=owner, size=size, digest=digest,
+                               meta=json.dumps({**x, "op": op}))
         return 201, self._view(x)
 
     def get(self, owner: str, tid: str) -> tuple[int, dict]:
@@ -149,10 +191,16 @@ class Transfers:
         self._touch(x)
         return 200, self._view(x)
 
-    def mark_durable(self, tid: str, n: int) -> None:
+    def mark_durable(self, tid: str, n: int) -> bool:
         x = self.s.get(tid)
-        if x and x["state"] not in TERMINAL and isinstance(n, int) and not isinstance(n, bool):
-            x["durable_bytes"] = max(x["durable_bytes"], min(n, x["received_bytes"]))
+        if (x is None or x["state"] in TERMINAL
+                or not isinstance(n, int) or isinstance(n, bool)):
+            return False
+        durable = max(x["durable_bytes"], min(n, x["received_bytes"]))
+        if self.journal is not None and not self.journal.commit(tid, durable):
+            return False
+        x["durable_bytes"] = durable
+        return True
 
     def resume(self, owner: str, tid: str) -> tuple[int, dict]:
         """HEAD/status for resume: the client restarts at durable_bytes; unflushed bytes are discarded."""
@@ -179,7 +227,16 @@ class Transfers:
         if x["digest"] and computed_digest != x["digest"]:
             self._end(x, "failed", "digest_mismatch")
             return err(422, "digest_mismatch", "The file arrived damaged. Please send it again.")
-        x["durable_bytes"] = x["size"]
+        if self.journal is not None:
+            if not self.journal.commit(tid, x["size"]):
+                return err(503, "journal_unavailable",
+                           "SmoothCast couldn't save this transfer yet. Please retry.")
+            x["durable_bytes"] = x["size"]
+            if not self.journal.complete(tid, computed_digest):
+                return err(503, "journal_unavailable",
+                           "SmoothCast couldn't save this transfer yet. Please retry.")
+        else:
+            x["durable_bytes"] = x["size"]
         x["state"] = "ready"
         self._touch(x)
         return 200, self._view(x)
@@ -190,6 +247,8 @@ class Transfers:
         order = {"ready": ("playing", "completed"), "playing": ("completed",)}
         if x and state in order.get(x["state"], ()):
             x["state"] = state
+            if state == "completed" and self.journal is not None:
+                self.journal.forget(tid)  # finished rows are never restored; keep the journal bounded
             return True
         return False
 

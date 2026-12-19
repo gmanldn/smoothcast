@@ -17,13 +17,13 @@ The application therefore uses the SQLite build supplied with its packaged
 runtime instead of attempting to link a second native SQLite implementation.
 
 `install_store.initialize()` creates the schema transactionally on first
-launch, records schema version 1, preserves a generated install UUID and
+launch, records the current schema version (2), preserves a generated install UUID and
 first-seen time, and refreshes app version, source revision, OS name/release,
 architecture, Python version, SQLite version, install kind, and last-seen time.
 Future schema changes must use a new transactional migration and increase
 `PRAGMA user_version`; a newer database schema makes an older app fail closed.
 
-Activity is local and bounded to the newest 2,000 rows. The initial event is
+Activity is local and bounded to the newest 2,000 rows, none older than 30 days. The initial event is
 `application_start`, with only the app version and build revision. Additional
 callers may use `append_activity()` with an event type up to 64 characters and
 compact JSON details up to 2,048 characters. Store only operational facts that

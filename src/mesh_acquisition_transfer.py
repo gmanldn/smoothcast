@@ -14,36 +14,32 @@ GTK-free; LAN addresses only (``mesh_model.is_lan_address``).
 from __future__ import annotations
 
 from collections.abc import Callable
-import hashlib
 import hmac
-import http.client
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-import os
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 import re
 import secrets
 import threading
 import time
 
+from http_listener import ThreadingHTTPServer
 import mesh_acquisition_assignment as core
+# Public names stay importable from here; each concern now has its own module (#5527).
+from mesh_acquisition_fetch import (  # noqa: F401 - re-exported
+    CHUNK, SEND_CHUNK, TransferCancelled, TransferError, fetch)
+from mesh_acquisition_names import (  # noqa: F401 - re-exported
+    MAX_NAME_BYTES, MAX_NAME_CHARS, MEDIA_EXTENSIONS, display_name)
+from mesh_acquisition_pacing import _BackgroundPacer, background_rate
 import mesh_acquisition_rpc as wire
 import mesh_model
+import network_conditions
+import task_runtime
 
 TICKET_SECONDS = 900.0
 MAX_CONCURRENT = 2
-CHUNK = 1 << 20
 _PATH = re.compile(r"/acq/([A-Za-z0-9_-]{8,64})/([A-Za-z0-9_-]{16,64})\Z")
+_TOKEN = re.compile(r"[A-Za-z0-9_-]{16,64}\Z")
 _RANGE = re.compile(r"bytes=(\d{1,19})-\Z")
-MEDIA_EXTENSIONS = frozenset({
-    ".mp4", ".m4v", ".mkv", ".webm", ".mov", ".avi", ".ts",
-    ".mp3", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".wav",
-})
-
-
-class TransferError(RuntimeError):
-    """The file did not arrive intact; nothing was published."""
-
-
 class _Server(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
@@ -57,8 +53,15 @@ class TransferServer:
             raise ValueError("bind_ip must be a private LAN IPv4 address")
         self._clock = clock
         self._lock = threading.Lock()
-        self._tickets: dict[str, tuple[str, Path, int, float]] = {}  # job -> (token, file, size, expiry)
+        self._tickets: dict[str, tuple[str, object, int, float, str | None]] = {}  # job -> (token, source, size, expiry, peer IP)
         self._slots = threading.BoundedSemaphore(MAX_CONCURRENT)
+        self._active_transfers = 0
+        self._bytes_sent = 0
+        self._closing = threading.Event()
+        sampler = network_conditions.Sampler()
+        self._control_pressure: Callable[[], bool] = lambda: False
+        self._pacer = _BackgroundPacer(lambda: background_rate(
+            sampler.sample(bind_ip), control_pressure=self._control_pressure()))
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -81,10 +84,11 @@ class TransferServer:
                 if not mesh_model.is_lan_address(self.client_address[0]):
                     return self._fail(403)
                 match = _PATH.fullmatch(self.path)
-                entry = outer._lookup(match.group(1), match.group(2)) if match else None
+                entry = outer._lookup(match.group(1), match.group(2), self.client_address[0]) if match else None
                 if entry is None:
                     return self._fail(404)  # unknown job, wrong token and expiry are indistinguishable
-                path, size = entry
+                source, size = entry
+                job, token = match.group(1), match.group(2)
                 start = 0
                 requested = self.headers.get("Range")
                 if requested is not None:
@@ -94,27 +98,48 @@ class TransferServer:
                     start = int(ranged.group(1))
                 if not outer._slots.acquire(blocking=False):
                     return self._fail(503)
+                with outer._lock:
+                    outer._active_transfers += 1
                 try:
-                    with open(path, "rb") as stream:
+                    stream = open(source, "rb") if isinstance(source, Path) else None
+                    if stream is not None:
                         stream.seek(start)
-                        self.send_response(206 if requested else 200)
-                        self.send_header("Content-Type", "application/octet-stream")
-                        self.send_header("Content-Length", str(size - start))
-                        if requested:
-                            self.send_header("Content-Range", f"bytes {start}-{size - 1}/{size}")
-                        self.send_header("Cache-Control", "no-store")
-                        self.send_header("Connection", "close")
-                        self.end_headers()
-                        remaining = size - start
-                        while remaining > 0:
-                            chunk = stream.read(min(CHUNK, remaining))
-                            if not chunk:
+                    self.send_response(206 if requested else 200)
+                    self.send_header("Content-Type", "application/octet-stream")
+                    self.send_header("Content-Length", str(size - start))
+                    if requested:
+                        self.send_header("Content-Range", f"bytes {start}-{size - 1}/{size}")
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    remaining, offset = size - start, start
+                    try:
+                        while remaining > 0 and outer._ticket_current(job, token):
+                            requested_size = min(SEND_CHUNK, remaining)
+                            try:
+                                chunk = (stream.read(requested_size) if stream is not None
+                                         else source.read(offset, requested_size))
+                            except Exception:  # noqa: BLE001 - unavailable live source ends this ticket
+                                break
+                            if (not isinstance(chunk, bytes) or not chunk
+                                    or len(chunk) > requested_size
+                                    or not outer._pacer.admit(len(chunk), outer._closing.wait)):
+                                break
+                            if not outer._ticket_current(job, token):
                                 break
                             self.wfile.write(chunk)
+                            with outer._lock:
+                                outer._bytes_sent += len(chunk)
                             remaining -= len(chunk)
+                            offset += len(chunk)
+                    finally:
+                        if stream is not None:
+                            stream.close()
                 except OSError:
                     pass
                 finally:
+                    with outer._lock:
+                        outer._active_transfers -= 1
                     outer._slots.release()
                     self.close_connection = True
 
@@ -123,108 +148,92 @@ class TransferServer:
 
         self._server = _Server((bind_ip, port), Handler)
         self.port = int(self._server.server_address[1])
-        self._thread = threading.Thread(target=self._server.serve_forever,
-                                        kwargs={"poll_interval": 0.1},
-                                        name="smoothcast-acq-transfer", daemon=True)
-        self._thread.start()
+        self._runtime = task_runtime.shared()
+        self._server_scope = self._runtime.scope()
+        thread = self._runtime.spawn_daemon(
+            "mesh-acquisition-transfer", self._server_scope,
+            lambda _scope: self._server.serve_forever(poll_interval=0.1),
+            thread_name="smoothcast-acq-transfer")
+        if thread is None:
+            self._server.server_close()
+            raise RuntimeError("acquisition transfer runtime is closed")
+        self._thread = thread
 
-    def register(self, job: str, path: Path, size: int) -> str:
-        """Offer exactly this file for this job; returns the ticket token."""
+    def diagnostics(self) -> dict:
+        """Local aggregate counters; no peer or content identifiers, no I/O."""
+        with self._lock:
+            result = {"active_transfers": self._active_transfers, "bytes_sent": self._bytes_sent}
+        return {**result, **self._pacer.diagnostics()}
+
+    def set_control_pressure(self, read: Callable[[], bool]) -> None:
+        """Attach the current mesh owner's nonblocking observation reader."""
+        self._control_pressure = read
+
+    def register(self, job: str, path: Path, size: int, *, recipient_ip: str | None = None) -> str:
+        """Offer exactly this file for one job, optionally scoped to its peer IP."""
+        if (not isinstance(job, str) or re.fullmatch(r"[A-Za-z0-9_-]{8,64}", job) is None
+                or type(size) is not int or size <= 0
+                or (recipient_ip is not None and not mesh_model.is_lan_address(recipient_ip))):
+            raise ValueError("invalid acquisition transfer ticket")
+        path = Path(path)
+        info = path.lstat()
+        if path.is_symlink() or not path.is_file() or info.st_size != size:
+            raise ValueError("source file does not match the offered size")
         token = secrets.token_urlsafe(24)
         with self._lock:
-            self._tickets[job] = (token, Path(path), size, self._clock() + TICKET_SECONDS)
+            self._tickets[job] = (token, path, size, self._clock() + TICKET_SECONDS, recipient_ip)
+        return token
+
+    def register_source(self, job: str, source, size: int, *, recipient_ip: str) -> str:
+        """Offer a bounded random-access source (for a live browser file) to one peer."""
+        if (not isinstance(job, str) or re.fullmatch(r"[A-Za-z0-9_-]{8,64}", job) is None
+                or type(size) is not int or size <= 0
+                or not callable(getattr(source, "read", None))
+                or not mesh_model.is_lan_address(recipient_ip)):
+            raise ValueError("invalid acquisition source ticket")
+        token = secrets.token_urlsafe(24)
+        with self._lock:
+            self._tickets[job] = (token, source, size, self._clock() + TICKET_SECONDS, recipient_ip)
         return token
 
     def revoke(self, job: str) -> None:
         with self._lock:
             self._tickets.pop(job, None)
 
-    def _lookup(self, job: str, token: str) -> tuple[Path, int] | None:
+    def _ticket_current(self, job: str, token: str) -> bool:
+        """Fence an admitted sender after explicit revocation or replacement.
+
+        Expiry remains an admission rule: a large legitimate transfer may
+        outlive its ticket's original admission window.
+        """
         with self._lock:
             entry = self._tickets.get(job)
-        if entry is None or self._clock() > entry[3] or not hmac.compare_digest(entry[0], token):
+            return entry is not None and hmac.compare_digest(entry[0], token)
+
+    def _lookup(self, job: str, token: str, requester_ip: str | None = None) -> tuple[Path, int] | None:
+        with self._lock:
+            entry = self._tickets.get(job)
+        if (entry is None or self._clock() > entry[3] or not hmac.compare_digest(entry[0], token)
+                or (entry[4] is not None and entry[4] != requester_ip)):
             return None
-        path, size = entry[1], entry[2]
-        try:
-            info = path.lstat()
-        except OSError:
+        source, size = entry[1], entry[2]
+        if isinstance(source, Path):
+            try:
+                info = source.lstat()
+            except OSError:
+                return None
+            if info.st_size != size or source.is_symlink() or not source.is_file():
+                return None
+        elif not callable(getattr(source, "read", None)):
             return None
-        if info.st_size != size or path.is_symlink():
-            return None
-        return path, size
+        return source, size
 
     def close(self) -> None:
+        self._closing.set()
         self._server.shutdown()
+        self._server_scope.cancel()
         self._server.server_close()
         self._thread.join(2)
-
-
-def fetch(host: str, port: int, job: str, token: str, destination: Path, *,
-          expect_size: int, expect_sha: str, timeout: float = 10.0,
-          deadline: float = 3600.0, attempts: int = 3,
-          clock: Callable[[], float] = time.monotonic) -> Path:
-    """Download to *destination* (atomic) only if size and SHA-256 both match."""
-    if not mesh_model.is_lan_address(host) or type(port) is not int or not 1 <= port <= 65535:
-        raise TransferError("transfer endpoint is not a LAN address")
-    if not (type(expect_size) is int and 0 < expect_size <= core.MAX_BYTES
-            and re.fullmatch(r"[0-9a-f]{64}", expect_sha or "")):
-        raise TransferError("invalid transfer expectations")
-    destination = Path(destination)
-    destination.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    part = destination.with_name(destination.name + ".part")
-    end = clock() + deadline
-    last: Exception | None = None
-    try:
-        for _ in range(max(1, attempts)):
-            have = part.stat().st_size if part.exists() else 0
-            if have > expect_size:
-                part.unlink()
-                have = 0
-            conn = http.client.HTTPConnection(host, port, timeout=timeout)
-            try:
-                headers = {"Range": f"bytes={have}-"} if 0 < have < expect_size else {}
-                conn.request("GET", f"/acq/{job}/{token}", headers=headers)
-                response = conn.getresponse()
-                if response.status not in (200, 206) or (headers and response.status != 206):
-                    last = TransferError(f"worker refused the transfer ({response.status})")
-                    if response.status in (404, 403, 405):
-                        break
-                    continue
-                mode = "ab" if response.status == 206 else "wb"
-                if response.status == 200:
-                    have = 0
-                fd = os.open(part, os.O_WRONLY | os.O_CREAT | (os.O_APPEND if mode == "ab" else os.O_TRUNC), 0o600)
-                with os.fdopen(fd, mode) as out:
-                    while chunk := response.read(CHUNK):
-                        have += len(chunk)
-                        if have > expect_size or clock() > end:
-                            raise TransferError("transfer exceeded its size or time bound")
-                        out.write(chunk)
-                    out.flush()
-                    os.fsync(out.fileno())
-                if have == expect_size:
-                    break
-                last = TransferError("transfer ended early")
-            except (OSError, http.client.HTTPException) as exc:
-                last = exc
-            finally:
-                conn.close()
-        if not part.exists() or part.stat().st_size != expect_size:
-            raise TransferError(str(last) if last else "incomplete transfer")
-        digest = hashlib.sha256()
-        with open(part, "rb") as stream:
-            while block := stream.read(CHUNK):
-                digest.update(block)
-        if digest.hexdigest() != expect_sha:
-            raise TransferError("transferred content does not match its hash")
-        os.replace(part, destination)
-        return destination
-    except TransferError:
-        part.unlink(missing_ok=True)
-        raise
-    except OSError as exc:
-        part.unlink(missing_ok=True)
-        raise TransferError(str(exc)) from exc
 
 
 class TransferHost:
@@ -234,44 +243,80 @@ class TransferHost:
                  address_of: Callable[[str], str | None],
                  deliver: Callable[[str, Path], None], *,
                  fetcher: Callable[..., Path] = fetch) -> None:
+        self.names: dict[str, str] = {}  # job -> sanitised display stem (optional, display only)
         self.coordinator, self.directory = coordinator, Path(directory)
         self._address_of, self._deliver, self._fetch = address_of, deliver, fetcher
+        self._collect_lock = threading.Lock()
+        self._collecting: set[str] = set()
 
-    def collect(self, job_id: str) -> str:
-        """Returns ``queued``, ``not_ready``, ``unavailable`` or ``failed``."""
+    def collect(self, job_id: str, *, cancelled: Callable[[], bool] | None = None) -> str:
+        """Return queued, not_ready, unavailable, failed or cancelled."""
+        # Do not let two collectors publish or delete the same destination.
+        # Hold only the admission lock here, never across network I/O.
+        with self._collect_lock:
+            if job_id in self._collecting:
+                return "not_ready"
+            self._collecting.add(job_id)
+        try:
+            return self._collect(job_id, cancelled)
+        finally:
+            with self._collect_lock:
+                self._collecting.discard(job_id)
+
+    def _collect(self, job_id: str, cancelled: Callable[[], bool] | None = None) -> str:
+        if cancelled is not None and cancelled():
+            return "cancelled"
         ledger = self.coordinator.ledger
         job = ledger.jobs.get(job_id)
         if (job is None or job.state != "transfer" or job.enqueued or job.ambiguous
                 or job.node is None or not job.content_key):
             return "not_ready"
-        host = self._address_of(job.node)
+        # Job is mutable across network I/O: pin the actual verified assignment.
+        node, generation, content_key = job.node, job.generation, job.content_key
+        host = self._address_of(node)
         if not host:
             return "unavailable"
         try:
-            reply = self.coordinator._send(job.node, wire.build("ticket", job=job_id, gen=job.generation))
+            reply = self.coordinator._send(node, wire.build("ticket", job=job_id, gen=generation))
         except Exception:  # noqa: BLE001 - worker unreachable: retry later, nothing queued
             return "unavailable"
         port, token, size, ext = (reply.get(k) if isinstance(reply, dict) else None
                                   for k in ("port", "token", "size", "ext"))
         if (not isinstance(reply, dict) or not reply.get("ok") or type(port) is not int
-                or not isinstance(token, str) or type(size) is not int
+                or not isinstance(token, str) or not _TOKEN.fullmatch(token)
+                or type(size) is not int or not 0 < size <= core.MAX_BYTES
                 or ext not in MEDIA_EXTENSIONS):
             return "unavailable"
+        if cancelled is not None and cancelled():
+            return "cancelled"
         try:
-            path = self._fetch(host, port, job_id, token, self.directory / f"{job_id}{ext}",
-                               expect_size=size, expect_sha=job.content_key)
+            options = {} if cancelled is None else {"cancelled": cancelled}
+            path = self._fetch(host, port, job_id, token,
+                               self.directory / f"{job_id}-g{generation}{ext}",
+                               expect_size=size, expect_sha=content_key, **options)
+        except TransferCancelled:
+            return "cancelled"
         except TransferError:
             return "failed"
+        if cancelled is not None and cancelled():
+            path.unlink(missing_ok=True)
+            return "cancelled"
         try:
-            first = ledger.enqueue_once(job_id, job.content_key)
+            first = ledger.enqueue_once(job_id, content_key, assignment=(node, generation))
         except core.LedgerError:
             path.unlink(missing_ok=True)
             return "failed"
         if not first:
+            current = ledger.jobs.get(job_id)
+            if current is None or not current.enqueued:
+                path.unlink(missing_ok=True)
             return "not_ready"
+        name = display_name(reply.get("name"))  # optional: old workers omit it
+        if name:
+            self.names[job_id] = name
         self._deliver(job_id, path)
         try:  # tell the worker it may revoke the ticket and free its copy; best effort
-            self.coordinator._send(job.node, wire.build("cancel", job=job_id, gen=job.generation))
+            self.coordinator._send(node, wire.build("cancel", job=job_id, gen=generation))
         except Exception:  # noqa: BLE001 - the ticket still expires on its own
             pass
         return "queued"

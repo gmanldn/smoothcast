@@ -355,3 +355,56 @@ def test_symlink_database_is_refused(tmp_path):
     with pytest.raises(index.IndexError, match="symbolic link"):
         index.scan(root, link)
     assert private.read_bytes() == b"do not overwrite"
+
+
+@pytest.mark.parametrize("synthetic", [False, True])
+def test_non_utf8_filename_is_indexed_and_scan_stays_complete(tmp_path, monkeypatch, synthetic):
+    """A surrogateescape name must not make the scan incomplete or skip pruning."""
+    import os
+    root, db = tmp_path / "media", tmp_path / "index.sqlite3"
+    root.mkdir()
+    root = root.resolve()
+    (root / "gone.mkv").write_bytes(b"old")
+    (root / "ok.mkv").write_bytes(b"fine")
+    first = index.scan(root, db)
+    assert first["complete"] and first["files_seen"] == 2
+    (root / "gone.mkv").unlink()
+    malformed = root / "bad-\udcff.mkv"
+    encode = index._db_text
+    expected = encode(malformed)
+    assert expected.startswith("\ufdd0") and expected.endswith(r"bad-\udcff.mkv")
+    expected.encode("utf-8", "strict")
+    assert encode(root / "bad-\udcfe.mkv") != expected
+    native = False
+    if not synthetic and os.name != "nt":
+        try:
+            malformed.write_bytes(b"odd")
+            native = True
+        except (OSError, UnicodeError):
+            pass
+    if not native:
+        # Exercise real native stat/hash and SQLite operations; inject only
+        # the malformed name at the original path-encoding boundary.
+        placeholder = root / "bad-é.mkv"
+        placeholder.write_bytes(b"odd")
+
+        def db_text(value):
+            return encode(malformed if str(value) == str(placeholder) else value)
+
+        monkeypatch.setattr(index, "_db_text", db_text)
+    result = index.scan(root, db)
+    assert result["errors"] == 0 and result["complete"] is True
+    assert result["files_seen"] == 2 and result["removed"] == 1
+    rows = {row["path"]: row["sha256"] for row in index.list_media(db)}
+    assert rows == {expected: hashlib.sha256(b"odd").hexdigest(),
+                    str(root / "ok.mkv"): hashlib.sha256(b"fine").hexdigest()}
+    again = index.scan(root, db)
+    assert again["reused"] == 2 and again["hashed"] == 0
+
+
+def test_db_open_uses_bounded_background_budget(tmp_path):
+    connection = index._db_open(tmp_path / "library.sqlite3")
+    try:
+        assert connection.execute("PRAGMA busy_timeout").fetchone()[0] == 5000
+    finally:
+        connection.close()

@@ -7,6 +7,7 @@ No force, reset --hard, rewrite of published history or main operations.
 """
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -47,6 +48,80 @@ def patch_source(source: str) -> str:
     )
 
 
+_ALLOCATION = re.compile(r'^BUILD_ALLOCATION = "[0-9a-f]{40,64}"$', re.MULTILINE)
+
+
+def shipment_source(source: str, code_sha: str, *, patch_floor: int | None = None) -> str:
+    """Increment PATCH and bind it to exact source, preventing equal-number merge races."""
+    if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", code_sha):
+        raise PatchAllocationError("full source SHA required")
+    if patch_floor is not None:
+        current = parsed(source)[2]
+        if type(patch_floor) is not int or not current < patch_floor < 2_147_483_647:
+            raise PatchAllocationError("invalid published PATCH recovery floor")
+        source = PART.sub(lambda m: m.group(1) + m.group(2)
+                          + (str(patch_floor) if m.group(1) == "PATCH" else m.group(3))
+                          + m.group(4), source)
+    bumped = patch_source(source)
+    marker = f'BUILD_ALLOCATION = "{code_sha}"'
+    matches = list(_ALLOCATION.finditer(bumped))
+    if len(matches) > 1 or ("BUILD_ALLOCATION =" in bumped and not matches):
+        raise PatchAllocationError("invalid build allocation marker")
+    if matches:
+        return _ALLOCATION.sub(marker, bumped, count=1)
+    lines = bumped.splitlines(keepends=True)
+    for index, line in enumerate(lines):
+        if re.fullmatch(r"PATCH[ \t]*=[ \t]*[0-9]+[ \t]*", line.rstrip("\r\n")):
+            ending = "\r\n" if line.endswith("\r\n") else "\n"
+            if not line.endswith("\n"):
+                lines[index] += ending
+                lines.insert(index + 1, marker)
+            else:
+                lines.insert(index + 1, marker + ending)
+            return "".join(lines)
+    raise PatchAllocationError("canonical PATCH assignment missing")
+
+
+def commit_version_only(root: Path, subject: str) -> None:
+    """Commit the generated version-only change with a deterministic identity.
+
+    The author and committer dates are bound to the source commit so that
+    re-allocating an unchanged slice (for example after a lost push
+    acknowledgement is reconciled) reproduces the exact same commit. Git's
+    default wall-clock date makes the regenerated commit a different SHA, which
+    strands the write-ahead receipt and makes the replay non-idempotent.
+    """
+    stamp = run(root, "show", "-s", "--format=%cI", "HEAD")
+    env = dict(os.environ, **{"GIT_AUTHOR_DATE": stamp, "GIT_COMMITTER_DATE": stamp})
+    proc = subprocess.run(["git", "commit", "--only", "-m", subject, "--", VERSION_PATH],
+                          cwd=root, capture_output=True, text=True, env=env)
+    if proc.returncode:
+        raise PatchAllocationError(
+            f"git commit failed: {(proc.stderr or proc.stdout).strip()[:240]}")
+
+
+def assign_shipment_patch(root: Path, base: str) -> str:
+    """Allocate once per shipment, not once per issue."""
+    if run(root, "status", "--porcelain", "--untracked-files=no"):
+        raise PatchAllocationError("tracked changes prevent PATCH allocation")
+    if run(root, "merge-base", base, "HEAD") != base:
+        raise PatchAllocationError("ticket is not based on latest develop")
+    head = run(root, "rev-parse", "HEAD")
+    if head == base or is_generated_head(root):
+        raise PatchAllocationError("no fresh source slice for allocation")
+    old = (root / VERSION_PATH).read_text(encoding="utf-8")
+    if old.strip() != run(root, "show", base + ":" + VERSION_PATH):
+        raise PatchAllocationError("ticket edited canonical version source")
+    (root / VERSION_PATH).write_text(shipment_source(old, head), encoding="utf-8")
+    try:
+        run(root, "add", "--", VERSION_PATH)
+        commit_version_only(root, f"chore(version): advance shipment PATCH {MARKER}")
+    except BaseException:
+        run(root, "restore", "--source=HEAD", "--staged", "--worktree", "--", VERSION_PATH)
+        raise
+    return run(root, "rev-parse", "HEAD")
+
+
 def is_generated_head(root: Path) -> bool:
     return run(root, "log", "-1", "--format=%s").endswith(MARKER)
 
@@ -72,7 +147,8 @@ def recover_private_patch(root: Path, remote_sha: str) -> bool:
         raise PatchAllocationError("generated commit changed non-version files")
     before = run(root, "show", "HEAD^:" + VERSION_PATH)
     after = run(root, "show", "HEAD:" + VERSION_PATH)
-    expected = patch_source(before)
+    parent = run(root, "rev-parse", "HEAD^")
+    expected = shipment_source(before, parent) if _ALLOCATION.search(after) else patch_source(before)
     if after != expected:
         raise PatchAllocationError("generated commit is not an exact one-step patch")
     # Only the tool-generated, unpublished VERSION-only commit is removed.
@@ -158,7 +234,7 @@ def assign_private_patch(root: Path, remote_sha: str, issue: int | None = None) 
         run(root, "add", "--", VERSION_PATH)
         subject = (f"chore(version): PATCH for issue #{issue}" if issue is not None
                    else "chore(version): advance shipment PATCH")
-        run(root, "commit", "-m", f"{subject} {MARKER}")
+        commit_version_only(root, f"{subject} {MARKER}")
     except BaseException:
         # Leave all code commits intact and restore only our generated file.
         run(root, "restore", "--source=HEAD", "--staged", "--worktree", "--", VERSION_PATH)

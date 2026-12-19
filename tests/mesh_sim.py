@@ -19,8 +19,10 @@ Pieces
   same ``NodeUnderTest`` factory.
 
 Limits of the model (documented so nobody over-trusts it): links are independent
-(no shared-medium contention), RPC loss is modelled as retransmission delay, and
-CPU cost is not simulated. Real-network qualification stays in #208.
+(no shared-medium contention), RPC loss is modelled as retransmission delay,
+reordering and duplication apply to datagrams only (an RPC reply is never
+delivered twice), and CPU cost is not simulated. Real-network qualification
+stays in #208.
 """
 from __future__ import annotations
 
@@ -173,6 +175,8 @@ class LinkProfile:
     jitter_ms: int = 1
     loss: float = 0.0
     bandwidth_bps: int | None = None
+    reorder_ms: int = 0        # extra independent delay per datagram: arrivals may overtake
+    duplicate: float = 0.0     # probability one datagram is delivered a second time
 
 
 @dataclass
@@ -298,6 +302,14 @@ class SimNetwork:
         serial = 0 if not profile.bandwidth_bps else round(size * 8000 / profile.bandwidth_bps)
         return profile.latency_ms + jitter + serial
 
+    def _reorder_ms(self, profile: LinkProfile) -> int:
+        """Independent per-datagram delay so later sends can arrive first.
+
+        Draws nothing when reordering is off, so every existing seeded scenario
+        keeps its exact event sequence.
+        """
+        return self.rng.randint(0, profile.reorder_ms) if profile.reorder_ms else 0
+
     def _account_send(self, src: str, size: int) -> None:
         stats = self.stats[src]
         stats.sent_bytes += size
@@ -337,10 +349,17 @@ class SimNetwork:
             if profile.loss and self.rng.random() < profile.loss:
                 self._note("drop-loss", src, target, size)
                 continue
-            delay = self._delay_ms(profile, size)
+            delay = self._delay_ms(profile, size) + self._reorder_ms(profile)
             self._note("send", src, target, size)
             self.clock.call_later(delay / 1000.0, self._deliver(
                 src, target, payload, dst is None, size))
+            if profile.duplicate and self.rng.random() < profile.duplicate:
+                # A duplicate is a real second datagram: it is accounted and
+                # delivered on its own schedule, and may overtake the original.
+                again = self._delay_ms(profile, size) + self._reorder_ms(profile)
+                self._note("duplicate", src, target, size)
+                self.clock.call_later(again / 1000.0, self._deliver(
+                    src, target, payload, dst is None, size))
 
     def _deliver(self, src: str, dst: str, payload: bytes, multicast: bool,
                  size: int) -> Callable[[], None]:
@@ -725,6 +744,20 @@ class SimWorld:
         self.net.default_link = LinkProfile(
             self.net.default_link.latency_ms, self.net.default_link.jitter_ms, loss,
             self.net.default_link.bandwidth_bps)
+
+    def set_faults(self, *, reorder_ms: int = 0, duplicate: float = 0.0) -> None:
+        """Add deterministic datagram reordering and duplication to every link.
+
+        Both faults are per-datagram and seeded: reordering gives each datagram an
+        independent delay in ``[0, reorder_ms]``, and ``duplicate`` is the chance it
+        is delivered a second time. Loss, latency, jitter and bandwidth are kept.
+        """
+        if (type(reorder_ms) is not int or not 0 <= reorder_ms <= 1000
+                or not isinstance(duplicate, (int, float)) or not 0.0 <= duplicate <= 1.0):
+            raise ValueError("invalid transport faults")
+        link = self.net.default_link
+        self.net.default_link = LinkProfile(link.latency_ms, link.jitter_ms, link.loss,
+                                            link.bandwidth_bps, reorder_ms, float(duplicate))
 
     def add_target(self, handle: NodeHandle, target_id: str, name: str = "TV",
                    kind: str = "cast") -> None:

@@ -93,6 +93,10 @@ def test_valid_zip_unpacks_and_feeds_the_stager(tmp_path):
 ])
 @pytest.mark.parametrize("kind", ["tar", "zip"])
 def test_unsafe_names_are_rejected_and_scratch_removed(tmp_path, name, kind):
+    if kind == "zip" and "\\" in name and os.name == "nt":
+        # zipfile itself turns a backslash into "/" on Windows (writing and reading),
+        # so the entry is an ordinary safe name there; traversal still reduces to "..".
+        pytest.skip("zipfile normalises backslashes on Windows")
     members = [("smoothcast-1/ok.py", b"ok"), (name, b"x")]
     archive = (make_tar(tmp_path / "c.tar", members) if kind == "tar"
                else make_zip(tmp_path / "c.zip", members))
@@ -224,3 +228,16 @@ def test_write_failure_midway_cleans_scratch(tmp_path, monkeypatch):
     with pytest.raises(mg.StageError):
         unpack(tmp_path, archive, strip_prefix="smoothcast-1")
     assert not (tmp_path / "scratch").exists()
+
+
+def test_corrupt_deflate_stream_is_a_stage_error_not_a_zlib_crash(tmp_path):
+    zpath = make_zip(tmp_path / "a.zip", [("smoothcast-1/src/a.py", b"x" * 5000)])
+    data = bytearray(zpath.read_bytes())
+    at = data.index(b"PK\x03\x04") + 30 + len("smoothcast-1/src/a.py") + 4
+    for i in range(at, at + 8):
+        data[i] ^= 0xFF
+    zpath.write_bytes(bytes(data))
+    with pytest.raises(mg.StageError):
+        ma.unpack_archive(zpath, tmp_path / "out", strip_prefix="smoothcast-1")
+    assert not (tmp_path / "out").exists()
+

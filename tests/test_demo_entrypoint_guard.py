@@ -71,17 +71,19 @@ def test_canonical_demo_never_hands_off_or_probes_single_instance(capsys):
     demo_launch.run = mock.Mock(return_value=0)
     with mock.patch.dict(sys.modules, {"launch": fake_launch, "demo_launch": demo_launch}):
         assert launcher["main"](["--demo"]) == 0
-    demo_launch.run.assert_called_once_with(["--demo"], "/venv/python", {"PATH": "/bin"})
+    demo_launch.run.assert_called_once_with(["--demo"], str(Path("/venv/python")), {"PATH": "/bin"})
 
 
 def test_setup_launcher_bare_demo_delegates_before_instance_probe():
     with mock.patch.object(sys, "path", [str(ROOT / "setup"), *sys.path]):
         launch = importlib.import_module("launch")
-    demo = ModuleType("demo_launch")
-    demo.run = mock.Mock(return_value=0)
-    with mock.patch.dict(sys.modules, {"demo_launch": demo}), \
-         mock.patch.object(launch, "python_path", return_value=Path("/venv/python")), \
+    call = mock.Mock(return_value=0)
+    with mock.patch.object(launch, "python_path", return_value=Path("/venv/python")), \
          mock.patch.object(launch, "runtime_environment", return_value={"PATH": "/bin"}), \
+         mock.patch.object(launch.subprocess, "call", call), \
          mock.patch.object(launch, "ensure_single_instance", side_effect=AssertionError("probed real app")):
         assert launch.main(["--demo"]) == 0
-    demo.run.assert_called_once_with(["--demo"], "/venv/python", {"PATH": "/bin"})
+    command, = call.call_args.args
+    assert command[:2] == [str(Path("/venv/python")), "-c"]
+    assert command[-1] == "--demo"
+    assert Path(call.call_args.kwargs["env"]["PYTHONPATH"]).as_posix().endswith("/src")

@@ -34,7 +34,7 @@ on macOS and Windows; no gap time has been measured. Candidate signature verific
 (#579) is not part of this script yet.
 
 ## Automatic self-update for installed nodes (Linux)
-An **installed** node (not a source checkout) checks `develop` about every 10 minutes through a
+An **installed** node (not a source checkout) checks `develop` about every 5 minutes through a
 systemd user timer (`smoothcast-update.timer`, written by setup; `setup/auto_update.py --install-timer`
 to repeat). It never uses the working directory, so a dirty or missing checkout cannot block it.
 
@@ -52,13 +52,20 @@ to repeat). It never uses the working directory, so a dirty or missing checkout 
    the installed Linux systemd timer is present; it is unavailable on the `main`
    channel because this timer currently follows `develop`.
 
+The hosted exact-SHA regression wait remains on by default. For a local,
+consented `develop` install that should advance on its own checks, set
+`{"require_hosted_ci": false}` in `auto_update_policy.json` beside `config.json`.
+This skips only the hosted wait: the exact origin SHA, staged source/runtime
+health and ancestry checks, transfer/playback safety, and rollback protections
+still apply. Missing, malformed or unreadable policy keeps the hosted wait on.
+
 **UNVERIFIED:** no real switch has been run on a live node; Linux/systemd only; the relaunch needs the
 timer's session to have display variables. The portal and mesh listener live in the primary, so peers
 see this node drop and rejoin during the restart (install time is not yet measured or pre-staged).
 
 ## Front-page "Update and restart" on an installed copy (#138)
 An installed copy (no `.git`) uses `src/update_installed.py`; it never reads a source checkout.
-The button's 10-minute check compares the installed commit with the official develop tip
+The button's 5-minute check compares the installed commit with the official develop tip
 (`ls-remote`, ~1 s) and stages it at once through a persistent bare cache (first stage ~8 s,
 later ones fetch only new commits), so the button appears only when the build is **already
 downloaded**. A click writes the restart intent when the cast can survive, starts a detached

@@ -9,12 +9,14 @@ from __future__ import annotations
 
 import atexit
 from collections import OrderedDict
-from concurrent.futures import Future, ThreadPoolExecutor, wait
+from concurrent.futures import Future, wait
 from dataclasses import dataclass
+import hashlib
 from http.client import HTTPConnection, HTTPException
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-import ipaddress
+from http.server import BaseHTTPRequestHandler
 import logging
+import math
+import os
 from pathlib import Path
 import re
 import secrets
@@ -23,6 +25,8 @@ import socket
 import subprocess
 import tempfile
 import threading
+from http_listener import ThreadingHTTPServer
+import task_runtime
 import time
 from typing import IO, Iterable
 from urllib.parse import urljoin, urlsplit
@@ -30,10 +34,14 @@ import xml.etree.ElementTree as ET
 from xml.sax.saxutils import escape
 
 import command_trace
+import egress
 import errors
+import audio_copy
 import audio_delay
 import audio_downmix
 import cache_policy
+import store
+import paths
 import process_priority
 import video_policy
 import hdr_tonemap
@@ -51,7 +59,6 @@ MAX_DESCRIPTION = 512 * 1024
 MAX_SOAP_RESPONSE = 128 * 1024
 SOAP_TIMEOUT_S = 5.0
 MAX_RENDERERS = 64
-MAX_DISCOVERY_WORKERS = 8
 PROTOCOL_CACHE_SECONDS = 30.0
 MAX_PROTOCOL_CACHE_ENTRIES = MAX_RENDERERS
 CHUNK = 128 * 1024
@@ -64,6 +71,16 @@ _live_encoders: set[subprocess.Popen] = set()
 _encoder_lock = threading.Lock()
 _protocol_cache: OrderedDict[tuple, tuple[float, frozenset[str]]] = OrderedDict()
 _protocol_cache_lock = threading.Lock()
+
+# Completed DLNA preparations are reused across sessions so an immediate replay
+# of the same title and options never re-runs FFmpeg (#818). Entries live in the
+# durable cache (not the per-session scratch), are published atomically so a
+# partial file is never served, and stay bounded by count and total bytes.
+PREPARED_CACHE_SUFFIXES = (".mp4", ".ts")
+PREPARED_STAGING_MARKER = ".staging"
+MAX_PREPARED_CACHE_ENTRIES = 8
+MAX_PREPARED_CACHE_BYTES = 8 * 1024 * 1024 * 1024
+STAGING_LEFT_OVER_SECONDS = 3600.0
 
 
 def _stop_encoders_on_exit() -> None:
@@ -114,14 +131,12 @@ class Renderer:
 
 
 def _private_host(host: str) -> bool:
-    try:
-        ip = ipaddress.IPv4Address(host)
-    except ipaddress.AddressValueError:
-        return False
-    return ip.is_private and not (
-        ip.is_loopback or ip.is_unspecified or ip.is_link_local
-        or ip.is_multicast or ip.is_reserved
-    )
+    """Renderer hosts are strict RFC 1918 IPv4 literals (shared egress predicate, #2890).
+
+    The previous ``is_private`` test also admitted documentation, benchmark and
+    other special-purpose ranges that are not a home LAN.
+    """
+    return egress.is_rfc1918(host)
 
 
 def _url(url: str, *, expected_host: str = "") -> tuple[str, int, str]:
@@ -129,17 +144,19 @@ def _url(url: str, *, expected_host: str = "") -> tuple[str, int, str]:
         parts = urlsplit(url)
         host = parts.hostname or ""
     except ValueError as exc:  # e.g. "http://[" from a broken or hostile device
-        raise DlnaError("Renderer URL is malformed") from exc
+        raise errors.coded(DlnaError("Renderer URL is malformed"), "dlna.renderer_malformed") from exc
     if (parts.scheme != "http" or not _private_host(host)
             or (expected_host and host != expected_host)
             or parts.username is not None or parts.password is not None):
-        raise DlnaError("Renderer URLs must use a private LAN HTTP IPv4 address")
+        raise errors.coded(
+            DlnaError("Renderer URLs must use a private LAN HTTP IPv4 address"),
+            "dlna.renderer_untrusted")
     try:
         port = parts.port or 80
     except ValueError as exc:
-        raise DlnaError("Invalid DLNA service port") from exc
+        raise errors.coded(DlnaError("Invalid DLNA service port"), "dlna.port_invalid") from exc
     if not (1 <= port <= 65535):
-        raise DlnaError("Invalid DLNA service port")
+        raise errors.coded(DlnaError("Invalid DLNA service port"), "dlna.port_invalid")
     target = (parts.path or "/") + (("?" + parts.query) if parts.query else "")
     return host, port, target
 
@@ -177,14 +194,14 @@ def parse_renderer(xml: bytes, location: str, sender_host: str) -> Renderer:
         raise DlnaError("Renderer description exceeds safe size limit")
     try:
         root = ET.fromstring(xml)
-    except ET.ParseError as exc:
-        raise DlnaError("Invalid DLNA receiver XML") from exc
+    except (ET.ParseError, LookupError) as exc:
+        raise errors.coded(DlnaError("Invalid DLNA receiver XML"), "dlna.description_invalid") from exc
     devices = [node for node in root.iter() if _local(node.tag) == "device"]
     device = next((d for d in devices
                    if _child_text(d, "deviceType").startswith(
                        "urn:schemas-upnp-org:device:MediaRenderer:")), None)
     if device is None:
-        raise DlnaError("Description is not a UPnP MediaRenderer")
+        raise errors.coded(DlnaError("Description is not a UPnP MediaRenderer"), "dlna.not_renderer")
     # UPnP URLBase is a document-root property, not a MediaRenderer service.
     # It can specify a different same-host port/path from the description URL.
     # Validate before joining *any* control URLs to avoid off-LAN SSRF.
@@ -200,7 +217,11 @@ def parse_renderer(xml: bytes, location: str, sender_host: str) -> Renderer:
         control = _child_text(service, "controlURL")
         if not control:
             continue
-        endpoint = urljoin(base, control)
+        try:
+            endpoint = urljoin(base, control)
+        except ValueError as exc:  # e.g. "http://[" in a hostile controlURL
+            raise errors.coded(DlnaError("Renderer URL is malformed"),
+                               "dlna.renderer_malformed") from exc
         _url(endpoint, expected_host=sender_host)
         if service_type.startswith(SERVICE_PREFIX + "AVTransport:"):
             transport = (endpoint, service_type)
@@ -209,7 +230,8 @@ def parse_renderer(xml: bytes, location: str, sender_host: str) -> Renderer:
         elif service_type.startswith(SERVICE_PREFIX + "ConnectionManager:"):
             connection = (endpoint, service_type)
     if transport is None:
-        raise DlnaError("UPnP MediaRenderer has no AVTransport service")
+        raise errors.coded(
+            DlnaError("UPnP MediaRenderer has no AVTransport service"), "dlna.no_transport")
     name = _child_text(device, "friendlyName") or sender_host
     return Renderer(
         name=name[:120], host=sender_host, location=location,
@@ -243,6 +265,9 @@ def discover(timeout: float = 4.0) -> list[Renderer]:
     started = time.monotonic()
     deadline = started + budget
     ssdp_end = started + min(2.0, budget * 0.5)
+    # Reserve description workers independently of the outer SSDP protocol probe.
+    runtime = task_runtime.shared()
+    scope = runtime.scope(deadline=budget)
 
     def inspect(location: str, sender: str) -> Renderer | None:
         remaining = deadline - time.monotonic()
@@ -255,8 +280,7 @@ def discover(timeout: float = 4.0) -> list[Renderer]:
             return None
         return renderer if time.monotonic() <= deadline else None
 
-    pending: dict[str, Future[Renderer | None]] = {}
-    pool = ThreadPoolExecutor(max_workers=MAX_DISCOVERY_WORKERS)
+    pending: dict[str, Future[Renderer | None | BaseException]] = {}
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
             sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 2)
@@ -285,7 +309,17 @@ def discover(timeout: float = 4.0) -> list[Renderer]:
                 except DlnaError:
                     continue
                 if location not in pending:
-                    pending[location] = pool.submit(inspect, location, sender)
+                    def inspect_scoped(_scope: task_runtime.Scope,
+                                       target: str = location,
+                                       host: str = sender) -> Renderer | None | BaseException:
+                        try:
+                            return inspect(target, host)
+                        except Exception as exc:  # noqa: BLE001 - report only a sanitized failure count
+                            return exc
+
+                    future = runtime.submit("discovery_detail", scope, inspect_scoped)
+                    if future is not None:
+                        pending[location] = future
     except OSError as exc:
         raise errors.coded(DlnaError(f"SSDP multicast discovery failed: {exc}"), "discovery.failed") from exc
 
@@ -295,10 +329,14 @@ def discover(timeout: float = 4.0) -> list[Renderer]:
     finally:
         # Do not wait for unresponsive receivers. Each outstanding GET still
         # has a bounded socket timeout; its result is deliberately discarded.
-        pool.shutdown(wait=False, cancel_futures=True)
+        scope.cancel()
+        for future in pending.values():
+            future.cancel()
 
 
-def _collect_responsive_renderers(completed: Iterable[Future[Renderer | None]]) -> list[Renderer]:
+def _collect_responsive_renderers(
+    completed: Iterable[Future[Renderer | None | BaseException]],
+) -> list[Renderer]:
     """Isolate broken LAN responders; report unexpected inspection failures once.
 
     Never log responder-provided URLs, titles or XML (untrusted LAN data).
@@ -314,6 +352,9 @@ def _collect_responsive_renderers(completed: Iterable[Future[Renderer | None]]) 
             # responder URLs, titles or tokens. Only the count is logged.
             failed += 1
             continue
+        if isinstance(item, BaseException):
+            failed += 1
+            continue
         if item is not None and (item.host, item.transport_url) not in seen:
             devices.append(item)
             seen.add((item.host, item.transport_url))
@@ -327,7 +368,7 @@ def _upnp_fault(data: bytes) -> str:
     """Extract one bounded, human-readable UPnP fault; never expose raw XML."""
     try:
         root = ET.fromstring(data)
-    except ET.ParseError:
+    except (ET.ParseError, LookupError):  # LookupError: unknown declared encoding
         return ""
     error = next((node for node in root.iter() if _local(node.tag) == "UPnPError"), None)
     if error is None:
@@ -361,6 +402,20 @@ def _limit_status_socket(sock: socket.socket | None, deadline: float) -> None:
         sock.settimeout(timeout)
 
 
+_XML_BAD = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
+
+
+def _xml_text(value: object) -> str:
+    """Escape text for an XML body, dropping characters XML 1.0 cannot carry.
+
+    Titles come from filenames, which may hold NUL, other control characters or
+    lone surrogates (non-UTF-8 names); those would make the envelope ill-formed
+    or raise UnicodeEncodeError when it is encoded.
+    """
+    text = str(value).encode("utf-8", "replace").decode("utf-8")
+    return escape(_XML_BAD.sub("", text))
+
+
 def _soap(renderer: Renderer, action: str, params: dict[str, str],
           *, rendering: bool = False, connection: bool = False,
           deadline: float | None = None) -> ET.Element:
@@ -373,7 +428,7 @@ def _soap(renderer: Renderer, action: str, params: dict[str, str],
     else:
         url, service = renderer.transport_url, renderer.transport_service
     host, port, target = _url(url, expected_host=renderer.host)
-    params_xml = "".join(f"<{k}>{escape(str(v))}</{k}>" for k, v in params.items())
+    params_xml = "".join(f"<{k}>{_xml_text(v)}</{k}>" for k, v in params.items())
     request_xml = (
         '<?xml version="1.0" encoding="utf-8"?>'
         '<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" '
@@ -414,7 +469,7 @@ def _soap(renderer: Renderer, action: str, params: dict[str, str],
             if fault:
                 raise errors.coded(DlnaError(f"DLNA {action} failed ({fault})"), "dlna.command_failed")
             return root
-        except ET.ParseError as exc:
+        except (ET.ParseError, LookupError) as exc:
             raise DlnaError(f"DLNA {action} returned invalid XML") from exc
         except (OSError, HTTPException) as exc:
             if (attempt + 1 < attempts
@@ -480,18 +535,23 @@ def negotiate_media_type(renderer: Renderer) -> str:
     for media_type in (MPEG_TS_MEDIA_TYPE, "video/mp2t", "video/vnd.dlna.mpeg-tts"):
         if media_type in formats:
             return media_type
-    raise DlnaError("The receiver advertises no supported MP4 or MPEG-TS HTTP format")
+    raise errors.coded(
+        DlnaError("The receiver advertises no supported MP4 or MPEG-TS HTTP format"),
+        "dlna.format_unsupported")
 
 
 def _seconds(clock: str) -> float:
     try:
         hours, minutes, seconds = clock.split(":")
-        return max(0.0, int(hours) * 3600 + int(minutes) * 60 + float(seconds))
-    except (ValueError, TypeError):
+        total = int(hours) * 3600 + int(minutes) * 60 + float(seconds)
+    except (ValueError, TypeError, OverflowError):
         return 0.0
+    return max(0.0, total) if math.isfinite(total) else 0.0
 
 
 def _clock(position: float) -> str:
+    if not math.isfinite(position):
+        return "00:00:00"
     amount = max(0, int(position))
     hours, rem = divmod(amount, 3600)
     minutes, seconds = divmod(rem, 60)
@@ -624,7 +684,7 @@ class ProgressiveFileServer:
         self.bind_ip = bind_ip
         self.receiver_ip = receiver_ip
         if media_type != MEDIA_TYPE and media_type not in MPEG_TS_TYPES:
-            raise DlnaError("Unsupported DLNA media type")
+            raise errors.coded(DlnaError("Unsupported DLNA media type"), "dlna.media_unsupported")
         self.media_type = media_type
         self.token = secrets.token_urlsafe(24)
         source = self.path
@@ -709,15 +769,23 @@ class ProgressiveFileServer:
                                      "DLNA.ORG_OP=01;DLNA.ORG_FLAGS=01700000000000000000000000000000")
                     self.end_headers()
                     if body:
-                        with source.open("rb") as media:
+                        media = source.open("rb")
+                        try:
                             media.seek(start)
                             remaining = end - start + 1
                             while remaining:
                                 data = media.read(min(CHUNK, remaining))
                                 if not data:
                                     break
-                                self.wfile.write(data)
                                 remaining -= len(data)
+                                if not remaining:
+                                    # Release the file before the last bytes leave: a client
+                                    # holding the whole body may delete or replace the file,
+                                    # which Windows refuses while it is open (#6137 pattern).
+                                    media.close()
+                                self.wfile.write(data)
+                        finally:
+                            media.close()
                 except (OSError, BrokenPipeError, ConnectionResetError):
                     return
 
@@ -735,10 +803,16 @@ class ProgressiveFileServer:
         self.httpd.media_type = self.media_type
         self.port = self.httpd.server_address[1]
         # Bound the idle shutdown wait when switching receivers or films.
-        self.thread = threading.Thread(target=self.httpd.serve_forever,
-                                       kwargs={"poll_interval": 0.05},
-                                       name="smoothcast-dlna-http", daemon=True)
-        self.thread.start()
+        self._runtime = task_runtime.shared()
+        self._server_scope = self._runtime.scope()
+        thread = self._runtime.spawn_daemon(
+            "dlna-media-server", self._server_scope,
+            lambda _scope: self.httpd.serve_forever(poll_interval=0.05),
+            thread_name="smoothcast-dlna-http")
+        if thread is None:
+            self.httpd.server_close()
+            raise DlnaError("DLNA media server runtime is closed")
+        self.thread = thread
 
     def url(self, local_ip: str) -> str:
         if not _private_host(local_ip):
@@ -749,6 +823,7 @@ class ProgressiveFileServer:
 
     def close(self) -> None:
         self.httpd.shutdown()
+        self._server_scope.cancel()
         self.httpd.server_close()
         self.thread.join(timeout=2)
 
@@ -769,13 +844,181 @@ def _downmix(track, profile: str) -> str | None:
     return audio_downmix.downmix_filter(track.channels, track.layout, profile)
 
 
+def prepared_cache_root() -> Path:
+    """Durable directory holding completed, reusable DLNA preparations."""
+    return paths.cache_dir() / "dlna-prepared"
+
+
+def _source_stamp(source: Path) -> str:
+    try:
+        stat = source.stat()
+        return f"{source.resolve()}\x1f{stat.st_size}\x1f{stat.st_mtime_ns}"
+    except OSError:
+        return str(source)
+
+
+def prepared_cache_key(media, *, muxer: str, audio_track: int, audio_profile: str,
+                       audio_delay_ms: int, subtitle_file: Path | None,
+                       embedded_subtitle_index: int | None, subtitle_delay_ms: int,
+                       aspect_mode: str) -> str:
+    """A stable identity for one prepared output.
+
+    Covers the source file (path, size, mtime) and every option that changes the
+    produced bytes, so a replay of the same request hits the cache while any
+    change (track, profile, delay, subtitles, container or aspect) misses it.
+    """
+    subtitle = ""
+    if subtitle_file is not None:
+        subtitle = _source_stamp(Path(subtitle_file))
+    options = "\x1f".join([
+        muxer, str(int(audio_track)), audio_profile, str(int(audio_delay_ms)),
+        "" if embedded_subtitle_index is None else str(int(embedded_subtitle_index)),
+        str(int(subtitle_delay_ms)), aspect_override.normalize(aspect_mode), subtitle,
+        # make_plan reads these at prepare time, so they change the produced bytes (#2408).
+        "".join("1" if flag else "0" for flag in video_policy.load_flags()),
+    ])
+    digest = hashlib.sha256(f"{_source_stamp(Path(media.path))}\x1e{options}"
+                            .encode("utf-8", "replace")).hexdigest()
+    return digest[:40]
+
+
+def _is_complete_entry(path: Path) -> bool:
+    """A published entry only: non-empty and already in its final cache name."""
+    try:
+        return path.is_file() and path.stat().st_size > 0
+    except OSError:
+        return False
+
+
+def _safe_mtime(path: Path) -> float:
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return 0.0
+
+
+def _discard(path: Path) -> None:
+    """Best-effort removal of a cache file that must never be served."""
+    try:
+        path.unlink()
+    except OSError as exc:
+        logging.debug("DLNA prepared cache could not remove %s: %s", path, exc)
+
+
+def _touch(path: Path) -> None:
+    """Mark a reused entry as most-recently-used for LRU pruning."""
+    try:
+        os.utime(path, None)
+    except OSError as exc:
+        logging.debug("DLNA prepared cache could not refresh %s: %s", path, exc)
+
+
+def prepared_cache_byte_cap() -> int:
+    """Prepared-cache byte bound: the user's cache cap (0 = unlimited) up to the fixed 8 GiB (#2409)."""
+    cap_mb = cache_policy.configured_cap_mb()
+    if cap_mb <= 0:
+        return MAX_PREPARED_CACHE_BYTES
+    return min(MAX_PREPARED_CACHE_BYTES, cap_mb * cache_policy.MB)
+
+
+def prune_prepared_cache(directory: Path, *, keep: Path | None = None,
+                         max_entries: int | None = None,
+                         max_bytes: int | None = None) -> None:
+    """Keep the newest bounded set of completed preparations; drop stale parts."""
+    if max_entries is None:
+        max_entries = MAX_PREPARED_CACHE_ENTRIES
+    if max_bytes is None:
+        max_bytes = prepared_cache_byte_cap()
+    try:
+        items = list(directory.iterdir())
+    except OSError:
+        return
+    completed: list[Path] = []
+    for item in items:
+        if not item.is_file():
+            continue
+        if PREPARED_STAGING_MARKER in item.name:
+            # An interrupted build; never served, reclaimed once clearly stale.
+            try:
+                stale = time.time() - item.stat().st_mtime > STAGING_LEFT_OVER_SECONDS
+            except OSError:
+                stale = False
+            if stale:
+                _discard(item)
+            continue
+        if item.name.endswith(PREPARED_CACHE_SUFFIXES):
+            completed.append(item)
+    completed.sort(key=_safe_mtime, reverse=True)
+    kept = 0
+    total = 0
+    if keep is not None and _is_complete_entry(keep):
+        kept, total = 1, keep.stat().st_size
+    for item in completed:
+        if item == keep:
+            continue
+        try:
+            size = item.stat().st_size
+        except OSError:
+            continue
+        if kept >= max_entries or total + size > max_bytes:
+            _discard(item)
+        else:
+            kept += 1
+            total += size
+
+
+def prepared_or_build(media, *, suffix: str, scratch_dir: Path, muxer: str,
+                      subtitle_file: Path | None, embedded_subtitle_index: int | None,
+                      audio_track: int, subtitle_delay_ms: int, audio_delay_ms: int,
+                      audio_profile: str, aspect_mode: str,
+                      cancel: threading.Event | None,
+                      scratch_lease_fd: int | None) -> Path:
+    """Return a completed compatible preparation, reusing a cached one if possible."""
+    def build(target: Path) -> Path:
+        return prepare_mp4(
+            media, target, subtitle_file=subtitle_file,
+            embedded_subtitle_index=embedded_subtitle_index, audio_track=audio_track,
+            subtitle_delay_ms=subtitle_delay_ms, audio_delay_ms=audio_delay_ms,
+            audio_profile=audio_profile, cancel=cancel, scratch_lease_fd=scratch_lease_fd,
+            muxer=muxer, aspect_mode=aspect_mode, accounting_dir=scratch_dir)
+
+    try:
+        root = prepared_cache_root()
+        root.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        # A durable cache is an optimisation; fall back to the session scratch.
+        return build(scratch_dir / f"movie{suffix}")
+    key = prepared_cache_key(
+        media, muxer=muxer, audio_track=audio_track, audio_profile=audio_profile,
+        audio_delay_ms=audio_delay_ms, subtitle_file=subtitle_file,
+        embedded_subtitle_index=embedded_subtitle_index,
+        subtitle_delay_ms=subtitle_delay_ms, aspect_mode=aspect_mode)
+    cached = root / f"{key}{suffix}"
+    if _is_complete_entry(cached):
+        _touch(cached)
+        return cached
+    staging = root / f"{key}.{os.getpid()}.{secrets.token_hex(4)}{PREPARED_STAGING_MARKER}{suffix}"
+    built = build(staging)
+    if not _is_complete_entry(built):
+        raise DlnaError("DLNA preparation produced no output")
+    try:
+        # Cache entry, not state: no fsync, and a failed publish keeps the build (#2819).
+        store.promote_file(built, cached, durable=False, keep_source=True)
+        result = cached
+    except OSError:
+        result = built
+    prune_prepared_cache(root, keep=result)
+    return result
+
+
 def prepare_mp4(media, output: Path, *, subtitle_file: Path | None = None,
                 embedded_subtitle_index: int | None = None,
                 audio_track: int = 0, subtitle_delay_ms: int = 0,
                 cancel: threading.Event | None = None,
                 scratch_lease_fd: int | None = None,
                 audio_delay_ms: int = 0, audio_profile: str = "original",
-                muxer: str = "mp4", aspect_mode: str = "original") -> Path:
+                muxer: str = "mp4", aspect_mode: str = "original",
+                accounting_dir: Path | None = None) -> Path:
     """Prepare complete progressive MP4 or MPEG-TS; never expose partial output.
 
     Compatible MKVs are remuxed without video loss. Other codecs, subtitle
@@ -783,14 +1026,14 @@ def prepare_mp4(media, output: Path, *, subtitle_file: Path | None = None,
     """
     from streamer import Session
     if muxer not in {"mp4", "mpegts"}:
-        raise DlnaError("Unsupported DLNA output container")
+        raise errors.coded(DlnaError("Unsupported DLNA output container"), "dlna.output_unsupported")
     if cancel is not None and cancel.is_set():
         raise DlnaError("DLNA preparation cancelled")
     source = Path(media.path)
     if not source.is_file():
-        raise DlnaError("Local film no longer exists")
+        raise errors.coded(DlnaError("Local film no longer exists"), "media.unavailable")
     if subtitle_file is not None and not subtitle_file.is_file():
-        raise DlnaError("Selected subtitle file is missing")
+        raise errors.coded(DlnaError("Selected subtitle file is missing"), "subtitle.unavailable")
     if embedded_subtitle_index is not None:
         track = next((t for t in media.subtitle_tracks if t.index == embedded_subtitle_index), None)
         if track is None or not track.is_supported:
@@ -798,10 +1041,15 @@ def prepare_mp4(media, output: Path, *, subtitle_file: Path | None = None,
     output.parent.mkdir(parents=True, exist_ok=True)
     free = shutil.disk_usage(output.parent).free
     if free < max(512 * 1024 * 1024, source.stat().st_size * 2):
-        raise DlnaError("Not enough free space to prepare DLNA-compatible output")
+        raise errors.coded(
+            DlnaError("Not enough free space to prepare DLNA-compatible output"),
+            "media.disk_full")
+    # The cap counts scratch held in the temp root, so *accounting_dir* (the
+    # session scratch) is subtracted rather than the durable output directory.
+    used_parent = output.parent if accounting_dir is None else Path(accounting_dir)
     blocked = cache_policy.conversion_blocker(
         source.stat().st_size * 2, cache_policy.configured_cap_mb(),
-        cache_policy.scratch_in_use(Path(tempfile.gettempdir())) - cache_policy.directory_size(output.parent),
+        cache_policy.scratch_in_use(Path(tempfile.gettempdir())) - cache_policy.directory_size(used_parent),
     )
     if blocked:
         raise DlnaError(blocked)
@@ -811,7 +1059,9 @@ def prepare_mp4(media, output: Path, *, subtitle_file: Path | None = None,
     if audio_track < 0 or (
         media.audio_streams and selected_audio is None
     ) or (audio_track != 0 and not media.audio_streams):
-        raise DlnaError("Selected DLNA audio track is no longer available")
+        raise errors.coded(
+            DlnaError("Selected DLNA audio track is no longer available"),
+            "media.audio_track_missing")
     # media.acodec describes a default/first stream; it is *not* necessarily
     # the soundtrack selected from the UI. Copying selected DTS/FLAC into
     # a receiver-compatible container can fail or omit the selected dialogue.
@@ -819,12 +1069,16 @@ def prepare_mp4(media, output: Path, *, subtitle_file: Path | None = None,
         (selected_audio.codec or "").lower() if selected_audio is not None
         else (media.acodec or "").lower()
     )
+    selected_profile = (
+        getattr(selected_audio, "profile", "") if selected_audio is not None
+        else getattr(media, "acodec_profile", "")
+    )
     has_audio = bool(media.audio_streams or media.acodec)
     audio_delay_ms = audio_delay.normalize(audio_delay_ms)
     # A copied stream cannot be shifted: a lip-sync delay needs a re-encode (#113).
     downmix = _downmix(selected_audio, audio_profile)
     copy_audio = (
-        (not has_audio or selected_codec in {"aac", "mp3"})
+        (not has_audio or audio_copy.audio_copy_safe(selected_codec, selected_profile))
         and audio_delay_ms == 0 and downmix is None
     )
     copy_video = (
@@ -967,7 +1221,7 @@ class Session:
               media_type: str = MEDIA_TYPE, aspect_mode: str = "original") -> None:
         from streamer import SessionState
         if media_type != MEDIA_TYPE and media_type not in MPEG_TS_TYPES:
-            raise DlnaError("Unsupported DLNA media type")
+            raise errors.coded(DlnaError("Unsupported DLNA media type"), "dlna.media_unsupported")
         self.tmp = tempfile.TemporaryDirectory(prefix="smoothcast-dlna-")
         self.renderer = renderer
         # Ownership begins only once SetAVTransportURI succeeds, so a failure
@@ -981,7 +1235,8 @@ class Session:
                 (path.suffix.lower() in {".mp4", ".m4v"} and media_type == MEDIA_TYPE
                  or path.suffix.lower() in {".ts", ".m2ts"} and media_type in MPEG_TS_TYPES)
                 and media.vcodec == "h264"
-                and media.acodec in {"", "aac", "mp3"}
+                and (not media.acodec
+                     or audio_copy.audio_copy_safe(media.acodec, getattr(media, "acodec_profile", "")))
                 and media.pix_fmt in {"", "yuv420p", "yuvj420p"}
                 and media.width <= 1920 and media.height <= 1080 and media.fps <= 30.01
                 and subtitle_file is None and embedded_subtitle_index is None
@@ -992,16 +1247,16 @@ class Session:
             )
             if not direct:
                 suffix = ".mp4" if media_type == MEDIA_TYPE else ".ts"
-                path = prepare_mp4(
-                    media, Path(self.tmp.name) / f"movie{suffix}",
+                path = prepared_or_build(
+                    media, suffix=suffix, scratch_dir=Path(self.tmp.name),
+                    muxer="mp4" if media_type == MEDIA_TYPE else "mpegts",
                     subtitle_file=subtitle_file,
                     embedded_subtitle_index=embedded_subtitle_index,
                     audio_track=audio_track, subtitle_delay_ms=subtitle_delay_ms,
-                    audio_delay_ms=audio_delay_ms, audio_profile=audio_profile, cancel=cancel,
+                    audio_delay_ms=audio_delay_ms, audio_profile=audio_profile,
+                    aspect_mode=aspect_mode, cancel=cancel,
                     scratch_lease_fd=(self._scratch_lease.fileno()
                                       if self._scratch_lease is not None else None),
-                    muxer="mp4" if media_type == MEDIA_TYPE else "mpegts",
-                    **({"aspect_mode": aspect_mode} if aspect_mode != "original" else {}),
                 )
             if cancel is not None and cancel.is_set():
                 raise DlnaError("DLNA preparation cancelled")

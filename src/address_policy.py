@@ -24,11 +24,13 @@ def parse(host) -> ipaddress._BaseAddress | None:
 
 
 def usable_for_receiver(host) -> bool:
-    """False for loopback, unspecified, multicast and IPv6 link-local (zone-bound)."""
+    """False for loopback, unspecified, multicast, broadcast and IPv6 link-local (zone-bound)."""
     ip = parse(host)
     if ip is None:
         return False
     if ip.is_loopback or ip.is_unspecified or ip.is_multicast:
+        return False
+    if ip == ipaddress.IPv4Address("255.255.255.255"):  # limited broadcast
         return False
     return not (ip.version == 6 and ip.is_link_local)
 
@@ -43,7 +45,7 @@ def host_for_url(host) -> str | None:
 
 def url(scheme: str, host, port: int, path: str = "/") -> str | None:
     h = host_for_url(host)
-    if h is None or not isinstance(port, int) or not 0 < port < 65536:
+    if h is None or type(port) is not int or not 0 < port < 65536:
         return None
     return f"{scheme}://{h}:{port}{path if path.startswith('/') else '/' + path}"
 

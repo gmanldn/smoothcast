@@ -8,7 +8,9 @@ import resident_profiles as rp
 
 def test_crud_persists_and_public_view_hides_pin(tmp_path):
     f = tmp_path / "residents.json"
-    r = rp.Residents(f); a = r.add("Sam", kid=True); r.set_pin(a, "4821")
+    r = rp.Residents(f)
+    a = r.add("Sam", kid=True)
+    r.set_pin(a, "4821")
     b = r.add("Mum")
     again = rp.Residents(f)
     assert [x["name"] for x in again.public()] == ["Mum", "Sam"]
@@ -20,7 +22,8 @@ def test_crud_persists_and_public_view_hides_pin(tmp_path):
 
 
 def test_pin_rules_verify_and_lockout(tmp_path):
-    r = rp.Residents(tmp_path / "r.json"); a = r.add("Sam")
+    r = rp.Residents(tmp_path / "r.json")
+    a = r.add("Sam")
     assert r.verify(a, None, 0) == (True, "")                       # no PIN set
     assert not r.set_pin(a, "12") and not r.set_pin(a, "abcd") and r.set_pin(a, "123456")
     assert r.verify(a, "123456", 0) == (True, "")
@@ -40,3 +43,4 @@ def test_names_unique_bounded_and_corrupt_file_ignored(tmp_path):
     assert len(r.items) == rp.MAX_RESIDENTS
     (tmp_path / "bad.json").write_text("{nope")
     assert rp.Residents(tmp_path / "bad.json").items == {}
+    assert (tmp_path / "bad.json.corrupt").read_text() == "{nope"

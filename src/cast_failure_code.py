@@ -5,7 +5,6 @@ only: it feeds the diagnostics history and the console line, and never changes
 what the user is shown or the retry path."""
 from __future__ import annotations
 
-import cast_recovery
 import errors
 from async_jobs import UserFacingError
 
@@ -14,6 +13,7 @@ FALLBACK = "cast.command_failed"
 
 def note(message: object) -> str:
     """Record the failure's catalogue code (no raw text kept) and return it."""
+    import cast_recovery  # deferred: keep recovery classification off the GUI start path (#463)
     try:
         code = cast_recovery.classify_message(message if isinstance(message, str) else None)
         code = code if code in errors.CATALOGUE else FALLBACK

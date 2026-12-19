@@ -58,6 +58,12 @@ class MediaUrl:
 def _site_page(host: str) -> str:
     """Return the site name when *host* is (a subdomain of) a known page host."""
     host = host.lower().rstrip(".")
+    if not host.isascii():
+        # Full-width letters and ideographic dots map to the ASCII name a resolver sees.
+        try:
+            host = host.encode("idna").decode("ascii").lower().rstrip(".")
+        except UnicodeError:
+            return ""
     for domain, name in SITE_PAGES.items():
         if host == domain or host.endswith("." + domain):
             return name
@@ -113,3 +119,31 @@ def is_direct_media_url(value: str) -> bool:
         return classify_media_url(value).is_direct
     except (MediaUrlError, ValueError):
         return False
+
+
+def checked_media_url(value: str) -> tuple[str, str]:
+    """``(url, "")`` for a castable URL, or ``("", catalogued display message)``.
+
+    The catalogue is the sole authority for public copy (#265); the validator's detail
+    stays in the log. GTK-free so any owner (desktop or daemon) shows the same words.
+    """
+    try:
+        return validate_media_url(value), ""
+    except ValueError as exc:
+        import errors
+        import failure_boundary
+        return "", failure_boundary.describe(errors.coded(exc, "media.url_invalid")).message
+
+
+def send_remote_url(device: str, url: str) -> tuple[bool, str]:
+    """Ask *device* to load *url* (Cast only); ``(confirmed, message)``. Blocking: run off the UI.
+
+    Remote URLs never go through local-file ffprobe. A timed-out command is ambiguous, so
+    it counts as confirmed only when the receiver already reports exactly this URL.
+    """
+    import castctl
+    import playback_state
+    ok, message = castctl.command(device, "cast", "--no-subs", url, timeout=60)
+    if not ok and message == castctl.COMMAND_TIMEOUT_MESSAGE:
+        ok = playback_state.url_cast_matches(castctl.info(device), url)
+    return ok, message

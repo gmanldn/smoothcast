@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import tempfile
+import subprocess
 from types import SimpleNamespace
 import unittest
 from unittest import mock
@@ -67,8 +68,59 @@ class EnvironmentTests(unittest.TestCase):
             msi.ensure_output_dir(ROOT)
         with self.assertRaises(msi.BuildError):
             msi.ensure_output_dir(ROOT / "src")
+        for inside in (msi.PAYLOAD, msi.PAYLOAD / "ffmpeg", msi.BUILD_DIR):
+            with self.subTest(inside=inside), self.assertRaises(msi.BuildError):
+                msi.ensure_output_dir(inside)
         with tempfile.TemporaryDirectory() as folder:
             self.assertEqual(msi.ensure_output_dir(Path(folder)), Path(folder).resolve())
+
+
+class SourceRevisionTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.patch = mock.patch.object(msi, "ROOT", self.root)
+        self.patch.start()
+        self.addCleanup(self.patch.stop)
+        self.git("init", "-q")
+        self.git("config", "user.name", "Fixture")
+        self.git("config", "user.email", "fixture@example.invalid")
+        self.git("config", "commit.gpgsign", "false")
+        for n in range(12):
+            (self.root / f"tracked {n:02}.py").write_text("original\n", encoding="utf-8")
+        self.git("add", ".")
+        self.git("commit", "-qm", "fixture")
+        self.sha = self.git("rev-parse", "HEAD").strip()
+
+    def git(self, *args):
+        return subprocess.check_output([msi.git_exe(), "-C", str(self.root), *args], text=True)
+
+    def test_clean_and_untracked_artifacts_return_exact_revision(self):
+        self.assertEqual(msi.source_revision(), self.sha)
+        (self.root / "untracked.zip").write_bytes(b"fixture")
+        self.assertEqual(msi.source_revision(), self.sha)
+
+    def test_dirty_tracked_paths_are_identified_without_file_contents(self):
+        (self.root / "tracked 00.py").write_text("private fixture bytes\n", encoding="utf-8")
+        (self.root / "tracked 01.py").unlink()
+        self.git("add", "tracked 01.py")
+        with self.assertRaises(msi.BuildError) as raised:
+            msi.source_revision()
+        message = str(raised.exception)
+        self.assertIn("tracked files are modified", message)
+        self.assertIn("tracked 00.py", message)
+        self.assertIn("tracked 01.py", message)
+        self.assertNotIn("private fixture bytes", message)
+
+    def test_dirty_diagnostic_is_bounded(self):
+        for path in self.root.glob("*.py"):
+            path.write_text("modified\n", encoding="utf-8")
+        with self.assertRaises(msi.BuildError) as raised:
+            msi.source_revision()
+        self.assertIn("tracked 00.py", str(raised.exception))
+        self.assertIn("2 more", str(raised.exception))
+        self.assertNotIn("tracked 11.py", str(raised.exception))
 
 
 class PayloadTests(unittest.TestCase):
@@ -141,6 +193,27 @@ class PayloadTests(unittest.TestCase):
             with mock.patch.object(msi, "PAYLOAD", payload):
                 with self.assertRaisesRegex(msi.BuildError, "incomplete"):
                     msi.stage_media(source)
+
+    def test_media_staging_validates_all_tools_before_copying(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "media"
+            source.mkdir()
+            for name in msi.MEDIA_TOOLS:
+                (source / name).write_bytes(b"MZ")
+            payload = Path(folder) / "payload"
+            payload.mkdir()
+            with mock.patch.object(msi, "PAYLOAD", payload):
+                # Truncated/non-PE input is a BuildError, not a raw traceback.
+                with self.assertRaisesRegex(msi.BuildError, "not a readable"):
+                    msi.stage_media(source)
+                self.assertFalse((payload / "ffmpeg").exists())
+            images = iter([SimpleNamespace(machine=msi.windows_payload.MACHINE_X64)] * 2
+                          + [SimpleNamespace(machine=0x14C)])
+            with mock.patch.object(msi, "PAYLOAD", payload), \
+                    mock.patch.object(msi.windows_payload, "PE", side_effect=lambda _d: next(images)):
+                with self.assertRaisesRegex(msi.BuildError, "must be x64"):
+                    msi.stage_media(source)
+            self.assertFalse((payload / "ffmpeg").exists())
 
 
 class WixTests(unittest.TestCase):

@@ -5,6 +5,8 @@ from datetime import datetime, timezone
 import json
 from pathlib import Path
 import sys
+
+import pytest
 from types import SimpleNamespace
 
 import reliability_metrics as metrics
@@ -197,3 +199,188 @@ def test_malformed_records_do_not_hide_valid_reliability_samples(tmp_path):
     assert len(json.loads(path.read_text(encoding="utf-8"),
                           parse_constant=lambda value: (_ for _ in ()).throw(ValueError(value))
                           )["sessions"]) == 3
+
+
+def test_corrupt_store_is_quarantined_and_the_next_sample_recovers(tmp_path):
+    path = tmp_path / "reliability.json"
+    path.write_text("{not json", encoding="utf-8")
+    assert metrics.recent(path) == []  # corrupt reads as empty, never raises
+    assert (tmp_path / "reliability.json.corrupt").exists()
+    summary = metrics.SessionMetrics(
+        "cast", started=1, wall_time=1_700_000_000,
+    ).finish("completed", now=2)
+    metrics.append(summary, path)
+    assert metrics.dashboard_summary(path, now=1_700_000_010)["sample_count"] == 1
+
+
+def test_default_path_uses_paths_layer(tmp_path, monkeypatch):
+    monkeypatch.setattr(metrics.paths, "config_dir", lambda: tmp_path / "cfg")
+    monkeypatch.setattr(metrics, "_MIGRATED", True)
+    assert metrics.default_path() == tmp_path / "cfg" / "reliability.json"
+
+
+def test_legacy_store_migrates_once_and_keeps_source(tmp_path):
+    legacy = tmp_path / "old" / "reliability.json"
+    legacy.parent.mkdir()
+    legacy.write_bytes(b'{"schema":1}')
+    target = tmp_path / "new" / "reliability.json"
+    assert metrics.migrate_legacy(target, legacy) is True
+    assert target.read_bytes() == b'{"schema":1}'
+    assert legacy.exists()
+    legacy.write_bytes(b"changed")
+    assert metrics.migrate_legacy(target, legacy) is False
+    assert target.read_bytes() == b'{"schema":1}'
+    assert metrics.migrate_legacy(tmp_path / "x" / "r.json", tmp_path / "none.json") is False
+
+
+def test_default_path_migrates_macos_legacy(tmp_path, monkeypatch):
+    legacy = tmp_path / "Library" / "Application Support" / metrics.paths.APP_DIR / "reliability.json"
+    legacy.parent.mkdir(parents=True)
+    legacy.write_bytes(b"{}")
+    monkeypatch.setattr(metrics.paths, "home", lambda: tmp_path)
+    monkeypatch.setattr(metrics.paths, "config_dir", lambda: tmp_path / "cfg")
+    monkeypatch.setattr(metrics, "sys_platform", lambda: "darwin")
+    monkeypatch.setattr(metrics, "_MIGRATED", False)
+    assert metrics.default_path().read_bytes() == b"{}"
+
+
+def test_dashboard_summary_reports_success_rate(tmp_path):
+    path = tmp_path / "reliability.json"
+    assert metrics.dashboard_summary(path)["success_rate"] is None
+    wall = 1_700_000_000
+    for i, outcome in enumerate(("completed", "stopped", "failed", "interrupted")):
+        summary = metrics.SessionMetrics("cast", started=10.0, wall_time=wall + i).finish(
+            outcome, now=11.0)
+        metrics.append(summary, path, now=wall + i)
+    assert metrics.dashboard_summary(path, now=wall + 10)["success_rate"] == 0.5
+
+
+# --- seek latency (#206) -------------------------------------------------
+
+def _seek_owner(*, external=False, now=0.0):
+    owner = SimpleNamespace(_active_metrics=metrics.SessionMetrics("cast", started=now),
+                            external=external)
+    return owner
+
+
+def _samples(owner):
+    return owner._active_metrics.finish("completed", now=100.0)["seek_latency_ms"]
+
+
+def _pending(owner):
+    return owner._active_metrics._seek_started is not None
+
+
+def test_seek_confirmed_by_playing_near_target():
+    owner = _seek_owner()
+    metrics.begin_seek(owner, 60.0, now=10.0)
+    metrics.confirm_seek(owner, "PLAYING", {"current_time": 60.5}, now=10.4)
+    assert _samples(owner) == [pytest.approx(400.0)]
+    assert not _pending(owner)
+    metrics.confirm_seek(owner, "PLAYING", {"current_time": 60.9}, now=10.8)
+    assert _samples(owner) == [pytest.approx(400.0)]
+
+
+def test_seek_ignores_unconfirmed_observations_and_stays_pending():
+    owner = _seek_owner()
+    metrics.begin_seek(owner, 60.0, now=10.0)
+    near = {"current_time": 60.2}
+    for state, info in (("BUFFERING", near), ("PAUSED", near), ("PLAYING", {"current_time": 5.0}),
+                        ("PLAYING", {}), ("PLAYING", {"current_time": float("nan")}),
+                        ("PLAYING", {"current_time": True}), ("PLAYING", {"current_time": "60"}),
+                        ("PLAYING", None)):
+        metrics.confirm_seek(owner, state, info, now=10.5)
+        assert _samples(owner) == []
+        assert _pending(owner)
+    owner.external = True
+    metrics.confirm_seek(owner, "PLAYING", near, now=10.5)
+    assert _samples(owner) == []
+
+
+def test_second_seek_overwrites_the_first():
+    owner = _seek_owner()
+    metrics.begin_seek(owner, 60.0, now=10.0)
+    metrics.begin_seek(owner, 20.0, now=12.0)
+    metrics.confirm_seek(owner, "PLAYING", {"current_time": 60.0}, now=12.1)
+    assert _samples(owner) == []
+    metrics.confirm_seek(owner, "PLAYING", {"current_time": 20.3}, now=12.25)
+    assert _samples(owner) == [pytest.approx(250.0)]
+
+
+def test_seek_cancel_timeout_pause_and_finish_leave_no_sample():
+    owner = _seek_owner()
+    metrics.begin_seek(owner, 60.0, now=10.0)
+    metrics.cancel_seek(owner)
+    metrics.confirm_seek(owner, "PLAYING", {"current_time": 60.1}, now=10.2)
+    assert _samples(owner) == []
+    metrics.begin_seek(owner, 60.0, now=10.0)
+    metrics.confirm_seek(owner, "PLAYING", {"current_time": 75.0}, now=25.5)
+    assert not _pending(owner)
+    metrics.confirm_seek(owner, "PLAYING", {"current_time": 75.0}, now=25.6)
+    assert _samples(owner) == []
+    metrics.begin_seek(owner, 60.0, now=30.0)
+    metrics.observe(owner, "PAUSED")
+    assert not _pending(owner)
+    metrics.begin_seek(owner, 60.0, now=30.0)
+    stored = []
+    metrics.finish_active(owner, "stopped", lambda work, **_kw: stored.append(work))
+    assert owner._active_metrics is None
+    metrics.confirm_seek(owner, "PLAYING", {"current_time": 60.0}, now=30.1)
+
+
+def test_seek_helpers_are_noops_without_active_metrics():
+    owner = SimpleNamespace(_active_metrics=None, external=False)
+    metrics.begin_seek(owner, 5.0, now=1.0)
+    metrics.confirm_seek(owner, "PLAYING", {"current_time": 5.0}, now=1.1)
+    metrics.cancel_seek(owner)
+    metrics.begin_seek(SimpleNamespace(), 5.0)
+    assert owner._active_metrics is None
+
+
+def test_only_last_twenty_seek_samples_are_kept_and_target_is_not_serialized():
+    owner = _seek_owner()
+    for i in range(25):
+        metrics.begin_seek(owner, 10.0, now=float(i * 10))
+        metrics.confirm_seek(owner, "PLAYING", {"current_time": 10.0}, now=i * 10 + 0.001 * (i + 1))
+    samples = _samples(owner)
+    assert len(samples) == 20
+    assert samples[-1] == pytest.approx(25.0)
+    summary = owner._active_metrics.finish("completed", now=300.0)
+    assert "_seek_target" not in summary and "seek_target" not in summary
+    assert metrics._safe_summary(json.loads(json.dumps(summary)))["seek_latency_ms"] == samples
+
+
+def test_seek_to_times_only_in_place_seeks_and_failure_cancels(monkeypatch):
+    from test_transport_serialization import fixture, run_job
+    for mode, restart in (("direct", False), ("dlna", False), ("transcode", True)):
+        window, jobs, cast, dlna = fixture(mode)
+        cast.is_seekable.return_value = mode == "direct"
+        window._active_metrics = metrics.SessionMetrics("cast", started=0.0)
+        window.seek_to.__func__.__globals__["reliability_metrics"] = metrics
+        window.seek_to(30)
+        assert _pending(window) is (not restart), mode
+        if restart:
+            continue
+        run_job(jobs)
+        assert _pending(window)  # success keeps waiting for the PLAYING poll
+        (cast.seek if mode == "direct" else dlna.seek).side_effect = RuntimeError("boom")
+        window.seek_to(40)
+        assert _pending(window)
+        run_job(jobs)
+        assert not _pending(window)
+    window, jobs, cast, _ = fixture("direct")
+    window._active_metrics = metrics.SessionMetrics("cast", started=0.0)
+    window.seek_to.__func__.__globals__["reliability_metrics"] = metrics
+    cast.seek.return_value = (False, "nope")
+    window.seek_to(30)
+    run_job(jobs)
+    assert not _pending(window)
+    window.busy = True
+    metrics.begin_seek(window, 5.0, now=1.0)
+    window.seek_to(50)
+    assert window._active_metrics._seek_target == 5.0  # busy seek did not touch timing
+
+
+# test_discovery_poll_confirms_exactly_once was removed with the desktop
+# DeviceDiscoveryController (and its ``_poll_done``): both retired with the GTK
+# window (#2007). ``reliability_metrics.confirm_seek`` is covered directly above.

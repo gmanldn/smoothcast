@@ -1,8 +1,8 @@
 """SmoothCast installer: Python 3.10+ and operating-system built-ins only.
 
-Native GTK4/libadwaita and FFmpeg must be installed through the platform's
-package manager. Never silently report installation success when native GTK,
-the CLI, or the isolated runtime is missing.
+FFmpeg must be installed through the platform's package manager. Never report
+installation success when the CLI or isolated runtime is missing. The retired
+native interface is not a provisioning option.
 
 This is a bootstrapper, not a guarantee of cross-platform feature parity.
 """
@@ -51,11 +51,12 @@ CAST_DEPENDENCIES_CHECK = (
 # `dependencies` list in pyproject.toml; the project itself is installed in
 # editable mode alongside these, and there is no separate requirements file.
 PIP_PACKAGES = ("catt>=0.12,<0.14", "PyChromecast>=13.1.0,<15",
-                "psutil>=5.9,<8", "zeroconf>=0.132,<1", "segno>=1.6,<2")
+                "psutil>=5.9,<8", "zeroconf>=0.132,<1", "segno>=1.6,<2", "dbus-fast>=2,<6; sys_platform == 'linux'")
 # The project itself must be installed: a venv may have catt from an unrelated app
 # but still lack SmoothCast or its other runtime dependencies. pip enforces version ranges.
 PROJECT_DEPENDENCIES_CHECK = (
     "import importlib.metadata as m,sys; import psutil,zeroconf,segno; "
+    "__import__('dbus_fast') if sys.platform == 'linux' else None; "
     "p=m.version('psutil').split('.'); z=m.version('zeroconf').split('.'); "
     "s=m.version('segno').split('.'); v=m.version('smoothcast'); "
     "sys.exit(0 if (5,9) <= tuple(map(int,p[:2])) < (8,0) "
@@ -76,35 +77,56 @@ HOMEBREW_INSTALL_URL = (
 WINDOWS_PACKAGES = (
     "mingw-w64-ucrt-x86_64-python",
     "mingw-w64-ucrt-x86_64-python-pip",
-    "mingw-w64-ucrt-x86_64-python-gobject",
     # UCRT64 cannot assume python.org binary wheels are ABI-compatible.
     "mingw-w64-ucrt-x86_64-python-psutil",
     "mingw-w64-ucrt-x86_64-python-zeroconf",
-    "mingw-w64-ucrt-x86_64-gtk4",
-    "mingw-w64-ucrt-x86_64-libadwaita",
-    "mingw-w64-ucrt-x86_64-gstreamer",
-    "mingw-w64-ucrt-x86_64-gst-plugins-base",
-    "mingw-w64-ucrt-x86_64-gst-plugins-good",
-    "mingw-w64-ucrt-x86_64-gst-libav",
     "mingw-w64-ucrt-x86_64-ffmpeg",
     "mingw-w64-ucrt-x86_64-gcc",  # pip may build pure/native dependencies
 )
-LINUX_PACKAGES = {
-    "apt-get": (
-        "python3-gi", "python3-gi-cairo", "gir1.2-gtk-4.0",
-        "gir1.2-adw-1", "python3-venv", "ffmpeg",
-        "libgtk-4-media-gstreamer", "gstreamer1.0-plugins-base",
-        "gstreamer1.0-plugins-good", "gstreamer1.0-libav",
-    ),
-    "dnf": ("python3-gobject", "gtk4", "libadwaita", "python3-pip",
-            "ffmpeg-free", "gstreamer1-plugins-base", "gstreamer1-plugins-good"),
-    "pacman": ("python-gobject", "gtk4", "libadwaita", "ffmpeg",
-               "gst-plugins-base", "gst-plugins-good", "gst-libav"),
+_MACOS_CORE = ("python", "ffmpeg")
+LINUX_CORE_PACKAGES = {
+    "apt-get": ("python3-venv", "ffmpeg"),
+    "dnf": ("python3-pip", "ffmpeg-free"),
+    "pacman": ("ffmpeg",),
 }
+LINUX_PACKAGES = LINUX_CORE_PACKAGES  # compatibility name; only web runtime packages
 
 
 class SetupError(RuntimeError):
-    pass
+    """Expected installer failure; retain the rollback and CLI error contract."""
+
+
+def gtk_required(env: dict[str, str] | None = None) -> bool:
+    """Compatibility shim for older launch callers; GTK provisioning is retired.
+
+    SMOOTHCAST_REQUIRE_GTK is intentionally ignored for new installations.
+    Historical generation validation lives separately in managed_probe.
+    """
+    return False
+
+
+def windows_packages(env: dict[str, str] | None = None) -> tuple[str, ...]:
+    """Native Windows dependencies for the web-only runtime."""
+    return WINDOWS_PACKAGES
+
+
+def macos_packages(env: dict[str, str] | None = None) -> tuple[str, ...]:
+    """Native macOS dependencies for the web-only runtime."""
+    return _MACOS_CORE
+
+
+def gui_ok(python: Path | str, *, env: dict[str, str] | None = None) -> bool:
+    """Compatibility shim: new installations have no native GUI to probe."""
+    return True
+
+
+def venv_site_flags(env: dict[str, str] | None = None) -> list[str]:
+    """Never create a venv with access to system-site packages."""
+    return []
+
+
+def linux_packages(manager: str) -> tuple[str, ...]:
+    return LINUX_CORE_PACKAGES[manager]
 
 
 def say(message: str) -> None:
@@ -207,7 +229,7 @@ def venv_supported(python: Path | str) -> bool:
         with tempfile.TemporaryDirectory(prefix="smoothcast-venv-probe-") as temp:
             target = Path(temp) / "probe"
             result = subprocess.run(
-                [str(python), "-m", "venv", "--system-site-packages", str(target)],
+                [str(python), "-m", "venv", *venv_site_flags(), str(target)],
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL, timeout=30, check=False,
             )
@@ -219,47 +241,39 @@ def venv_supported(python: Path | str) -> bool:
 def pick_runtime(candidates: list[Path | str], *,
                  env: dict[str, str] | None = None) -> Path:
     for candidate in candidates:
-        if python_ok(candidate) and works(candidate, GUI_CHECK, env=env):
+        if python_ok(candidate) and gui_ok(candidate, env=env):
             return Path(candidate)
     raise SetupError(
-        "No Python 3.10+ interpreter with GTK4 and libadwaita bindings "
-        "was found after installing native packages."
+        "No usable Python 3.10+ interpreter was found after installing native "
+        "packages."
     )
-
-
-def linux_media_ready(manager: str) -> bool:
-    """GTK's video decoder requires native media plugins, not just PyGObject."""
-    if manager == "apt-get":
-        try:
-            result = subprocess.run(
-                ["dpkg-query", "-W", "-f=${Status}", "libgtk-4-media-gstreamer"],
-                capture_output=True, text=True, timeout=5, check=False,
-            )
-            return result.returncode == 0 and "install ok installed" in result.stdout
-        except (OSError, subprocess.TimeoutExpired):
-            return False
-    return bool(shutil.which("gst-inspect-1.0"))
 
 
 def install_linux(*, check: bool = False) -> tuple[Path, dict[str, str]]:
     candidates = [Path("/usr/bin/python3"), Path(sys.executable)]
     missing = check_tools()
     ready = next((p for p in candidates
-                  if python_ok(p) and works(p, GUI_CHECK)), None)
+                  if python_ok(p) and gui_ok(p)), None)
     manager = manager_for_linux()
+    installed = venv_python()
+    # A repair can reuse this runtime. Probe venv creation only if setup may
+    # need to build a replacement, since ensurepip is slow on a busy host.
     venv_ready = bool(ready) and (
-        manager != "apt-get" or venv_supported(ready)
+        manager != "apt-get"
+        or (installed.is_file() and python_ok(installed) and gui_ok(installed))
+        or venv_supported(ready)
     )
     if check:
         if not ready or missing or not venv_ready:
             raise SetupError(
-                f"Linux prerequisites missing: GTK={not bool(ready)}, "
+                f"Linux prerequisites missing: python={not bool(ready)}"
+                ", "
                 f"tools={', '.join(missing) or 'none'}, "
                 f"venv/ensurepip={not venv_ready} "
                 "(on Debian/Ubuntu install python3-venv)"
             )
         return Path(ready), dict(os.environ)
-    if not ready or missing or not venv_ready or (manager is not None and not linux_media_ready(manager)):
+    if not ready or missing or not venv_ready:
         if not manager:
             raise SetupError(
                 "Unsupported Linux package manager; supported: apt-get, dnf, pacman."
@@ -271,7 +285,7 @@ def install_linux(*, check: bool = False) -> tuple[Path, dict[str, str]]:
             command += ["-y"]
         elif manager == "pacman":
             command = [manager, "-S", "--needed", "--noconfirm"]
-        command += list(LINUX_PACKAGES[manager])
+        command += list(linux_packages(manager))
         checked_run(privileged(command))
     return pick_runtime(candidates), dict(os.environ)
 
@@ -335,10 +349,9 @@ def install_macos(*, check: bool = False) -> tuple[Path, dict[str, str]]:
     candidates = [Path(prefix) / "bin" / "python3", Path(sys.executable)]
     missing = check_tools(env)
     good = next((p for p in candidates
-                 if python_ok(p) and works(p, GUI_CHECK, env=env)), None)
+                 if python_ok(p) and gui_ok(p, env=env)), None)
     if not check and (good is None or missing):
-        checked_run([brew, "install", "python", "pygobject3", "gtk4",
-                     "libadwaita", "ffmpeg", "gstreamer"], env=env)
+        checked_run([brew, "install", *macos_packages()], env=env)
     if check and (good is None or missing):
         raise SetupError(f"macOS prerequisites missing: GTK={not bool(good)}, "
                          f"tools={', '.join(missing) or 'none'}")
@@ -409,7 +422,10 @@ def download_verified_msys2() -> Path:
             # retain or execute a partial/unverified installer payload.
             shutil.rmtree(directory, ignore_errors=True)
             raise
-    except (OSError, ValueError, KeyError, StopIteration) as exc:
+    except (OSError, ValueError, KeyError, StopIteration, IndexError,
+            TypeError, AttributeError) as exc:
+        # Malformed API/checksum payloads (empty checksum, non-object assets)
+        # must surface as a setup failure, not a traceback.
         raise SetupError(f"MSYS2 download/verification failed: {exc}") from exc
 
 
@@ -421,9 +437,9 @@ def windows_env(root: Path) -> dict[str, str]:
     )
     env["MSYSTEM"] = "UCRT64"
     env["MSYS2_ROOT"] = str(root.resolve())
-    # PyGObject's MSYS2 runtime needs an explicit DLL search directory.
-    env["PYGI_DLL_PATH"] = str(root / "ucrt64" / "bin")
-    env["GI_TYPELIB_PATH"] = str(root / "ucrt64" / "lib" / "girepository-1.0")
+    # A stale desktop environment must not reintroduce GI into this runtime.
+    env.pop("PYGI_DLL_PATH", None)
+    env.pop("GI_TYPELIB_PATH", None)
     env["XDG_DATA_DIRS"] = os.pathsep.join(
         (str(root / "ucrt64" / "share"), env.get("XDG_DATA_DIRS", "")),
     )
@@ -438,7 +454,7 @@ def windows_packages_ready(root: Path, env: dict[str, str]) -> bool:
     try:
         result = subprocess.run(
             [str(shell), "--noprofile", "--norc", "-c",
-             "pacman -Q " + " ".join(WINDOWS_PACKAGES)],
+             "pacman -Q " + " ".join(windows_packages())],
             env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL, timeout=20, check=False,
         )
@@ -451,7 +467,7 @@ def install_windows(*, check: bool = False) -> tuple[Path, dict[str, str]]:
     root = msys2_root()
     native_python = root / "ucrt64" / "bin" / "python.exe"
     env = windows_env(root)
-    ready = python_ok(native_python) and works(native_python, GUI_CHECK, env=env)
+    ready = python_ok(native_python) and gui_ok(native_python, env=env)
     packages_ready = windows_packages_ready(root, env)
     missing = check_tools(env)
     if check:
@@ -485,7 +501,7 @@ def install_windows(*, check: bool = False) -> tuple[Path, dict[str, str]]:
             checked_run([str(shell), "-lc", " ".join(update)], env=env, timeout=1800)
         checked_run([
             str(shell), "-lc",
-            "pacman -S --needed --noconfirm " + " ".join(WINDOWS_PACKAGES),
+            "pacman -S --needed --noconfirm " + " ".join(windows_packages()),
         ], env=env, timeout=1800)
     if not windows_packages_ready(root, env):
         raise SetupError("Windows UCRT64 package installation incomplete; rerun setup.")
@@ -550,6 +566,23 @@ def install_link_tools(target: str, env: dict[str, str], *, check: bool = False)
         "an owner-configured isolated worker is still required.")
 
 
+def install_link_search_tools(env: dict[str, str]) -> None:
+    """Default Linux search prerequisites from the trusted native repository."""
+    packages = {"yt-dlp": "yt-dlp", "curl": "curl", "bwrap": "bubblewrap"}
+    missing = [package for command, package in packages.items()
+               if not shutil.which(command, path=env.get("PATH"))]
+    if not missing:
+        return
+    manager = manager_for_linux()
+    if manager not in LINUX_PACKAGES:
+        raise SetupError("No supported Linux package manager for search tools.")
+    command = ([manager, "-S", "--needed", "--noconfirm"] if manager == "pacman"
+               else [manager, "install", "-y"])
+    checked_run(privileged([*command, *missing]), env=env)
+    if any(not shutil.which(tool, path=env.get("PATH")) for tool in packages):
+        raise SetupError("Search tool installation incomplete.")
+
+
 class _DeferredInterrupt:
     """Defer Ctrl+C until setup reaches a rollback-safe boundary."""
 
@@ -570,16 +603,44 @@ class _DeferredInterrupt:
         signal.signal(signal.SIGINT, self.previous)
 
 
+# The child finds src through PYTHONPATH, never by editing sys.path (#690).
+INSTALL_STATE_INIT = "import install_store; install_store.initialize(record_start=False)"
+
+
+def initialize_install_state(python: Path | str, env: dict[str, str] | None = None) -> bool:
+    """Headless best-effort install-state init as the setup user (#821).
+
+    Needs no GTK, media target or network. Failure (for example running as
+    root) only warns: first application launch initializes the store anyway.
+    """
+    try:
+        child_env = dict(os.environ if env is None else env)
+        child_env["PYTHONPATH"] = str(ROOT / "src")
+        result = subprocess.run([str(python), "-c", INSTALL_STATE_INIT],
+                                env=child_env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                                text=True, encoding="utf-8", errors="replace",
+                                timeout=60, check=False)
+    except (OSError, subprocess.SubprocessError) as exc:
+        say(f"Install state not initialized ({exc}); first launch will create it.")
+        return False
+    if result.returncode:
+        detail = (result.stderr or "").strip().splitlines()[-1:] or ["unknown error"]
+        say(f"Install state not initialized ({detail[0]}); first launch will create it.")
+        return False
+    return True
+
+
 def ensure_venv(python: Path, env: dict[str, str], *,
                 check: bool = False) -> Path:
     installed = venv_python()
     if check:
-        if not installed.is_file() or not works(installed, GUI_CHECK, env=env):
-            raise SetupError("SmoothCast virtual environment is missing or cannot load GTK.")
+        if not installed.is_file() or not gui_ok(installed, env=env):
+            raise SetupError("SmoothCast virtual environment is missing"
+                             + (" or cannot load GTK (required by SMOOTHCAST_REQUIRE_GTK)." if gtk_required() else "."))
         if not works(installed, CAST_DEPENDENCIES_CHECK, env=env) or not works(
                 installed, PROJECT_DEPENDENCIES_CHECK, env=env):
             raise SetupError("SmoothCast runtime packages are missing or invalid "
-                             "(catt, PyChromecast, psutil, zeroconf, segno, smoothcast).")
+                             "(catt, PyChromecast, psutil, zeroconf, segno, dbus-fast, smoothcast).")
         missing = check_tools(env)
         if missing:
             raise SetupError("Media dependencies are missing: " + ", ".join(missing))
@@ -592,7 +653,11 @@ def ensure_venv(python: Path, env: dict[str, str], *,
     backup: Path | None = None
     incompatible = (
         original_exists and (
-            not installed.is_file() or not works(installed, GUI_CHECK, env=env)
+            not installed.is_file()
+            # Probe with the setup environment: an MSYS2 interpreter cannot even
+            # start without its PATH, which must not read as a healthy venv.
+            or not works(installed, "import sys", env=env)
+            or not gui_ok(installed, env=env)
         )
     )
     with _DeferredInterrupt() as interrupt:
@@ -604,13 +669,14 @@ def ensure_venv(python: Path, env: dict[str, str], *,
                 say(f"Preserved stale environment at {backup}")
             if not venv_python().is_file():
                 say(f"Creating isolated virtual environment: {VENV}")
-                checked_run([str(python), "-m", "venv", "--system-site-packages",
+                checked_run([str(python), "-m", "venv", *venv_site_flags(),
                              str(VENV)], env=env)
                 interrupt.checkpoint()
             installed = venv_python()
-            if not works(installed, GUI_CHECK, env=env):
+            if not gui_ok(installed, env=env):
                 raise SetupError(
-                    f"{installed} cannot import GTK4/libadwaita after rebuild. "
+                    f"{installed} cannot import GTK4/libadwaita after rebuild "
+                    "(required by SMOOTHCAST_REQUIRE_GTK). "
                     "Review the native Python/PyGObject installation."
                 )
             if (not works(installed, CAST_DEPENDENCIES_CHECK, env=env) or
@@ -626,7 +692,7 @@ def ensure_venv(python: Path, env: dict[str, str], *,
             if not works(installed, CAST_DEPENDENCIES_CHECK, env=env) or not works(
                     installed, PROJECT_DEPENDENCIES_CHECK, env=env):
                 raise SetupError("SmoothCast runtime packages could not be installed "
-                                 "(catt, PyChromecast, psutil, zeroconf, segno, smoothcast).")
+                                 "(catt, PyChromecast, psutil, zeroconf, segno, dbus-fast, smoothcast).")
             missing = check_tools(env)
             if missing:
                 raise SetupError("Media dependencies are missing: " + ", ".join(missing))
@@ -635,7 +701,9 @@ def ensure_venv(python: Path, env: dict[str, str], *,
         except BaseException:
             # Never delete a pre-existing environment. Only the replacement tree
             # created after the backup (or a brand new install) is disposable.
-            if backup is not None or not original_exists:
+            # A failed VENV.rename(backup) leaves the original in place: only a
+            # backup that actually exists proves VENV is our replacement tree.
+            if (backup is not None and backup.exists()) or not original_exists:
                 try:
                     if VENV.is_symlink():
                         VENV.unlink()
@@ -654,6 +722,22 @@ def ensure_venv(python: Path, env: dict[str, str], *,
                     ) from restore_error
             raise
 
+def reconcile_managed_reference(root: Path | None = None) -> str:
+    """Retire a stale managed-generation reference so the fresh install runs (#3106)."""
+    import managed_activation
+    root = ROOT if root is None else root
+    try:
+        outcome = managed_activation.reconcile_install(root)
+    except (managed_activation.ActivationError, OSError) as exc:
+        say(f"Managed generation reference not reconciled ({exc}); launch will prefer this install.")
+        return "failed"
+    if outcome == "retired":
+        say("Retired the older managed generation; the next launch runs this install.")
+    elif outcome == "busy":
+        say("An update is switching generations; this install will still take precedence at launch.")
+    return outcome
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Bootstrap SmoothCast from Python 3.10+")
     parser.add_argument("--target", choices=("linux", "macos", "windows"), required=True)
@@ -666,6 +750,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("-y", "--yes", action="store_true",
                         help="Accept the default install directory without prompting")
     parser.add_argument("--in-place", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--clean-runtime", action="store_true", help="rebuild app runtime in the operator installer")
     args = parser.parse_args(argv)
     actual = {"Linux": "linux", "Darwin": "macos",
               "Windows": "windows"}.get(platform.system())
@@ -677,6 +762,21 @@ def main(argv: list[str] | None = None) -> int:
         say(f"Operating system: {args.target}; bootstrap Python: {sys.version.split()[0]}")
         if args.in_place and args.install_dir:
             raise SetupError("--in-place and --install-dir are mutually exclusive")
+        # Interactive native entrypoints use the same end-to-end operator
+        # installer as sc.py --install. Internal, check and CI jobs stay setup-only.
+        if (not args.in_place and not args.check and not args.no_shortcuts and not args.link_tools
+                and (args.clean_runtime or (not args.yes and sys.stdin and sys.stdin.isatty()))
+                and os.environ.get("SMOOTHCAST_TEST_CONTEXT") != "1"):
+            command = [sys.executable, str(ROOT / "sc.py"), "--install"]
+            if args.install_dir:
+                command.extend(["--install-dir", args.install_dir])
+            if args.yes:
+                command.append("--yes")
+            if args.clean_runtime:
+                command.append("--clean-runtime")
+            return subprocess.call(command)
+        if args.clean_runtime:
+            raise SetupError("--clean-runtime requires the operator installer (sc.py --install)")
         if not args.in_place:
             destination = install_location.select_directory(
                 args.target, explicit=args.install_dir, yes=args.yes, check=args.check,
@@ -720,22 +820,39 @@ def main(argv: list[str] | None = None) -> int:
         python, env = install(check=args.check)
         if args.link_tools:
             install_link_tools(args.target, env, check=args.check)
+        if args.target == "linux" and not args.check:
+            try:
+                install_link_search_tools(env)
+            except SetupError as exc:
+                # Local casting remains usable on restricted/unsupported hosts.
+                say(f"External search prerequisites unavailable: {exc}")
         isolated = ensure_venv(python, env, check=args.check)
         if not args.check:
             native_runtime.save(VENV, target=args.target, native_python=python, env=env)
         if not args.check and not args.no_shortcuts:
             checked_run([str(isolated), str(ROOT / "setup" / "shortcuts.py"),
                          "--target", args.target], env=env)
-        say(f"Verified Python/GTK4/libadwaita/catt/FFmpeg: {isolated}")
+        say(f"Verified Python/catt/FFmpeg: {isolated}")
         if not args.check:
+            initialize_install_state(isolated, env)
+            reconcile_managed_reference()
             say(f"Installed. Launch with: {isolated} {ROOT / 'sc.py'}")
         if args.target == "linux" and not args.check and not args.no_shortcuts and not (ROOT / ".git").exists():
             try:       # best effort: self-update every ~10 min while the node runs (#626)
-                auto_update.install_timer(ROOT)
-                say("Automatic updates: checking develop every 10 minutes; switches only when playback and transfers are safe.")
+                deferred_timer = os.environ.get("SMOOTHCAST_CLEAN_MAINTENANCE") == "1"
+                written = auto_update.install_timer(ROOT, enable=not deferred_timer)
+                if written == []:
+                    say("Automatic updates: managed by the registered boot service; legacy timer not needed.")
+                elif deferred_timer:
+                    say("Automatic update timer prepared; clean installer will start it after live build verification.")
+                else:
+                    say("Automatic updates: checking develop about every 30 seconds after each completed check; switches only when playback and transfers are safe.")
             except OSError as exc:
                 say(f"Automatic update timer not installed ({exc}); update with bounce.py.")
-        install_summary.report(ROOT, checked=args.check)
+        if os.environ.get("SMOOTHCAST_INSTALL_PHASE") == "prepare" and not args.check:
+            say("Application files and runtime prepared; live WebUI readiness has not yet been checked.")
+        else:
+            install_summary.report(ROOT, checked=args.check)
         return 0
     except (SetupError, ValueError, OSError) as exc:
         print(f"[SmoothCast setup] FAILED: {exc}", file=sys.stderr, flush=True)

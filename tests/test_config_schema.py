@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from unittest import mock
 
@@ -26,7 +27,8 @@ def _write_config_key(path: str, key: str, gate) -> None:
     for value in range(1, 201):
         cfg[key] = value
         if not cc.save_file(config_path, cfg):
-            raise RuntimeError(f"config save failed for {key}={value}")
+            raise RuntimeError(
+                f"config save failed for {key}={value}: {cc.last_save_error()}")
 
 
 class ConfigSchemaTests(unittest.TestCase):
@@ -39,7 +41,7 @@ class ConfigSchemaTests(unittest.TestCase):
         self.path.write_text(data if isinstance(data, str) else json.dumps(data))
 
     def test_real_defaults_carry_the_current_schema_version(self):
-        source = (ROOT / "src/cast_widgets.py").read_text("utf-8")
+        source = (ROOT / "src/config_defaults.py").read_text("utf-8")
         self.assertIn(f'"schema_version": {cc.SCHEMA_VERSION},', source)
 
     def test_unversioned_file_migrates_keeps_settings_and_is_backed_up(self):
@@ -162,7 +164,14 @@ class ConfigSchemaTests(unittest.TestCase):
             worker.start()
         gate.wait(timeout=20)
         while any(worker.is_alive() for worker in workers):
-            self.assertIsInstance(json.loads(self.path.read_text(encoding="utf-8")), dict)
+            try:
+                text = self.path.read_text(encoding="utf-8")
+            except PermissionError:
+                # Windows can briefly refuse to open a file a peer is replacing; that is
+                # not a partial read. Invalid JSON below still fails the test.
+                time.sleep(0.005)
+                continue
+            self.assertIsInstance(json.loads(text), dict)
         for worker in workers:
             worker.join(timeout=5)
             self.assertEqual(worker.exitcode, 0)
@@ -187,6 +196,20 @@ class ConfigSchemaTests(unittest.TestCase):
         writer = cc.DebouncedWriter(lambda _cfg: False, delay=60.0)
         writer.submit({"value": 1})
         self.assertFalse(writer.flush())
+
+    def test_debounced_writer_restarts_after_its_runtime_scope_is_cancelled(self):
+        writes = []
+        writer = cc.DebouncedWriter(lambda cfg: writes.append(cfg) or True, delay=60.0)
+        writer.submit({"value": 1})
+        old_thread, old_scope = writer._thread, writer._scope
+        self.assertIsNotNone(old_thread)
+        self.assertIsNotNone(old_scope)
+        old_scope.cancel()
+        old_thread.join(1)
+        self.assertFalse(old_thread.is_alive())
+        writer.submit({"value": 2})
+        self.assertTrue(writer.flush())
+        self.assertEqual(writes, [{"value": 2}])
 
     def test_gui_persistence_bridge_flushes_the_latest_config_snapshot(self):
         self.write(DEFAULTS)

@@ -6,7 +6,9 @@ session metadata, logs, configuration and directory listings must stay private.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+import hashlib
+import http.server
+from http.server import SimpleHTTPRequestHandler
 import ipaddress
 import json
 import os
@@ -20,10 +22,13 @@ import time
 from urllib.parse import urlsplit
 
 import error_log
+from http_listener import ThreadingHTTPServer
 import pid_probe
 import stream_health
 from stream_health import StreamHealth
 import paths
+from store import Store
+import task_runtime
 
 ROOT = paths.hls_cache_dir()
 PORT = 8767
@@ -48,6 +53,16 @@ _GENERATION = re.compile(
     r"/(?:movie-[0-9a-f]{32}(?:-fmp4)?\.m3u8|"
     r"segment-[0-9a-f]{32}-[0-9]+\.(?:ts|m4s)|init-[0-9a-f]{32}\.mp4)\Z"
 )
+
+
+def root_fingerprint(root: Path) -> str:
+    """Short, header-safe identity of the cache directory a server serves.
+
+    Servers kept alive by keep-streaming outlive their app; another profile
+    (different HOME/XDG cache) probing the same port must not mistake one for
+    its own, or every playlist it advertises 404s from the foreign directory.
+    """
+    return hashlib.sha256(os.fsencode(str(root))).hexdigest()[:16]
 
 
 def _url_path(url: str) -> str:
@@ -76,7 +91,7 @@ def public_resource(url: str, token: str = "") -> bool:
             or _GENERATION.fullmatch(path) is not None)
 
 
-_RANGE = re.compile(r"bytes=(\d*)-(\d*)\Z")
+_RANGE = re.compile(r"bytes=([0-9]*)-([0-9]*)\Z")
 
 
 def parse_range(value: str | None, size: int) -> tuple[int, int] | None:
@@ -181,19 +196,21 @@ def client_allowed(address: str, policy: AccessPolicy) -> bool:
 
 def write_policy(root: Path, policy: AccessPolicy) -> None:
     """Atomically publish *policy* for a running server to pick up."""
-    root.mkdir(parents=True, exist_ok=True)
     target = root / POLICY_NAME
-    temp = root / f".{POLICY_NAME}.{os.getpid()}.tmp"
-    temp.write_text(json.dumps({
+    record = Store(target, schema=1)
+    if not record.write({
         "hosts": sorted(policy.hosts), "any_private": policy.any_private,
         "token": policy.token,
-    }), "utf-8")
-    os.replace(temp, target)
+    }):
+        # A stale policy may authorize the previous receiver or stream. Keep
+        # the existing fail-visible write contract instead of serving it as
+        # though publication succeeded.
+        raise OSError(f"Could not publish server access policy ({record.last_error or 'io_error'})")
 
 
 def load_policy(root: Path) -> AccessPolicy:
     try:
-        data = json.loads((root / POLICY_NAME).read_text("utf-8"))
+        data = Store(root / POLICY_NAME, schema=1).read()
         hosts = frozenset(
             str(ip) for ip in map(_normalise, data.get("hosts", ())) if ip is not None)
         token = data.get("token", "")
@@ -209,29 +226,47 @@ _LOGS_LOCK = threading.Lock()
 # Measured segment outcomes for this server process (#49); never inferred.
 STREAM_HEALTH = StreamHealth()
 _HEALTH_LOCK = threading.Lock()
-_health_written = 0.0
+_health_pending = False
+_health_observed_at = 0.0
+_HEALTH_PUBLISH_INTERVAL = 1.0
 _MEDIA_SUFFIX = re.compile(r"\.(?:ts|m4s|mp4|aac)$", re.IGNORECASE)
 
 
-def record_segment(path: str, code: object) -> None:
-    """Count one served/failed media segment; ignore playlists and other paths."""
-    name = _url_path(path)
-    if not _MEDIA_SUFFIX.search(name):
+def record_segment(path: str, ok: bool, elapsed_ms: float, delivered_bytes: int) -> None:
+    """Count authorised media GET outcomes, not response headers or probes."""
+    if not _MEDIA_SUFFIX.search(_url_path(path)):
         return
-    try:
-        ok = int(str(code)) < 400
-    except (TypeError, ValueError):
-        ok = False
-    global _health_written
+    global _health_pending, _health_observed_at
     with _HEALTH_LOCK:
-        STREAM_HEALTH.segment(ok, name.rsplit("/", 1)[-1])
-        now = time.monotonic()
-        # Publish at most every 2 s (or at once on a failure) for the GTK process.
-        if ok and now - _health_written < 2.0:
+        # Never include the capability-bearing HLS filename in diagnostics.
+        STREAM_HEALTH.segment(ok, "" if ok else "media_transfer_failed")
+        if ok:
+            STREAM_HEALTH.latency(elapsed_ms)
+            if elapsed_ms > 0:
+                STREAM_HEALTH.throughput(delivered_bytes * 8 / elapsed_ms)
+        # Coalesce all observations into one pending snapshot. Never touch
+        # disk (including advisory locks and fsync) on a media request thread.
+        _health_observed_at = time.time()
+        _health_pending = True
+
+
+def _publish_health_if_dirty() -> None:
+    """Called by the single runtime-owned writer, never an HTTP handler."""
+    global _health_pending
+    with _HEALTH_LOCK:
+        if not _health_pending:
             return
-        _health_written = now
         snapshot = STREAM_HEALTH.snapshot()
-    stream_health.write_snapshot(ROOT, snapshot)
+        observed_at = _health_observed_at
+        _health_pending = False
+    # I/O outside the aggregate lock; newer events remain pending. Preserve
+    # observation time, not write time, so stalled storage cannot fake freshness.
+    stream_health.write_snapshot(ROOT, snapshot, now=observed_at)
+
+
+def _health_writer(scope: task_runtime.Scope) -> None:
+    while not scope.wait(_HEALTH_PUBLISH_INTERVAL):
+        _publish_health_if_dirty()
 
 
 def stream_health_snapshot() -> dict:
@@ -279,7 +314,7 @@ class H(SimpleHTTPRequestHandler):
             return self.request_version == "HTTP/1.0"
         if len(hosts) != 1:
             return False
-        if not isinstance(self.server, ThreadingHTTPServer):
+        if not isinstance(self.server, http.server.ThreadingHTTPServer):
             return False
         address = self.server.server_address[0]
         if not isinstance(address, str):
@@ -293,7 +328,6 @@ class H(SimpleHTTPRequestHandler):
 
     def log_request(self, code="-", size="-") -> None:
         # A film is thousands of 200 responses; log only failed requests.
-        record_segment(getattr(self, "path", ""), code)
         try:
             failed = int(code) >= 400
         except (TypeError, ValueError):
@@ -364,6 +398,7 @@ class H(SimpleHTTPRequestHandler):
             self.send_header("Content-Length", str(len(HEALTH_BODY)))
             self.send_header("X-SmoothCast-Bind", BIND)
             self.send_header("X-SmoothCast-Pid", str(os.getpid()))
+            self.send_header("X-SmoothCast-Root", root_fingerprint(ROOT))
             self.end_headers()
             if not head:
                 self.wfile.write(HEALTH_BODY)
@@ -374,6 +409,21 @@ class H(SimpleHTTPRequestHandler):
             self.send_error(404, "Not found")
 
     def _serve_media(self, head: bool, *, cors: bool = False) -> None:
+        """Measure completed server writes, not inferred receiver playback."""
+        measured = not head and bool(_MEDIA_SUFFIX.search(_url_path(self.path)))
+        started = time.monotonic() if measured else 0.0
+        ok, delivered = False, 0
+        try:
+            ok, delivered = self._serve_media_body(head, cors=cors)
+        except OSError:
+            # A failed body/header write must not leave a reusable connection.
+            self.close_connection = True
+        finally:
+            if measured:
+                record_segment(self.path, ok, (time.monotonic() - started) * 1000,
+                               delivered)
+
+    def _serve_media_body(self, head: bool, *, cors: bool = False) -> tuple[bool, int]:
         """Serve one allow-listed HLS file with ranges and cache validators."""
         path = _url_path(self.path).lstrip("/")
         target = ROOT / path
@@ -386,12 +436,12 @@ class H(SimpleHTTPRequestHandler):
             fd = os.open(target, flags)
         except OSError:
             self.send_error(404, "Not found")
-            return
+            return False, 0
         try:
             info = os.fstat(fd)
             if not stat.S_ISREG(info.st_mode):
                 self.send_error(404, "Not found")
-                return
+                return False, 0
             size = info.st_size
             etag = etag_for(info)
             last_modified = self.date_time_string(info.st_mtime)
@@ -407,7 +457,7 @@ class H(SimpleHTTPRequestHandler):
                 self.send_header("Content-Length", "0")
                 self.send_header("Accept-Ranges", "bytes")
                 self.end_headers()
-                return
+                return False, 0
             start, end = requested if requested is not None else (0, size - 1)
             length = max(0, end - start + 1)
             status = 206 if requested is not None else 200
@@ -424,17 +474,26 @@ class H(SimpleHTTPRequestHandler):
                 self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
             self.end_headers()
             if head or length == 0:
-                return
+                return False, 0
             os.lseek(fd, start, os.SEEK_SET)
             remaining = length
             while remaining > 0:
                 chunk = os.read(fd, min(64 * 1024, remaining))
                 if not chunk:
-                    break
-                self.wfile.write(chunk)
+                    # The advertised Content-Length can no longer be met.
+                    self.close_connection = True
+                    return False, length - remaining
                 remaining -= len(chunk)
+                if remaining == 0:
+                    # Release the file before the last bytes leave: once the client has the
+                    # whole body it may delete the segment, which Windows refuses while open.
+                    os.close(fd)
+                    fd = -1
+                self.wfile.write(chunk)
+            return True, length
         finally:
-            os.close(fd)
+            if fd >= 0:
+                os.close(fd)
 
     def do_GET(self):
         self._serve(False)
@@ -488,40 +547,59 @@ def _orphaned(pid: int, proc: Path = Path("/proc")) -> bool:
 _KEPT_PLAYLIST = re.compile(rb"movie-[0-9a-f]{32}(?:-fmp4)?\.m3u8\Z")
 
 
+def _encoder_argv_matches(pid: int, root: Path, proc: Path = Path("/proc")) -> bool:
+    """True when ``pid``'s command line is an FFmpeg writing ``root``'s HLS generation.
+
+    A live PID alone is not identity: a recycled PID belonging to an unrelated
+    process must never be mistaken for this session's encoder (#799).
+    """
+    try:
+        argv = (proc / str(pid) / "cmdline").read_bytes().split(b"\0")
+    except OSError:
+        return False
+    if not argv or not Path(os.fsdecode(argv[0])).name.startswith("ffmpeg"):
+        return False
+    prefix = os.fsencode(str(root)) + b"/"
+    return any(arg.startswith(prefix) and _KEPT_PLAYLIST.search(arg) for arg in argv)
+
+
 def kept_encoder_pids(root: Path, proc: Path = Path("/proc")) -> list[int]:
     """Orphaned FFmpeg processes writing a SmoothCast HLS generation under ``root``."""
     found: list[int] = []
-    prefix = os.fsencode(str(root)) + b"/"
     try:
         entries = [entry for entry in proc.iterdir() if entry.name.isdigit()]
     except OSError:
         return found
     for entry in entries:
-        try:
-            argv = (entry / "cmdline").read_bytes().split(b"\0")
-        except OSError:
-            continue
-        if not argv or not Path(os.fsdecode(argv[0])).name.startswith("ffmpeg"):
-            continue
-        if not any(arg.startswith(prefix) and _KEPT_PLAYLIST.search(arg) for arg in argv):
-            continue
         pid = int(entry.name)
-        if pid > 1 and _orphaned(pid, proc):
+        if pid > 1 and _orphaned(pid, proc) and _encoder_argv_matches(pid, root, proc):
             found.append(pid)
     return found
 
 
-def _session_encoder_alive(root: Path) -> bool:
+def _session_encoder_alive(root: Path, proc: Path = Path("/proc")) -> bool:
     try:
         pid = int(json.loads((root / "session.json").read_text("utf-8")).get("ffmpeg_pid") or 0)
-    except (OSError, ValueError, TypeError, AttributeError):
+    except (OSError, ValueError, TypeError, AttributeError, OverflowError, RecursionError):
         return False
-    return pid > 1 and pid_probe.alive(pid)
+    if pid <= 1 or not pid_probe.alive(pid):
+        return False
+    # Without /proc (Windows, macOS) liveness is the strongest signal available.
+    # On Linux, require the PID still be this session's encoder so a recycled PID
+    # cannot pin the idle server forever (#799).
+    if not proc.exists():
+        return True
+    return _encoder_argv_matches(pid, root, proc)
 
 
-def _idle_watchdog(servers: list[ThreadingHTTPServer], *, interval: float = 60.0) -> None:
-    while True:
-        time.sleep(interval)
+def _idle_exit_due(stopped: bool) -> bool:
+    """Whether this orphaned server has no remaining session encoder and may exit."""
+    return _orphaned(os.getpid()) and (stopped or not _session_encoder_alive(ROOT))
+
+
+def _idle_watchdog(servers: list[ThreadingHTTPServer], scope: task_runtime.Scope,
+                   *, interval: float = 60.0) -> None:
+    while not scope.wait(interval):
         if time.monotonic() - _last_media_request < IDLE_STOP_SECONDS:
             continue
         stopped = False
@@ -535,11 +613,25 @@ def _idle_watchdog(servers: list[ThreadingHTTPServer], *, interval: float = 60.0
                 pass
         # A server reused by a newer app instance stays while that app's own
         # encoder is alive; exit only when no saved session encoder remains.
-        if _orphaned(os.getpid()) and (stopped or not _session_encoder_alive(ROOT)):
+        if _idle_exit_due(stopped):
             log_event("idle with no app; server exiting")
             for httpd in servers:
-                threading.Thread(target=httpd.shutdown, daemon=True).start()
+                httpd.shutdown()
             return
+
+
+def _log_fatal_signal(signum: int, _frame) -> None:
+    """Name the signal that ends this server, then die exactly as the default would.
+
+    The daemon starts the server with its output discarded, so a SIGTERM used to leave
+    only "listening" in server.log and e2e flakes showed ConnectionRefused with no cause
+    (#7487). Restoring the default action and re-sending keeps the exit status unchanged.
+    """
+    try:
+        log_event(f"server received signal {signum}")
+    finally:
+        signal.signal(signum, signal.SIG_DFL)
+        os.kill(os.getpid(), signum)
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -562,17 +654,55 @@ def main(argv: list[str] | None = None) -> None:
         log_event(f"cannot listen on {addresses} port {port}", exc_info=True)
         raise
     log_event(f"listening on {', '.join(addresses)} port {port}")
+    if hasattr(signal, "SIGTERM") and threading.current_thread() is threading.main_thread():
+        signal.signal(signal.SIGTERM, _log_fatal_signal)
+    runtime = task_runtime.Runtime(limits={"network": max(1, len(servers))})
+    scope = runtime.scope()
+    serving: list[ThreadingHTTPServer] = []
+
+    def serve_extra(httpd: ThreadingHTTPServer, index: int) -> None:
+        try:
+            httpd.serve_forever()
+        except Exception:  # noqa: BLE001 - log any serve_forever exit, then re-raise to the task runtime
+            log_event(f"HLS server {index} stopped unexpectedly", exc_info=True)
+            raise
+
+    def serve_extra_task(httpd: ThreadingHTTPServer, index: int):
+        def serve(_scope: task_runtime.Scope) -> None:
+            serve_extra(httpd, index)
+        return serve
+
+    def run_watchdog(owner_scope: task_runtime.Scope) -> None:
+        try:
+            _idle_watchdog(servers, owner_scope)
+        except Exception:  # noqa: BLE001 - log any watchdog exit, then re-raise to the task runtime
+            log_event("HLS idle watchdog stopped unexpectedly", exc_info=True)
+            raise
+
     try:
-        for extra in servers[:-1]:
-            threading.Thread(target=extra.serve_forever, daemon=True).start()
+        if runtime.spawn_daemon("hls-health-writer", scope, _health_writer) is None:
+            log_event("HLS health writer unavailable")
+        for index, extra in enumerate(servers[:-1]):
+            thread = runtime.spawn_daemon(
+                f"hls-server-{index}", scope,
+                serve_extra_task(extra, index),
+            )
+            if thread is None:
+                raise RuntimeError("HLS server task could not start")
+            serving.append(extra)
         if sys.platform.startswith("linux"):
-            threading.Thread(target=_idle_watchdog, args=(servers,),
-                             name="hls-idle-watchdog", daemon=True).start()
+            runtime.spawn_daemon("hls-idle-watchdog", scope, run_watchdog)
+        serving.append(servers[-1])
         servers[-1].serve_forever()
     except Exception:  # noqa: BLE001 - log the unexpected stop
         log_event("server stopped unexpectedly", exc_info=True)
         raise
     finally:
+        scope.cancel()
+        for httpd in serving:
+            httpd.shutdown()
+        if not runtime.shutdown(budget=1.0):
+            log_event("server background tasks exceeded the 1s shutdown budget")
         for httpd in servers:
             httpd.server_close()
 

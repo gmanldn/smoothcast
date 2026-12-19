@@ -18,7 +18,9 @@ import argparse
 from collections import defaultdict
 from collections.abc import Iterable
 import csv
+import io
 from dataclasses import dataclass, field
+import itertools
 import json
 import os
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -96,7 +98,7 @@ def parse_jellyfin(path: Path) -> list[Record]:
     """Jellyfin/Emby ``/Items`` JSON (``{"Items": [...]}`` or a bare list)."""
     try:
         payload = json.loads(_read_bounded(path).decode("utf-8-sig"))
-    except (UnicodeError, ValueError) as exc:
+    except (UnicodeError, ValueError, RecursionError) as exc:
         raise ImportError_(f"{path} is not Jellyfin JSON: {exc}") from exc
     items = payload.get("Items") if isinstance(payload, dict) else payload
     if not isinstance(items, list) or not all(isinstance(i, dict) for i in items):
@@ -141,7 +143,7 @@ def parse_plex(path: Path) -> list[Record]:
         text = _read_bounded(path).decode("utf-8-sig")
     except UnicodeError as exc:
         raise ImportError_(f"{path} is not UTF-8 CSV: {exc}") from exc
-    reader = csv.DictReader(text.splitlines())
+    reader = csv.DictReader(io.StringIO(text, newline=""))
     headers = {h.strip().lower(): h for h in (reader.fieldnames or []) if h}
     column = {key: next((headers[n] for n in names if n in headers), None)
               for key, names in _PLEX_COLUMNS.items()}
@@ -152,9 +154,11 @@ def parse_plex(path: Path) -> list[Record]:
         name = column[key]
         return str(row.get(name) or "").strip() if name else ""
     records: list[Record] = []
-    for row in reader:
-        if len(records) >= MAX_RECORDS:
-            break
+    try:
+        rows = list(itertools.islice(reader, MAX_RECORDS))
+    except csv.Error as exc:  # e.g. a field over the csv size limit
+        raise ImportError_(f"{path} is not a valid Plex CSV: {exc}") from exc
+    for row in rows:
         show = get(row, "show")
         kind = "episode" if show or get(row, "type").lower() == "episode" else "movie"
         count = get(row, "count").lower()
@@ -336,10 +340,8 @@ def _save(config_file: Path, report: Report) -> int:
 
 
 def _library_folders(config_file: Path) -> list[Path]:
-    try:
-        raw = json.loads(config_file.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return []
+    import config_read
+    raw = config_read.read_config(config_file)
     folders = raw.get("library_folders") if isinstance(raw, dict) else None
     result = []
     for entry in folders if isinstance(folders, list) else []:
@@ -347,6 +349,39 @@ def _library_folders(config_file: Path) -> list[Path]:
         if isinstance(value, str) and value:
             result.append(Path(value))
     return result
+
+
+def run_upload(source: str, payload: bytes, *, apply_changes: bool = False,
+               config_file: Path | None = None, folders: list[Path] | None = None) -> dict:
+    """Web import (#2094): match an uploaded export; write only when asked. Counts only."""
+    import tempfile
+    parser = PARSERS.get(source)
+    if parser is None:
+        raise ImportError_("Unsupported import source")
+    config_file = config_file or cache_policy.config_path()
+    folders = _library_folders(config_file) if folders is None else folders
+    if not folders:
+        raise ImportError_("Add a library folder first so imported items can be matched")
+    if len(payload) > MAX_INPUT_BYTES:
+        raise ImportError_("Export is too large")
+    with tempfile.TemporaryDirectory(prefix="sc-import-") as tmp:
+        upload = Path(tmp) / "export"
+        upload.write_bytes(payload)
+        records = parser(upload)
+    report = match_all(records, Library(scan(folders)))
+    result = {"matched": len(report.matched), "ambiguous": len(report.ambiguous),
+              "unmatched": len(report.unmatched), "exported": len(records),
+              "applied": False, "changed": 0}
+    if apply_changes:
+        result["changed"] = _save(config_file, report)
+        result["applied"] = True
+    return result
+
+
+def _say(text: str) -> None:
+    """Print text that may hold lone surrogates (non-UTF-8 paths) without crashing."""
+    encoding = sys.stdout.encoding or "utf-8"
+    print(text.encode(encoding, "backslashreplace").decode(encoding))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -377,11 +412,11 @@ def main(argv: list[str] | None = None) -> int:
           f"{len(report.unmatched)} unmatched (of {len(records)} exported items)")
     if args.verbose:
         for record, path, how in report.matched:
-            print(f"  matched ({how}): {record.title} -> {path}")
+            _say(f"  matched ({how}): {record.title} -> {path}")
         for record, hits in report.ambiguous:
-            print(f"  ambiguous: {record.title} -> {len(hits)} files")
+            _say(f"  ambiguous: {record.title} -> {len(hits)} files")
         for record in report.unmatched:
-            print(f"  unmatched: {record.title}")
+            _say(f"  unmatched: {record.title}")
     if not args.apply:
         print("Dry run: nothing written. Re-run with --apply to import.")
         return 0

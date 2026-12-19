@@ -17,17 +17,25 @@ class ForeignPlayback(RuntimeError):
     """A different known video started on the target; do not overwrite it."""
 
 
-def classify(info: object, expected_title: str) -> str:
+def classify(info: object, expected_title: str, *, content_id: str | None = None) -> str:
     if not isinstance(info, dict):
         return "uncertain"
     state = str(info.get("player_state") or "").upper()
     title = playback_state.reported_title(info)
     expected = str(expected_title or "").strip()
-    if state in {"PLAYING", "PAUSED"}:
+    if state in playback_state.PLAYING_STATES:
         if title and expected and title.casefold() != expected.casefold():
             return "foreign"
-        # Some receivers omit titles. In that case a foreign stream cannot
-        # be excluded; leave direct playback running but don't claim proof.
+        actual = playback_state.direct_content_identity(info)
+        if content_id and actual and actual != content_id:
+            return "foreign"
+        if state == "BUFFERING":
+            return "uncertain"
+        if content_id is not None:
+            # A confirmed LOAD must not be accepted by title alone. Missing
+            # identities remain uncertain and cannot train receiver memory.
+            return "accepted" if content_id and actual == content_id else "uncertain"
+        # Legacy readiness-only observation, e.g. after a failed LOAD.
         return "accepted" if title and expected else "uncertain"
     if state == "IDLE":
         return "idle"
@@ -39,6 +47,7 @@ def verify_direct_start(
     get_info: Callable[[str], dict | None] = castctl.info,
     pause: Callable[[float], None] = time.sleep,
     attempts: int = 3, interval: float = 0.6,
+    content_id: str | None = None,
 ) -> str:
     """Return accepted, rejected, or uncertain using bounded receiver polls.
 
@@ -54,7 +63,7 @@ def verify_direct_start(
             observed = get_info(device)
         except (OSError, ValueError, TimeoutError):
             observed = None
-        status = classify(observed, title)
+        status = classify(observed, title, content_id=content_id)
         if status == "foreign":
             raise ForeignPlayback("Receiver is playing different media; automatic fallback cancelled")
         if status == "accepted":

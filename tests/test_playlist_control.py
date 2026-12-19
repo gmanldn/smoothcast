@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import inspect
 import shutil
 import sys
 from tempfile import TemporaryDirectory
@@ -10,15 +11,25 @@ from types import SimpleNamespace
 import unittest
 from unittest import mock
 
-from gui_source import combined_source, legacy_self, main_window_methods
+from gui_source import combined_source, legacy_self, main_window_methods, requires_gui_modules
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import playlist_control
+import queue_core
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 class PlaylistTests(unittest.TestCase):
+    def test_save_rejects_unencodable_path_as_playlist_error_and_leaves_no_file(self):
+        with TemporaryDirectory() as folder:
+            base = Path(folder).resolve()
+            playlist = base / "p.m3u"
+            for name in ("bad\ud800name.mp4", "bad\udc80name.mp4"):
+                with self.assertRaises(playlist_control.PlaylistError):
+                    playlist_control.save_playlist(playlist, [str(base / name)])
+            self.assertEqual(list(base.iterdir()), [])
+
     def test_round_trip_preserves_local_track_order(self):
         with TemporaryDirectory() as folder:
             base = Path(folder).resolve()
@@ -110,6 +121,22 @@ class PlaylistTests(unittest.TestCase):
                 playlist_control.save_playlist(file, [])
             self.assertEqual(file.read_text(), "previous data")
 
+    def test_save_leaves_no_temp_and_failure_keeps_old_file(self):
+        with TemporaryDirectory() as folder:
+            base = Path(folder).resolve()
+            film = base / "film.mkv"
+            film.touch()
+            playlist = base / "p.m3u"
+            playlist_control.save_playlist(playlist, [str(film)])
+            self.assertEqual([p.name for p in base.iterdir() if p.name.endswith(".tmp")], [])
+            old = playlist.read_bytes()
+            with mock.patch.object(playlist_control.store, "_replace",
+                                   side_effect=OSError("disk full")):
+                with self.assertRaises(playlist_control.PlaylistError):
+                    playlist_control.save_playlist(playlist, [str(film), str(film) + "2"])
+            self.assertEqual(playlist.read_bytes(), old)
+            self.assertEqual([p.name for p in base.iterdir() if p.name.endswith(".tmp")], [])
+
     def test_search_matches_casefolded_terms_without_reordering(self):
         paths = [
             "/films/Drama/The Grand Film.mkv",
@@ -137,13 +164,12 @@ class PlaylistTests(unittest.TestCase):
         self.assertFalse(match("/uploads/opaque.mp4", "different",
                                display_title="Original Film.mp4"))
 
+    @requires_gui_modules("doomed")
     def test_queue_filter_preserves_original_index_and_focus_shortcut(self):
         source = legacy_self(combined_source())
         row_source = (ROOT / "src" / "queue_row_ui.py").read_text(encoding="utf-8")
-        queue_source = (ROOT / "src" / "cast_queue.py").read_text(encoding="utf-8")
         self.assertIn("self.queue_list = self._create_queue_list()", source)
         self.assertIn("Gtk.CustomFilter.new(w._queue_item_matches)", row_source)
-        self.assertIn("w.queue_filter.changed(Gtk.FilterChange.DIFFERENT)", queue_source)
         self.assertIn("row.set_tooltip_text(title)", row_source)
         self.assertNotIn("row.set_tooltip_text(path)", row_source)
         self.assertIn('add("<Control>f", self._focus_queue_search)', source)
@@ -156,6 +182,7 @@ class PlaylistTests(unittest.TestCase):
         self.assertEqual(playlist_control.selection_after_move(0, 1, 2), 0)
         self.assertIsNone(playlist_control.selection_after_move(None, 1, 2))
 
+    @requires_gui_modules("queue_row_ui.py")
     def test_queue_drop_reorders_full_queue_and_keeps_selected_preview(self):
         methods = main_window_methods()
         import room_events
@@ -200,19 +227,17 @@ class PlaylistTests(unittest.TestCase):
         self.assertIsNone(playlist_control.selection_after_remove(0, 0, 0))
         self.assertIsNone(playlist_control.selection_after_remove(None, 0, 4))
 
+    @requires_gui_modules("cast_queue.py")
     def test_filtered_row_commands_use_stable_paths_not_visual_indexes(self):
         methods = main_window_methods()
-        activated = methods["_on_queue_activated"]
-        selected = methods["_on_queue_selected"]
-        self.assertIn('getattr(item, "path", None)', activated)
-        self.assertIn('getattr(row, "path", None)', selected)
-        self.assertNotIn("get_position()", activated)
-        self.assertNotIn("get_position()", selected)
-        self.assertIn("playlist_control.selection_after_move(", methods["_move_queue"])
+        # The GTK drag-and-drop ``_move_queue`` (its only selection_after_move caller) went with the window.
         # Removal goes through the room event store and the shared selection rule.
-        self.assertIn('"remove", index', methods["_remove_queue"])
-        self.assertIn("playlist_control.selection_after_remove(", methods["_remove_queue"])
+        removal = inspect.getsource(queue_core.remove)  # logic moved out of the window (#2007)
+        self.assertIn("queue_core.remove(", methods["_remove_queue"])
+        self.assertIn('"remove", index', removal)
+        self.assertIn("playlist_control.selection_after_remove(", removal)
 
+    @requires_gui_modules("doomed")
     def test_actions_are_separate_and_load_uses_enqueue(self):
         source = combined_source()
         methods = main_window_methods()
@@ -241,3 +266,21 @@ class HostileEntryRegressionTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_a_playlist_of_endless_bogus_entries_is_bounded_not_a_minutes_long_hang(tmp_path, monkeypatch):
+    # A 4 MiB playlist of ~500k bogus lines took ~97 s of resolve()+stat on the owner thread.
+    total = 10_000 + 500
+    (tmp_path / "bogus.m3u").write_text("\n".join(f"missing-{i}.mp3" for i in range(total)))
+    good = tmp_path / "ok.mp3"
+    good.write_bytes(b"x")
+    (tmp_path / "late.m3u").write_text("\n".join([*(f"missing-{i}" for i in range(10_000)), "ok.mp3"]))
+    resolved = []
+    original = Path.resolve
+    monkeypatch.setattr(Path, "resolve", lambda self, *a, **k: resolved.append(1) or original(self, *a, **k))
+    items, skipped = playlist_control.load_playlist(tmp_path / "bogus.m3u")
+    assert items == [] and skipped == total          # the surplus is reported, not silently dropped
+    assert len(resolved) <= 10_000 + 1
+    # Entries beyond the cap are skipped even if real: the bound is on lines examined.
+    items, skipped = playlist_control.load_playlist(tmp_path / "late.m3u")
+    assert items == [] and skipped == 10_000 + 1

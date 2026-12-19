@@ -126,6 +126,31 @@ class StartupCleanupTests(unittest.TestCase):
             self.assertTrue((root / "ffmpeg.log").exists())
             self.assertTrue((root / "init-user.mp4").exists())
 
+    def test_crash_leftover_font_directories_are_swept_but_not_look_alikes(self):
+        with TemporaryDirectory() as d:
+            root = Path(d)
+            stale = root / ("fonts-" + "a" * 32)
+            stale.mkdir()
+            (stale / "font-0.ttf").write_text("font")
+            user = root / "fonts-user"
+            user.mkdir()
+            (user / "keep.ttf").write_text("keep")
+            outside = root / "outside"
+            outside.mkdir()
+            (outside / "keep.txt").write_text("keep")
+            link = root / ("fonts-" + "b" * 32)
+            link.symlink_to(outside, target_is_directory=True)
+            with mock.patch.object(cleanup, "discover", return_value=[]), \
+                 mock.patch.object(streamer, "load_session", return_value=None), \
+                 mock.patch.object(streamer, "ROOT", root), \
+                 mock.patch.object(streamer, "SESSION_FILE", root / "session.json"), \
+                 mock.patch.object(streamer, "PROGRESS_FILE", root / "progress.log"), \
+                 mock.patch.object(cleanup, "_stop_orphans"):
+                cleanup.cleanup_before_window(keep_streaming=False, temp_root=root)
+            self.assertFalse(stale.exists())
+            self.assertTrue((user / "keep.ttf").exists())
+            self.assertTrue((outside / "keep.txt").exists())
+
     def test_abandoned_staged_captions_cleaned_but_saved_direct_captions_kept(self):
         with TemporaryDirectory() as folder:
             root = Path(folder)
@@ -215,6 +240,7 @@ class StartupCleanupTests(unittest.TestCase):
                  mock.patch.object(cleanup, "_same_process", return_value=True), \
                  mock.patch.object(cleanup.platform, "system", return_value="Linux"), \
                  mock.patch.object(cleanup.os, "kill"), \
+                 mock.patch.object(cleanup.signal, "SIGKILL", 9, create=True), \
                  mock.patch.object(streamer, "load_session", return_value=None), \
                  mock.patch.object(streamer, "ROOT", root), \
                  mock.patch.object(streamer, "SESSION_FILE", root / "session.json"), \
@@ -311,27 +337,14 @@ class StartupCleanupTests(unittest.TestCase):
             self.assertFalse(fresh.exists())
             self.assertTrue(unrelated.exists())
 
-    def test_startup_cleanup_runs_off_thread_after_the_window_is_presented(self):
-        source = (Path(__file__).resolve().parents[1] / "src" / "cast_control.py").read_text()
-        startup = source.split("    def do_startup(self)", 1)[1].split(
-            "    def _register_actions(self)", 1
-        )[0]
-        self.assertIn("if not self.selftest and not demo_mode.active():", startup)
-        self.assertNotIn("startup_cleanup.cleanup_before_window(", startup)
-        activation = source.split("    def do_activate(self)", 1)[1].split(
-            "    def _watch_first_paint", 1
-        )[0]
-        self.assertLess(activation.index("window.present()"), activation.index("self._start_startup_cleanup(window)"))
-        worker = source.split("    def _start_startup_cleanup", 1)[1].split(
-            "    def _report_startup_cleanup", 1
-        )[0]
-        self.assertIn("threading.Thread(target=recover", worker)
-        self.assertIn("startup_cleanup.cleanup_before_window(", worker)
-        self.assertIn("keep_streaming=keep_streaming", worker)
-        self.assertIn("GLib.idle_add(self._report_startup_cleanup, window)", worker)
-        self.assertIn("self._startup_cleanup_started", source)
-        self.assertIn("self._startup_reported = True", source)
-
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_explicit_cleanup_recognises_only_exact_previous_server_path(tmp_path):
+    old = str(tmp_path / "SmoothCast" / "src" / "server.py")
+    with mock.patch.object(cleanup, "EXTRA_SERVER_SCRIPTS", (old,)):
+        assert cleanup.process_kind(("python3", old)) == "server"
+        assert cleanup.process_kind(("python3", str(tmp_path / "unrelated" / "server.py"))) is None
+        assert cleanup.process_kind(("python3", "-c", "print(1)", old)) is None

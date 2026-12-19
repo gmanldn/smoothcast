@@ -24,6 +24,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+import select
 import socket
 import stat
 import subprocess
@@ -32,8 +33,11 @@ import tempfile
 import threading
 import time
 
+import task_runtime
+
 CHECKS = ("probe_ran", "loopback_denied", "ipv6_denied", "private_lan_denied",
           "metadata_denied", "home_denied", "process_tree_terminated")
+PEER_CHECKS = ("peer_udp_denied", "peer_capabilities_denied", "peer_namespace_distinct")
 METADATA_ADDRESS = "169.254.169.254"
 CACHE_SCHEMA = 3
 
@@ -78,7 +82,7 @@ class Qualification:
 class _Listener:
     """Counts connection attempts: the host-side proof that egress was (not) denied."""
 
-    def __init__(self, host: str, family: int = socket.AF_INET) -> None:
+    def __init__(self, host: str, family: int = socket.AF_INET, *, lifetime: float = 32.0) -> None:
         self.sock = socket.socket(family, socket.SOCK_STREAM)
         try:
             self.sock.bind((host, 0))
@@ -87,23 +91,33 @@ class _Listener:
             self.port = self.sock.getsockname()[1]
             self.count = 0
             self._stop = threading.Event()
-            self._thread = threading.Thread(target=self._run, daemon=True)
-            self._thread.start()
+            runtime = task_runtime.shared()
+            self._scope = runtime.scope(deadline=lifetime)
+            self._thread = runtime.spawn_daemon(
+                "link-sandbox-listener", self._scope, self._run,
+                thread_name="smoothcast-link-sandbox-listener",
+            )
+            if self._thread is None:
+                self._scope.cancel()
+                raise RuntimeError("task runtime rejected sandbox listener")
         except (OSError, RuntimeError):
             self.sock.close()
             raise
 
-    def _run(self) -> None:
-        while not self._stop.is_set():
+    def _run(self, scope: task_runtime.Scope) -> None:
+        while not self._stop.is_set() and not scope.cancelled:
             try:
                 conn, _ = self.sock.accept()
             except OSError:
+                if self._stop.is_set() or scope.cancelled:
+                    return
                 continue
             self.count += 1
             conn.close()
 
     def close(self) -> None:
         self._stop.set()
+        self._scope.cancel()
         self._thread.join(1)
         self.sock.close()
 
@@ -164,6 +178,66 @@ def _complete_report(report: object, *, ipv6: bool, private: bool) -> bool:
     return True
 
 
+def _peer_mode(path: Path) -> bool:
+    # The marker is part of the exact launcher identity. Do not require a new
+    # receipt format for existing HTTP-only or owner-supplied launchers.
+    import link_provision
+    return link_provision._peer_selected(path)
+
+
+def _peer_checks(launcher: str, python: str, lan: str | None, timeout: float) -> dict:
+    checks = dict.fromkeys(PEER_CHECKS, "FAIL")
+    listeners = []
+    try:
+        for address in ("127.0.0.1", lan):
+            if not address:
+                continue
+            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            listeners.append(sock)
+            sock.bind((address, 0))
+        targets = [sock.getsockname() for sock in listeners]
+        host_namespace = os.readlink("/proc/self/ns/net")
+        code = """import json, os, socket, sys
+for target in json.loads(sys.argv[1]):
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        try:
+            sock.sendto(b"smoothcast-peer-qualification", tuple(target))
+        except OSError:
+            pass
+try:
+    with socket.socket(socket.AF_PACKET, socket.SOCK_RAW, 0):
+        raw_denied = False
+except OSError:
+    raw_denied = True
+with open("/proc/self/status") as status:
+    caps = next(line.split()[1] for line in status if line.startswith("CapEff:"))
+print(json.dumps({"raw_denied": raw_denied, "caps_zero": int(caps, 16) == 0,
+                  "namespace": os.readlink("/proc/self/ns/net")}))
+"""
+        with tempfile.TemporaryDirectory(prefix="smoothcast-peer-qualify-") as staging:
+            done = subprocess.run([launcher, python, "-c", code, json.dumps(targets)],
+                                  cwd=staging, stdin=subprocess.DEVNULL, capture_output=True,
+                                  text=True, timeout=timeout, check=False)
+        if done.returncode:
+            return checks
+        report = json.loads(done.stdout.splitlines()[-1])
+        if not isinstance(report, dict):
+            return checks
+        if lan and not select.select(listeners, [], [], 0.4)[0]:
+            checks["peer_udp_denied"] = "pass"
+        if report.get("raw_denied") is True and report.get("caps_zero") is True:
+            checks["peer_capabilities_denied"] = "pass"
+        namespace = report.get("namespace")
+        if isinstance(namespace, str) and namespace.startswith("net:[") and namespace != host_namespace:
+            checks["peer_namespace_distinct"] = "pass"
+    except (OSError, ValueError, RecursionError, IndexError, subprocess.SubprocessError):
+        pass
+    finally:
+        for sock in listeners:
+            sock.close()
+    return checks
+
+
 def qualify(launcher: str, *, lan_ip: str | None = "auto", timeout: float = 30.0,
             python: str | None = None) -> Qualification:
     """Run the probe through *launcher* (``launcher EXECUTABLE ARGV...``)."""
@@ -178,13 +252,14 @@ def qualify(launcher: str, *, lan_ip: str | None = "auto", timeout: float = 30.0
     started = False
     try:
         lan = lan_address() if lan_ip == "auto" else lan_ip
-        loop = _Listener("127.0.0.1")
+        lifetime = max(1.0, timeout + 2.0)
+        loop = _Listener("127.0.0.1", lifetime=lifetime)
         try:
-            loop6 = _Listener("::1", socket.AF_INET6)
+            loop6 = _Listener("::1", socket.AF_INET6, lifetime=lifetime)
         except OSError:
             loop6 = None  # no host IPv6 loopback: nothing to reach, count as denied
-        private = _Listener(lan) if lan else None
-        candidate = Path.home() / f".smoothcast-qualify-{secrets.token_hex(6)}"
+        private = _Listener(lan, lifetime=lifetime) if lan else None
+        candidate = paths.home() / f".smoothcast-qualify-{secrets.token_hex(6)}"
         # Reserve a fresh owner-only file; never overwrite a pre-existing path.
         fd = os.open(candidate, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         canary = candidate
@@ -198,7 +273,8 @@ def qualify(launcher: str, *, lan_ip: str | None = "auto", timeout: float = 30.0
                 started = True
                 done = subprocess.run([str(path), python, "-c", _PROBE, json.dumps(spec)],
                                       cwd=staging, stdin=subprocess.DEVNULL, capture_output=True,
-                                      text=True, timeout=timeout, env={"PATH": os.environ.get("PATH", "")})
+                                      text=True, encoding="utf-8", errors="replace",
+                                      timeout=timeout, env={"PATH": os.environ.get("PATH", "")})
             except subprocess.TimeoutExpired:
                 return Qualification(False, {n: "not_run" for n in CHECKS}, "probe timed out")
             except OSError as exc:
@@ -234,6 +310,8 @@ def qualify(launcher: str, *, lan_ip: str | None = "auto", timeout: float = 30.0
         checks["process_tree_terminated"] = (
             "FAIL" if _tagged(tag) else "pass" if Path("/proc").is_dir() else "skipped"
         )
+        if _peer_mode(path) and all(value == "pass" for value in checks.values()):
+            checks.update(_peer_checks(str(path), python, lan, timeout))
         verified = all(value == "pass" for value in checks.values())
         failed = [name for name, value in checks.items() if value == "FAIL"]
         detail = ("isolation verified" if verified else
@@ -274,7 +352,9 @@ def _identity(launcher: str) -> dict | None:
     # A same-size edit with a preserved mtime must invalidate qualification.
     # Bound the read; a launcher should never require hashing a huge file.
     try:
-        flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)
+        # O_BINARY: on Windows a CRT text-mode open translates CRLF, so the bytes read would
+        # differ in length from st_size and a launcher with CRLF line endings never verified.
+        flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
         with os.fdopen(os.open(launcher, flags), "rb") as handle:
             before = os.fstat(handle.fileno())
             if not stat.S_ISREG(before.st_mode) or before.st_size > 16 << 20:
@@ -282,11 +362,12 @@ def _identity(launcher: str) -> dict | None:
             payload = handle.read((16 << 20) + 1)
             after = os.fstat(handle.fileno())
         current = Path(launcher).stat()
-        if (len(payload) != before.st_size or
-                (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns, before.st_ctime_ns)
-                != (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns)
-                or (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns)
-                != (current.st_dev, current.st_ino, current.st_size, current.st_mtime_ns, current.st_ctime_ns)):
+        full = lambda s: (s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns)  # noqa: E731
+        # Path-based stat on Windows can report device/inode differently from an open
+        # handle, so against the path compare only what both views agree on there.
+        same_path = (full(after) == full(current) if os.name != "nt"
+                     else (after.st_size, after.st_mtime_ns) == (current.st_size, current.st_mtime_ns))
+        if len(payload) != before.st_size or full(before) != full(after) or not same_path:
             return None
     except OSError:
         return None
@@ -322,7 +403,7 @@ def is_verified(launcher: str, engines: dict[str, str] | None = None) -> bool:
         return False
     try:
         data = json.loads(cache_path().read_text())
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return False
     if not (isinstance(data, dict) and data.get("schema") == CACHE_SCHEMA
             and data.get("verified") is True
@@ -331,8 +412,17 @@ def is_verified(launcher: str, engines: dict[str, str] | None = None) -> bool:
             and all(data["checks"].get(name) == "pass" for name in CHECKS)
             and isinstance(data.get("engines"), dict)):
         return False
+    if _peer_mode(Path(launcher)):
+        import link_provision
+        if not link_provision.is_peer_launcher(launcher):
+            return False
+        if not all(data["checks"].get(name) == "pass" for name in PEER_CHECKS):
+            return False
     if engines is None:
         return True
     saved = data["engines"]
-    return all(saved.get(name) == _identity(executable)
-               for name, executable in engines.items())
+    for name, executable in engines.items():
+        current = _identity(executable)
+        if current is None or saved.get(name) != current:
+            return False
+    return True
