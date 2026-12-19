@@ -78,3 +78,22 @@ def test_cached_exact_title_displaces_contextual_hits_before_result_cap(monkeypa
     assert payload["results"] is result
     assert payload["title_matches"][exact["id"]] == 2
     assert payload["title_matches"][unrelated[0]["id"]] == 0
+
+
+def test_archive_failure_names_its_cause():
+    """#8244: a failed fetch says why instead of only 'unavailable'."""
+    assert links._curl_reason(6) == "could not resolve archive.org"
+    assert links._curl_reason(127).startswith("sandbox launcher")
+    assert links._curl_reason(99) == "curl exit 99"
+
+
+def test_archive_fetch_error_carries_the_cause(tmp_path):
+    import stat
+    import time
+    import pytest
+    script = tmp_path / "launcher"
+    script.write_text("#!/bin/sh\nexit 6\n")
+    script.chmod(script.stat().st_mode | stat.S_IEXEC)
+    with pytest.raises(links.LinkError) as caught:
+        links._archive_fetch(str(script), "curl", "https://archive.org/x", 1000, lambda: False, time.monotonic() + 5)
+    assert "could not resolve archive.org" in str(caught.value)
