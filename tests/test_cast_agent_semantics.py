@@ -893,3 +893,42 @@ def test_cast_agent_observation_fails_closed_on_ambiguous_state(rig, case):
         with pytest.raises((AgentUnavailable, proto.ProtocolError)):
             _observation(hello, result, peer_pid)
     assert rig.calls(sid) == ["load"]
+
+
+def test_conflicting_operation_id_never_replays_success_or_mutates_receiver(rig):
+    sid = rig.ok("open", receiver="fake:tv")["session"]
+    first = rig.ok("load", session=sid, media="/media/a.mkv", op_id="load-bound")
+    assert rig.err("load", session=sid, media="/media/b.mkv", op_id="load-bound") == "bad_arguments"
+    assert rig.err("stop", session=sid, send_stop=True, op_id="load-bound") == "bad_arguments"
+    assert rig.status(sid)["state"] == "playing"
+    assert rig.calls(sid) == ["load"]
+    assert rig.ok("load", session=sid, media="/media/a.mkv", op_id="load-bound") == first
+
+
+def test_prepare_replay_cannot_authorise_a_different_candidate_or_worker(rig):
+    sid = rig.play()
+    handoff = _handoff()
+    first = rig.ok("prepare", handoff=handoff, op_id="prepare-bound")
+    for field, value in (("candidate_sha", "b" * 40), ("operation", "new-op"),
+                         ("media_epoch", "new-epoch"), ("worker_instance", "new-worker"),
+                         ("service", "cast-agent")):
+        assert rig.err("prepare", handoff={**handoff, field: value},
+                       op_id="prepare-bound") == "bad_arguments"
+    assert list(rig.agent.handoffs) == [handoff["operation"]]
+    assert rig.ok("prepare", handoff=dict(reversed(list(handoff.items()))),
+                  op_id="prepare-bound") == first
+    assert rig.calls(sid) == ["load"]
+
+
+def test_operation_receipt_is_detached_from_subsequent_session_and_caller_changes(rig):
+    sid = rig.play(duration=2.0)
+    rig.ok("set_up_next", session=sid, up_next=_up_next(1, ("next", 60.0)))
+    first = rig.ok("pause", session=sid, op_id="pause-bound")
+    first["up_next"]["items"][0]["title"] = "mutated by caller"
+    rig.ok("resume", session=sid)
+    rig.run(3)
+    replay = rig.ok("pause", session=sid, op_id="pause-bound")
+    assert replay["state"] == "paused"
+    assert replay["up_next"] == _up_next(1, ("next", 60.0))
+    assert rig.status(sid)["state"] == "playing"
+    assert rig.calls(sid) == ["load", "pause", "resume", "load"]

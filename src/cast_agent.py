@@ -28,6 +28,8 @@ from __future__ import annotations
 
 import argparse
 from collections import OrderedDict, deque
+from copy import deepcopy
+import hashlib
 import hmac
 import os
 from pathlib import Path
@@ -208,7 +210,7 @@ class Agent:
         self.dropped_upto = 0  # highest seq evicted from the ring
         self.seq = 0
         self.subscribers: set[Subscriber] = set()
-        self.ops: OrderedDict[str, dict] = OrderedDict()
+        self.ops: OrderedDict[str, tuple[bytes, dict]] = OrderedDict()
         self.handoffs: OrderedDict[str, dict] = OrderedDict()
         self.journal = journal or Journal(None)
         self.draining = False
@@ -277,15 +279,25 @@ class Agent:
         """Reply envelope body: ``{"ok": True, "result": ...}`` or ``{"ok": False, "error"}``."""
         with self.lock:
             op_id = args.get("op_id") if cmd in proto.MUTATING else None
+            try:
+                # Bind a replay key to the exact canonical, validated intent before
+                # command execution can change any nested request state.
+                intent = hashlib.sha256(proto.encode({"cmd": cmd, "args": args})).digest() if op_id is not None else b""
+            except proto.ProtocolError as exc:
+                return {"ok": False, "error": {"code": exc.code, "message": str(exc)}}
             if op_id is not None and op_id in self.ops:
+                previous_intent, previous_reply = self.ops[op_id]
+                if previous_intent != intent:
+                    return {"ok": False, "error": {"code": "bad_arguments",
+                            "message": "Operation ID already belongs to a different command."}}
                 self.ops.move_to_end(op_id)
-                return self.ops[op_id]
+                return deepcopy(previous_reply)
             try:
                 reply = {"ok": True, "result": getattr(self, "_cmd_" + cmd)(args)}
             except proto.ProtocolError as exc:
                 reply = {"ok": False, "error": {"code": exc.code, "message": str(exc)}}
             if op_id is not None:
-                self.ops[op_id] = reply
+                self.ops[op_id] = (intent, deepcopy(reply))
                 while len(self.ops) > OP_CACHE:
                     self.ops.popitem(last=False)
             return reply
