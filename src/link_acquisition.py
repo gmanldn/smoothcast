@@ -122,8 +122,10 @@ def magnet_search_response(results: list[dict], query: object = None, kind: obje
                            lookup=None) -> dict:
     payload = {"results": results}
     if isinstance(query, str):
-        payload["results"] = [dict(row, title_match_rank=find_query.title_identity_rank(query, row.get("title")))
-                              if isinstance(row, dict) else row for row in results]
+        payload["title_matches"] = {
+            row["id"]: find_query.title_identity_rank(query, row.get("title"))
+            for row in results if isinstance(row, dict) and isinstance(row.get("id"), str)
+        }
     if query is not None or kind is not None:
         payload["classification"] = find_classify.classify(query, lookup, kind)
     seasons = season_groups(results)
