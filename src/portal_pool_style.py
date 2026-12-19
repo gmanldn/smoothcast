@@ -56,7 +56,7 @@ STYLE = r"""
 #mediaPanel .media-item strong{display:block;font-size:.88rem;line-height:1.3;overflow-wrap:anywhere}
 #mediaPanel .media-meta,#mediaPanel .media-cell,#mediaPanel .media-state{font-size:.78rem;color:var(--muted);overflow-wrap:anywhere}
 #mediaPanel .media-cell{font-variant-numeric:tabular-nums}
-#mediaPanel .media-action{min-width:0;display:grid;grid-template-columns:minmax(0,1fr) 4.5rem;gap:4px;align-items:center}.media-action>button{grid-column:1;width:100%;margin:0}.media-action>button.media-delete{grid-column:2}
+#mediaPanel .media-action{min-width:0;display:grid;grid-template-columns:minmax(0,1fr) 4.5rem;gap:4px;align-items:center}#mediaPanel .media-action>button{grid-column:1;width:100%;margin:0}#mediaPanel .media-action>button.media-delete{grid-column:2}
 #mediaPanel .media-item button,#mediaPanel .media-ask button{min-height:44px;min-width:44px;padding:6px 8px;font-size:.78rem;max-width:100%;white-space:normal;overflow-wrap:anywhere}
 #mediaPanel .media-item.away{background:transparent}
 #mediaPanel .media-item.away .media-glyph{background:var(--tint);color:var(--dim)}
