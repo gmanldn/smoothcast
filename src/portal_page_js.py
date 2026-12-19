@@ -4105,6 +4105,30 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     for(const item of kindMenu.children)item.setAttribute("aria-pressed",String(item.dataset.kind===kindOverride));
     kindBox.hidden=false;
   }
+  // Where to watch (#7708): chips only when the host configured a TMDB key (response.watch_available).
+  let watchBox=null,watchSeq=0;
+  const watchOffer={subscription:"Stream",free:"Free",rent:"Rent",buy:"Buy"};
+  async function showWatch(response,job,current){
+    const mine=++watchSeq,c=response&&response.classification;
+    if(watchBox)watchBox.replaceChildren();
+    if(!response||response.watch_available!==true||!c||(c.kind!=="film"&&c.kind!=="show"))return;
+    let data;
+    try{data=await post("/api/find/watch",{q:job.q,kind:c.kind})}catch(error){return}
+    if(mine!==watchSeq||!current()||!data||!Array.isArray(data.providers))return;
+    if(!watchBox){
+      watchBox=document.createElement("div");watchBox.className="find-watch";
+      watchBox.setAttribute("role","group");watchBox.setAttribute("aria-label","Where to watch");
+      (kindBox||status).after(watchBox);
+    }
+    for(const p of data.providers.slice(0,8)){
+      let url=null;
+      try{url=new URL(p&&p.link)}catch(error){continue}
+      if(url.protocol!=="https:"||typeof p.provider!=="string"||!p.provider)continue;
+      const a=document.createElement("a");a.className="find-watch-chip";a.href=url.href;a.target="_blank";a.rel="noopener noreferrer";
+      a.textContent=p.provider;a.title=(watchOffer[p.offer_type]||"Watch")+" · data from TMDB";
+      watchBox.append(a);
+    }
+  }
   async function drain(){
     if(busy||!pending)return;
     const job=pending;pending=null;busy=true;
@@ -4125,6 +4149,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       if(job.q!==shownQuery||job.session!==shownSession)forget();
       shownQuery=job.q;shownSession=job.session;
       showKind(response.classification);
+      void showWatch(response,job,current);
       const groups={book:[],film:[],music:[],show:[],other:[]},seen=new Set();
       for(const result of results){
         if(!result||typeof result.id!=="string"||!/^[a-f0-9]{40}$/.test(result.id)||seen.has(result.id))continue;
