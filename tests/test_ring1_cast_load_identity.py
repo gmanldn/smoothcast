@@ -1067,7 +1067,7 @@ def test_real_worker_owner_parser_rejects_waiters_shared_and_foreign_pid():
     assert auth._owned_inodes(raw, 42) == {123}
 
 
-def test_owner_proof_ignores_proc_device_numbering(tmp_path):
+def test_superblock_dev_uses_mountinfo_when_stat_dev_is_anonymous(tmp_path):
     """btrfs: stat() device != /proc device. Proof must not depend on either."""
     import os
     import sys
