@@ -675,6 +675,9 @@ input[type="file"]::file-selector-button{font:inherit;font-weight:650;min-height
 #advancedPanel .preference-map>h4{font-size:.72rem;font-weight:750;letter-spacing:.08em;text-transform:uppercase;color:var(--dim);margin:0 0 var(--sc-space-sm)}
 #advancedPanel .preference-map li{font-size:.84rem}
 #advancedPanel .preference-map li span{font-size:.76rem;line-height:1.4}
+#advancedPanel .preference-map>p{margin:0 0 6px;font-size:.84rem;line-height:1.4;color:var(--muted)}
+#advancedPanel .preference-map :is(.queue-actions,p)>button{min-height:32px;padding:4px 12px;font-size:.84rem}
+#advancedPanel .preference-map form>input:not([type="checkbox"]){min-height:34px;padding:4px 10px;font-size:.84rem}
 /* The host has the real controls, so the read-only map of the same pages would only repeat them. */
 #advancedPanel .preference-catalog:has(#hostSettingsControls:not([hidden]))>section[aria-label$=" preferences"],
 #advancedPanel:has(#hostSettingsControls:not([hidden])) .preference-note{display:none}
