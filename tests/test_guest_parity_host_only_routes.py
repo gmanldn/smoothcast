@@ -22,6 +22,7 @@ HOST_ONLY = {
     ("/api/settings", "post"): "machine settings mix shared media controls and administration (#7615 split pending)",
     ("/api/settings/magnets", "get"): "host tracker policy; split from shared media controls pending (#7615)",
     ("/api/settings/magnets", "post"): "host tracker policy; split from shared media controls pending (#7615)",
+    ("/api/flows", "get"): "peer addresses of recent media flows",
     ("/api/survey", "post"): "host survey submission for this machine",
 }
 
