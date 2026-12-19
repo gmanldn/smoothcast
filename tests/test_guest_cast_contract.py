@@ -71,7 +71,7 @@ def test_a_guest_cast_stays_queued_with_its_title_after_a_host_restart(served, t
 
 
 @GOAL
-def test_a_live_guest_cast_resumes_playing_after_a_host_restart(served):  # noqa: F811
+def test_a_live_guest_cast_is_recovered_after_a_host_restart(served):  # noqa: F811
     # Product decision pending: the daemon deliberately never resumes playback after a restart
     # (headless_state.restore). A guest cast that was mid-play may need a one-shot resume.
     served.port_fake.GROWING_INPUTS = True
