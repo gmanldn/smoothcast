@@ -829,3 +829,34 @@ def test_agent_receiver_port_never_binds_production_receiver_without_migration()
     row = {"session": "s1", "receiver": "192.0.2.1:8009", "state": "open", "generation": 0}
     with pytest.raises(client.AgentUnavailable, match="explicit session binding"):
         AgentReceiverPort({"agent": agent, "seq": 3, "sessions": [row]}, "s1")
+
+def test_scoped_hls_worker_refuses_unidentified_legacy_listener(monkeypatch):
+    import streamer
+
+    monkeypatch.setattr(streamer, "_MEDIA_WORKER", "a" * 32)
+    connection = Mock()
+    response = connection.getresponse.return_value
+    response.status = 200
+    response.read.return_value = streamer.hls_server.HEALTH_BODY
+    headers = {"X-SmoothCast-Pid": "123", "X-SmoothCast-Bind": "127.0.0.1"}
+    response.getheader.side_effect = lambda key, default=None: headers.get(key, default)
+    monkeypatch.setattr(streamer, "HTTPConnection", Mock(return_value=connection))
+    assert streamer._server_probe(8767) == (True, None, None)
+    headers["X-SmoothCast-Root"] = "foreign"
+    assert streamer._server_probe(8767) == (True, None, None)
+    headers["X-SmoothCast-Root"] = streamer.hls_server.root_fingerprint(streamer.ROOT)
+    assert streamer._server_probe(8767) == (True, "127.0.0.1", 123)
+
+
+def test_scoped_hls_worker_cannot_fall_back_to_shared_live_server_script(monkeypatch):
+    import streamer
+
+    monkeypatch.setattr(streamer, "_MEDIA_WORKER", "a" * 32)
+    monkeypatch.setattr(streamer, "_frozen_server_script", None)
+    monkeypatch.setattr(streamer.frozen_runtime, "is_frozen", lambda: False)
+    monkeypatch.setattr(streamer.streamer_generation, "freeze_worker", lambda script, root: script)
+    with pytest.raises(streamer.StreamPreparationError, match="Cannot freeze scoped media worker"):
+        streamer._hls_server_script()
+    assert streamer._frozen_server_script is None
+    monkeypatch.setattr(streamer, "_MEDIA_WORKER", None)
+    assert streamer._hls_server_script() == str(streamer.SERVER_SCRIPT)
