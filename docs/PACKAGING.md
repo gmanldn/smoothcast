@@ -203,3 +203,24 @@ hardened runtime and entitlements, notarising the distributed DMG with Apple's
 notary service, stapling tickets, and verifying with `spctl`/stapler on macOS.
 Credentials must be provisioned as CI secrets, never committed. Physical
 macOS GUI and receiver checks remain a distinct gate in issue #264.
+
+
+## Ubuntu 24.04 LTS amd64 test installer (#8400)
+
+The manually dispatched **Ubuntu LTS test .deb** workflow is a test-artifact
+path, not stable release authority. Dispatch only from integrated `develop`,
+pin its full SHA and supply the reviewed Ubuntu runtime dependency list and
+approved maintainer contact. The builder refuses cross-distribution assembly.
+The native installer contains the full frozen runtime, uses the system
+package manager for dependencies, and embeds the source SHA and build target.
+The job exercises actual APT installation, non-root headless checks, repair and
+removal on a disposable Ubuntu runner, then uploads the .deb and SHA256 sidecar.
+
+The recipient downloads and extracts the artifact, verifies the checksum, and
+installs with `sudo apt install ./smoothcast_<version>_amd64.deb`. No Git or pip
+on the recipient machine. Ubuntu 26.04/other architectures are not yet claimed.
+This is an unsigned test artifact. It does not enrol an APT feed or auto-update;
+signed, target-specific test-channel publication and one-time consent are
+separate gates under #5167/#8400. Do not allow the source updater to overwrite
+package-owned files, do not sign with an unapproved key, and do not promote
+main or tag a release for this test workflow.
