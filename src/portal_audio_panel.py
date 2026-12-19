@@ -58,7 +58,7 @@ STYLE = r"""<style>
 #audioPanel .audio-card{break-inside:avoid;margin:0 0 var(--sc-space-md);padding:var(--sc-space-md);border:1px solid var(--line);border-radius:var(--sc-radius-md);background:var(--card);min-width:0}
 #audioPanel .audio-card h3{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--sc-space-sm);margin:0 0 var(--sc-space-xs);font-size:1rem}
 #audioPanel .audio-card>p{margin:0 0 var(--sc-space-md);color:var(--muted);font-size:.84rem;line-height:1.45}
-#audioPanel .audio-row{display:grid;gap:var(--sc-space-xs);margin:0 0 var(--sc-space-sm);padding:0 0 var(--sc-space-sm);border-bottom:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
+#audioPanel .audio-row{display:grid;align-content:start;gap:var(--sc-space-xs);margin:0 0 var(--sc-space-sm);padding:0 0 var(--sc-space-sm);border-bottom:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
 #audioPanel .audio-row:last-child,#audioPanel .audio-row:last-of-type{margin-bottom:0;padding-bottom:0;border-bottom:0}
 #audioPanel .audio-row-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--sc-space-xs) var(--sc-space-sm)}
 #audioPanel .audio-row strong{font-size:.9rem;font-weight:650}

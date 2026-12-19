@@ -534,3 +534,11 @@ def test_master_stays_at_top_right_and_updates_while_scrolling(tab, width, heigh
     assert page.locator("#audioTrackL").get_attribute("aria-valuenow") == "50"
     page.evaluate("renderLevels(null)")
     page.wait_for_function("() => !document.getElementById('audioMeter').classList.contains('live')")
+
+
+def test_selects_keep_their_own_height_beside_taller_neighbours(tab):
+    """#8308: Sound profile and Compressor preset must not stretch to the tallest control in their grid row."""
+    page = tab(1180, 1000, "dark")
+    heights = page.evaluate("""() => Object.fromEntries([...document.querySelectorAll('#audioPanel .audio-row select')]
+      .filter(n => n.offsetHeight).map(n => [n.id, Math.round(n.getBoundingClientRect().height)]))""")
+    assert heights and max(heights.values()) <= 48, heights
