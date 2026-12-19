@@ -714,7 +714,7 @@ def test_main_refuses_to_serve_unless_the_flag_is_exactly_one(monkeypatch, capsy
     assert not (tmp_path / "state").exists() and not (tmp_path / "a.sock").exists()  # nothing created
 
 
-def test_only_explicit_experimental_launcher_can_start_agent():
+def test_nothing_in_the_product_launches_or_imports_the_agent_yet():
     """No automatic daemon launch; only the isolated manager entry is admitted."""
     root = Path(__file__).resolve().parents[1]
     users = []
