@@ -707,6 +707,7 @@ py-modules = [
     "tone_knobs",
     "torrent_deadlines",
     "torrent_frontier",
+    "torrent_bench",
     "track_choices",
     "tracker_book",
     "tracker_probe",
