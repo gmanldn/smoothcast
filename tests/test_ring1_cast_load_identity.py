@@ -1031,6 +1031,7 @@ def test_real_worker_kernel_lock_owner_proof(tmp_path, monkeypatch):
     pid = os.getpid()
     started = auth.process_identity.start_time(pid)
     assert started > 0
+    assert auth.process_identity.snapshot(pid) is None  # never a cleanup candidate
     assert not auth.is_profile_core_owner(pid, started)
     first = ipc_platform.acquire_lock(profile)
     second = None
