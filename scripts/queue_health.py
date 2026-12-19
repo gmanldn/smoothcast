@@ -197,7 +197,8 @@ def _recovery_snapshot(fetch, now: datetime, path: Path | None = None, *, max_pa
                 except (KeyError, ValueError, TypeError):
                     age = None
                 if (age is not None and (not valid_branch
-                        or reason.startswith(("not queued;", "exact-head conflict;")))):
+                        or reason.startswith(("not queued;", "exact-head conflict;", "queued;")))):
+                    # PR creation age is a triage signal, not the age of this exact head.
                     if age >= 30:
                         reason = "ESCALATE: " + reason
                     elif age >= 10:

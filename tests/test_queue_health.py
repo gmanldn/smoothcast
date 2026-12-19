@@ -259,7 +259,7 @@ def test_missing_handoff_and_conflict_escalate_without_misclassifying_draft(tmp_
     assert "ESCALATE" in by_number[3] and "missing sc-integration-ready" in by_number[3]
     assert "ESCALATE" not in by_number[4] and "draft" in by_number[4]
     assert "ESCALATE" in by_number[5] and "exact-head conflict" in by_number[5]
-    assert "ESCALATE" not in by_number[6] and "queued" in by_number[6]
+    assert "ESCALATE" in by_number[6] and "queued; coordinator outcome not established" in by_number[6]
 
 
 def test_partial_inventory_failure_preserves_ready_summary_and_latency(monkeypatch, tmp_path):
@@ -288,3 +288,24 @@ def test_draft_with_matching_conflict_memo_stays_draft_and_never_routes_to_recov
     assert "draft; review blocker" in inventory[1]
     assert "exact-head conflict" not in inventory[1]
     assert not any("#9" in line for line in conflicts)
+
+
+def test_ready_unknown_outcomes_and_changed_heads_escalate_by_pr_age(tmp_path):
+    memo = tmp_path / "memo.json"
+    memo.write_text(json.dumps({"4": {"head": "b" * 40}}))
+
+    def pr(n, age):
+        return {**row(age, n), "draft": False,
+                "head": {"sha": "a" * 40, "ref": f"sc/issue-{n}-work",
+                         "repo": {"full_name": "gmanldn/smoothcast"}},
+                "base": {"ref": "develop"}}
+
+    inventory, conflicts, grouped = q._recovery_snapshot(
+        lambda _: [pr(1, 9), pr(2, 10), pr(3, 30), pr(4, 40)], NOW, memo)
+    by_number = {int(line.split("#", 1)[1].split()[0]): line for line in inventory[1:]}
+    assert "INVESTIGATE" not in by_number[1] and "ESCALATE" not in by_number[1]
+    assert "INVESTIGATE: queued; coordinator outcome not established" in by_number[2]
+    assert "ESCALATE: queued; coordinator outcome not established" in by_number[3]
+    assert "ESCALATE: queued; head changed since last block" in by_number[4]
+    assert not conflicts  # An aged replacement head is not a confirmed conflict.
+    assert "  3 x queued; coordinator outcome not established: max 30 min" in grouped
