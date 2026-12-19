@@ -65,6 +65,5 @@ def test_magnet_settings_rows_are_compact_with_why_tooltips():
 def test_every_tickbox_host_setting_says_why_to_use_it():
     import settings_catalog
 
-    booleans = [k for k, v in settings_catalog.HOST_CONTROLS.items() if v["kind"] == "boolean"]
-    assert not [k for k in booleans if k not in settings_catalog.SETTING_WHY]
+    assert not [k for k in settings_catalog.HOST_CONTROLS if k not in settings_catalog.SETTING_WHY]
     assert "Why use it:" in settings_catalog.host_controls_html()
