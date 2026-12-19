@@ -158,7 +158,8 @@ def test_real_worker_private_ipc_survives_controller_reattach():
     media.touch()
     env = sandbox.env()
     root = Path(__file__).resolve().parents[1]
-    env["PYTHONPATH"] = os.pathsep.join((str(root / "src"), str(root / "tests")))
+    env["PYTHONPATH"] = os.pathsep.join((str(root / "src"), str(root / "tests"),
+                                         str(Path(pytest.__file__).parents[1])))
     script = ("import sys, threading; from test_real_cast_worker import Port, TARGET; "
               "from cast_agent import Agent, AgentServer; from cast_real_worker import RealWorker; "
               "s = AgentServer(sys.argv[1], Agent(real_worker=RealWorker(Port(), TARGET))); "
