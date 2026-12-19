@@ -15,6 +15,7 @@ import task_runtime
 from cache_privacy import ensure_private_directory
 
 _PROVIDERS = frozenset(("archive", "webtorrent"))
+_SEARCH_DEADLINE = 0.25  # seconds a ranked search may run before partial rows are returned
 _LICENSE = re.compile(
     r"https?://creativecommons\.org/(?:licenses/(?:by|by-sa)/[1-4]\.0(?:/[a-z]{2})?"
     r"|licenses/publicdomain|publicdomain/(?:zero|mark)/1\.0)/?\Z", re.I)
@@ -111,25 +112,25 @@ class Catalogue:
         expression = " AND ".join('"' + term + '"' for term in terms)
         with closing(self._connect()) as db:
             db.execute("PRAGMA busy_timeout=250")
-            deadline = time.monotonic() + 0.25
+            deadline = time.monotonic() + _SEARCH_DEADLINE
             db.set_progress_handler(lambda: int(time.monotonic() >= deadline), 1000)
             db.row_factory = sqlite3.Row
             try:
                 self._ensure_title_index(db)
-                rows = db.execute(
-                    """SELECT lower(hex(o.infohash)) AS id, o.provider, o.title,
-                              o.license, o.size, o.last_seen
-                       FROM title_index
-                       JOIN title_keys AS k ON k.rowid = title_index.rowid
-                       JOIN observations AS o ON o.infohash = k.infohash AND o.provider = k.provider
-                       WHERE title_index MATCH ?
-                         AND k.provider IN (?, ?)
-                       ORDER BY rank, o.last_seen DESC, id, o.provider""",
-                    (expression, allowed[0], allowed[-1])).fetchall()
+                rows = self._fts_rows(db, expression, allowed, limit, ranked=True)
             except sqlite3.OperationalError as exc:
-                if "fts5" not in str(exc).casefold():
+                message = str(exc).casefold()
+                if "interrupted" in message:
+                    # Deadline hit on a broad query: return cheap unranked partial rows.
+                    db.set_progress_handler(None, 0)
+                    try:
+                        rows = self._fts_rows(db, expression, allowed, limit, ranked=False)
+                    except sqlite3.OperationalError:
+                        rows = []
+                elif "fts5" in message:
+                    rows = self._like_rows(db, terms, allowed)
+                else:
                     raise
-                rows = self._like_rows(db, terms, allowed)
             found = {}
             for row in rows:
                 result = dict(row)
@@ -139,6 +140,20 @@ class Catalogue:
                 if len(found) >= limit:
                     break
             return list(found.values())
+
+    @staticmethod
+    def _fts_rows(db, expression, allowed, limit, *, ranked):
+        # A title may be held by both providers, so allow two rows per wanted result.
+        order = "ORDER BY rank, o.last_seen DESC, id, o.provider" if ranked else ""
+        return db.execute(
+            """SELECT lower(hex(o.infohash)) AS id, o.provider, o.title,
+                      o.license, o.size, o.last_seen
+               FROM title_index
+               JOIN title_keys AS k ON k.rowid = title_index.rowid
+               JOIN observations AS o ON o.infohash = k.infohash AND o.provider = k.provider
+               WHERE title_index MATCH ?
+                 AND k.provider IN (?, ?) """ + order + " LIMIT ?",
+            (expression, allowed[0], allowed[-1], limit * 2)).fetchall()
 
     @staticmethod
     def _like_rows(db, terms, allowed):

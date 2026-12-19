@@ -242,3 +242,17 @@ def test_newest_metadata_wins_independent_of_arrival_order(tmp_path):
         assert saved["title"] == "New"
         assert saved["first_seen"] == 100
         assert saved["last_seen"] == 200
+
+
+def test_search_returns_partial_rows_when_deadline_interrupts(tmp_path, monkeypatch):
+    import magnet_catalogue
+    db = Catalogue(tmp_path / "catalogue" / "magnets.sqlite", clock=lambda: 100)
+    lic = "https://creativecommons.org/licenses/by/3.0/"
+    db.observe("archive", [{"id": f"{n:040x}", "title": f"Open film {n}", "size": 1, "license": lic}
+                           for n in range(1, 801)])
+    assert len(db.search("open film", limit=5)) == 5
+    monkeypatch.setattr(magnet_catalogue, "_SEARCH_DEADLINE", -1.0)
+    results = db.search("open film", limit=5)
+    assert 1 <= len(results) <= 5
+    assert all(r["source"] == "Cached archive" and r["seeders"] is None for r in results)
+    assert len({r["id"] for r in results}) == len(results)
