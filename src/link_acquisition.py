@@ -147,6 +147,32 @@ def magnet_search_response(results: list[dict], query: object = None, kind: obje
     return payload
 
 
+def magnet_discovery_response(search, query, kind, lookup, cancelled):
+    """An upstream outage must not hide independently identified work metadata."""
+    if cancelled():
+        raise LinkError(403, guest_messages.ACCESS_REMOVED)
+    try:
+        results = search()
+    except LinkError as exc:
+        if cancelled():
+            raise LinkError(403, guest_messages.ACCESS_REMOVED) from exc
+        if exc.status not in (502, 503, 504):
+            raise
+        payload = magnet_search_response([], query, kind, lookup)
+        if cancelled():
+            raise LinkError(403, guest_messages.ACCESS_REMOVED) from exc
+        if "work" not in payload:
+            raise
+        payload["discovery_error"] = "Magnet discovery could not complete. Try again."
+        return payload
+    if cancelled():
+        raise LinkError(403, guest_messages.ACCESS_REMOVED)
+    payload = magnet_search_response(results, query, kind, lookup)
+    if cancelled():
+        raise LinkError(403, guest_messages.ACCESS_REMOVED)
+    return payload
+
+
 @dataclass(frozen=True)
 class Source:
     kind: str

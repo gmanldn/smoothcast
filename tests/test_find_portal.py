@@ -444,3 +444,27 @@ assert.equal(workSummary(null),"");
     subprocess.run(["node", "-"], input=source + checks, text=True, check=True, timeout=30)
     assert 'box.open=groupOpen[kind]??(kind!=="related")' in html
     assert 'workSummary(response.work)+relatedOnly' in html
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node.js required")
+def test_catalogue_outage_marks_previous_rows_stale_and_reports_failure():
+    html = page()
+    start = html.index("  function retainUnavailableRows")
+    retain = html[start:html.index("  // #8070:", start)]
+    start = html.index("  function coverageNote")
+    coverage = html[start:html.index("  // #8070:", start)]
+    checks = r"""
+const assert=require("node:assert/strict");
+const row={remove(){throw Error("reviewed row should survive outage")}};
+const entry={row,provider:"archive",kind:"film",meta:{},freshMeta:"Original observation"};
+const rows=new Map([["a",entry]]),seen=new Set(),groups={film:[]};
+const response={discovery_error:"Magnet discovery could not complete. Try again."};
+assert.equal(retainUnavailableRows(rows,seen,groups,response),1);
+assert.equal(groups.film[0],row);
+assert.match(entry.meta.textContent,/Previous result; seed count not refreshed/);
+assert.match(coverageNote(response),/Incomplete search/);
+assert.equal(coverageNote({}),"");
+"""
+    subprocess.run(["node", "-"], input=retain + coverage + checks,
+                   text=True, check=True, timeout=30)
+    assert 'response.discovery_error?"No fresh catalogue results."' in html

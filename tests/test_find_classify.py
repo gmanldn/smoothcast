@@ -80,3 +80,42 @@ def test_identified_work_does_not_invent_an_edition_or_resolve_kind_ambiguity():
         lookup=fake(("film", "Example Film"), ("series", "Example Film")))
     assert "work" not in la.magnet_search_response([], "Example Film",
         lookup=fake(("film", "Example Film trailer")))
+
+
+@pytest.mark.parametrize("status", [502, 503, 504])
+def test_catalogue_outage_returns_independent_work_not_false_no_match(status):
+    def search():
+        raise la.LinkError(status, "fixture failure")
+
+    result = la.magnet_discovery_response(search, "Example Film", None,
+        fake(("film", "Example Film")), lambda: False)
+    assert result["results"] == []
+    assert result["work"]["title"] == "Example Film"
+    assert result["discovery_error"]
+
+
+@pytest.mark.parametrize("status", [400, 403, 429, 503])
+def test_catalogue_outage_does_not_mask_admission_or_unknown_identity(status):
+    def search():
+        raise la.LinkError(status, "fixture failure")
+
+    lookup = fake(("film", "Other Film")) if status == 503 else fake(("film", "Example Film"))
+    with pytest.raises(la.LinkError) as exc:
+        la.magnet_discovery_response(search, "Example Film", None, lookup, lambda: False)
+    assert exc.value.status == status
+
+
+def test_revocation_during_metadata_lookup_prevents_partial_response():
+    revoked = False
+
+    def lookup(name):
+        nonlocal revoked
+        revoked = True
+        return [{"kind": "film", "title": name}]
+
+    def search():
+        raise la.LinkError(503, "fixture failure")
+
+    with pytest.raises(la.LinkError) as exc:
+        la.magnet_discovery_response(search, "Example Film", None, lookup, lambda: revoked)
+    assert exc.value.status == 403
