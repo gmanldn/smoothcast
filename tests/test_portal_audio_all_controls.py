@@ -10,7 +10,7 @@ import pytest
 
 import dialogue_compressor as dc
 import settings_catalog
-from test_portal_audio_tab_browser import browser, tab  # noqa: F401
+from test_portal_audio_tab_browser import browser, open_advanced, tab  # noqa: F401
 
 
 def _controls():
@@ -65,6 +65,7 @@ def _saved(page, key, value):
 
 def test_every_choice_and_boolean_routes_exactly_once(tab):  # noqa: F811
     page = tab()
+    open_advanced(page)  # artisan controls sit behind Advanced… (#8362)
     for key, item in _controls().items():
         control = _mirror(page, key)
         if item["kind"] == "choice":
@@ -86,6 +87,7 @@ def test_every_choice_and_boolean_routes_exactly_once(tab):  # noqa: F811
 
 def test_every_numeric_slider_has_preview_bounds_step_and_single_commit(tab):  # noqa: F811
     page = tab()
+    open_advanced(page)  # artisan controls sit behind Advanced… (#8362)
     _show_custom_compressor(page)
     for key, item in _controls().items():
         if item["kind"] != "number":
@@ -126,6 +128,7 @@ def test_every_numeric_slider_has_preview_bounds_step_and_single_commit(tab):  #
 
 def test_every_text_setting_routes_value_and_empty_reset(tab):  # noqa: F811
     page = tab()
+    open_advanced(page)  # artisan controls sit behind Advanced… (#8362)
     examples = {"languages": "fr, en", "overrides": "some show: audio=ja, en; subs=en"}
     for key, item in _controls().items():
         if item["kind"] not in examples:
@@ -140,6 +143,7 @@ def test_every_text_setting_routes_value_and_empty_reset(tab):  # noqa: F811
 
 def test_every_mirror_has_detailed_help_and_matching_slider_help(tab):  # noqa: F811
     page = tab()
+    open_advanced(page)  # artisan controls sit behind Advanced… (#8362)
     _show_custom_compressor(page)
     keys = _controls()
     mirrors = page.locator("#audioPanel [data-audio-mirror]")
@@ -152,10 +156,8 @@ def test_every_mirror_has_detailed_help_and_matching_slider_help(tab):  # noqa: 
         text = help_node.text_content()
         assert text and item["description"] in text and "Default:" in text and "Applies" in text, key
         assert control.get_attribute("title") == text, key
-        summary = help_node.locator("..").locator("summary")
-        summary.click()
-        assert help_node.is_visible(), key
-        summary.click()
+        # The per-row Help disclosure is gone (#8362): the same text is the row tooltip, with the why-sentence.
+        assert help_node.locator("..").get_attribute("title") == text and "Why use it:" in text, key
         if item["kind"] == "number":
             slider = page.locator('[data-audio-range="audioSetting-' + key + '"]')
             assert slider.get_attribute("aria-describedby") == hint, key
@@ -164,6 +166,7 @@ def test_every_mirror_has_detailed_help_and_matching_slider_help(tab):  # noqa: 
 
 def test_every_mirror_refuses_disabled_or_guest_host_even_on_synthetic_change(tab):  # noqa: F811
     page = tab()
+    open_advanced(page)  # artisan controls sit behind Advanced… (#8362)
     for key in _controls():
         host = page.locator("#hostSetting-" + key)
         control = _mirror(page, key)
@@ -190,6 +193,7 @@ def test_every_mirror_refuses_disabled_or_guest_host_even_on_synthetic_change(ta
 
 def test_every_compressor_preset_readout_matches_canonical_values(tab):  # noqa: F811
     page = tab()
+    open_advanced(page)  # artisan controls sit behind Advanced… (#8362)
     control = _mirror(page, "compressor_preset")
     for key in dc.PRESETS:
         control.select_option(key)
