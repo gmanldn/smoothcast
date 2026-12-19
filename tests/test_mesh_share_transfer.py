@@ -604,6 +604,7 @@ def test_mobile_share_link_and_qr_open_same_direct_download():
                 status=200, headers={"Content-Disposition": "attachment; filename=shared.bin",
                                     "Content-Type": "application/octet-stream"}, body=b"shared bytes")))
 
+            page.locator("#smartUploadHeading").tap()
             with page.expect_file_chooser() as chooser:
                 page.locator("#smartShareOpen").tap()
             chooser.value.set_files({"name": "shared.bin", "mimeType": "application/octet-stream",

@@ -3188,6 +3188,7 @@ function syncSmartUpload(){
   button.textContent=smartTransfer?"Resume / retry":(smartTransfer?.shareMode||smartShareMode?"Share file(s)":"Smart Upload");
   $("smartUploadPause").hidden=!smartRunning;
   $("smartUploadForget").hidden=smartRunning||!smartTransfer;
+  const box=$("smartUploadBox");if(box?.dataset)box.dataset.transfer=String(smartRunning||!!smartTransfer);
 }
 function appendSmartShareResult(urlValue,qrValue,name){
   const link=new URL(urlValue,location.href),qr=new URL(qrValue,location.href);
@@ -3320,7 +3321,7 @@ let activeSmartSharePull=null;
 $("smartShareImport").addEventListener("click",async()=>{
   const button=$("smartShareImport"),url=$("smartShareImportUrl").value.trim(),status=$("smartShareImportStatus");
   if(button.disabled||!url)return;
-  button.disabled=true;
+  button.disabled=true;$("smartUploadBox").dataset.pull="true";
   try{
     const started=await uploadRequest("POST","/api/share/pull",JSON.stringify({share_url:url}),{"Content-Type":"application/json"});
     if(!started.ok||!/^[0-9a-f]{24}$/.test(started.id))throw Error("The source did not accept this share.");
@@ -3339,7 +3340,7 @@ $("smartShareImport").addEventListener("click",async()=>{
       }
     }
   }catch(error){status.textContent=(error.message||"Share transfer failed")+" · Paste the same link to resume."}
-  finally{activeSmartSharePull=null;$("smartShareImportPause").hidden=true;button.disabled=false}
+  finally{activeSmartSharePull=null;$("smartShareImportPause").hidden=true;button.disabled=false;$("smartUploadBox").dataset.pull="false"}
 });
 $("smartShareImportPause").addEventListener("click",async()=>{
   const pull=activeSmartSharePull;if(!pull)return;
@@ -3356,6 +3357,7 @@ $("smartUploadBox").addEventListener("drop",event=>{
   if(!event.dataTransfer?.files?.length)return;
   event.preventDefault();event.stopPropagation();
   if(smartRunning||smartTransfer)return;
+  $("smartUploadBox").open=true;
   try{$("smartUploadFiles").files=event.dataTransfer.files;$("smartUploadFiles").dispatchEvent(new Event("change"))}
   catch(_){showError("smartUploadStatus","Use Choose files to select media.")}
 });

@@ -18,13 +18,9 @@ def panel_html() -> str:
 _PANEL = STYLE + r"""
 <section id="mediaPanel" aria-labelledby="mediaHeading"><div class="room-heading"><h2 id="mediaHeading" class="pane-title" tabindex="-1">Media</h2><span id="mediaTotal" class="muted" title="Known media across the room; availability depends on the computers holding it."></span></div>
 <p class="section-desc">Shared libraries and upload history across your mesh. <a id="mediaBrowseFolders" href="#libraries" title="Open the shared library folder browser in Find.">Browse by folder</a></p>
-<button type="button" id="smartShareOpen" data-entry-action="true" class="primary-action" title="Choose any file to store and share by a LAN link or QR code.">Smart Share…</button>
-<div class="smart-share-import"><label for="smartShareImportUrl">Add a LAN share to this computer</label>
-<input id="smartShareImportUrl" type="url" inputmode="url" autocomplete="off" maxlength="2048" placeholder="Paste a SmoothCast share link" title="Paste a SmoothCast LAN share link from the computer that holds the file.">
-<button type="button" id="smartShareImport" data-entry-action="true" class="primary-action" title="Receive the shared file directly from the source computer into this Media pool.">Add to this Media pool</button>
-<button type="button" id="smartShareImportPause" class="secondary" hidden title="Pause the transfer; progress is kept and it resumes where it stopped.">Pause</button>
-<p id="smartShareImportStatus" class="field-hint" role="status" aria-live="polite">The source computer sends directly to this one. Progress is saved as it goes, so a stopped transfer can resume.</p></div>
-<div id="smartUploadBox" role="region" aria-labelledby="smartUploadHeading"><h3 id="smartUploadHeading">Smart Upload</h3>
+<details id="smartUploadBox" class="media-upload-tools"><summary id="smartUploadHeading" title="Show file upload, Smart Share and LAN import options"><span class="media-upload-trigger">Smart Upload…</span><span class="media-upload-explainer">Store files in the mesh, create a share link or receive a LAN share. Queue and TV unchanged.</span><span class="media-upload-active" role="status">Transfer in progress or paused · open to manage</span></summary>
+<div class="media-upload-body">
+<div class="smart-upload-body">
 <p class="field-hint">Select or drop video and audio files. Verify and store on this SmoothCast computer without changing the queue or TV.</p>
 <div class="smart-upload-actions"><input id="smartUploadFiles" type="file" multiple accept=".mp4,.m4v,.mkv,.mov,.avi,.webm,.ts,.mpeg,.mpg,.wmv,.mp3,.aac,.m4a,.flac,.ogg,.opus,.wav,.aiff,.aif,.m2ts,.mts,.vob,.flv,.ogv,.3gp,.3g2,.wma,.oga,.mka" aria-label="Choose media files for Smart Upload" title="Choose files for verified storage without playback.">
 <button type="button" id="smartUploadStart" data-entry-action="true" disabled title="Identify, transfer and verify the selected media without queueing or casting.">Smart Upload</button>
@@ -33,6 +29,14 @@ _PANEL = STYLE + r"""
 <progress id="smartUploadProgress" max="100" value="0" aria-label="Smart Upload received percentage"></progress>
 <p id="smartUploadStatus" class="field-hint" role="status" aria-live="polite">Choose video or audio files to store without playing.</p>
 <div id="smartShareResults" hidden><ul id="smartShareLinks" aria-label="Created Smart Share links"></ul></div></div>
+<div class="media-share-tools">
+<button type="button" id="smartShareOpen" data-entry-action="true" class="primary-action" title="Choose any file to store and share by a LAN link or QR code.">Smart Share…</button>
+<div class="smart-share-import"><label for="smartShareImportUrl">Add a LAN share to this computer</label>
+<input id="smartShareImportUrl" type="url" inputmode="url" autocomplete="off" maxlength="2048" placeholder="Paste a SmoothCast share link" title="Paste a SmoothCast LAN share link from the computer that holds the file.">
+<button type="button" id="smartShareImport" data-entry-action="true" class="primary-action" title="Receive the shared file directly from the source computer into this Media pool.">Add to this Media pool</button>
+<button type="button" id="smartShareImportPause" class="secondary" hidden title="Pause the transfer; progress is kept and it resumes where it stopped.">Pause</button>
+<p id="smartShareImportStatus" class="field-hint" role="status" aria-live="polite">The source computer sends directly to this one. Progress is saved as it goes, so a stopped transfer can resume.</p></div>
+</div></div></details>
 <div id="mediaAsks" aria-live="polite"></div>
 <div id="mediaNodes" class="media-nodes" role="list" aria-label="Computers sharing media"></div>
 <div class="media-bar"><div class="media-tabs" role="tablist" aria-label="Media type">
@@ -98,7 +102,7 @@ _PANEL = STYLE + r"""
       if(item.storage_only){
         if(item.state==="not_local"&&item.mine){
           b.textContent="Reselect file";b.title="Choose the original file again; this item has no local bytes.";
-          b.addEventListener("click",()=>{pendingReselectShareId=item.id;$("smartShareOpen").click()});return b;
+          b.addEventListener("click",()=>{pendingReselectShareId=item.id;$("smartUploadBox").open=true;$("smartShareOpen").click()});return b;
         }
         if(item.state==="ready"&&(item.kind==="video"||item.kind==="music")){
           b.className="tiny";b.textContent="Add to Up Next";b.title="Add this verified shared media to the waiting queue without replacing current playback.";
@@ -170,7 +174,7 @@ _PANEL = STYLE + r"""
     row.append(cell("Availability",(playable?"":item.state==="receiving"?"Receiving · ":"Unavailable · ")+note,"media-state"));
     const button=action(item);if(button)foot.append(button);
     if(item.source==="shared"&&item.state!=="receiving"){
-      const remove=el("button","tiny secondary","Delete");remove.type="button";
+      const remove=el("button","tiny secondary media-delete","Delete");remove.type="button";
       remove.title="Delete this room upload for everyone; original library files are not affected.";
       remove.setAttribute("aria-label","Delete "+item.title+" from the room");
       remove.addEventListener("click",()=>{
