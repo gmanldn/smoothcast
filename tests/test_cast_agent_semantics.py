@@ -925,6 +925,7 @@ def test_operation_receipt_is_detached_from_subsequent_session_and_caller_change
     rig.ok("set_up_next", session=sid, up_next=_up_next(1, ("next", 60.0)))
     first = rig.ok("pause", session=sid, op_id="pause-bound")
     first["up_next"]["items"][0]["title"] = "mutated by caller"
+    assert rig.status(sid)["up_next"] == _up_next(1, ("next", 60.0))
     rig.ok("resume", session=sid)
     rig.run(3)
     replay = rig.ok("pause", session=sid, op_id="pause-bound")

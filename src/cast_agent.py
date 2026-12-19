@@ -282,7 +282,8 @@ class Agent:
             try:
                 # Bind a replay key to the exact canonical, validated intent before
                 # command execution can change any nested request state.
-                intent = hashlib.sha256(proto.encode({"cmd": cmd, "args": args})).digest() if op_id is not None else b""
+                intent = (hashlib.sha256(proto.encode({"cmd": cmd, "args": args})).digest()
+                          if op_id is not None else b"")
             except proto.ProtocolError as exc:
                 return {"ok": False, "error": {"code": exc.code, "message": str(exc)}}
             if op_id is not None and op_id in self.ops:
@@ -300,6 +301,7 @@ class Agent:
                 self.ops[op_id] = (intent, deepcopy(reply))
                 while len(self.ops) > OP_CACHE:
                     self.ops.popitem(last=False)
+                return deepcopy(reply)
             return reply
 
     def _session(self, args: dict) -> Session:
