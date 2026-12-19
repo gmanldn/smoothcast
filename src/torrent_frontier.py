@@ -50,26 +50,43 @@ def parse_control(data: bytes) -> Control | None:
         return None
 
 
+def piece_span(control: Control, file_offset: int, file_size: int,
+               offset: int, size: int) -> range | None:
+    """Map a nonempty file-relative range to torrent-global pieces; reject invalid bounds."""
+    if (any(type(n) is not int for n in (file_offset, file_size, offset, size))
+            or control.piece_length <= 0 or file_offset < 0 or file_size <= 0
+            or file_offset + file_size > control.total_length or offset < 0
+            or size <= 0 or offset + size > file_size):
+        return None
+    first = (file_offset + offset) // control.piece_length
+    last = (file_offset + offset + size - 1) // control.piece_length
+    return range(first, last + 1)
+
+
+def range_ready(control: Control, file_offset: int, file_size: int,
+                offset: int, size: int) -> bool:
+    """True only when every piece covering the requested range has been verified."""
+    pieces = piece_span(control, file_offset, file_size, offset, size)
+    return pieces is not None and all(control.have(i) for i in pieces)
+
+
 def contiguous_prefix(control: Control, file_offset: int, file_size: int) -> int:
     """Bytes of the file, from its start, whose every piece is verified."""
-    if file_offset < 0 or file_size <= 0 or file_offset + file_size > control.total_length:
+    pieces = piece_span(control, file_offset, file_size, 0, file_size)
+    if pieces is None:
         return 0
-    first = file_offset // control.piece_length
-    end = file_offset + file_size
-    index = first
-    while index < control.pieces and control.have(index):
-        index += 1
-    reach = min(end, index * control.piece_length) if index < control.pieces else end
-    return max(0, reach - file_offset)
+    for index in pieces:
+        if not control.have(index):
+            return max(0, index * control.piece_length - file_offset)
+    return file_size
 
 
 def tail_ready(control: Control, file_offset: int, file_size: int, tail_bytes: int) -> bool:
     """True when every piece covering the last ``tail_bytes`` of the file is verified."""
-    if file_size <= 0 or tail_bytes <= 0 or file_offset + file_size > control.total_length:
+    if type(tail_bytes) is not int or tail_bytes <= 0 or type(file_size) is not int:
         return False
-    start = file_offset + max(0, file_size - tail_bytes)
-    last = (file_offset + file_size - 1) // control.piece_length
-    return all(control.have(i) for i in range(start // control.piece_length, last + 1))
+    size = min(file_size, tail_bytes)
+    return range_ready(control, file_offset, file_size, file_size - size, size)
 
 
 def read_playable(control_path: Path, file_offset: int, file_size: int, tail_bytes: int) -> tuple[int, bool]:
