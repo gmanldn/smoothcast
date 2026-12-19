@@ -9,6 +9,7 @@ engine routing before this contract can be enabled in the product.
 from __future__ import annotations
 
 from copy import deepcopy
+import re
 import threading
 import uuid
 
@@ -142,3 +143,82 @@ class AgentReceiverPort:
         """Detach the local binding without mutating the independent session."""
         with self._lock:
             self._uncertain = True
+
+
+_REAL_RECEIVER = re.compile(r"cast:[0-9a-f]{32}")
+_CHECKPOINT = frozenset({"agent", "seq", "receiver", "session", "generation", "stream_url"})
+
+
+class RealAgentReceiverPort(AgentReceiverPort):
+    """Explicit rebind of one already-live real Cast worker (#8301).
+
+    Needs a trusted prior checkpoint: agent identity, event sequence, stable
+    ``cast:<uuid>`` target, session, generation and exact HLS URL. Never opens,
+    loads or stops implicitly; only pause/resume/explicit stop reach the worker.
+    Load, seek and audio are not qualified for real receivers and are refused.
+    """
+
+    def __init__(self, checkpoint: dict, *, path=None, timeout=5.0):
+        if not isinstance(checkpoint, dict) or set(checkpoint) != _CHECKPOINT:
+            raise ipc.AgentUnavailable("incomplete reattach checkpoint")
+        expected = ipc._observation(checkpoint["agent"], {"seq": checkpoint["seq"], "sessions": []})
+        receiver, url = checkpoint["receiver"], checkpoint["stream_url"]
+        generation = checkpoint["generation"]
+        if (not isinstance(receiver, str) or not _REAL_RECEIVER.fullmatch(receiver)
+                or not isinstance(checkpoint["session"], str) or not isinstance(url, str)
+                or not url.startswith("http://") or type(generation) is not int
+                or generation < 1 or expected["seq"] != checkpoint["seq"]):
+            raise ipc.AgentUnavailable("invalid reattach checkpoint")
+        observed = ipc.observe_sessions(path, timeout=timeout)
+        agent = observed["agent"]
+        rows = [row for row in observed["sessions"] if row["session"] == checkpoint["session"]]
+        if (any(agent[key] != expected["agent"][key] for key in ipc._INSTANCE_FIELDS)
+                or agent.get("generation_fence") is not True
+                or observed["seq"] < checkpoint["seq"] or len(rows) != 1):
+            raise ipc.AgentUnavailable("checkpoint does not match current agent")
+        row = rows[0]
+        if (row["receiver"] != receiver or row["generation"] != generation
+                or row.get("stream_url") != url or row["state"] not in ("playing", "paused")):
+            raise ipc.AgentUnavailable("checkpoint session replaced, ended or advanced")
+        self._agent = deepcopy(agent)
+        self._agent["seq"] = observed["seq"]
+        self._row = deepcopy(row)
+        self.name = receiver
+        self._path, self._timeout = path, timeout
+        self._lock = threading.Lock()
+        self._uncertain = False
+        self._audio = {"volume": None, "muted": None}
+
+    def checkpoint(self) -> dict:
+        """Current trusted observation, suitable for a later explicit reattach."""
+        with self._lock:
+            return {"agent": deepcopy(self._agent), "seq": self._agent["seq"],
+                    "receiver": self.name, "session": self._row["session"],
+                    "generation": self._row["generation"],
+                    "stream_url": self._row["stream_url"]}
+
+    def load(self, media: str, start: float = 0.0) -> bool:
+        return False
+
+    def seek(self, position: float) -> bool:
+        return False
+
+    def set_volume(self, level: float) -> bool:
+        return False
+
+    def set_muted(self, muted: bool) -> bool:
+        return False
+
+    def has_volume_control(self) -> bool:
+        return False
+
+    def refresh(self) -> dict | None:
+        """Read-only refresh from current authenticated IPC; freezes on mismatch."""
+        with self._lock:
+            if self._uncertain:
+                return None
+            try:
+                return deepcopy(self._observe(self._row["generation"], url=self._row["stream_url"]))
+            except (ipc.AgentUnavailable, ValueError):
+                self._uncertain = True
+                return None
