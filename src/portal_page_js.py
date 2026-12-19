@@ -3986,11 +3986,8 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     meta.textContent=metaText(result);
     info.append(title,meta);
     const source=document.createElement("a");
-    if(typeof result.archive_id==="string"&&/^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$/.test(result.archive_id)){
-      source.href="https://archive.org/details/"+encodeURIComponent(result.archive_id);source.target="_blank";source.rel="noopener noreferrer";source.textContent="Check source and licence";info.append(source);
-    }else if(result.source==="WebTorrent · Blender Foundation"){
-      source.href="https://webtorrent.io/free-torrents";source.target="_blank";source.rel="noopener noreferrer";source.textContent="Check source and licence";info.append(source);
-    }
+    source.target="_blank";source.rel="noopener noreferrer";source.textContent="Check source and licence";
+    updateSourceLink(source,result);info.append(source);
     const add=document.createElement("button");add.type="button";add.className="tiny";add.textContent="Add to queue";
     const actions=document.createElement("div");actions.className="queue-actions";actions.append(add);
     const copy=document.createElement("button");copy.type="button";copy.className="tiny secondary";copy.textContent="Copy magnet";
@@ -4012,13 +4009,20 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
         void refresh();
       }catch(err){if(alive()){status.textContent=err.message;add.disabled=false;add.textContent="Retry download"}}
     });
-    row.append(info,actions);entry.row=row;entry.meta=meta;entry.title=title;return entry;
+    row.append(info,actions);entry.row=row;entry.meta=meta;entry.title=title;entry.source=source;return entry;
   }
   const groupKind=result=>["book","film","music","show"].includes(result.kind)?result.kind:"other";
   function catalogueId(result){
-    if(result.source==="Internet Archive")return "archive";
-    if(result.source==="WebTorrent · Blender Foundation")return "webtorrent";
+    if(result.source==="Internet Archive"||(result.provider==="archive"&&result.source==="Cached archive"))return "archive";
+    if(result.source==="WebTorrent · Blender Foundation"||(result.provider==="webtorrent"&&result.source==="Cached webtorrent"))return "webtorrent";
     return "";
+  }
+  function updateSourceLink(anchor,result){
+    const provider=catalogueId(result);
+    const url=provider==="archive"&&typeof result.archive_id==="string"&&/^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$/.test(result.archive_id)
+      ?"https://archive.org/details/"+encodeURIComponent(result.archive_id)
+      :provider==="webtorrent"?"https://webtorrent.io/free-torrents":"";
+    anchor.href=url;anchor.hidden=!url;
   }
   function retainUnavailableRows(rows,seen,groups,response){
     const unavailable=Array.isArray(response.unavailable_sources)?response.unavailable_sources:[];
@@ -4161,7 +4165,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
         seen.add(result.id);
         let entry=rows.get(result.id);
         if(entry&&entry.kind!==groupKind(result)){entry.row.remove();entry=null}
-        if(entry){entry.meta.textContent=metaText(result);entry.title.textContent=result.title||"Open media"}
+        if(entry){entry.meta.textContent=metaText(result);entry.title.textContent=result.title||"Open media";updateSourceLink(entry.source,result)}
         else{entry=makeRow(result,job.session);rows.set(result.id,entry)}
         entry.provider=catalogueId(result);entry.freshMeta=metaText(result);
         groups[entry.kind].push(entry.row);

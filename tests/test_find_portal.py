@@ -396,3 +396,29 @@ def test_find_kind_chip_shows_reason_and_overrides_in_session_only():
     end = html.index("async function drain", start)
     assert "localStorage" not in html[start:end] and "sessionStorage" not in html[start:end]
     assert ".find-kind-chip" in html
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node.js required")
+def test_cached_magnet_source_link_updates_without_untrusted_urls():
+    html = page()
+    start = html.index("  function catalogueId(result){")
+    source = html[start:html.index("  function retainUnavailableRows", start)]
+    checks = r"""
+const assert=require("node:assert/strict");
+const anchor={};
+updateSourceLink(anchor,{source:"Cached archive",provider:"archive",archive_id:"open-film"});
+assert.equal(anchor.href,"https://archive.org/details/open-film");
+assert.equal(anchor.hidden,false);
+updateSourceLink(anchor,{source:"Cached archive",provider:"archive",archive_id:"../unsafe"});
+assert.equal(anchor.href,"");assert.equal(anchor.hidden,true);
+updateSourceLink(anchor,{source:"Cached webtorrent",provider:"webtorrent"});
+assert.equal(anchor.href,"https://webtorrent.io/free-torrents");
+assert.equal(anchor.hidden,false);
+updateSourceLink(anchor,{source:"Cached archive",provider:"webtorrent",archive_id:"open-film"});
+assert.equal(anchor.hidden,true);
+updateSourceLink(anchor,{source:"Internet Archive",archive_id:"new-film"});
+assert.equal(anchor.href,"https://archive.org/details/new-film");
+assert.equal(anchor.hidden,false);
+"""
+    subprocess.run(["node", "-"], input=source + checks, text=True, check=True, timeout=30)
+    assert "updateSourceLink(entry.source,result)" in html

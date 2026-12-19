@@ -15,6 +15,8 @@ import task_runtime
 from cache_privacy import ensure_private_directory
 
 _PROVIDERS = frozenset(("archive", "webtorrent"))
+_KINDS = frozenset(("book", "film", "music", "show"))
+_ARCHIVE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,119}\Z")
 _SEARCH_DEADLINE = 0.25  # seconds a ranked search may run before partial rows are returned
 _LICENSE = re.compile(
     r"https?://creativecommons\.org/(?:licenses/(?:by|by-sa)/[1-4]\.0(?:/[a-z]{2})?"
@@ -51,6 +53,12 @@ class Catalogue:
                 title TEXT NOT NULL, license TEXT NOT NULL, size INTEGER NOT NULL,
                 first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL,
                 PRIMARY KEY (infohash, provider)) WITHOUT ROWID""")
+            # Additive table: older builds can still write the original seven columns.
+            db.execute("""CREATE TABLE IF NOT EXISTS observation_details (
+                infohash BLOB NOT NULL, provider TEXT NOT NULL,
+                title TEXT NOT NULL, license TEXT NOT NULL, size INTEGER NOT NULL,
+                last_seen INTEGER NOT NULL, kind TEXT NOT NULL, archive_id TEXT NOT NULL,
+                PRIMARY KEY (infohash, provider)) WITHOUT ROWID""")
         except (sqlite3.Error, OSError):
             db.close()
             raise
@@ -62,6 +70,7 @@ class Catalogue:
             return 0
         now = int(self.clock())
         clean = []
+        details = []
         for row in rows:
             if not isinstance(row, dict):
                 continue
@@ -73,6 +82,11 @@ class Catalogue:
                     or type(size) is not int or not 0 < size <= 2**63 - 1):
                 continue
             clean.append((digest, provider, title, license_url, size, now, now))
+            kind, archive_id = row.get("kind"), row.get("archive_id")
+            kind = kind if isinstance(kind, str) and kind in _KINDS else "unknown"
+            archive_id = (archive_id if provider == "archive" and isinstance(archive_id, str)
+                          and _ARCHIVE_ID.fullmatch(archive_id) else "")
+            details.append((digest, provider, title, license_url, size, now, kind, archive_id))
         if not clean:
             return 0
         with closing(self._connect()) as db, db:
@@ -86,6 +100,16 @@ class Catalogue:
                                      (last_seen, title, license, size) THEN excluded.size ELSE size END,
                     first_seen = min(first_seen, excluded.first_seen),
                     last_seen = max(last_seen, excluded.last_seen)""", clean)
+            # Use the same core winner as observations; deterministic tie-break for
+            # additive fields. A downgraded writer cannot attach stale details to
+            # changed core metadata because reads also match the core version.
+            db.executemany("""INSERT INTO observation_details VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(infohash, provider) DO UPDATE SET
+                    title=excluded.title, license=excluded.license, size=excluded.size,
+                    last_seen=excluded.last_seen, kind=excluded.kind, archive_id=excluded.archive_id
+                WHERE (excluded.last_seen, excluded.title, excluded.license, excluded.size,
+                       excluded.kind != 'unknown', excluded.kind, excluded.archive_id) >
+                      (last_seen, title, license, size, kind != 'unknown', kind, archive_id)""", details)
         return len(clean)
 
     def lookup(self, value: object) -> list[dict]:
@@ -134,8 +158,13 @@ class Catalogue:
             found = {}
             for row in rows:
                 result = dict(row)
+                kind = result.pop("kind", None)
+                archive_id = result.pop("archive_id", None)
                 result.update(source="Cached " + result["provider"], seeders=None,
-                              seed_provenance="unknown", kind="unknown")
+                              seed_provenance="unknown", kind=kind if kind in _KINDS else "unknown")
+                if (result["provider"] == "archive" and isinstance(archive_id, str)
+                        and _ARCHIVE_ID.fullmatch(archive_id)):
+                    result["archive_id"] = archive_id
                 found.setdefault(result["id"], result)
                 if len(found) >= limit:
                     break
@@ -147,10 +176,12 @@ class Catalogue:
         order = "ORDER BY rank, o.last_seen DESC, id, o.provider" if ranked else ""
         return db.execute(
             """SELECT lower(hex(o.infohash)) AS id, o.provider, o.title,
-                      o.license, o.size, o.last_seen
+                      o.license, o.size, o.last_seen, d.kind, d.archive_id
                FROM title_index
                JOIN title_keys AS k ON k.rowid = title_index.rowid
                JOIN observations AS o ON o.infohash = k.infohash AND o.provider = k.provider
+               LEFT JOIN observation_details AS d ON d.infohash=o.infohash AND d.provider=o.provider
+                   AND d.title=o.title AND d.license=o.license AND d.size=o.size AND d.last_seen=o.last_seen
                WHERE title_index MATCH ?
                  AND k.provider IN (?, ?) """ + order + " LIMIT ?",
             (expression, allowed[0], allowed[-1], limit * 2)).fetchall()
@@ -162,8 +193,11 @@ class Catalogue:
             return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         clauses = " AND ".join("lower(o.title) LIKE ? ESCAPE '\\'" for _ in terms)
         return db.execute(
-            "SELECT lower(hex(o.infohash)) AS id, o.provider, o.title, o.license, o.size, o.last_seen "
-            "FROM observations AS o WHERE o.provider IN (?, ?) AND " + clauses +
+            "SELECT lower(hex(o.infohash)) AS id, o.provider, o.title, o.license, o.size, o.last_seen, "
+            "d.kind, d.archive_id FROM observations AS o "
+            "LEFT JOIN observation_details AS d ON d.infohash=o.infohash AND d.provider=o.provider "
+            "AND d.title=o.title AND d.license=o.license AND d.size=o.size AND d.last_seen=o.last_seen "
+            "WHERE o.provider IN (?, ?) AND " + clauses +
             " ORDER BY o.last_seen DESC, id, o.provider LIMIT 1000",
             (allowed[0], allowed[-1], *("%" + escape(t) + "%" for t in terms))).fetchall()
 
@@ -231,7 +265,7 @@ def enqueue_observations(provider: str, rows) -> bool:
     """Schedule public observations independently of the search cancellation scope."""
     if provider not in _PROVIDERS or not rows:
         return False
-    batch = tuple({key: row.get(key) for key in ("id", "title", "license", "size")}
+    batch = tuple({key: row.get(key) for key in ("id", "title", "license", "size", "kind", "archive_id")}
                   for row in rows if isinstance(row, dict))
     if not batch:
         return False
