@@ -4,6 +4,7 @@ from __future__ import annotations
 import subprocess
 from typing import Callable
 
+from decoder_fallback import next_step
 from doctor_contract import PASS, WARN, Result
 
 REQUIRED_INPUT_CODECS = frozenset({
@@ -47,7 +48,9 @@ def check(which: Callable[[str], str | None], run: Callable = subprocess.run) ->
         return Result("input_codecs", WARN, "FFmpeg input codec inventory unavailable")
     missing = sorted(REQUIRED_INPUT_CODECS - have)
     if missing:
+        step = next_step(["direct"])  # direct decode is not guaranteed for these inputs
         return Result("input_codecs", WARN, "Missing input decoders: " + ", ".join(missing),
-                      "Use a qualified full FFmpeg build; other playback may still work.")
+                      "Use a qualified full FFmpeg build; affected files fall back to "
+                      f"{step.rung} ({step.fidelity}); other playback may still work.")
     return Result("input_codecs", PASS,
                   f"{len(REQUIRED_INPUT_CODECS)} reference codecs advertised; playback not verified")
