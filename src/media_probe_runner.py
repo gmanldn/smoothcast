@@ -11,6 +11,7 @@ import time
 from async_jobs import UserFacingError
 import media_tools
 import process_identity
+import task_runtime
 
 
 class StreamError(RuntimeError):
@@ -39,8 +40,11 @@ _LIMIT_MESSAGE = "ffprobe output exceeded the safe size limit for this file"
 def _kill_tree(proc) -> None:
     """Kill the owned child (and its own session group on POSIX); never others."""
     try:
-        if os.name == "posix" and getattr(proc, "pid", None) and getattr(proc, "_sc_group", False):
-            os.killpg(proc.pid, signal.SIGKILL)
+        # getattr: killpg/SIGKILL do not exist on Windows (portability ratchet #265).
+        killpg = getattr(os, "killpg", None)
+        sigkill = getattr(signal, "SIGKILL", None)
+        if killpg and sigkill and getattr(proc, "pid", None) and getattr(proc, "_sc_group", False):
+            killpg(proc.pid, sigkill)
         else:
             proc.kill()
     except (OSError, ProcessLookupError):
@@ -90,12 +94,20 @@ def _ffprobe_cancellable(args: list[str], cancel: threading.Event, timeout: floa
         raise StreamError(f"ffprobe could not be started: {exc}") from exc
     proc._sc_group = bool(kwargs)
     out, err, over = bytearray(), bytearray(), threading.Event()
-    readers = [
-        threading.Thread(target=_drain, args=(proc.stdout, out, cap_out, False, over), daemon=True),
-        threading.Thread(target=_drain, args=(proc.stderr, err, cap_err, True, threading.Event()), daemon=True),
-    ]
-    for t in readers:
-        t.start()
+    runtime = task_runtime.shared()
+    scope = runtime.scope()
+    drains = (("probe-stdout", proc.stdout, out, cap_out, False, over),
+              ("probe-stderr", proc.stderr, err, cap_err, True, threading.Event()))
+    readers = [runtime.spawn_daemon(
+        name, scope, lambda _s, a=(stream, sink, cap, tail, flag): _drain(*a), thread_name=f"sc-{name}")
+        for name, stream, sink, cap, tail, flag in drains]
+    if any(t is None for t in readers):  # runtime shut down: leave nothing running
+        scope.cancel()
+        _kill_tree(proc)
+        proc.wait()
+        for s in (proc.stdout, proc.stderr):
+            s.close()
+        raise StreamError("ffprobe could not be started: the task runtime is shut down")
     deadline = time.monotonic() + timeout
     failure: Exception | None = None
     try:
@@ -112,6 +124,7 @@ def _ffprobe_cancellable(args: list[str], cancel: threading.Event, timeout: floa
                 break
             readers[0].join(0.05)
     finally:
+        scope.cancel()
         if failure is not None or proc.poll() is None:
             _kill_tree(proc)
         try:
