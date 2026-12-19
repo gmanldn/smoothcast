@@ -753,7 +753,7 @@ def test_main_refuses_to_serve_unless_the_flag_is_exactly_one(monkeypatch, capsy
 
 
 def test_nothing_in_the_product_launches_or_imports_the_agent_yet():
-    """Slice 2 is inert: daemon wiring and launch arrive in slices 3 and 4."""
+    """No automatic daemon launch; only the isolated manager entry is admitted."""
     root = Path(__file__).resolve().parents[1]
     users = []
     for path in [*(root / "src").glob("*.py"), *(root / "setup").glob("*.py"), root / "sc.py"]:
@@ -763,7 +763,7 @@ def test_nothing_in_the_product_launches_or_imports_the_agent_yet():
         if "import cast_agent\n" in text or "from cast_agent import" in text or '"cast_agent"' in text \
                 or "-m cast_agent" in text or cast_agent.FLAG_ENV in text:
             users.append(path.name)
-    assert users == []
+    assert users == ["cast_agent_service.py"]
 
 
 def test_limits_match_the_design_document():
