@@ -63,3 +63,10 @@ def test_concurrent_jobs_profile_has_no_gate_regression_and_fewer_rebuffers():
     r = torrent_bench.matrix()["profiles"]["concurrent_jobs"]
     assert r["failures"] == []
     assert r["candidate"]["rebuffers"] < r["baseline"]["rebuffers"]
+
+
+def test_multi_file_profile_reads_only_playing_file_range_without_regression():
+    r = torrent_bench.matrix()["profiles"]["multi_file"]
+    assert r["failures"] == []
+    assert r["scenario"]["pieces"] == 80
+    assert r["candidate"]["seek_recovery_p95_s"] <= r["baseline"]["seek_recovery_p95_s"]
