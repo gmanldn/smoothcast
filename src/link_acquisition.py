@@ -37,7 +37,10 @@ from typing import Callable
 import media_tools
 import magnet_sources
 import magnet_catalogue
+import torrent_bandwidth
 import torrent_frontier
+import mp4_index
+import matroska_index
 import bencode_lite
 import magnet_cache
 import tracker_book
@@ -89,10 +92,12 @@ class LinkError(ValueError):
 class MagnetSearchResults(list):
     """List-compatible discovery rows with advisory, reviewed source coverage."""
 
-    def __init__(self, rows, unavailable_sources=()):
+    def __init__(self, rows, unavailable_sources=(), partial_sources=()):
         super().__init__(rows)
         self.unavailable_sources = tuple(name for name in magnet_sources.ORIGINS
                                          if name in unavailable_sources)
+        self.partial_sources = tuple(name for name in magnet_sources.ORIGINS
+                                     if name in partial_sources)
 
 
 def season_groups(results: list[dict]) -> list[dict]:
@@ -127,12 +132,44 @@ def magnet_search_response(results: list[dict], query: object = None, kind: obje
             for row in results if isinstance(row, dict) and isinstance(row.get("id"), str)
         }
     if query is not None or kind is not None:
-        payload["classification"] = find_classify.classify(query, lookup, kind)
+        classification, work = find_classify.classify_with_identity(query, lookup, kind)
+        payload["classification"] = classification
+        if work is not None:
+            payload["work"] = work
     seasons = season_groups(results)
     if seasons:
         payload["seasons"] = seasons
-    if isinstance(results, MagnetSearchResults) and results.unavailable_sources:
-        payload["unavailable_sources"] = list(results.unavailable_sources)
+    if isinstance(results, MagnetSearchResults):
+        if results.unavailable_sources:
+            payload["unavailable_sources"] = list(results.unavailable_sources)
+        if results.partial_sources:
+            payload["partial_sources"] = list(results.partial_sources)
+    return payload
+
+
+def magnet_discovery_response(search, query, kind, lookup, cancelled):
+    """An upstream outage must not hide independently identified work metadata."""
+    if cancelled():
+        raise LinkError(403, guest_messages.ACCESS_REMOVED)
+    try:
+        results = search()
+    except LinkError as exc:
+        if cancelled():
+            raise LinkError(403, guest_messages.ACCESS_REMOVED) from exc
+        if exc.status not in (502, 503, 504):
+            raise
+        payload = magnet_search_response([], query, kind, lookup)
+        if cancelled():
+            raise LinkError(403, guest_messages.ACCESS_REMOVED) from exc
+        if "work" not in payload:
+            raise
+        payload["discovery_error"] = "Magnet discovery could not complete. Try again."
+        return payload
+    if cancelled():
+        raise LinkError(403, guest_messages.ACCESS_REMOVED)
+    payload = magnet_search_response(results, query, kind, lookup)
+    if cancelled():
+        raise LinkError(403, guest_messages.ACCESS_REMOVED)
     return payload
 
 
@@ -224,6 +261,9 @@ class TorrentMedia:
     index: int
     size: int
     offset: int = 0  # bytes before this file inside the torrent's piece space
+    piece_length: int = 0
+    total_length: int = 0
+    piece_hashes: bytes = b""
 
 
 def inspect_torrent(data: bytes, identity: str) -> TorrentMedia:
@@ -290,11 +330,62 @@ def inspect_torrent(data: bytes, identity: str) -> TorrentMedia:
         if not candidates:
             raise LinkError(422, "Torrent contains no supported audio or video file.")
         size, neg_index, relative, offset = max(candidates, key=lambda item: item[:2])
-        return TorrentMedia(parser.info, relative, -neg_index, size, offset)
+        return TorrentMedia(parser.info, relative, -neg_index, size, offset,
+                            info[b"piece length"], total, pieces)
     except LinkError:
         raise
     except (KeyError, TypeError, ValueError, IndexError, RecursionError, OverflowError):
         raise LinkError(422, "Torrent metadata is invalid, unsafe or unsupported.") from None
+
+
+def verified_container_duration(media: TorrentMedia, read_at, *, budget=32 * 1024**2, recover=None) -> float | None:
+    """Probe only independently hash-verified bytes; bound reads and temporary memory.
+
+    Shared pieces extending outside the selected file are not readable here.
+    Their metadata remains unknown until the full torrent engine can supply them.
+    """
+    length, total, hashes = media.piece_length, media.total_length, media.piece_hashes
+    if not 0 < length <= 16 * 1024**2 or not 0 < media.size <= total <= MAX_BYTES:
+        return None
+    if media.offset < 0 or media.offset + media.size > total or len(hashes) != 20 * (-(-total // length)):
+        return None
+    cache = {}
+    spent = 0
+
+    def verified(pos, size):
+        nonlocal spent
+        if pos < 0 or size <= 0 or pos + size > media.size:
+            return None
+        first, last = (media.offset + pos) // length, (media.offset + pos + size - 1) // length
+        result = bytearray()
+        for piece in range(first, last + 1):
+            start = piece * length - media.offset
+            count = min(length, total - piece * length)
+            if start < 0 or start + count > media.size:
+                return None
+            if piece not in cache:
+                if spent + count > budget or len(cache) >= 256:
+                    return None
+                spent += count
+                data = read_at(start, count)
+                expected = hashes[piece * 20:(piece + 1) * 20]
+                if (not isinstance(data, bytes) or len(data) != count
+                        or hashlib.sha1(data).digest() != expected):
+                    # Optional #8195 hook: re-request from other peers, hash-verified.
+                    data = recover(piece, count, expected) if recover else None
+                    if not isinstance(data, bytes) or len(data) != count or hashlib.sha1(data).digest() != expected:
+                        return None
+                cache[piece] = data
+            lo, hi = max(pos, start) - start, min(pos + size, start + count) - start
+            result.extend(cache[piece][lo:hi])
+        return bytes(result)
+
+    suffix = media.relative.suffix.lower()
+    if suffix in {".mp4", ".m4v", ".mov"}:
+        return mp4_index.movie_duration(verified, media.size)
+    if suffix in {".mkv", ".webm"}:
+        return matroska_index.segment_duration(verified, media.size)
+    return None
 
 
 def _tree_bytes(root: Path) -> int:
@@ -452,6 +543,9 @@ def _youtube_search_command(launcher: str, executable: str, text: str, cancelled
 
 
 ARCHIVE_CANDIDATE_LIMIT = 12
+ARCHIVE_PAGE_SIZE = 30
+ARCHIVE_MAX_PAGES = 3
+ARCHIVE_METADATA_RESERVE = 7.0
 ARCHIVE_RESULT_LIMIT = 8
 _ARCHIVE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,119}\Z")
 _ARCHIVE_LICENSE = re.compile(
@@ -470,22 +564,35 @@ def _needed_terms(count: int) -> int:
     return max(1, count - 1) if count >= 3 else 1
 
 
-def archive_candidates(raw: bytes, query: str) -> list[dict]:
-    """Only explicit open/public-domain licence claims; popularity is downloads, not seeds."""
+def _archive_page(raw: bytes) -> tuple[list, int | None]:
+    """Read one bounded page; missing or malformed counts never trigger pagination."""
     if len(raw) > SEARCH_OUTPUT_LIMIT:
         raise LinkError(502, "Archive search returned too much data.")
     try:
         envelope = json.loads(raw)
-        rows = envelope["response"]["docs"]
+        response = envelope["response"]
+        rows = response["docs"]
     except (ValueError, KeyError, TypeError, RecursionError):
         raise LinkError(502, "Archive search returned invalid data.") from None
     if not isinstance(rows, list):
         raise LinkError(502, "Archive search returned invalid results.")
+    count = response.get("numFound")
+    count = count if type(count) is int and count >= 0 else None
+    return rows[:ARCHIVE_PAGE_SIZE], count
+
+
+def archive_candidates(raw: bytes, query: str) -> list[dict]:
+    """Only explicit open/public-domain licence claims; popularity is downloads, not seeds."""
+    rows, _ = _archive_page(raw)
+    return _rank_archive_candidates(rows, query)
+
+
+def _rank_archive_candidates(rows: list, query: str) -> list[dict]:
     phrase = " ".join(re.findall(r"[^\W_]+", query.casefold()))
     terms = set(phrase.split())
     found = []
     seen = set()
-    for row in rows[:30]:
+    for row in rows[:ARCHIVE_PAGE_SIZE * ARCHIVE_MAX_PAGES]:
         if not isinstance(row, dict):
             continue
         ident, license_url = row.get("identifier"), row.get("licenseurl")
@@ -653,6 +760,58 @@ def _webtorrent_results(launcher: str, curl: str, text: str, cancelled,
     return results
 
 
+_WEBTORRENT_WARM_LOCK = threading.Lock()
+_WEBTORRENT_WARM_NEXT = 0.0
+_WEBTORRENT_WARM_INTERVAL = 3600.0
+
+
+def _warm_reviewed_catalogue(launcher, curl, enabled) -> bool:
+    """Prewarm pinned public publisher identities, not arbitrary search terms.
+
+    One bounded maintenance job, separate from the foreground catalogue lane.
+    No payload acquisition or tracker announcement is performed.
+    """
+    if not enabled() or not _WEBTORRENT_WARM_LOCK.acquire(blocking=False):
+        return False
+    if time.monotonic() < _WEBTORRENT_WARM_NEXT:
+        _WEBTORRENT_WARM_LOCK.release()
+        return False
+
+    def run(scope):
+        global _WEBTORRENT_WARM_NEXT
+        _WEBTORRENT_WARM_NEXT = time.monotonic() + _WEBTORRENT_WARM_INTERVAL
+        deadline = time.monotonic() + 16.0
+        for title, _slug, digest in _WEBTORRENT_FILMS:
+            if scope.cancelled or not enabled() or time.monotonic() >= deadline:
+                return
+            known = magnet_catalogue.has_observation("webtorrent", digest)
+            if known is None:
+                return
+            if known:
+                continue
+            try:
+                rows = _webtorrent_results(launcher, curl, title, lambda: scope.cancelled, deadline)
+            except (LinkError, OSError):
+                continue
+            if scope.cancelled or not enabled():
+                return
+            verified = [row for row in rows if row.get("id") == digest]
+            if verified and not magnet_catalogue.commit_observations("webtorrent", verified):
+                return
+
+    try:
+        runtime = task_runtime.shared()
+        future = runtime.submit("network_probe", runtime.scope(deadline=20.0), run)
+    except (OSError, RuntimeError):
+        _WEBTORRENT_WARM_LOCK.release()
+        return False
+    if future is None:
+        _WEBTORRENT_WARM_LOCK.release()
+        return False
+    future.add_done_callback(lambda _: _WEBTORRENT_WARM_LOCK.release())
+    return True
+
+
 def _archive_search_results(launcher: str, curl: str, text: str, cancelled,
                             deadline: float) -> list[dict]:
     terms = re.findall(r"[^\W_]+", text, re.UNICODE)[:12]
@@ -663,15 +822,41 @@ def _archive_search_results(launcher: str, curl: str, text: str, cancelled,
                for term in terms]
     query = ('format:"Archive BitTorrent" AND mediatype:(movies OR audio) '
              'AND licenseurl:* AND ' + " AND ".join(clauses))
-    params = [("q", query), ("rows", "30"), ("output", "json")]
+    params = [("q", query), ("rows", str(ARCHIVE_PAGE_SIZE)), ("output", "json")]
     params += [("fl[]", field) for field in ("identifier", "title", "licenseurl", "downloads", "mediatype",
                                              "creator", "subject", "description")]
     raw = _archive_fetch(launcher, curl, "https://archive.org/advancedsearch.php?" + urlencode(params),
                          SEARCH_OUTPUT_LIMIT, cancelled, deadline)
+    rows, total = _archive_page(raw)
+    partial = False
+    failure: LinkError | None = None
+    for page in range(2, ARCHIVE_MAX_PAGES + 1):
+        if total is None or total <= (page - 1) * ARCHIVE_PAGE_SIZE:
+            break
+        if cancelled():
+            raise LinkError(403, guest_messages.ACCESS_REMOVED)
+        if deadline - time.monotonic() < ARCHIVE_METADATA_RESERVE:
+            partial = True
+            break
+        try:
+            raw = _archive_fetch(launcher, curl, "https://archive.org/advancedsearch.php?"
+                                 + urlencode([*params, ("page", str(page))]),
+                                 SEARCH_OUTPUT_LIMIT, cancelled, deadline - ARCHIVE_METADATA_RESERVE)
+            more, _ = _archive_page(raw)
+        except LinkError as exc:
+            if exc.status not in (502, 503, 504):
+                raise
+            partial, failure = True, exc
+            break
+        if not more:
+            partial = True
+            break
+        rows.extend(more)
+    if total is not None and len(rows) < total:
+        partial = True
     results = []
     seen = set()
-    failure: LinkError | None = None
-    for candidate in archive_candidates(raw, text):
+    for candidate in _rank_archive_candidates(rows, text):
         if cancelled():
             raise LinkError(403, guest_messages.ACCESS_REMOVED)
         if deadline - time.monotonic() < 1:
@@ -701,7 +886,7 @@ def _archive_search_results(launcher: str, curl: str, text: str, cancelled,
         raise LinkError(403, guest_messages.ACCESS_REMOVED)
     if not results and failure is not None:
         raise failure
-    return results
+    return MagnetSearchResults(results, partial_sources=("archive",) if partial or failure else ())
 
 
 def _archive_search_command(launcher: str, curl: str, text: str, cancelled,
@@ -791,10 +976,12 @@ def _archive_search_command(launcher: str, curl: str, text: str, cancelled,
         if cancelled() or scope.revoked:
             raise LinkError(403, guest_messages.ACCESS_REMOVED)
         unique = {}
+        partial_sources = set()
         failure = None
         # Stable provider priority, regardless of completion order.
         for provider, _, _ in providers:
             if provider in results:
+                partial_sources.update(getattr(results[provider], "partial_sources", ()))
                 if registry is not None:
                     registry.record(provider, success=True)
                 if observe is not None:
@@ -817,7 +1004,7 @@ def _archive_search_command(launcher: str, curl: str, text: str, cancelled,
             raise failure
         return MagnetSearchResults(
             sorted(unique.values(), key=lambda row: -find_query.title_identity_rank(text, row.get("title")))[:min(ARCHIVE_RESULT_LIMIT, policy["result_limit"])],
-            unavailable_sources=failures,
+            unavailable_sources=failures, partial_sources=partial_sources,
         )
     finally:
         if scope is not None:
@@ -1097,6 +1284,7 @@ class CommandProvider:
         self.probe = media_tools.find_media_tool("ffprobe")
         self.archive_curl = shutil.which("curl")
         self.kinds = frozenset(kinds)
+        self.playback_state = None  # optional callable -> playback dict (#8193); None keeps defaults
 
     def _isolation_verified(self, kind: str) -> bool:
         """A passing isolation check for this launcher and the current worker tools."""
@@ -1238,6 +1426,7 @@ class CommandProvider:
         key = (" ".join(re.findall(r"[^\W_]+", text.casefold())), json.dumps(policy, sort_keys=True))
         cached = _MAGNET_CACHE.get(key)
         if cached is not None:
+            self._warm_public_catalogue(policy)
             return MagnetSearchResults(cached)
         found = _archive_search_command(self.launcher, str(self.archive_curl), text, cancelled,
                                         registry=magnet_sources.Registry(), policy=policy,
@@ -1245,15 +1434,28 @@ class CommandProvider:
                                         cached=magnet_catalogue.cached_results)
         self._measure_seeds(found, policy, cancelled)
         found.sort(key=lambda row: -find_query.title_identity_rank(text, row.get("title")))
-        if not found.unavailable_sources:
+        if not found.unavailable_sources and not found.partial_sources:
             _MAGNET_CACHE.put(key, found)
+        self._warm_public_catalogue(policy)
         return found
+
+    def _warm_public_catalogue(self, policy):
+        if not policy.get("webtorrent") or "magnet" not in getattr(self, "kinds", ()):
+            return
+        launcher, curl = self.launcher, str(self.archive_curl)
+
+        def enabled():
+            return (self.launcher == launcher and str(self.archive_curl) == curl
+                    and self.magnet_search_available()
+                    and magnet_sources.Policy().read().get("webtorrent") is True)
+
+        _warm_reviewed_catalogue(launcher, curl, enabled)
 
     def _measure_seeds(self, rows: list[dict], policy: dict, cancelled) -> None:
         """Scrape each result on the best proven trackers, then sort by measured seeders (stable)."""
         book = tracker_book.Book()
-        ranked = book.ordered(policy["trackers"], limit=6, schemes=("http", "https")) if book.enabled() \
-            else [u for u in policy["trackers"] if u.startswith("http")][:6]
+        ranked = book.ordered(policy["trackers"], limit=6, schemes=("https",)) if book.enabled() \
+            else [u for u in policy["trackers"] if u.startswith("https://")][:6]
         if not ranked or not rows:
             return
         launcher, curl = self.launcher, str(self.archive_curl)
@@ -1382,8 +1584,10 @@ class CommandProvider:
                 process.stdout.close()
 
     supports_frontier = True
+    supports_early_metadata = True
 
-    def acquire(self, source: Source, directory: Path, stage, progress, cancelled, frontier=None) -> Path:
+    def acquire(self, source: Source, directory: Path, stage, progress, cancelled, frontier=None,
+                metadata=None) -> Path:
         if not self.capabilities().get(source.kind):
             raise LinkError(503, guest_messages.LINK_DOWNLOADS_UNAVAILABLE)
         deadline = time.monotonic() + MAX_SECONDS
@@ -1420,7 +1624,9 @@ class CommandProvider:
                 *magnet_sources.tracker_options(policy, ranked),
                 "--enable-dht6=false", "--bt-enable-lpd=false",
                 "--enable-peer-exchange=false", "--file-allocation=none",
-                "--bt-max-peers=32", "--max-overall-download-limit=8M",
+                "--bt-max-peers=32",
+                "--max-overall-download-limit=" + torrent_bandwidth.download_limit_arg(
+                    self.playback_state() if self.playback_state else None),
                 "--max-overall-upload-limit=128K", "--summary-interval=1",
                 "--human-readable=false", "--bt-stop-timeout=120",
                 "--dht-file-path=" + str(directory / "dht.dat"),
@@ -1441,10 +1647,30 @@ class CommandProvider:
             stage("downloading")
             progress(0, selected.size)
             watch = None
-            if frontier is not None:
+            if frontier is not None or metadata is not None:
                 control = payload / (str(selected.relative) + ".aria2")
-                watch = lambda: frontier(*torrent_frontier.read_playable(  # noqa: E731
-                    control, selected.offset, selected.size, TAIL_PROBE_BYTES))
+                next_probe = 0.0
+                reported = False
+
+                def watch():
+                    nonlocal next_probe, reported
+                    if frontier is not None:
+                        frontier(*torrent_frontier.read_playable(
+                            control, selected.offset, selected.size, TAIL_PROBE_BYTES))
+                    if (metadata is None or reported or cancelled() or time.monotonic() < next_probe
+                            or selected.relative.suffix.lower() not in {".mp4", ".m4v", ".mov", ".mkv", ".webm"}):
+                        return
+                    next_probe = time.monotonic() + 5.0
+                    partial = _safe_media(payload, payload / selected.relative)
+                    with partial.open("rb") as stream:
+                        def read_at(pos, count):
+                            stream.seek(pos)
+                            return stream.read(count)
+
+                        seconds = verified_container_duration(selected, read_at)
+                    if seconds is not None and 0 < seconds <= MAX_SECONDS * 48 and not cancelled():
+                        metadata(seconds)
+                        reported = True
             self._run(tool, bt_download_args(common, payload, selected.index, str(clean)),
                       directory, cancelled, progress, deadline, **({"watch": watch} if watch else {}))
             path = _safe_media(payload, payload / selected.relative)
@@ -1498,6 +1724,7 @@ class _Job:
     ended_at: float = 0.0
     playable: int = 0      # contiguous bytes from the start that are verified (torrents)
     tail_ready: bool = False
+    container_duration: float | None = None  # declared movie timeline; not decoder admission
     catalogue_size: int | None = None  # advisory search metadata, not transfer total
     search_seeds: int | None = None
     search_seeds_at: float | None = None
@@ -1985,6 +2212,14 @@ class LinkJobs:
             if (job.playable, job.tail_ready) != (playable, tail_ready):
                 self._change(job, playable=playable, tail_ready=tail_ready)
 
+    def _early_duration(self, job, seconds):
+        if type(seconds) not in (int, float) or not math.isfinite(seconds) or not 0 < seconds <= MAX_SECONDS * 48:
+            return
+        with self._lock:
+            if (not self._closed and self._jobs.get(job.id) is job and job.stage == "downloading"
+                    and not job.cancel.is_set() and job.container_duration != seconds):
+                self._change(job, container_duration=float(seconds))
+
     def _progress(self, job, received, total):
         if type(received) is not int or not 0 <= received <= MAX_BYTES:
             return
@@ -2023,11 +2258,11 @@ class LinkJobs:
             outcome: dict | None = None
             reused: Path | None = None
 
-            def cancelled():
+            def cancelled(job=job):
                 return (scope.cancelled or job.cancel.is_set()
                         or not self.owner_active(job.owner))
 
-            def stage(value):
+            def stage(value, job=job):
                 if cancelled():
                     raise LinkError(409, guest_messages.DOWNLOAD_CANCELLED)
                 self._change(job, stage=value, received=None, total=None, rate=None, measured_at=0.0)
@@ -2045,10 +2280,12 @@ class LinkJobs:
                         directory = self.root / job.id
                     _reserve_cache_capacity(self.root)
                     directory.mkdir(mode=0o700)
-                    extra = ({"frontier": lambda n, tail: self._frontier(job, n, tail)}
+                    extra = ({"frontier": lambda n, tail, job=job: self._frontier(job, n, tail)}
                              if getattr(self.provider, "supports_frontier", False) is True else {})
+                    if getattr(self.provider, "supports_early_metadata", False) is True:
+                        extra["metadata"] = lambda seconds, job=job: self._early_duration(job, seconds)
                     path = self.provider.acquire(job.source, directory, stage,
-                                                 lambda n, total: self._progress(job, n, total), cancelled, **extra)
+                                                 lambda n, total, job=job: self._progress(job, n, total), cancelled, **extra)
                     path = _safe_media(directory, Path(path))
                     stage("verifying")
                     self._change(job, size=path.stat().st_size, digest=_sha256(path, cancelled))
@@ -2149,6 +2386,7 @@ class LinkJobs:
                      "elapsed": (None if j.stage in TERMINAL and not j.ended_at
                                  else round((j.ended_at or time.monotonic()) - j.started_at, 1)),
                      "playable": j.playable, "tail_ready": j.tail_ready,
+                     "container_duration": j.container_duration,
                      "catalogue_size": j.catalogue_size, "search_seeds": j.search_seeds,
                      "search_seeds_at": j.search_seeds_at,
                      "executor": "room host", "interrupted": j.interrupted and j.stage == "cancelled",

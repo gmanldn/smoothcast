@@ -66,6 +66,12 @@ PATHS: dict[str, dict] = {
     "/api/settings/magnets": {
         "get": _op("Read host magnet discovery policy and provider health", tag="settings"),
         "post": _op("Save host magnet discovery policy", csrf=True, method_body="MagnetSettings", tag="settings")},
+    "/api/settings/tmdb": {
+        "get": _op("Read whether an optional TMDB key is configured (never the key)", tag="settings"),
+        "post": _op("Set or clear the optional TMDB key (write-only, host only)", csrf=True,
+                    method_body="TmdbKey", tag="settings")},
+    "/api/find/watch": {"post": _op("Streaming providers for a classified film or show; empty without a key",
+                                    csrf=True, method_body="FindWatch", tag="search")},
     "/api/import": {"post": _op("Dry-run or apply a Jellyfin, Plex or Kodi watched-state export (host only)",
                                  csrf=True, method_body="StateImport", tag="settings")},
     "/api/status": {"get": _op("Playback, queue, room presence, receiver state and link acquisitions")},
@@ -326,6 +332,9 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str | None] = {
     ("/api/settings/shared", "get"): "room:read",
     ("/api/settings/magnets", "get"): "room:host",
     ("/api/settings/magnets", "post"): "room:host",
+    ("/api/settings/tmdb", "get"): "room:host",
+    ("/api/settings/tmdb", "post"): "room:host",
+    ("/api/find/watch", "post"): "link:search",
     ("/api/action", "post"): "room:write",
     ("/api/pool", "post"): "room:write",
     ("/api/share", "post"): "room:write",
@@ -474,6 +483,10 @@ SCHEMAS = {
             "use_harvested_trackers": {"type": "boolean"},
             "tracker_lists": {"type": "object", "maxProperties": 8,
                               "additionalProperties": {"type": "boolean"}}}},
+    "TmdbKey": {"type": "object", "additionalProperties": False, "required": ["key"], "properties": {
+        "key": {"type": "string", "maxLength": 64}}},
+    "FindWatch": {"type": "object", "required": ["q"], "properties": {
+        "q": {"type": "string", "minLength": 1, "maxLength": 200}, "kind": {"type": "string", "maxLength": 16}}},
     "MagnetSearch": {"type": "object", "required": ["q"], "properties": {
         "q": {"type": "string", "minLength": 1, "maxLength": 200}}},
     "LinkStart": {"type": "object", "required": ["url", "request_id"], "properties": {

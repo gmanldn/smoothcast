@@ -1,10 +1,10 @@
-"""Isolated cast agent process, slice 2: fake receivers only, behind a flag (#3989, #4038).
+"""Isolated cast agent process, fake default and explicit experimental real worker (#8288).
 
 Design: ``docs/CAST_AGENT.md`` sections 2-5; wire contract: ``cast_agent_protocol``.
 Not launched by anything yet: ``python -m cast_agent`` refuses to serve unless
 ``SMOOTHCAST_CAST_AGENT=1``. This slice drives only the in-process ``FakeReceiver``
-(receiver spec ``fake:<name>``); real Cast/DLNA ports arrive in slices 3 and 6, daemon
-wiring and launch in slice 4.
+(receiver spec ``fake:<name>``) by default. Experimental real Cast worker uses a
+separate explicit flag, a durable reservation and isolated HLS state; no production wiring.
 
 Transport: ``local_api_transport.LocalApiServer`` (private 0700 dir, 0600 socket,
 ``<socket>.lock`` singleton, peer-uid check, Windows token line) with only the
@@ -42,6 +42,8 @@ import threading
 import time
 
 import cast_agent_protocol as proto
+from cast_real_worker import RealWorker, create_worker
+from cast_owner_auth import is_profile_core_owner
 import ipc_platform
 import local_api_transport
 from local_api_transport import AlreadyRunning, peer_uid
@@ -201,7 +203,9 @@ class Subscriber:
 class Agent:
     """Session state and command semantics; every method is called under ``lock``."""
 
-    def __init__(self, *, journal: Journal | None = None, clock=time.monotonic) -> None:
+    def __init__(self, *, journal: Journal | None = None, clock=time.monotonic,
+                 real_worker: RealWorker | None = None) -> None:
+        self.real_worker = real_worker
         self.lock = threading.RLock()
         self.clock = clock
         self.started_at = time.time()
@@ -251,6 +255,8 @@ class Agent:
     # -- snapshots -------------------------------------------------------------------
 
     def live_count(self) -> int:
+        if self.real_worker is not None:
+            return 1  # until actual continuity and idle retirement are qualified
         return sum(1 for s in self.sessions.values() if s.state in LIVE)
 
     def snapshot(self, s: Session, *, detail: bool = False) -> dict:
@@ -278,6 +284,8 @@ class Agent:
 
     def handle(self, cmd: str, args: dict) -> dict:
         """Reply envelope body: ``{"ok": True, "result": ...}`` or ``{"ok": False, "error"}``."""
+        if self.real_worker is not None:
+            return self.real_worker.handle(self, cmd, args)
         with self.lock:
             op_id = args.get("op_id") if cmd in proto.MUTATING else None
             try:
@@ -447,10 +455,14 @@ class Agent:
         s = self._session(args)
         new = args["up_next"]
         current = s.up_next
-        applied = current is None or new["revision"] >= current["revision"]
-        if applied or current is None:
-            s.up_next = current = new
-        return {"revision": current["revision"], "applied": applied}
+        # A revision identifies the original queue intent, not the remaining
+        # items. Autonomous advance consumes its prefix without changing that
+        # revision. A reconnect or evicted operation receipt must never restore
+        # the consumed prefix, even with a fresh playback generation fence.
+        if current is not None and new["revision"] <= current["revision"]:
+            return {"revision": current["revision"], "applied": False}
+        s.up_next = deepcopy(new)
+        return {"revision": new["revision"], "applied": True}
 
     def _start_drain(self, deadline) -> dict:
         if not self.draining:
@@ -636,6 +648,7 @@ class AgentServer(local_api_transport.LocalApiServer):
             if token is None or not hmac.compare_digest(token, self._token.encode("ascii")):
                 return
         authed = False
+        owner = None
         while not self._stop.is_set():
             raw = lines.read()
             if raw is None:
@@ -663,6 +676,13 @@ class AgentServer(local_api_transport.LocalApiServer):
                 if not _authorised(conn, args):
                     self._send(conn, proto.error("unauthorized", "Unknown client.", rid))
                     return
+                if self.agent.real_worker is not None:
+                    pid = _peer_pid(conn)
+                    if (pid is None or pid != args["client_pid"]
+                            or not is_profile_core_owner(pid, args["client_start"])):
+                        self._send(conn, proto.error("unauthorized", "Profile core ownership unverified.", rid))
+                        return
+                    owner = (pid, args["client_start"])
                 authed = True
                 with self.agent.lock:
                     hello = self.agent.hello_result()
@@ -671,6 +691,13 @@ class AgentServer(local_api_transport.LocalApiServer):
             if not authed:
                 self._send(conn, proto.error("unauthorized", "Send hello first.", rid))
                 return
+            if self.agent.real_worker is not None:
+                if owner is None or not is_profile_core_owner(*owner):
+                    self._send(conn, proto.error("unauthorized", "Profile core ownership changed.", rid))
+                    return
+                if cmd == "subscribe":
+                    self._send(conn, proto.error("busy", "Use bounded event replay on real worker.", rid))
+                    return
             if cmd == "subscribe":
                 self._subscribe(conn, args.get("since"), rid)
                 return
@@ -728,13 +755,20 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="cast_agent", description=__doc__.split("\n")[0])
     parser.add_argument("--socket", type=Path, default=None)
     parser.add_argument("--state-dir", type=Path, default=None)
+    parser.add_argument("--real-target", help="experimental: discovered Cast UUID")
+    parser.add_argument("--real-address", help="experimental: explicit IPv4 Cast endpoint")
     opts = parser.parse_args(argv)
     if os.environ.get(FLAG_ENV) != "1":
         print(f"cast_agent: disabled; set {FLAG_ENV}=1 to run it.", file=sys.stderr)
         return EXIT_FLAG_OFF
+    real_worker = None
+    if opts.real_target is not None or opts.real_address is not None:
+        if not (opts.real_target and opts.real_address and opts.socket and opts.state_dir):
+            parser.error("experimental real worker needs target, address, socket and state-dir")
+        real_worker = create_worker(opts.real_target, opts.real_address)
     state = opts.state_dir or (paths.state_dir() / "cast-agent")
     state.mkdir(mode=0o700, parents=True, exist_ok=True)
-    agent = Agent(journal=Journal(state / "cast-agent.journal"))
+    agent = Agent(journal=Journal(state / "cast-agent.journal"), real_worker=real_worker)
     server = AgentServer(opts.socket or default_socket_path(), agent)
     try:
         server.start()

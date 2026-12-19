@@ -1644,3 +1644,102 @@ def test_archive_title_variants_survive_bounded_candidate_budget():
     assert [row["archive_id"] for row in results[1:]] == [
         f"context-{n:02d}" for n in range(acquisition.ARCHIVE_CANDIDATE_LIMIT - 1)
     ]
+
+
+@pytest.mark.parametrize("mode", ["second-page", "page-failure", "page-cap"])
+def test_archive_paging_prefers_later_exact_title_and_reports_partial(monkeypatch, mode):
+    from urllib.parse import parse_qs, urlsplit
+
+    licence = "https://creativecommons.org/licenses/by/4.0/"
+    calls = []
+    total = 100 if mode == "page-cap" else 31
+
+    def fetch(_launcher, _curl, url, _limit, _cancelled, _deadline):
+        if "advancedsearch.php" not in url:
+            return b"fixture"
+        page = int(parse_qs(urlsplit(url).query).get("page", ["1"])[0])
+        calls.append(page)
+        if page == 2 and mode == "page-failure":
+            raise acquisition.LinkError(502, "fixture page unavailable")
+        docs = [{"identifier": f"related-{page}-{i}", "title": "News about Open Film",
+                 "licenseurl": licence, "downloads": 10000}
+                for i in range(30)]
+        if page == 2:
+            exact = {"identifier": "actual-film", "title": "Open Film",
+                     "licenseurl": licence, "downloads": 1}
+            docs = [exact] if mode == "second-page" else [exact, *docs[:29]]
+        return json.dumps({"response": {"docs": docs, "numFound": total}}).encode()
+
+    def result(candidate, _data):
+        import hashlib
+        return {**candidate, "id": hashlib.sha1(candidate["archive_id"].encode()).hexdigest(),
+                "size": 8, "source": "Internet Archive"}
+
+    monkeypatch.setattr(acquisition, "_archive_fetch", fetch)
+    monkeypatch.setattr(acquisition, "archive_torrent_result", result)
+    rows = acquisition._archive_search_command("launcher", "curl", "Open Film", lambda: False)
+    assert calls == ([1, 2, 3] if mode == "page-cap" else [1, 2])
+    assert len(rows) == acquisition.ARCHIVE_RESULT_LIMIT
+    assert (rows[0]["archive_id"] == "actual-film") == (mode != "page-failure")
+    assert rows.partial_sources == (() if mode == "second-page" else ("archive",))
+    payload = acquisition.magnet_search_response(rows, "Open Film")
+    assert payload.get("partial_sources", []) == list(rows.partial_sources)
+    assert not rows.unavailable_sources
+
+
+def test_reviewed_catalogue_prewarm_is_missing_only_and_bounded(monkeypatch):
+    from concurrent.futures import Future
+    import task_runtime
+
+    first, second = acquisition._WEBTORRENT_FILMS[:2]
+    known = {first[2]}
+    fetched, written = [], []
+    monkeypatch.setattr(acquisition, "_WEBTORRENT_WARM_NEXT", 0.0)
+    monkeypatch.setattr(acquisition, "_WEBTORRENT_FILMS", (first, second))
+    monkeypatch.setattr(acquisition.magnet_catalogue, "has_observation",
+                        lambda provider, digest: digest in known)
+
+    def search(launcher, curl, title, cancelled, deadline):
+        assert not cancelled()
+        fetched.append(title)
+        return [{"id": second[2]}, {"id": "0" * 40}]
+
+    def commit(provider, rows):
+        written.extend((provider, row["id"]) for row in rows)
+        return True
+
+    class Runtime:
+        def scope(self, deadline):
+            return task_runtime.Scope(deadline)
+
+        def submit(self, lane, scope, work):
+            assert lane == "network_probe"
+            future = Future()
+            future.set_result(work(scope))
+            return future
+
+    monkeypatch.setattr(acquisition, "_webtorrent_results", search)
+    monkeypatch.setattr(acquisition.magnet_catalogue, "commit_observations", commit)
+    monkeypatch.setattr(task_runtime, "shared", lambda: Runtime())
+    assert acquisition._warm_reviewed_catalogue("launcher", "curl", lambda: True)
+    assert fetched == [second[0]]
+    assert written == [("webtorrent", second[2])]
+    assert not acquisition._warm_reviewed_catalogue("launcher", "curl", lambda: True)
+    assert not acquisition._warm_reviewed_catalogue("launcher", "curl", lambda: False)
+
+
+def test_catalogue_prewarm_rejection_releases_admission(monkeypatch):
+    import task_runtime
+
+    class Rejected:
+        def scope(self, deadline):
+            return task_runtime.Scope(deadline)
+
+        def submit(self, *_):
+            return None
+
+    monkeypatch.setattr(acquisition, "_WEBTORRENT_WARM_NEXT", 0.0)
+    monkeypatch.setattr(task_runtime, "shared", lambda: Rejected())
+    assert not acquisition._warm_reviewed_catalogue("launcher", "curl", lambda: True)
+    assert acquisition._WEBTORRENT_WARM_LOCK.acquire(blocking=False)
+    acquisition._WEBTORRENT_WARM_LOCK.release()

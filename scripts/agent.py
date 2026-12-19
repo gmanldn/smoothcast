@@ -31,6 +31,7 @@ import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import agent_dispatch
+import agent_repair
 import agent_leases
 import queue_health
 import agent_network
@@ -1302,7 +1303,31 @@ def worktree_pool() -> Path:
     return Path(base).expanduser() / "smoothcast" / "worktrees"
 
 
-def pending_recovery_candidates(pending: dict[int, list[tuple[int, str]]]) -> list[tuple[int, tuple[int, str]]]:
+def conflict_requests() -> dict[int, agent_repair.Request]:
+    common = git("rev-parse", "--git-common-dir", check=False).strip()
+    return agent_repair.read_requests(ROOT / common / queue_health.CONFLICTS_NAME) if common else {}
+
+
+def repair_worktree_matches(path, lines, number, branch, prs, repairs):
+    """Read-only advisory filter; the confirmed lease rechecks everything."""
+    if len(prs) != 1 or prs[0][1] != branch:
+        return False
+    request = repairs.get(prs[0][0])
+    if request is None or f"HEAD {request.head}" not in lines:
+        return False
+    try:
+        admin = subprocess.run(["git", "-C", str(path), "rev-parse", "--absolute-git-dir"],
+                               capture_output=True, text=True, timeout=5, check=True).stdout.strip()
+        if not admin:
+            return False
+        prior = json.loads((Path(admin) / "sc-agent-task.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+    return agent_repair.journal_matches(prior, number, branch, request)
+
+
+def pending_recovery_candidates(pending: dict[int, list[tuple[int, str]]], *,
+                                repairs=None) -> list[tuple[int, tuple[int, str]]]:
     """Advisory local match only; all delivery and lease checks run again at start."""
     pool = worktree_pool().resolve()
     matches: dict[tuple[int, str], int] = {}
@@ -1321,6 +1346,9 @@ def pending_recovery_candidates(pending: dict[int, list[tuple[int, str]]]) -> li
         try:
             path.resolve().relative_to(pool)
         except (OSError, ValueError):
+            continue
+        if repairs is not None and not repair_worktree_matches(path, lines, number, branch,
+                                                                pending[number], repairs):
             continue
         key = (number, branch)
         matches[key] = matches.get(key, 0) + 1
@@ -1571,6 +1599,24 @@ def live_claims_for_cap() -> list[dict]:
         return []
 
 
+def start_conflict_repair(a: argparse.Namespace) -> int | None:
+    """Prefer a real coordinator-requested local repair, not every queued PR."""
+    requests = conflict_requests()
+    if not requests:
+        return None
+    candidates = pending_recovery_candidates(open_ticket_prs(), repairs=requests)
+    for number, expected in candidates[:WORKER_ATTEMPTS]:
+        request = requests[expected[0]]
+        args = argparse.Namespace(**{**vars(a), "recovery_expected": expected,
+                                     "conflict_repair": request, "files": ",".join(request.paths)})
+        args.retry_selection = False
+        print(f"repair-first: issue #{number}, PR #{request.pr}, head {request.head[:12]}")
+        code = _start_ticket(args, number)
+        if code != 3 or not args.retry_selection:
+            return code
+    return None
+
+
 def cmd_start(a: argparse.Namespace) -> int:
     """Pick or resume a ticket with a fresh private checkout and durable context."""
     recovery = getattr(a, "recover_pending", False)
@@ -1599,6 +1645,11 @@ def cmd_start(a: argparse.Namespace) -> int:
                 return code
         print("no recoverable local pending delivery; inspect the original host and coordinator")
         return 3
+    if (a.number is None and not a.files and not getattr(a, "new", "")
+            and not getattr(a, "fresh", False) and not getattr(a, "lane", "")):
+        result = start_conflict_repair(a)
+        if result is not None:
+            return result
     if getattr(a, "new", ""):
         if a.number is not None:
             raise SystemExit("start --new creates its own issue; do not also give a number")
@@ -1659,7 +1710,27 @@ def resume_delivery(target: Path, identity: str, receipt: dict) -> int:
     return subprocess.run(command, cwd=target, env=env).returncode
 
 
+def repair_still_current(target, number, branch, prior, request):
+    """Under the confirmed ticket lease, require memo, journal, checkout and remote identity."""
+    if (not agent_repair.journal_matches(prior, number, branch, request)
+            or conflict_requests().get(request.pr) != request):
+        return False
+    try:
+        local = subprocess.run(["git", "-C", str(target), "rev-parse", "HEAD"],
+                               capture_output=True, text=True, timeout=5, check=True).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return False
+    if local != request.head:
+        return False
+    row = queue_json("pr", "view", str(request.pr), "--json",
+                     "number,headRefName,headRefOid,baseRefName,isCrossRepository,"
+                     "isDraft,state,labels,autoMergeRequest")
+    return (agent_repair.pr_matches(row, branch, request)
+            and remote_branch_tip(branch) == ("ok", request.head))
+
+
 def _start_ticket(a: argparse.Namespace, number: int) -> int:
+    repair = getattr(a, "conflict_repair", None)
     issue = load_issue(number)
     if issue.get("state") == "closed":
         print(f"issue #{number} is already closed; no claim made")
@@ -1738,6 +1809,13 @@ def _start_ticket(a: argparse.Namespace, number: int) -> int:
         prior = json.loads(marker.read_text(encoding="utf-8")) if resume and marker.exists() else {}
         if not isinstance(prior, dict) or (prior and prior.get("issue") != number):
             raise td.DigestError("cannot establish resumed task identity")
+        if repair is not None and not repair_still_current(target, number, branch, prior, repair):
+            reason = "repair source or authority changed; preserve original delivery"
+            print(f"DEFER #{number}: {reason}")
+            release(number, reason)
+            claimed = False
+            a.retry_selection = True
+            return 3
         metadata = {**prior, "issue": number, "title": issue.get("title") or "",
                     "files": sorted(set(prior.get("files") or []) |
                                     {p for p in chosen_files.split(",") if p}),
@@ -1745,6 +1823,8 @@ def _start_ticket(a: argparse.Namespace, number: int) -> int:
                     "lease_phase": "work",
                     "lease_ttl": getattr(claim_args, "effective_ttl",
                                          proportional_ttl(set(chosen_files.split(",")) - {""}, a.ttl))}
+        if repair is not None:
+            metadata["conflict_repair_head"] = repair.head
         temporary = folder / f"sc-agent-task-{uuid.uuid4().hex}.tmp"
         try:
             temporary.write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
@@ -1756,6 +1836,17 @@ def _start_ticket(a: argparse.Namespace, number: int) -> int:
         if comments is None:
             comments = issue_comments(number)
         packet = issue_context_packet(number, issue, comments if isinstance(comments, list) else [], head)
+        if repair is not None:
+            packet += (
+                f"\n## Coordinator-requested repair (PR #{repair.pr})\n"
+                f"Exact source: {repair.head}; conflict paths: {', '.join(repair.paths)}.\n"
+                "Repair the original pending PR, not a replacement ticket. Fetch develop, "
+                "review both sides, resolve the conflict in this claimed worktree, and run "
+                "affected tests without dropping existing coverage. Recheck the live lease and "
+                "exact PR head before publishing only this ticket branch with "
+                f"--force-with-lease={branch}:{repair.head}. Refresh the PR's source-bound "
+                "test-impact declaration and evidence, then use agent.py ship. "
+                "Do not merge develop yourself or treat an unresolved conflict as delivered.\n")
         brief = folder / "sc-agent-brief.md"
         brief.write_text(packet, encoding="utf-8")
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError, td.DigestError) as exc:
@@ -1781,6 +1872,9 @@ def _start_ticket(a: argparse.Namespace, number: int) -> int:
     print(f"  worktree: {target}")
     print(f"  context: {brief} (read the issue and latest handover)")
     print(f"  cd {__import__('shlex').quote(str(target))}")
+    if repair is not None:
+        print(f"  repair PR #{repair.pr} at {repair.head[:12]} first; see conflict brief")
+        return 0  # do not blindly resume the unchanged, already-conflicted shipment
     print("  python3 scripts/agent.py ship --message 'fix: concrete outcome'")
     print("  ship opens and merges a PR into develop; agents never push develop directly")
     receipt = next((metadata[key] for key in ("pending_push", "pending_pr", "pending_handover")
@@ -2494,6 +2588,8 @@ def plan_checks(changed: list[str], tests: dict[str, str], extra: list[str] = ()
     if py:
         steps.append(("compile", [sys.executable, "-m", "compileall", "-q", *py]))
         steps.append(("ruff", ["ruff", "check", *py]))
+    if any(f.startswith("tests/") for f in changed):
+        steps.append(("test-retention", [sys.executable, str(ROOT / "scripts/ci/ship_retention.py")]))
     gated = mypy_gated()
     typed = sorted(f for f in changed if f in gated)
     if typed:
@@ -3270,6 +3366,8 @@ def requeue_rebased_head(task: dict, receipt: dict, head: str) -> dict | None:
         return None
     newer = {key: value for key, value in receipt.items() if key != "merge_sha"}
     newer.update(sha=head, remote_sha=head)
+    if task.get("conflict_repair_head") == receipt.get("sha") and head != receipt.get("sha"):
+        newer["verification"] = "not run (unverified; repaired source requires fresh evidence)"
     if not queue_journal(task, newer):
         return None
     action = "reconciling its merge" if row.get("state") == "MERGED" else "re-handing"

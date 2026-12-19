@@ -102,6 +102,7 @@ main{max-width:none;padding:clamp(var(--sc-space-md),3vw,28px)}
 #findPanel .find-source{padding:var(--sc-space-md);border:1px solid var(--line);border-radius:var(--sc-radius-sm);background:var(--card);min-width:0}
 #findPanel .find-source button{width:100%;min-height:44px}
 #findPanel .find-source p{margin:6px 0 0}
+@media (max-width:520px){#findPanel .find-sources{grid-template-columns:1fr}}
 #findChips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
 #findPanel #findChips button{min-height:44px;padding:var(--sc-space-sm) 13px}
 #findPanel #findChips button[aria-pressed="true"]{background:var(--accent);color:var(--on-accent)}
@@ -123,6 +124,7 @@ main{max-width:none;padding:clamp(var(--sc-space-md),3vw,28px)}
 #findPanel #youtubeResults .queue-actions button,#findPanel #magnetResults .queue-actions button{width:auto;min-height:40px;white-space:nowrap}
 @media(max-width:520px){#findPanel #youtubeResults .queue-item,#findPanel #magnetResults .queue-item{flex-wrap:wrap}#findPanel #youtubeResults .queue-actions,#findPanel #magnetResults .queue-actions{width:100%}}
 #findPanel .find-list .find-group{grid-column:1/-1;list-style:none}#findPanel .find-list .find-group .find-list{display:grid;gap:var(--sc-space-sm);padding:0;margin:0}#findPanel #magnetResults .find-group .find-list,#findPanel #magnetResults .find-season .find-list{grid-template-columns:minmax(0,1fr);gap:0}#findPanel #magnetResults .queue-item>div:first-child{flex:1 1 0}#findPanel #magnetResults .queue-item strong{display:block;overflow-wrap:break-word}#findPanel #magnetResults .queue-item .muted{overflow-wrap:anywhere}#findPanel #magnetResults .queue-item .queue-actions{max-width:100%}@media(max-width:520px){#findPanel #magnetResults .queue-item>div:first-child{flex-basis:100%}#findPanel #magnetResults .queue-actions{flex-wrap:wrap}}#findPanel .find-list .find-group-head{cursor:pointer;min-height:40px;display:flex;align-items:center;margin:var(--sc-space-sm) 0 0;font-weight:700;font-size:.9rem;letter-spacing:.02em;color:var(--muted)}#magnetResultsPanel .find-kind{position:relative;display:flex;flex-wrap:wrap;gap:var(--sc-space-sm);align-items:center;margin:var(--sc-space-sm) 0}#magnetResultsPanel .find-kind-chip{min-height:40px;border-radius:999px}#magnetResultsPanel .find-kind-menu{display:flex;flex-wrap:wrap;gap:var(--sc-space-sm)}#magnetResultsPanel .find-kind-menu[hidden],#magnetResultsPanel .find-kind[hidden]{display:none}#magnetResultsPanel .find-kind-menu button[aria-pressed=true]{font-weight:700}#findPanel .find-list .find-season{list-style:none}#findPanel .find-list .find-season .find-list{display:grid;gap:var(--sc-space-sm);padding:0;margin:0}#findPanel .find-list .find-season-head{cursor:pointer;min-height:36px;display:flex;align-items:center;margin:var(--sc-space-sm) 0 0;font-weight:600;font-size:.85rem;color:var(--muted)}
+#magnetResultsPanel .find-watch{display:flex;flex-wrap:wrap;gap:var(--sc-space-sm);margin:var(--sc-space-sm) 0}#magnetResultsPanel .find-watch:empty{display:none}#magnetResultsPanel .find-watch-chip{display:inline-flex;align-items:center;min-height:40px;padding:0 var(--sc-space-md);border-radius:999px;border:1px solid var(--line,currentColor);font-size:.85rem;text-decoration:none;color:inherit}
 #findPanel .find-availability{font-weight:650}
 #findPanel #youtubeResultsPanel{box-shadow:none;margin-top:var(--sc-space-md)}
 #findPanel #libraries{margin-top:var(--sc-space-lg)}
@@ -688,17 +690,35 @@ input[type="file"]::file-selector-button{font:inherit;font-weight:650;min-height
 #hostSettingsControls .host-setting>input[type="checkbox"]{width:20px;height:20px;min-height:20px;padding:0;accent-color:var(--accent)}
 /* Help is an overlay, never a grid item that expands on hover. */
 #hostSettingsControls .host-setting{position:relative}
-#hostSettingsControls .setting-default{grid-column:1;grid-row:2;font-size:.74rem;color:var(--dim);line-height:1.35}
+#hostSettingsControls .setting-default{display:inline;margin-left:.4em;font-size:.74rem;font-weight:400;color:var(--dim);line-height:1.35}
 #hostSettingsControls .setting-advanced{display:inline;font-size:.68rem;font-weight:500;color:var(--muted)}
 #hostSettingsControls .setting-tooltip{position:absolute;inset:auto 0 calc(100% + 4px);z-index:20;margin:0;padding:10px var(--sc-space-md);border:1px solid var(--line);border-radius:var(--r-md);background:var(--card);color:var(--text);box-shadow:0 4px 16px var(--shadow);font-size:.84rem;line-height:1.5;white-space:normal;overflow-wrap:anywhere;visibility:hidden;opacity:0;pointer-events:none}
 #hostSettingsControls .host-setting:hover,#hostSettingsControls .host-setting:focus-within{z-index:2}
 #hostSettingsControls .host-setting:hover>.setting-tooltip,#hostSettingsControls .host-setting:focus-within>.setting-tooltip{visibility:visible;opacity:1}
+#settingsYou .host-setting{grid-template-columns:minmax(0,1fr) minmax(0,170px);gap:1px var(--sc-space-md);align-items:center;padding:7px 0;border-top:var(--hair);min-height:44px}
+#settingsYou .host-setting>strong{font-size:.88rem;font-weight:650;line-height:1.3}
+#settingsYou .host-setting:has(>input[type="checkbox"]){grid-template-columns:minmax(0,1fr) auto}
+#settingsYou .host-setting>select,#settingsYou .host-setting>input{grid-column:2;grid-row:1/3;justify-self:end;width:100%;min-height:36px;margin:0;padding:var(--sc-space-xs) var(--sc-space-sm);font-size:.86rem}
+#settingsYou .host-setting>input[type="checkbox"]{width:20px;height:20px;min-height:20px;padding:0;accent-color:var(--accent)}
+#settingsYou .host-setting{position:relative}
+#settingsYou .setting-tooltip{position:absolute;inset:auto 0 calc(100% + 4px);z-index:20;margin:0;padding:10px var(--sc-space-md);border:1px solid var(--line);border-radius:var(--r-md);background:var(--card);color:var(--text);box-shadow:0 4px 16px var(--shadow);font-size:.84rem;line-height:1.5;white-space:normal;overflow-wrap:anywhere;visibility:hidden;opacity:0;pointer-events:none}
+#settingsYou .host-setting:hover,#settingsYou .host-setting:focus-within{z-index:2}
+#settingsYou .host-setting:hover>.setting-tooltip,#settingsYou .host-setting:focus-within>.setting-tooltip{visibility:visible;opacity:1}
+#magnetSettingsPanel :is(.host-setting-grid>.host-setting,.tracker-manager>.host-setting:has(>input[type="checkbox"])){grid-template-columns:minmax(0,1fr) minmax(0,170px);gap:1px var(--sc-space-md);align-items:center;padding:7px 0;border-top:var(--hair);min-height:44px}
+#magnetSettingsPanel :is(.host-setting-grid>.host-setting,.tracker-manager>.host-setting:has(>input[type="checkbox"]))>strong{font-size:.88rem;font-weight:650;line-height:1.3}
+#magnetSettingsPanel :is(.host-setting-grid>.host-setting,.tracker-manager>.host-setting:has(>input[type="checkbox"])):has(>input[type="checkbox"]){grid-template-columns:minmax(0,1fr) auto}
+#magnetSettingsPanel :is(.host-setting-grid>.host-setting,.tracker-manager>.host-setting:has(>input[type="checkbox"]))>select,#magnetSettingsPanel :is(.host-setting-grid>.host-setting,.tracker-manager>.host-setting:has(>input[type="checkbox"]))>input{grid-column:2;grid-row:1/3;justify-self:end;width:100%;min-height:36px;margin:0;padding:var(--sc-space-xs) var(--sc-space-sm);font-size:.86rem}
+#magnetSettingsPanel :is(.host-setting-grid>.host-setting,.tracker-manager>.host-setting:has(>input[type="checkbox"]))>input[type="checkbox"]{width:20px;height:20px;min-height:20px;padding:0;accent-color:var(--accent)}
+#magnetSettingsPanel :is(.host-setting-grid>.host-setting,.tracker-manager>.host-setting:has(>input[type="checkbox"])){position:relative}
+#magnetSettingsPanel .host-setting>.setting-tooltip{position:absolute;inset:auto 0 calc(100% + 4px);z-index:20;margin:0;padding:10px var(--sc-space-md);border:1px solid var(--line);border-radius:var(--r-md);background:var(--card);color:var(--text);box-shadow:0 4px 16px var(--shadow);font-size:.84rem;line-height:1.5;white-space:normal;overflow-wrap:anywhere;visibility:hidden;opacity:0;pointer-events:none}
+#magnetSettingsPanel :is(.host-setting-grid>.host-setting,.tracker-manager>.host-setting:has(>input[type="checkbox"])):hover,#magnetSettingsPanel :is(.host-setting-grid>.host-setting,.tracker-manager>.host-setting:has(>input[type="checkbox"])):focus-within{z-index:2}
+#magnetSettingsPanel :is(.host-setting-grid>.host-setting,.tracker-manager>.host-setting:has(>input[type="checkbox"])):hover>.setting-tooltip,#magnetSettingsPanel :is(.host-setting-grid>.host-setting,.tracker-manager>.host-setting:has(>input[type="checkbox"])):focus-within>.setting-tooltip{visibility:visible;opacity:1}
 #advancedPanel .preference-catalog{grid-template-columns:minmax(0,1fr);align-items:stretch}
 #advancedPanel .preference-catalog>section{width:100%;box-sizing:border-box;min-width:0}
 #hostSettingsControls>section>section{margin:10px 0;padding:var(--sc-space-md) 14px;border:1px solid var(--line);border-radius:var(--r-md);min-width:0}
 #hostSettingsControls>section>section>h5{margin:0 0 var(--sc-space-sm)}
 #hostSettingsControls .host-setting-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));align-items:stretch}
-#hostSettingsControls .host-setting{min-height:54px}
+#hostSettingsControls .host-setting{min-height:44px}
 #hostSettingsControls .host-setting:has(>input[type="checkbox"]){grid-template-columns:minmax(0,1fr) minmax(0,170px)}
 #queuePanel #uploadCard #videoFile::file-selector-button{display:none}
 #queuePanel #uploadCard #videoFile{padding:10px var(--sc-space-md);cursor:pointer}

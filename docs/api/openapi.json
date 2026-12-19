@@ -86,6 +86,23 @@
         ],
         "type": "object"
       },
+      "FindWatch": {
+        "properties": {
+          "kind": {
+            "maxLength": 16,
+            "type": "string"
+          },
+          "q": {
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "q"
+        ],
+        "type": "object"
+      },
       "HostReceiver": {
         "properties": {
           "address": {
@@ -720,6 +737,19 @@
         },
         "required": [
           "scan"
+        ],
+        "type": "object"
+      },
+      "TmdbKey": {
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "maxLength": 64,
+            "type": "string"
+          }
+        },
+        "required": [
+          "key"
         ],
         "type": "object"
       },
@@ -1358,6 +1388,50 @@
         "summary": "Search film and TV catalogues for a typed title of the unrecognised stream now playing",
         "tags": [
           "room"
+        ]
+      }
+    },
+    "/api/find/watch": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FindWatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "csrf": []
+          }
+        ],
+        "summary": "Streaming providers for a classified film or show; empty without a key",
+        "tags": [
+          "search"
         ]
       }
     },
@@ -3406,6 +3480,79 @@
           }
         ],
         "summary": "Read the shared media and appearance settings; host-only admin keys are never included",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/api/settings/tmdb": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Read whether an optional TMDB key is configured (never the key)",
+        "tags": [
+          "settings"
+        ]
+      },
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TmdbKey"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "csrf": []
+          }
+        ],
+        "summary": "Set or clear the optional TMDB key (write-only, host only)",
         "tags": [
           "settings"
         ]

@@ -13,6 +13,8 @@ import subprocess
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
+from ci import hold_ledger
+
 LABEL = "sc-integration-ready"
 STALL_MINUTES = 15
 UNIT = "smoothcast-integration"
@@ -72,6 +74,7 @@ def lines(health: Health, reason: str | None) -> list[str]:
 
 
 CONFLICTS_NAME = "sc-integration-conflicts.json"  # integration_queue's own memo (#3544)
+DUPLICATES_NAME = "sc-integration-duplicates.json"
 
 
 def _memo_path():
@@ -132,6 +135,28 @@ def report(fetch, now: datetime | None = None) -> list[str]:
         return [f"integration queue: unavailable ({type(exc).__name__})"]
 
 
+def _duplicate_receipts(path: Path | None) -> dict:
+    if path is None:
+        return {}
+    try:
+        if path.stat().st_size > 1_000_000:
+            return {}
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) and len(data) <= 1000 else {}
+
+
+def _duplicate_matches(entry, branch, head, base, row, labels):
+    """An observation is not closure authority; require both live snapshot identities."""
+    return (isinstance(entry, dict) and entry.get("branch") == branch
+            and entry.get("head") == head and isinstance(base, str)
+            and re.fullmatch(r"[0-9a-f]{40}", base) is not None
+            and entry.get("base") == base and type(entry.get("observed")) is int
+            and entry["observed"] >= 0 and row.get("draft") is False
+            and "auto_merge" in row and row["auto_merge"] is None and LABEL in labels)
+
+
 def _recovery_snapshot(fetch, now: datetime, path: Path | None = None, *, max_pages: int = 10
                        ) -> tuple[list[str], list[str], list[str]]:
     """One bounded open-PR read for both the inventory and exact-head conflict lines."""
@@ -143,6 +168,8 @@ def _recovery_snapshot(fetch, now: datetime, path: Path | None = None, *, max_pa
             memo = {}
         if not isinstance(memo, dict):
             memo = {}
+        holds = hold_ledger.load(path.with_name(hold_ledger.HOLDS_NAME) if path else None)
+        duplicates = _duplicate_receipts(path.with_name(DUPLICATES_NAME) if path else None)
         found = []
         current_conflicts = {}
         for page in range(1, max_pages + 1):
@@ -176,6 +203,7 @@ def _recovery_snapshot(fetch, now: datetime, path: Path | None = None, *, max_pa
                 if not valid_branch and LABEL not in labels:
                     continue  # unrelated open PRs are not coordinator work
                 entry = memo.get(str(n))
+                hold = holds.get(str(n))
                 if not valid_branch:
                     reason = ("invalid ticket branch; requeue same source SHA on "
                               "sc/issue-<number>-<slug>")
@@ -185,8 +213,12 @@ def _recovery_snapshot(fetch, now: datetime, path: Path | None = None, *, max_pa
                     reason = "exact-head conflict; owner recovery required"
                     if LABEL in labels:
                         current_conflicts[n] = sha
+                elif _duplicate_matches(duplicates.get(str(n)), branch, sha, base.get("sha"), row, labels):
+                    reason = "exact-head/base duplicate proven; closure reconciliation pending"
                 elif isinstance(entry, dict) and LABEL in labels:
                     reason = "queued; head changed since last block; coordinator will retry"
+                elif isinstance(hold, dict) and hold.get("head") == sha and LABEL in labels:
+                    reason = "queued; " + hold_ledger.describe(hold, now.timestamp())
                 elif LABEL in labels:
                     reason = "queued; coordinator outcome not established"
                 else:
@@ -197,7 +229,8 @@ def _recovery_snapshot(fetch, now: datetime, path: Path | None = None, *, max_pa
                 except (KeyError, ValueError, TypeError):
                     age = None
                 if (age is not None and (not valid_branch
-                        or reason.startswith(("not queued;", "exact-head conflict;", "queued;")))):
+                        or reason.startswith(("not queued;", "exact-head conflict;", "queued;",
+                                              "exact-head/base duplicate proven;")))):
                     # PR creation age is a triage signal, not the age of this exact head.
                     if age >= 30:
                         reason = "ESCALATE: " + reason

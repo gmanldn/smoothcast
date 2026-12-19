@@ -49,3 +49,73 @@ def test_payload_is_additive():
     p = la.magnet_search_response(rows, "Black Books", None, fake(("series", "Black Books")))
     assert p["classification"]["kind"] == "show" and p["results"] == rows
     assert la.magnet_search_response(rows, "Black Books", "film")["classification"]["kind"] == "film"
+
+
+def test_identified_work_is_independent_of_magnet_hits_and_one_lookup():
+    calls = []
+
+    def lookup(name):
+        calls.append(name)
+        return [{"kind": "film", "title": "Example Film", "year": 2020, "runtime": 5400}]
+
+    payload = la.magnet_search_response([], "Example Film", lookup=lookup)
+    assert calls == ["Example Film"]
+    assert payload["results"] == []
+    assert payload["work"] == {"title": "Example Film", "kind": "film",
+                               "year": 2020, "runtime": 5400}
+    row = {"id": "a" * 40, "title": "Example Film trailer", "kind": "film"}
+    payload = la.magnet_search_response([row], "Example Film", lookup=lookup)
+    assert payload["title_matches"][row["id"]] == 0
+    assert payload["work"]["title"] == "Example Film"
+
+
+def test_identified_work_does_not_invent_an_edition_or_resolve_kind_ambiguity():
+    def editions(name):
+        return [{"kind": "film", "title": name, "year": year, "runtime": 5400}
+                for year in (1950, 2020)]
+
+    payload = la.magnet_search_response([], "Example Film", lookup=editions)
+    assert payload["work"] == {"title": "Example Film", "kind": "film"}
+    assert "work" not in la.magnet_search_response([], "Example Film",
+        lookup=fake(("film", "Example Film"), ("series", "Example Film")))
+    assert "work" not in la.magnet_search_response([], "Example Film",
+        lookup=fake(("film", "Example Film trailer")))
+
+
+@pytest.mark.parametrize("status", [502, 503, 504])
+def test_catalogue_outage_returns_independent_work_not_false_no_match(status):
+    def search():
+        raise la.LinkError(status, "fixture failure")
+
+    result = la.magnet_discovery_response(search, "Example Film", None,
+        fake(("film", "Example Film")), lambda: False)
+    assert result["results"] == []
+    assert result["work"]["title"] == "Example Film"
+    assert result["discovery_error"]
+
+
+@pytest.mark.parametrize("status", [400, 403, 429, 503])
+def test_catalogue_outage_does_not_mask_admission_or_unknown_identity(status):
+    def search():
+        raise la.LinkError(status, "fixture failure")
+
+    lookup = fake(("film", "Other Film")) if status == 503 else fake(("film", "Example Film"))
+    with pytest.raises(la.LinkError) as exc:
+        la.magnet_discovery_response(search, "Example Film", None, lookup, lambda: False)
+    assert exc.value.status == status
+
+
+def test_revocation_during_metadata_lookup_prevents_partial_response():
+    revoked = False
+
+    def lookup(name):
+        nonlocal revoked
+        revoked = True
+        return [{"kind": "film", "title": name}]
+
+    def search():
+        raise la.LinkError(503, "fixture failure")
+
+    with pytest.raises(la.LinkError) as exc:
+        la.magnet_discovery_response(search, "Example Film", None, lookup, lambda: revoked)
+    assert exc.value.status == 403

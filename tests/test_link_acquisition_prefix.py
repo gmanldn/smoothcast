@@ -59,3 +59,76 @@ def test_frontier_is_clamped_and_published_in_the_job_snapshot(tmp_path):
         assert row["playable"] == 5000 and row["tail_ready"] is True
     finally:
         jobs.close()
+
+
+def test_verified_movie_duration_is_available_with_missing_media_pieces():
+    import hashlib
+
+    def box(kind, payload):
+        return struct.pack(">I4s", 8 + len(payload), kind) + payload
+
+    header = box(b"mvhd", b"\0" * 12 + struct.pack(">II", 1000, 123456) + b"\0" * 80)
+    data = box(b"mdat", b"x" * (4096 - 8)) + box(b"moov", header)
+    length = 512
+    hashes = b"".join(hashlib.sha1(data[p:p+length]).digest()
+                      for p in range(0, len(data), length))
+    media = la.TorrentMedia(b"", Path("movie.mp4"), 1, len(data), 0, length, len(data), hashes)
+    reads = []
+
+    def read(pos, size):
+        reads.append((pos, size))
+        return data[pos:pos+size] if pos in (0, 4096) else b"\0" * size
+
+    assert la.verified_container_duration(media, read) == 123.456
+    assert reads == [(0, 512), (4096, len(data) - 4096)]
+    assert la.verified_container_duration(media, lambda p, n: b"\0" * n) is None
+    assert la.verified_container_duration(media, read, budget=512) is None
+    shared = la.TorrentMedia(b"", Path("movie.mp4"), 2, len(data) - 1, 1,
+                             length, len(data), hashes)
+    assert la.verified_container_duration(shared, read) is None
+
+
+def test_duration_observation_is_fenced_to_current_downloading_job(tmp_path):
+    jobs = la.LinkJobs(tmp_path, object(), lambda owner, path: None, lambda owner: True)
+    try:
+        job = la._Job(id="a" * 24, owner="o", request="r",
+                      source=la.Source("magnet", "0" * 40), stage="downloading")
+        jobs._jobs[job.id] = job
+        for value in (None, True, -1, float("nan"), float("inf"), la.MAX_SECONDS * 48 + 1):
+            jobs._early_duration(job, value)
+        assert jobs.snapshot("o")[0]["container_duration"] is None
+        jobs._early_duration(job, 123.456)
+        assert jobs.snapshot("o")[0]["container_duration"] == 123.456
+        job.cancel.set()
+        jobs._early_duration(job, 99)
+        assert jobs.snapshot("o")[0]["container_duration"] == 123.456
+        job.cancel.clear()
+        job.stage = "ready"
+        jobs._early_duration(job, 99)
+        assert jobs.snapshot("o")[0]["container_duration"] == 123.456
+    finally:
+        jobs.close()
+
+
+def test_verified_matroska_duration_without_media_payload():
+    import hashlib
+
+    def element(kind, payload):
+        return bytes.fromhex(kind) + bytes([0x80 | len(payload)]) + payload
+
+    header = element("1a45dfa3", element("4282", b"matroska"))
+    info = element("1549a966", element("4489", struct.pack(">d", 125000)))
+    data = header + bytes.fromhex("18538067ff") + info + b"x" * 8192
+    length = 512
+    hashes = b"".join(hashlib.sha1(data[p:p + length]).digest()
+                      for p in range(0, len(data), length))
+    media = la.TorrentMedia(b"", Path("movie.mkv"), 1, len(data), 0, length, len(data), hashes)
+    reads = []
+
+    def read(pos, size):
+        reads.append((pos, size))
+        return data[pos:pos + size] if pos == 0 else None
+
+    assert la.verified_container_duration(media, read) == 125
+    assert reads == [(0, 512)]
+    assert la.verified_container_duration(media, lambda p, n: b"\0" * n) is None

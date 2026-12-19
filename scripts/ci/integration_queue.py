@@ -22,6 +22,7 @@ import uuid
 import conflict_resolver
 import promotion_boundary
 import visual_approval
+import hold_ledger
 from check_pr_identity import InvalidTestSource, TestRemoval, validate
 from check_version_history import RECOVERY_SUBJECT, recovery_version, validate_recovery, VersionHistoryError
 from tmp_clean import disk_hint
@@ -115,6 +116,10 @@ class Conflict(Refused):
         super().__init__("source conflicts with develop in: " + ", ".join(self.paths)[:200])
 
 
+class EquivalentSource(Refused):
+    """A nonempty exact source delta is already present in the current develop tree."""
+
+
 class Unchanged(Refused):
     """A remembered conflict whose PR head and develop paths are both unchanged."""
 
@@ -124,6 +129,7 @@ class Unchanged(Refused):
 # times in a day) and the owner is told once. A new head or a develop change to any of
 # those paths invalidates it, so the next sweep after the owner pushes tries again.
 CONFLICTS_NAME = "sc-integration-conflicts.json"
+DUPLICATES_NAME = "sc-integration-duplicates.json"
 
 
 _state_path: list = [None]  # set once by main(); None (tests, library use) disables the memo
@@ -158,6 +164,30 @@ def conflicts_store(data, path=None):
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
     tmp.write_text(json.dumps(data, indent=1, sort_keys=True), encoding="utf-8")
     os.replace(tmp, path)
+
+
+def remember_duplicate(number, branch, head, base, *, path=None):
+    """Persist advisory proof; only the serial coordinator writes this receipt."""
+    if path is None:
+        state = _conflicts_path()
+        if state is None:
+            return
+        path = state.with_name(DUPLICATES_NAME)
+    identity(head)
+    identity(base)
+    if type(number) is not int or number < 1 or not BRANCH.fullmatch(branch):
+        raise Refused("invalid duplicate receipt identity")
+    try:
+        memo = conflicts_load(path) if not path.exists() or path.stat().st_size <= 1_000_000 else {}
+        # Invalid historic records cannot consume the bounded receipt inventory.
+        memo = {k: v for k, v in memo.items()
+                if isinstance(v, dict) and type(v.get("observed")) is int}
+        memo[str(number)] = {"branch": branch, "head": head, "base": base,
+                             "observed": int(time.time())}
+        memo = dict(sorted(memo.items(), key=lambda item: (item[1]["observed"], item[0]))[-1000:])
+        conflicts_store(memo, path)
+    except OSError as exc:
+        print(f"PR #{number}: duplicate evidence not persisted ({type(exc).__name__})", flush=True)
 
 
 def path_blobs(base, paths):
@@ -324,6 +354,40 @@ def source_merge_base(base, source):
     return common
 
 
+_RAW_DELTA = re.compile(r":[0-7]{6} [0-7]{6} [0-9a-f]{40} [0-9a-f]{40} [AMD]")
+
+
+def raw_delta(text):
+    """Parse full-object, no-rename, NUL-separated Git changes; reject ambiguity."""
+    if not text:
+        return frozenset()
+    fields = text.split("\0")
+    if fields.pop() != "" or len(fields) % 2:
+        return None
+    rows, paths = set(), set()
+    for index in range(0, len(fields), 2):
+        metadata, path = fields[index:index + 2]
+        if (not _RAW_DELTA.fullmatch(metadata) or not path or path in paths
+                or path in (VERSION_PATH, "CHANGELOG.md")):
+            return None
+        paths.add(path)
+        rows.add((metadata, path))
+    return frozenset(rows)
+
+
+def equivalent_source_delta(common, base, source):
+    """Exact object-and-mode inclusion, not patch-id or historical ancestry."""
+    if common in (base, source):
+        return False
+    args = ("diff", "--raw", "--no-abbrev", "--no-renames", "-z", "--no-ext-diff")
+    source_rows = raw_delta(git(*args, common, source))
+    # Develop legitimately contains coordinator-generated metadata. Exclude it
+    # from this comparison; source metadata has already been independently refused.
+    base_rows = raw_delta(git(*args, common, base, "--", ".",
+                              ":(exclude)src/version.py", ":(exclude)CHANGELOG.md"))
+    return bool(source_rows) and base_rows is not None and source_rows <= base_rows
+
+
 def prepare(base, head, branch):
     """Return a validated candidate; preserve source commits, not stale metadata."""
     identity(base)
@@ -372,6 +436,8 @@ def prepare(base, head, branch):
     if git("show", f"{rebased}:{VERSION_PATH}") != old:
         raise Refused("source merge changed version metadata")
     if not git("diff", "--name-only", base, rebased):
+        if equivalent_source_delta(common, base, source):
+            raise EquivalentSource("exact nonempty source object delta already present; no duplicate PATCH")
         raise Refused("source has no remaining change")
     # Reuse the exact current candidate without changing its check identity.
     if source == rebased and head != source:
@@ -569,6 +635,27 @@ def required_check_failures(number, candidate):
     return []
 
 
+_heads = {}  # PR number -> head last inspected this process, so a refusal can be filed under it
+
+
+def _holds_path():
+    state = _conflicts_path()
+    return state.with_name(hold_ledger.HOLDS_NAME) if state else None
+
+
+def note_hold(number, reason):
+    """File an author-only refusal (#8387); tell the PR owner once it keeps repeating."""
+    head, path = _heads.get(number), _holds_path()
+    entry = hold_ledger.record(path, number, head, reason, time.time()) if head else None
+    if not hold_ledger.needs_owner(entry):
+        return
+    try:
+        gh("pr", "comment", str(number), "--body", hold_ledger.owner_comment(number, entry))
+        hold_ledger.mark_notified(path, number, head)
+    except (Refused, OSError, subprocess.SubprocessError) as exc:
+        print(f"PR #{number}: owner notice not posted ({exc})", flush=True)
+
+
 def remembered_conflict(number, head, memo=None):
     """True while PR *number* at *head* still meets the same develop blobs that conflicted."""
     if memo is None and _conflicts_path() is None:
@@ -735,6 +822,10 @@ def integrate(number, apply, holder=None, *, wait=0.0, while_waiting=None):
         # later publication/readback retains its existing handling.
         raise HandoffRefused(str(exc)) from exc
     branch, head = row["headRefName"], row["headRefOid"]
+    _heads[number] = head
+    held = hold_ledger.suppressed(_holds_path(), number, head, time.time())
+    if held:
+        raise Unchanged(f"refused {held['count']} times at this head ({held['reason'][:120]}); backing off")
     if remembered_conflict(number, head):
         review_handoff.report_test_impact(number, head, row.get("body"))
         if apply:
@@ -750,6 +841,14 @@ def integrate(number, apply, holder=None, *, wait=0.0, while_waiting=None):
         require_current_runtime(base)
     try:
         candidate = prepare(base, head, branch)
+    except EquivalentSource as exc:
+        if apply:
+            _parked[number] = (base, head, str(exc))
+            remember_duplicate(number, branch, head, base)
+            print(json.dumps(dict(event="duplicate_proven", pr=number, base=base,
+                                  head=head, reason=str(exc), closure="not attempted")),
+                  flush=True)
+        raise
     except VisualApprovalRequired as exc:
         if apply:
             visual_approval_notice(number, head, str(exc))
@@ -1408,6 +1507,8 @@ def sweep(apply, limit, holder=None, rows=None, *, wait=0.0, boundary=None):
             continue
         except (Refused, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
             print(f"PR #{number}: preserved; {exc}", flush=True)
+            if apply and isinstance(exc, VersionHistoryError):
+                note_hold(number, str(exc))  # test removal, unregistered suite: only the author can fix
             attempted += 1
         else:
             attempted += 1
@@ -1422,7 +1523,7 @@ def sweep(apply, limit, holder=None, rows=None, *, wait=0.0, boundary=None):
 
 REFRESH_INTERVAL = 120.0
 RUNTIME_HELPERS = tuple("scripts/ci/" + name for name in (
-    "integration_queue.py", "check_pr_identity.py", "check_version_history.py",
+    "integration_queue.py", "hold_ledger.py", "check_pr_identity.py", "check_version_history.py",
     "ship_patch.py", "tmp_clean.py", "temp_base.py",
     "review_handoff.py", "review_tripwires.py", "test_impact_gate.py",
     "promotion_boundary.py", "promotion_mailbox.py", "promotion_handoff.py", "visual_approval.py"))

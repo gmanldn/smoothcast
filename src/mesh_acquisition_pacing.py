@@ -14,7 +14,7 @@ def background_rate(sample: dict, *, control_pressure: bool = False) -> int:
     """Conservative aggregate byte/s allowance, not a claim of available capacity."""
     mib = 1 << 20
     kind = sample.get("kind")
-    rate = {"wired": 16 * mib, "wifi": 4 * mib}.get(kind, 2 * mib)
+    rate = {"wired": 16 * mib, "wifi": 4 * mib}.get(kind, 2 * mib) if isinstance(kind, str) else 2 * mib
     speed = sample.get("speed_mbps")
     if type(speed) is int and speed > 0:
         # Reserve at least three quarters of the reported nominal link rate.

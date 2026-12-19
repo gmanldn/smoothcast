@@ -52,6 +52,7 @@ import peer_discovery
 import participant_panel
 import paths
 import portal_room
+import portal_find_watch
 import portal_host_receivers
 import portal_live_poster
 import portal_local_preview
@@ -102,6 +103,7 @@ import portal_route_label
 import portal_routing
 import portal_screens_http
 import portal_external_identify
+import find_lookup
 from portal_external_memory import ConfirmedMatches
 import portal_identify_panel
 import portal_sender_http
@@ -1879,6 +1881,11 @@ class _Handler(BaseHTTPRequestHandler):
             return
         return self._send(200, {"ok": True, **magnet_sources.settings_snapshot()})
 
+    def _get_tmdb_settings(self) -> None:
+        if not self._authorized("/api/settings/tmdb", "GET") or self._throttle("read"):
+            return
+        return portal_find_watch.read_key(self)
+
     def _post_state_import(self, body: dict) -> None:
         """Host-only watched-state import; dry run unless ``apply`` is true (#2094, #435)."""
         import base64
@@ -1926,6 +1933,7 @@ class _Handler(BaseHTTPRequestHandler):
         "settings": lambda self, path: self._get_host_settings(),
         "settings_shared": lambda self, path: self._get_shared_settings(),
         "magnet_settings": lambda self, path: self._get_magnet_settings(),
+        "tmdb_settings": lambda self, path: self._get_tmdb_settings(),
         "status": lambda self, path: self._get_status(),
         "pool": lambda self, path: self._pool_read(path),
         "network": lambda self, path: self._pool_read(path),
@@ -2123,7 +2131,7 @@ class _Handler(BaseHTTPRequestHandler):
             portal_cover.route(self, "POST", path)
             return
         if (handler_name in {"login", "action", "profile", "room_rename", "room_access", "survey_prefs", "host_receivers", "settings_update", "state_import",
-                             "link_jobs", "link_jobs_cancel", "link_jobs_retry", "link_jobs_remove", "link_jobs_playback", "magnet_settings_update",
+                             "link_jobs", "link_jobs_cancel", "link_jobs_retry", "link_jobs_remove", "link_jobs_playback", "magnet_settings_update", "find_watch", "tmdb_settings_update",
                              "search_youtube", "search_magnets"}
                 or path.startswith("/api/uploads")) and not self._client_compatible():
             return
@@ -2447,6 +2455,10 @@ class _Handler(BaseHTTPRequestHandler):
             except OSError:
                 return self._error(503, "Could not save magnet discovery settings.")
             return self._send(200, {"ok": True, **magnet_sources.settings_snapshot()})
+        if handler_name == "find_watch":
+            return portal_find_watch.lookup(self, body)
+        if handler_name == "tmdb_settings_update":
+            return portal_find_watch.save_key(self, body)
         if handler_name == "state_import":
             return self._post_state_import(body)
         if handler_name == "settings_update":
@@ -2483,17 +2495,33 @@ class _Handler(BaseHTTPRequestHandler):
                     raise link_acquisition.LinkError(403, guest_messages.ACCESS_REMOVED)
                 # Read-only discovery can use a qualified HTTPS provider even
                 # if there is no peer-capable or storage-backed download worker.
-                results = (search(owner, body.get("q")) if jobs is not None
-                           else search(body.get("q"), cancelled))
+                def discover():
+                    return (search(owner, body.get("q")) if jobs is not None
+                            else search(body.get("q"), cancelled))
+
+                if handler_name == "search_magnets":
+                    lookup = getattr(self.server, "find_lookup", None)
+                    verified = getattr(provider, "_read_only_verified", None)
+                    if callable(verified) and verified("curl", getattr(provider, "archive_curl", None)):
+                        def live_identity(name, stopped, deadline):
+                            import external_identify
+                            fetch = portal_external_identify._fetcher(provider, stopped, deadline)
+                            return external_identify.candidates(name, fetch, stopped, limit=50)
+                        lookup = find_lookup.with_live_fallback(lookup, live_identity, cancelled)
+                    payload = link_acquisition.magnet_discovery_response(
+                        discover, body.get("q"), body.get("kind"), lookup, cancelled)
+                else:
+                    results = discover()
+                    if cancelled():
+                        raise link_acquisition.LinkError(403, guest_messages.ACCESS_REMOVED)
+                    seed = getattr(self.server, "youtube_metadata_seed", None)
+                    if callable(seed):
+                        seed(results)
+                    payload = {"results": results}
                 if cancelled():
                     raise link_acquisition.LinkError(403, guest_messages.ACCESS_REMOVED)
-                seed = getattr(self.server, "youtube_metadata_seed", None)
-                if handler_name == "search_youtube" and callable(seed):
-                    seed(results)
-                payload = (link_acquisition.magnet_search_response(
-                               results, body.get("q"), body.get("kind"),
-                               getattr(self.server, "find_lookup", None))
-                           if handler_name == "search_magnets" else {"results": results})
+                if handler_name == "search_magnets" and portal_find_watch.available(self.server):
+                    payload["watch_available"] = True
                 return self._send(200, payload)
             except link_acquisition.LinkError as exc:
                 return self._error(exc.status, exc.message)
@@ -2979,11 +3007,12 @@ __SC_PAGE_CSS__
   // so the splash, meters and playhead are calm even when the OS does not ask.
   // Guarded: storage can throw (private mode) and the attribute is optional.
   try{if(root.setAttribute&&localStorage.getItem("sc_reduce_motion")==="1")root.setAttribute("data-sc-reduce-motion","1")}catch(_){}
-  let pending=false,noticeTimer=null,recoveryTimer=null,fadeTimer=null,tickTimer=null,updateAt=0,routed=false,quiet=false;
+  let pending=false,noticeTimer=null,recoveryTimer=null,fadeTimer=null,tickTimer=null,revealTimer=null,updateAt=0,routed=false,quiet=false;
+  const UPDATE_SPLASH_GRACE_MS=350;
   // #6927: a silent build roll keeps the splash hidden; a slow load still shows it.
   try{quiet=sessionStorage.getItem("sc_silent_roll")==="1";sessionStorage.removeItem("sc_silent_roll")}catch(_){}
   const node=id=>document.getElementById(id);
-  const clear=()=>{clearTimeout(noticeTimer);clearTimeout(recoveryTimer);clearTimeout(fadeTimer);clearTimeout(tickTimer);tickTimer=null;updateAt=0};
+  const clear=()=>{clearTimeout(noticeTimer);clearTimeout(recoveryTimer);clearTimeout(fadeTimer);clearTimeout(tickTimer);clearTimeout(revealTimer);tickTimer=null;updateAt=0};
   function paint(){
     const splash=node("scBoot");
     if(splash){splash.hidden=quiet;splash.classList.remove("sc-boot-fade");splash.classList.remove("sc-boot-late")}
@@ -2998,7 +3027,15 @@ __SC_PAGE_CSS__
   window.scBootQuiet=()=>quiet;
   window.scBootShow=()=>{
     if(pending)return;
+    // The readiness barrier is only for a document without a usable surface.
+    // A live room or an explicit sign-in must not be covered by background work.
+    if(routed&&(node("dashboard")?.hidden===false||node("login")?.hidden===false))return;
     pending=true;clear();root.classList.add("sc-boot");paint();
+    if(quiet)revealTimer=setTimeout(()=>{
+      if(!pending)return;
+      quiet=false;
+      const splash=node("scBoot");if(splash)splash.hidden=false;
+    },UPDATE_SPLASH_GRACE_MS);
     noticeTimer=setTimeout(()=>{
       if(!pending||tickTimer)return;
       const hint=node("scBootHint");
@@ -3026,7 +3063,7 @@ __SC_PAGE_CSS__
   }
   window.scBootUpdate=()=>{
     if(!pending)window.scBootShow();
-    if(tickTimer)return;
+    if(!pending||tickTimer)return;
     updateAt=Date.now();clearTimeout(noticeTimer);
     const state=node("scBootState");if(state)state.textContent="Applying an update";
     paintUpdate();
@@ -3041,7 +3078,7 @@ __SC_PAGE_CSS__
     }
     root.classList.remove("sc-boot");
     const splash=node("scBoot");
-    if(!splash)return;
+    if(!splash||splash.hidden)return;
     if(root.hasAttribute?.("data-sc-reduce-motion")||(typeof matchMedia==="function"&&matchMedia("(prefers-reduced-motion: reduce)").matches)){splash.hidden=true;return}
     splash.classList.add("sc-boot-fade");
     fadeTimer=setTimeout(()=>{if(!pending)splash.hidden=true},150);
@@ -3245,7 +3282,7 @@ __SC_ROOM_GLANCE__
 <section id="findPanel" aria-labelledby="findHeading"><div class="find-intro"><h2 id="findHeading" class="pane-title" tabindex="-1">Find &amp; Play</h2><a href="#queuePanel">View Up Next</a></div>
 <div class="find-search">
 <form id="findForm" role="search" aria-label="Search shared libraries">
-<label for="findInput">Search films, shows, music and online sources</label><div class="find-field"><input id="findInput" type="search" placeholder="Title, artist, album or keyword" autocomplete="off" maxlength="200" enterkeyhint="search"><button id="findClear" type="button" class="secondary">Clear</button></div>
+<label for="findInput">Search films, shows, music and online sources</label><div class="find-field"><input id="findInput" type="search" placeholder="Title, artist or keyword" autocomplete="off" maxlength="200" enterkeyhint="search"><button id="findClear" type="button" class="secondary">Clear</button></div>
 <div class="find-sources"><div class="find-source"><button type="submit" id="findSubmit" data-entry-action="true" aria-describedby="smartFindHint">SmartFind</button></div><div class="find-source"><button id="youtubeSearch" type="button" class="secondary" aria-describedby="youtubeAvailability">YouTube</button><p id="youtubeAvailability" class="field-hint" hidden>Checking YouTube search availability…</p></div><div class="find-source"><button id="magnetSearch" type="button" class="secondary" aria-describedby="magnetAvailability">Magnet</button><p id="magnetAvailability" class="field-hint" hidden>Checking magnet search availability…</p></div></div>
 <p id="smartFindHint" class="field-hint">SmartFind searches shared libraries, YouTube and configured torrent catalogues in parallel. External searches send your query to those providers.</p>
 </form>
@@ -3273,15 +3310,15 @@ __SC_PEOPLE_ACCESS__
 <section id="advancedPanel" aria-labelledby="roomSettingsHeading"><h2 id="roomSettingsHeading" class="pane-title" tabindex="-1">Settings</h2>__SC_SETTINGS_NAV__<div id="settingsYou" class="advanced-grid">
 <section aria-labelledby="profileHeading"><h3 id="profileHeading">Your profile</h3><p class="field-hint">Your display name is shown to people in this room. Changing it does not change the room name.</p><form id="nameForm"><label for="displayName">Your display name</label><div class="actions"><input id="displayName" maxlength="40" autocomplete="nickname" aria-describedby="profileStatus" required><button id="saveDisplayName" class="secondary" type="submit">Update name</button></div><p id="profileStatus" class="field-hint" role="status" aria-live="polite"></p></form></section>
 <section aria-labelledby="phoneHeading"><h3 id="phoneHeading">This browser only</h3>
-<label class="toggle"><input id="lockControls" type="checkbox" checked><span><strong>Lock-screen controls</strong><span class="field-hint" style="display:block">Use play, pause and skip from your phone's lock screen or headphones while this page is open.</span></span></label>
-<label class="toggle"><input id="keepScreenOn" type="checkbox"><span><strong>Keep screen on</strong><span class="field-hint" style="display:block">Ask your browser to keep the display awake while you use this remote. Your device may not support it.</span></span></label>
-<label class="toggle"><input id="reduceMotion" type="checkbox"><span><strong>Reduce motion</strong><span class="field-hint" style="display:block">Calm the splash, level meters and playhead animations in this browser. Useful when motion is uncomfortable; it never changes what plays.</span></span></label>
+<label class="host-setting" for="lockControls"><strong>Lock-screen controls</strong><input id="lockControls" type="checkbox" checked aria-describedby="lockControlsHelp"><span id="lockControlsHelp" class="field-hint setting-tooltip" role="tooltip">Why use it: pause, skip and play from your phone's lock screen or headphone buttons without unlocking. Applies while this page is open.</span></label>
+<label class="host-setting" for="keepScreenOn"><strong>Keep screen on</strong><input id="keepScreenOn" type="checkbox" aria-describedby="keepScreenOnHelp"><span id="keepScreenOnHelp" class="field-hint setting-tooltip" role="tooltip">Why use it: stops the display sleeping while this device is your remote, for example an iPad on a stand. Your browser or device may not support it.</span></label>
+<label class="host-setting" for="reduceMotion"><strong>Reduce motion</strong><input id="reduceMotion" type="checkbox" aria-describedby="reduceMotionHelp"><span id="reduceMotionHelp" class="field-hint setting-tooltip" role="tooltip">Why use it: calms the splash, level meters and playhead animation if motion is uncomfortable or distracting. It never changes what plays.</span></label>
 <p id="remoteDimHint" role="status" hidden>Your browser may still dim the screen. For an iPad on a stand, turn on Guided Access in its Settings to keep it awake.</p>
 </section>
 <section aria-labelledby="roomNameHeading"><h3 id="roomNameHeading">Shared room</h3>
 <form id="roomNameForm" hidden><label for="roomNameInput">Room name</label><p class="field-hint">This name appears to everyone in the room. Rename is available only in a browser on the computer running SmoothCast.</p><div class="actions"><input id="roomNameInput" maxlength="40" autocomplete="off" aria-describedby="roomNameStatus" required><button id="saveRoomName" class="secondary" type="submit">Save room name</button></div><p id="roomNameStatus" class="field-hint" role="status" aria-live="polite"></p></form>
 <section aria-labelledby="musicHeading"><h3 id="musicHeading">Shared room audio</h3>
-<label class="toggle"><input id="musicAutogain" type="checkbox"><span><strong>Normalise audio-only tracks</strong><span class="field-hint" style="display:block">Reduce big volume differences between tracks. Existing programme or album normalisation takes precedence.</span></span></label>
+<label class="host-setting" for="musicAutogain"><strong>Normalise audio-only tracks</strong><input id="musicAutogain" type="checkbox" aria-describedby="musicAutogainHelp"><span id="musicAutogainHelp" class="field-hint setting-tooltip" role="tooltip">Why use it: evens out big volume differences between songs so you are not adjusting volume. Existing programme or album normalisation takes precedence.</span></label>
 <details class="help"><summary>Audio normalisation details</summary><div class="help-body"><p>Targets -16 LUFS with a -1.5 dBTP true-peak ceiling. This applies to music and other audio-only playback when the SmoothCast computer supports it.</p></div></details>
 </section>
 </section></div>
@@ -3314,7 +3351,8 @@ def _page_template() -> str:
                          .replace("/*TOKENS*/", design_tokens.css() + ui_tokens.web_css())
                          .replace("__SC_SETTINGS_NAV__", settings_catalog.settings_jump_html())
                          .replace("__SC_SETTINGS_CATALOG__", settings_catalog.web_overview_html() + magnet_sources.panel_html()
-                                  + portal_room_access.panel_html() + portal_host_receivers.panel_html())
+                                  + portal_room_access.panel_html() + portal_host_receivers.panel_html()
+                                  + portal_find_watch.panel_html())
                          .replace("__SC_MAGNET_SCRIPT__", magnet_sources.settings_script())
                          .replace("__SC_PEOPLE_ACCESS__", portal_room_access.people_html())
                          .replace("__SC_LIVE_POSTER__", portal_live_poster.panel_html() + portal_toasts.panel_html())

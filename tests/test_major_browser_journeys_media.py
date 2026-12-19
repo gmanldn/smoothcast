@@ -157,10 +157,44 @@ def test_media_pane_browses_a_large_library_with_reachable_44px_controls(viewpor
             assert time.monotonic() - started < 10, "the first page is slow"
             box = page.locator("#smartUploadBox")
             assert box.is_visible()
+            assert not box.evaluate("el => el.open")
+            assert not box.locator("#smartUploadFiles").is_visible()
+            assert not box.locator("#smartShareImportUrl").is_visible()
+            # Compare the actual cascade against SmartFind, not hard-coded colours.
+            # All primary Media controls must inherit the same paint and border.
+            same_primary = """selector => {
+                const ref = getComputedStyle(document.getElementById('findSubmit'));
+                const el = document.querySelector(selector);
+                if (!el || el.getAttribute('data-entry-action') !== 'true') return false;
+                const css = getComputedStyle(el);
+                return ['backgroundImage','backgroundColor','color','borderTopColor',
+                        'borderTopWidth','borderTopStyle','borderRadius']
+                    .every(key => css[key] === ref[key]);
+            }"""
+            for selector in (".media-upload-trigger", "#mediaBrowseFolders",
+                             "#mediaTabVideo", "#mediaList button[data-entry-action]"):
+                assert page.evaluate(same_primary, selector), selector
+            collapsed_height = box.bounding_box()["height"]
+            box.locator("summary").click()
+            assert box.evaluate("el => el.open")
             assert box.locator("#smartUploadFiles").is_visible()
             assert box.locator("#smartUploadStart").is_visible()
             assert box.locator("#smartUploadStart").is_disabled()
+            assert box.locator("#smartShareOpen").is_visible()
+            assert box.locator("#smartShareImportUrl").is_visible()
+            for selector in ("#smartUploadStart", "#smartShareOpen", "#smartShareImport"):
+                assert page.evaluate(same_primary, selector), selector
+            assert box.locator("#smartUploadPause").is_hidden()
+            assert box.locator("#smartUploadForget").is_hidden()
+            assert box.bounding_box()["height"] > collapsed_height + 80
+            box.locator("summary").click()
+            assert not box.evaluate("el => el.open")
             assert box.bounding_box()["y"] < page.locator("#mediaSearch").bounding_box()["y"]
+            if viewport[0] > 850:
+                actions = page.locator("#mediaList .media-action > button").all()
+                bounds = [button.bounding_box() for button in actions[:12]]
+                assert max(b["x"] for b in bounds) - min(b["x"] for b in bounds) <= 1
+                assert max(b["width"] for b in bounds) - min(b["width"] for b in bounds) <= 1
             pane = page.evaluate(PANE)
             assert pane["tabs"] == ["Video 5,000", "Music 3,000", "Pictures 0", "Other 0"], pane["tabs"]
             assert pane["sideways"] == 0
@@ -182,6 +216,9 @@ def test_media_pane_browses_a_large_library_with_reachable_44px_controls(viewpor
             assert page.evaluate("() => document.activeElement.id") == "mediaTabMusic"
             pane = page.evaluate(PANE)
             assert pane["selected"] == "mediaTabMusic"
+            assert page.evaluate(same_primary, "#mediaTabMusic")
+            assert page.locator("#mediaTabVideo").get_attribute("data-entry-action") is None
+            assert page.evaluate(same_primary, '#mediaList button[aria-label="Request Track 00000 when Den PC is back"]')
             assert "does not start a background download" in page.locator(
                 '#mediaList button[aria-label="Request Track 00000 when Den PC is back"]'
             ).get_attribute("title")
@@ -260,6 +297,41 @@ def test_media_links_to_the_folder_browser_for_drill_down(viewport):
             body.locator("li", has_text="Album 1").locator("button", has_text="Open").click()
             body.locator("p", has_text="Den PC / Music / Album 1").wait_for(timeout=8000)
             assert ("browse", "den", "Music", "Album 1") in library.calls
+            ann.assert_clean()
+    finally:
+        room.close()
+
+
+def test_media_primary_and_delete_slots_do_not_shift_for_mixed_rows():
+    room = Room([])
+    base = {"kind": "video", "size": 1024, "duration": 60, "state": "ready",
+            "from": "This computer", "local": True, "note": "Available"}
+    rows = [
+        {**base, "id": "fixture-library", "title": "A library film", "source": "library"},
+        {**base, "id": "fixture-upload", "title": "B uploaded film", "source": "shared"},
+        {**base, "id": "fixture-away", "title": "C unavailable film", "source": "shared",
+         "state": "gone", "from": "Guest", "local": False, "note": "Never finished arriving"},
+    ]
+    try:
+        with chromium() as browser:
+            ann = Guest(browser, room, "Ann", (1440, 900))
+            page = ann.page
+            page.route("**/api/pool?*", lambda route: route.fulfill(json={
+                "items": rows, "counts": {"video": 3}, "next": None,
+            }))
+            ann.open("mediaPanel")
+            _wait_rows(page, "n === 3")
+            actions = page.locator("#mediaList .media-action")
+            primary = [actions.nth(i).locator("button:not(.media-delete)").bounding_box()
+                       for i in range(3)]
+            deletes = [actions.nth(i).locator(".media-delete").bounding_box() for i in (1, 2)]
+            assert actions.first.locator(".media-delete").count() == 0
+            for boxes in (primary, deletes):
+                assert max(b["x"] for b in boxes) - min(b["x"] for b in boxes) <= 1
+                assert max(b["width"] for b in boxes) - min(b["width"] for b in boxes) <= 1
+                assert all(b["height"] >= 44 for b in boxes)
+            assert primary[0]["x"] + primary[0]["width"] < deletes[0]["x"]
+            assert room.app.queue == []
             ann.assert_clean()
     finally:
         room.close()

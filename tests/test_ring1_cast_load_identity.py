@@ -11,6 +11,20 @@ URL = "http://127.0.0.1:5000/movie-new.m3u8"
 OLD = "http://127.0.0.1:5000/movie-old.m3u8"
 
 
+def test_independent_agent_service_refuses_non_exact_generation_before_manager(monkeypatch, tmp_path):
+    from pathlib import Path
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "setup"))
+    import cast_agent_service as service
+
+    verify = Mock()
+    monkeypatch.setattr(service.ma, "read_active", verify)
+    for commit in ("develop", "", "a" * 39, "A" * 40):
+        with pytest.raises(ValueError, match="exact managed commit"):
+            service.launch_command(tmp_path, commit)
+    verify.assert_not_called()
+
+
 def row(state, content=URL, **extra):
     return {"player_state": state, "content_id": content, **extra}
 
@@ -20,6 +34,24 @@ def armed():
     watch = rw.ReceiverWatch(events.append)
     watch.arm("film", generation=7, require_content_identity=True)
     return watch, events
+
+
+def test_real_worker_stale_or_unfenced_stop_never_dispatches():
+    import cast_agent
+    from cast_real_worker import RealWorker
+
+    port = Mock()
+    worker = RealWorker(port, "12345678123442348234123456789abc")
+    worker.row.update(state="playing", generation=2, stream_url=URL)
+    agent = cast_agent.Agent(real_worker=worker)
+    for n, extra in enumerate(({}, {"expected_generation": 1})):
+        result = agent.handle("stop", {"session": "s1", "op_id": f"stop-{n}",
+                                       "send_stop": True, **extra})
+        assert result["error"]["code"] == "bad_arguments"
+    port.stop.assert_not_called()
+    port.external_info.assert_not_called()
+    assert agent.live_count() == 1
+    assert not agent.handle("prepare", {"op_id": "prepare"})["ok"]
 
 
 @pytest.mark.parametrize("stale", [OLD, ""])
@@ -733,6 +765,28 @@ def test_cast_agent_mutation_is_not_sent_to_a_changed_instance(monkeypatch, fiel
     exchange.assert_not_called()
 
 
+def test_equal_up_next_revision_never_reinserts_consumed_prefix():
+    import cast_agent
+
+    now = [100.0]
+    agent = cast_agent.Agent(clock=lambda: now[0])
+    sid = agent.handle("open", {"receiver": "fake:tv", "op_id": "open"})["result"]["session"]
+    assert agent.handle("load", {"session": sid, "media": "/media/a.mkv",
+                                 "options": {"duration": 1}, "op_id": "load"})["ok"]
+    queue = {"revision": 7, "items": [{"item_id": "b", "media": "/media/b.mkv"}]}
+    assert agent.handle("set_up_next", {"session": sid, "up_next": queue,
+                                        "op_id": "queue"})["result"]["applied"]
+    now[0] += 2
+    agent.tick()
+    before = agent.handle("status", {"session": sid})["result"]
+    assert before["generation"] == 2 and before["up_next"]["items"] == []
+    reply = agent.handle("set_up_next", {"session": sid, "up_next": queue,
+                         "expected_generation": 2, "op_id": "reattach"})
+    assert reply["result"] == {"revision": 7, "applied": False}
+    assert agent.handle("status", {"session": sid})["result"]["up_next"]["items"] == []
+    assert len(queue["items"]) == 1
+
+
 def test_cast_agent_command_does_not_retry_ambiguous_delivery(monkeypatch):
     import cast_agent_client as client
 
@@ -976,3 +1030,75 @@ def test_real_scoped_port_requires_exact_reservation_and_only_one_port(tmp_path,
     assert claim.retire_after_verified_idle(lambda _: True)
     with pytest.raises(PermissionError, match="reservation changed"):
         port._require_reserved_target()
+
+def test_real_worker_kernel_lock_owner_proof(tmp_path, monkeypatch):
+    import os
+    import sys
+    import cast_owner_auth as auth
+    import ipc_platform
+
+    if not sys.platform.startswith("linux"):
+        pytest.skip("Linux kernel flock evidence")
+    profile, core = tmp_path / "owner.lock", tmp_path / "core.sock.lock"
+    monkeypatch.setattr(auth.owner_arbitration, "owner_lock_path", lambda: profile)
+    monkeypatch.setattr(auth.owner_arbitration, "core_lock_path", lambda: core)
+    import psutil
+
+    pid = os.getpid()
+    # snapshot() refuses the caller's own pid by design; the locks are held
+    # in-process here, so read the birth time directly.
+    monkeypatch.setattr(
+        auth.process_identity, "start_time",
+        lambda candidate: psutil.Process(candidate).create_time())
+    started = auth.process_identity.start_time(pid)
+    assert started > 0
+    assert auth.process_identity.snapshot(pid) is None  # never a cleanup candidate
+    assert not auth.is_profile_core_owner(pid, started)
+    first = ipc_platform.acquire_lock(profile)
+    second = None
+    try:
+        assert not auth.is_profile_core_owner(pid, started)
+        second = ipc_platform.acquire_lock(core)
+        assert auth.is_profile_core_owner(pid, started)
+        assert not auth.is_profile_core_owner(pid, started + 1)
+        assert not auth.is_profile_core_owner(pid, float("nan"))
+        ipc_platform.release_lock(second)
+        second = None
+        assert not auth.is_profile_core_owner(pid, started)
+    finally:
+        ipc_platform.release_lock(second)
+        ipc_platform.release_lock(first)
+
+
+def test_real_worker_owner_parser_rejects_waiters_shared_and_foreign_pid():
+    import cast_owner_auth as auth
+
+    raw = (b"1: FLOCK ADVISORY WRITE 42 08:01:123 0 EOF\n"
+           b"2: -> FLOCK ADVISORY WRITE 42 08:01:456 0 EOF\n"
+           b"3: FLOCK ADVISORY READ 42 08:01:789 0 EOF\n"
+           b"4: FLOCK ADVISORY WRITE 43 08:01:111 0 EOF\n"
+           b"5: POSIX ADVISORY WRITE 42 08:01:222 0 EOF\n")
+    assert auth._owned_keys(raw, 42) == {(8, 1, 123)}
+
+
+def test_superblock_dev_uses_mountinfo_when_stat_dev_is_anonymous(tmp_path, monkeypatch):
+    import io
+    import os
+    from pathlib import Path
+
+    import cast_owner_auth as auth
+
+    mounts = ("1 0 0:28 / / rw - btrfs /dev/x rw\n"
+              f"2 1 0:40 / {tmp_path.parent} rw - tmpfs tmpfs rw\n")
+    real_open = auth.Path.open
+
+    def fake_open(self, *a, **k):
+        if str(self) == "/proc/self/mountinfo":
+            return io.StringIO(mounts)
+        return real_open(self, *a, **k)
+
+    monkeypatch.setattr(auth.Path, "open", fake_open)
+    anonymous = os.makedev(0, 29)
+    assert auth._superblock_dev(tmp_path / "x.lock", anonymous) == (0, 40)
+    assert auth._superblock_dev(tmp_path / "x.lock", os.makedev(0, 40)) == (0, 40)
+    assert auth._superblock_dev(Path("/nonexistent/a"), anonymous) == (0, 28)

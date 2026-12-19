@@ -43,7 +43,8 @@ class LocalPlayback:
         """
         if self.is_active():
             return
-        if not self.available():
+        player = self.player
+        if player is None:
             raise FileNotFoundError("ffplay is not installed (part of ffmpeg)")
         file_path = Path(path)
         if not file_path.is_file():
@@ -65,7 +66,7 @@ class LocalPlayback:
         try:
             self.proc = subprocess.Popen(
                 [
-                    self.player,
+                    player,
                     "-loglevel",
                     "warning",
                     "-window_title",

@@ -35,34 +35,24 @@ function showUpdateNotice(){
 }
 function localWatching(){return !!window.scLocalPreview?.active?.()}
 function reloadBlocked(){return !!(uploading||casting||localWatching()||document.getElementById("queueAddDialog")?.open||document.getElementById("videoFile")?.files?.length||window.scHasDrafts?.())}
+function reloadWithGrace(){
+  window.scSaveDrafts?.();
+  // Keep the current document visible until navigation actually starts.
+  // The new document masks only a genuinely slow readiness wait.
+  try{sessionStorage.setItem("sc_silent_roll","1")}catch(_){}
+  location.reload();
+}
 function flipForward(){
   if(reloadBlocked())return false;
-  window.scSaveDrafts?.();window.scBootShow?.();location.reload();return true;
+  reloadWithGrace();return true;
 }
 window.scReloadAfterUpdate=showUpdateNotice;
 document.getElementById("reloadNow").addEventListener("click",()=>{
   if(reloadBlocked()&&
       !window.confirm("Reloading may discard selected files or unsaved changes. Reload anyway?"))return;
-  window.scSaveDrafts?.();window.scBootShow?.();location.reload();
+  reloadWithGrace();
 });
-// #6927: the pane on screen decides whether an update is worth announcing. Only an
-// explicit, complete fingerprint match for the shared page and the viewed pane
-// qualifies; anything missing or unknown is treated as changed.
-function paneUnchanged(data){
-  const next=data?.pane_builds;
-  if(!next||typeof next!=="object"||data.client_schema!==CLIENT_SCHEMA)return false;
-  const now=PAGE_PANES;
-  if(!now||typeof now!=="object")return false;
-  if(typeof next["*"]!=="string"||next["*"]!==now["*"])return false;
-  const pane=document.getElementById("dashboard")?.getAttribute("data-room-blade")||"homePanel";
-  return !(pane in now)||(typeof next[pane]==="string"&&next[pane]===now[pane]);
-}
-// The old host may announce the staged build's fingerprints before it restarts
-// (status field ``candidate_panes``: {schema, panes}); same rules as paneUnchanged.
-function aheadUnchanged(status){
-  const c=status?.candidate_panes;
-  return !!c&&typeof c==="object"&&paneUnchanged({pane_builds:c.panes,client_schema:c.schema});
-}
+@@PANE_FINGERPRINT_JS@@
 let silentRoll=false;
 function rollSilently(){
   if(silentRoll||stalePage)return;silentRoll=true;
@@ -72,9 +62,7 @@ function rollSilently(){
     if(stalePage)return true;
     if(reloadBlocked())return false;
     rolled=true;
-    window.scSaveDrafts?.();
-    try{sessionStorage.setItem("sc_silent_roll","1")}catch(_){}
-    location.reload();return true;
+    reloadWithGrace();return true;
   };
   if(!tryRoll()){
     const watch=setInterval(()=>{if(tryRoll())clearInterval(watch)},1000);
@@ -92,23 +80,7 @@ function showReloadPrompt(){
   if(line)line.textContent="This page is out of date. It reloads by itself when playback, uploads or unsaved changes finish, or reload now.";
   notice.hidden=false;
 }
-// The release prefix is not executable content. Only the full page hash,
- // including its scripts and styles, plus the schema can prove compatibility.
-function samePageBuild(data){
-  if(typeof data?.build!=="string"||!data.build||data.client_schema!==CLIENT_SCHEMA)return false;
-  if(data.build===PAGE_BUILD)return true;
-  const pattern=/^[0-9]+\.[0-9]+\.[0-9]+-([0-9a-f]{12})$/;
-  const current=pattern.exec(PAGE_BUILD),next=pattern.exec(data.build);
-  return !!current&&!!next&&current[1]===next[1];
-}
-function reloadForChangedBuild(data){
-  // Error responses without build metadata (including older hosts) are not
-  // proof of a version change. A same-build expiry must still require login.
-  if(typeof data?.build!=="string"||!data.build||!Number.isInteger(data.client_schema))return false;
-  if(samePageBuild(data))return false;
-  if(paneUnchanged(data)){rollSilently();return true}
-  showUpdateNotice();return true;
-}
+@@PAGE_BUILD_JS@@
 function matchingBuild(data){
   if(samePageBuild(data))return true;
   if(!reloadForChangedBuild(data))showUpdateNotice();
@@ -116,9 +88,7 @@ function matchingBuild(data){
 }
 const clientHeaders={"X-SmoothCast-Client-Schema":String(CLIENT_SCHEMA),"X-SmoothCast-Client-Build":PAGE_BUILD};
 let rateDelayUntil=0;
-// 429 helpers: honour Retry-After (whole seconds, capped so a bad header cannot park the page).
-function retryAfterSeconds(r){return Math.min(60,Math.max(1,Math.ceil(Number(r.headers.get("Retry-After"))||1)))}
-function waitCopy(seconds){return "Try again in "+seconds+" s."}
+@@RATE_LIMIT_JS@@
 const STALE_PAGE_COPY="This page is out of date. Reload it to keep controlling the room.";
 const FAILED_REQUEST_COPY="The SmoothCast computer could not finish that. Check your connection and try again.";
 const OFFLINE_COPY="Can't reach SmoothCast. Check your phone is still on the same Wi-Fi as the computer; rejoin it if not.";
@@ -403,7 +373,7 @@ function expireSession(){
   $(PIN_REQUIRED?"pin":"name").focus();
   if(window.scBootReady)window.scBootReady();
 }
-function clock(s){if(s==null||!Number.isFinite(s))return "--:--";s=Math.floor(Math.max(0,s));const h=Math.floor(s/3600),m=Math.floor((s%3600)/60),sec=s%60;return h?`${h}:${String(m).padStart(2,"0")}:${String(sec).padStart(2,"0")}`:`${m}:${String(sec).padStart(2,"0")}`}
+@@CLOCK_JS@@
 // Format only recognisable dot-separated episode release names; preserve original in tooltip.
 // #2076: only dotted release names that end in a quality tag are rewritten; anything else is shown as given.
 function nowPlayingTitle(title){const text=String(title||"");
@@ -493,7 +463,7 @@ function renderNowIdentity(s,titleCopy){
     t.hidden=!values.length;
   }
 }
-function projectPosition(s,ageMs,sinceMs){const p=Number(s.position),d=Number(s.duration),dur=Number.isFinite(d)&&d>0?d:0;if(!Number.isFinite(p)||p<0)return 0;if(s.state!=="PLAYING")return dur?Math.min(p,dur):p;const rate=s.rate,speed=typeof rate==="number"&&Number.isFinite(rate)&&rate>=0.05&&rate<=4?rate:1;const lead=Math.min(Math.max(0,Number(ageMs)||0)+Math.max(0,Number(sinceMs)||0),21600000)/1000,v=p+lead*speed;return dur?Math.min(v,dur):v}
+@@PROJECT_POSITION_JS@@
 // #4000: playheadHold keeps an optimistic seek/pause/play painted until a pushed frame agrees
 // (or the hold expires, the media changes, or the command fails); playheadRaf is the frame-synced tick.
 let playhead=null,paintedAt=-1,playheadTimer=null,playheadRaf=0,playheadHold=null;
@@ -726,7 +696,7 @@ function releaseQueuePointer(){
 // Click follows pointerup, so retain the pressed button until its click runs.
 document.addEventListener("pointerup",()=>setTimeout(releaseQueuePointer,0));
 document.addEventListener("pointercancel",releaseQueuePointer);
-function mediaKindLabel(kind){return kind==="audio"?"Audio":kind==="video"?"Video":""}
+@@MEDIA_KIND_LABEL_JS@@
 function clearQueueWatchLinks(){
   for(const row of queueElement.children)row._resetWatchLink?.();
 }
@@ -1421,6 +1391,7 @@ function queueTransferFacts(row,rate,label){
       ["Seeds at search",Number.isSafeInteger(row.searchSeeds)&&row.searchSeeds>=0&&Number.isFinite(row.searchSeedsAt)&&row.searchSeedsAt>0?row.searchSeeds+" (tracker observation; not live)":"Unknown"],
       ["Verified prefix",row.stage==="downloading"&&Number.isSafeInteger(row.playable)&&row.playable>0?fileUnits(row.playable):"Not reported"],
       ["Verified tail window",row.stage==="downloading"&&row.tailReady===true?"Present":"Not established"],
+      ["Container duration",Number.isFinite(row.containerDuration)&&row.containerDuration>0?clock(row.containerDuration)+" (declared movie timeline)":"Unknown"],
       ["Early playback","Not available yet"]);
   }
   if(row.local)for(const [name,id] of [["Operation","transferOperation"],["Elapsed","transferElapsed"],["In flight","transferInFlight"],["Host response","transferResponse"],["Delivery","transferDelivery"],["Confirmed offset","transferAck"],["Room speaker","transferRoomState"],["Route destination","transferDestination"],["Current stage","transferStage"],["Recent activity","transferEvents"]])facts.push([name,$(id)?.textContent||"—"]);
@@ -1471,8 +1442,8 @@ function paintIncoming(){
       received:Number.isSafeInteger(job.received)?job.received:null,size:Number.isSafeInteger(job.total)?job.total:0,
       rate:job.rate,elapsed:job.elapsed,kind:job.kind,source:job.executor||"Room host",
       catalogueSize:job.catalogue_size,searchSeeds:job.search_seeds,searchSeedsAt:job.search_seeds_at,
-      playable:job.playable,tailReady:job.tail_ready,
-      note:job.error?type+" · "+job.error:type+" download",
+      playable:job.playable,tailReady:job.tail_ready,containerDuration:job.container_duration,
+      note:job.error?type+" · "+job.error:type+" download"+(Number.isFinite(job.container_duration)&&job.container_duration>0?" · "+clock(job.container_duration)+" (container)":""),
       cancel:verb?{kind:"link",id:String(job.id),verb}:null,cancelling:!!job.cancelling,
       remove:job.stage==="failed"&&job.can_remove?{kind:"link",id:String(job.id),verb:"remove"}:null,
       watch:job.kind==="youtube"&&job.stage==="failed"&&job.can_watch===true&&/^[0-9a-f]{24}$/.test(String(job.id))?String(job.id):null});
@@ -3188,6 +3159,7 @@ function syncSmartUpload(){
   button.textContent=smartTransfer?"Resume / retry":(smartTransfer?.shareMode||smartShareMode?"Share file(s)":"Smart Upload");
   $("smartUploadPause").hidden=!smartRunning;
   $("smartUploadForget").hidden=smartRunning||!smartTransfer;
+  const box=$("smartUploadBox");if(box?.dataset)box.dataset.transfer=String(smartRunning||!!smartTransfer);
 }
 function appendSmartShareResult(urlValue,qrValue,name){
   const link=new URL(urlValue,location.href),qr=new URL(qrValue,location.href);
@@ -3320,7 +3292,7 @@ let activeSmartSharePull=null;
 $("smartShareImport").addEventListener("click",async()=>{
   const button=$("smartShareImport"),url=$("smartShareImportUrl").value.trim(),status=$("smartShareImportStatus");
   if(button.disabled||!url)return;
-  button.disabled=true;
+  button.disabled=true;$("smartUploadBox").dataset.pull="true";
   try{
     const started=await uploadRequest("POST","/api/share/pull",JSON.stringify({share_url:url}),{"Content-Type":"application/json"});
     if(!started.ok||!/^[0-9a-f]{24}$/.test(started.id))throw Error("The source did not accept this share.");
@@ -3339,7 +3311,7 @@ $("smartShareImport").addEventListener("click",async()=>{
       }
     }
   }catch(error){status.textContent=(error.message||"Share transfer failed")+" · Paste the same link to resume."}
-  finally{activeSmartSharePull=null;$("smartShareImportPause").hidden=true;button.disabled=false}
+  finally{activeSmartSharePull=null;$("smartShareImportPause").hidden=true;button.disabled=false;$("smartUploadBox").dataset.pull="false"}
 });
 $("smartShareImportPause").addEventListener("click",async()=>{
   const pull=activeSmartSharePull;if(!pull)return;
@@ -3356,6 +3328,7 @@ $("smartUploadBox").addEventListener("drop",event=>{
   if(!event.dataTransfer?.files?.length)return;
   event.preventDefault();event.stopPropagation();
   if(smartRunning||smartTransfer)return;
+  $("smartUploadBox").open=true;
   try{$("smartUploadFiles").files=event.dataTransfer.files;$("smartUploadFiles").dispatchEvent(new Event("change"))}
   catch(_){showError("smartUploadStatus","Use Choose files to select media.")}
 });
@@ -3477,8 +3450,8 @@ document.addEventListener("visibilitychange",()=>{
   if(document.hidden){stopPlayhead();clearTimeout(statusTimer);statusRequest?.abort("superseded");roomEvents.stop();return}
   statusFailures=0;
   if(csrf&&!stalePage){
-    // Healthy short tab switches stay instant; long-hidden tabs validate before paint.
-    if(!lastRoomStatusAt||Date.now()-lastRoomStatusAt>15000)window.scBootShow?.();
+    // A retained room is already usable. Revalidate in place regardless of
+    // tab age; status/session recovery still owns freshness and permissions.
     paintPlayhead();schedulePlayhead();
   }
   if(!csrf){if(window.scBootPending?.())window.scRetrySession?.();else void checkUnjoinedBuild()}
@@ -3984,11 +3957,8 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     meta.textContent=metaText(result);
     info.append(title,meta);
     const source=document.createElement("a");
-    if(typeof result.archive_id==="string"&&/^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$/.test(result.archive_id)){
-      source.href="https://archive.org/details/"+encodeURIComponent(result.archive_id);source.target="_blank";source.rel="noopener noreferrer";source.textContent="Check source and licence";info.append(source);
-    }else if(result.source==="WebTorrent · Blender Foundation"){
-      source.href="https://webtorrent.io/free-torrents";source.target="_blank";source.rel="noopener noreferrer";source.textContent="Check source and licence";info.append(source);
-    }
+    source.target="_blank";source.rel="noopener noreferrer";source.textContent="Check source and licence";
+    updateSourceLink(source,result);info.append(source);
     const add=document.createElement("button");add.type="button";add.className="tiny";add.textContent="Add to queue";
     const actions=document.createElement("div");actions.className="queue-actions";actions.append(add);
     const copy=document.createElement("button");copy.type="button";copy.className="tiny secondary";copy.textContent="Copy magnet";
@@ -4010,13 +3980,26 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
         void refresh();
       }catch(err){if(alive()){status.textContent=err.message;add.disabled=false;add.textContent="Retry download"}}
     });
-    row.append(info,actions);entry.row=row;entry.meta=meta;entry.title=title;return entry;
+    row.append(info,actions);entry.row=row;entry.meta=meta;entry.title=title;entry.source=source;return entry;
   }
-  const groupKind=result=>["book","film","music","show"].includes(result.kind)?result.kind:"other";
+  const groupKind=result=>result.title_match_rank===0?"related":(["book","film","music","show"].includes(result.kind)?result.kind:"other");
+  function workSummary(work){
+    if(!work||typeof work.title!=="string"||!work.title.trim()||!["book","film","music","show"].includes(work.kind))return "";
+    const year=Number.isInteger(work.year)&&work.year>=1800&&work.year<=2199?" ("+work.year+")":"";
+    const runtime=Number.isFinite(work.runtime)&&work.runtime>0&&work.runtime<=604800?" · "+Math.round(work.runtime/60)+" min (catalogue estimate)":"";
+    return "Identified work: "+work.title+year+" · "+kindNames[work.kind]+runtime+". ";
+  }
   function catalogueId(result){
-    if(result.source==="Internet Archive")return "archive";
-    if(result.source==="WebTorrent · Blender Foundation")return "webtorrent";
+    if(result.source==="Internet Archive"||(result.provider==="archive"&&result.source==="Cached archive"))return "archive";
+    if(result.source==="WebTorrent · Blender Foundation"||(result.provider==="webtorrent"&&result.source==="Cached webtorrent"))return "webtorrent";
     return "";
+  }
+  function updateSourceLink(anchor,result){
+    const provider=catalogueId(result);
+    const url=provider==="archive"&&typeof result.archive_id==="string"&&/^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$/.test(result.archive_id)
+      ?"https://archive.org/details/"+encodeURIComponent(result.archive_id)
+      :provider==="webtorrent"?"https://webtorrent.io/free-torrents":"";
+    anchor.href=url;anchor.hidden=!url;
   }
   function retainUnavailableRows(rows,seen,groups,response){
     const unavailable=Array.isArray(response.unavailable_sources)?response.unavailable_sources:[];
@@ -4025,7 +4008,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     // the same bounded result set; never treat old seed counts as fresh.
     for(const [id,entry] of rows){
       if(seen.has(id))continue;
-      if(seen.size<8&&entry.provider&&unavailable.includes(entry.provider)){
+      if(seen.size<8&&entry.provider&&(typeof response.discovery_error==="string"||unavailable.includes(entry.provider)||(Array.isArray(response.partial_sources)&&response.partial_sources.includes(entry.provider)))){
         entry.meta.textContent=entry.freshMeta+" · Previous result; seed count not refreshed";
         groups[entry.kind].push(entry.row);seen.add(id);retained++;
       }else{entry.row.remove();rows.delete(id)}
@@ -4065,9 +4048,12 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
   }
   function coverageNote(response){
     const unavailable=Array.isArray(response.unavailable_sources)?response.unavailable_sources:[];
-    const names=[["archive","Internet Archive"],["webtorrent","WebTorrent"]]
-      .filter(([id])=>unavailable.includes(id)).map(([,name])=>name);
-    return names.length?"Incomplete search: "+names.join(" and ")+" unavailable. Other sources may have more results.":"";
+    const partial=Array.isArray(response.partial_sources)?response.partial_sources:[];
+    const sources=[["archive","Internet Archive"],["webtorrent","WebTorrent"]];
+    const names=sources.filter(([id])=>unavailable.includes(id)).map(([,name])=>name);
+    const limited=sources.filter(([id])=>partial.includes(id)&&!unavailable.includes(id)).map(([,name])=>name);
+    return [typeof response.discovery_error==="string"&&response.discovery_error?"Incomplete search: "+response.discovery_error:"",names.length?"Incomplete search: "+names.join(" and ")+" unavailable. Other sources may have more results.":"",
+      limited.length?"Partial catalogue coverage: "+limited.join(" and ")+". More candidates may exist.":""].filter(Boolean).join(" ");
   }
   // #8070: identified-kind chip + change menu; the override lives in page memory only (session).
   const kindNames={show:"TV show",film:"Film",music:"Music",book:"Book",unknown:"Not sure"};
@@ -4105,6 +4091,30 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     for(const item of kindMenu.children)item.setAttribute("aria-pressed",String(item.dataset.kind===kindOverride));
     kindBox.hidden=false;
   }
+  // Where to watch (#7708): chips only when the host configured a TMDB key (response.watch_available).
+  let watchBox=null,watchSeq=0;
+  const watchOffer={subscription:"Stream",free:"Free",rent:"Rent",buy:"Buy"};
+  async function showWatch(response,job,current){
+    const mine=++watchSeq,c=response&&response.classification;
+    if(watchBox)watchBox.replaceChildren();
+    if(!response||response.watch_available!==true||!c||(c.kind!=="film"&&c.kind!=="show"))return;
+    let data;
+    try{data=await post("/api/find/watch",{q:job.q,kind:c.kind})}catch(error){return}
+    if(mine!==watchSeq||!current()||!data||!Array.isArray(data.providers))return;
+    if(!watchBox){
+      watchBox=document.createElement("div");watchBox.className="find-watch";
+      watchBox.setAttribute("role","group");watchBox.setAttribute("aria-label","Where to watch");
+      (kindBox||status).after(watchBox);
+    }
+    for(const p of data.providers.slice(0,8)){
+      let url=null;
+      try{url=new URL(p&&p.link)}catch(error){continue}
+      if(url.protocol!=="https:"||typeof p.provider!=="string"||!p.provider)continue;
+      const a=document.createElement("a");a.className="find-watch-chip";a.href=url.href;a.target="_blank";a.rel="noopener noreferrer";
+      a.textContent=p.provider;a.title=(watchOffer[p.offer_type]||"Watch")+" · data from TMDB";
+      watchBox.append(a);
+    }
+  }
   async function drain(){
     if(busy||!pending)return;
     const job=pending;pending=null;busy=true;
@@ -4125,27 +4135,28 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       if(job.q!==shownQuery||job.session!==shownSession)forget();
       shownQuery=job.q;shownSession=job.session;
       showKind(response.classification);
-      const groups={book:[],film:[],music:[],show:[],other:[]},seen=new Set();
+      void showWatch(response,job,current);
+      const groups={book:[],film:[],music:[],show:[],other:[],related:[]},seen=new Set();
       for(const result of results){
         if(!result||typeof result.id!=="string"||!/^[a-f0-9]{40}$/.test(result.id)||seen.has(result.id))continue;
         seen.add(result.id);
         let entry=rows.get(result.id);
         if(entry&&entry.kind!==groupKind(result)){entry.row.remove();entry=null}
-        if(entry){entry.meta.textContent=metaText(result);entry.title.textContent=result.title||"Open media"}
+        if(entry){entry.meta.textContent=metaText(result);entry.title.textContent=result.title||"Open media";updateSourceLink(entry.source,result)}
         else{entry=makeRow(result,job.session);rows.set(result.id,entry)}
         entry.provider=catalogueId(result);entry.freshMeta=metaText(result);
         groups[entry.kind].push(entry.row);
       }
       const retained=retainUnavailableRows(rows,seen,groups,response);
       groups.show=seasonRows(groups.show,response.seasons);
-      const heads={book:"Books",film:"Films",music:"Music",show:"TV Shows",other:"Other"};
+      const heads={book:"Books",film:"Films",music:"Music",show:"TV Shows",other:"Other",related:"Related results (different title)"};
       const order=[];
       for(const kind of Object.keys(groups)){
         const kindRows=groups[kind];let group=groupItems.get(kind);
         if(!kindRows.length){if(group){group.item.remove();groupItems.delete(kind)}continue}
         if(!group){
           const item=document.createElement("li"),box=document.createElement("details"),head=document.createElement("summary"),list=document.createElement("ul");
-          item.className="find-group";item.dataset.kind=kind;box.open=groupOpen[kind]!==false;list.className="find-list";list.setAttribute("aria-label",heads[kind]);
+          item.className="find-group";item.dataset.kind=kind;box.open=groupOpen[kind]??(kind!=="related");list.className="find-list";list.setAttribute("aria-label",heads[kind]);
           head.className="find-group-head";
           box.addEventListener("toggle",()=>{groupOpen[kind]=box.open});
           box.append(head,list);item.append(box);group={item,head,list};groupItems.set(kind,group);
@@ -4163,7 +4174,8 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       const shown=out.querySelectorAll(".queue-item").length;
       const scope="Search limited to reviewed Internet Archive and curated WebTorrent catalogues (up to 8 results). Trackers discover peers, not titles.";
       const relatedOnly=results.length>0&&results.every(r=>r&&r.title_match_rank===0)?"No exact or possible title matches; related results only. ":"";
-      status.textContent=lastStatus=relatedOnly+(shown?shown+" catalogue matches. "+(linkCapabilities.magnet?"Check source and licence before requesting a download.":"Copy a magnet; no qualified download worker available."):"No matches in the reviewed catalogues.")+" "+scope;
+      status.textContent=lastStatus=workSummary(response.work)+relatedOnly+(response.discovery_error?"No fresh catalogue results.":shown?shown+" catalogue results. "+(linkCapabilities.magnet?"Check source and licence before requesting a download.":"Copy a magnet; no qualified download worker available."):"No matches in the reviewed catalogues.")+" "+scope;
+      if(!shown&&staleNote)status.textContent=lastStatus+" "+staleNote;
       applyKind();
     }catch(err){
       if(!current())return;
@@ -4339,28 +4351,52 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
 
 """
 
+from portal_pane_fingerprint_js import SCRIPT as PANE_FINGERPRINT_JS
+
+JS = JS.replace("@@PANE_FINGERPRINT_JS@@\n", PANE_FINGERPRINT_JS, 1)  # #8237
+
+from portal_page_build_js import SCRIPT as PAGE_BUILD_JS
+
+JS = JS.replace("@@PAGE_BUILD_JS@@\n", PAGE_BUILD_JS, 1)  # #8237
+
+from portal_rate_limit_js import SCRIPT as RATE_LIMIT_JS
+
+JS = JS.replace("@@RATE_LIMIT_JS@@\n", RATE_LIMIT_JS, 1)  # #8237
+
+from portal_project_position_js import SCRIPT as PROJECT_POSITION_JS
+
+JS = JS.replace("@@PROJECT_POSITION_JS@@\n", PROJECT_POSITION_JS, 1)  # #8237
+
+from portal_clock_js import SCRIPT as CLOCK_JS
+
+JS = JS.replace("@@CLOCK_JS@@\n", CLOCK_JS, 1)  # #8237
+
+from portal_media_kind_label_js import SCRIPT as MEDIA_KIND_LABEL_JS
+
+JS = JS.replace("@@MEDIA_KIND_LABEL_JS@@\n", MEDIA_KIND_LABEL_JS, 1)  # #8237
+
 import portal_receiver_chip
 
 JS += portal_receiver_chip.SCRIPT  # masthead default-TV chip (#7884)
 
 # Explains the header update control (#5487). Runs first so it sees every status that control reads.
-from portal_page_update_details_js import JS as UPDATE_DETAILS_JS  # noqa: E402
+from portal_page_update_details_js import JS as UPDATE_DETAILS_JS
 
 JS += UPDATE_DETAILS_JS
 
-from portal_page_update_js import JS as UPDATE_JS  # noqa: E402
+from portal_page_update_js import JS as UPDATE_JS
 
 JS += UPDATE_JS
 
-from portal_launcher_tab import SCRIPT as LAUNCHER_TAB_JS  # noqa: E402
+from portal_launcher_tab import SCRIPT as LAUNCHER_TAB_JS
 
 JS += LAUNCHER_TAB_JS
 
 
-import portal_music_folder  # noqa: E402
+import portal_music_folder
 
 JS += portal_music_folder.SCRIPT  # folder import with order review (#3063)
 
-import portal_first_run  # noqa: E402
+import portal_first_run
 
 JS += portal_first_run.SCRIPT  # first-run Get started card (#2007, #211)
