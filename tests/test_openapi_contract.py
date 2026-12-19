@@ -136,7 +136,7 @@ def test_spec_is_well_formed():
 
 def test_docs_file_matches_the_module():
     assert (ROOT / "docs/api/openapi.json").read_text(encoding="utf-8") == api_spec.dumps(), \
-        "regenerate: PYTHONPATH=src python3 -c \"import api_spec;open('docs/api/openapi.json','w').write(api_spec.dumps())\""
+        "docs/api/openapi.json is stale (concurrent route merges: never hand-merge it, rebase then regenerate): PYTHONPATH=src python3 -c \"import api_spec;open('docs/api/openapi.json','w').write(api_spec.dumps())\""
 
 
 def test_portal_serves_the_document_without_a_session():
