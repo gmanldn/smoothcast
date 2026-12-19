@@ -18,6 +18,22 @@ OLD = "b" * 40
 VERSION = b"MAJOR = 2\nMINOR = 5\nPATCH = 9\n"
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="activation flock required")
+def test_rolling_retirement_preserves_durable_pending_worker_generation(tmp_path):
+    import managed_retire as retire
+
+    root = tmp_path
+    for sha in (TIP, OLD, "c" * 40):
+        (root / "releases" / sha).mkdir(parents=True)
+    active = root / "active.json"
+    active.write_text(json.dumps({"current": OLD, "previous": None, "seq": 1, "runtime": None}))
+    retire.pin_active_generation(root, OLD)
+    active.write_text(json.dumps({"current": TIP, "previous": None, "seq": 5, "runtime": None}))
+    assert OLD not in retire.retire_generations(root, keep=0, live=set())
+    assert (root / "releases" / OLD).is_dir()
+    assert retire.pinned_generations(root) == {OLD}
+
+
 def make_archive(sha=TIP, extra=()):
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
