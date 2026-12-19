@@ -10,6 +10,8 @@ import hashlib
 import threading
 import time
 from collections import OrderedDict
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 from magnet_catalogue import identity
@@ -21,6 +23,28 @@ MAX_PEERS = 50
 PEER_TTL = 900.0
 MAX_DISK_ENTRIES = 256
 DISK_SUFFIX = ".info"
+
+
+@dataclass(frozen=True)
+class PeerAuth:
+    """Caller-supplied facts about a mesh peer; the gate never does I/O or lookups.
+
+    ``authenticated``: identity proven by the existing mesh peer admission.
+    ``room_member``: peer belongs to the room the host policy covers. Guests are
+    ordinary members (guest parity); ``blocked`` is the host-only moderation veto.
+    """
+    peer_id: str = ""
+    authenticated: bool = False
+    room_member: bool = False
+    blocked: bool = False
+
+
+AuthGate = Callable[[PeerAuth, str], bool]
+
+
+def default_gate(peer: PeerAuth, infohash: str) -> bool:
+    """Default deny: only authenticated, unblocked room members may be served or contribute."""
+    return bool(peer.peer_id and peer.authenticated and peer.room_member and not peer.blocked)
 
 
 def default_persist_dir() -> Path:
@@ -36,11 +60,13 @@ def canonical(value: object) -> str | None:
 class MetadataCache:
     def __init__(self, *, size: int = MAX_METADATA, peer_ttl: float = PEER_TTL,
                  clock=time.monotonic, persist_dir: Path | str | None = None,
-                 max_disk: int = MAX_DISK_ENTRIES):
+                 max_disk: int = MAX_DISK_ENTRIES,
+                 gate: AuthGate = default_gate):
         self.size, self.peer_ttl, self.clock = size, peer_ttl, clock
         self.persist_dir = Path(persist_dir) if persist_dir is not None else None
         self.max_disk = max_disk
-        self._stats = {"hits": 0, "misses": 0, "disk_hits": 0, "disk_dropped": 0,
+        self.gate = gate
+        self._stats = {"hits": 0, "misses": 0, "disk_hits": 0, "disk_dropped": 0, "denied": 0,
                        "resolves": 0, "resolve_failures": 0,
                        "resolve_ms_total": 0.0, "resolve_ms_max": 0.0,
                        "resolve_ms_last": 0.0}
@@ -117,6 +143,33 @@ class MetadataCache:
                 old.unlink()
         except OSError:
             pass
+
+    def _allowed(self, peer: object, key: str) -> bool:
+        try:
+            ok = isinstance(peer, PeerAuth) and bool(self.gate(peer, key))
+        except Exception:  # a failing policy denies
+            ok = False
+        if not ok:
+            with self._lock:
+                self._stats["denied"] += 1
+        return ok
+
+    def serve(self, value: object, peer: PeerAuth) -> bytes | None:
+        """Cached info for an authorised mesh peer; denied or unknown peers get None."""
+        key = canonical(value)
+        if key is None or not self._allowed(peer, key):
+            return None
+        return self.get(key)
+
+    def contribute(self, value: object, info: object, peer: PeerAuth) -> bool:
+        """Accept peer-supplied info only if authorised and SHA-1 verified against the hash."""
+        key = canonical(value)
+        if key is None or not self.verified(key, info) or not self._allowed(peer, key):
+            return False
+        with self._lock:
+            self._remember(key, bytes(info))
+        self._persist(key, bytes(info))
+        return True
 
     def snapshot(self) -> dict:
         """Bounded counters: hit/miss totals and resolve latency in milliseconds."""
