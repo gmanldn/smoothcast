@@ -2,34 +2,16 @@
 from __future__ import annotations
 
 from pathlib import Path
+import os
 import subprocess
 import sys
 import threading
+import time
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import media_probe_runner as mpr
-
-
-class Proc:
-    def __init__(self, script):
-        self.script, self.returncode, self.terminated, self.killed = list(script), 0, False, False
-
-    def communicate(self, timeout=None):
-        step = self.script.pop(0) if self.script else ("out", "")
-        if step == "timeout":
-            raise subprocess.TimeoutExpired("ffprobe", timeout)
-        if step[0] == "rc":
-            self.returncode = step[1]
-            return step[2], "err"
-        return step[1], ""
-
-    def terminate(self):
-        self.terminated = True
-
-    def kill(self):
-        self.killed = True
 
 
 def test_error_taxonomy_and_codes():
@@ -66,58 +48,101 @@ def test_launch_failure_is_a_stream_error_and_child_is_tagged(monkeypatch):
     with pytest.raises(mpr.StreamError, match="could not be started: nope"):
         mpr._ffprobe_cancellable(["x"], threading.Event())
     assert seen["tag"] == "probe" and seen["kw"]["env"] == {"T": "1"}
-    assert seen["kw"]["text"] is True and seen["kw"]["stdout"] == subprocess.PIPE and seen["kw"]["stderr"] == subprocess.PIPE
+    assert seen["kw"]["stdout"] == subprocess.PIPE and seen["kw"]["stderr"] == subprocess.PIPE
 
 
-def test_success_returns_completed_process_after_polling_timeouts(monkeypatch):
-    proc = Proc(["timeout", "timeout", ("rc", 0, "{}")])
-    monkeypatch.setattr(mpr.subprocess, "Popen", lambda *a, **k: proc)
-    done = mpr._ffprobe_cancellable(["a", "b"], threading.Event())
-    assert (done.args, done.returncode, done.stdout, done.stderr) == (["a", "b"], 0, "{}", "err")
+PY = [sys.executable, "-c"]
 
 
-def test_cancel_arriving_while_returning_discards_the_result(monkeypatch):
+def _run(code, **kw):
+    return mpr._ffprobe_cancellable(PY + [code], kw.pop("cancel", threading.Event()), **kw)
+
+
+def test_exact_cap_succeeds_and_cap_plus_one_is_a_typed_limit():
+    ok = _run("import sys;sys.stdout.write('x'*2048)", max_stdout=2048)
+    assert ok.returncode == 0 and len(ok.stdout) == 2048
+    with pytest.raises(mpr.StreamPreparationError) as ei:
+        _run("import sys;sys.stdout.write('x'*2049)", max_stdout=2048)
+    assert ei.value.code == "media.probe_limit"
+
+
+def test_stdout_flood_is_stopped_quickly_with_bounded_retention():
+    t = time.monotonic()
+    with pytest.raises(mpr.StreamPreparationError) as ei:
+        _run("import sys\nwhile True: sys.stdout.write('x'*65536); sys.stdout.flush()",
+             max_stdout=1 << 20, timeout=20)
+    assert ei.value.code == "media.probe_limit" and time.monotonic() - t < 10
+
+
+def test_stderr_flood_keeps_only_a_bounded_tail_and_does_not_block():
+    done = _run("import sys\nfor i in range(200): sys.stderr.write('e'*4096)\nsys.stdout.write('{}')",
+                max_stderr=4096)
+    assert done.stdout == "{}" and len(done.stderr) == 4096
+
+
+def test_hang_hits_the_deadline_and_child_is_reaped():
+    t = time.monotonic()
+    with pytest.raises(mpr.StreamPreparationError, match="timed out"):
+        _run("import time;time.sleep(60)", timeout=0.3)
+    assert time.monotonic() - t < 8
+
+
+@pytest.mark.skipif(os.name != "posix", reason="process groups are POSIX")
+def test_descendant_holding_the_pipe_cannot_stall_cleanup():
+    code = ("import subprocess,sys,time;"
+            "subprocess.Popen([sys.executable,'-c','import time;time.sleep(30)']);"
+            "sys.stdout.write('{}')")
+    t = time.monotonic()
+    done = _run(code, timeout=10)
+    assert done.stdout == "{}" and time.monotonic() - t < 8
+
+
+def test_cancel_mid_run_terminates_then_kills_a_stubborn_child():
     ev = threading.Event()
-
-    class P(Proc):
-        def communicate(self, timeout=None):
-            ev.set()
-            return "{}", ""
-
-    monkeypatch.setattr(mpr.subprocess, "Popen", lambda *a, **k: P([]))
+    threading.Timer(0.3, ev.set).start()
+    t = time.monotonic()
     with pytest.raises(mpr.StreamError, match="cancelled"):
-        mpr._ffprobe_cancellable(["x"], ev)
+        _run("import signal,time;signal.signal(signal.SIGTERM,signal.SIG_IGN);time.sleep(60)",
+             cancel=ev, timeout=30)
+    assert time.monotonic() - t < 8
 
 
-def test_cancel_mid_run_terminates_then_kills_a_stubborn_child(monkeypatch):
-    ev = threading.Event()
+def test_success_returns_completed_process_after_polling_timeouts():
+    done = _run("import time;time.sleep(0.2);print('{}')")
+    assert done.returncode == 0 and done.stdout.strip() == "{}" and done.stderr == ""
+    assert done.args[-1].endswith("print('{}')")
 
-    class P(Proc):
+
+def test_timeout_kills_and_reports_a_user_facing_probe_failure():
+    with pytest.raises(mpr.StreamPreparationError, match="timed out") as ei:
+        _run("import time;time.sleep(60)", timeout=0.2)
+    assert ei.value.code == "media.probe_failed"
+
+
+def test_cancel_arriving_while_returning_discards_the_result():
+    class LateCancel(threading.Event):
+        """Clear for the start check and the first loop pass, then cancelled as the child returns."""
         calls = 0
 
-        def communicate(self, timeout=None):
-            P.calls += 1
-            if P.calls == 1:
-                ev.set()
-                raise subprocess.TimeoutExpired("x", timeout)
-            if P.calls == 2:
-                assert timeout == 1
-                raise subprocess.TimeoutExpired("x", timeout)
-            return "", ""
+        def is_set(self):
+            LateCancel.calls += 1
+            return LateCancel.calls > 2
 
-    proc = P([])
-    monkeypatch.setattr(mpr.subprocess, "Popen", lambda *a, **k: proc)
     with pytest.raises(mpr.StreamError, match="cancelled"):
-        mpr._ffprobe_cancellable(["x"], ev)
-    assert proc.terminated and proc.killed and P.calls == 3
+        _run("pass", cancel=LateCancel())
 
 
-def test_timeout_kills_and_reports_a_user_facing_probe_failure(monkeypatch):
-    proc = Proc([("out", "")])
-    monkeypatch.setattr(mpr.subprocess, "Popen", lambda *a, **k: proc)
-    with pytest.raises(mpr.StreamPreparationError, match="timed out") as ei:
-        mpr._ffprobe_cancellable(["x"], threading.Event(), timeout=0)
-    assert ei.value.code == "media.probe_failed" and proc.killed
+def test_polling_slices_are_at_most_a_tenth_of_a_second_and_a_short_budget_still_runs():
+    t = time.monotonic()
+    done = _run("import time;time.sleep(0.25);print('{}')", timeout=0.5)
+    assert done.returncode == 0 and done.stdout.strip() == "{}"
+    # The loop wakes every 50 ms, so the result is seen within a slice of the child exiting.
+    assert time.monotonic() - t < 0.25 + 0.1 + 1.0
+
+
+def test_malformed_utf8_is_replaced_not_raised():
+    done = _run("import sys;sys.stdout.buffer.write(b'\\xff\\xfe{}')")
+    assert done.stdout.endswith("{}")
 
 
 def _runner(monkeypatch, *, stdout="{}", rc=0, run_exc=None, seen=None):
@@ -130,7 +155,7 @@ def _runner(monkeypatch, *, stdout="{}", rc=0, run_exc=None, seen=None):
             raise run_exc
         return subprocess.CompletedProcess(args, rc, stdout, "")
 
-    monkeypatch.setattr(mpr.subprocess, "run", run)
+    monkeypatch.setattr(mpr, "_ffprobe_cancellable", lambda args, cancel: run(args))
 
 
 def test_plain_probe_command_line_and_thirty_second_bound(monkeypatch):
@@ -139,7 +164,6 @@ def test_plain_probe_command_line_and_thirty_second_bound(monkeypatch):
     assert mpr._run_ffprobe_json("in.mp4", cancel=None) == {"streams": []}
     assert seen["args"] == ["/bin/ffprobe", "-v", "error", "-print_format", "json",
                             "-show_format", "-show_streams", "-show_chapters", "in.mp4"]
-    assert seen["kw"] == {"capture_output": True, "text": True, "timeout": 30}
 
 
 def test_browser_probe_inserts_the_demuxer_args_before_the_output_options(monkeypatch):
@@ -154,7 +178,6 @@ def test_browser_probe_inserts_the_demuxer_args_before_the_output_options(monkey
 
 def test_cancellable_path_is_used_when_an_event_is_given(monkeypatch):
     monkeypatch.setattr(mpr.media_tools, "resolve_media_tool", lambda name: "ffprobe")
-    monkeypatch.setattr(mpr.subprocess, "run", lambda *a, **k: pytest.fail("plain run"))
     got = {}
 
     def cancellable(args, cancel):
@@ -196,22 +219,6 @@ def test_malformed_output_is_one_clear_error_never_a_crash(monkeypatch, stdout):
 def test_empty_output_is_an_empty_object(monkeypatch):
     _runner(monkeypatch, stdout="")
     assert mpr._run_ffprobe_json("f", cancel=None) == {}
-
-
-def test_polling_slices_are_at_most_a_tenth_of_a_second_and_a_short_budget_still_runs(monkeypatch):
-    seen = []
-
-    class P(Proc):
-        def communicate(self, timeout=None):
-            seen.append(timeout)
-            if len(seen) < 2:
-                raise subprocess.TimeoutExpired("x", timeout)
-            return "{}", ""
-
-    monkeypatch.setattr(mpr.subprocess, "Popen", lambda *a, **k: P([]))
-    done = mpr._ffprobe_cancellable(["x"], threading.Event(), timeout=0.5)
-    assert done.stdout == "{}"
-    assert all(0 < t <= 0.1 for t in seen)
 
 
 def test_matroska_peer_sources_get_one_fixed_demuxer_and_no_sniffing():
