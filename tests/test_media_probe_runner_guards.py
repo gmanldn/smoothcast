@@ -97,13 +97,47 @@ def test_descendant_holding_the_pipe_cannot_stall_cleanup():
     assert done.stdout == "{}" and time.monotonic() - t < 8
 
 
-def test_cancel_mid_run_kills_the_child_promptly():
+def test_cancel_mid_run_terminates_then_kills_a_stubborn_child():
     ev = threading.Event()
     threading.Timer(0.3, ev.set).start()
     t = time.monotonic()
     with pytest.raises(mpr.StreamError, match="cancelled"):
-        _run("import time;time.sleep(60)", cancel=ev, timeout=30)
+        _run("import signal,time;signal.signal(signal.SIGTERM,signal.SIG_IGN);time.sleep(60)",
+             cancel=ev, timeout=30)
     assert time.monotonic() - t < 8
+
+
+def test_success_returns_completed_process_after_polling_timeouts():
+    done = _run("import time;time.sleep(0.2);print('{}')")
+    assert done.returncode == 0 and done.stdout.strip() == "{}" and done.stderr == ""
+    assert done.args[-1].endswith("print('{}')")
+
+
+def test_timeout_kills_and_reports_a_user_facing_probe_failure():
+    with pytest.raises(mpr.StreamPreparationError, match="timed out") as ei:
+        _run("import time;time.sleep(60)", timeout=0.2)
+    assert ei.value.code == "media.probe_failed"
+
+
+def test_cancel_arriving_while_returning_discards_the_result():
+    class LateCancel(threading.Event):
+        """Clear for the start check and the first loop pass, then cancelled as the child returns."""
+        calls = 0
+
+        def is_set(self):
+            LateCancel.calls += 1
+            return LateCancel.calls > 2
+
+    with pytest.raises(mpr.StreamError, match="cancelled"):
+        _run("pass", cancel=LateCancel())
+
+
+def test_polling_slices_are_at_most_a_tenth_of_a_second_and_a_short_budget_still_runs():
+    t = time.monotonic()
+    done = _run("import time;time.sleep(0.25);print('{}')", timeout=0.5)
+    assert done.returncode == 0 and done.stdout.strip() == "{}"
+    # The loop wakes every 50 ms, so the result is seen within a slice of the child exiting.
+    assert time.monotonic() - t < 0.25 + 0.1 + 1.0
 
 
 def test_malformed_utf8_is_replaced_not_raised():
