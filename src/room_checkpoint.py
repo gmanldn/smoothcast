@@ -46,6 +46,7 @@ def queue_display_names(items: Iterable[str], names: Mapping[str, str]) -> tuple
 def resume_record(item: object, position: object, saved_at: object, items=()) -> dict | None:
     """A bounded one-shot resume marker for a queued item, or None when any field is unsafe."""
     if (not isinstance(item, str) or item not in items
+            or not isinstance(position, (int, float)) or not isinstance(saved_at, (int, float))
             or any(type(v) not in (int, float) or not math.isfinite(v) for v in (position, saved_at))
             or not 0 <= position <= MAX_RESUME_SECONDS or saved_at <= 0):
         return None
