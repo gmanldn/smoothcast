@@ -19,6 +19,8 @@ def test_check_uses_selected_binary_and_warns_on_missing_decoder():
     result = codecs.check(lambda name: "/selected/ffmpeg", run)
     assert result.status == "warn" and "aac" in result.detail
     assert "h264" not in result.detail
+    # #8200: remediation names the next lossless rung from the fallback ladder.
+    assert "remux (lossless)" in str(result)
 
 
 def test_complete_advertisement_is_not_playback_certification():
