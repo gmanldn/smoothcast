@@ -785,3 +785,16 @@ def test_agent_same_process_stale_stop_cannot_touch_new_media():
     status = agent.handle("status", {"session": sid})["result"]
     assert status["state"] == "playing" and status["generation"] == 2
     assert status["receiver_calls"] == ["load", "load"]
+
+@pytest.mark.parametrize("generation", [None, True, -1, 1.0, 1 << 63])
+def test_generation_fence_cannot_be_silently_dropped_by_client(monkeypatch, generation):
+    import cast_agent_client as client
+
+    expected = {"proto": 1, "min": 1, "max": 1, "build": "fixture",
+                "agent_pid": 123, "started_at": 1.0, "seq": 3, "generation_fence": True}
+    conversation = Mock()
+    monkeypatch.setattr(client, "_conversation", conversation)
+    with pytest.raises(ValueError, match="invalid playback generation"):
+        client.session_command("stop", {"session": "s1", "op_id": "stop-a", "send_stop": True,
+                                       "expected_generation": generation}, expected_agent=expected)
+    conversation.assert_not_called()

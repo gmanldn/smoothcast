@@ -174,10 +174,13 @@ def session_command(command, args, *, expected_agent, path=None, timeout=5.0):
         raise ValueError("not a session command")
     expected = proto.parse_hello_result(expected_agent)
     _observation(expected, {"seq": expected["seq"], "sessions": []})
+    if "expected_generation" in args:
+        generation = args["expected_generation"]
+        if (command == "open" or type(generation) is not int
+                or not 0 <= generation < 1 << 63):
+            raise ValueError("invalid playback generation")
     _, validated, _ = proto.parse_request(proto.request(command, args), strict=True)
     if "expected_generation" in validated:
-        if validated["expected_generation"] < 0:
-            raise ValueError("invalid playback generation")
         if expected.get("generation_fence") is not True:
             raise AgentUnavailable("cast agent does not support generation fencing")
     proto.encode(proto.request(command, validated, 2))  # bound before connecting
