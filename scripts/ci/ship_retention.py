@@ -11,8 +11,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from check_pr_identity import preserve_tests  # noqa: E402
-from check_version_history import VersionHistoryError  # noqa: E402
+from check_pr_identity import preserve_tests
+from check_version_history import VersionHistoryError
 
 
 def _git(*args: str) -> str:
