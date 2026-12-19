@@ -148,6 +148,8 @@ PATHS: dict[str, dict] = {
                     csrf=True, method_body="PoolAction", tag="search")},
     "/api/network": {"get": _op("This computer's measured LAN link and discovered SmoothCast computers",
                                 tag="mesh")},
+    "/api/flows": {"get": _op("Recent media flows between this computer and others: bytes, stalls and one plain cause; host only",
+                              tag="mesh")},
     "/api/survey": {
         "get": _op("Site survey of other devices on the local network; addresses, models and non-SmoothCast devices are host only",
                    tag="mesh"),
@@ -303,6 +305,7 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str | None] = {
     ("/api/pool", "get"): "room:read",
     ("/api/network", "get"): "mesh:read",
     ("/api/survey", "get"): "mesh:read",
+    ("/api/flows", "get"): "room:host",
     ("/api/survey", "post"): "room:host",
     ("/api/screens", "get"): "room:read",
     ("/api/screens/{id}", "get"): "room:read",

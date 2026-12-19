@@ -82,6 +82,7 @@ import portal_mesh_panel
 import portal_network_panel
 import portal_pool
 import portal_share_http
+import portal_flows
 import portal_survey
 import portal_survey_panel
 import portal_audio_panel
@@ -1914,6 +1915,7 @@ class _Handler(BaseHTTPRequestHandler):
         "pool": lambda self, path: self._pool_read(path),
         "network": lambda self, path: self._pool_read(path),
         "survey": lambda self, path: self._survey_read(path),
+        "flows": lambda self, path: self._flows_read(path),
     }
 
     def _youtube_queue_image(self, path: str) -> None:
@@ -2005,6 +2007,12 @@ class _Handler(BaseHTTPRequestHandler):
         if not self._authorized(path, "GET") or self._throttle("read"):
             return
         portal_survey.get(self, path)
+
+    def _flows_read(self, path: str) -> None:
+        """Host-only recent media-flow summary (#8096)."""
+        if not self._authorized(path, "GET") or self._throttle("read"):
+            return
+        portal_flows.get(self, path)
 
     def _pool_read(self, path: str) -> None:
         """Media pool and network facts for paired room members (#2093)."""
