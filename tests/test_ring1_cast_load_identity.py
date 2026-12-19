@@ -904,3 +904,50 @@ def test_agent_failed_subscription_ack_releases_owner_and_registration():
         cast_agent.AgentServer._subscribe(server, conn, None, 5)
     assert not agent.subscribers
     server._send.assert_called_once()
+
+
+def test_cast_worker_reservation_normalises_uuid_and_refuses_competing_owner(tmp_path):
+    import media_worker_reservation as reservations
+
+    target = "12345678-1234-4234-8234-123456789abc"
+    root = tmp_path / "reservations"
+    first = reservations.reserve_cast_target(target, root=root)
+    with pytest.raises(reservations.TargetReserved):
+        reservations.reserve_cast_target(target.replace("-", "").upper(), root=root)
+    assert not first.retire_after_verified_idle(lambda _: False)
+    with pytest.raises(reservations.TargetReserved):
+        reservations.reserve_cast_target(target, root=root)
+    assert first.retire_after_verified_idle(lambda receipt: receipt == first.receipt)
+    second = reservations.reserve_cast_target(target, root=root)
+    assert first.receipt.worker != second.receipt.worker
+    assert not first.retire_after_verified_idle(lambda _: True)
+    with pytest.raises(reservations.TargetReserved):
+        reservations.reserve_cast_target(target, root=root)
+    assert second.retire_after_verified_idle(lambda _: True)
+
+
+@pytest.mark.parametrize("target", ["", "TV", "192.0.2.1:8009", "../escape",
+                                    "00000000-0000-0000-0000-000000000000"])
+def test_cast_reservation_rejects_non_identity_target(tmp_path, target):
+    import media_worker_reservation as reservations
+
+    root = tmp_path / "reservations"
+    with pytest.raises(ValueError):
+        reservations.reserve_cast_target(target, root=root)
+    assert not root.exists()
+
+
+def test_cast_reservation_never_retires_corrupt_or_replaced_receipt(tmp_path):
+    import media_worker_reservation as reservations
+
+    root = tmp_path / "reservations"
+    target = "12345678123442348234123456789abc"
+    claim = reservations.reserve_cast_target(target, root=root)
+    record = root / ("cast-" + target + ".json")
+    verify = Mock(return_value=True)
+    record.write_bytes(b"corrupt")
+    assert not claim.retire_after_verified_idle(verify)
+    verify.assert_not_called()
+    with pytest.raises(reservations.TargetReserved):
+        reservations.reserve_cast_target(target, root=root)
+    assert record.read_bytes() == b"corrupt"
