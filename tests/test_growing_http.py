@@ -285,3 +285,73 @@ def test_index_read_waits_briefly_for_the_pages_first_poll(tmp_path):
         assert src.read(total - 100, 100, wait=5.0) == b"t" * 100
     finally:
         session.close()
+
+
+@pytest.mark.parametrize("header,start,end", [
+    ("bytes=-20", len(DATA) - 20, len(DATA) - 1),
+    ("bytes=-9999999", 0, len(DATA) - 1),
+    ("bytes=100-", 100, len(DATA) - 1),
+    ("bytes=100-9999999", 100, len(DATA) - 1),
+])
+def test_range_suffix_and_open_ended_responses(served, header, start, end):
+    g, _srv, url = served
+    g.append(DATA, 0, "id")
+    with _get(url, header) as response:
+        assert response.status == 206
+        assert response.headers["Content-Range"] == f"bytes {start}-{end}/{len(DATA)}"
+        assert int(response.headers["Content-Length"]) == end - start + 1
+        assert response.read() == DATA[start:end + 1]
+
+
+@pytest.mark.parametrize("header", [
+    "bytes=-0", "bytes=-", "bytes=4-3", "bytes=0-1,4-5",
+    "bytes=-9999999999999999", "items=0-1",
+])
+def test_invalid_ranges_return_empty_416(served, header):
+    _g, _srv, url = served
+    with pytest.raises(urllib.error.HTTPError) as exc:
+        _get(url, header)
+    assert exc.value.code == 416
+    assert exc.value.headers["Content-Range"] == f"bytes */{len(DATA)}"
+    assert exc.value.read() == b""
+
+
+def test_verified_sparse_http_tail_and_missing_range():
+    from growing_file import VerifiedSparse
+    from torrent_frontier import Control
+
+    data = bytes(range(24))
+    condition = threading.Condition()
+    requests = []
+    snapshot = Control(4, 24, b"\x84")  # first and last pieces only
+
+    def demand(pos, n):
+        requests.append((pos, n))
+
+    src = VerifiedSparse(24, 0, 24, 4, control=lambda: snapshot,
+                         read_at=lambda p, n: data[p:p + n], demand=demand,
+                         active=lambda: True, cancelled=lambda: False, changed=condition)
+    srv = GrowingServer(wait=0.2, stall=0.2)
+    url = srv.add(src)
+    srv.start()
+    try:
+        with _get(url, "bytes=-4") as response:
+            assert response.status == 206
+            assert response.read() == data[-4:]
+        assert requests == []
+        with _get(url, "bytes=4-7") as response:
+            with pytest.raises(http.client.IncompleteRead) as exc:
+                response.read()
+            assert exc.value.partial == b""
+        assert requests == [(4, 4)]
+        with condition:
+            snapshot = Control(4, 24, b"\xc4")
+            condition.notify_all()
+        with _get(url, "bytes=4-7") as response:
+            assert response.read() == data[4:8]
+        srv.remove(url)
+        with pytest.raises(urllib.error.HTTPError) as exc:
+            _get(url, "bytes=-4")
+        assert exc.value.code == 404
+    finally:
+        srv.close()

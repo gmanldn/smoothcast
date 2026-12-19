@@ -16,7 +16,7 @@ from growing_file import Cancelled, Stalled, Superseded
 from http_listener import ThreadingHTTPServer
 import task_runtime
 
-_RANGE = re.compile(r"bytes=(\d{1,15})-(\d{0,15})\Z")
+_RANGE = re.compile(r"bytes=(\d{0,15})-(\d{0,15})\Z")
 CHUNK = 1024 * 1024
 READ_WAIT_SECONDS = 20.0
 MAX_READERS = 8
@@ -27,6 +27,23 @@ MAX_READERS = 8
 # and seek table at once; otherwise the read fails immediately so the demuxer
 # continues without the tail instead of stalling past the watchdog (#2303).
 FAR_AHEAD_BYTES = 64 * 1024 * 1024
+
+
+def _range_bounds(header: str, total: int) -> tuple[int, int] | None:
+    """One bounded HTTP byte range; support tail probes without guessing EOF."""
+    match = _RANGE.fullmatch(header.strip())
+    if match is None or total <= 0:
+        return None
+    first, last = match.groups()
+    if not first:
+        if not last or int(last) == 0:
+            return None
+        return max(0, total - int(last)), total - 1
+    start = int(first)
+    end = int(last) if last else total - 1
+    if start >= total or end < start:
+        return None
+    return start, min(end, total - 1)
 
 
 class NotYetArrived(Stalled):
@@ -62,23 +79,15 @@ class _Handler(BaseHTTPRequestHandler):
         status = 200
         range_window = getattr(src, "http_range_window", None)
         header = self.headers.get("Range")
-        if header:
-            m = _RANGE.match(header.strip())
-            if not m:
+        if header is not None:
+            bounds = _range_bounds(header, total)
+            if bounds is None:
                 self.send_response(416)
                 self.send_header("Content-Range", f"bytes */{total}")
                 self.send_header("Content-Length", "0")
                 self.end_headers()
                 return
-            start = int(m.group(1))
-            requested_end = int(m.group(2)) if m.group(2) else total - 1
-            if start >= total or requested_end < start:
-                self.send_response(416)
-                self.send_header("Content-Range", f"bytes */{total}")
-                self.send_header("Content-Length", "0")
-                self.end_headers()
-                return
-            end = min(total - 1, requested_end)
+            start, end = bounds
             status = 206
         if (type(range_window) is int and range_window > 0
                 and end - start + 1 > range_window):
