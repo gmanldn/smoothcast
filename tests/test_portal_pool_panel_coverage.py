@@ -183,3 +183,57 @@ function render(){rendered++}
 """
     subprocess.run(["node", "-"], input=harness + loader + checks,
                    text=True, check=True, timeout=30)
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node.js unavailable")
+def test_media_action_roles_follow_actual_renderer_and_tab_selection(html):
+    action = "  function action(" + html.split("  function action(", 1)[1].split("  function cell(", 1)[0]
+    choose = "  function choose(" + html.split("  function choose(", 1)[1].split("  tabs.forEach(", 1)[0]
+    harness = r"""
+const assert=require("node:assert/strict");
+class Element{
+  constructor(){this.attrs={};this.dataset={}}
+  setAttribute(k,v){this.attrs[k]=v}
+  removeAttribute(k){delete this.attrs[k]}
+  addEventListener(){}
+  focus(){}
+}
+const el=(tag,cls)=>Object.assign(new Element(),{className:cls});
+const chooseResendFile=()=>{};
+const tabs=["video","music","pictures","other"].map(kind=>Object.assign(new Element(),{dataset:{kind},id:kind}));
+const list=new Element();let kind="video",picked=false;
+const load=()=>{};
+"""
+    checks = r"""
+const cases=[
+ [{source:"shared",storage_only:true,state:"not_local",mine:true},true],
+ [{source:"shared",storage_only:true,state:"ready",kind:"video"},true],
+ [{source:"shared",state:"ready"},true],
+ [{source:"shared",state:"gone",mine:true},true],
+ [{source:"shared",state:"gone",mine:false,from:"Sam"},true],
+ [{source:"library",state:"ready",local:true},true],
+ [{source:"library",state:"ready",wanted_by:"Sam",local:false},true],
+ [{source:"library",state:"away",from:"Sam"},true],
+ [{source:"library",state:"away",wanted_by:"Sam"},false],
+ [{source:"shared",state:"receiving"},null],
+ [{source:"shared",storage_only:true,state:"ready",kind:"pictures"},null]
+];
+for(const [item,expected] of cases){
+ const b=action({...item,title:"Film",id:"id"});
+ if(expected===null){assert.equal(b,null);continue}
+ assert.equal(b.attrs["data-entry-action"]==="true",expected);
+ assert.equal(b.className.includes("secondary"),!expected);
+ assert.ok(b.title);assert.equal(b.type,"button");
+}
+for(const selected of ["music","other","video"]){
+ choose(selected,false);
+ for(const tab of tabs){
+  const active=tab.dataset.kind===selected;
+  assert.equal(tab.attrs["data-entry-action"]==="true",active);
+  assert.equal(tab.attrs["aria-selected"],String(active));
+  assert.equal(tab.tabIndex,active?0:-1);
+ }
+ assert.equal(list.attrs["aria-labelledby"],selected);
+}
+"""
+    subprocess.run(["node", "-"], input=harness + action + choose + checks,
+                   text=True, check=True, timeout=30)
