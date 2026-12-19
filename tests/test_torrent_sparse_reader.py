@@ -6,8 +6,8 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from growing_file import Cancelled, MAX_READ, Stalled, Superseded, VerifiedSparse  # noqa: E402
-from torrent_frontier import Control  # noqa: E402
+from growing_file import Cancelled, MAX_READ, Stalled, Superseded, VerifiedSparse
+from torrent_frontier import Control
 
 
 class Engine:

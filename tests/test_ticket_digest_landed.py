@@ -3,7 +3,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-import ticket_digest as td  # noqa: E402
+import ticket_digest as td
 
 
 def test_only_merged_pr_subjects_count_and_the_pr_number_is_ignored():
