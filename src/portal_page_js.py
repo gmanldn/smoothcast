@@ -45,24 +45,7 @@ document.getElementById("reloadNow").addEventListener("click",()=>{
       !window.confirm("Reloading may discard selected files or unsaved changes. Reload anyway?"))return;
   window.scSaveDrafts?.();window.scBootShow?.();location.reload();
 });
-// #6927: the pane on screen decides whether an update is worth announcing. Only an
-// explicit, complete fingerprint match for the shared page and the viewed pane
-// qualifies; anything missing or unknown is treated as changed.
-function paneUnchanged(data){
-  const next=data?.pane_builds;
-  if(!next||typeof next!=="object"||data.client_schema!==CLIENT_SCHEMA)return false;
-  const now=PAGE_PANES;
-  if(!now||typeof now!=="object")return false;
-  if(typeof next["*"]!=="string"||next["*"]!==now["*"])return false;
-  const pane=document.getElementById("dashboard")?.getAttribute("data-room-blade")||"homePanel";
-  return !(pane in now)||(typeof next[pane]==="string"&&next[pane]===now[pane]);
-}
-// The old host may announce the staged build's fingerprints before it restarts
-// (status field ``candidate_panes``: {schema, panes}); same rules as paneUnchanged.
-function aheadUnchanged(status){
-  const c=status?.candidate_panes;
-  return !!c&&typeof c==="object"&&paneUnchanged({pane_builds:c.panes,client_schema:c.schema});
-}
+@@PANE_FINGERPRINT_JS@@
 let silentRoll=false;
 function rollSilently(){
   if(silentRoll||stalePage)return;silentRoll=true;
@@ -4373,6 +4356,10 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
 })();
 
 """
+
+from portal_pane_fingerprint_js import SCRIPT as PANE_FINGERPRINT_JS  # noqa: E402
+
+JS = JS.replace("@@PANE_FINGERPRINT_JS@@\n", PANE_FINGERPRINT_JS, 1)  # #8237
 
 import portal_receiver_chip
 
