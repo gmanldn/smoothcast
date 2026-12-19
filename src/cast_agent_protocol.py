@@ -48,6 +48,7 @@ UP_NEXT_MAX_BYTES = 16 * 1024  # leaves room to echo it in ``status``/``sessions
 # obj (JSON object), up_next (see ``parse_up_next``).
 _OP = {"op_id": ("str", True)}
 _SESSION = {"session": ("str", True)}
+_SESSION_MUTATION = {**_SESSION, "expected_generation": ("int", False)}
 COMMANDS: dict[str, dict[str, tuple[str, bool]]] = {
     "hello": {"proto_min": ("int", False), "proto_max": ("int", True),
               "client_pid": ("int", True), "client_start": ("num", True)},
@@ -56,17 +57,17 @@ COMMANDS: dict[str, dict[str, tuple[str, bool]]] = {
     "status": dict(_SESSION),
     "events_since": {"seq": ("int", True)},
     "open": {**_OP, "receiver": ("str", True), "cfg": ("obj", False)},
-    "load": {**_OP, **_SESSION, "media": ("str", True), "start": ("num", False),
+    "load": {**_OP, **_SESSION_MUTATION, "media": ("str", True), "start": ("num", False),
              "options": ("obj", False)},
-    "pause": {**_OP, **_SESSION},
-    "resume": {**_OP, **_SESSION},
-    "seek": {**_OP, **_SESSION, "position": ("num", True)},
-    "set_volume": {**_OP, **_SESSION, "level": ("num", True)},
-    "set_muted": {**_OP, **_SESSION, "muted": ("bool", True)},
-    "restart_at": {**_OP, **_SESSION, "position": ("num", True), "options": ("obj", False)},
-    "stop": {**_OP, **_SESSION, "send_stop": ("bool", True)},
-    "close": {**_OP, **_SESSION},
-    "set_up_next": {**_OP, **_SESSION, "up_next": ("up_next", True)},
+    "pause": {**_OP, **_SESSION_MUTATION},
+    "resume": {**_OP, **_SESSION_MUTATION},
+    "seek": {**_OP, **_SESSION_MUTATION, "position": ("num", True)},
+    "set_volume": {**_OP, **_SESSION_MUTATION, "level": ("num", True)},
+    "set_muted": {**_OP, **_SESSION_MUTATION, "muted": ("bool", True)},
+    "restart_at": {**_OP, **_SESSION_MUTATION, "position": ("num", True), "options": ("obj", False)},
+    "stop": {**_OP, **_SESSION_MUTATION, "send_stop": ("bool", True)},
+    "close": {**_OP, **_SESSION_MUTATION},
+    "set_up_next": {**_OP, **_SESSION_MUTATION, "up_next": ("up_next", True)},
     "drain": {**_OP, "deadline": ("num", False)},
     "exit_when_idle": dict(_OP),
     # PREPARE (owner, 2026-12-05; #3985): warn before a service or mesh-peer bounce.
@@ -105,7 +106,8 @@ ERRORS = frozenset({"bad_request", "unsupported_version", "unknown_command", "ba
 
 HELLO_RESULT = {"proto": ("int", True), "min": ("int", True), "max": ("int", True),
                 "build": ("str", True), "agent_pid": ("int", True),
-                "started_at": ("num", True), "seq": ("int", True)}
+                "started_at": ("num", True), "seq": ("int", True),
+                "generation_fence": ("bool", False)}
 SESSION_SNAPSHOT = {"session": ("str", True), "receiver": ("str", True),
                     "state": ("str", True), "generation": ("int", True),
                     "position": ("num", False), "duration": ("num", False),

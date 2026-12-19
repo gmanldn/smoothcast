@@ -491,3 +491,26 @@ def test_instance_bound_command_transport_survives_client_reconnect(agent):
         assert call("resume", session=sid, op_id="transport-resume")["state"] == "playing"
     finally:
         inspector.close()
+
+def test_generation_fenced_transport_rejects_stale_stop_after_new_load(agent):
+    from cast_agent_client import AgentCommandRefused, observe_sessions, session_command
+
+    observed = observe_sessions(agent.socket)["agent"]
+    assert observed["generation_fence"] is True
+    def call(command, **args):
+        return session_command(command, args, expected_agent=observed, path=agent.socket)
+
+    sid = call("open", receiver="fake:generation", op_id="generation-open")["session"]
+    call("load", session=sid, media="/media/first.mkv", expected_generation=0, op_id="first")
+    current = call("load", session=sid, media="/media/second.mkv", expected_generation=1, op_id="second")
+    with pytest.raises(AgentCommandRefused) as rejected:
+        call("stop", session=sid, send_stop=True, expected_generation=1, op_id="old-stop")
+    assert rejected.value.code == "bad_arguments"
+    inspector = _connect(agent)
+    try:
+        status = inspector.result("status", {"session": sid})
+        assert status["generation"] == 2 and status["stream_url"] == current["stream_url"]
+        assert status["state"] == "playing" and status["receiver_calls"] == ["load", "load"]
+        assert call("pause", session=sid, expected_generation=2, op_id="current-pause")["state"] == "paused"
+    finally:
+        inspector.close()
