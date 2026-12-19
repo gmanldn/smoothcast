@@ -77,3 +77,22 @@ def test_resource_bounds_and_cancel():
     r.cancel("a")
     assert r.receive("a", 0, b"x" * 256) == "unsolicited"
     assert r.request("c", 2)
+
+
+def test_duplicate_block_and_late_cancel_race_rejected():
+    r = PieceRecovery(1024, 256)
+    assert r.request("a", 0) and not r.request("b", 0)  # one owner per block
+    assert r.receive("a", 0, blk(GOOD, 0)) == "ok"
+    assert r.receive("a", 0, blk(GOOD, 0)) == "unsolicited"  # replay
+    assert not r.request("b", 0)  # already received
+
+
+def test_repeated_corrupt_piece_quarantines_then_fails_within_bound():
+    r = PieceRecovery(1024, 256, max_attempts=2)
+    st = ""
+    for peer in ("a", "b"):
+        fill(r, [(peer, i, b"z" * 256) for i in range(4)])
+        st, data = r.verify(check)
+        assert data is None
+    assert st == "failed" and r.quarantined == {"a", "b"}
+    assert r.inflight_bytes == 0 and not r.request("a", 0)
