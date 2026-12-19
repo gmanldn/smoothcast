@@ -206,3 +206,39 @@ def test_commit_failure_is_not_acknowledged(tmp_path, monkeypatch):
     monkeypatch.setattr(Catalogue, "observe", fail)
     assert not mc.commit_observations("archive", [{"id": "ab" * 20}])
     assert reports == ["magnet_catalogue_write"]
+
+
+def test_equal_timestamp_observations_converge_in_any_order(tmp_path):
+    from itertools import permutations
+
+    common = {"id": "ab" * 20, "title": "Open film", "size": 42,
+              "license": "https://creativecommons.org/licenses/by/3.0/"}
+    rows = [common, {**common, "title": "Open film restored"},
+            {**common, "title": "Open film restored", "size": 84}]
+    expected = None
+    for index, order in enumerate(permutations(rows)):
+        db = Catalogue(tmp_path / str(index) / "catalogue.sqlite", clock=lambda: 100)
+        for row in order:
+            db.observe("archive", [row])
+        state = db.lookup(common["id"])
+        if expected is None:
+            expected = state
+        assert state == expected
+        db.observe("archive", list(reversed(order)))
+        assert db.lookup(common["id"]) == state
+    assert expected[0]["title"] == "Open film restored"
+    assert expected[0]["size"] == 84
+
+
+def test_newest_metadata_wins_independent_of_arrival_order(tmp_path):
+    row = {"id": "cd" * 20, "title": "Open film", "size": 42,
+           "license": "https://creativecommons.org/licenses/by/3.0/"}
+    for index, timestamps in enumerate(((100, 200), (200, 100))):
+        path = tmp_path / str(index) / "catalogue.sqlite"
+        for timestamp in timestamps:
+            db = Catalogue(path, clock=lambda: timestamp)
+            db.observe("archive", [{**row, "title": "New" if timestamp == 200 else "Z old"}])
+        saved = Catalogue(path).lookup(row["id"])[0]
+        assert saved["title"] == "New"
+        assert saved["first_seen"] == 100
+        assert saved["last_seen"] == 200
