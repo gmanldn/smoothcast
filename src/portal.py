@@ -290,8 +290,20 @@ def page_build() -> str:
         (_page_template() + portal_screen_page.panel_html() + portal_mesh_panel.panel_html()
          + portal_network_panel.panel_html() + portal_pool_panel.panel_html()
          + portal_audio_panel.panel_html() + portal_video_panel.panel_html()
-         + portal_survey_panel.panel_html() + shortcut_map.browser_json()).encode("utf-8")
+         + portal_survey_panel.panel_html() + shortcut_map.browser_json()
+         + portal_pwa.REGISTER_HEAD + portal_accents.literal()
+         + sender_companion_files.OFFER_SCRIPT).encode("utf-8")
     ).hexdigest()[:12]
+
+
+def _same_page_build(client: str | None, current: str) -> bool:
+    """Same executable document across release-only bumps; schema is checked by caller."""
+    if client == current:
+        return True
+    pattern = r"[0-9]+\.[0-9]+\.[0-9]+-([0-9a-f]{12})"
+    old = re.fullmatch(pattern, client) if isinstance(client, str) else None
+    new = re.fullmatch(pattern, current)
+    return bool(old and new and old[1] == new[1])
 
 
 def _display_version() -> str:
@@ -1756,7 +1768,7 @@ class _Handler(BaseHTTPRequestHandler):
         browser_fetch = bool(self.headers.get("Sec-Fetch-Mode"))
         if schema is None and build is None and not browser_fetch:
             return True
-        if schema == str(CLIENT_SCHEMA) and build == page_build():
+        if schema == str(CLIENT_SCHEMA) and _same_page_build(build, page_build()):
             return True
         self._error(
             409, "SmoothCast was updated. Reload this page to continue.",
