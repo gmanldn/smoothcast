@@ -569,6 +569,30 @@ def test_receiver_port_refuses_delayed_stop_after_external_generation_change(age
         inspector.close()
 
 
+def test_receiver_port_does_not_adopt_replacement_agent_instance(agent):
+    from cast_agent_client import AgentUnavailable, observe_sessions, session_command
+    from cast_agent_port import AgentReceiverPort
+
+    observed = observe_sessions(agent.socket)
+    sid = session_command("open", {"receiver": "fake:replace", "op_id": "replace-open"},
+                          expected_agent=observed["agent"], path=agent.socket)["session"]
+    port = AgentReceiverPort(observe_sessions(agent.socket), sid, path=agent.socket)
+    assert port.load("/media/before.mkv")
+    agent.proc.kill()
+    agent.proc.wait(5)
+    agent.socket.unlink(missing_ok=True)
+    agent.proc = agent.spawn()
+    assert _wait(agent.socket.is_socket)
+    # A new agent instance may reuse the socket path and even a session id;
+    # the old binding must freeze rather than adopt it.
+    assert not port.pause() and port.uncertain
+    assert not port.resume()
+    fresh = observe_sessions(agent.socket)
+    assert all(row["generation"] == 0 for row in fresh["sessions"])
+    with pytest.raises(AgentUnavailable):
+        AgentReceiverPort(fresh, sid, path=agent.socket)
+
+
 def test_cast_worker_reservation_survives_abrupt_process_exit(tmp_path):
     import media_worker_reservation as reservations
 
