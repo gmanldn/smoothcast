@@ -115,6 +115,19 @@ repeat.remove();
 renderRoomTransfers({room_transfers:[]});flush();
 assert.equal(queue.children.length,1);assert.equal(queue.children[0],empty);
 assert.equal(empty.hidden,false);
+
+queueLinkJobs=[{id:"torrent",kind:"magnet",title:"Public fixture",stage:"downloading",received:50,total:100,
+  catalogue_size:100,search_seeds:0,search_seeds_at:123,playable:20,tail_ready:true}];paintIncoming();
+let torrent=queue.children.find(row=>row.dataset.incomingId==="jtorrent");
+const facts=()=>Object.fromEntries(torrent.children[3].children[0].children.map(cell=>cell.children.map(n=>n.textContent)));
+assert.equal(facts()["Verified prefix"],"20 B");
+assert.equal(facts()["Verified tail window"],"Present");
+assert.equal(facts()["Seeds at search"],"0 (tracker observation; not live)");
+assert.equal(facts()["Early playback"],"Not available yet");
+queueLinkJobs[0]={...queueLinkJobs[0],playable:0,tail_ready:false,search_seeds:null,stage:"failed"};paintIncoming();
+assert.equal(facts()["Verified prefix"],"Not reported");
+assert.equal(facts()["Verified tail window"],"Not established");
+assert.equal(facts()["Seeds at search"],"Unknown");
 """
     subprocess.run(["node", "-"], input=harness + renderer + checks,
                    check=True, text=True, timeout=30)
