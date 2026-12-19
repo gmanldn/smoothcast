@@ -192,6 +192,11 @@ STYLE = r"""<style>
 #audioPanel .audio-eq-band{flex-wrap:nowrap}
 @media (max-width:620px){#audioPanel .audio-eq-band{flex-wrap:wrap}}
 #audioPanel .audio-eq-band .audio-eq-band-label{font-weight:650;font-variant-numeric:tabular-nums}
+#audioPanel .audio-power{min-width:44px;min-height:44px;border-radius:var(--sc-radius-pill);border:1px solid var(--line);font-weight:700}
+#audioPanel .audio-power[aria-pressed=true]{border-color:var(--entry-outline);color:var(--entry-outline);box-shadow:0 0 .5rem color-mix(in srgb,var(--entry-outline) 45%,transparent)}
+#audioPanel .audio-dynamics-track span{transition:height 40ms linear}
+#audioPanel .audio-dynamics-track span[data-motion=fall]{transition:height 420ms cubic-bezier(.2,.6,.4,1)}
+@media(prefers-reduced-motion:reduce){#audioPanel .audio-dynamics-track span{transition:none!important}}
 </style>"""
 
 # Cards, in reading order: (heading id, heading, one-line purpose, keys). A key the
@@ -514,7 +519,10 @@ def _cards(settings: bool = False) -> str:
             continue
         extra = ""
         if heading == "audioToneHeading":
-            extra = (f'<button id="audioToneReset" type="button" class="secondary" disabled '
+            tip = "Switch the whole equaliser on or off. Off passes sound through unchanged; bands keep their settings."
+            extra = (f'<button id="audioEqPower" type="button" class="audio-power" aria-pressed="false" disabled '
+                     f'title="{tip}" data-tip="{tip}">EQ</button>'
+                     f'<button id="audioToneReset" type="button" class="secondary" disabled '
                      f'data-audio-reset="{" ".join("audioSetting-" + key for key in TONE_FADERS if key in keys)}" '
                      'title="Set bass, mid, top and trim back to 0 dB">Reset to 0</button>')
         graph = ((_eq_plot() + '<details class="audio-legacy-tone"><summary>Three-band tone graph (legacy)</summary>' + _tone_graph() + "</details>") if heading == "audioToneHeading" else
@@ -713,6 +721,13 @@ SCRIPT = r"""<script>
       flag(range,"disabled",box.disabled||!open);
       if(rotary)rotary.paint();
     }
+    const power=get("audioEqPower"),bypassBox=get("audioSetting-eq_bypass");
+    if(power){
+      const on=!!bypassBox&&!bypassBox.checked;
+      flag(power,"disabled",!bypassBox||bypassBox.disabled||!open);
+      if(power.getAttribute("aria-pressed")!==String(on))power.setAttribute("aria-pressed",String(on));
+      text(power,on?"EQ on":"EQ off");
+    }
     for(const node of panel.querySelectorAll("[data-tip]")){
       const base=node.dataset.tip,want=node.disabled?base+" Unavailable now: "+(open?"no live stream or source yet.":"only the SmoothCast computer can change this."):base;
       if(node.title!==want)node.title=want;
@@ -882,6 +897,10 @@ SCRIPT = r"""<script>
     text(readout,label);
   }
   for(const id of ["audioSetting-eq_preset","audioSetting-eq_bypass"])get(id)?.addEventListener("change",syncEq);
+  get("audioEqPower")?.addEventListener("click",()=>{
+    const box=get("audioSetting-eq_bypass");
+    if(box&&!box.disabled){box.checked=!box.checked;fire(box,"change")}
+  });
   // Per-band numeric editor: fixed rows filled from the saved preset or custom bands; an edit saves
   // the whole curve through the eq_bands mirror (the host then selects Custom). Nothing is requested here.
   const eqEditor=get("audioEqEditor"),EQ_FIELDS=["freq","gain","q"];
@@ -1280,7 +1299,10 @@ SCRIPT = r"""<script>
     for(const [id,key] of [["InL","in_l"],["InR","in_r"],["OutL","out_l"],["OutR","out_r"]]){
       const value=dynamics?Math.max(0,Math.min(100,(dynamics[key]-dynamics.floor)/-dynamics.floor*100)):0;
       const node=get("audioDyn"+id),percent=value+"%";
-      if(node.style.getPropertyValue("--level")!==percent)node.style.setProperty("--level",percent);
+      if(node.style.getPropertyValue("--level")!==percent){
+        node.dataset.motion=value<(parseFloat(node.style.getPropertyValue("--level"))||0)?"fall":"rise";
+        node.style.setProperty("--level",percent);
+      }
     }
     dial.toggleAttribute("hidden",!dynamics);
     const reduction=dynamics?dynamics.reduction:null,needle=get("audioDynReductionNeedle");
