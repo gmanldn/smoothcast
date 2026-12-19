@@ -583,6 +583,22 @@ HOST_CONTROLS: dict[str, HostControl] = {
     },
 }
 
+# First step of splitting the mixed /api/settings route (#7615): keys that stay
+# host-only because they change machine reach, trust, updates or the room's own
+# admission. Every other catalogue key is a shared media/appearance control that
+# a later guest-readable route may expose; tests keep this list exhaustive.
+HOST_ADMIN_KEYS: frozenset[str] = frozenset({
+    "portal_port", "hls_port", "house_pin_enabled", "portal_screens",
+    "portal_link_youtube", "portal_link_magnet",
+    "mesh_remote_acquisition", "mesh_accept_acquisition", "mesh_cache_gb",
+    "cache_cap_mb", "auto_shutdown", "lower_ffmpeg_priority",
+    "update_channel", "check_release_updates", "release_check_verify",
+    "auto_update_installed", "external_duration_lookup",
+    "external_title_duration_lookup",
+})
+SHARED_MEDIA_KEYS: frozenset[str] = frozenset(HOST_CONTROLS) - HOST_ADMIN_KEYS
+
+
 # Desktop Preferences that cannot cross the browser boundary because they name a
 # host filesystem path or are runtime state. Each stays reachable on the
 # computer; the browser still lists every one of them read-only via
