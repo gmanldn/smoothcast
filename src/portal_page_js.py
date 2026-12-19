@@ -3904,8 +3904,12 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
   // updates seed counts in place (focus, collapse and filter survive) instead of re-rendering.
   const rows=new Map(),groupItems=new Map();let shownQuery="",shownSession="",searchNote="";
   const seasonItems=new Map(),seasonOpen={};  // #8070 season sections; declared with the other row maps
-  function forget(){rows.clear();groupItems.clear();seasonItems.clear();shownQuery="";shownSession="";staleNote="";searchNote="";out.replaceChildren()}
+  let kindOverride="",kindSession="",kindBox=null,kindChip=null,kindMenu=null;
+  function closeKindMenu(refocus){if(!kindMenu||!kindChip)return;kindMenu.hidden=true;kindChip.setAttribute("aria-expanded","false");if(refocus)kindChip.focus()}
+  function syncKindSession(session){if(kindSession!==session){kindSession=session;kindOverride="";if(kindBox)kindBox.hidden=true;closeKindMenu(false)}}
+  function forget(){rows.clear();groupItems.clear();seasonItems.clear();shownQuery="";shownSession="";staleNote="";searchNote="";out.replaceChildren();if(kindBox)kindBox.hidden=true;closeKindMenu(false)}
   function invalidate(event){
+    syncKindSession(csrf);
     generation++;pending=null;searchNote="";
     // Re-submitting the shown query is a refresh, not a new result set.
     // Keep its controls (including acquisition request IDs) until fresh
@@ -3915,6 +3919,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
   }
   function request(){
     const q=input.value.trim(),session=csrf;
+    syncKindSession(session);
     if(!session){invalidate();return}
     const current=++generation;
     pending=null;searchNote="";
@@ -3931,7 +3936,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       return;
     }
     if(q.length<3){panel.hidden=false;status.textContent="Enter at least three characters.";input.focus();return}
-    pending={q,session,generation:current};
+    pending={q,session,generation:current,kind:kindOverride};
     panel.hidden=false;
     searchNote=busy?"Waiting for the previous search…":"Searching open torrents…";
     applyKind();
@@ -4054,6 +4059,42 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       .filter(([id])=>unavailable.includes(id)).map(([,name])=>name);
     return names.length?"Incomplete search: "+names.join(" and ")+" unavailable. Other sources may have more results.":"";
   }
+  // #8070: identified-kind chip + change menu; the override lives in page memory only (session).
+  const kindNames={show:"TV show",film:"Film",music:"Music",book:"Book",unknown:"Not sure"};
+  function mountKindChip(){
+  kindBox=document.createElement("div");kindChip=document.createElement("button");kindMenu=document.createElement("div");
+  kindBox.className="find-kind";kindBox.hidden=true;
+  kindChip.type="button";kindChip.className="tiny secondary find-kind-chip";kindChip.setAttribute("aria-haspopup","true");kindChip.setAttribute("aria-expanded","false");
+  kindMenu.className="find-kind-menu";kindMenu.hidden=true;kindMenu.setAttribute("role","group");kindMenu.setAttribute("aria-label","Change what this search is for");
+  for(const [value,name] of [["","Detect automatically"],["show","TV show"],["film","Film"],["music","Music"],["book","Book"]]){
+    const item=document.createElement("button");item.type="button";item.className="tiny secondary";item.dataset.kind=value;item.textContent=name;
+    item.addEventListener("click",()=>{kindOverride=value;closeKindMenu(true);if(input.value.trim())request()});
+    kindMenu.append(item);
+  }
+  kindChip.addEventListener("click",()=>{
+    const open=kindMenu.hidden;kindMenu.hidden=!open;kindChip.setAttribute("aria-expanded",String(open));
+    if(open)(kindMenu.querySelector("[aria-pressed=true]")||kindMenu.firstElementChild).focus();
+  });
+  kindBox.addEventListener("keydown",event=>{
+    if(event.key==="Escape"&&!kindMenu.hidden){event.preventDefault();closeKindMenu(true);return}
+    if((event.key==="ArrowDown"||event.key==="ArrowUp")&&!kindMenu.hidden){
+      const items=[...kindMenu.children],at=items.indexOf(document.activeElement);
+      if(at<0)return;event.preventDefault();items[(at+(event.key==="ArrowDown"?1:items.length-1))%items.length].focus();
+    }
+  });
+  kindBox.append(kindChip,kindMenu);status.after(kindBox);
+  }
+  if(typeof document!=="undefined"&&status&&typeof status.after==="function")mountKindChip();
+  function showKind(classification){
+    if(!kindBox)return;
+    const c=classification&&typeof classification==="object"?classification:null;
+    if(!c){kindBox.hidden=true;return}
+    const key=Object.prototype.hasOwnProperty.call(kindNames,c.kind)?c.kind:"unknown",name=kindNames[key];
+    kindChip.textContent=name;kindChip.title=typeof c.reason==="string"?c.reason:"";
+    kindChip.setAttribute("aria-label","Identified as "+name+(kindOverride?" (set by you)":"")+". Change kind.");
+    for(const item of kindMenu.children)item.setAttribute("aria-pressed",String(item.dataset.kind===kindOverride));
+    kindBox.hidden=false;
+  }
   async function drain(){
     if(busy||!pending)return;
     const job=pending;pending=null;busy=true;
@@ -4062,13 +4103,14 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       if(!current())return;
       searchNote="Searching trusted open-media sources…";
       applyKind();
-      const response=await post("/api/search/magnets",{q:job.q});
+      const response=await post("/api/search/magnets",job.kind?{q:job.q,kind:job.kind}:{q:job.q});
       if(!current())return;
       const seedRank=r=>Number.isSafeInteger(r.seeders)&&r.seeders>=0&&r.seeders_observed_at?r.seeders:-1;
       const results=(Array.isArray(response.results)?response.results.slice(0,8):[]).map((r,i)=>[r,i]).sort((a,b)=>(a[0]&&b[0]?seedRank(b[0])-seedRank(a[0]):0)||a[1]-b[1]).map(x=>x[0]);
       const active=document.activeElement,hadFocus=Boolean(active&&out.contains(active));
       if(job.q!==shownQuery||job.session!==shownSession)forget();
       shownQuery=job.q;shownSession=job.session;
+      showKind(response.classification);
       const groups={book:[],film:[],music:[],show:[],other:[]},seen=new Set();
       for(const result of results){
         if(!result||typeof result.id!=="string"||!/^[a-f0-9]{40}$/.test(result.id)||seen.has(result.id))continue;
