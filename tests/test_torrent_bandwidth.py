@@ -65,3 +65,13 @@ def test_prefetch_throttled_on_low_buffer_and_paused_wins():
 def test_slow_connection_prefetch_keeps_warm_floor():
     d = run(60, throughput_bps=500_000, prefetch_consent=True, prefetch_budget_bytes=10)
     assert d["nx"].limit_bps == tb.WARM_FLOOR_BPS
+
+
+def test_telemetry_exposes_rate_buffer_priority_reason():
+    jobs = [tb.Job("b", "background"), tb.Job("p", "playing")]
+    snap = tb.telemetry(tb.arbitrate(jobs, throughput_bps=1_000_000, buffer_s=5.04,
+                                     playback_bps=100_000),
+                        throughput_bps=1_000_000, buffer_s=5.04)
+    assert snap["throughput_bps"] == 1_000_000 and snap["buffer_s"] == 5.0
+    assert [(j["job_id"], j["priority"], j["reason"]) for j in snap["jobs"]] == [
+        ("p", 0, "playback"), ("b", 2, "buffer-low")]
