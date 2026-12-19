@@ -389,6 +389,9 @@ body:has(#dashboard:not([hidden])) .invite{max-width:none}
 .tracker-url{min-width:0;overflow-wrap:anywhere;flex:1 1 180px;font-family:ui-monospace,monospace}
 .tracker-row-actions{display:flex;gap:var(--sc-space-xs);flex-wrap:wrap}
 .tracker-row-actions button{min-height:32px}
+#magnetSettingsPanel fieldset.host-setting{display:block;min-width:0;margin:0;padding:0;border:0;border-top:1px solid var(--line)}
+#magnetSettingsPanel fieldset.host-setting>legend{float:left;width:100%;padding:6px 0 4px;font-size:.88rem;font-weight:650}
+#magnetSettingsPanel fieldset.host-setting>legend+*{clear:both}
 .tracker-manager details{min-width:0}
 .tracker-manager details>summary{cursor:pointer;padding:6px 0}
 #magnetManagedRows{max-height:320px;overflow:auto;overscroll-behavior:contain}
