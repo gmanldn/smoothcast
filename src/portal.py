@@ -2977,11 +2977,12 @@ __SC_PAGE_CSS__
   // so the splash, meters and playhead are calm even when the OS does not ask.
   // Guarded: storage can throw (private mode) and the attribute is optional.
   try{if(root.setAttribute&&localStorage.getItem("sc_reduce_motion")==="1")root.setAttribute("data-sc-reduce-motion","1")}catch(_){}
-  let pending=false,noticeTimer=null,recoveryTimer=null,fadeTimer=null,tickTimer=null,updateAt=0,routed=false,quiet=false;
+  let pending=false,noticeTimer=null,recoveryTimer=null,fadeTimer=null,tickTimer=null,revealTimer=null,updateAt=0,routed=false,quiet=false;
+  const UPDATE_SPLASH_GRACE_MS=350;
   // #6927: a silent build roll keeps the splash hidden; a slow load still shows it.
   try{quiet=sessionStorage.getItem("sc_silent_roll")==="1";sessionStorage.removeItem("sc_silent_roll")}catch(_){}
   const node=id=>document.getElementById(id);
-  const clear=()=>{clearTimeout(noticeTimer);clearTimeout(recoveryTimer);clearTimeout(fadeTimer);clearTimeout(tickTimer);tickTimer=null;updateAt=0};
+  const clear=()=>{clearTimeout(noticeTimer);clearTimeout(recoveryTimer);clearTimeout(fadeTimer);clearTimeout(tickTimer);clearTimeout(revealTimer);tickTimer=null;updateAt=0};
   function paint(){
     const splash=node("scBoot");
     if(splash){splash.hidden=quiet;splash.classList.remove("sc-boot-fade");splash.classList.remove("sc-boot-late")}
@@ -2996,7 +2997,15 @@ __SC_PAGE_CSS__
   window.scBootQuiet=()=>quiet;
   window.scBootShow=()=>{
     if(pending)return;
+    // The readiness barrier is only for a document without a usable surface.
+    // A live room or an explicit sign-in must not be covered by background work.
+    if(routed&&(node("dashboard")?.hidden===false||node("login")?.hidden===false))return;
     pending=true;clear();root.classList.add("sc-boot");paint();
+    if(quiet)revealTimer=setTimeout(()=>{
+      if(!pending)return;
+      quiet=false;
+      const splash=node("scBoot");if(splash)splash.hidden=false;
+    },UPDATE_SPLASH_GRACE_MS);
     noticeTimer=setTimeout(()=>{
       if(!pending||tickTimer)return;
       const hint=node("scBootHint");
@@ -3024,7 +3033,7 @@ __SC_PAGE_CSS__
   }
   window.scBootUpdate=()=>{
     if(!pending)window.scBootShow();
-    if(tickTimer)return;
+    if(!pending||tickTimer)return;
     updateAt=Date.now();clearTimeout(noticeTimer);
     const state=node("scBootState");if(state)state.textContent="Applying an update";
     paintUpdate();
@@ -3039,7 +3048,7 @@ __SC_PAGE_CSS__
     }
     root.classList.remove("sc-boot");
     const splash=node("scBoot");
-    if(!splash)return;
+    if(!splash||splash.hidden)return;
     if(root.hasAttribute?.("data-sc-reduce-motion")||(typeof matchMedia==="function"&&matchMedia("(prefers-reduced-motion: reduce)").matches)){splash.hidden=true;return}
     splash.classList.add("sc-boot-fade");
     fadeTimer=setTimeout(()=>{if(!pending)splash.hidden=true},150);

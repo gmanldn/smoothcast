@@ -57,7 +57,7 @@ def test_refresh_reveals_hydrated_queue_once_and_keeps_route():
                     };
                     if (document.getElementById("scBoot")) {
                       window.refreshFrames.push({
-                        splash: document.documentElement.classList.contains("sc-boot"),
+                        splash: visible("scBoot") && document.documentElement.classList.contains("sc-boot"),
                         login: visible("login"),
                         room: visible("dashboard"),
                         route: location.hash,
@@ -79,6 +79,8 @@ def test_refresh_reveals_hydrated_queue_once_and_keeps_route():
                     route.continue_()
 
                 page.route("**/api/status", delay_first_status)
+                # Slow update reloads still show the splash after the grace period.
+                page.evaluate('sessionStorage.setItem("sc_silent_roll","1")')
                 page.reload(wait_until="domcontentloaded")
                 page.locator("#queue .queue-item").first.wait_for(timeout=15000)
                 page.locator("#scBoot").wait_for(state="hidden", timeout=15000)
@@ -104,6 +106,21 @@ def test_refresh_reveals_hydrated_queue_once_and_keeps_route():
                 page.locator("#homePanel").wait_for()
                 page.locator('nav a[href="#queuePanel"]').click()
                 page.locator("#queuePanel").wait_for()
+                assert not page.locator("#scBoot").is_visible()
+                # Long-hidden tab recovery must preserve the already rendered Queue.
+                page.evaluate("""() => {
+                    lastRoomStatusAt = Date.now() - 120000;
+                    window.__lateSplashCalls = 0;
+                    const show = window.scBootShow;
+                    window.scBootShow = (...args) => {
+                        window.__lateSplashCalls++;
+                        return show(...args);
+                    };
+                    document.dispatchEvent(new Event("visibilitychange"));
+                }""")
+                page.wait_for_function("() => lastRoomStatusAt > Date.now() - 10000")
+                assert page.evaluate("window.__lateSplashCalls") == 0
+                assert page.locator("#queuePanel").is_visible()
                 assert not page.locator("#scBoot").is_visible()
                 assert not errors, errors
             finally:
