@@ -43,6 +43,7 @@ import time
 
 import cast_agent_protocol as proto
 from cast_real_worker import RealWorker, create_worker
+from cast_owner_auth import is_profile_core_owner
 import ipc_platform
 import local_api_transport
 from local_api_transport import AlreadyRunning, peer_uid
@@ -643,6 +644,7 @@ class AgentServer(local_api_transport.LocalApiServer):
             if token is None or not hmac.compare_digest(token, self._token.encode("ascii")):
                 return
         authed = False
+        owner = None
         while not self._stop.is_set():
             raw = lines.read()
             if raw is None:
@@ -670,6 +672,13 @@ class AgentServer(local_api_transport.LocalApiServer):
                 if not _authorised(conn, args):
                     self._send(conn, proto.error("unauthorized", "Unknown client.", rid))
                     return
+                if self.agent.real_worker is not None:
+                    pid = _peer_pid(conn)
+                    if (pid is None or pid != args["client_pid"]
+                            or not is_profile_core_owner(pid, args["client_start"])):
+                        self._send(conn, proto.error("unauthorized", "Profile core ownership unverified.", rid))
+                        return
+                    owner = (pid, args["client_start"])
                 authed = True
                 with self.agent.lock:
                     hello = self.agent.hello_result()
@@ -678,6 +687,13 @@ class AgentServer(local_api_transport.LocalApiServer):
             if not authed:
                 self._send(conn, proto.error("unauthorized", "Send hello first.", rid))
                 return
+            if self.agent.real_worker is not None:
+                if owner is None or not is_profile_core_owner(*owner):
+                    self._send(conn, proto.error("unauthorized", "Profile core ownership changed.", rid))
+                    return
+                if cmd == "subscribe":
+                    self._send(conn, proto.error("busy", "Use bounded event replay on real worker.", rid))
+                    return
             if cmd == "subscribe":
                 self._subscribe(conn, args.get("since"), rid)
                 return

@@ -147,10 +147,11 @@ def test_real_worker_launch_refuses_unconsented_or_test_lan(monkeypatch):
         create_worker(TARGET, "192.0.2.1:8009")
 
 
-@pytest.mark.skipif(os.name == "nt", reason="native Windows IPC remains unverified")
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="real IPC owner proof is Linux-only")
 def test_real_worker_private_ipc_survives_controller_reattach():
-    from test_cast_agent import Agent as Sandbox, _wait
-    from cast_agent_client import observe_sessions, session_command
+    from test_cast_agent import Agent as Sandbox, _wait, _connect
+    from cast_agent_client import observe_sessions, session_command, AgentCommandRefused
+    import ipc_platform
 
     sandbox = Sandbox()
     media = sandbox.root / "film.mp4"
@@ -162,10 +163,20 @@ def test_real_worker_private_ipc_survives_controller_reattach():
               "from cast_agent import Agent, AgentServer; from cast_real_worker import RealWorker; "
               "s = AgentServer(sys.argv[1], Agent(real_worker=RealWorker(Port(), TARGET))); "
               "s.start(); threading.Event().wait(60)")
+    locks = []
     try:
         sandbox.proc = subprocess.Popen([sys.executable, "-c", script, str(sandbox.socket)],
                                         cwd=root, env=env)
         assert _wait(sandbox.socket.is_socket)
+        with pytest.raises(AgentCommandRefused):
+            observe_sessions(sandbox.socket)
+        import owner_arbitration
+        for lock in (owner_arbitration.owner_lock_path(Path(env["XDG_CONFIG_HOME"]) / "cast-control"),
+                     owner_arbitration.core_lock_path(owner_arbitration.socket_path(env))):
+            lock.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            fd = ipc_platform.acquire_lock(lock)
+            assert fd is not None
+            locks.append(fd)
         first = observe_sessions(sandbox.socket)
         sid = first["sessions"][0]["session"]
         receipt = session_command("load", {"session": sid, "op_id": "load",
@@ -178,7 +189,35 @@ def test_real_worker_private_ipc_survives_controller_reattach():
         assert session_command("pause", {"session": sid, "op_id": "pause",
                                "expected_generation": 1}, expected_agent=second["agent"],
                                path=sandbox.socket)["state"] == "paused"
+        # A second connection from a different same-user process must not
+        # inherit the current owner's permission.
+        probe = ("import sys; from cast_agent_client import observe_sessions, AgentCommandRefused; "
+                 "\ntry: observe_sessions(sys.argv[1])\n"
+                 "except AgentCommandRefused: sys.exit(0)\n"
+                 "sys.exit(1)")
+        other = subprocess.run([sys.executable, "-c", probe, str(sandbox.socket)],
+                               cwd=root, env=env, capture_output=True, timeout=10)
+        assert other.returncode == 0, other.stderr
+        persistent = _connect(sandbox)
+        try:
+            ipc_platform.release_lock(locks.pop())
+            reply = persistent.call("stop", {"session": sid, "expected_generation": 1,
+                                             "send_stop": True})
+            assert not reply["ok"] and reply["error"]["code"] == "unauthorized"
+            with pytest.raises(AgentCommandRefused):
+                observe_sessions(sandbox.socket)
+            core_lock = owner_arbitration.core_lock_path(owner_arbitration.socket_path(env))
+            fd = ipc_platform.acquire_lock(core_lock)
+            assert fd is not None
+            locks.append(fd)
+            resumed = observe_sessions(sandbox.socket)
+            assert resumed["sessions"][0]["state"] == "paused"
+            assert resumed["sessions"][0]["generation"] == 1
+        finally:
+            persistent.close()
     finally:
+        for fd in locks:
+            ipc_platform.release_lock(fd)
         sandbox.close()
 
 def test_real_worker_new_generation_never_inherits_old_position_or_duration(tmp_path, monkeypatch):
