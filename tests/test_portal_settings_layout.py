@@ -46,3 +46,13 @@ def test_host_setting_default_sits_on_the_title_line_not_a_second_row():
     title = row.split("<strong>", 1)[1].split("</strong>", 1)[0]
     assert 'class="setting-default"' in title
     assert "#hostSettingsControls .setting-default{display:inline" in portal_page_css.CSS
+
+
+def test_magnet_settings_rows_are_compact_with_why_tooltips():
+    import portal
+
+    html = portal._page().decode("utf-8")
+    for key in ("Archive", "Webtorrent", "Limit", "Dht", "Harvested"):
+        assert f'aria-describedby="magnet{key}Help"' in html, key
+        assert f'id="magnet{key}Help" class="field-hint setting-tooltip" role="tooltip">Why use it:' in html, key
+    assert "#magnetSettingsPanel .host-setting-grid>.host-setting:has(" in portal_page_css.CSS
