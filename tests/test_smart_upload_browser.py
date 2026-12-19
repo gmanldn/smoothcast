@@ -25,7 +25,11 @@ def test_smart_upload_is_a_visible_media_owned_entry():
     html = portal_pool_panel.panel_html()
     parser = Markup()
     parser.feed(html)
-    assert "hidden" not in parser.ids["smartUploadBox"][1]
+    tag, attrs = parser.ids["smartUploadBox"]
+    assert tag == "details" and "open" not in attrs and "hidden" not in attrs
+    assert parser.ids["smartUploadHeading"][0] == "summary"
+    for ident in ("smartShareOpen", "smartShareImportUrl", "smartShareImport", "smartUploadPause"):
+        assert ident in parser.ids
     tag, attrs = parser.ids["smartUploadFiles"]
     assert tag == "input" and attrs["type"] == "file" and "multiple" in attrs
     assert "hidden" not in attrs
