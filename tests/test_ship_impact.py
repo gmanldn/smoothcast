@@ -187,3 +187,14 @@ def test_ring1_document_guard_cannot_reuse_python_only_key(tmp_path):
     assert cache.hit(guard, idx), "demonstrate the incomplete Python-only key"
     assert si.reuse([guard], root=repo) == ([], [guard], "")
     assert si.record_passes([guard], root=repo) == 0
+
+
+def test_failed_deferral_records_why_it_could_not_be_written(tmp_path, monkeypatch):
+    repo = _repo(tmp_path)
+
+    def boom(*a, **k):
+        raise OSError("ledger locked")
+
+    monkeypatch.setattr(si.bc, "record_deferral", boom)
+    assert si.defer_unverified(["tests/test_leaf.py"], ["src/leaf.py"], root=repo, sha="abc" * 14) is None
+    assert si.LAST_DEFER_ERROR == "OSError: ledger locked"
