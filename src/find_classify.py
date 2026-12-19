@@ -18,7 +18,7 @@ _BOOK = re.compile(r"(?<![a-z0-9])(epub|mobi|azw3?|pdf|ebook|audiobook|paperback
 _MUSIC = re.compile(r"(?<![a-z0-9])(album|discography|flac|mp3|ost|soundtrack|lossless|ep|single)(?![a-z0-9])", re.I)
 _FILM = re.compile(r"(?<![a-z0-9])(bluray|brrip|bdrip|webrip|dvdrip|remux|hdrip)(?![a-z0-9])", re.I)
 _KIND_OF_CANDIDATE = {"series": "show", "episode": "show", "programme": "show",
-                      "film": "film", "music": "music"}
+                      "film": "film", "music": "music", "book": "book"}
 MIN_LOOKUP_SCORE = 0.9
 
 

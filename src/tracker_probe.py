@@ -76,7 +76,7 @@ def probe_due(fetch, book, *, limit: int = PER_RUN) -> int:
 
 
 def seeders(fetch, trackers, infohash_hex: str, *, tries: int = 2) -> int | None:
-    """Seeders for one torrent from the first of ``trackers`` that answers a scrape; None if none did."""
+    """First positive scrape; retain explicit zero only if no positive reply within budget."""
     try:
         infohash = bytes.fromhex(infohash_hex)
     except ValueError:
@@ -84,6 +84,7 @@ def seeders(fetch, trackers, infohash_hex: str, *, tries: int = 2) -> int | None
     if len(infohash) != 20:
         return None
     asked = 0
+    zero_seen = False
     for url in trackers:
         target = scrape_url(url, infohash)
         if target is None:
@@ -95,7 +96,9 @@ def seeders(fetch, trackers, infohash_hex: str, *, tries: int = 2) -> int | None
             raw = None
         count = parse_scrape(raw, infohash, seeds_only=True) if isinstance(raw, bytes) else None
         if count is not None:
-            return count
+            if count > 0:
+                return count
+            zero_seen = True
         if asked >= tries:
             break
-    return None
+    return 0 if zero_seen else None

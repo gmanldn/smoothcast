@@ -117,3 +117,18 @@ def test_cache_lookup_is_exact_expiring_and_defensive():
     assert cache.lookup("a" * 39) is None
     now[0] = 60
     assert cache.lookup("a" * 40) is None
+
+
+def test_explicit_zero_does_not_hide_positive_second_tracker():
+    infohash = hashlib.sha1(b"public fixture").digest()
+    trackers = ["https://first.example.org/announce", "https://second.example.org/announce"]
+    asked = []
+
+    def fetch(url, limit):
+        asked.append(url)
+        return _scrape(infohash, 0 if "first" in url else 19)
+
+    assert tp.seeders(fetch, trackers, infohash.hex()) == 19
+    assert len(asked) == 2
+    assert tp.seeders(fetch, trackers, infohash.hex(), tries=1) == 0
+    assert tp.seeders(lambda url, limit: _scrape(infohash, 0), trackers, infohash.hex()) == 0

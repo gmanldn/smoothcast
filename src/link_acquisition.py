@@ -1355,8 +1355,8 @@ class CommandProvider:
     def _measure_seeds(self, rows: list[dict], policy: dict, cancelled) -> None:
         """Scrape each result on the best proven trackers, then sort by measured seeders (stable)."""
         book = tracker_book.Book()
-        ranked = book.ordered(policy["trackers"], limit=6, schemes=("http", "https")) if book.enabled() \
-            else [u for u in policy["trackers"] if u.startswith("http")][:6]
+        ranked = book.ordered(policy["trackers"], limit=6, schemes=("https",)) if book.enabled() \
+            else [u for u in policy["trackers"] if u.startswith("https://")][:6]
         if not ranked or not rows:
             return
         launcher, curl = self.launcher, str(self.archive_curl)
