@@ -860,7 +860,6 @@ skip_empty = true
 python_version = "3.10"
 mypy_path = "src"
 files = [
-    "prefetch_scheduler",
     "src/a11y_audit.py",
     "src/ab_repeat.py",
     "src/ab_repeat_marks.py",
@@ -1169,6 +1168,7 @@ files = [
     "src/portal_upload_recovery.py",
     "src/portal_upload_sidecar.py",
     "src/position_tracker.py",
+    "src/prefetch_scheduler.py",
     "src/preflight.py",
     "src/presence.py",
     "src/preview_state.py",
