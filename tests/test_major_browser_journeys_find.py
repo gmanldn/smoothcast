@@ -344,3 +344,38 @@ def test_failed_refresh_marks_kept_counts_as_old_and_a_filter_never_hides_it(sea
             ann.assert_clean()
     finally:
         room.close()
+
+
+@pytest.mark.parametrize("viewport", [(1440, 900), (320, 640)])
+def test_magnet_group_rows_are_full_width_bars(viewport):
+    room = Room([])
+    provider = SlowFixtureProvider()
+    room.server.link_readiness_provider = provider
+    room.server.library_search_stream = lambda text, limit: iter(
+        [("results", {"groups": [], "pending_origins": []}), ("done", {})])
+    try:
+        with chromium() as browser:
+            ann = Guest(browser, room, "Ann", viewport)
+            ann.open("findPanel")
+            page = ann.page
+            page.locator("#findInput").fill("sherlock holmes")
+            provider.hold = True
+            page.locator("#magnetSearch").click()
+            page.locator("#magnetSearchStatus").filter(
+                has_text="Searching SmoothCast’s known sources").wait_for(timeout=8000)
+            provider.release.set()
+            films = page.locator("#magnetResults ul[aria-label='Films']")
+            rows = films.locator(".queue-item")
+            rows.last.wait_for()
+            assert rows.count() == 3
+            boxes = [row.bounding_box() for row in rows.all()]
+            width = films.bounding_box()["width"]
+            assert all(box["width"] >= width - 2 for box in boxes)
+            assert all(a["y"] + a["height"] <= b["y"] + 1 for a, b in zip(boxes, boxes[1:]))
+            if viewport[0] > 520:
+                assert all(box["height"] < 120 for box in boxes)
+            assert room.app.queue == []
+            ann.assert_clean()
+    finally:
+        provider.release.set()
+        room.close()
