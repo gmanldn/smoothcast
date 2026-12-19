@@ -113,6 +113,7 @@ py-modules = [
     "cast_portal",
     "cast_portal_queue",
     "cast_queue",
+    "cast_real_worker",
     "cast_receiver_audio",
     "cast_receiver_external",
     "cast_receiver_port",

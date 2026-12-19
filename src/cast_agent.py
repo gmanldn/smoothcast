@@ -1,10 +1,10 @@
-"""Isolated cast agent process, slice 2: fake receivers only, behind a flag (#3989, #4038).
+"""Isolated cast agent process, fake default and explicit experimental real worker (#8288).
 
 Design: ``docs/CAST_AGENT.md`` sections 2-5; wire contract: ``cast_agent_protocol``.
 Not launched by anything yet: ``python -m cast_agent`` refuses to serve unless
 ``SMOOTHCAST_CAST_AGENT=1``. This slice drives only the in-process ``FakeReceiver``
-(receiver spec ``fake:<name>``); real Cast/DLNA ports arrive in slices 3 and 6, daemon
-wiring and launch in slice 4.
+(receiver spec ``fake:<name>``) by default. Experimental real Cast worker uses a
+separate explicit flag, a durable reservation and isolated HLS state; no production wiring.
 
 Transport: ``local_api_transport.LocalApiServer`` (private 0700 dir, 0600 socket,
 ``<socket>.lock`` singleton, peer-uid check, Windows token line) with only the
@@ -42,6 +42,7 @@ import threading
 import time
 
 import cast_agent_protocol as proto
+from cast_real_worker import RealWorker, create_worker
 import ipc_platform
 import local_api_transport
 from local_api_transport import AlreadyRunning, peer_uid
@@ -201,7 +202,9 @@ class Subscriber:
 class Agent:
     """Session state and command semantics; every method is called under ``lock``."""
 
-    def __init__(self, *, journal: Journal | None = None, clock=time.monotonic) -> None:
+    def __init__(self, *, journal: Journal | None = None, clock=time.monotonic,
+                 real_worker: RealWorker | None = None) -> None:
+        self.real_worker = real_worker
         self.lock = threading.RLock()
         self.clock = clock
         self.started_at = time.time()
@@ -251,6 +254,8 @@ class Agent:
     # -- snapshots -------------------------------------------------------------------
 
     def live_count(self) -> int:
+        if self.real_worker is not None:
+            return 1  # until actual continuity and idle retirement are qualified
         return sum(1 for s in self.sessions.values() if s.state in LIVE)
 
     def snapshot(self, s: Session, *, detail: bool = False) -> dict:
@@ -278,6 +283,8 @@ class Agent:
 
     def handle(self, cmd: str, args: dict) -> dict:
         """Reply envelope body: ``{"ok": True, "result": ...}`` or ``{"ok": False, "error"}``."""
+        if self.real_worker is not None:
+            return self.real_worker.handle(self, cmd, args)
         with self.lock:
             op_id = args.get("op_id") if cmd in proto.MUTATING else None
             try:
@@ -728,13 +735,20 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="cast_agent", description=__doc__.split("\n")[0])
     parser.add_argument("--socket", type=Path, default=None)
     parser.add_argument("--state-dir", type=Path, default=None)
+    parser.add_argument("--real-target", help="experimental: discovered Cast UUID")
+    parser.add_argument("--real-address", help="experimental: explicit IPv4 Cast endpoint")
     opts = parser.parse_args(argv)
     if os.environ.get(FLAG_ENV) != "1":
         print(f"cast_agent: disabled; set {FLAG_ENV}=1 to run it.", file=sys.stderr)
         return EXIT_FLAG_OFF
+    real_worker = None
+    if opts.real_target is not None or opts.real_address is not None:
+        if not (opts.real_target and opts.real_address and opts.socket and opts.state_dir):
+            parser.error("experimental real worker needs target, address, socket and state-dir")
+        real_worker = create_worker(opts.real_target, opts.real_address)
     state = opts.state_dir or (paths.state_dir() / "cast-agent")
     state.mkdir(mode=0o700, parents=True, exist_ok=True)
-    agent = Agent(journal=Journal(state / "cast-agent.journal"))
+    agent = Agent(journal=Journal(state / "cast-agent.journal"), real_worker=real_worker)
     server = AgentServer(opts.socket or default_socket_path(), agent)
     try:
         server.start()

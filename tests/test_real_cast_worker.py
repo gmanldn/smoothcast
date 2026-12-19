@@ -1,0 +1,182 @@
+"""Real worker orchestration against a simulated port, never real hardware."""
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor
+import os
+from pathlib import Path
+import subprocess
+import sys
+import threading
+from types import SimpleNamespace
+
+import pytest
+
+import cast_agent
+from cast_real_worker import RealWorker, create_worker, REAL_FLAG
+
+TARGET = "12345678123442348234123456789abc"
+URL = "http://127.0.0.1:8767/movie-123.m3u8"
+
+
+class Port:
+    def __init__(self):
+        self.calls = []
+        self.info = {}
+        self._session = None
+
+    def _require_reserved_target(self):
+        return None
+
+    def load(self, media, start):
+        self.calls.append("load")
+        self.info = {"content_id": URL, "receiver_session_id": "app",
+                     "media_session_id": 7, "player_state": "PLAYING"}
+        self._session = SimpleNamespace(state=SimpleNamespace(mode="transcode", stream_url=URL),
+                                        receiver_ready_info=dict(self.info))
+        return True
+
+    def external_info(self):
+        return dict(self.info)
+
+    def observe(self, info, active):
+        assert active
+
+    def position(self):
+        return 10.0
+
+    def duration(self):
+        return 120.0
+
+    def pause(self):
+        self.calls.append("pause")
+        self.info["player_state"] = "PAUSED"
+        return True
+
+    def resume(self):
+        self.calls.append("resume")
+        self.info["player_state"] = "PLAYING"
+        return True
+
+    def stop(self):
+        self.calls.append("stop")
+        self.info["player_state"] = "IDLE"
+        return True
+
+
+def call(agent, command, operation, generation, **args):
+    return agent.handle(command, {"session": "s1", "op_id": operation,
+                                   "expected_generation": generation, **args})
+
+
+def test_real_worker_load_controls_and_exact_receipt_replay(tmp_path):
+    file = tmp_path / "film.mp4"
+    file.write_bytes(b"fixture")
+    port = Port()
+    agent = cast_agent.Agent(real_worker=RealWorker(port, TARGET))
+    load = call(agent, "load", "load", 0, media=str(file))
+    assert load["result"] == {"generation": 1, "stream_url": URL}
+    assert call(agent, "load", "load", 0, media=str(file)) == load
+    assert call(agent, "pause", "pause", 1)["result"]["state"] == "paused"
+    assert call(agent, "resume", "resume", 1)["result"]["state"] == "playing"
+    assert not call(agent, "stop", "stale-stop", 0, send_stop=True)["ok"]
+    assert call(agent, "stop", "stop", 1, send_stop=True)["result"]["state"] == "ended"
+    assert port.calls == ["load", "pause", "resume", "stop"]
+
+
+def test_real_worker_rejects_same_url_with_changed_media_session(tmp_path):
+    file = tmp_path / "film.mp4"
+    file.touch()
+    port = Port()
+    agent = cast_agent.Agent(real_worker=RealWorker(port, TARGET))
+    assert call(agent, "load", "load", 0, media=str(file))["ok"]
+    port.info["media_session_id"] = 8
+    assert not call(agent, "stop", "stop", 1, send_stop=True)["ok"]
+    assert not agent.handle("sessions", {})["ok"]
+    assert port.calls == ["load"]
+
+
+def test_real_worker_refuses_unknown_load_outcome_and_does_not_retry(tmp_path, monkeypatch):
+    file = tmp_path / "film.mp4"
+    file.touch()
+    port = Port()
+    monkeypatch.setattr(port, "load", lambda *args: port.calls.append("load") or False)
+    agent = cast_agent.Agent(real_worker=RealWorker(port, TARGET))
+    assert not call(agent, "load", "load", 0, media=str(file))["ok"]
+    assert not call(agent, "load", "retry", 0, media=str(file))["ok"]
+    assert not agent.handle("sessions", {})["ok"]
+    assert port.calls == ["load"]
+
+
+def test_real_worker_load_does_not_hold_agent_owner_lock(tmp_path, monkeypatch):
+    file = tmp_path / "film.mp4"
+    file.touch()
+    port = Port()
+    entered, release = threading.Event(), threading.Event()
+    load = port.load
+
+    def blocked(*args):
+        entered.set()
+        assert release.wait(5)
+        return load(*args)
+
+    monkeypatch.setattr(port, "load", blocked)
+    agent = cast_agent.Agent(real_worker=RealWorker(port, TARGET))
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        pending = pool.submit(call, agent, "load", "load", 0, media=str(file))
+        try:
+            assert entered.wait(2)
+            assert agent.lock.acquire(timeout=1)
+            try:
+                assert agent.hello_result()["generation_fence"]
+            finally:
+                agent.lock.release()
+            assert agent.handle("sessions", {})["error"]["code"] == "busy"
+            assert agent.handle("events_since", {"seq": 0})["ok"]
+        finally:
+            release.set()
+        assert pending.result(timeout=5)["ok"]
+
+
+def test_real_worker_launch_refuses_unconsented_or_test_lan(monkeypatch):
+    monkeypatch.delenv(REAL_FLAG, raising=False)
+    with pytest.raises(PermissionError, match="explicit experimental"):
+        create_worker(TARGET, "192.0.2.1:8009")
+    monkeypatch.setenv(REAL_FLAG, "1")
+    monkeypatch.setenv("SMOOTHCAST_TEST_CONTEXT", "1")
+    with pytest.raises(PermissionError, match="Test context"):
+        create_worker(TARGET, "192.0.2.1:8009")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="native Windows IPC remains unverified")
+def test_real_worker_private_ipc_survives_controller_reattach():
+    from test_cast_agent import Agent as Sandbox, _wait
+    from cast_agent_client import observe_sessions, session_command
+
+    sandbox = Sandbox()
+    media = sandbox.root / "film.mp4"
+    media.touch()
+    env = sandbox.env()
+    root = Path(__file__).resolve().parents[1]
+    env["PYTHONPATH"] = os.pathsep.join((str(root / "src"), str(root / "tests")))
+    script = ("import sys, threading; from test_real_cast_worker import Port, TARGET; "
+              "from cast_agent import Agent, AgentServer; from cast_real_worker import RealWorker; "
+              "s = AgentServer(sys.argv[1], Agent(real_worker=RealWorker(Port(), TARGET))); "
+              "s.start(); threading.Event().wait(60)")
+    try:
+        sandbox.proc = subprocess.Popen([sys.executable, "-c", script, str(sandbox.socket)],
+                                        cwd=root, env=env)
+        assert _wait(sandbox.socket.is_socket)
+        first = observe_sessions(sandbox.socket)
+        sid = first["sessions"][0]["session"]
+        receipt = session_command("load", {"session": sid, "op_id": "load",
+                                  "expected_generation": 0, "media": str(media)},
+                                  expected_agent=first["agent"], path=sandbox.socket)
+        second = observe_sessions(sandbox.socket)
+        assert second["agent"]["agent_pid"] == first["agent"]["agent_pid"]
+        assert second["sessions"][0]["stream_url"] == receipt["stream_url"] == URL
+        assert second["sessions"][0]["generation"] == 1
+        assert session_command("pause", {"session": sid, "op_id": "pause",
+                               "expected_generation": 1}, expected_agent=second["agent"],
+                               path=sandbox.socket)["state"] == "paused"
+    finally:
+        sandbox.close()
