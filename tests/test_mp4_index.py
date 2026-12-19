@@ -89,3 +89,51 @@ def test_discovery_rejects_invalid_or_oversized_boxes_and_bounds_header_work():
 
     assert mi.discover_index(many, (mi.MAX_BOXES + 2) * 8).state == "unusable"
     assert len(calls) == mi.MAX_BOXES
+
+
+def _box(kind, payload):
+    return _header(kind, len(payload) + 8) + payload
+
+
+def _movie_header(version, scale, ticks):
+    import struct
+
+    if version == 0:
+        body = b"\0" * 12 + struct.pack(">II", scale, ticks) + b"\0" * 80
+    else:
+        body = b"\x01" + b"\0" * 19 + struct.pack(">IQ", scale, ticks) + b"\0" * 80
+    return _box(b"mvhd", body)
+
+
+def test_movie_duration_reads_only_headers_not_media_or_track_payload():
+    moov = _box(b"moov", _movie_header(0, 1000, 123456) + _box(b"trak", b"x" * 500))
+    offset = 2_000_000_000
+    calls = []
+
+    def read(pos, size):
+        calls.append((pos, size))
+        if (pos, size) == (0, 8):
+            return _header(b"mdat", offset)
+        if pos >= offset and pos + size <= offset + len(moov):
+            return moov[pos - offset:pos - offset + size]
+        return None
+
+    assert mi.movie_duration(read, offset + len(moov)) == 123.456
+    assert sum(size for _, size in calls) < 100
+    assert all(pos == 0 or pos >= offset for pos, _ in calls)
+
+
+def test_movie_duration_version_one_unknown_fragmented_and_missing():
+    def duration(children):
+        data = _box(b"moov", children)
+        return mi.movie_duration(lambda p, n: data[p:p + n], len(data))
+
+    assert duration(_movie_header(1, 1000, 2**33)) == 2**33 / 1000
+    assert duration(_movie_header(0, 0, 100)) is None
+    assert duration(_movie_header(0, 1000, 2**32 - 1)) is None
+    assert duration(_movie_header(1, 1000, 2**64 - 1)) is None
+    assert duration(_movie_header(0, 1000, 100) + _box(b"mvex", b"")) is None
+    assert duration(_movie_header(0, 1000, 100) * 2) is None
+    assert duration(_movie_header(0, 1000, 100) + b"bad") is None
+    data = _box(b"moov", _movie_header(0, 1000, 100))
+    assert mi.movie_duration(lambda p, n: data[p:p+n] if p < 16 else None, len(data)) is None
