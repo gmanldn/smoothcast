@@ -39,6 +39,7 @@ import magnet_sources
 import magnet_catalogue
 import torrent_frontier
 import mp4_index
+import matroska_index
 import bencode_lite
 import magnet_cache
 import tracker_book
@@ -307,7 +308,7 @@ def inspect_torrent(data: bytes, identity: str) -> TorrentMedia:
         raise LinkError(422, "Torrent metadata is invalid, unsafe or unsupported.") from None
 
 
-def verified_mp4_duration(media: TorrentMedia, read_at, *, budget=32 * 1024**2) -> float | None:
+def verified_container_duration(media: TorrentMedia, read_at, *, budget=32 * 1024**2) -> float | None:
     """Probe only independently hash-verified bytes; bound reads and temporary memory.
 
     Shared pieces extending outside the selected file are not readable here.
@@ -345,7 +346,12 @@ def verified_mp4_duration(media: TorrentMedia, read_at, *, budget=32 * 1024**2) 
             result.extend(cache[piece][lo:hi])
         return bytes(result)
 
-    return mp4_index.movie_duration(verified, media.size)
+    suffix = media.relative.suffix.lower()
+    if suffix in {".mp4", ".m4v", ".mov"}:
+        return mp4_index.movie_duration(verified, media.size)
+    if suffix in {".mkv", ".webm"}:
+        return matroska_index.segment_duration(verified, media.size)
+    return None
 
 
 def _tree_bytes(root: Path) -> int:
@@ -1549,7 +1555,7 @@ class CommandProvider:
                         frontier(*torrent_frontier.read_playable(
                             control, selected.offset, selected.size, TAIL_PROBE_BYTES))
                     if (metadata is None or reported or cancelled() or time.monotonic() < next_probe
-                            or selected.relative.suffix.lower() not in {".mp4", ".m4v", ".mov"}):
+                            or selected.relative.suffix.lower() not in {".mp4", ".m4v", ".mov", ".mkv", ".webm"}):
                         return
                     next_probe = time.monotonic() + 5.0
                     partial = _safe_media(payload, payload / selected.relative)
@@ -1558,7 +1564,7 @@ class CommandProvider:
                             stream.seek(pos)
                             return stream.read(count)
 
-                        seconds = verified_mp4_duration(selected, read_at)
+                        seconds = verified_container_duration(selected, read_at)
                     if seconds is not None and 0 < seconds <= MAX_SECONDS * 48 and not cancelled():
                         metadata(seconds)
                         reported = True
