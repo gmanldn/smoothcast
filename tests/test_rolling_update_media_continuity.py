@@ -119,3 +119,20 @@ def test_changed_candidate_mid_handoff_aborts_and_requires_rollback():
     h = uh.ready(h, evidence(s, 1, "cand-other"), s.now)
     assert h.state == uh.ABORTED and h.rollback_required and h.reason == "candidate_changed"
     assert uh.rollback(uh.rollback(h)).rollback_required is False
+
+
+@pytest.mark.parametrize("field_name,value", [("epoch", 2), ("receiver_owner", "other"),
+                                              ("endpoint", "http://h:2/m"), ("worker", "w2")])
+def test_ownership_change_mid_handoff_aborts_without_touching_stream_then_retries(field_name, value):
+    from dataclasses import replace
+    s = VirtualStream(buffer_s=30.0)
+    h = uh.prepare(uh.Handoff(), evidence(s, 1, "cand-0"), s.now, 10.0)
+    s.tick()
+    h = uh.ready(h, replace(evidence(s, 1, "cand-0"), **{field_name: value}), s.now)
+    assert h.state == uh.ABORTED and h.rollback_required and h.reason == f"{field_name}_changed"
+    assert (s.stops, s.loads, s.gap_ticks) == (0, 0, 0)  # abort never STOPs/LOADs or stalls delivery
+    h = uh.rollback(h)
+    assert not h.rollback_required
+    # the retried update still completes with no delivery gap
+    s2, _ = replay(1, gated=True, start_buffer=30.0, updates=2)
+    assert s2.gap_ticks <= BUDGET_S and s2.stops == 0 and s2.loads == 0
