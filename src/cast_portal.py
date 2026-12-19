@@ -267,6 +267,8 @@ class PortalController:
             name = clean_room_name(payload.get("name"))
             w._rename_portal_room(name)
             return {"name": name}
+        if operation == "settings_shared_read":
+            return portal_host_ops.settings_shared_read(w.cfg)
         if operation in {"settings_read", "settings_update"}:
             current = getattr(w, "_portal", None)
             portal_host_ops.require_host(
