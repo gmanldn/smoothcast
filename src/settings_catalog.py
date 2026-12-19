@@ -950,7 +950,7 @@ def host_controls_html() -> str:
             explanation += " When to change: " + reason
         field_html = (
             f'<label class="host-setting" for="{ident}"><strong>{escape(descriptor["title"])}'
-            f'{advanced}</strong>{control}<span class="setting-default">{escape(default_text)}</span>'
+            f'{advanced} <span class="setting-default">{escape(default_text)}</span></strong>{control}'
             f'<span id="{help_id}" class="field-hint setting-tooltip" role="tooltip">'
             f'{escape(explanation)}</span></label>'
         )
