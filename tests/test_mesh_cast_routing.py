@@ -141,6 +141,25 @@ def test_failed_replication_does_not_replace_or_stop_playback(rig):
     assert len([call for call in rig.calls if call[0] == "LOAD"]) == 1
 
 
+def test_replication_raising_mid_play_leaves_the_playing_peer_source_open(rig):
+    rig.host._portal_queue_action("play_key", rig.payload)
+    rig.loads.pop()()
+    source = rig.port._mesh_source
+    assert source is not None and not source._closed
+
+    def broken_fetch(*args, **kwargs):
+        raise OSError("peer dropped mid-copy")
+
+    rig.mesh.fetch_remote = broken_fetch
+    work, _done, failed = rig.copies.pop()
+    with pytest.raises(OSError):
+        work()
+    failed(OSError("peer dropped mid-copy"))
+    assert rig.port._mesh_source is source and not source._closed
+    assert rig.host.now_playing == rig.path
+    assert source.read(0, 4) == b"xxxx"
+
+
 @pytest.mark.parametrize("suffix,setting", [
     (".avi", None), (".mp4", "music_autogain"), (".mov", "auto_crop"),
     (".mp4", "auto_deinterlace"),

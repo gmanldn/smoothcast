@@ -179,6 +179,10 @@ class GrowingServer(ThreadingHTTPServer):
         self.server_close()
 
 
+# Seconds a stalled read waits once the far-ahead index's guest has stopped serving.
+GUEST_GONE_STALL = 5.0
+
+
 class PartialFile:
     """``Growing``-compatible reader over a file another thread is appending to.
 
@@ -215,7 +219,8 @@ class PartialFile:
                     break
                 if pos - received > FAR_AHEAD_BYTES:
                     break  # decided below, outside the producer's lock
-                remaining = min(deadline - time.monotonic(), stall - (self._clock() - last))
+                remaining = min(deadline - time.monotonic(),
+                                self._stall_bound(stall) - (self._clock() - last))
                 if remaining <= 0:
                     raise Stalled()
                 time.sleep(min(remaining, 0.05))
@@ -234,7 +239,8 @@ class PartialFile:
                     break
                 if pos - received > FAR_AHEAD_BYTES:
                     break  # decided below, outside the producer's lock
-                remaining = min(deadline - time.monotonic(), stall - (self._clock() - last))
+                remaining = min(deadline - time.monotonic(),
+                                self._stall_bound(stall) - (self._clock() - last))
                 if remaining <= 0:
                     raise Stalled()
                 self._changed.wait(remaining)
@@ -247,6 +253,17 @@ class PartialFile:
         with open(self.path, "rb") as f:
             f.seek(pos)
             return f.read(n)
+
+    def _stall_bound(self, stall: float) -> float:
+        """Shorter stall once the guest that fed the far-ahead index has gone."""
+        index = self.index
+        if index is None:
+            return stall
+        try:
+            gone = not index.is_serving()
+        except Exception:  # noqa: BLE001 - unknown state keeps the full stall
+            return stall
+        return min(stall, GUEST_GONE_STALL) if gone else stall
 
     def _index_serving(self) -> bool:
         index = self.index
