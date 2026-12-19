@@ -147,6 +147,7 @@ SCENARIOS = {
     "corrupt_heavy": Scenario(corrupt=0.15),
     "slow_peers": Scenario(peer_bps=500_000, peers=2),
     "single_peer": Scenario(peers=1, peer_bps=1_000_000),
+    "peer_stall": Scenario(peers=1, peer_bps=300_000, loss=0.4),  # peer slower than playback
     "seek_burst": Scenario(seeks=(0.3, 0.6, 0.8, 0.95), seek_after=3.0),
 }
 
