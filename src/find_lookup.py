@@ -32,7 +32,7 @@ def cache_lookup(get_path, *, factory=None):
                     state["path"], state["cache"] = path, make(path)
                 cache = state["cache"]
             records = cache.search(name, limit=LIMIT)
-            return [{"kind": r.get("kind"), "title": r.get("title")}
+            return [{key: r.get(key) for key in ("kind", "title", "year", "runtime")}
                     for r in records if isinstance(r, dict)]
         except Exception:  # noqa: BLE001 - a bad cache must only mean "unknown"
             return []
