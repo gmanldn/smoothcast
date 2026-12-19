@@ -296,6 +296,7 @@ py-modules = [
     "lan_tls_policy",
     "language_prefs",
     "latency_stats",
+    "legacy_codec_gap",
     "legacy_migrate",
     "library_browse",
     "library_folders",
