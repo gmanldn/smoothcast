@@ -180,7 +180,7 @@ def test_find_open_torrents_are_explicit_and_use_existing_acquisition():
     assert html.count('input.addEventListener("sc-find-external",request)') == 2
     assert 'sc-youtube-miss' not in html and 'sc-local-miss' not in html
     assert 'input.dispatchEvent(new Event("sc-find-external"))' in html
-    assert 'post("/api/search/magnets",{q:job.q})' in html
+    assert 'post("/api/search/magnets",job.kind?{q:job.q,kind:job.kind}:{q:job.q})' in html
     assert 'url:"magnet:?xt=urn:btih:"+result.id' in html
     assert 'job.generation===generation&&csrf===job.session' in html
 
@@ -378,3 +378,21 @@ def test_activity_describes_and_classifies_play_key():
     assert 'play_key:"played"+q+" from search"' in html
     # Not a queue_ action, so the Playback filter (not Queue) matches it.
     assert 'a.startsWith("queue_")' in html
+
+
+def test_find_kind_chip_shows_reason_and_overrides_in_session_only():
+    """#8070: chip + change menu, override sent as `kind`, never persisted."""
+    html = page()
+    assert 'const kindNames={show:"TV show",film:"Film",music:"Music",book:"Book",unknown:"Not sure"}' in html
+    assert 'kindChip.title=typeof c.reason==="string"?c.reason:""' in html
+    assert 'kindChip.setAttribute("aria-label","Identified as "' in html
+    assert 'kindChip.setAttribute("aria-haspopup","true")' in html
+    assert 'event.key==="Escape"' in html and 'event.key==="ArrowDown"' in html
+    assert 'post("/api/search/magnets",job.kind?{q:job.q,kind:job.kind}:{q:job.q})' in html
+    assert 'showKind(response.classification)' in html
+    assert 'pending={q,session,generation:current,kind:kindOverride}' in html
+    assert 'function syncKindSession(session){if(kindSession!==session){kindSession=session;kindOverride=""' in html
+    start = html.index("let kindOverride")
+    end = html.index("async function drain", start)
+    assert "localStorage" not in html[start:end] and "sessionStorage" not in html[start:end]
+    assert ".find-kind-chip" in html
