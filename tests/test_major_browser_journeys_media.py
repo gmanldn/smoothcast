@@ -157,10 +157,26 @@ def test_media_pane_browses_a_large_library_with_reachable_44px_controls(viewpor
             assert time.monotonic() - started < 10, "the first page is slow"
             box = page.locator("#smartUploadBox")
             assert box.is_visible()
+            assert not box.evaluate("el => el.open")
+            assert not box.locator("#smartUploadFiles").is_visible()
+            assert not box.locator("#smartShareImportUrl").is_visible()
+            collapsed_height = box.bounding_box()["height"]
+            box.locator("summary").click()
+            assert box.evaluate("el => el.open")
             assert box.locator("#smartUploadFiles").is_visible()
             assert box.locator("#smartUploadStart").is_visible()
             assert box.locator("#smartUploadStart").is_disabled()
+            assert box.locator("#smartShareOpen").is_visible()
+            assert box.locator("#smartShareImportUrl").is_visible()
+            assert box.bounding_box()["height"] > collapsed_height + 80
+            box.locator("summary").click()
+            assert not box.evaluate("el => el.open")
             assert box.bounding_box()["y"] < page.locator("#mediaSearch").bounding_box()["y"]
+            if viewport[0] > 850:
+                actions = page.locator("#mediaList .media-action > button").all()
+                bounds = [button.bounding_box() for button in actions[:12]]
+                assert max(b["x"] for b in bounds) - min(b["x"] for b in bounds) <= 1
+                assert max(b["width"] for b in bounds) - min(b["width"] for b in bounds) <= 1
             pane = page.evaluate(PANE)
             assert pane["tabs"] == ["Video 5,000", "Music 3,000", "Pictures 0", "Other 0"], pane["tabs"]
             assert pane["sideways"] == 0
