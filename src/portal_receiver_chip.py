@@ -11,7 +11,7 @@ Stable ids: ``receiverChip`` (button), ``receiverDialog`` (modal), ``receiverMen
 from __future__ import annotations
 
 CSS = """
-#appBar .receiver-chip{font:inherit;font-size:.8rem;padding:4px 10px;border-radius:999px;border:1px solid var(--room-glow);background:transparent;color:inherit;cursor:pointer;max-width:16em;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#appBar .receiver-chip{margin-left:auto;order:99;font:inherit;font-size:.8rem;padding:4px 10px;border-radius:999px;border:1px solid var(--room-glow);background:transparent;color:inherit;cursor:pointer;max-width:16em;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #appBar .receiver-chip[data-state="missing"]{border-style:dashed}
 #receiverDialog{position:fixed;inset:0;margin:auto;box-sizing:border-box;width:min(92vw,30rem);max-width:none;max-height:calc(100vh - 2rem);max-height:calc(100dvh - 2rem);overflow:auto;padding:var(--sc-space-lg);border-radius:var(--sc-radius-md);border:1px solid var(--line);background:var(--card);color:var(--text)}
 #receiverDialog::backdrop{background:var(--scrim)}
@@ -36,8 +36,7 @@ const close=document.createElement("button");close.type="button";close.className
 close.addEventListener("click",()=>dialog.close());head.append(heading,close);
 const menu=document.createElement("ul");menu.id="receiverMenu";dialog.append(head,menu);
 const banner=document.createElement("div");banner.id="receiverDefaultBanner";banner.setAttribute("role","status");banner.hidden=true;
-const anchor=document.getElementById("updateBtn");
-bar.insertBefore(chip,anchor||null);bar.after(dialog,banner);
+bar.append(chip);bar.after(dialog,banner);
 let state=null,dismissed="",note="",menuKey="";
 const can=()=>Boolean(typeof lastRoom!=="undefined"&&lastRoom&&(lastRoom.can_manage_receivers||lastRoom.can_rename));
 async function act(body,ok){
@@ -47,7 +46,7 @@ async function act(body,ok){
 function draw(){
   const s=state;if(!s)return;
   const def=s.receiver_default||{},rows=Array.isArray(s.receivers)?s.receivers:[];
-  const label=s.receiver||"";
+  const sel=rows.find(r=>r&&r.selected),label=def.state==="bound"&&def.name?def.name:(sel&&sel.name)||s.receiver||"";
   chip.dataset.state=label?"bound":def.state==="missing"?"missing":"none";
   chip.textContent=label?"TV: "+label:def.state==="missing"?"TV: "+def.name+" not found":"Choose a TV";
   chip.title=note||(can()?"Change where this room casts":"Where this room casts");
