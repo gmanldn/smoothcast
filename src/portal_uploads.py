@@ -184,6 +184,8 @@ class _Upload:
     # Validated browser box map (#7784); mp4_index.UNUSABLE when absent or invalid.
     index_plan: mp4_index.IndexPlan = mp4_index.UNUSABLE
     tail_index: bool = False
+    # Fixed vocabulary, never media identifiers (#7784): tail_index_admitted | no_range_session | map_invalid.
+    early_cast_reason: str = ""
     index_wait_started: float = 0.0
     keep_partial: bool = False
     queue_only: bool = False
@@ -1534,6 +1536,7 @@ class UploadManager:
                     "queue_only": upload.queue_only, "queue_reason": upload.queue_reason,
                     "ready_to_cast": ready,
                     "early_cast_state": upload.early_cast,
+                    "early_cast_reason": upload.early_cast_reason,
                     "tail_index": upload.tail_index,
                     "cast_path": str(upload.partial_path) if ready else None,
                     "client": upload.client}
@@ -1578,6 +1581,9 @@ class UploadManager:
                 and _mp4_tail_index_layout(upload.partial_path)[0] == upload.index_plan.mdat_offset)
         if not ready and not tail:
             upload.early_cast = "declined"
+            if (upload.suffix in _INDEXED_SUFFIXES and not upload.index_plan.needs_tail_fetch
+                    and _mp4_tail_index_layout(upload.partial_path) is not None):
+                upload.early_cast_reason = "map_invalid"
             return False
         if not self._publish_early_source(upload):
             return False
@@ -1611,6 +1617,7 @@ class UploadManager:
         if (upload.cancelled or upload.received >= upload.size
                 or self._clock() - upload.index_wait_started > EARLY_CAST_INDEX_WAIT):
             upload.early_cast = "declined"
+            upload.early_cast_reason = "no_range_session"
             return False
         index = getattr(upload.early_source, "index", None)
         try:
@@ -1620,6 +1627,7 @@ class UploadManager:
         if not serving:
             return False
         upload.tail_index = True
+        upload.early_cast_reason = "tail_index_admitted"
         upload.early_cast = "requested"
         upload.keep_partial = True
         return True
