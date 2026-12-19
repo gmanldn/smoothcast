@@ -374,7 +374,7 @@ def verified_container_duration(media: TorrentMedia, read_at, *, budget=32 * 102
                     # Optional #8195 hook: re-request from other peers, hash-verified.
                     try:
                         data = recover(piece, count, expected) if recover else None
-                    except Exception:  # a failing peer fetch must not abort the probe
+                    except (OSError, ValueError):  # a failing peer fetch must not abort the probe
                         data = None
                     if not isinstance(data, bytes) or len(data) != count or hashlib.sha1(data).digest() != expected:
                         return None
