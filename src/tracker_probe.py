@@ -26,7 +26,7 @@ def scrape_url(announce: str, infohash: bytes = PROBE_INFOHASH) -> str | None:
 
 
 def parse_scrape(raw: bytes, infohash: bytes = PROBE_INFOHASH, *, seeds_only: bool = False) -> int | None:
-    """Peers named for ``infohash`` (0 when unknown to the tracker); None if not a scrape reply."""
+    """Health: absent hash means no peers; seed count requires an explicit valid complete field."""
     try:
         parser = bencode_lite.Bencode(raw)
         root = parser.read()
@@ -37,8 +37,11 @@ def parse_scrape(raw: bytes, infohash: bytes = PROBE_INFOHASH, *, seeds_only: bo
             return None
         row = files.get(infohash)
         if not isinstance(row, dict):
-            return 0
-        return sum(max(0, row.get(key, 0)) for key in ((b"complete",) if seeds_only else (b"complete", b"incomplete"))
+            return None if seeds_only else 0
+        if seeds_only:
+            complete = row.get(b"complete")
+            return complete if type(complete) is int and complete >= 0 else None
+        return sum(max(0, row.get(key, 0)) for key in (b"complete", b"incomplete")
                    if type(row.get(key, 0)) is int)
     except (ValueError, IndexError):
         return None
