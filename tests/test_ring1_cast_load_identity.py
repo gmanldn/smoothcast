@@ -622,3 +622,54 @@ def test_guarded_receiver_dispatch_never_falls_back_to_global_cast(monkeypatch):
     assert "--sc-recovery-guard" in session._receiver_load_argv(args)
     with pytest.raises(RuntimeError):
         session._receiver_load_argv(args)
+
+
+@pytest.mark.parametrize("ready_state", ["PLAYING", "PAUSED"])
+def test_direct_load_waits_for_readiness_before_seek_and_save(monkeypatch, tmp_path, ready_state):
+    """The actual startup loop must ignore provisional and foreign samples."""
+    import streamer
+
+    session = streamer.Session(port=5000)
+    media = streamer.MediaInfo(path=tmp_path / "film.mp4", duration=90.0)
+    samples = [
+        {"player_state": "BUFFERING", "title": "Film", "content_id": OLD},
+        {"player_state": "PLAYING", "title": "Other", "content_id": OLD},
+        {"player_state": ready_state, "title": "Film", "content_id": URL},
+    ]
+    seen = []
+    effects = []
+
+    def info(device):
+        assert device == "TV"
+        assert session.state is None
+        assert not effects
+        sample = samples[len(seen)]
+        seen.append(sample)
+        return sample
+
+    def seek(device, offset):
+        assert seen == samples
+        effects.append(("seek", device, offset))
+        return True, ""
+
+    def save(state):
+        assert seen == samples
+        effects.append(("save", state.direct_content_id))
+
+    proc = Mock(pid=12345, returncode=0)
+    proc.poll.return_value = 0
+    monkeypatch.setattr(streamer.subprocess, "Popen", lambda *a, **kw: proc)
+    monkeypatch.setattr(streamer.process_identity, "start_time", lambda pid: 1.0)
+    monkeypatch.setattr(streamer.castctl, "catt_command", lambda args: args)
+    monkeypatch.setattr(streamer.castctl, "reset_status_route", lambda device: None)
+    monkeypatch.setattr(streamer.castctl, "supports_push_status", lambda: False)
+    monkeypatch.setattr(streamer.castctl, "info", info)
+    monkeypatch.setattr(streamer.castctl, "seek", seek)
+    monkeypatch.setattr(streamer.time, "sleep", lambda delay: None)
+    monkeypatch.setattr(streamer, "_save_session", save)
+
+    session.start_direct(media, device="TV", title="Film", offset=12.0,
+                         subs_file=None, subs_disabled=True)
+    assert effects == [("seek", "TV", 12.0), ("save", URL)]
+    assert session.state.direct_content_id == URL
+    assert session.state.offset == 12.0
