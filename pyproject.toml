@@ -516,6 +516,7 @@ py-modules = [
     "portal_music_folder",
     "portal_network_panel",
     "portal_open_local",
+    "portal_page_build_js",
     "portal_page_css",
     "portal_page_finish_css",
     "portal_page_js",
