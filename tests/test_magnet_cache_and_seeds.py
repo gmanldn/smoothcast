@@ -104,3 +104,16 @@ def test_unknown_hash_tries_next_reviewed_tracker_within_existing_budget():
     asked.clear()
     assert tp.seeders(fetch, trackers, infohash.hex(), tries=1) is None
     assert len(asked) == 1
+
+
+def test_cache_lookup_is_exact_expiring_and_defensive():
+    now = [0.0]
+    cache = magnet_cache.Cache(ttl=60, size=2, clock=lambda: now[0])
+    cache.put(("query", "policy"), [{"id": "a" * 40, "title": "Public fixture"}])
+    row = cache.lookup("a" * 40)
+    assert row["title"] == "Public fixture"
+    row["title"] = "Changed"
+    assert cache.lookup("a" * 40)["title"] == "Public fixture"
+    assert cache.lookup("a" * 39) is None
+    now[0] = 60
+    assert cache.lookup("a" * 40) is None
