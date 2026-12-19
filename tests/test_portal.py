@@ -3012,3 +3012,31 @@ def test_session_401_says_revoked_only_for_cookies_the_host_ended(tmp_path):
         assert status == 401 and json.loads(body)["revoked"] is False
     finally:
         rig.close()
+
+def test_release_only_client_build_keeps_authenticated_mutations_live(rig):
+    origin = f"http://{rig.host}"
+    status, data, cookie = login(rig)
+    assert status == 200
+    suffix = portal.page_build().rsplit("-", 1)[1]
+    different = ("0" if suffix[0] != "0" else "1") + suffix[1:]
+    for build, schema, expected in [
+        ("0.0.1-" + suffix, str(portal.CLIENT_SCHEMA), 202),
+        ("0.0.1-" + different, str(portal.CLIENT_SCHEMA), 409),
+        ("0.0.1-" + suffix, "0", 409),
+        ("invalid-" + suffix, str(portal.CLIENT_SCHEMA), 409),
+    ]:
+        status, body, _ = rig.request(
+            "POST", "/api/action", {"action": "play_pause"},
+            cookie=cookie, csrf=data["csrf"], origin=origin,
+            extra_headers={"X-SmoothCast-Client-Schema": schema,
+                           "X-SmoothCast-Client-Build": build})
+        assert status == expected
+        if expected == 409:
+            assert decode(body)["code"] == "client_reload_required"
+    assert len(rig.calls) == 1
+
+
+def test_page_fingerprint_covers_static_injected_client_assets(monkeypatch):
+    before = portal.page_build.__wrapped__()
+    monkeypatch.setattr(portal.portal_pwa, "REGISTER_HEAD", portal.portal_pwa.REGISTER_HEAD + "<!--changed-->")
+    assert portal.page_build.__wrapped__() != before

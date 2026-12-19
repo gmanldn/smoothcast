@@ -222,14 +222,15 @@ def test_stalled_login_returns_to_usable_join_form(autojoin):
         rig.close()
 
 
-def test_confirmed_host_version_advances_in_place_without_reload():
+def test_confirmed_host_version_advances_in_place_without_reload(monkeypatch):
     """Drive actual page code with controlled update API responses, not real hardware."""
     from playwright.sync_api import expect, sync_playwright
 
     rig = PortalRig()
     rig.server.pin_required = False
     origin = f"http://{rig.host}"
-    from portal import page_build, CLIENT_SCHEMA
+    import portal
+    from portal import CLIENT_SCHEMA
     identity = {"version": "2.6.511", "revision": "a" * 40,
                 "label": "v2.6.511", "applied": False}
     try:
@@ -244,7 +245,7 @@ def test_confirmed_host_version_advances_in_place_without_reload():
 
             def update(route):
                 route.fulfill(json={"ok": True, "state": "current", "can_start": False,
-                                    "build": page_build(), "client_schema": CLIENT_SCHEMA,
+                                    "build": portal.page_build(), "client_schema": CLIENT_SCHEMA,
                                     "display_identity": dict(identity)})
 
             page.route("**/api/update", update)
@@ -260,6 +261,17 @@ def test_confirmed_host_version_advances_in_place_without_reload():
             page.evaluate("window.dispatchEvent(new Event('online'))")
             expect(page.locator("#updateBtn")).to_have_attribute("data-build", "v2.6.529", timeout=20000)
             assert page.evaluate("window.__versionRegressionDocument") == "same document"
+            # Actual server build prefix changes, not just the display identity.
+            suffix = portal.page_build().rsplit("-", 1)[1]
+            next_build = "99.0.1-" + suffix
+            monkeypatch.setattr(portal, "page_build", lambda: next_build)
+            identity.update(version="99.0.1", revision="c" * 40, label="v99.0.1", applied=True)
+            page.evaluate("window.dispatchEvent(new Event('online'))")
+            expect(page.locator("#updateBtn")).to_have_attribute("data-build", "v99.0.1", timeout=20000)
+            assert page.evaluate("window.__versionRegressionDocument") == "same document"
+            assert page.evaluate("matchingBuild({build:'" + next_build + "',client_schema:CLIENT_SCHEMA})")
+            expect(page.locator("#scBoot")).to_be_hidden()
+            expect(page.locator("#updateNotice")).to_be_hidden()
             assert not errors, errors
             context.close()
             browser.close()

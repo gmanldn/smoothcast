@@ -515,3 +515,41 @@ async function post(){attempts++;return {csrf:"fresh"}}
 """
     subprocess.run(["node", "-"], input=harness + source + checks,
                    text=True, check=True, timeout=10)
+
+
+def test_release_only_build_changes_never_reload_or_stop_room_controls():
+    source = JS[JS.index("function showUpdateNotice(){"):JS.index("const clientHeaders=")]
+    harness = r"""
+const assert=require("node:assert/strict");
+const PAGE_BUILD="2.8.170-0123456789ab",CLIENT_SCHEMA=1,PAGE_PANES={"*":"c1",audioPanel:"a1"};
+let stalePage=false,uploading=true,casting=true,reloads=0,saves=0,splashes=0,stops=0;
+const nodes={};
+const document={getElementById:id=>nodes[id]||(nodes[id]={hidden:true,files:[],addEventListener(){},focus(){}})};
+const location={reload(){reloads++}},window={scSaveDrafts(){saves++},scBootShow(){splashes++},scHasDrafts:()=>true,scBootReady(){}};
+const roomEvents={stop(){stops++}};
+const setInterval=()=>0;
+function stopPlayhead(){stops++}
+function syncRemoteWakeLock(){}
+"""
+    checks = r"""
+for(const version of ["2.8.171","2.8.200","2.9.0"]){
+  const data={build:version+"-0123456789ab",client_schema:1};
+  assert.equal(reloadForChangedBuild(data),false);
+  assert.equal(matchingBuild(data),true);
+}
+assert.equal(reloads+saves+splashes+stops,0);
+assert.equal(stalePage,false);
+for(const data of [
+  {build:"2.8.171-0123456789ac",client_schema:1},
+  {build:"2.8.171-0123456789ab",client_schema:2},
+  {build:"bad-0123456789ab",client_schema:1},
+  {build:"2.8.171-0123456789ab-extra",client_schema:1},
+]){
+  assert.equal(samePageBuild(data),false);
+}
+assert.equal(matchingBuild({build:"2.8.171-0123456789ac",client_schema:1}),false);
+assert.equal(stalePage,true);
+assert.equal(reloads,0); // preserve active upload/draft even for changed code
+"""
+    subprocess.run(["node", "-"], input=harness + source + checks,
+                   text=True, check=True, timeout=30)
