@@ -57,3 +57,9 @@ def test_kind_chips_filter_loaded_torrent_groups_without_requery():
     assert 'input.addEventListener("sc-find-kind"' in html
     assert "item.dataset.kind=kind" in html and "function applyKind()" in html
     assert "open torrents match this filter" in html
+
+
+def test_nested_magnet_lists_are_single_column_and_progress_names_known_sources():
+    html = portal._HTML
+    assert "#findPanel #magnetResults .find-group .find-list,#findPanel #magnetResults .find-season .find-list{grid-template-columns:minmax(0,1fr);gap:0}" in html
+    assert "Searching SmoothCast’s known sources…" in html

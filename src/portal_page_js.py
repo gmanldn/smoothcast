@@ -3938,7 +3938,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     if(q.length<3){panel.hidden=false;status.textContent="Enter at least three characters.";input.focus();return}
     pending={q,session,generation:current,kind:kindOverride};
     panel.hidden=false;
-    searchNote=busy?"Waiting for the previous search…":"Searching open torrents…";
+    searchNote=busy?"Waiting for the previous search…":"Searching SmoothCast’s known sources…";
     applyKind();
     void drain();
   }
@@ -4101,7 +4101,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     const current=()=>job.generation===generation&&csrf===job.session;
     try{
       if(!current())return;
-      searchNote="Searching trusted open-media sources…";
+      searchNote="Searching SmoothCast’s known sources…";
       applyKind();
       const response=await post("/api/search/magnets",job.kind?{q:job.q,kind:job.kind}:{q:job.q});
       if(!current())return;
