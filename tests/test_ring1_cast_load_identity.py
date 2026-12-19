@@ -699,3 +699,17 @@ def test_cast_agent_operation_id_cannot_replay_ready_for_changed_candidate():
     assert not conflict["ok"] and conflict["error"]["code"] == "bad_arguments"
     assert set(agent.handoffs) == {"update-a"}
     assert agent.handle("prepare", {"op_id": "prepare", "handoff": handoff}) == first
+
+
+def test_service_restart_scope_requires_both_generation_inventories(monkeypatch):
+    from pathlib import Path
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "setup"))
+    import service_restart_scope as scope
+
+    old = {"src/cast_agent.py": {"size": 1, "sha256": "a" * 64}}
+    new = {"src/cast_agent.py": {"size": 1, "sha256": "b" * 64}}
+    result = scope.plan(old, new, old_view=None, new_view=None,
+                        read_old=lambda _: None, read_new=lambda _: None)
+    assert result.affected == scope.SERVICES
+    assert not result.selective

@@ -423,15 +423,34 @@ def test_incomplete_dependency_evidence_never_proves_selective_restart(defect):
 
 
 def test_version_only_and_docs_can_settle_without_dependency_inventory():
-    old = {VERSION_PATH: entry(), "docs/readme.md": entry()}
-    new = {VERSION_PATH: entry(DIG_B), "docs/readme.md": entry(DIG_B)}
-    verdict = _service_plan(old, new, None, None, VERSION_OLD.encode(), VERSION_IDENTITY_NEW.encode())
+    before, after = VERSION_OLD.encode(), VERSION_IDENTITY_NEW.encode()
+    old = {VERSION_PATH: entry(hashlib.sha256(before).hexdigest(), len(before)),
+           "docs/readme.md": entry()}
+    new = {VERSION_PATH: entry(hashlib.sha256(after).hexdigest(), len(after)),
+           "docs/readme.md": entry(DIG_B)}
+    verdict = _service_plan(old, new, None, None, before, after)
     assert verdict.affected == ()
     assert verdict.reason == "non_loaded_only"
 
 
 def test_plan_never_uses_truncated_legacy_change_diagnostics():
-    import service_restart_scope as ss
+    from dataclasses import replace
     old, before = _service_views(extra={f"src/z{i:03}.py": entry() for i in range(60)})
-    new = {**old, **{name: entry(DIG_B) for name in old if name.startswith("src/z")}}
-    assert _service_plan(old, new, before, _bind_service_view(before, new)).affected == ss.SERVICES
+    paths = tuple(name for name in old if name.startswith("src/z"))
+    edges = {**before.edges, **{path: () for path in paths}}
+    edges["src/portal.py"] += paths[:-1]
+    edges["src/cast-agent.py"] = paths[-1:]
+    before = replace(before, edges=edges)
+    new = {**old, **{name: entry(DIG_B) for name in paths}}
+    verdict = _service_plan(old, new, before, _bind_service_view(before, new))
+    assert verdict.affected == ("portal", "cast-agent")
+    assert verdict.selective
+
+
+def test_version_equivalence_requires_bytes_matching_both_manifests():
+    import service_restart_scope as ss
+    old = {VERSION_PATH: entry()}
+    new = {VERSION_PATH: entry(DIG_B)}
+    verdict = _service_plan(old, new, None, None, VERSION_OLD.encode(), VERSION_IDENTITY_NEW.encode())
+    assert verdict.affected == ss.SERVICES
+    assert not verdict.selective

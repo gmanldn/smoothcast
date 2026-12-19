@@ -83,18 +83,25 @@ def _closures(view: DependencyView | None, files: dict[str, tuple[int, str]]) ->
     return result
 
 
-def _loaded_changes(old, new, read_old, read_new):
+def _matches(raw, entry) -> bool:
+    return (isinstance(raw, bytes) and len(raw) == entry[0]
+            and len(raw) <= rs.MAX_VERSION_BYTES
+            and hashlib.sha256(raw).hexdigest() == entry[1])
+
+
+def _loaded_changes(diff, old_files, new_files, read_old, read_new):
     changes = []
-    for change in rs.diff_manifests(old, new):
+    for change in diff:
         path = change.path
-        if rs._non_loaded(path) or rs.ma._is_bytecode_cache(path):
+        if rs._non_loaded(path):
             continue
         if path == rs._VERSION_PATH and change.kind == "modified":
             try:
                 before, after = read_old(path), read_new(path)
             except (OSError, ValueError, TypeError, RecursionError):
                 before = after = None
-            if rs.version_identity_only(before, after):
+            if (_matches(before, old_files[path]) and _matches(after, new_files[path])
+                    and rs.version_identity_only(before, after)):
                 continue
         changes.append(path)
     return changes
@@ -111,11 +118,13 @@ def plan(old: Mapping, new: Mapping, *, old_view: DependencyView | None,
     old_files, new_files = rs._validated(old), rs._validated(new)
     if old_files is None or new_files is None:
         return ServicePlan(SERVICES, "invalid_manifest")
-    changes = _loaded_changes(old, new, read_old, read_new)
+    diff = [change for change in rs.diff_manifests(old, new)
+            if not rs.ma._is_bytecode_cache(change.path)]
+    if len(diff) > rs.MAX_CHANGED_PATHS:
+        return ServicePlan(SERVICES, "oversized")
+    changes = _loaded_changes(diff, old_files, new_files, read_old, read_new)
     if not changes:
         return ServicePlan((), "non_loaded_only")
-    if len(changes) > rs.MAX_CHANGED_PATHS:
-        return ServicePlan(SERVICES, "oversized")
     before, after = _closures(old_view, old_files), _closures(new_view, new_files)
     if before is None or after is None:
         return ServicePlan(SERVICES, "dependency_unknown")
