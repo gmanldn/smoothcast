@@ -259,3 +259,24 @@ def test_upload_route_stages_preserve_approved_trace_evidence(tmp_path, monkeypa
     assert {trace["id"]: trace["stages"] for trace in value["traces"]} == expected
     assert all(name not in json.dumps(value) for name in local_stages)
     assert telemetry.valid(value, value["observed_at"])
+
+
+def test_export_backfills_valid_traces_after_rejections(tmp_path, monkeypatch):
+    db = _enrolled_db(tmp_path, monkeypatch)
+    valid_ids = []
+    for _ in range(telemetry.MAX_TRACES + 5):
+        with command_trace.scope("portal", "pause") as trace:
+            command_trace.stage("receiver_ack")
+        valid_ids.append(trace.id)
+    for index in range(telemetry.MAX_TRACES):
+        with command_trace.scope("portal", "pause") as trace:
+            command_trace.stage("receiver_ack")
+        if index % 2:
+            trace.stages[:] = [{"stage": "preflight_started", "elapsed_ms": 1}]
+        else:
+            trace.stages.append({"stage": "completed", "elapsed_ms": -1})
+    telemetry.persist(db)
+    value = telemetry.read(db, int(telemetry.time.time()))
+    assert value is not None
+    assert [trace["id"] for trace in value["traces"]] == valid_ids[-telemetry.MAX_TRACES:]
+    assert telemetry.valid(value, value["observed_at"])

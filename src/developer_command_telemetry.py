@@ -121,7 +121,9 @@ def persist(db: Path) -> None:
         now = int(time.time())
         sha = version.RUNNING_REVISION
         traces = []
-        for row in command_trace.developer_snapshot(MAX_TRACES):
+        # Select after validation, not before: rejected entries must not hide
+        # otherwise eligible records within the bounded local ring.
+        for row in reversed(command_trace.developer_snapshot(command_trace.MAX_TRACES)):
             if not -10 <= now-row["started_at"] <= TRACE_AGE:
                 continue
             trace = {"id": row["id"], "started_at": row["started_at"],
@@ -134,6 +136,9 @@ def persist(db: Path) -> None:
             # so withheld control timing and error counts as well.
             if valid({"observed_at": now, "build_sha": sha, "traces": [trace]}, now):
                 traces.append(trace)
+                if len(traces) == MAX_TRACES:
+                    break
+        traces.reverse()
         value = {"observed_at": now, "build_sha": sha, "traces": traces}
         if valid(value, now):
             store.Store(db.with_name(NAME)).write(value)
