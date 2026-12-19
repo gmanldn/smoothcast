@@ -99,3 +99,45 @@ def test_latency_counters_with_fake_clock():
     assert (snap["hits"], snap["misses"], snap["resolves"]) == (2, 1, 1)
     assert snap["resolve_ms_last"] == 250.0 and snap["resolve_ms_max"] == 250.0
     assert snap["resolve_ms_avg"] == 250.0 and snap["resolve_failures"] == 0
+
+
+def test_mesh_gate_default_deny_and_authorised_serve():
+    from torrent_metadata_cache import PeerAuth
+    cache = MetadataCache()
+    assert cache.resolve(HASH, lambda h: INFO) == INFO
+    member = PeerAuth("p1", authenticated=True, room_member=True)
+    assert cache.serve(HASH, member) == INFO
+    for bad in (PeerAuth(), PeerAuth("p2", room_member=True),
+                PeerAuth("p3", authenticated=True),
+                PeerAuth("p4", authenticated=True, room_member=True, blocked=True), None):
+        assert cache.serve(HASH, bad) is None
+    assert cache.snapshot()["denied"] == 5
+
+
+def test_mesh_gate_contribute_requires_auth_and_verification():
+    from torrent_metadata_cache import PeerAuth
+    cache = MetadataCache()
+    guest = PeerAuth("guest", authenticated=True, room_member=True)
+    assert not cache.contribute(HASH, INFO, PeerAuth("x"))
+    assert cache.get(HASH) is None
+    assert not cache.contribute(HASH, b"tampered", guest)
+    assert cache.contribute(HASH, INFO, guest)
+    assert cache.get(HASH) == INFO
+
+
+def test_mesh_gate_injected_policy_and_failure_denies():
+    from torrent_metadata_cache import PeerAuth
+    seen = []
+
+    def allow_one(peer, infohash):
+        seen.append((peer.peer_id, infohash))
+        return infohash == HASH
+
+    def boom(peer, infohash):
+        raise RuntimeError("policy down")
+
+    peer = PeerAuth("p")
+    cache = MetadataCache(gate=allow_one)
+    assert cache.contribute(HASH, INFO, peer)
+    assert cache.serve(HASH, peer) == INFO and seen[-1] == ("p", HASH)
+    assert MetadataCache(gate=boom).contribute(HASH, INFO, peer) is False
