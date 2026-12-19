@@ -481,7 +481,8 @@ def test_tracker_refresh_admission_survives_runtime_settlement(monkeypatch):
         future = Future()
         jobs, refreshed = [], []
         book = SimpleNamespace(enabled=lambda enabled=enabled: enabled[0], due=lambda: True,
-                               due_sources=lambda: ("fixture",))
+                               due_sources=lambda: ("fixture",),
+                               due_for_probe=lambda limit: [])
 
         def submit(lane, scope, work, outcome=outcome, jobs=jobs, future=future):
             assert lane == "network"

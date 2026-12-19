@@ -258,7 +258,7 @@ def enqueue_observations(provider: str, rows) -> bool:
 
     try:
         runtime = task_runtime.shared()
-        future = runtime.submit("disk", runtime.scope(), write)
+        future = runtime.submit("disk", runtime.scope(deadline=30.0), write)
     except (RuntimeError, OSError):
         _WRITE_SLOTS.release()
         report()
