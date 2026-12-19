@@ -860,3 +860,47 @@ def test_scoped_hls_worker_cannot_fall_back_to_shared_live_server_script(monkeyp
     assert streamer._frozen_server_script is None
     monkeypatch.setattr(streamer, "_MEDIA_WORKER", None)
     assert streamer._hls_server_script() == str(streamer.SERVER_SCRIPT)
+
+def test_agent_hello_reply_does_not_hold_playback_lock(monkeypatch):
+    import cast_agent
+    import cast_agent_protocol as proto
+
+    agent = cast_agent.Agent(clock=lambda: 100.0)
+    conn = Mock()
+    request = proto.request("hello", {"proto_max": 1, "client_pid": 123,
+                                     "client_start": 1.0}, request_id=5)
+    conn.recv.side_effect = [proto.encode(request), b""]
+    stop = Mock()
+    stop.is_set.return_value = False
+    monkeypatch.setattr(cast_agent, "peer_uid", lambda _: 42)
+    monkeypatch.setattr(cast_agent, "_authorised", lambda *_: True)
+
+    def send(sock, reply):
+        assert sock is conn
+        assert not agent.lock._is_owned()
+        assert reply["ok"] and reply["id"] == 5
+        assert reply["result"]["agent_pid"] == agent.hello_result()["agent_pid"]
+
+    server = SimpleNamespace(agent=agent, _stop=stop, _uid=42, _token=None,
+                             _send=Mock(side_effect=send))
+    cast_agent.AgentServer._converse(server, conn)
+    server._send.assert_called_once()
+
+
+def test_agent_failed_subscription_ack_releases_owner_and_registration():
+    import cast_agent
+
+    agent = cast_agent.Agent(clock=lambda: 100.0)
+    conn = Mock()
+
+    def broken_send(sock, reply):
+        assert sock is conn and reply["ok"]
+        assert not agent.lock._is_owned()
+        assert len(agent.subscribers) == 1
+        raise OSError("disconnected")
+
+    server = SimpleNamespace(agent=agent, _send=Mock(side_effect=broken_send))
+    with pytest.raises(OSError, match="disconnected"):
+        cast_agent.AgentServer._subscribe(server, conn, None, 5)
+    assert not agent.subscribers
+    server._send.assert_called_once()
