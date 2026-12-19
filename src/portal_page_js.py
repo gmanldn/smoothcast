@@ -4194,6 +4194,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       const scope="Search limited to reviewed Internet Archive and curated WebTorrent catalogues (up to 8 results). Trackers discover peers, not titles.";
       const relatedOnly=results.length>0&&results.every(r=>r&&r.title_match_rank===0)?"No exact or possible title matches; related results only. ":"";
       status.textContent=lastStatus=relatedOnly+(shown?shown+" catalogue matches. "+(linkCapabilities.magnet?"Check source and licence before requesting a download.":"Copy a magnet; no qualified download worker available."):"No matches in the reviewed catalogues.")+" "+scope;
+      if(!shown&&staleNote)status.textContent=lastStatus+" "+staleNote;
       applyKind();
     }catch(err){
       if(!current())return;
