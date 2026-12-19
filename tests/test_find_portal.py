@@ -422,3 +422,25 @@ assert.equal(anchor.hidden,false);
 """
     subprocess.run(["node", "-"], input=source + checks, text=True, check=True, timeout=30)
     assert "updateSourceLink(entry.source,result)" in html
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node.js required")
+def test_related_results_do_not_masquerade_as_matching_work():
+    html = page()
+    start = html.index("  const groupKind=result=>")
+    source = html[start:html.index("  function catalogueId", start)]
+    checks = r"""
+const assert=require("node:assert/strict");
+const kindNames={film:"Film",show:"TV show",book:"Book",music:"Music"};
+assert.equal(groupKind({kind:"film",title_match_rank:0}),"related");
+assert.equal(groupKind({kind:"film",title_match_rank:2}),"film");
+assert.equal(groupKind({kind:"show",title_match_rank:1}),"show");
+assert.equal(groupKind({kind:"unknown"}),"other");
+assert.equal(workSummary({title:"Example Film",kind:"film",year:2020,runtime:5400}),
+             "Identified work: Example Film (2020) · Film · 90 min (catalogue estimate). ");
+assert.equal(workSummary({title:"",kind:"film"}),"");
+assert.equal(workSummary(null),"");
+"""
+    subprocess.run(["node", "-"], input=source + checks, text=True, check=True, timeout=30)
+    assert 'box.open=groupOpen[kind]??(kind!=="related")' in html
+    assert 'workSummary(response.work)+relatedOnly' in html

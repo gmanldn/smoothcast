@@ -49,3 +49,34 @@ def test_payload_is_additive():
     p = la.magnet_search_response(rows, "Black Books", None, fake(("series", "Black Books")))
     assert p["classification"]["kind"] == "show" and p["results"] == rows
     assert la.magnet_search_response(rows, "Black Books", "film")["classification"]["kind"] == "film"
+
+
+def test_identified_work_is_independent_of_magnet_hits_and_one_lookup():
+    calls = []
+
+    def lookup(name):
+        calls.append(name)
+        return [{"kind": "film", "title": "Example Film", "year": 2020, "runtime": 5400}]
+
+    payload = la.magnet_search_response([], "Example Film", lookup=lookup)
+    assert calls == ["Example Film"]
+    assert payload["results"] == []
+    assert payload["work"] == {"title": "Example Film", "kind": "film",
+                               "year": 2020, "runtime": 5400}
+    row = {"id": "a" * 40, "title": "Example Film trailer", "kind": "film"}
+    payload = la.magnet_search_response([row], "Example Film", lookup=lookup)
+    assert payload["title_matches"][row["id"]] == 0
+    assert payload["work"]["title"] == "Example Film"
+
+
+def test_identified_work_does_not_invent_an_edition_or_resolve_kind_ambiguity():
+    def editions(name):
+        return [{"kind": "film", "title": name, "year": year, "runtime": 5400}
+                for year in (1950, 2020)]
+
+    payload = la.magnet_search_response([], "Example Film", lookup=editions)
+    assert payload["work"] == {"title": "Example Film", "kind": "film"}
+    assert "work" not in la.magnet_search_response([], "Example Film",
+        lookup=fake(("film", "Example Film"), ("series", "Example Film")))
+    assert "work" not in la.magnet_search_response([], "Example Film",
+        lookup=fake(("film", "Example Film trailer")))

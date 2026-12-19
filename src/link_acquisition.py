@@ -132,7 +132,10 @@ def magnet_search_response(results: list[dict], query: object = None, kind: obje
             for row in results if isinstance(row, dict) and isinstance(row.get("id"), str)
         }
     if query is not None or kind is not None:
-        payload["classification"] = find_classify.classify(query, lookup, kind)
+        classification, work = find_classify.classify_with_identity(query, lookup, kind)
+        payload["classification"] = classification
+        if work is not None:
+            payload["work"] = work
     seasons = season_groups(results)
     if seasons:
         payload["seasons"] = seasons
