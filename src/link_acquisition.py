@@ -756,6 +756,58 @@ def _webtorrent_results(launcher: str, curl: str, text: str, cancelled,
     return results
 
 
+_WEBTORRENT_WARM_LOCK = threading.Lock()
+_WEBTORRENT_WARM_NEXT = 0.0
+_WEBTORRENT_WARM_INTERVAL = 3600.0
+
+
+def _warm_reviewed_catalogue(launcher, curl, enabled) -> bool:
+    """Prewarm pinned public publisher identities, not arbitrary search terms.
+
+    One bounded maintenance job, separate from the foreground catalogue lane.
+    No payload acquisition or tracker announcement is performed.
+    """
+    if not enabled() or not _WEBTORRENT_WARM_LOCK.acquire(blocking=False):
+        return False
+    if time.monotonic() < _WEBTORRENT_WARM_NEXT:
+        _WEBTORRENT_WARM_LOCK.release()
+        return False
+
+    def run(scope):
+        global _WEBTORRENT_WARM_NEXT
+        _WEBTORRENT_WARM_NEXT = time.monotonic() + _WEBTORRENT_WARM_INTERVAL
+        deadline = time.monotonic() + 16.0
+        for title, _slug, digest in _WEBTORRENT_FILMS:
+            if scope.cancelled or not enabled() or time.monotonic() >= deadline:
+                return
+            known = magnet_catalogue.has_observation("webtorrent", digest)
+            if known is None:
+                return
+            if known:
+                continue
+            try:
+                rows = _webtorrent_results(launcher, curl, title, lambda: scope.cancelled, deadline)
+            except (LinkError, OSError):
+                continue
+            if scope.cancelled or not enabled():
+                return
+            verified = [row for row in rows if row.get("id") == digest]
+            if verified and not magnet_catalogue.commit_observations("webtorrent", verified):
+                return
+
+    try:
+        runtime = task_runtime.shared()
+        future = runtime.submit("network_probe", runtime.scope(deadline=20.0), run)
+    except (OSError, RuntimeError):
+        _WEBTORRENT_WARM_LOCK.release()
+        return False
+    if future is None:
+        _WEBTORRENT_WARM_LOCK.release()
+        return False
+    future.add_done_callback(lambda _: _WEBTORRENT_WARM_LOCK.release())
+    return True
+
+
 def _archive_search_results(launcher: str, curl: str, text: str, cancelled,
                             deadline: float) -> list[dict]:
     terms = re.findall(r"[^\W_]+", text, re.UNICODE)[:12]
@@ -1370,6 +1422,7 @@ class CommandProvider:
         key = (" ".join(re.findall(r"[^\W_]+", text.casefold())), json.dumps(policy, sort_keys=True))
         cached = _MAGNET_CACHE.get(key)
         if cached is not None:
+            self._warm_public_catalogue(policy)
             return MagnetSearchResults(cached)
         found = _archive_search_command(self.launcher, str(self.archive_curl), text, cancelled,
                                         registry=magnet_sources.Registry(), policy=policy,
@@ -1379,7 +1432,20 @@ class CommandProvider:
         found.sort(key=lambda row: -find_query.title_identity_rank(text, row.get("title")))
         if not found.unavailable_sources and not found.partial_sources:
             _MAGNET_CACHE.put(key, found)
+        self._warm_public_catalogue(policy)
         return found
+
+    def _warm_public_catalogue(self, policy):
+        if not policy.get("webtorrent") or "magnet" not in getattr(self, "kinds", ()):
+            return
+        launcher, curl = self.launcher, str(self.archive_curl)
+
+        def enabled():
+            return (self.launcher == launcher and str(self.archive_curl) == curl
+                    and self.magnet_search_available()
+                    and magnet_sources.Policy().read().get("webtorrent") is True)
+
+        _warm_reviewed_catalogue(launcher, curl, enabled)
 
     def _measure_seeds(self, rows: list[dict], policy: dict, cancelled) -> None:
         """Scrape each result on the best proven trackers, then sort by measured seeders (stable)."""
