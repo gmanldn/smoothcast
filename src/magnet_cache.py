@@ -40,6 +40,18 @@ class Cache:
             while len(self._rows) > self.size:
                 self._rows.popitem(last=False)
 
+    def lookup(self, identity: str) -> dict | None:
+        """Copy an exact, unexpired public search result without retaining a new query."""
+        with self._lock:
+            now = self.clock()
+            for stamp, rows in reversed(self._rows.values()):
+                if now - stamp >= self.ttl:
+                    continue
+                for row in rows:
+                    if isinstance(row, dict) and row.get("id") == identity:
+                        return copy.deepcopy(row)
+        return None
+
     def clear(self) -> None:
         with self._lock:
             self._rows.clear()
