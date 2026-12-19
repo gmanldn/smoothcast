@@ -46,3 +46,7 @@ def test_host_setting_default_sits_on_the_title_line_not_a_second_row():
     title = row.split("<strong>", 1)[1].split("</strong>", 1)[0]
     assert 'class="setting-default"' in title
     assert "#hostSettingsControls .setting-default{display:inline" in portal_page_css.CSS
+
+
+def test_published_tracker_list_rows_are_compact_tickbox_rows():
+    assert "#magnetSettingsPanel #magnetListRows .host-setting{display:grid;grid-template-columns:20px" in portal_page_css.CSS
