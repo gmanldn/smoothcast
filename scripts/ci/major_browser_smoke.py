@@ -48,6 +48,7 @@ EXISTING_BROWSER_SUITES = (
     "tests/test_external_identify.py",
     "tests/test_portal_live_first_paint.py",
     "tests/test_portal_full_width.py",
+    "tests/test_portal_receiver_chip_layout.py",
     "tests/test_portal_pane_ownership.py",
     "tests/test_local_dialogue_replay.py",
     "tests/test_portal_rich_identity.py",
