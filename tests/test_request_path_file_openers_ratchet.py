@@ -38,7 +38,7 @@ ALLOWED = {
     ("portal_media.py", "open_regular"): 3,  # def + serve_direct + serve_transcode
     ("portal_media.py", "open"): 1,          # os.open(O_NOFOLLOW) inside open_regular
     ("portal_media.py", "fdopen"): 1,
-    ("portal_upload_mp4.py", "open"): 1,  # incremental index scan of generated upload partial
+    ("portal_upload_mp4.py", "open"): 2,  # incremental index scan + tail-index layout probe (#7784) of the upload partial
     # Sampled fingerprint moved here unchanged from portal_uploads (#5543): O_NOFOLLOW,
     # O_BINARY, regular fstat; the path is the upload manager's own stored file.
     ("portal_upload_identity.py", "fdopen"): 1,

@@ -80,3 +80,41 @@ def _mp4_index_state(path: Path, cursor: _Mp4IndexCursor | None = None) -> bool 
 def _mp4_index_at_front(path: Path) -> bool:
     """Only a fully received front index is safe for progressive playback."""
     return _mp4_index_state(path) is True
+
+
+def _mp4_tail_index_layout(path: Path) -> tuple[int, int] | None:
+    """(mdat offset, mdat size) when ``mdat`` precedes any ``moov``, else None.
+
+    The index then sits after the media data, so only a browser-assisted range
+    read can reach it early (#7784). Anything malformed, truncated, past the scan
+    limit, or an mdat that runs to end of file (size 0) is not a usable layout.
+    """
+    try:
+        with open(path, "rb") as handle:
+            offset = 0
+            while offset < _MP4_SCAN_LIMIT:
+                header = handle.read(8)
+                if len(header) < 8:
+                    return None
+                size = int.from_bytes(header[:4], "big")
+                kind = header[4:8]
+                header_len = 8
+                if size == 1:
+                    extended = handle.read(8)
+                    if len(extended) < 8:
+                        return None
+                    size = int.from_bytes(extended, "big")
+                    header_len = 16
+                if size < header_len:
+                    return None
+                if kind == b"moov":
+                    return None
+                if kind == b"mdat":
+                    return (offset, size)
+                if offset + size > _MP4_SCAN_LIMIT:
+                    return None
+                handle.seek(size - header_len, os.SEEK_CUR)
+                offset += size
+            return None
+    except OSError:
+        return None
