@@ -134,7 +134,7 @@ def segment_duration(read_verified, file_size: int) -> float | None:
                 location = segment + offset
                 if not segment <= location < end:
                     raise _Unknown
-                if location in visited:
+                if target == SEEK_HEAD and location in visited:
                     continue
                 actual, a, b, indefinite = element(location, end)
                 if actual != target or indefinite:
