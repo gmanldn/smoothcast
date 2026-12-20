@@ -123,7 +123,7 @@ def test_companion_offer_stacks_on_a_phone_with_both_answers_side_by_side():
 def test_companion_offer_keeps_its_wording_consent_and_place():
     script = sender_companion_files.OFFER_SCRIPT
     assert 'h.textContent="See the title, artwork and length of tabs you cast"' in script
-    assert "web addresses or history" in script and "only to this computer" in script
+    assert "web addresses or history" in script and "linked host" in script
     assert 'card.id="companionOffer"' in script and "at.after(card)" in script
     assert 'at=document.getElementById("playback")' in script
     assert 'yes.textContent="Set up the Companion"' in script and 'no.textContent="Not now"' in script
