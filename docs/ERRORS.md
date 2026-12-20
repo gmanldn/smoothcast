@@ -556,6 +556,24 @@ Codes are never translated. See [UX copy](UX_COPY.md) for the voice.
   1. No action is needed.
   2. Use Copy diagnostics if it keeps happening.
 
+<a id="errors-media-catalogue-write"></a>
+## `media.catalogue_write`
+
+- Severity: warning; retryable: yes
+- Message: SmoothCast could not save optional magnet catalogue results. Live search still works.
+- Try:
+  1. No action is needed.
+  2. Use Copy diagnostics if it keeps happening.
+
+<a id="errors-media-catalogue-read"></a>
+## `media.catalogue_read`
+
+- Severity: warning; retryable: yes
+- Message: SmoothCast could not read its saved magnet catalogue. Live search still works.
+- Try:
+  1. No action is needed.
+  2. Use Copy diagnostics if it keeps happening.
+
 <a id="errors-media-probe-limit"></a>
 ## `media.probe_limit`
 

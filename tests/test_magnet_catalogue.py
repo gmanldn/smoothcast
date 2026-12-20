@@ -115,7 +115,7 @@ def test_write_retry_only_retries_lock_contention():
             calls.append((provider, rows))
             if len(calls) < 3:
                 error = sqlite3.OperationalError("locked")
-                error.sqlite_errorcode = sqlite3.SQLITE_BUSY
+                error.sqlite_errorcode = getattr(sqlite3, "SQLITE_BUSY", 5)
                 raise error
 
     calls, waits = [], []
@@ -139,7 +139,7 @@ def test_write_retry_does_not_retry_permanent_errors_or_cancelled_work():
         def observe(self, provider, rows):
             calls.append(provider)
             error = sqlite3.OperationalError("disk full")
-            error.sqlite_errorcode = sqlite3.SQLITE_FULL
+            error.sqlite_errorcode = getattr(sqlite3, "SQLITE_FULL", 13)
             raise error
 
     calls = []
@@ -205,7 +205,7 @@ def test_commit_failure_is_not_acknowledged(tmp_path, monkeypatch):
 
     monkeypatch.setattr(Catalogue, "observe", fail)
     assert not mc.commit_observations("archive", [{"id": "ab" * 20}])
-    assert reports == ["magnet_catalogue_write"]
+    assert reports == ["media.catalogue_write"]
 
 
 def test_equal_timestamp_observations_converge_in_any_order(tmp_path):
