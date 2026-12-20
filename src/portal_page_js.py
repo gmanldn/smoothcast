@@ -1732,7 +1732,8 @@ function renderLevels(levels){
 function externalAppPresenceText(s){
   const p=s?.external_app_presence;
   if(s?.active||s?.preparing||s?.external_view||!p||p.provenance!=="receiver_app"||
-    p.playback_confirmed!==false||typeof p.app!=="string"||!p.app.trim()||p.app.length>80)return "";
+    p.playback_confirmed!==false||typeof p.app!=="string"||!p.app.trim()||p.app.length>80||
+    (Number.isFinite(s.snapshot_age_ms)&&s.snapshot_age_ms>=15000))return "";
   const receiver=typeof p.receiver==="string"&&p.receiver.trim()? " on "+p.receiver.trim().slice(0,120):"";
   return p.app.trim()+" is open"+receiver+" · Playback not confirmed";
 }
@@ -1934,6 +1935,7 @@ function forgetLiveSnapshot(){scRecovery.live=null;try{localStorage.removeItem(L
 // disabled and a visible "last known" marker until the room answers.
 function paintLiveSnapshot(s){
   const card=$("playback");if(!card)return false;
+  const presence=$("externalAppPresence");if(presence){presence.textContent="";presence.hidden=true}
   card.classList.add("is-stale");card.dataset.stale="1";
   monitorText("state","Last known"+(s.state_label?" · "+s.state_label:"")+" · updating…");
   // Same toggle as renderSmartSubtitles, so the heading does not reflow on reconcile.
