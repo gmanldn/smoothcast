@@ -86,7 +86,7 @@ class Registry:
 # catalogue IDs are enabled here; user tracker URLs never become search URLs.
 MAX_TRACKERS = 32
 SETTINGS_MAX_BODY = 12 * 1024  # 32 canonical ASCII URLs of at most 256 bytes, plus JSON
-MAX_RESULTS = 8
+MAX_RESULTS = 50
 # Operator publishes this public endpoint; also present in ngosang's HTTPS list
 # on 2026-12-02. Availability is not a qualification or an observed seed count.
 # https://open.ftorrent.com/ and https://ngosang.github.io/trackerslist/
@@ -116,7 +116,7 @@ def validate_policy(value: object) -> dict:
             raise ValueError("Catalogue and DHT settings must be on or off.")
     limit = value["result_limit"]
     if type(limit) is not int or not 1 <= limit <= MAX_RESULTS:
-        raise ValueError("Result limit must be between 1 and 8.")
+        raise ValueError(f"Result limit must be between 1 and {MAX_RESULTS}.")
     raw = value["trackers"]
     if not isinstance(raw, list) or len(raw) > MAX_TRACKERS:
         raise ValueError("Supply no more than 32 owner-entered announce trackers.")

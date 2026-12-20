@@ -63,3 +63,43 @@ def test_nested_magnet_lists_are_single_column_and_progress_names_known_sources(
     html = portal._HTML
     assert "#findPanel #magnetResults .find-group .find-list,#findPanel #magnetResults .find-season .find-list{grid-template-columns:minmax(0,1fr);gap:0}" in html
     assert "Searching SmoothCast’s known sources…" in html
+
+
+def test_magnet_row_selection_and_retention_respect_expanded_capacity():
+    """Execute the real browser helpers without a network or installed receiver."""
+    import re
+    import shutil
+    import subprocess
+
+    import pytest
+    import magnet_sources
+
+    if not shutil.which("node"):
+        pytest.skip("node is not installed")
+    html = portal._HTML
+    limit = re.search(r"const magnetResultLimit=(\d+);", html)
+    assert limit is not None and int(limit.group(1)) == magnet_sources.MAX_RESULTS == 50
+    assert 'id="magnetSettingLimit" type="number" min="1" max="50"' in html
+    start = html.index("function boundedMagnetRows(response)")
+    end = html.index("// #8070:", start)
+    helpers = html[start:end]
+    assert "boundedMagnetRows(response).map" in html
+    checks = r"""
+const assert=require("node:assert/strict");
+const available=Array.from({length:60},(_,i)=>({id:String(i)}));
+assert.deepEqual(boundedMagnetRows({results:available}),available.slice(0,50));
+assert.deepEqual(boundedMagnetRows({results:null}),[]);
+const rows=new Map(),seen=new Set(["fresh"]),groups={film:[]};
+let removed=0;
+for(const item of available){
+  rows.set(item.id,{kind:"film",provider:"archive",freshMeta:"Unknown seeds",
+    meta:{textContent:""},row:{remove(){removed++}}});
+}
+assert.equal(retainUnavailableRows(rows,seen,groups,{unavailable_sources:["archive"]}),49);
+assert.equal(seen.size,50);
+assert.equal(groups.film.length,49);
+assert.equal(removed,11);
+assert.ok(rows.get("0").meta.textContent.includes("not refreshed"));
+"""
+    subprocess.run(["node", "-"], input="const magnetResultLimit=50;\n"+helpers+checks,
+                   text=True, check=True, timeout=10)
