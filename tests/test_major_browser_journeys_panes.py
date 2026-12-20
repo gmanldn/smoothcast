@@ -156,6 +156,18 @@ def test_signature_sweep_entry_actions_across_room_panes(width, scheme):
             page.keyboard.press("Tab")
             primary.focus()
             assert primary.evaluate("e => e.matches(':focus-visible') && getComputedStyle(e).outlineWidth === '3px'")
+            primary.hover()
+            page.mouse.down()
+            try:
+                assert primary.evaluate("e => getComputedStyle(e).transform") == "none"
+            finally:
+                # Move off before releasing so the test does not submit a real search.
+                page.mouse.move(0, 0)
+                page.mouse.up()
+            page.emulate_media(contrast="more", reduced_motion="reduce")
+            primary.hover()
+            assert primary.evaluate("e => getComputedStyle(e).boxShadow") == "none"
+            assert primary.evaluate("e => getComputedStyle(e).backgroundImage") == "none"
             page.emulate_media(forced_colors="active", reduced_motion="reduce")
             assert primary.evaluate("e => getComputedStyle(e).backgroundImage") == "none"
             assert primary.evaluate("e => getComputedStyle(e).boxShadow") == "none"
