@@ -577,8 +577,6 @@ SETTINGS_ROWS_CSS = r"""
 
 CSS += SETTINGS_ROWS_CSS
 
-CSS += QUEUE_FINISH_CSS
-
 
 # #8488: a single Live surface, with a wide, shallow branded idle scene.
 # Keep the active poster's cover/frame geometry and the independent local player.
@@ -616,3 +614,6 @@ CSS += r"""
   #dashboard #homePanel #playback .np-overview{border-color:var(--text)}
 }
 """
+
+# The queue fragment stays last: tests pin that the finish CSS ends with it.
+CSS += QUEUE_FINISH_CSS
