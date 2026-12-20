@@ -87,3 +87,28 @@ def test_live_identity_preserves_ambiguity_override_and_cancellation():
     assert with_live_fallback(None, live, lambda: True)("Example") == []
     assert calls == ["Example"]
     assert classify("Example", lookup_for([{"kind": "book", "title": "Example"}]))["kind"] == "book"
+
+
+def test_broad_lookup_does_not_let_one_exact_cache_hit_hide_other_kinds():
+    from find_lookup import with_live_fallback
+
+    calls = []
+    def live(name, stopped, deadline):
+        calls.append(name)
+        return [{"kind": "film", "title": name + " Finale"}]
+
+    lookup = with_live_fallback(lookup_for(SHOW), live, lambda: False, broad=True)
+    found = lookup("Black Books")
+    assert calls == ["Black Books"]
+    assert [row["kind"] for row in found] == ["film", "series"]
+
+
+def test_broad_lookup_keeps_cached_metadata_if_live_lookup_fails():
+    from find_lookup import with_live_fallback
+
+    def live(*args):
+        raise OSError("fixture outage")
+
+    lookup = with_live_fallback(lookup_for(SHOW), live, lambda: False, broad=True)
+    assert lookup("Black Books")[0]["title"] == "Black Books"
+    assert with_live_fallback(lookup_for(SHOW), live, lambda: True, broad=True)("Black Books") == []
