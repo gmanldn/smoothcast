@@ -19,8 +19,12 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 import bencode_lite
 import find_schema
+import input_playlist_descriptor
 import link_acquisition
 import magnet_catalogue
+import matroska_index
+import mesh_rpc
+import mesh_share_rpc
 import mp4_index
 import peer_protocol
 import portal_media
@@ -177,14 +181,58 @@ def _handshake(data: bytes) -> None:
     assert 1 <= hs.min_proto <= hs.proto <= 65535 and len(hs.caps) <= peer_protocol.MAX_CAPABILITIES
 
 
+def _matroska(data: bytes) -> None:
+    calls = 0
+
+    def reader(offset: int, size: int):
+        nonlocal calls
+        calls += 1
+        assert calls <= 4 * matroska_index.MAX_ELEMENTS, "reader call budget exceeded"
+        return data[offset:offset + size] if 0 <= offset and offset + size <= len(data) else None
+
+    for claimed in (len(data), len(data) + 64):
+        value = matroska_index.segment_duration(reader, claimed)
+        assert value is None or (type(value) is float and 0 < value < float("inf"))
+
+
+def _playlist(data: bytes) -> None:
+    for hint in ("", "m3u", "pls", "xspf"):
+        result = input_playlist_descriptor.parse_playlist(data, hint=hint)
+        assert len(result.entries) + len(result.rejected) <= input_playlist_descriptor.MAX_ENTRIES
+        assert all(e.kind in {"network", "local"} for e in result.entries)
+        assert result.ok or not result.entries
+
+
+def _rpc_decode(data: bytes) -> None:
+    try:
+        value = mesh_rpc._decode_object(data)
+    except ValueError:  # UnicodeDecodeError and JSONDecodeError are ValueErrors
+        return
+    assert type(value) is dict
+
+
+def _share_parse(data: bytes) -> None:
+    try:
+        value = json.loads(data.decode("utf-8"))
+    except ValueError:
+        return
+    try:
+        out = mesh_share_rpc.parse(value)
+    except mesh_share_rpc.ShareWireError:
+        return
+    assert out.get("v") == mesh_share_rpc.VERSION and out["t"] in {"ticket", "revoke", "media_revoke"}
+
+
 @pytest.mark.parametrize("kind,target,seed_kind", [
     ("bencode", _bencode, "bencode"), ("mp4", _mp4, "mp4"),
     ("range", _range, "range"), ("magnet", _magnet, "magnet"),
-    ("scrape", _scrape, "scrape"), ("handshake", _handshake, "handshake"), ("srt_decode", _srt_decode, "srt"), ("srt_cues", _srt_cues, "srt")])
+    ("scrape", _scrape, "scrape"), ("handshake", _handshake, "handshake"), ("srt_decode", _srt_decode, "srt"), ("srt_cues", _srt_cues, "srt"),
+    ("matroska", _matroska, "matroska"), ("playlist", _playlist, "playlist"),
+    ("rpc_decode", _rpc_decode, "rpc"), ("share_parse", _share_parse, "rpc")])
 def test_byte_parsers_hold_contract_under_mutation(kind, target, seed_kind):
     tracemalloc.start()
     try:
-        tokens = TOKENS if kind in {"bencode", "mp4", "scrape"} else TEXT_TOKENS
+        tokens = TOKENS if kind in {"bencode", "mp4", "scrape", "matroska"} else TEXT_TOKENS
         for data in inputs(seed_kind, kind, tokens):
             target(data)
         peak = tracemalloc.get_traced_memory()[1]
