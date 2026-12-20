@@ -7,9 +7,10 @@ on:
         required: true
         type: string
       dependencies:
-        description: Reviewed runtime Depends field for Debian 13
+        description: Reviewed runtime Depends field for Debian 13 (must match DEBIAN_13_DEPENDS)
         required: true
         type: string
+        default: "ffmpeg, libc6 (>= 2.41), libgcc-s1, libstdc++6, zlib1g"
       maintainer:
         description: Owner-approved maintainer name and email
         required: true
