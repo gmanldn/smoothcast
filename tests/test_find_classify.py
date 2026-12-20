@@ -186,7 +186,7 @@ def test_recognised_work_browser_helpers_keep_categories_independent():
 
     if not shutil.which("node"):
         pytest.skip("node is not installed")
-    start = JS.index("  function showWorks(works){")
+    start = JS.index("  function showWorks(works,coverage=null){")
     end = JS.index("  function catalogueId(result){", start)
     harness = r"""
 const assert=require("node:assert/strict");
@@ -235,6 +235,19 @@ assert.equal(workCataloguePage({identity_id:"apple:song:123",catalogue_url:"http
 assert.equal(workCataloguePage({identity_id:"apple:movie:123",catalogue_url:"https://itunes.apple.com.evil/gb/movie/example/id123"}),"");
 kindFilter="music";applyWorkKind();
 assert.deepEqual(workBox.children.filter(x=>!x.hidden).map(x=>x.dataset.kind),["music"]);
+kindFilter="";
+showWorks([{kind:"show",title:"Example"}],{film:"unavailable",show:"searched",music:"partial",book:"not_searched"});
+assert.equal(workBox.children.length,4);
+assert.equal(workBox.children[0].children[0].textContent,"Movies · recognised works (0) · live lookup unavailable");
+assert.equal(workBox.children[0].children[1].children[0].textContent,"No recognised works returned; metadata coverage is incomplete.");
+assert.equal(workBox.children[2].children[0].textContent,"Music · recognised works (0) · partial coverage");
+assert.equal(workBox.children[3].children[0].textContent,"Books · recognised works (0) · live lookup not checked");
+showWorks([],{film:"searched",show:"searched",music:"searched",book:"searched"});
+assert.equal(workBox.children.length,4);
+assert.equal(workBox.children[0].children[0].textContent,"Movies · recognised works (0) · no matches");
+assert.equal(workBox.children[0].children[1].children[0].textContent,"No matching works from the checked metadata sources.");
+kindFilter="film";applyWorkKind();
+assert.deepEqual(workBox.children.filter(x=>!x.hidden).map(x=>x.dataset.kind),["film"]);
 showWorks([]);
 assert.ok(workBox.hidden&&workBox.children.length===0);
 """
