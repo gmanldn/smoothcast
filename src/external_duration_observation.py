@@ -87,36 +87,19 @@ class Observation:
                     seconds_source = "local_library"
             except (OSError, ValueError, TimeoutError):
                 pass
-        cached_rich = self.metadata_cache.get(query) if self.metadata_cache is not None and query else None
-        refresh_cached = isinstance(cached_rich, dict) and cached_rich.get("refresh_required") is True
-        rich = cached_rich
-        if rich is None or refresh_cached:
-            previous_rich = rich
-            rich = None
-        else:
-            previous_rich = None
-        if (rich is None and network and query and not cancelled()):
+        def lookup_metadata(title_query, is_cancelled):
             lookup = getattr(self.provider, "title_metadata", None)
             base = getattr(self.provider, "base", self.provider)
             if not callable(lookup):
                 lookup = getattr(base, "title_metadata", None)
-            try:
-                if callable(lookup):
-                    rich = lookup(query, cancelled)
-                else:
-                    from link_acquisition import catalogue_title_metadata
-                    rich = catalogue_title_metadata(query, cancelled, provider=base)
-            except (OSError, ValueError, TimeoutError):
-                rich = None
-            if rich is not None:
-                from external_metadata_cache import clean_record
-                rich = clean_record(rich)
-            if rich and self.metadata_cache is not None and not cancelled():
-                self.metadata_cache.put(query, rich)
-        if not rich and previous_rich is not None:
-            # Keep a usable prior positive if networking is disabled, cancelled,
-            # or its refresh failed; the next eligible lookup can refresh again.
-            rich = {key: value for key, value in previous_rich.items() if key != "refresh_required"}
+            if callable(lookup):
+                return lookup(title_query, is_cancelled)
+            from link_acquisition import catalogue_title_metadata
+            return catalogue_title_metadata(title_query, is_cancelled, provider=base)
+
+        from external_metadata_cache import resolve_public_catalogue
+        rich = resolve_public_catalogue(query, cache=self.metadata_cache,
+                                        lookup=lookup_metadata, cancelled=cancelled, network=network)
         if (not _valid_duration(seconds) and isinstance(rich, dict)
                 and _valid_duration(rich.get("runtime"))):
             seconds = rich["runtime"]
