@@ -381,7 +381,7 @@ CSS += r"""
 }
 #dashboard :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action]):active:not(:disabled):not([aria-disabled="true"]),#localFileRecovery [data-entry-action]:active:not(:disabled):not([aria-disabled="true"]){transform:scale(.99);filter:brightness(.98)}
 @media(prefers-reduced-motion:reduce){
- #dashboard :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action]):active,#localFileRecovery [data-entry-action]:active{transform:none}
+ #dashboard :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action]):active:not(:disabled):not([aria-disabled="true"]),#localFileRecovery [data-entry-action]:active:not(:disabled):not([aria-disabled="true"]){transform:none}
 }
 /* Explicitly preserve hidden host-only entry controls despite inline-flex styling. */
 #dashboard :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action])[hidden],#localFileRecovery [data-entry-action][hidden]{display:none}
