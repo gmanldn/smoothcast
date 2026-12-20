@@ -1006,7 +1006,7 @@ def _archive_search_command(launcher: str, curl: str, text: str, cancelled,
         if not unique and failure is not None:
             raise failure
         return MagnetSearchResults(
-            sorted(unique.values(), key=lambda row: -find_query.title_identity_rank(text, row.get("title")))[:min(ARCHIVE_RESULT_LIMIT, policy["result_limit"])],
+            sorted(unique.values(), key=lambda row: -find_query.title_identity_rank(text, row.get("title")))[:policy["result_limit"]],
             unavailable_sources=failures, partial_sources=partial_sources,
         )
     finally:
