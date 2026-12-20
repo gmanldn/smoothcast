@@ -50,7 +50,7 @@ _KINDS = frozenset(("series", "episode", "programme", "film", "music", "book"))
 
 
 def with_live_fallback(cached, live, cancelled, *, broad=False):
-    """Use exact cached identities first; a fuzzy hit is not a cache hit.
+    """Exact classification uses cached identities first; broad Find also searches live.
 
     The live callback is metadata-only and uses a reviewed, bounded transport.
     Do not substitute a related torrent title for a work identity.
@@ -61,7 +61,7 @@ def with_live_fallback(cached, live, cancelled, *, broad=False):
         rows = cached(name) if callable(cached) else []
         wanted = external_identify._normal(name)
         exact = [row for row in rows if isinstance(row, dict)
-                 and row.get("kind") in _KINDS
+                 and isinstance(row.get("kind"), str) and row["kind"] in _KINDS
                  and external_identify._normal(row.get("title")) == wanted] if isinstance(rows, list) else []
         retained = rows[:LIMIT] if broad and isinstance(rows, list) else exact
         if cancelled():
