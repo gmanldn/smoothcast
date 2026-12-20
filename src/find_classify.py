@@ -162,7 +162,7 @@ def matching_works(name, candidates):
     return output
 
 
-def classify_with_works(query, lookup=None, override=None):
+def classify_with_works(query, lookup=None, override=None, *, coverage=None):
     """One bounded metadata lookup; legacy classifier plus independent works."""
     candidates = []
     attempted = False
@@ -173,6 +173,11 @@ def classify_with_works(query, lookup=None, override=None):
             attempted = True
             try:
                 rows = lookup(name)
+                observed = getattr(rows, "coverage", None)
+                if coverage is not None and isinstance(observed, dict):
+                    coverage.update({key: value for key, value in observed.items()
+                                     if key in MEDIA_KINDS and value in (
+                                         "searched", "partial", "unavailable", "not_searched")})
                 candidates = [row for row in rows[:MAX_WORK_CANDIDATES]
                               if isinstance(row, dict) and isinstance(row.get("kind"), str)
                               ] if isinstance(rows, list) else []

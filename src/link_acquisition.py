@@ -148,7 +148,11 @@ def magnet_search_response(results: list[dict], query: object = None, kind: obje
             for row in results if isinstance(row, dict) and isinstance(row.get("id"), str)
         }
     if query is not None or kind is not None:
-        classification, work, works = find_classify.classify_with_works(query, lookup, kind)
+        coverage = {}
+        classification, work, works = find_classify.classify_with_works(
+            query, lookup, kind, coverage=coverage)
+        if coverage:
+            payload["metadata_coverage"] = coverage
         if works:
             payload["works"] = works
         payload["classification"] = classification
@@ -179,7 +183,7 @@ def magnet_discovery_response(search, query, kind, lookup, cancelled):
         payload = magnet_search_response([], query, kind, lookup)
         if cancelled():
             raise LinkError(403, guest_messages.ACCESS_REMOVED) from exc
-        if "work" not in payload and not payload.get("works"):
+        if "work" not in payload and not payload.get("works") and not payload.get("metadata_coverage"):
             raise
         payload["discovery_error"] = "Magnet discovery could not complete. Try again."
         return payload

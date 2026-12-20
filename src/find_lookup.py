@@ -15,6 +15,16 @@ import task_runtime
 
 LIMIT = 50
 LIVE_LIMIT = 80
+_FIND_KINDS = ("film", "show", "music", "book")
+
+
+class MetadataMatches(list):
+    """List-compatible results plus request-local live coverage, not availability."""
+
+    def __init__(self, rows=(), coverage=None):
+        super().__init__(rows)
+        self.coverage = {kind: (coverage or {}).get(kind, "not_searched")
+                         for kind in _FIND_KINDS}
 
 
 def cache_lookup(get_path, *, factory=None):
@@ -69,10 +79,12 @@ def with_live_fallback(cached, live, cancelled, *, broad=False):
         retained = rows[:LIMIT] if broad and isinstance(rows, list) else exact
         if cancelled():
             return []
+        fallback = MetadataMatches(retained) if broad else retained
         if (exact and not broad) or not callable(live):
-            return retained
+            return fallback
         if not _LIVE_SLOTS.acquire(blocking=False):
-            return retained
+            return fallback
+        unavailable = dict.fromkeys(_FIND_KINDS, "unavailable")
         try:
             deadline = time.monotonic() + LIVE_SECONDS
 
@@ -83,16 +95,16 @@ def with_live_fallback(cached, live, cancelled, *, broad=False):
             if cancelled():
                 return []
             if isinstance(found, list) and not stopped():
-                return [*found[:LIVE_LIMIT], *retained][:100] if broad else found
-            return retained if broad else []
+                return MetadataMatches([*found[:LIVE_LIMIT], *retained][:100],
+                                       getattr(found, "coverage", None)) if broad else found
+            return MetadataMatches(retained, unavailable) if broad else []
         except (OSError, ValueError, TypeError, KeyError, TimeoutError):
-            return retained if broad and not cancelled() else []
+            return MetadataMatches(retained, unavailable) if broad and not cancelled() else []
         finally:
             _LIVE_SLOTS.release()
     return lookup
 
 
-_FIND_KINDS = ("film", "show", "music", "book")
 # Bound queued plus running work, including after a caller's deadline. A
 # stalled DNS or provider must not create an unbounded backlog.
 _KIND_SLOTS = {kind: threading.BoundedSemaphore(2) for kind in _FIND_KINDS}
@@ -114,8 +126,31 @@ def live_candidates(name, fetch, cancelled, deadline):
                 return worker_scope.cancelled or cancelled()
 
             if stopped():
-                return []
-            return external_identify.find_title_candidates(name, kind, fetch, stopped)
+                return [], "not_searched"
+            succeeded = failed = False
+
+            def observed_fetch(url):
+                nonlocal succeeded, failed
+                if stopped():
+                    failed = True
+                    return None
+                valid = False
+                try:
+                    result = fetch(url)
+                    valid = external_identify.valid_catalogue(url, result)
+                    return result if valid else None
+                finally:
+                    # The existing catalogue adapter catches provider failures.
+                    # Record the failed attempt even when that adapter returns [].
+                    succeeded = succeeded or valid
+                    failed = failed or not valid
+
+            found = external_identify.find_title_candidates(name, kind, observed_fetch, stopped)
+            if stopped():
+                return [], "unavailable"
+            status = ("partial" if failed else "searched") if succeeded else (
+                "unavailable" if failed else "not_searched")
+            return found, status
 
         future = None
         try:
@@ -137,13 +172,21 @@ def live_candidates(name, fetch, cancelled, deadline):
         if cancelled():
             return []
         rows = []
+        coverage = {}
         for kind in _FIND_KINDS:
             future = futures.get(kind)
-            if future is None or future not in done or future.cancelled():
+            if future is None:
                 continue
-            found = future.result()
+            if future not in done or future.cancelled():
+                coverage[kind] = "unavailable"
+                continue
+            outcome = future.result()
+            if outcome is None:
+                coverage[kind] = "unavailable"
+                continue
+            found, coverage[kind] = outcome
             if isinstance(found, list):
                 rows.extend(found[:20])
-        return rows
+        return MetadataMatches(rows, coverage)
     finally:
         scope.cancel()

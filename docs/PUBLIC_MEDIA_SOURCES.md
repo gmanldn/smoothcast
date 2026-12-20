@@ -65,8 +65,14 @@ admission limit. The Apple song/ebook queries use the GB storefront; returned
 metadata is not availability or acquisition authority. Completed categories
 survive a slow category; cached works supplement live rows. No provider URLs,
 previews or artwork from these new lookups are fetched or played. Apple API
-reference: https://performance-partners.apple.com/search-api. Live provider
-qualification, additional independent metadata providers, explicit metadata
-coverage status, verified franchise associations, per-work variant binding,
+reference: https://performance-partners.apple.com/search-api. Each response reports per-kind live metadata coverage: `searched` (a valid
+catalogue response, even if empty), `partial` (some successful and some failed
+requests), `unavailable` (failed or timed out), or `not_searched` (no live
+attempt, including admission refusal). Cached results can still appear when
+live coverage is incomplete. This is coverage of the configured metadata
+catalogue only, not the internet or actual file availability. The UI reports
+failed, partial and unattempted categories independently of magnet coverage.
+Live provider qualification, additional independent metadata providers,
+verified franchise associations, per-work variant binding,
 per-work watch links and automatic source selection remain outstanding.
 Refs #8372 #8376 #7985 #7379 #7708 #2070.
