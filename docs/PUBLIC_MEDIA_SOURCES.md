@@ -72,6 +72,14 @@ attempt, including admission refusal). Cached results can still appear when
 live coverage is incomplete. This is coverage of the configured metadata
 catalogue only, not the internet or actual file availability. The UI reports
 failed, partial and unattempted categories independently of magnet coverage.
+Recognised works now retain reviewed Apple movie/song/ebook and TVmaze
+series/episode catalogue IDs in `identity_id`. Different IDs stay separate
+when titles and years coincide. Duplicate observations of the same ID are
+collapsed; anonymous title observations are display-only, not aliases or
+file bindings. Episode identities require validated season and episode
+coordinates. Legacy playback identification still treats ambiguous movie
+editions conservatively. A provider ID identifies a catalogue entry, not
+necessarily a distinct creative work, and never proves a file contains it.
 Live provider qualification, additional independent metadata providers,
 verified franchise associations, per-work variant binding,
 per-work watch links and automatic source selection remain outstanding.

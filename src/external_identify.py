@@ -79,6 +79,8 @@ def canonical_identity(record):
             return f"apple:movie:{provider_id}"
         if provider == "Apple" and kind == "music":
             return f"apple:song:{provider_id}"
+        if provider == "Apple" and kind == "book":
+            return f"apple:ebook:{provider_id}"
         if provider == "TVmaze" and kind == "series":
             return f"tvmaze:show:{provider_id}"
         if provider == "TVmaze" and kind == "episode":
@@ -163,7 +165,7 @@ def _get(fetch, url):
         return None
 
 
-def _films(name, year, fetch, cancelled) -> list[tuple[float, dict]]:
+def _films(name, year, fetch, cancelled, *, distinct=False) -> list[tuple[float, dict]]:
     wanted, found = _normal(name), {}
     params = {"term": name, "media": "movie", "entity": "movie", "limit": 50}
     # A bare title can also be absent from the default storefront. Try the
@@ -186,9 +188,9 @@ def _films(name, year, fetch, cancelled) -> list[tuple[float, dict]]:
                 continue
             if year is not None:
                 score += 0.2 if made == year else -0.3
-            key = (_normal(title), made)
             provider_id = (row.get("trackId") if type(row.get("trackId")) is int
                            and 0 < row["trackId"] <= 2**53 - 1 else None)
+            key = (_normal(title), made, provider_id) if distinct else (_normal(title), made)
             entry = {"kind": "film", "title": title, "year": made,
                      "runtime": _seconds(row.get("trackTimeMillis"), 0.001),
                      "query": ("film", title.casefold(), made, 0), "artwork": None,
@@ -537,7 +539,7 @@ def find_title_candidates(name, kind, fetch, cancelled=lambda: False):
         return []
     title, year, season, episode = parsed
     if kind == "film":
-        rows = [entry for _, entry in _films(title, year, fetch, cancelled)]
+        rows = [entry for _, entry in _films(title, year, fetch, cancelled, distinct=True)]
     elif kind == "show":
         rows = [entry for _, entry in _shows(title, year, season, episode, fetch, cancelled)]
     elif kind in ("music", "book"):

@@ -227,3 +227,68 @@ assert.ok(workBox.hidden&&workBox.children.length===0);
 """
     subprocess.run(["node", "-"], input=harness + JS[start:end] + scenario,
                    check=True, text=True, timeout=10)
+
+
+def test_catalogue_work_identity_keeps_same_title_and_year_distinct():
+    from find_classify import matching_works
+
+    film = {"kind": "film", "title": "Example", "year": 2012, "provider": "Apple"}
+    rows = matching_works("Example", [
+        {**film, "provider_id": 2}, {**film, "provider_id": 1},
+        {**film, "provider_id": 1}, {"kind": "film", "title": "Example", "year": 2012},
+        {"kind": "series", "title": "Example", "year": 2012, "provider": "TVmaze",
+         "provider_id": 1},
+        {"kind": "music", "title": "Example", "artist": "Artist", "provider": "Apple",
+         "provider_id": 1},
+        {"kind": "book", "title": "Example", "author": "Author", "provider": "Apple",
+         "provider_id": 1},
+    ])
+    assert [r["identity_id"] for r in rows] == [
+        "apple:movie:1", "apple:movie:2", "tvmaze:show:1", "apple:song:1", "apple:ebook:1"]
+
+
+@pytest.mark.parametrize("patch", [
+    {"provider_id": True}, {"provider_id": 0}, {"provider_id": "2"},
+    {"provider": "unreviewed"}, {"ambiguous": True},
+    {"provider_id": None, "identity_id": "apple:movie:123"},
+])
+def test_unverified_catalogue_identity_is_not_exposed(patch):
+    from find_classify import matching_works
+
+    row = {"kind": "film", "title": "Example", "provider": "Apple", "provider_id": 2}
+    works = matching_works("Example", [{**row, **patch}])
+    assert len(works) == 1
+    assert "identity_id" not in works[0]
+
+
+def test_episode_identity_requires_coordinates_and_does_not_use_series_imdb():
+    from find_classify import matching_works
+
+    series = {"kind": "series", "title": "Example", "provider": "TVmaze", "provider_id": 2}
+    episode = {**series, "kind": "episode", "title": "Example S01E01",
+               "season": 1, "episode": 1, "imdb_id": "tt1234567"}
+    rows = matching_works("Example", [series, episode,
+        {**episode, "title": "Example S01E02", "episode": 2},
+        {**episode, "title": "Example S01E03", "episode": None}])
+    assert {r["identity_id"] for r in rows if "identity_id" in r} == {
+        "tvmaze:show:2", "tvmaze:episode:2:s01e001", "tvmaze:episode:2:s01e002"}
+    assert not next(r for r in rows if r["title"] == "Example S01E03").get("identity_id")
+    assert next(r for r in rows if r.get("episode") == 2)["season"] == 1
+
+
+def test_live_movie_candidates_preserve_same_year_catalogue_ids():
+    import external_identify
+
+    def fetch(url):
+        return {"results": [
+            {"kind": "feature-movie", "trackName": "Example", "releaseDate": "2012-01-01",
+             "trackId": 1},
+            {"kind": "feature-movie", "trackName": "Example", "releaseDate": "2012-01-01",
+             "trackId": 2},
+        ]}
+
+    rows = external_identify.find_title_candidates("Example", "film", fetch)
+    assert {r["provider_id"] for r in rows} == {1, 2}
+    assert all(not r.get("ambiguous") for r in rows)
+    legacy = external_identify._films("Example", None, fetch, lambda: False)
+    assert len(legacy) == 1 and legacy[0][1]["ambiguous"]
