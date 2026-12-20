@@ -4173,7 +4173,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       if(hadFocus&&active.isConnected&&document.activeElement!==active)active.focus({preventScroll:true});
       staleNote=coverageNote(response)+(retained?" "+retained+" previous "+(retained===1?"result retained.":"results retained."):"");searchNote="";
       const shown=out.querySelectorAll(".queue-item").length;
-      const scope="Search covers reviewed Internet Archive and curated WebTorrent catalogues, not the entire internet. Up to 50 combined results, subject to host settings and provider coverage. Trackers discover peers, not titles.";
+      const scope="Search limited to reviewed Internet Archive and curated WebTorrent catalogues, not the entire internet. Up to 50 combined results, subject to host settings and provider coverage. Trackers discover peers, not titles.";
       const relatedOnly=results.length>0&&results.every(r=>r&&r.title_match_rank===0)?"No exact or possible title matches; related results only. ":"";
       status.textContent=lastStatus=workSummary(response.work)+relatedOnly+(response.discovery_error?"No fresh catalogue results.":shown?shown+" catalogue results. "+(linkCapabilities.magnet?"Check source and licence before requesting a download.":"Copy a magnet; no qualified download worker available."):"No matches in the reviewed catalogues.")+" "+scope;
       if(!shown&&staleNote)status.textContent=lastStatus+" "+staleNote;
