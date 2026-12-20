@@ -108,8 +108,15 @@ budget at the admitting pnode; no unlimited reset on reconnect or source IP
 rotation. The shared `EnrolmentBudget` reserves attempts atomically before
 credential verification and keeps at most 30 events per room, normalising
 IPv4-mapped IPv6 addresses. Keep it across connection and PIN changes. Restart
-protection and the separate handshake concurrency limit must be implemented
-and verified before WAN activation. Return a generic rejection for name/PIN
+protection must be implemented and verified before WAN activation.
+`HandshakeSlots` provides a separate bounded admission policy: at most 16
+unauthenticated connections globally and four per canonical socket peer,
+with a 10-second monotonic deadline. Acquire before negotiation or worker
+creation; timed-out slots remain charged until actual socket teardown.
+Authenticated handoff must reserve bounded session capacity before releasing
+the slot. A clock fault fences the instance until supervised recovery.
+The SSH/TLS accept loop, timeout cancellation and handoff still need wiring
+and end-to-end verification before WAN activation. Return a generic rejection for name/PIN
 mismatch. Record aggregate
 failures without secrets; show owner useful denial-of-service status.
 `PinGate` implements the in-memory verification lifecycle: the local owner
