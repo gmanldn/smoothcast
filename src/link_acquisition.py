@@ -1429,6 +1429,8 @@ class CommandProvider:
         key = (" ".join(re.findall(r"[^\W_]+", text.casefold())), json.dumps(policy, sort_keys=True))
         cached = _MAGNET_CACHE.get(key)
         if cached is not None:
+            if cancelled():
+                raise LinkError(403, guest_messages.ACCESS_REMOVED)
             self._warm_public_catalogue(policy)
             return MagnetSearchResults(cached)
         found = _archive_search_command(self.launcher, str(self.archive_curl), text, cancelled,
@@ -1436,6 +1438,8 @@ class CommandProvider:
                                         observe=magnet_catalogue.commit_observations,
                                         cached=magnet_catalogue.cached_results)
         self._measure_seeds(found, policy, cancelled)
+        if cancelled():
+            raise LinkError(403, guest_messages.ACCESS_REMOVED)
         found.sort(key=lambda row: -find_query.title_identity_rank(text, row.get("title")))
         if not found.unavailable_sources and not found.partial_sources:
             _MAGNET_CACHE.put(key, found)
@@ -1463,28 +1467,53 @@ class CommandProvider:
             return
         launcher, curl = self.launcher, str(self.archive_curl)
 
-        def fetch(url: str, limit: int) -> bytes:
-            return _archive_fetch(launcher, curl, url, limit, cancelled, time.monotonic() + 3)
-
         runtime = task_runtime.shared()
         scope = runtime.scope(deadline=5.0)
+        deadline = time.monotonic() + 5.0
 
-        def measure(row: dict):
+        def measure(identity):
             def work(worker_scope):
-                if worker_scope.revoked or cancelled():
+                def stopped():
+                    return worker_scope.cancelled or cancelled()
+
+                def fetch(url: str, limit: int) -> bytes:
+                    if stopped():
+                        raise LinkError(504, "Seed observation expired.")
+                    return _archive_fetch(launcher, curl, url, limit, stopped,
+                                          min(deadline, time.monotonic() + 3))
+
+                if stopped():
                     return None
-                count = tracker_probe.seeders(fetch, ranked, row["id"])
-                if count is not None:
-                    row.update(seeders=count, seeders_observed_at=time.time(), seed_provenance="observed")
-                return None
+                count = tracker_probe.seeders(fetch, ranked, identity)
+                if stopped() or type(count) is not int or count < 0:
+                    return None
+                return count, time.time()
+
             return runtime.submit("catalogue", scope, work)
 
+        futures = {}
         try:
-            futures = [future for future in map(measure, rows) if future is not None]
-            wait(futures, timeout=5.0)
+            for row in rows:
+                if scope.cancelled or cancelled():
+                    break
+                future = measure(row["id"])
+                if future is not None:
+                    futures[future] = row
+            done, _ = wait(futures, timeout=max(0.0, deadline - time.monotonic()))
+            # Workers never own a result row. Only completed observations from
+            # this request can be published, even if a tracker ignores cancellation.
+            if not cancelled():
+                for future in done:
+                    if future.cancelled():
+                        continue
+                    observation = future.result()
+                    if observation is not None:
+                        count, observed_at = observation
+                        futures[future].update(seeders=count, seeders_observed_at=observed_at,
+                                               seed_provenance="observed")
         finally:
             scope.cancel()
-        rows.sort(key=lambda row: -(row["seeders"] if row.get("seed_provenance") == "observed" else 0))
+        rows.sort(key=lambda row: -(row["seeders"] if row.get("seed_provenance") == "observed" else -1))
 
     def _refresh_trackers(self) -> None:
         """Lazily re-harvest the tracker book (at most daily) without delaying the search."""
