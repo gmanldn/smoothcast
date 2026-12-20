@@ -730,7 +730,8 @@ const actions=["vote","play","move-earlier","move-later","next","remove"];
 for(const row of original){
   const buttons=row.children[1].children;
   assert.deepEqual(buttons.map(b=>b.dataset.queueAction),actions);
-  assert(buttons.every(b=>b.getAttribute("data-entry-action")==="true"));
+  assert.deepEqual(buttons.map(b=>b.getAttribute("data-entry-action")==="true"),[false,true,false,false,false,false]);
+  assert.deepEqual(buttons.map(b=>b.className.includes("secondary")),[false,false,true,true,true,true]);
   assert(buttons.every(b=>b.title&&b.getAttribute("aria-label")&&!b.hidden));
   assert.equal(buttons[0].getAttribute("aria-pressed"),"false");
 }
@@ -753,7 +754,7 @@ renderQueue(rows,4);
 assert.equal(original[1].children[1].children[0].getAttribute("aria-pressed"),"false");
 assert.equal(original[1].children[1].children[1].hidden,false);
 assert.equal(original[1].dataset.expanded,"false");
-assert(original[1].children[1].children.every(b=>b.getAttribute("data-entry-action")==="true"));
+assert.deepEqual(original[1].children[1].children.map(b=>b.getAttribute("data-entry-action")==="true"),[false,true,false,false,false,false]);
 """
     result = subprocess.run([node, "-"], input=DOM + harness + render + checks,
                             text=True, capture_output=True, check=False, timeout=60)
@@ -1934,3 +1935,11 @@ def test_full_mesh_search_roster_and_cast_network_lane_are_independent(monkeypat
         release.set()
         service.close()
         assert runtime.shutdown(budget=5)
+
+
+def test_accepted_queue_layout_uses_action_identity_not_primary_paint():
+    from portal_page_queue_finish_css import CSS
+    assert CSS.count(".queue-actions>[data-queue-action]") >= 2
+    assert ".queue-actions>[data-entry-action]" not in CSS
+    assert 'button[data-queue-action="remove"]:not(:disabled)' in CSS
+    assert "background:var(--card);color:var(--danger);border:1px solid var(--danger)" in CSS
