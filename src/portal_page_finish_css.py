@@ -396,6 +396,9 @@ CSS += r"""
   #dashboard :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action]),#localFileRecovery [data-entry-action]{
     background:var(--entry-fill);box-shadow:none;
   }
+  #dashboard :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action]):hover:not(:disabled):not([aria-disabled="true"]),#localFileRecovery [data-entry-action]:hover:not(:disabled):not([aria-disabled="true"]){
+    box-shadow:none;filter:none;
+  }
   #dashboard :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action]):is(:disabled,[aria-disabled="true"]),#localFileRecovery [data-entry-action]:is(:disabled,[aria-disabled="true"]){
     background:var(--button-disabled);color:var(--button-disabled-text);box-shadow:none;
   }
