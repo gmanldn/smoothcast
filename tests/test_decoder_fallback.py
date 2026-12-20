@@ -33,3 +33,31 @@ def test_limit_bounds_attempts_and_hostile_values_clamp():
 
 def test_unknown_failed_names_are_ignored():
     assert next_step(["bogus"]).rung == "direct"
+
+
+def test_every_rung_has_a_distinct_user_visible_reason():
+    from decoder_fallback import LADDER, REASONS
+    seen = set()
+    for i, rung in enumerate(LADDER):
+        s = next_step(LADDER[:i])
+        assert s.rung == rung and s.reason == REASONS[rung] and s.reason
+        seen.add(s.reason)
+    seen.add(next_step(LADDER).reason)
+    assert len(seen) == len(LADDER) + 1
+
+
+def test_never_transcodes_while_a_lossless_or_partial_rung_remains():
+    for failed in ([], ["direct"], ["direct", "remux"], ["remux"]):
+        assert next_step(failed).rung != "transcode"
+    s = next_step([], unavailable={"direct": "x", "remux": "y"})
+    assert s.rung == "selective"
+
+
+def test_plan_selective_copies_supported_and_converts_only_the_rest():
+    from decoder_fallback import plan_selective
+    plan = plan_selective(
+        [{"kind": "video", "codec": "H264"}, {"kind": "audio", "codec": "dts"},
+         {"kind": "subtitle", "codec": "subrip"}, {"kind": "audio"}],
+        {"video": ["h264"], "audio": ["aac"], "subtitle": ["subrip"]})
+    assert [p[3] for p in plan] == ["copy", "convert", "copy", "convert"]
+    assert plan_selective([], {}) == ()

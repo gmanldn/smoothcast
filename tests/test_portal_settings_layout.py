@@ -36,3 +36,60 @@ def test_browser_and_room_toggles_are_compact_rows_with_why_tooltips():
         row = html.split(f'<label class="host-setting" for="{key}">', 1)[1].split("</label>", 1)[0]
         assert f'aria-describedby="{key}Help"' in row and "Why use it:" in row and 'role="tooltip"' in row
     assert "#settingsYou .host-setting:has(>input[type=\"checkbox\"])" in portal_page_css.CSS
+
+
+def test_host_setting_default_sits_on_the_title_line_not_a_second_row():
+    import settings_catalog
+
+    html = settings_catalog.host_controls_html()
+    row = html.split('<label class="host-setting"', 1)[1].split("</label>", 1)[0]
+    title = row.split("<strong>", 1)[1].split("</strong>", 1)[0]
+    assert 'class="setting-default"' in title
+    assert "#hostSettingsControls .setting-default{display:inline" in portal_page_css.CSS
+
+
+def test_published_tracker_list_rows_are_compact_tickbox_rows():
+    assert "#magnetSettingsPanel #magnetListRows .host-setting{display:grid;grid-template-columns:20px" in portal_page_css.CSS
+
+
+def test_magnet_settings_rows_are_compact_with_why_tooltips():
+    import portal
+
+    html = portal._page().decode("utf-8")
+    for key in ("Archive", "Webtorrent", "Limit", "Dht", "Harvested"):
+        assert f'aria-describedby="magnet{key}Help"' in html, key
+        assert f'id="magnet{key}Help" class="field-hint setting-tooltip" role="tooltip">Why use it:' in html, key
+    assert ".tracker-manager>.host-setting:has(>input[type=\"checkbox\"]))" in portal_page_css.CSS
+
+
+def test_every_tickbox_host_setting_says_why_to_use_it():
+    import settings_catalog
+
+    assert not [k for k in settings_catalog.HOST_CONTROLS if k not in settings_catalog.SETTING_WHY]
+    assert "Why use it:" in settings_catalog.host_controls_html()
+
+
+def test_room_cards_use_the_same_compact_text_buttons_and_inputs():
+    import portal_page_css
+
+    css = portal_page_css.CSS
+    assert "#advancedPanel .preference-map>p{margin:0 0 6px;font-size:.84rem" in css
+    assert "#advancedPanel .preference-map :is(.queue-actions,p)>button{min-height:32px" in css
+    assert '#advancedPanel .preference-map form>input:not([type="checkbox"]){min-height:34px' in css
+
+
+def test_room_access_and_receivers_lists_are_compact_hairline_rows():
+    css = portal_page_css.CSS
+    assert "#roomAccessPanel>ul,#hostReceiversPanel>ul{list-style:none;margin:0 0 6px;padding:0" in css
+    assert "#roomAccessPanel>ul>li,#hostReceiversPanel>ul>li{display:flex;align-items:center" in css
+    assert "min-height:40px;padding:4px 0;border-top:var(--hair)}" in css
+
+
+def test_my_trackers_rows_and_magnet_fieldset_are_compact():
+    import portal_page_css
+
+    css = portal_page_css.CSS
+    assert "#magnetSettingsPanel .tracker-manager .tracker-row{padding:2px 8px" in css
+    assert "#magnetSettingsPanel .tracker-manager #magnetTrackerImport{min-height:0;height:56px" in css
+    assert "#magnetSettingsPanel fieldset.host-setting{display:block;min-width:0;margin:0;padding:0;border:0" in css
+    assert "#magnetSettingsPanel fieldset.host-setting>legend{float:left;width:100%" in css

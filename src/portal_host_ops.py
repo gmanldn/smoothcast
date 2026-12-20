@@ -55,6 +55,12 @@ def settings_read(cfg: dict) -> dict[str, object]:
     return settings_catalog.host_setting_values(cfg)
 
 
+def settings_shared_read(cfg: dict) -> dict[str, object]:
+    """Shared media and appearance values only; admin keys never leave the host route (#7615)."""
+    values = settings_catalog.host_setting_values(cfg)
+    return {key: values[key] for key in values if key in settings_catalog.SHARED_MEDIA_KEYS}
+
+
 def _restore_compressor(cfg: dict, snapshot: dict, *, save: Callable[[dict], object],
                         effects: HostSettingsEffects) -> dict[str, object]:
     """One validated snapshot, one save; reject a stale restore without mutation."""

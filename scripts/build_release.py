@@ -81,7 +81,7 @@ def build() -> None:
 
 
 def build_debian_package(*, dependencies: str, maintainer: str,
-                         copyright_notice: Path, output: Path) -> Path:
+                         copyright_notice: Path, output: Path, target: str = "debian-13") -> Path:
     """Build the verified native payload and assemble an unsigned Debian package.
 
     Dependencies and maintainer identity are explicit inputs because they must
@@ -111,7 +111,7 @@ def build_debian_package(*, dependencies: str, maintainer: str,
         ROOT / "dist" / "SmoothCast", output,
         version=CANONICAL_VERSION, dependencies=dependencies,
         copyright_notice=copyright_notice, maintainer=maintainer,
-        source_sha=revision,
+        source_sha=revision, target=target,
     )
     print(f"Built unsigned Debian package: {package}")
     return package
@@ -120,7 +120,9 @@ def build_debian_package(*, dependencies: str, maintainer: str,
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="Only verify build dependencies")
-    parser.add_argument("--debian", action="store_true", help="Build a native Debian 13 amd64 package")
+    parser.add_argument("--debian", action="store_true", help="Build a native amd64 .deb package")
+    parser.add_argument("--debian-target", choices=("debian-13", "ubuntu-24.04", "ubuntu-26.04"),
+                        help="Explicit native build target (default: Debian 13)")
     parser.add_argument(
         "--debian-dependencies",
         help="reviewed Debian Depends field from the native runtime/linkage audit",
@@ -143,7 +145,7 @@ def main(argv: list[str] | None = None) -> int:
             raise BuildError("--check cannot be combined with --debian")
         if options.debian and (not options.debian_dependencies or not options.debian_maintainer):
             raise BuildError("--debian requires reviewed --debian-dependencies and --debian-maintainer")
-        if not options.debian and any((options.debian_dependencies, options.debian_maintainer)):
+        if not options.debian and any((options.debian_dependencies, options.debian_maintainer, options.debian_target)):
             raise BuildError("Debian metadata options require --debian")
         check_environment()
         if options.debian:
@@ -151,13 +153,13 @@ def main(argv: list[str] | None = None) -> int:
                 dependencies=options.debian_dependencies,
                 maintainer=options.debian_maintainer,
                 copyright_notice=options.debian_copyright,
-                output=options.debian_output,
+                output=options.debian_output, target=options.debian_target or "debian-13",
             )
         elif not options.check:
             build()
         else:
             print("Native PyInstaller build prerequisites are available.")
-    except (BuildError, subprocess.CalledProcessError, OSError) as exc:
+    except (BuildError, subprocess.CalledProcessError, OSError, ValueError) as exc:
         print(f"Packaging failed: {exc}", file=sys.stderr)
         return 1
     return 0

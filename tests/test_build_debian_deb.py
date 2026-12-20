@@ -8,14 +8,21 @@ import subprocess
 
 import pytest
 
-from scripts.ci.build_debian_deb import build
+from scripts.ci.build_debian_deb import build, validate_build_target
+
+_OS_RELEASE = Path("/etc/os-release")
+_OS_TEXT = _OS_RELEASE.read_text(encoding="utf-8") if _OS_RELEASE.is_file() else ""
+_TARGET = ("ubuntu-26.04" if 'VERSION_ID="26.04"' in _OS_TEXT.splitlines()
+           else "ubuntu-24.04") if "ID=ubuntu" in _OS_TEXT.splitlines() else "debian-13"
 
 pytestmark = pytest.mark.skipif(
     platform.machine() not in {"x86_64", "AMD64"}
-    or not shutil.which("dpkg-deb") or not Path("/etc/os-release").is_file()
-    or 'VERSION_ID="13"' not in Path("/etc/os-release").read_text(encoding="utf-8")
-    or "ID=debian" not in Path("/etc/os-release").read_text(encoding="utf-8").splitlines(),
-    reason="native Debian 13 packaging fixture",
+    or not shutil.which("dpkg-deb")
+    or not (("ID=debian" in _OS_TEXT.splitlines() and 'VERSION_ID="13"' in _OS_TEXT.splitlines())
+            or ("ID=ubuntu" in _OS_TEXT.splitlines()
+                and any(f'VERSION_ID="{version}"' in _OS_TEXT.splitlines()
+                        for version in ("24.04", "26.04")))),
+    reason="native Debian 13 or supported Ubuntu LTS packaging fixture",
 )
 
 
@@ -36,7 +43,7 @@ def inputs(tmp_path):
 def assemble(inputs, **overrides):
     payload, output, notice = inputs
     kwargs = dict(version="2.8.0", dependencies="ffmpeg, libc6",
-                  copyright_notice=notice, maintainer="Fixture <fixture@example.invalid>")
+                  copyright_notice=notice, maintainer="Fixture <fixture@example.invalid>", target=_TARGET)
     kwargs.update(overrides)
     return build(payload, output, **kwargs)
 
@@ -49,7 +56,8 @@ def test_native_package_metadata_and_layout(inputs, tmp_path):
     expected = hashlib.sha256(result.read_bytes()).hexdigest()
     assert checksum.read_text(encoding="ascii") == f"{expected}  {result.name}\n"
     for field, expected in (("Package", "smoothcast"), ("Version", "2.8.0"),
-                            ("Architecture", "amd64"), ("Depends", "ffmpeg, libc6")):
+                            ("Architecture", "amd64"), ("Depends", "ffmpeg, libc6"),
+                            ("Build-Target", _TARGET)):
         actual = subprocess.check_output(["dpkg-deb", "-f", str(result), field], text=True)
         assert actual.strip() == expected
     extracted = tmp_path / "extracted"

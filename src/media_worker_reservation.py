@@ -7,7 +7,8 @@ as the isolated media namespace. A crash leaves the reservation in place:
 process death alone does not prove the receiver or its helpers are idle.
 
 No automatic stale-marker reclamation, context-manager release or signalling.
-Production launch and explicit orphan reconciliation are separate gates.
+Production launch is wired in cast_real_worker; explicit orphan
+reconciliation is the caller-verified `reconcile_orphan` below.
 """
 from __future__ import annotations
 
@@ -122,3 +123,40 @@ def reserve_cast_target(target_uuid: str, *, root: Path | None = None) -> Reserv
     except FileExistsError as exc:
         raise TargetReserved("Cast target has an unresolved reservation") from exc
     return Reservation(path, receipt)
+
+
+def reconcile_orphan(target_uuid: str, verify: Callable[[Receipt], bool], *,
+                     root: Path | None = None) -> bool:
+    """Explicitly retire a dead worker's reservation, only on caller proof.
+
+    The verifier receives the exact on-disk receipt and must prove the
+    receiver is idle/foreign and every helper of that worker is retired.
+    Malformed, foreign-type, own-process or changed records, and any verifier
+    result other than True, leave the reservation untouched.
+    """
+    target = canonical_cast_uuid(target_uuid)
+    root = root if root is not None else paths.state_dir() / "media-reservations"
+    _private_root(root)
+    path = root / ("cast-" + target + ".json")
+    try:
+        info = path.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            return False
+        with path.open("rb") as handle:
+            current = os.fstat(handle.fileno())
+            raw = handle.read(512)
+        data = json.loads(raw)
+        receipt = Receipt(data["target"], data["worker"], data["pid"])
+        if ((current.st_dev, current.st_ino) != (info.st_dev, info.st_ino)
+                or receipt.target != target or receipt.encode() != raw
+                or receipt.pid == os.getpid()):
+            return False
+        if verify(receipt) is not True:
+            return False
+        after = path.lstat()
+        if (after.st_dev, after.st_ino) != (info.st_dev, info.st_ino) or path.read_bytes() != raw:
+            return False
+        path.unlink()
+        return True
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        return False

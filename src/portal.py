@@ -1862,6 +1862,20 @@ class _Handler(BaseHTTPRequestHandler):
             result = {**result, "storage_folder": str(upload_root)}
         return self._send(200, {"ok": True, "settings": result})
 
+    def _get_shared_settings(self) -> None:
+        """Guest-readable shared media settings; admin keys stay on the host route (#7615)."""
+        if not self._authorized("/api/settings/shared", "GET") or self._throttle("read"):
+            return
+        try:
+            result = self.server.dispatch("settings_shared_read", {
+                "_portal_auth_key": self.server._session_key(self._cookie_token() or ""),
+            })
+        except PortalRequestError as exc:
+            return self._exception_error(exc)
+        if not isinstance(result, dict):
+            return self._error(503, "Shared settings are unavailable")
+        return self._send(200, {"ok": True, "settings": result})
+
     def _get_magnet_settings(self) -> None:
         if not self._authorized("/api/settings/magnets", "GET") or self._throttle("read"):
             return
@@ -1917,6 +1931,7 @@ class _Handler(BaseHTTPRequestHandler):
         "mesh_file": lambda self, path: portal_library_http.mesh_file(self, path, head=False),
         "session": lambda self, path: self._get_session(),
         "settings": lambda self, path: self._get_host_settings(),
+        "settings_shared": lambda self, path: self._get_shared_settings(),
         "magnet_settings": lambda self, path: self._get_magnet_settings(),
         "tmdb_settings": lambda self, path: self._get_tmdb_settings(),
         "status": lambda self, path: self._get_status(),
@@ -2480,25 +2495,28 @@ class _Handler(BaseHTTPRequestHandler):
                     raise link_acquisition.LinkError(403, guest_messages.ACCESS_REMOVED)
                 # Read-only discovery can use a qualified HTTPS provider even
                 # if there is no peer-capable or storage-backed download worker.
-                results = (search(owner, body.get("q")) if jobs is not None
-                           else search(body.get("q"), cancelled))
-                if cancelled():
-                    raise link_acquisition.LinkError(403, guest_messages.ACCESS_REMOVED)
-                seed = getattr(self.server, "youtube_metadata_seed", None)
-                if handler_name == "search_youtube" and callable(seed):
-                    seed(results)
-                lookup = getattr(self.server, "find_lookup", None)
+                def discover():
+                    return (search(owner, body.get("q")) if jobs is not None
+                            else search(body.get("q"), cancelled))
+
                 if handler_name == "search_magnets":
+                    lookup = getattr(self.server, "find_lookup", None)
                     verified = getattr(provider, "_read_only_verified", None)
                     if callable(verified) and verified("curl", getattr(provider, "archive_curl", None)):
                         def live_identity(name, stopped, deadline):
-                            import external_identify
                             fetch = portal_external_identify._fetcher(provider, stopped, deadline)
-                            return external_identify.candidates(name, fetch, stopped, limit=50)
-                        lookup = find_lookup.with_live_fallback(lookup, live_identity, cancelled)
-                payload = (link_acquisition.magnet_search_response(
-                               results, body.get("q"), body.get("kind"), lookup)
-                           if handler_name == "search_magnets" else {"results": results})
+                            return find_lookup.live_candidates(name, fetch, stopped, deadline)
+                        lookup = find_lookup.with_live_fallback(lookup, live_identity, cancelled, broad=True)
+                    payload = link_acquisition.magnet_discovery_response(
+                        discover, body.get("q"), body.get("kind"), lookup, cancelled)
+                else:
+                    results = discover()
+                    if cancelled():
+                        raise link_acquisition.LinkError(403, guest_messages.ACCESS_REMOVED)
+                    seed = getattr(self.server, "youtube_metadata_seed", None)
+                    if callable(seed):
+                        seed(results)
+                    payload = {"results": results}
                 if cancelled():
                     raise link_acquisition.LinkError(403, guest_messages.ACCESS_REMOVED)
                 if handler_name == "search_magnets" and portal_find_watch.available(self.server):
@@ -3263,7 +3281,7 @@ __SC_ROOM_GLANCE__
 <section id="findPanel" aria-labelledby="findHeading"><div class="find-intro"><h2 id="findHeading" class="pane-title" tabindex="-1">Find &amp; Play</h2><a href="#queuePanel">View Up Next</a></div>
 <div class="find-search">
 <form id="findForm" role="search" aria-label="Search shared libraries">
-<label for="findInput">Search films, shows, music and online sources</label><div class="find-field"><input id="findInput" type="search" placeholder="Title, artist, album or keyword" autocomplete="off" maxlength="200" enterkeyhint="search"><button id="findClear" type="button" class="secondary">Clear</button></div>
+<label for="findInput">Search films, shows, music and online sources</label><div class="find-field"><input id="findInput" type="search" placeholder="Title, artist or keyword" autocomplete="off" maxlength="200" enterkeyhint="search"><button id="findClear" type="button" class="secondary">Clear</button></div>
 <div class="find-sources"><div class="find-source"><button type="submit" id="findSubmit" data-entry-action="true" aria-describedby="smartFindHint">SmartFind</button></div><div class="find-source"><button id="youtubeSearch" type="button" class="secondary" aria-describedby="youtubeAvailability">YouTube</button><p id="youtubeAvailability" class="field-hint" hidden>Checking YouTube search availability…</p></div><div class="find-source"><button id="magnetSearch" type="button" class="secondary" aria-describedby="magnetAvailability">Magnet</button><p id="magnetAvailability" class="field-hint" hidden>Checking magnet search availability…</p></div></div>
 <p id="smartFindHint" class="field-hint">SmartFind searches shared libraries, YouTube and configured torrent catalogues in parallel. External searches send your query to those providers.</p>
 </form>

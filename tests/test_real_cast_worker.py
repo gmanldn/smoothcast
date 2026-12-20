@@ -107,6 +107,18 @@ def test_real_worker_refuses_unknown_load_outcome_and_does_not_retry(tmp_path, m
     assert port.calls == ["load"]
 
 
+@pytest.mark.parametrize("start", [-1, True, "5", None])
+def test_real_worker_refuses_non_finite_or_non_numeric_start_without_effect(tmp_path, start):
+    file = tmp_path / "film.mp4"
+    file.touch()
+    port = Port()
+    agent = cast_agent.Agent(real_worker=RealWorker(port, TARGET))
+    reply = call(agent, "load", "load", 0, media=str(file), start=start)
+    assert reply["error"]["code"] in {"bad_arguments", "busy"} and not reply["ok"]
+    assert port.calls == []
+    assert call(agent, "load", "ok", 0, media=str(file))["ok"]
+
+
 def test_real_worker_load_does_not_hold_agent_owner_lock(tmp_path, monkeypatch):
     file = tmp_path / "film.mp4"
     file.touch()
@@ -221,6 +233,74 @@ def test_real_worker_private_ipc_survives_controller_reattach():
             ipc_platform.release_lock(fd)
         sandbox.close()
 
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="real IPC owner proof is Linux-only")
+def test_real_port_reattach_after_distinct_controller_process_releases_locks(tmp_path):
+    from cast_agent_client import AgentCommandRefused, observe_sessions
+    from cast_agent_port import RealAgentReceiverPort
+    import json
+    import ipc_platform
+    import owner_arbitration
+
+    sandbox, media = _real_agent(tmp_path)
+    env = sandbox.env()
+    root = Path(__file__).resolve().parents[1]
+    env["PYTHONPATH"] = os.pathsep.join((str(root / "src"), str(root / "tests"),
+                                         str(Path(pytest.__file__).parents[1])))
+    locks = (owner_arbitration.owner_lock_path(Path(env["XDG_CONFIG_HOME"]) / "cast-control"),
+             owner_arbitration.core_lock_path(owner_arbitration.socket_path(env)))
+    # Controller A is a separate process: it takes both locks, loads, prints a
+    # trusted checkpoint, then exits when stdin closes without stop or detach.
+    first_controller = (
+        "import json, sys, ipc_platform\n"
+        "from pathlib import Path\n"
+        "from cast_agent_client import observe_sessions, session_command\n"
+        "sock, media = sys.argv[1], sys.argv[2]\n"
+        "fds = []\n"
+        "for lock in sys.argv[3:]:\n"
+        "    Path(lock).parent.mkdir(mode=0o700, parents=True, exist_ok=True)\n"
+        "    fds.append(ipc_platform.acquire_lock(Path(lock)))\n"
+        "first = observe_sessions(sock)\n"
+        "sid = first['sessions'][0]['session']\n"
+        "session_command('load', {'session': sid, 'op_id': 'load', 'expected_generation': 0,\n"
+        "                'media': media}, expected_agent=first['agent'], path=sock)\n"
+        "seen = observe_sessions(sock)\n"
+        "row = seen['sessions'][0]\n"
+        "print(json.dumps({'agent': seen['agent'], 'seq': seen['seq'], 'receiver': row['receiver'],\n"
+        "                  'session': sid, 'generation': 1, 'stream_url': row['stream_url']}), flush=True)\n"
+        "sys.stdin.read()\n")
+    controller = subprocess.Popen([sys.executable, "-c", first_controller, str(sandbox.socket),
+                                   str(media), *map(str, locks)], cwd=root, env=env,
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    fds = []
+    try:
+        checkpoint = json.loads(controller.stdout.readline())
+        assert checkpoint["stream_url"] == URL
+        # While A lives, this process can neither take the locks nor observe.
+        for lock in locks:
+            with pytest.raises(ipc_platform.AlreadyRunning):
+                ipc_platform.acquire_lock(lock)
+        with pytest.raises(AgentCommandRefused):
+            observe_sessions(sandbox.socket)
+        controller.stdin.close()
+        assert controller.wait(timeout=10) == 0
+        for lock in locks:
+            fds.append(ipc_platform.acquire_lock(lock))
+            assert fds[-1] is not None
+        row = observe_sessions(sandbox.socket)["sessions"][0]
+        assert row["state"] == "playing" and row["generation"] == 1
+        port = RealAgentReceiverPort(checkpoint, path=sandbox.socket)
+        assert port.pause()
+        assert observe_sessions(sandbox.socket)["sessions"][0]["state"] == "paused"
+    finally:
+        if controller.poll() is None:
+            controller.kill()
+            controller.wait()
+        for fd in fds:
+            if fd is not None:
+                ipc_platform.release_lock(fd)
+        sandbox.close()
+
+
 def test_real_worker_new_generation_never_inherits_old_position_or_duration(tmp_path, monkeypatch):
     file = tmp_path / "film.mp4"
     file.touch()
@@ -324,3 +404,37 @@ def test_real_port_reattaches_exact_worker_without_load_or_stop(tmp_path):
             if fd is not None:
                 ipc_platform.release_lock(fd)
         sandbox.close()
+
+
+def test_real_worker_fenced_after_reservation_loss_never_acts_again(tmp_path):
+    file = tmp_path / "film.mp4"
+    file.touch()
+    port = Port()
+    agent = cast_agent.Agent(real_worker=RealWorker(port, TARGET))
+    assert call(agent, "load", "load", 0, media=str(file))["ok"]
+
+    def lost():
+        raise PermissionError("receiver reservation changed")
+
+    port._require_reserved_target = lost
+    assert not call(agent, "pause", "pause", 1)["ok"]
+    port._require_reserved_target = lambda: None  # even a restored check never re-arms it
+    for command, extra in (("pause", {}), ("resume", {}), ("stop", {"send_stop": True}),
+                           ("load", {"media": str(file)})):
+        assert not call(agent, command, command + "-after", 1, **extra)["ok"]
+    assert not agent.handle("sessions", {})["ok"]
+    assert port.calls == ["load"]
+
+
+def test_real_worker_load_checks_reservation_before_any_receiver_effect(tmp_path):
+    file = tmp_path / "film.mp4"
+    file.touch()
+    port = Port()
+
+    def lost():
+        raise PermissionError("receiver reservation changed")
+
+    port._require_reserved_target = lost
+    agent = cast_agent.Agent(real_worker=RealWorker(port, TARGET))
+    assert not call(agent, "load", "load", 0, media=str(file))["ok"]
+    assert port.calls == []

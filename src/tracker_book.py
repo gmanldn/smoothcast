@@ -222,12 +222,18 @@ class Book:
 
     def ordered(self, owner: list[str] | tuple[str, ...] = (), *, limit: int = MAX_ACTIVE,
                 schemes=("http", "https", "udp")) -> list[str]:
-        """Owner-entered trackers first, then the best harvested ones in priority order."""
+        """Owner trackers first, within the requested transport and hard budget."""
+        if type(limit) is not int or limit <= 0:
+            return []
+        limit = min(limit, MAX_ACTIVE)
         self.bootstrap()
         result: list[str] = []
-        for url in owner:
-            if url not in result:
+        for item in owner:
+            url = canonical(item)
+            if url is not None and urlsplit(url).scheme in schemes and url not in result:
                 result.append(url)
+                if len(result) >= limit:
+                    return result
         data = self.store.read()
         if data.get("enabled", True) is True:
             now = self.clock()
@@ -238,7 +244,7 @@ class Book:
                 if (urlsplit(url).scheme in schemes and url not in result
                         and self.ready(row, now)):
                     result.append(url)
-        return result[:max(limit, len(owner))]
+        return result[:limit]
 
     def chosen_sources(self, data: dict | None = None) -> tuple[str, ...]:
         """Published lists the host has not switched off (all of them by default)."""

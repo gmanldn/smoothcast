@@ -97,6 +97,11 @@ class PortalController:
                                          preferred_port=settings.PortalSettings.from_config(w.cfg).port,
                                          link_sources=tuple(kind for kind in ("youtube", "magnet")
                                                             if w.cfg.get("portal_link_" + kind) is True))
+            provider = getattr(w._portal.server, "link_readiness_provider", None)
+            if provider is not None:
+                import link_playback_feed
+                provider.playback_state = link_playback_feed.PlaybackFeed(
+                    lambda: getattr(w, "_stream_watchdog", None))
         except (OSError, portal.PortalError):
             retry.failed()
             self._close_kept_uploads()
@@ -262,6 +267,8 @@ class PortalController:
             name = clean_room_name(payload.get("name"))
             w._rename_portal_room(name)
             return {"name": name}
+        if operation == "settings_shared_read":
+            return portal_host_ops.settings_shared_read(w.cfg)
         if operation in {"settings_read", "settings_update"}:
             current = getattr(w, "_portal", None)
             portal_host_ops.require_host(

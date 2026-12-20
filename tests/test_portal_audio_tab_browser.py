@@ -50,6 +50,12 @@ def browser():
         instance.close()
 
 
+def open_advanced(page):
+    """The artisan controls sit behind the pane's Advanced… disclosure (#8362)."""
+    page.locator("#audioAdvanced > summary").click()
+    page.locator("#audioShapingAdvanced").wait_for(state="visible")
+
+
 @pytest.fixture()
 def tab(browser):
     room = ExternalRoom()
@@ -86,24 +92,30 @@ def test_tab_fits_every_width_with_real_touch_targets_and_a_home_route(tab, widt
       const small = [], outside = [];
       for (const node of panel.querySelectorAll('button,select,input:not([type=checkbox])')) {
         const r = node.getBoundingClientRect();
-        if (!r.width || !r.height) continue;
+        if (!r.width || !r.height || !node.checkVisibility()) continue;
         if (r.height < 43.5) small.push(node.id || node.textContent.trim() || node.dataset.audioRange);
         if (r.left < box.left - 1 || r.right > box.right + 1) outside.push(node.id || node.dataset.audioRange);
       }
-      const cards = [...panel.querySelectorAll('.audio-card:not([hidden]) h3 span:first-child')].map(n => n.textContent);
+      const cards = [...panel.querySelectorAll('.audio-card:not([hidden]) h3 span:first-child')].filter(n => n.checkVisibility()).map(n => n.textContent);
       return {sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth, small, outside, cards,
         home: !!document.querySelector('header a[href="#homePanel"],header [data-home],#homeButton,.masthead a[href="#homePanel"]')
           || [...document.querySelectorAll('header a,header button')].some(n => /home/i.test(n.textContent + (n.getAttribute('aria-label') || ''))),
-        guest: document.getElementById('audioShapingGuest').hidden, later: document.getElementById('audioLaterHeading').offsetHeight > 0};
+        guest: document.getElementById('audioShapingGuest').hidden, later: document.getElementById('audioLaterHeading').checkVisibility(), height: Math.round(box.height)};
     }""")
     assert seen["sideways"] <= 0 and not seen["small"] and not seen["outside"], seen
-    assert seen["cards"] == ["Channel EQ", "Dialog Compressor", "This film", "Audio Settings"], seen  # every Audio setting has a card; the catch-all appears only for a future unplaced one
-    assert seen["home"] and seen["guest"] and seen["later"], seen
+    assert seen["cards"] == ["Channel EQ", "Dialog Compressor", "This film", "Audio Settings"], seen  # artisan cards stay behind Advanced…
+    assert seen["home"] and seen["guest"] and not seen["later"], seen
+    assert seen["height"] < (2300 if width < 700 else 1500), seen  # compact when closed (#8362); it was 3600 desktop / 6800 phone
+    open_advanced(page)
+    assert page.evaluate("document.getElementById('audioLaterHeading').checkVisibility()")
+    assert [n.strip() for n in page.locator("#audioShapingAdvanced .audio-card h3 span:first-child").all_text_contents()] == [
+        "Equaliser and tone detail", "Compressor and loudness detail"]
     assert page.locator("#audioShapingStatus").text_content() == "Saved on this computer."
 
 
 def test_slider_keyboard_typing_and_reset_save_once_through_the_settings_inputs(tab):
     page = tab()
+    open_advanced(page)
     slider = page.locator('[data-audio-range="audioSetting-strip_bass"]')
     assert slider.input_value() == "3" and slider.get_attribute("aria-label") == "Bass (dB) slider"
     slider.focus()
@@ -186,6 +198,7 @@ def test_desktop_console_matches_approved_module_order_and_meter_geometry(tab):
 
 def test_graph_drag_previews_then_saves_one_real_setting(tab):
     page = tab(1440, 1000, "dark")
+    open_advanced(page)
     page.locator(".audio-legacy-tone summary").click()
     graph = page.locator("#audioToneGraph")
     graph.scroll_into_view_if_needed()
@@ -204,6 +217,7 @@ def test_graph_drag_previews_then_saves_one_real_setting(tab):
 
 def test_graph_does_not_commit_over_a_changed_host_setting(tab):
     page = tab(1440, 1000, "dark")
+    open_advanced(page)
     page.locator(".audio-legacy-tone summary").click()
     graph = page.locator("#audioToneGraph")
     graph.scroll_into_view_if_needed()
@@ -223,6 +237,7 @@ def test_graph_does_not_commit_over_a_changed_host_setting(tab):
 
 def test_compressor_console_uses_only_aligned_analysis_and_clears_missing_data(tab):
     page = tab(1440, 1000, "dark")
+    open_advanced(page)
     assert page.locator("#audioDynGain").text_content() == "Unavailable"
     assert page.locator("#audioDynNeedle").is_hidden()
     page.evaluate("""renderLevels({l:-24,r:-18,peak_l:-6,peak_r:-6,clip:false,floor:-60,
@@ -254,6 +269,7 @@ def _reduction_state(page):
 
 def test_gain_reduction_needle_needs_the_capability_and_matching_fences(tab):
     page = tab(1440, 1000, "dark")
+    open_advanced(page)
     base = "in_l:-30,in_r:-30,out_l:-34,out_r:-34,net_gain_db:-4"
     fence = "source:'abc',position:1.5,generation:3"
 
@@ -304,6 +320,7 @@ def test_gain_reduction_needle_needs_the_capability_and_matching_fences(tab):
 
 def test_compressor_presets_use_real_settings_and_show_the_actual_parameters(tab):
     page = tab(1440, 1000, "dark")
+    open_advanced(page)
     selector = page.locator("#audioSetting-compressor_preset")
     assert selector.input_value() == "legacy"
     assert page.locator("#audioPresetDetails").is_hidden()
@@ -325,6 +342,7 @@ def test_compressor_presets_use_real_settings_and_show_the_actual_parameters(tab
 
 def test_preset_navigation_and_ab_drive_the_real_setting(tab):
     page = tab(1440, 1000, "dark")
+    open_advanced(page)
     selector = page.locator("#audioSetting-compressor_preset")
     selector.select_option("broadcast")
     page.locator("#audioPresetNav").wait_for(state="visible")
@@ -440,6 +458,7 @@ def test_idle_meters_claim_no_reading_and_not_yet_features_offer_no_controls(tab
 
 def test_console_measured_bounds_at_reference_1672x941_and_forced_colours(tab):
     page = tab(1672, 941, "dark")
+    open_advanced(page)
     page.evaluate(SETTLED)
     measured = page.evaluate("""() => {
       const rect = n => n.getBoundingClientRect().toJSON();
@@ -480,6 +499,7 @@ def test_channel_eq_toolbar_and_primary_plot_follow_reference_order(tab, width, 
     plot = page.locator("#audioEqPlot")
     tone = page.locator("#audioToneGraph")
     assert not tone.is_visible()
+    open_advanced(page)
     page.locator(".audio-legacy-tone summary").click()
     for node in (toolbar, plot, tone):
         assert node.is_visible()
@@ -509,7 +529,7 @@ def test_master_stays_at_top_right_and_updates_while_scrolling(tab, width, heigh
     assert heading is not None and initial is not None
     assert 0 <= initial["y"] - heading["y"] - heading["height"] <= 32
     assert page.locator("#audioToneGraph").is_hidden()
-    assert page.locator("#audioMeterB").is_hidden()
+    assert page.locator("#audioMeterB").count() == 0
     page.evaluate("""() => {
       const target = document.getElementById('audioVoiceHeading');
       target.scrollIntoView({block:'start'});
@@ -536,9 +556,19 @@ def test_master_stays_at_top_right_and_updates_while_scrolling(tab, width, heigh
     page.wait_for_function("() => !document.getElementById('audioMeter').classList.contains('live')")
 
 
+def test_selects_keep_their_own_height_beside_taller_neighbours(tab):
+    """#8308: Sound profile and Compressor preset must not stretch to the tallest control in their grid row."""
+    page = tab(1180, 1000, "dark")
+    open_advanced(page)
+    heights = page.evaluate("""() => Object.fromEntries([...document.querySelectorAll('#audioPanel .audio-row select')]
+      .filter(n => n.offsetHeight).map(n => [n.id, Math.round(n.getBoundingClientRect().height)]))""")
+    assert heights and max(heights.values()) <= 48, heights
+
+
 def test_eq_bands_sit_on_one_line_each_at_desktop_width(tab):
     """#8303: a band is type, Hz, dB, Q and On in one row; the old stacked layout was 96px or more."""
     page = tab(1180, 1000, "dark")
+    open_advanced(page)
     heights = page.evaluate("""() => [...document.querySelectorAll('#audioPanel .audio-eq-band:not([hidden])')]
       .map(row => Math.round(row.getBoundingClientRect().height))""")
     assert heights and max(heights) <= 70, heights

@@ -64,3 +64,130 @@ def classify(query: object, lookup=None, override: object = None) -> dict:
     if year is not None:
         return _result("film", 0.6, "title with a year")
     return _result(UNKNOWN_KIND, 0.0, "no signal")
+
+
+def classify_with_identity(query, lookup=None, override=None):
+    """One classification lookup, with separate conservative work metadata.
+
+    A title match identifies a catalogue work, not a torrent payload. Multiple
+    editions may establish the media kind but not a unique year or runtime.
+    """
+    matched = []
+
+    def observe(name):
+        found = lookup(name)
+        wanted = external_identify._normal(name)
+        if isinstance(found, list):
+            matched.extend(row for row in found if isinstance(row, dict)
+                           and external_identify._normal(row.get("title")) == wanted)
+        return found
+
+    classification = classify(query, observe if callable(lookup) else None, override)
+    kind = classification["kind"]
+    records = [row for row in matched if _KIND_OF_CANDIDATE.get(row.get("kind")) == kind
+               and isinstance(row.get("title"), str) and 0 < len(row["title"]) <= 200
+               and row["title"].isprintable()]
+    if kind not in MEDIA_KINDS or not records:
+        return classification, None
+    title = min(row["title"] for row in records)
+    work = {"title": title, "kind": kind}
+    years = {row["year"] if type(row.get("year")) is int and 1800 <= row["year"] <= 2199
+             else None for row in records}
+    if len(years) == 1 and None not in years:
+        work["year"] = next(iter(years))
+    # Only publish a runtime when the edition year is unambiguous.
+    runtimes = {row["runtime"] if type(row.get("runtime")) in (int, float)
+                and 0 < row["runtime"] <= 7 * 86400 else None for row in records}
+    if "year" in work and len(runtimes) == 1 and None not in runtimes:
+        work["runtime"] = next(iter(runtimes))
+    return classification, work
+
+
+# These are work metadata limits, independent of the acquisition result cap.
+MAX_WORKS_PER_KIND = 20
+MAX_WORK_CANDIDATES = 100
+
+
+def _work_text(value, limit=200):
+    return value.strip() if (isinstance(value, str) and 0 < len(value) <= limit
+                             and value.isprintable() and value.strip()) else None
+
+
+def matching_works(name, candidates):
+    """Project reviewed title candidates, without making any availability claim.
+
+    Direct title and whole-phrase matches are evidence of relevance, not
+    franchise membership. Distinct editions and musical artists stay distinct.
+    Only typed catalogue records enter this projection; never infer a work
+    identity from an acquisition filename or seed count.
+    """
+    wanted = external_identify._normal(name)
+    if not wanted or not isinstance(candidates, list):
+        return []
+    unique = {}
+    for row in candidates[:MAX_WORK_CANDIDATES]:
+        if not isinstance(row, dict) or not isinstance(row.get("kind"), str):
+            continue
+        kind = _KIND_OF_CANDIDATE.get(row["kind"])
+        title = _work_text(row.get("title"))
+        if kind not in MEDIA_KINDS or title is None:
+            continue
+        actual = external_identify._normal(title)
+        if wanted == actual:
+            rank = 2
+        elif f" {wanted} " in f" {actual} ":
+            rank = 1
+        else:
+            continue
+        year = row.get("year")
+        year = year if type(year) is int and 1800 <= year <= 2199 else None
+        artist = _work_text(row.get("artist")) if kind == "music" else None
+        author = _work_text(row.get("author")) if kind == "book" else None
+        key = (kind, actual, year, external_identify._normal(artist or author))
+        work = {"kind": kind, "title": title, "match_rank": rank}
+        if year is not None:
+            work["year"] = year
+        if artist:
+            work["artist"] = artist
+        if author:
+            work["author"] = author
+        unique.setdefault(key, work)
+    output = []
+    for kind in ("film", "show", "music", "book"):
+        ordered = sorted((work for work in unique.values() if work["kind"] == kind),
+                         key=lambda work: (-work["match_rank"], -work.get("year", 0),
+                                           external_identify._normal(work["title"]),
+                                           external_identify._normal(work.get("artist") or work.get("author"))))
+        output.extend(ordered[:MAX_WORKS_PER_KIND])
+    return output
+
+
+def classify_with_works(query, lookup=None, override=None):
+    """One bounded metadata lookup; legacy classifier plus independent works."""
+    candidates = []
+    attempted = False
+
+    def observe(name):
+        nonlocal candidates, attempted
+        if not attempted:
+            attempted = True
+            try:
+                rows = lookup(name)
+                candidates = [row for row in rows[:MAX_WORK_CANDIDATES]
+                              if isinstance(row, dict) and isinstance(row.get("kind"), str)
+                              ] if isinstance(rows, list) else []
+            except (OSError, ValueError, TypeError, KeyError, TimeoutError):
+                candidates = []
+        return candidates
+
+    classification, work = classify_with_identity(
+        query, observe if callable(lookup) else None, override)
+    parsed = external_identify.parse(query)
+    if parsed is None:
+        return classification, work, []
+    name = parsed[0]
+    # A classifier shortcut or manual kind override must not erase the
+    # independent catalogue categories.
+    if callable(lookup) and not attempted:
+        observe(name)
+    return classification, work, matching_works(name, candidates)

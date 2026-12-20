@@ -49,3 +49,181 @@ def test_payload_is_additive():
     p = la.magnet_search_response(rows, "Black Books", None, fake(("series", "Black Books")))
     assert p["classification"]["kind"] == "show" and p["results"] == rows
     assert la.magnet_search_response(rows, "Black Books", "film")["classification"]["kind"] == "film"
+
+
+def test_identified_work_is_independent_of_magnet_hits_and_one_lookup():
+    calls = []
+
+    def lookup(name):
+        calls.append(name)
+        return [{"kind": "film", "title": "Example Film", "year": 2020, "runtime": 5400}]
+
+    payload = la.magnet_search_response([], "Example Film", lookup=lookup)
+    assert calls == ["Example Film"]
+    assert payload["results"] == []
+    assert payload["work"] == {"title": "Example Film", "kind": "film",
+                               "year": 2020, "runtime": 5400}
+    row = {"id": "a" * 40, "title": "Example Film trailer", "kind": "film"}
+    payload = la.magnet_search_response([row], "Example Film", lookup=lookup)
+    assert payload["title_matches"][row["id"]] == 0
+    assert payload["work"]["title"] == "Example Film"
+
+
+def test_identified_work_does_not_invent_an_edition_or_resolve_kind_ambiguity():
+    def editions(name):
+        return [{"kind": "film", "title": name, "year": year, "runtime": 5400}
+                for year in (1950, 2020)]
+
+    payload = la.magnet_search_response([], "Example Film", lookup=editions)
+    assert payload["work"] == {"title": "Example Film", "kind": "film"}
+    assert "work" not in la.magnet_search_response([], "Example Film",
+        lookup=fake(("film", "Example Film"), ("series", "Example Film")))
+    assert "work" not in la.magnet_search_response([], "Example Film",
+        lookup=fake(("film", "Example Film trailer")))
+
+
+@pytest.mark.parametrize("status", [502, 503, 504])
+def test_catalogue_outage_returns_independent_work_not_false_no_match(status):
+    def search():
+        raise la.LinkError(status, "fixture failure")
+
+    result = la.magnet_discovery_response(search, "Example Film", None,
+        fake(("film", "Example Film")), lambda: False)
+    assert result["results"] == []
+    assert result["work"]["title"] == "Example Film"
+    assert result["discovery_error"]
+
+
+@pytest.mark.parametrize("status", [400, 403, 429, 503])
+def test_catalogue_outage_does_not_mask_admission_or_unknown_identity(status):
+    def search():
+        raise la.LinkError(status, "fixture failure")
+
+    lookup = fake(("film", "Other Film")) if status == 503 else fake(("film", "Example Film"))
+    with pytest.raises(la.LinkError) as exc:
+        la.magnet_discovery_response(search, "Example Film", None, lookup, lambda: False)
+    assert exc.value.status == status
+
+
+def test_revocation_during_metadata_lookup_prevents_partial_response():
+    revoked = False
+
+    def lookup(name):
+        nonlocal revoked
+        revoked = True
+        return [{"kind": "film", "title": name}]
+
+    def search():
+        raise la.LinkError(503, "fixture failure")
+
+    with pytest.raises(la.LinkError) as exc:
+        la.magnet_discovery_response(search, "Example Film", None, lookup, lambda: revoked)
+    assert exc.value.status == 403
+
+
+def test_broad_find_preserves_independent_title_categories_and_editions():
+    calls = []
+    candidates = [
+        {"kind": "film", "title": "Example", "year": 2012},
+        {"kind": "film", "title": "Example: Finale", "year": 2019},
+        {"kind": "series", "title": "Example", "year": 1961},
+        {"kind": "music", "title": "Example Theme", "artist": "Artist A"},
+        {"kind": "music", "title": "Example Theme", "artist": "Artist B"},
+        {"kind": "book", "title": "The Example Companion"},
+        {"kind": "film", "title": "Different", "year": 2020},
+        {"kind": "film", "title": "Example", "year": 2012},
+        {"kind": [], "title": "Example"},
+    ]
+
+    def lookup(name):
+        calls.append(name)
+        return candidates
+
+    payload = la.magnet_search_response([], "Example", lookup=lookup)
+    assert calls == ["Example"]
+    assert payload["classification"]["kind"] == "unknown"
+    assert "work" not in payload
+    assert [(w["kind"], w["title"]) for w in payload["works"]] == [
+        ("film", "Example"), ("film", "Example: Finale"), ("show", "Example"),
+        ("music", "Example Theme"), ("music", "Example Theme"),
+        ("book", "The Example Companion")]
+    assert [w["artist"] for w in payload["works"] if w["kind"] == "music"] == ["Artist A", "Artist B"]
+    assert all(set(w) <= {"kind", "title", "year", "artist", "match_rank"} for w in payload["works"])
+    assert payload["results"] == []
+
+
+def test_broad_works_survive_acquisition_outage_and_kind_override():
+    def search():
+        raise la.LinkError(503, "fixture outage")
+
+    lookup = fake(("film", "Example: Finale"), ("series", "Example"), ("music", "Example Theme"))
+    payload = la.magnet_discovery_response(search, "Example", "film", lookup, lambda: False)
+    assert payload["classification"]["kind"] == "film"
+    assert {w["kind"] for w in payload["works"]} == {"film", "show", "music"}
+    assert payload["results"] == [] and payload["discovery_error"]
+
+
+def test_work_projection_rejects_unrelated_and_bounds_each_category():
+    from find_classify import matching_works, MAX_WORKS_PER_KIND
+
+    candidates = [{"kind": "film", "title": f"Example {n}"} for n in range(50)]
+    candidates += [{"kind": "music", "title": "Example", "artist": "Artist"},
+                   {"kind": "series", "title": "Notexample"},
+                   {"kind": "series", "title": "Example\nInjected"},
+                   {"kind": "film", "title": "Unrelated", "year": 2020}]
+    rows = matching_works("Example", candidates)
+    assert len([w for w in rows if w["kind"] == "film"]) == MAX_WORKS_PER_KIND
+    assert [w["kind"] for w in rows[-1:]] == ["music"]
+    assert not any(w["kind"] == "show" for w in rows)
+
+
+def test_recognised_work_browser_helpers_keep_categories_independent():
+    """Exercise the production UI helper without provider or download traffic."""
+    import shutil
+    import subprocess
+
+    from portal_page_js import JS
+
+    if not shutil.which("node"):
+        pytest.skip("node is not installed")
+    start = JS.index("  function showWorks(works){")
+    end = JS.index("  function catalogueId(result){", start)
+    harness = r"""
+const assert=require("node:assert/strict");
+class Element {
+  constructor(tag){
+    this.tag=tag;this.children=[];this.dataset={};this.open=false;
+    this.hidden=false;this.textContent="";
+  }
+  setAttribute(){}
+  append(...items){this.children.push(...items)}
+  replaceChildren(...items){this.children=items}
+  querySelectorAll(){return this.children.filter(e=>e.tag==="details"&&e.dataset.kind)}
+}
+const document={createElement:tag=>new Element(tag)},out={before(){}};
+let workBox=null,kindFilter="";
+"""
+    scenario = r"""
+const entries=[
+  {kind:"film",title:"Example",year:2012,match_rank:2},
+  {kind:"show",title:"Example",year:1961},
+  {kind:"music",title:"Example theme",artist:"Artist"},
+  {kind:"book",title:"Example companion"},
+  {kind:"film",title:""},{kind:"invalid",title:"Example"}
+];
+showWorks(entries);
+assert.equal(workBox.children.length,4);
+assert.deepEqual(workBox.children.map(x=>x.dataset.kind),["film","show","music","book"]);
+assert.equal(workBox.children[0].children[1].children.length,1);
+assert.equal(workBox.children[0].children[1].children[0].children[0].textContent,"Example (2012)");
+assert.ok(workBox.children[2].children[1].children[0].children[1].textContent.includes("Artist"));
+workBox.children[0].open=false;
+showWorks(entries);
+assert.equal(workBox.children[0].open,false);
+kindFilter="music";applyWorkKind();
+assert.deepEqual(workBox.children.filter(x=>!x.hidden).map(x=>x.dataset.kind),["music"]);
+showWorks([]);
+assert.ok(workBox.hidden&&workBox.children.length===0);
+"""
+    subprocess.run(["node", "-"], input=harness + JS[start:end] + scenario,
+                   check=True, text=True, timeout=10)

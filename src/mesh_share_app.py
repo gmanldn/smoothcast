@@ -59,6 +59,8 @@ class ShareNode(mesh_share_app_transfer.ShareTransferMixin):
         upload_id = ledger.resolve_share(share_token) if ledger is not None else None
         if upload_id is None or self.portal_server.uploads is None:
             return None
+        if ledger is None:
+            return None
         entry = next((row for row in ledger.entries() if row["upload_id"] == upload_id), None)
         if entry is None or not entry.get("storage_only"):
             return None
@@ -134,8 +136,9 @@ class ShareNode(mesh_share_app_transfer.ShareTransferMixin):
     def revoke_media(self, origin_node_id: str, upload_id: str, content_key: str) -> bool:
         """Persist authenticated room-media revocation before acknowledging it."""
         ledger = portal_pool.ledger_for(self.portal_server)
-        accepted = ledger is not None and ledger.accept_peer_revocation(
-            origin_node_id, upload_id, content_key)
+        if ledger is None:
+            return False
+        accepted = ledger.accept_peer_revocation(origin_node_id, upload_id, content_key)
         if accepted:
             revoked = {entry["upload_id"] for entry in ledger.entries()
                        if (entry.get("origin_node_id"), entry.get("origin_upload_id"),

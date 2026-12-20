@@ -302,3 +302,28 @@ def test_at_least_one_list_stays_on_and_unknown_names_are_refused(tmp_path):
         with pytest.raises(ValueError):
             book.set_sources(bad)
     assert book.chosen_sources() == tuple(tb.SOURCES)
+
+
+def test_owner_transports_cannot_crowd_out_compatible_harvested_trackers(tmp_path):
+    b = book(tmp_path, [tb.BOOTSTRAP_OBSERVED_AT + 60])
+    compatible = "https://fresh.example.org/announce"
+    b.ingest({"newtrackon-stable": [compatible]})
+    owner = [f"udp://tracker{i}.example.org:6969/announce" for i in range(20)]
+    owner += ["http://owner.example.org/announce", "https://mine.example.org/announce"]
+    assert b.ordered(owner, limit=2, schemes=("https",)) == [
+        "https://mine.example.org/announce", compatible]
+    assert b.ordered(owner, limit=1) == owner[:1]
+    assert b.ordered(owner, limit=0) == []
+    b.set_enabled(False)
+    assert b.ordered(owner, limit=2, schemes=("https",)) == [
+        "https://mine.example.org/announce"]
+
+
+def test_tracker_selection_canonicalises_owner_and_enforces_hard_budget(tmp_path):
+    b = book(tmp_path, [tb.BOOTSTRAP_OBSERVED_AT + 60])
+    b.set_enabled(False)
+    owner = ["https://127.0.0.1/announce", "https://MINE.example.org:443/announce",
+             "https://mine.example.org/announce"]
+    assert b.ordered(owner, limit=2) == ["https://mine.example.org/announce"]
+    many = [f"https://tracker{i}.example.org/announce" for i in range(100)]
+    assert b.ordered(many, limit=1000) == many[:tb.MAX_ACTIVE]

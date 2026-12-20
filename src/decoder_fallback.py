@@ -17,6 +17,14 @@ UNRESOLVED = "unresolved"
 FIDELITY = {"direct": "lossless", "remux": "lossless",
             "selective": "partial re-encode", "transcode": "full re-encode",
             UNRESOLVED: "none"}
+# User-visible explanation shown when a rung is chosen (what changes, if anything).
+REASONS = {
+    "direct": "Playing the original file unchanged.",
+    "remux": "Repackaging into a compatible container; audio and video are not re-encoded.",
+    "selective": "Re-encoding only the streams the target cannot decode; the rest are copied.",
+    "transcode": "Re-encoding the whole stream; quality may be reduced.",
+    UNRESOLVED: "No automatic option can play this; it is recorded as an unresolved gap.",
+}
 
 
 @dataclass(frozen=True)
@@ -25,6 +33,7 @@ class FallbackStep:
     fidelity: str
     skipped: tuple     # ((rung, reason), ...) rungs passed over
     note: str
+    reason: str = ""   # user-visible, per rung
 
 
 def next_step(failed: Iterable[str], *, unavailable: Mapping[str, str] | None = None,
@@ -47,6 +56,23 @@ def next_step(failed: Iterable[str], *, unavailable: Mapping[str, str] | None = 
             skipped.append((rung, blocked[rung]))
             continue
         return FallbackStep(rung, FIDELITY[rung], tuple(skipped),
-                            f"Trying {rung} after {len(done)} failed attempt(s).")
+                            f"Trying {rung} after {len(done)} failed attempt(s).", REASONS[rung])
     return FallbackStep(UNRESOLVED, FIDELITY[UNRESOLVED], tuple(skipped),
-                        "Every permitted rung failed or was unavailable; recorded as an unresolved gap.")
+                        "Every permitted rung failed or was unavailable; recorded as an unresolved gap.", REASONS[UNRESOLVED])
+
+
+def plan_selective(streams: Iterable[Mapping[str, object]],
+                   supported: Mapping[str, Iterable[str]]) -> tuple:
+    """Per-stream copy/convert plan for the selective rung (pure).
+
+    *streams*: dicts with ``kind`` (video/audio/subtitle) and ``codec``.
+    *supported*: kind -> codecs the target decodes. Supported streams are
+    copied untouched (fidelity preserved); only the rest are converted.
+    Returns ((index, kind, codec, "copy"|"convert"), ...) in input order.
+    """
+    plan = []
+    for i, s in enumerate(streams):
+        kind, codec = str(s.get("kind", "")), str(s.get("codec", "")).lower()
+        ok = codec in {str(c).lower() for c in supported.get(kind, ())}
+        plan.append((i, kind, codec, "copy" if ok else "convert"))
+    return tuple(plan)

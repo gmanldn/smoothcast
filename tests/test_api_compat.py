@@ -119,3 +119,47 @@ def test_base_ref_mode_and_waivers(tmp_path):
 def test_base_ref_missing_spec_is_refused(tmp_path):
     repo = _repo(tmp_path, {"paths": {}}, {"paths": {}})
     assert api_compat.run_ref("base", None, repo) == 2
+
+
+# Old-consumer fixture: OpenAPI fragment and request/response recorded from an older
+# generation. It is frozen here, never regenerated from head (#8240 slice 3).
+OLD_RENAME = {"paths": {"/api/room/rename": {"post": {
+    "security": [{"session": []}, {"csrf": []}],
+    "requestBody": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/RoomName"}}}},
+    "responses": {"4XX": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}}}}},
+    "components": {"schemas": {
+        "RoomName": {"type": "object", "required": ["name"], "properties": {"name": {"type": "string"}}},
+        "Error": {"type": "object", "properties": {"error": {"type": "string"}, "ok": {"const": False}}}}}}
+OLD_REQUEST = {"name": "Lounge"}
+OLD_ERROR = {"ok": False, "error": "too long"}
+
+
+def _shape_ok(schema, sample):
+    """Minimal old-decoder check: every required field present, every known field type-compatible."""
+    types = {"string": str, "boolean": bool, "integer": int, "object": dict}
+    props = schema.get("properties", {})
+    if any(name not in sample for name in schema.get("required", [])):
+        return False
+    return all(
+        name not in props or "type" not in props[name] or isinstance(value, types[props[name]["type"]])
+        for name, value in sample.items()
+    )
+
+
+def test_old_consumer_fixture_still_valid_against_current_spec():
+    current = json.loads((ROOT / "docs" / "api" / "openapi.json").read_text(encoding="utf-8"))
+    assert api_compat.breaking(api_compat.compare(OLD_RENAME, current)) == []
+    schemas = current["components"]["schemas"]
+    assert _shape_ok(schemas["RoomName"], OLD_REQUEST)
+    assert _shape_ok(schemas["Error"], OLD_ERROR)
+
+
+def test_old_consumer_fixture_fails_when_field_removed():
+    current = json.loads((ROOT / "docs" / "api" / "openapi.json").read_text(encoding="utf-8"))
+    del current["components"]["schemas"]["RoomName"]["properties"]["name"]
+    assert ("breaking", "field-removed", "POST /api/room/rename request.name") in api_compat.compare(OLD_RENAME, current)
+
+
+def test_committed_waiver_file_is_valid_and_empty():
+    text = (ROOT / "docs" / "api" / "compat-waivers.json").read_text(encoding="utf-8")
+    assert api_compat.load_waivers(text) == set()

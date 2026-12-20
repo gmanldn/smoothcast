@@ -521,6 +521,30 @@ def test_prepare_reports_the_shortest_remaining_playback_across_live_casts(rig):
     assert Rig().ok("prepare", handoff=_handoff())["buffered_s"] == 0.0
 
 
+def test_prepare_buffer_is_the_delivered_contiguous_range_not_duration_minus_position(rig):
+    sid = rig.ok("open", receiver="fake:tv", cfg={})["session"]
+    rig.ok("load", session=sid, media="/m.mkv", options={"duration": 600.0, "delivered": 45.0})
+    rig.run(10)
+    assert rig.ok("prepare", handoff=_handoff())["buffered_s"] == 35.0
+    rig.run(40)  # playback outran the stalled endpoint: no fake buffer remains
+    assert rig.ok("prepare", handoff=_handoff())["buffered_s"] == 0.0
+
+
+def test_prepare_takes_the_least_delivered_cast_and_restart_keeps_the_delivery_edge(rig):
+    sid = rig.ok("open", receiver="fake:a", cfg={})["session"]
+    rig.ok("load", session=sid, media="/a.mkv", options={"duration": 600.0, "delivered": 20.0})
+    rig.play("b", duration=100.0)
+    assert rig.ok("prepare", handoff=_handoff())["buffered_s"] == 20.0
+    rig.ok("restart_at", session=sid, position=5.0)
+    assert rig.ok("prepare", handoff=_handoff())["buffered_s"] == 15.0
+
+
+@pytest.mark.parametrize("bad", [-1, True, "9"])
+def test_load_refuses_an_uncertain_delivered_option(rig, bad):
+    sid = rig.ok("open", receiver="fake:tv", cfg={})["session"]
+    assert rig.err("load", session=sid, media="/m.mkv", options={"delivered": bad}) == "bad_arguments"
+
+
 def test_prepare_changes_no_playback_and_sends_nothing_to_the_receiver(rig):
     sid = rig.play()
     before = len(rig.events())
@@ -753,7 +777,7 @@ def test_main_refuses_to_serve_unless_the_flag_is_exactly_one(monkeypatch, capsy
 
 
 def test_nothing_in_the_product_launches_or_imports_the_agent_yet():
-    """Slice 2 is inert: daemon wiring and launch arrive in slices 3 and 4."""
+    """No automatic daemon launch; only the isolated manager entry is admitted."""
     root = Path(__file__).resolve().parents[1]
     users = []
     for path in [*(root / "src").glob("*.py"), *(root / "setup").glob("*.py"), root / "sc.py"]:
@@ -763,7 +787,7 @@ def test_nothing_in_the_product_launches_or_imports_the_agent_yet():
         if "import cast_agent\n" in text or "from cast_agent import" in text or '"cast_agent"' in text \
                 or "-m cast_agent" in text or cast_agent.FLAG_ENV in text:
             users.append(path.name)
-    assert users == []
+    assert users == ["cast_agent_service.py"]
 
 
 def test_limits_match_the_design_document():

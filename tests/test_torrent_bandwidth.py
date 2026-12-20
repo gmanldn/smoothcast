@@ -4,7 +4,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-import torrent_bandwidth as tb  # noqa: E402
+import torrent_bandwidth as tb
 
 JOBS = [tb.Job("bg", "background"), tb.Job("nx", "next"), tb.Job("pl", "playing")]
 
@@ -86,3 +86,34 @@ def test_download_limit_arg_throttles_on_low_buffer_only():
     low = {"throughput_bps": 4_000_000, "buffer_s": 5, "playback_bps": 1_000_000}
     assert tb.download_limit_arg(low) == str(tb.WARM_FLOOR_BPS)
     assert tb.download_limit_arg({**low, "buffer_s": 60}) == "8M"
+
+
+GIB = 1024 ** 3
+HEALTHY = {"buffer_s": 60.0, "was_throttled": False}
+
+
+def _allow(**kw):
+    args = dict(consent=True, free_disk_bytes=100 * GIB, inflight=0, playback=HEALTHY)
+    args.update(kw)
+    return tb.prefetch_allowance(**args)
+
+
+def test_prefetch_allowance_ok_is_capped_and_disk_scaled():
+    assert _allow() == (tb.PREFETCH_MAX_BYTES, "ok")
+    budget, why = _allow(free_disk_bytes=15 * GIB)
+    assert why == "ok" and budget == int(10 * GIB * tb.PREFETCH_DISK_FRACTION)
+
+
+def test_prefetch_allowance_refusals():
+    assert _allow(consent=False) == (0, "no-consent")
+    assert _allow(playback=None) == (0, "no-playback")
+    assert _allow(playback={"buffer_s": "x"}) == (0, "no-playback")
+    assert _allow(playback={"buffer_s": 5.0}) == (0, "buffer-low")
+    assert _allow(playback={"buffer_s": 30.0, "was_throttled": True}) == (0, "buffer-low")
+    assert _allow(inflight=1) == (0, "inflight-cap")
+    assert _allow(free_disk_bytes=tb.PREFETCH_DISK_RESERVE) == (0, "disk-low")
+
+
+def test_prefetch_allowance_cooldown_fake_clock():
+    assert _allow(now=100.0, last_start=90.0) == (0, "cooldown")
+    assert _allow(now=121.0, last_start=90.0)[1] == "ok"

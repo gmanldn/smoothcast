@@ -644,3 +644,11 @@ def test_default_view_has_no_candidate_when_ambiguous_or_unset():
     assert d.view()["receiver_default"] == {"state": "missing", "name": "Living Room", "candidate": None}
     d, *_ = make(cfg={"device": "", "device_uuid": ""})
     assert d.view()["receiver_default"] == {"state": "none", "name": ""}
+
+
+def test_renamed_receiver_shows_and_saves_its_new_friendly_name_after_a_scan():
+    d, owner, cfg, saved, _ = make(cfg={"device": "Living Room TV", "device_uuid": TV.uuid})
+    d.refresh()
+    assert owner.has_receiver
+    assert d.view()["receiver_default"] == {"state": "bound", "name": TV.name}
+    assert cfg["device"] == TV.name and cfg["device_uuid"] == TV.uuid

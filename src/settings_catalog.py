@@ -65,6 +65,83 @@ PREFERENCES = (
 )
 
 
+SETTING_WHY: dict[str, str] = {
+    "quality": "the picture stutters on a weak network, or you want the sharpest picture on a strong one.",
+    "picture_enhancement": "an old or noisy film looks soft, grainy or banded on the TV.",
+    "rotation": "a phone video was filmed sideways.",
+    "aspect_override": "the picture looks squashed or stretched on the TV.",
+    "picture_brightness": "a film looks too dark or washed out in your room.",
+    "picture_contrast": "shadows and highlights look flat.",
+    "picture_saturation": "colours look dull or too strong.",
+    "picture_hue": "skin tones or colours look tinted.",
+    "audio": "speech is hard to hear, or loud scenes wake the house.",
+    "compressor_preset": "you want a ready-made way to even out loud and quiet moments.",
+    "compressor_threshold_db": "you are shaping the compressor by hand: lower catches more of the sound.",
+    "compressor_ratio": "you are shaping the compressor by hand: higher squashes loud parts harder.",
+    "compressor_attack_ms": "you are shaping the compressor by hand: how quickly it reacts to loud sounds.",
+    "compressor_release_ms": "you are shaping the compressor by hand: how quickly it lets go afterwards.",
+    "compressor_knee_db": "you are shaping the compressor by hand: a softer knee sounds more natural.",
+    "compressor_mix": "you want to blend compressed sound with the original.",
+    "compressor_makeup_db": "compressed sound ends up quieter than the original.",
+    "compressor_output_gain_db": "the final level is too quiet or too loud.",
+    "audio_gain": "dialogue stays too quiet even with the dialogue profile.",
+    "audio_loudness": "different films play at very different volumes.",
+    "ducking_db": "music or background audio should drop when someone speaks.",
+    "subtitle_boost_db": "dialogue is hard to follow while you read subtitles.",
+    "audio_sync_ms": "your TV or speakers play sound late or early.",
+    "strip_mode": "you want one overall tone applied to every cast.",
+    "strip_bass": "the whole mix sounds thin or boomy.",
+    "strip_mid": "voices sound hollow or harsh.",
+    "strip_top": "the mix sounds dull or sharp.",
+    "strip_trim": "the whole mix needs to be quieter or louder.",
+    "eq_preset": "you want a ready-made tone for speech, warm vocals or flat sound.",
+    "eq_bands": "a preset is close and you want to fine tune individual frequencies.",
+    "preferred_audio_languages": "you want films to start in your language when it exists.",
+    "preferred_subtitle_languages": "you want subtitles in your language chosen for you.",
+    "language_overrides": "one series should always use a different language from the rest.",
+    "subs": "you want captions without choosing them for every film.",
+    "subtitle_style": "captions are hard to read on your screen.",
+    "color_scheme": "you prefer a light or dark screen in the browser.",
+    "accent": "you want buttons and sliders in a colour you like.",
+    "density": "the screen feels cramped or too spread out.",
+    "sleep_fade_seconds": "a sleep timer cutting off suddenly wakes you.",
+    "portal_port": "the default port clashes with another program or a firewall rule.",
+    "update_channel": "you want frequent builds (Develop) or steadier releases (Main).",
+    "cache_cap_mb": "conversions fill the disk.",
+    "mesh_cache_gb": "mesh copies take too much of the disk, or you want more kept for sharing.",
+    "hls_port": "the default stream port clashes with another program or a firewall rule.",
+    "quality_auto": "you want a sensible quality tier without testing your computer by hand.",
+    "direct": "the film already plays on the TV and you want the fastest, sharpest start.",
+    "keep_streaming": "the cast should carry on after you close this window.",
+    "auto_crop": "films with black bars waste screen space on your TV.",
+    "auto_deinterlace": "old broadcast recordings show combing lines or jagged motion.",
+    "music_autogain": "tracks play at very different volumes back to back.",
+    "eq_bypass": "you want to hear the original sound for a moment without losing your EQ curve.",
+    "external_duration_lookup": "a YouTube cast shows no length or scrubber.",
+    "external_title_duration_lookup": "casts from other apps show no poster, year or length.",
+    "burn_subs": "your TV cannot show separate captions.",
+    "auto_theme": "you want a light screen by day and a dark one at night without switching.",
+    "autonext": "you want an evening to run on without picking the next film.",
+    "loop": "you want one film or song to repeat, such as background video.",
+    "loop_all": "you want the whole queue to start again when it ends.",
+    "auto_shutdown": "SmoothCast should close itself once the last film ends.",
+    "notifications": "you want a record of finished, failed or offline events to look back on.",
+    "show_cover_art": "you want album art on the Live pane and the TV.",
+    "portal_screens": "phones and TVs in the house should act as screens or speakers.",
+    "house_pin_enabled": "people you do not trust share your Wi-Fi.",
+    "portal_link_youtube": "you want to add authorised YouTube links from the browser.",
+    "portal_link_magnet": "you want to add authorised public torrents from the browser.",
+    "mesh_remote_acquisition": "another computer in your mesh is better placed to fetch the file.",
+    "mesh_accept_acquisition": "you want trusted peers to use this computer for downloads.",
+    "idle_join_slate": "guests need an easy way to join the room from the TV.",
+    "check_release_updates": "you want to hear about new versions without checking.",
+    "release_check_verify": "you only want signed updates to be offered.",
+    "auto_update_installed": "this computer should stay current without you running updates.",
+    "lower_ffmpeg_priority": "converting video makes the computer sluggish.",
+    "jank_watchdog": "you are chasing a stall and want it recorded for a diagnostics bundle.",
+}
+
+
 def group_description(page: str, group: str) -> str:
     """Return the single shared description used by GTK and web Preferences."""
     for page_name, groups in PREFERENCES:
@@ -946,11 +1023,13 @@ def host_controls_html() -> str:
         reason = ADVANCED_SETTING_REASONS.get(key)
         advanced = ' <small class="setting-advanced">Advanced</small>' if reason else ""
         explanation = f'{descriptor["description"]} {default_text}. {descriptor["apply_timing"]}'
+        if key in SETTING_WHY:
+            explanation += " Why use it: " + SETTING_WHY[key]
         if reason:
             explanation += " When to change: " + reason
         field_html = (
             f'<label class="host-setting" for="{ident}"><strong>{escape(descriptor["title"])}'
-            f'{advanced}</strong>{control}<span class="setting-default">{escape(default_text)}</span>'
+            f'{advanced} <span class="setting-default">{escape(default_text)}</span></strong>{control}'
             f'<span id="{help_id}" class="field-hint setting-tooltip" role="tooltip">'
             f'{escape(explanation)}</span></label>'
         )

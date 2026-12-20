@@ -2588,6 +2588,8 @@ def plan_checks(changed: list[str], tests: dict[str, str], extra: list[str] = ()
     if py:
         steps.append(("compile", [sys.executable, "-m", "compileall", "-q", *py]))
         steps.append(("ruff", ["ruff", "check", *py]))
+    if any(f.startswith("tests/") for f in changed):
+        steps.append(("test-retention", [sys.executable, str(ROOT / "scripts/ci/ship_retention.py")]))
     gated = mypy_gated()
     typed = sorted(f for f in changed if f in gated)
     if typed:

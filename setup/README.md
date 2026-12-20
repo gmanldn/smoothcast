@@ -14,6 +14,43 @@ Internet access and OS-native administrator approval may be necessary.
 
 **Current runtime (9 December 2026):** the canonical `sc.py` starts or attaches to the windowless daemon and opens the browser. No GTK runtime or native-window fallback is required. Default application folder basename is exactly `smoothcast` on every platform; explicitly selected custom paths are preserved. Older GUI notes below are historical where inconsistent with the current launcher. See [platform evidence](../docs/PLATFORM_STATUS.md).
 
+### Ubuntu/Debian: one terminal command
+
+Run as your ordinary desktop user (not root). The only elevated commands
+are native package-manager operations, which may request your password.
+The official public repository supplies the bootstrap; no GitHub account is
+needed. Download it completely over HTTPS before running it, rather than
+piping a partially downloaded script into Bash:
+
+```bash
+(command -v curl >/dev/null || { sudo apt-get update && sudo apt-get install -y curl; }) && (f=$(mktemp) && trap 'rm -f -- "$f"' EXIT && curl --proto '=https' --tlsv1.2 -fsSL --connect-timeout 15 --max-time 120 https://raw.githubusercontent.com/gmanldn/smoothcast/develop/install.sh -o "$f" && bash "$f")
+```
+
+Review [the bootstrap source](../install.sh) before executing if desired.
+This is the live official develop source-install route, not a signed stable
+native package or a CI2-qualified release. It uses a private temporary
+checkout, delegates to the canonical verified installer, installs into the
+normal registered per-user location, cleans its temporary checkout, and opens
+the WebUI. Only Python 3.10+ Ubuntu/Debian environments are supported.
+
+Answer **y** at the automatic-update prompt to enable official develop
+updates. The installer verifies that the systemd user timer is enabled and
+active, then saves the explicit consent using the existing profile writer
+before launching the application. Decline, EOF and unattended invocation
+leave the existing choice unchanged. An existing main-channel profile is
+never switched silently. The same explicit opt-in is available through
+`python3 sc.py --install --yes --auto-updates` on a standard Linux install.
+
+Check `systemctl --user is-active smoothcast-update.timer` and the Updates
+section of Preferences. The timer stages and applies only through the
+existing update integrity, ancestry, health and playback-safety checks;
+it is not a promise of uninterrupted activation of every build. Standard
+desktop operation does not enable an unattended boot service. The separate
+persistent-node mode must satisfy its own update lifecycle contract (#3788).
+Disable automatic updates in Preferences at any time. If timer or consent
+verification fails, the installer reports it explicitly rather than claiming
+success.
+
 ### Unified operator installer (owner #3841)
 
 Once Python 3.10+ is available, run `python3 sc.py --install` (Windows:

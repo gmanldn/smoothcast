@@ -10,8 +10,6 @@ import portal_cast_upload
 from test_headless_cast_upload import Port, served, upload  # noqa: F401 - shared daemon fixture
 
 GOAL = pytest.mark.xfail(strict=True, reason="guest direct-cast goal, not built yet (#7920)")
-NO_QUEUE_JOURNAL = pytest.mark.xfail(
-    strict=True, reason="the daemon queue is memory-only: room_journal.py exists but is not wired into headless_portal")
 
 
 def test_a_play_now_cast_names_the_item_with_the_guests_title_in_the_queue(served):  # noqa: F811
@@ -58,8 +56,26 @@ def test_a_dead_background_copy_never_stops_playback(served):  # noqa: F811
     assert served.host.now_playing == path
 
 
-@NO_QUEUE_JOURNAL
+def test_a_guest_cast_stays_queued_with_its_title_after_a_host_restart(served, tmp_path):  # noqa: F811
+    import headless_owner
+    import headless_state
+
+    path, payload = upload(served)
+    served.server.dispatch("cast_upload", payload)
+    checkpoint = tmp_path / "cfg" / "room-checkpoint.json"
+    mirror = headless_state.QueueCheckpoint(served.host.owner, checkpoint)
+    mirror.bind_portal(served.host)
+    assert mirror.save()
+    fresh = headless_owner.HeadlessOwner()
+    offer = headless_state.QueueCheckpoint(fresh, checkpoint).restore()
+    assert offer and offer["restored"] == 1
+    assert [row["item"] for row in fresh.room.snapshot()["queue"]["items"]] == [path]
+
+
+@GOAL
 def test_a_live_guest_cast_is_recovered_after_a_host_restart(served):  # noqa: F811
+    # Product decision pending: the daemon deliberately never resumes playback after a restart
+    # (headless_state.restore). A guest cast that was mid-play may need a one-shot resume.
     served.port_fake.GROWING_INPUTS = True
     path, payload = upload(served, early=True)
     served.server.dispatch("cast_upload", payload)

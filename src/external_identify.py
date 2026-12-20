@@ -492,3 +492,61 @@ def metadata(query, fetch, cancelled=lambda: False, *, film_fallback=None) -> di
     """Compatibility wrapper for the two-stage identity and metadata harvest."""
     identity = identify(query, fetch, cancelled, film_fallback=film_fallback)
     return harvest(identity, cancelled)
+
+
+def _find_store_titles(name, kind, fetch, cancelled):
+    """Read-only song/ebook title discovery, not stream or download eligibility."""
+    if cancelled():
+        return []
+    media, entity = ("music", "song") if kind == "music" else ("ebook", "ebook")
+    data = _get(fetch, "https://itunes.apple.com/search?" + urlencode({
+        "term": name, "media": media, "entity": entity, "limit": 50, "country": "GB"}))
+    rows = data.get("results") if isinstance(data, dict) else None
+    if not isinstance(rows, list) or cancelled():
+        return []
+    out = []
+    for row in rows[:50]:
+        if not isinstance(row, dict):
+            continue
+        if kind == "music":
+            if row.get("kind") != "song":
+                continue
+        elif not (row.get("wrapperType") == "ebook" and row.get("kind") in (None, "ebook", "book")
+                  or row.get("kind") in ("ebook", "book")):
+            continue
+        title = _display(row.get("trackName"))
+        creator = _display(row.get("artistName"))
+        ident = row.get("trackId")
+        if not title or not creator or type(ident) is not int or not 0 < ident <= 2**53 - 1:
+            continue
+        released = row.get("releaseDate")
+        year = (int(released[:4]) if isinstance(released, str)
+                and re.fullmatch(r"(?:18|19|20|21)\d{2}", released[:4]) else None)
+        entry = {"kind": kind, "title": title, "year": year, "provider": "Apple",
+                 "provider_id": ident, "artist" if kind == "music" else "author": creator}
+        if kind == "music":
+            entry["runtime"] = _seconds(row.get("trackTimeMillis"), 0.001)
+        out.append(entry)
+    return out
+
+
+def find_title_candidates(name, kind, fetch, cancelled=lambda: False):
+    """Independent bounded Find lane; leave playback identification unchanged."""
+    parsed = parse(name)
+    if parsed is None or cancelled():
+        return []
+    title, year, season, episode = parsed
+    if kind == "film":
+        rows = [entry for _, entry in _films(title, year, fetch, cancelled)]
+    elif kind == "show":
+        rows = [entry for _, entry in _shows(title, year, season, episode, fetch, cancelled)]
+    elif kind in ("music", "book"):
+        rows = _find_store_titles(title, kind, fetch, cancelled)
+    else:
+        return []
+    if cancelled():
+        return []
+    wanted = _normal(title)
+    matches = [row for row in rows if wanted and f" {wanted} " in f" {_normal(row.get('title'))} "]
+    matches.sort(key=lambda row: (_normal(row["title"]) != wanted, -(row.get("year") or 0)))
+    return matches[:20]

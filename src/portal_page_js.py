@@ -373,7 +373,7 @@ function expireSession(){
   $(PIN_REQUIRED?"pin":"name").focus();
   if(window.scBootReady)window.scBootReady();
 }
-function clock(s){if(s==null||!Number.isFinite(s))return "--:--";s=Math.floor(Math.max(0,s));const h=Math.floor(s/3600),m=Math.floor((s%3600)/60),sec=s%60;return h?`${h}:${String(m).padStart(2,"0")}:${String(sec).padStart(2,"0")}`:`${m}:${String(sec).padStart(2,"0")}`}
+@@CLOCK_JS@@
 // Format only recognisable dot-separated episode release names; preserve original in tooltip.
 // #2076: only dotted release names that end in a quality tag are rewritten; anything else is shown as given.
 function nowPlayingTitle(title){const text=String(title||"");
@@ -696,7 +696,7 @@ function releaseQueuePointer(){
 // Click follows pointerup, so retain the pressed button until its click runs.
 document.addEventListener("pointerup",()=>setTimeout(releaseQueuePointer,0));
 document.addEventListener("pointercancel",releaseQueuePointer);
-function mediaKindLabel(kind){return kind==="audio"?"Audio":kind==="video"?"Video":""}
+@@MEDIA_KIND_LABEL_JS@@
 function clearQueueWatchLinks(){
   for(const row of queueElement.children)row._resetWatchLink?.();
 }
@@ -3883,14 +3883,16 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     status=$("magnetSearchStatus"),out=$("magnetResults");
   if(!input||!button||!panel||!status||!out)return;
   let generation=0,busy=false,pending=null;
+  const magnetResultLimit=50; // Match the server policy maximum; retained rows share this cap.
   // #2070: rows keyed by validated infohash, so a repeat search for the shown query
   // updates seed counts in place (focus, collapse and filter survive) instead of re-rendering.
   const rows=new Map(),groupItems=new Map();let shownQuery="",shownSession="",searchNote="";
   const seasonItems=new Map(),seasonOpen={};  // #8070 season sections; declared with the other row maps
   let kindOverride="",kindSession="",kindBox=null,kindChip=null,kindMenu=null;
+  let workBox=null;
   function closeKindMenu(refocus){if(!kindMenu||!kindChip)return;kindMenu.hidden=true;kindChip.setAttribute("aria-expanded","false");if(refocus)kindChip.focus()}
   function syncKindSession(session){if(kindSession!==session){kindSession=session;kindOverride="";if(kindBox)kindBox.hidden=true;closeKindMenu(false)}}
-  function forget(){rows.clear();groupItems.clear();seasonItems.clear();shownQuery="";shownSession="";staleNote="";searchNote="";out.replaceChildren();if(kindBox)kindBox.hidden=true;closeKindMenu(false)}
+  function forget(){rows.clear();groupItems.clear();seasonItems.clear();shownQuery="";shownSession="";staleNote="";searchNote="";out.replaceChildren();if(workBox){workBox.replaceChildren();workBox.hidden=true}if(kindBox)kindBox.hidden=true;closeKindMenu(false)}
   function invalidate(event){
     syncKindSession(csrf);
     generation++;pending=null;searchNote="";
@@ -3928,6 +3930,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
   const groupOpen={};
   let kindFilter="",lastStatus="",staleNote="";
   function applyKind(){
+    applyWorkKind();
     let shown=0;
     for(const group of out.querySelectorAll(".find-group")){
       group.hidden=Boolean(kindFilter)&&group.dataset.kind!==kindFilter;
@@ -3982,7 +3985,53 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     });
     row.append(info,actions);entry.row=row;entry.meta=meta;entry.title=title;entry.source=source;return entry;
   }
-  const groupKind=result=>["book","film","music","show"].includes(result.kind)?result.kind:"other";
+  const groupKind=result=>result.title_match_rank===0?"related":(["book","film","music","show"].includes(result.kind)?result.kind:"other");
+  function workSummary(work){
+    if(!work||typeof work.title!=="string"||!work.title.trim()||!["book","film","music","show"].includes(work.kind))return "";
+    const year=Number.isInteger(work.year)&&work.year>=1800&&work.year<=2199?" ("+work.year+")":"";
+    const runtime=Number.isFinite(work.runtime)&&work.runtime>0&&work.runtime<=604800?" · "+Math.round(work.runtime/60)+" min (catalogue estimate)":"";
+    return "Identified work: "+work.title+year+" · "+kindNames[work.kind]+runtime+". ";
+  }
+  // Metadata works are independent of acquisition rows. A work has no
+  // queue action until an authorised variant has been bound to its identity.
+  function showWorks(works){
+    if(!Array.isArray(works)||!works.length){if(workBox){workBox.replaceChildren();workBox.hidden=true}return}
+    if(!workBox){
+      if(typeof out.before!=="function")return;
+      workBox=document.createElement("div");workBox.className="find-work-catalogue";
+      workBox.setAttribute("aria-label","Recognised media");out.before(workBox);
+    }
+    const previous=new Map([...workBox.querySelectorAll("details[data-kind]")].map(group=>[group.dataset.kind,group.open]));
+    const categories=[["film","Movies"],["show","TV"],["music","Music"],["book","Books"]];
+    const sections=[];
+    for(const [kind,label] of categories){
+      const entries=works.slice(0,80).filter(w=>w&&w.kind===kind&&typeof w.title==="string"&&w.title.trim()&&w.title.length<=200).slice(0,20);
+      if(!entries.length)continue;
+      const group=document.createElement("details"),head=document.createElement("summary"),list=document.createElement("ul");
+      group.className="find-work-group";group.dataset.kind=kind;group.open=previous.get(kind)??true;
+      head.className="find-group-head";head.textContent=label+" · recognised works ("+entries.length+")";
+      list.className="find-list";list.setAttribute("aria-label",label+" recognised works");
+      for(const work of entries){
+        const item=document.createElement("li"),title=document.createElement("strong"),meta=document.createElement("div");
+        item.className="queue-item";meta.className="muted";
+        const year=Number.isInteger(work.year)&&work.year>=1800&&work.year<=2199?" ("+work.year+")":"";
+        title.textContent=work.title+year;
+        meta.textContent=[typeof work.artist==="string"?work.artist:typeof work.author==="string"?work.author:"",work.match_rank===2?"Exact title":"Title match","Catalogue metadata · file availability not established"].filter(Boolean).join(" · ");
+        item.append(title,meta);list.append(item);
+      }
+      group.append(head,list);sections.push(group);
+    }
+    workBox.replaceChildren(...sections);applyWorkKind();
+  }
+  function applyWorkKind(){
+    if(!workBox)return;
+    let shown=false;
+    for(const group of workBox.querySelectorAll("details[data-kind]")){
+      group.hidden=Boolean(kindFilter)&&group.dataset.kind!==kindFilter;
+      shown=shown||!group.hidden;
+    }
+    workBox.hidden=!shown;
+  }
   function catalogueId(result){
     if(result.source==="Internet Archive"||(result.provider==="archive"&&result.source==="Cached archive"))return "archive";
     if(result.source==="WebTorrent · Blender Foundation"||(result.provider==="webtorrent"&&result.source==="Cached webtorrent"))return "webtorrent";
@@ -3995,6 +4044,9 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       :provider==="webtorrent"?"https://webtorrent.io/free-torrents":"";
     anchor.href=url;anchor.hidden=!url;
   }
+  function boundedMagnetRows(response){
+    return Array.isArray(response.results)?response.results.slice(0,magnetResultLimit):[];
+  }
   function retainUnavailableRows(rows,seen,groups,response){
     const unavailable=Array.isArray(response.unavailable_sources)?response.unavailable_sources:[];
     let retained=0;
@@ -4002,7 +4054,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     // the same bounded result set; never treat old seed counts as fresh.
     for(const [id,entry] of rows){
       if(seen.has(id))continue;
-      if(seen.size<8&&entry.provider&&(unavailable.includes(entry.provider)||(Array.isArray(response.partial_sources)&&response.partial_sources.includes(entry.provider)))){
+      if(seen.size<magnetResultLimit&&entry.provider&&(typeof response.discovery_error==="string"||unavailable.includes(entry.provider)||(Array.isArray(response.partial_sources)&&response.partial_sources.includes(entry.provider)))){
         entry.meta.textContent=entry.freshMeta+" · Previous result; seed count not refreshed";
         groups[entry.kind].push(entry.row);seen.add(id);retained++;
       }else{entry.row.remove();rows.delete(id)}
@@ -4046,7 +4098,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     const sources=[["archive","Internet Archive"],["webtorrent","WebTorrent"]];
     const names=sources.filter(([id])=>unavailable.includes(id)).map(([,name])=>name);
     const limited=sources.filter(([id])=>partial.includes(id)&&!unavailable.includes(id)).map(([,name])=>name);
-    return [names.length?"Incomplete search: "+names.join(" and ")+" unavailable. Other sources may have more results.":"",
+    return [typeof response.discovery_error==="string"&&response.discovery_error?"Incomplete search: "+response.discovery_error:"",names.length?"Incomplete search: "+names.join(" and ")+" unavailable. Other sources may have more results.":"",
       limited.length?"Partial catalogue coverage: "+limited.join(" and ")+". More candidates may exist.":""].filter(Boolean).join(" ");
   }
   // #8070: identified-kind chip + change menu; the override lives in page memory only (session).
@@ -4121,7 +4173,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       if(!current())return;
       const seedRank=r=>Number.isSafeInteger(r.seeders)&&r.seeders>=0&&r.seeders_observed_at?r.seeders:-1;
       const ranks=response.title_matches&&typeof response.title_matches==="object"?response.title_matches:{};
-      const results=(Array.isArray(response.results)?response.results.slice(0,8):[]).map((r,i)=>{
+      const results=boundedMagnetRows(response).map((r,i)=>{
         const rank=r&&Object.prototype.hasOwnProperty.call(ranks,r.id)?ranks[r.id]:null;
         return [r&&[0,1,2].includes(rank)?{...r,title_match_rank:rank}:r,i];
       }).sort((a,b)=>(a[0]&&b[0]?((b[0].title_match_rank||0)-(a[0].title_match_rank||0))||seedRank(b[0])-seedRank(a[0]):0)||a[1]-b[1]).map(x=>x[0]);
@@ -4129,8 +4181,9 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       if(job.q!==shownQuery||job.session!==shownSession)forget();
       shownQuery=job.q;shownSession=job.session;
       showKind(response.classification);
+      showWorks(response.works);
       void showWatch(response,job,current);
-      const groups={book:[],film:[],music:[],show:[],other:[]},seen=new Set();
+      const groups={book:[],film:[],music:[],show:[],other:[],related:[]},seen=new Set();
       for(const result of results){
         if(!result||typeof result.id!=="string"||!/^[a-f0-9]{40}$/.test(result.id)||seen.has(result.id))continue;
         seen.add(result.id);
@@ -4143,14 +4196,14 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       }
       const retained=retainUnavailableRows(rows,seen,groups,response);
       groups.show=seasonRows(groups.show,response.seasons);
-      const heads={book:"Books",film:"Films",music:"Music",show:"TV Shows",other:"Other"};
+      const heads={book:"Books",film:"Films",music:"Music",show:"TV Shows",other:"Other",related:"Related results (different title)"};
       const order=[];
       for(const kind of Object.keys(groups)){
         const kindRows=groups[kind];let group=groupItems.get(kind);
         if(!kindRows.length){if(group){group.item.remove();groupItems.delete(kind)}continue}
         if(!group){
           const item=document.createElement("li"),box=document.createElement("details"),head=document.createElement("summary"),list=document.createElement("ul");
-          item.className="find-group";item.dataset.kind=kind;box.open=groupOpen[kind]!==false;list.className="find-list";list.setAttribute("aria-label",heads[kind]);
+          item.className="find-group";item.dataset.kind=kind;box.open=groupOpen[kind]??(kind!=="related");list.className="find-list";list.setAttribute("aria-label",heads[kind]);
           head.className="find-group-head";
           box.addEventListener("toggle",()=>{groupOpen[kind]=box.open});
           box.append(head,list);item.append(box);group={item,head,list};groupItems.set(kind,group);
@@ -4166,9 +4219,9 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       if(hadFocus&&active.isConnected&&document.activeElement!==active)active.focus({preventScroll:true});
       staleNote=coverageNote(response)+(retained?" "+retained+" previous "+(retained===1?"result retained.":"results retained."):"");searchNote="";
       const shown=out.querySelectorAll(".queue-item").length;
-      const scope="Search limited to reviewed Internet Archive and curated WebTorrent catalogues (up to 8 results). Trackers discover peers, not titles.";
+      const scope="Search limited to reviewed Internet Archive and curated WebTorrent catalogues, not the entire internet. Up to 50 combined results, subject to host settings and provider coverage. Trackers discover peers, not titles.";
       const relatedOnly=results.length>0&&results.every(r=>r&&r.title_match_rank===0)?"No exact or possible title matches; related results only. ":"";
-      status.textContent=lastStatus=relatedOnly+(shown?shown+" catalogue matches. "+(linkCapabilities.magnet?"Check source and licence before requesting a download.":"Copy a magnet; no qualified download worker available."):"No matches in the reviewed catalogues.")+" "+scope;
+      status.textContent=lastStatus=workSummary(response.work)+relatedOnly+(response.discovery_error?"No fresh catalogue results.":shown?shown+" catalogue results. "+(linkCapabilities.magnet?"Check source and licence before requesting a download.":"Copy a magnet; no qualified download worker available."):"No matches in the reviewed catalogues.")+" "+scope;
       if(!shown&&staleNote)status.textContent=lastStatus+" "+staleNote;
       applyKind();
     }catch(err){
@@ -4345,44 +4398,52 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
 
 """
 
-from portal_pane_fingerprint_js import SCRIPT as PANE_FINGERPRINT_JS  # noqa: E402
+from portal_pane_fingerprint_js import SCRIPT as PANE_FINGERPRINT_JS
 
 JS = JS.replace("@@PANE_FINGERPRINT_JS@@\n", PANE_FINGERPRINT_JS, 1)  # #8237
 
-from portal_page_build_js import SCRIPT as PAGE_BUILD_JS  # noqa: E402
+from portal_page_build_js import SCRIPT as PAGE_BUILD_JS
 
 JS = JS.replace("@@PAGE_BUILD_JS@@\n", PAGE_BUILD_JS, 1)  # #8237
 
-from portal_rate_limit_js import SCRIPT as RATE_LIMIT_JS  # noqa: E402
+from portal_rate_limit_js import SCRIPT as RATE_LIMIT_JS
 
 JS = JS.replace("@@RATE_LIMIT_JS@@\n", RATE_LIMIT_JS, 1)  # #8237
 
-from portal_project_position_js import SCRIPT as PROJECT_POSITION_JS  # noqa: E402
+from portal_project_position_js import SCRIPT as PROJECT_POSITION_JS
 
 JS = JS.replace("@@PROJECT_POSITION_JS@@\n", PROJECT_POSITION_JS, 1)  # #8237
+
+from portal_clock_js import SCRIPT as CLOCK_JS
+
+JS = JS.replace("@@CLOCK_JS@@\n", CLOCK_JS, 1)  # #8237
+
+from portal_media_kind_label_js import SCRIPT as MEDIA_KIND_LABEL_JS
+
+JS = JS.replace("@@MEDIA_KIND_LABEL_JS@@\n", MEDIA_KIND_LABEL_JS, 1)  # #8237
 
 import portal_receiver_chip
 
 JS += portal_receiver_chip.SCRIPT  # masthead default-TV chip (#7884)
 
 # Explains the header update control (#5487). Runs first so it sees every status that control reads.
-from portal_page_update_details_js import JS as UPDATE_DETAILS_JS  # noqa: E402
+from portal_page_update_details_js import JS as UPDATE_DETAILS_JS
 
 JS += UPDATE_DETAILS_JS
 
-from portal_page_update_js import JS as UPDATE_JS  # noqa: E402
+from portal_page_update_js import JS as UPDATE_JS
 
 JS += UPDATE_JS
 
-from portal_launcher_tab import SCRIPT as LAUNCHER_TAB_JS  # noqa: E402
+from portal_launcher_tab import SCRIPT as LAUNCHER_TAB_JS
 
 JS += LAUNCHER_TAB_JS
 
 
-import portal_music_folder  # noqa: E402
+import portal_music_folder
 
 JS += portal_music_folder.SCRIPT  # folder import with order review (#3063)
 
-import portal_first_run  # noqa: E402
+import portal_first_run
 
 JS += portal_first_run.SCRIPT  # first-run Get started card (#2007, #211)

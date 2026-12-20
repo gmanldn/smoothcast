@@ -125,3 +125,56 @@ def test_slow_peer_bounded_and_release_frees_budget():
     assert r.inflight_bytes == 512
     r.cancel("slow")  # timeout
     assert r.inflight_bytes == 0 and r.request("fast", 0)
+
+
+def test_recover_piece_refetches_from_other_peer_and_isolates_bad():
+    from src.torrent_block_recovery import recover_piece
+    good = bytes(range(256)) * 128
+    bad = bytes(len(good))
+    store = {"bad": bad, "ok": good}
+    data, isolated = recover_piece(
+        len(good), ["bad", "ok"], lambda p, b: store[p][b * 16384:(b + 1) * 16384],
+        make_verifier(hashlib.sha1(good).digest()))
+    assert data == good and isolated == {"bad"}
+
+
+def test_recover_piece_gives_up_when_all_peers_bad():
+    from src.torrent_block_recovery import recover_piece
+    data, isolated = recover_piece(
+        16384, ["a"], lambda p, b: bytes(16384), make_verifier(hashlib.sha1(b"x").digest()))
+    assert data is None and isolated == {"a"}
+
+
+def test_verified_container_duration_recover_hook_default_unchanged():
+    from pathlib import Path
+    from src import link_acquisition as la
+    piece = b"z" * 100
+    m = la.TorrentMedia(b"", Path("a.mp4"), 0, 100, 0, 100, 100, hashlib.sha1(piece).digest())
+    calls = []
+    assert la.verified_container_duration(m, lambda s, c: b"q" * c) is None
+    assert la.verified_container_duration(
+        m, lambda s, c: b"q" * c, recover=lambda *a: calls.append(a) or piece) is None
+    assert calls == [(0, 100, hashlib.sha1(piece).digest())]
+
+
+def test_verified_container_duration_survives_a_raising_recover_hook():
+    from pathlib import Path
+    from src import link_acquisition as la
+    piece = b"z" * 100
+    m = la.TorrentMedia(b"", Path("a.mp4"), 0, 100, 0, 100, 100, hashlib.sha1(piece).digest())
+
+    def boom(*_args):
+        raise OSError("peer fetch failed")
+
+    assert la.verified_container_duration(m, lambda s, c: b"q" * c, recover=boom) is None
+
+
+def test_repeated_protocol_violations_quarantine_only_the_offender():
+    r = PieceRecovery(1024, 256, max_violations=3)
+    assert r.request("good", 0)
+    for _ in range(2):
+        assert r.receive("spam", 9, b"x") == "out-of-range"
+    assert "spam" not in r.quarantined
+    assert r.receive("spam", 1, b"x") == "unsolicited"
+    assert r.quarantined == {"spam"} and not r.request("spam", 2)
+    assert r.receive("good", 0, blk(GOOD, 0)) == "ok"

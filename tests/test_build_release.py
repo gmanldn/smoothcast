@@ -52,6 +52,41 @@ class DebianReleaseEntryPointTests(unittest.TestCase):
         self.assertEqual(assemble.call_args.kwargs["version"], br.CANONICAL_VERSION)
         self.assertEqual(assemble.call_args.kwargs["source_sha"], revision)
         self.assertEqual(assemble.call_args.kwargs["dependencies"], "libc6 (>= 2.34), zlib1g")
+        self.assertEqual(assemble.call_args.kwargs["target"], "debian-13")
+
+    def test_ubuntu_target_requires_explicit_package_mode(self):
+        with mock.patch.object(br, "check_environment") as check:
+            self.assertEqual(br.main(["--debian-target", "ubuntu-24.04"]), 1)
+        check.assert_not_called()
+
+    def test_ubuntu_target_is_forwarded_to_native_builder(self):
+        for target in ("ubuntu-24.04", "ubuntu-26.04"):
+            with (self.subTest(target=target), mock.patch.object(br, "check_environment"),
+                  mock.patch.object(br, "build_debian_package") as build):
+                self.assertEqual(br.main(["--debian", "--debian-target", target,
+                                         "--debian-dependencies", "ffmpeg",
+                                         "--debian-maintainer", "Fixture <test@example.invalid>"]), 0)
+                self.assertEqual(build.call_args.kwargs["target"], target)
+
+    def test_native_target_validation_fails_closed(self):
+        from ci.build_debian_deb import validate_build_target
+
+        validate_build_target("ubuntu-24.04", 'ID=ubuntu\nVERSION_ID="24.04"\n', "amd64")
+        validate_build_target("ubuntu-26.04", 'ID=ubuntu\nVERSION_ID="26.04"\n', "amd64")
+        validate_build_target("debian-13", 'ID=debian\nVERSION_ID="13"\n', "amd64")
+        for target, release, arch in [
+            ("ubuntu-24.04", 'ID=debian\nVERSION_ID="13"', "amd64"),
+            ("debian-13", 'ID=ubuntu\nVERSION_ID="24.04"', "amd64"),
+            ("ubuntu-24.04", 'ID=ubuntu\nVERSION_ID="26.04"', "amd64"),
+            ("ubuntu-26.04", 'ID=ubuntu\nVERSION_ID="24.04"', "amd64"),
+            ("ubuntu-26.04", 'ID=debian\nVERSION_ID="13"', "amd64"),
+            ("ubuntu-26.04", 'ID=ubuntu\nVERSION_ID="26.04"', "arm64"),
+            ("ubuntu-24.04", 'ID=ubuntu\nVERSION_ID="24.04"', "arm64"),
+            ("ubuntu-24.04", 'ID=ubuntu\nID=ubuntu\nVERSION_ID="24.04"', "amd64"),
+        ]:
+            with self.subTest(target=target, release=release, arch=arch):
+                with self.assertRaises(ValueError):
+                    validate_build_target(target, release, arch)
 
 
 if __name__ == "__main__":

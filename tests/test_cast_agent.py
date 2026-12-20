@@ -639,3 +639,24 @@ def test_concurrent_cast_reservations_have_one_winner(tmp_path):
         winners = [result for result in pool.map(claim, range(8)) if result is not None]
     assert len(winners) == 1
     assert winners[0].retire_after_verified_idle(lambda _: True)
+
+
+def test_reconcile_orphan_requires_verified_foreign_receipt(tmp_path):
+    import media_worker_reservation as reservations
+
+    root = tmp_path / "reservations"
+    target = "12345678123442348234123456789abc"
+    record = root / ("cast-" + target + ".json")
+    claim = reservations.reserve_cast_target(target, root=root)
+    assert not reservations.reconcile_orphan(target, lambda _: True, root=root)  # own pid
+    receipt = reservations.Receipt(target, "a" * 32, os.getpid() + 1)
+    record.write_bytes(receipt.encode())
+    seen = []
+    assert not reservations.reconcile_orphan(target, lambda r: seen.append(r) or False, root=root)
+    assert not reservations.reconcile_orphan(target, lambda _: None, root=root)
+    assert seen == [receipt] and record.exists()
+    assert reservations.reconcile_orphan(target.upper(), lambda _: True, root=root)
+    assert not record.exists()
+    record.write_bytes(b"junk")
+    assert not reservations.reconcile_orphan(target, lambda _: True, root=root)
+    assert claim is not None

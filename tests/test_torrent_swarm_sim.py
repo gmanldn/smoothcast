@@ -58,3 +58,22 @@ def test_aria2_sequential_baseline_recorded_and_beaten():
     assert r["candidate"]["complete_s"] < a["complete_s"]
     assert a["candidate_duplicate_bytes"] == 0
     assert r["failures"] == []
+
+
+def test_two_deadline_readers_neither_starves_and_duplicates_bounded():
+    from torrent_swarm_sim import multi_reader
+    m = multi_reader(Swarm(), (0, 1000))
+    assert m == multi_reader(Swarm(), (0, 1000))
+    assert m["starved"] == []
+    assert all(r["complete_s"] < 5.0 for r in m["readers"])
+    assert m["duplicate_ratio"] <= 0.34
+    with pytest.raises(ValueError):
+        multi_reader(Swarm(), (5, 5))
+
+
+@pytest.mark.parametrize("lat", [(0.1, 0.3, 2.0), (0.2, 0.2, 0.2, 6.0), (0.05, 0.5, 1.5, 9.0)])
+def test_variable_peer_rates_never_regress_vs_single_or_aria2(lat):
+    r = report(Swarm(latencies=lat))
+    assert r["candidate"]["complete_s"] <= r["baseline"]["complete_s"]
+    assert r["candidate"]["complete_s"] < r["aria2"]["complete_s"]
+    assert r["candidate"]["pending_after_seek"] == 0

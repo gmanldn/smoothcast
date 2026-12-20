@@ -335,3 +335,20 @@ idle/foreign receiver and complete helper retirement permit the original worker
 to release it. Explicit orphan recovery is still required. The reservation is
 local to the shared user profile, not a replacement for mesh ownership/quorum,
 and is not wired to production launch yet.
+
+## Experimental Linux service launcher (#8271, 2.9)
+
+`setup/cast_agent_service.py` submits the existing fake-only agent to a fixed,
+independent systemd user service from the exact verified managed generation.
+There is no automatic boot invocation or core-child fallback. Unlike the
+future production restart policy above, this prototype sets Restart=no:
+a crash does not imply that surviving helpers or a receiver are idle.
+Manager submission is not readiness or continuity evidence. Production launch,
+runtime lifetime pinning, native cgroup verification and recovery remain gates.
+
+The explicit real-mode variant uses a UUID-specific transient service and socket,
+pins HOME/XDG profile paths to the invoking kernel-verified core, and supplies
+the reserved real worker's opt-in and target arguments. It cannot replace a
+running unit or retry ambiguous submission. A separate observation must establish
+readiness. The default launch remains fake-only; no automatic launch or recovery
+is authorised. Native systemd and actual stream continuity remain unverified.

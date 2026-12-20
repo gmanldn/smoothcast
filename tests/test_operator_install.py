@@ -60,6 +60,34 @@ def test_existing_install_verified_before_cleanup_and_launch(world, target):
     assert world.events[-1] == "summary"
 
 
+def test_opt_in_is_saved_after_install_before_launch(world, monkeypatch, capsys):
+    monkeypatch.setattr(operator_install, "_enable_auto_updates",
+                        lambda root: world.events.append(("consent", root)))
+    assert operator_install.run("linux", world.source, yes=True, auto_updates=True) == 0
+    assert world.events[:4] == ["verify", "stop", ("install", False), ("consent", world.root)]
+    assert world.events[4][0] == "launch"
+    assert "enabled; timer verified" in capsys.readouterr().out
+
+
+def test_opt_in_failure_keeps_usable_install_but_reports_failure(world, monkeypatch, capsys):
+    def fail(root):
+        raise RuntimeError("timer unavailable")
+
+    monkeypatch.setattr(operator_install, "_enable_auto_updates", fail)
+    assert operator_install.run("linux", world.source, yes=True, auto_updates=True) == 1
+    assert world.events[3][0] == "launch"
+    assert world.events[-1] == "summary"
+    output = capsys.readouterr()
+    assert "automatic updates not confirmed" in output.err
+    assert "enabled; timer verified" not in output.out
+
+
+def test_opt_in_refuses_persistent_node_before_stopping_it(world, monkeypatch):
+    monkeypatch.setattr(install_location, "boot_service_registered", lambda _: True)
+    assert operator_install.run("linux", world.source, yes=True, auto_updates=True) == 1
+    assert world.events == ["verify"]
+
+
 def test_offline_refuses_before_stop(world, monkeypatch, capsys):
     def fail(*args):
         raise managed_fetch.FetchError("HTTP 403 fetching api.github.com")

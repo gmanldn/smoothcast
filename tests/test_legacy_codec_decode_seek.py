@@ -18,7 +18,8 @@ AUDIO = [("mp2", "mp2", ["-c:a", "mp2"]),
          ("ac3", "ac3", ["-c:a", "ac3"])]
 VIDEO = [("asf_msmpeg4", "asf", ["-c:v", "msmpeg4"]),
          ("mpeg_ps_mpeg2", "mpeg", ["-c:v", "mpeg2video"]),
-         ("avi_mjpeg", "avi", ["-c:v", "mjpeg"])]
+         ("avi_mjpeg", "avi", ["-c:v", "mjpeg"]),
+         ("realmedia_rv20", "rm", ["-c:v", "rv20", "-g", "5"])]
 
 
 def _run(args):
@@ -67,3 +68,36 @@ def test_video_family_decodes_frames_and_seeks(tmp_path, name, ext, codec):
     after_seek = _decoded_bytes(p, "v", seek=1)
     assert full >= 64 * 48 * 3 // 2 * 10
     assert 0 < after_seek < full * 0.75
+
+
+def test_dv_family_decodes_frames_and_seeks(tmp_path):
+    p = _make(tmp_path, "dv", "dv", ["-c:v", "dvvideo", "-pix_fmt", "yuv411p", "-s", "720x480"],
+              "testsrc=size=720x480:rate=30000/1001")
+    full = _decoded_bytes(p, "v")
+    after_seek = _decoded_bytes(p, "v", seek=1)
+    assert full >= 720 * 480 * 50
+    assert 0 < after_seek < full * 0.75
+
+
+def _gap_report():
+    from legacy_codec_gap import report
+    out = [subprocess.run([FFMPEG, "-hide_banner", f"-{k}"], capture_output=True,
+                          text=True, timeout=30).stdout for k in ("codecs", "demuxers")]
+    rep = report(*out)
+    if rep is None:
+        pytest.skip("ffmpeg listings unreadable")
+    return rep
+
+
+def test_tracker_gap_reported_honestly_when_demuxer_absent():
+    # No encoder exists for tracker modules: pin the report to the real build.
+    demux = subprocess.run([FFMPEG, "-hide_banner", "-demuxers"], capture_output=True,
+                           text=True, timeout=30).stdout
+    present = any(n in demux.split() for n in ("libopenmpt", "mod", "xm", "s3m", "it"))
+    assert ("container:libopenmpt" not in _gap_report()["missing"]) == present
+
+
+def test_midi_is_reported_out_of_scope_never_covered():
+    rep = _gap_report()
+    assert "midi" in rep["out_of_scope"]
+    assert not any("midi" in m for m in rep["missing"])

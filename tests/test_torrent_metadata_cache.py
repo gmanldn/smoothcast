@@ -141,3 +141,51 @@ def test_mesh_gate_injected_policy_and_failure_denies():
     assert cache.contribute(HASH, INFO, peer)
     assert cache.serve(HASH, peer) == INFO and seen[-1] == ("p", HASH)
     assert MetadataCache(gate=boom).contribute(HASH, INFO, peer) is False
+
+
+def test_discover_coalesces_concurrent_callers_via_task_runtime():
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    import task_runtime
+
+    rt = task_runtime.Runtime()
+    cache, calls = MetadataCache(), []
+    gate, started = threading.Event(), threading.Event()
+
+    def fetch(h):
+        calls.append(h)
+        started.set()
+        gate.wait(5)
+        return INFO
+
+    try:
+        with ThreadPoolExecutor(3) as pool:
+            first = pool.submit(cache.discover, HASH, fetch, runtime=rt, wait=5)
+            assert started.wait(5)
+            others = [pool.submit(cache.discover, HASH.upper(), fetch, runtime=rt, wait=5)
+                      for _ in range(2)]
+            gate.set()
+            assert [f.result(5) for f in [first, *others]] == [INFO] * 3
+        assert calls == [HASH]
+        assert cache.get(HASH) == INFO
+        assert cache.discover(HASH, fetch, runtime=rt) == INFO and calls == [HASH]
+    finally:
+        gate.set()
+        rt.shutdown()
+
+
+def test_discover_follower_deadline_and_rejections():
+    import threading
+
+    import task_runtime
+
+    rt = task_runtime.Runtime()
+    cache, gate = MetadataCache(), threading.Event()
+    try:
+        assert cache.discover("nothex", lambda h: INFO, runtime=rt) is None
+        assert cache.discover(HASH, lambda h: gate.wait(5) and INFO, runtime=rt, wait=0.05) is None
+    finally:
+        gate.set()
+        rt.shutdown()
+    assert cache.discover(HASH.replace(HASH[:2], "00"), lambda h: INFO, runtime=rt) is None

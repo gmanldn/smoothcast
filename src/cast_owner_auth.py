@@ -21,59 +21,72 @@ import process_identity
 MAX_LOCK_BYTES = 1024 * 1024
 
 
-def _lock_key(path: Path) -> tuple[int, int, int]:
+MAX_FDS = 1 << 16  # kernel fd ceiling; a busy core holds thousands of sockets
+
+
+def _lock_identity(path: Path) -> tuple[int, int]:
+    """Trusted ``(st_dev, st_ino)`` of a lock file, in stat()'s own device space."""
     info = path.lstat()
     if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
             or info.st_uid != ipc_platform.current_user() or info.st_mode & 0o077):
         raise PermissionError("profile lock identity untrusted")
-    major, minor = _superblock_dev(path, info.st_dev)
-    return major, minor, info.st_ino
+    return info.st_dev, info.st_ino
 
 
-def _unescape_mount(field: str) -> str:
-    return field.replace("\\040", " ").replace("\\011", "\t").replace("\\134", "\\")
+def _owned_inodes(raw: bytes, pid: int) -> set[int]:
+    """Inodes of whole-file exclusive flock records for this exact PID.
 
-
-def _superblock_dev(path: Path, st_dev: int) -> tuple[int, int]:
-    """Device number the kernel prints in /proc/locks for files on ``path``.
-
-    /proc/locks reports the superblock device. On btrfs ``stat`` reports a
-    per-subvolume anonymous device instead, so a st_dev compare never matches.
-    /proc/self/mountinfo carries the superblock device: use st_dev when it is a
-    known mount device, otherwise the device of the longest covering mount.
+    The device field is deliberately ignored: /proc prints the superblock
+    device, stat() may report a per-subvolume one (btrfs), and the two never
+    compare. Callers pin the device by stat()ing the very fd the record is
+    read from (see ``_holds_exclusive_locks``).
     """
-    plain = os.major(st_dev), os.minor(st_dev)
-    target = os.path.realpath(path)
-    best_len, best = -1, None
-    seen = set()
-    with Path("/proc/self/mountinfo").open("r", encoding="utf-8", errors="replace") as stream:
-        for line in stream.read(MAX_LOCK_BYTES).splitlines():
-            fields = line.split()
-            if len(fields) < 5:
-                continue
-            maj, _, mnr = fields[2].partition(":")
-            dev = (int(maj), int(mnr))
-            seen.add(dev)
-            mount = _unescape_mount(fields[4])
-            if (target == mount or target.startswith(mount.rstrip("/") + "/")) \
-                    and len(mount) > best_len:
-                best_len, best = len(mount), dev
-    if plain in seen or best is None:
-        return plain
-    return best
-
-
-def _owned_keys(raw: bytes, pid: int) -> set[tuple[int, int, int]]:
-    """Only whole-file exclusive flock records for this exact PID count."""
-    keys = set()
+    inodes = set()
     for line in raw.splitlines():
         parts = line.split()
         if (len(parts) != 8 or parts[1:4] != [b"FLOCK", b"ADVISORY", b"WRITE"]
                 or parts[4] != str(pid).encode("ascii") or parts[6:] != [b"0", b"EOF"]):
             continue
-        major, minor, inode = parts[5].split(b":")
-        keys.add((int(major, 16), int(minor, 16), int(inode, 10)))
-    return keys
+        inodes.add(int(parts[5].split(b":")[2], 10))
+    return inodes
+
+
+def _holds_exclusive_locks(pid: int, identities: set[tuple[int, int]]) -> bool:
+    """True when ``pid`` holds a whole-file exclusive flock on every identity.
+
+    Walk the PID's open fds once; an fd names a lock file when its stat() equals
+    the path's lstat() (same device namespace, so exact on every filesystem).
+    That fd's own fdinfo ``lock:`` lines are the kernel's record of locks held
+    through that open file, so no cross-namespace device compare is needed.
+    """
+    pending = set(identities)
+    try:
+        entries = os.scandir(f"/proc/{pid}/fd")
+    except OSError:
+        return False
+    with entries:
+        for count, entry in enumerate(entries):
+            if not pending:
+                break
+            if count >= MAX_FDS:
+                return False
+            try:
+                info = os.stat(entry.path)
+                identity = (info.st_dev, info.st_ino)
+                if identity not in pending:
+                    continue
+                with Path(f"/proc/{pid}/fdinfo/{entry.name}").open("rb") as stream:
+                    raw = stream.read(MAX_LOCK_BYTES + 1)
+            except OSError:
+                continue  # fd closed between listing and reading
+            if len(raw) > MAX_LOCK_BYTES:
+                return False
+            lines = b"\n".join(
+                line.split(b":", 1)[1].strip() for line in raw.splitlines()
+                if line.startswith(b"lock:"))
+            if identity[1] in _owned_inodes(lines, pid):
+                pending.discard(identity)
+    return not pending
 
 
 def is_profile_core_owner(pid: int, started: float) -> bool:
@@ -87,15 +100,13 @@ def is_profile_core_owner(pid: int, started: float) -> bool:
             return False
         profile = owner_arbitration.owner_lock_path()
         core = owner_arbitration.core_lock_path()
-        keys = {_lock_key(profile), _lock_key(core)}
-        if len(keys) != 2:
+        identities = {_lock_identity(profile), _lock_identity(core)}
+        if len(identities) != 2:
             return False
-        with Path("/proc/locks").open("rb") as stream:
-            raw = stream.read(MAX_LOCK_BYTES + 1)
-        if len(raw) > MAX_LOCK_BYTES or not keys <= _owned_keys(raw, pid):
+        if not _holds_exclusive_locks(pid, identities):
             return False
         birth = process_identity.start_time(pid)
-        return (keys == {_lock_key(profile), _lock_key(core)} and birth > 0
-                and abs(birth - started) <= 0.01)
+        return (identities == {_lock_identity(profile), _lock_identity(core)}
+                and birth > 0 and abs(birth - started) <= 0.01)
     except (OSError, ValueError, TypeError, OverflowError):
         return False

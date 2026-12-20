@@ -17,19 +17,19 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-import bencode_lite  # noqa: E402
-import find_schema  # noqa: E402
+import bencode_lite
+import find_schema
 import input_playlist_descriptor
-import link_acquisition  # noqa: E402
-import magnet_catalogue  # noqa: E402
+import link_acquisition
+import magnet_catalogue
 import matroska_index
 import mesh_rpc
 import mesh_share_rpc
-import mp4_index  # noqa: E402
-import peer_protocol  # noqa: E402
-import portal_media  # noqa: E402
-import subtitle_encoding  # noqa: E402
-import tracker_probe  # noqa: E402
+import mp4_index
+import peer_protocol
+import portal_media
+import subtitle_encoding
+import tracker_probe
 
 SEEDS = json.loads((ROOT / "tests" / "fuzz_corpus" / "seeds.json").read_text())
 ITERS = max(1, int(os.environ.get("SMOOTHCAST_FUZZ_ITERS", "300")))

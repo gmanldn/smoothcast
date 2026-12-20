@@ -22,6 +22,7 @@ import uuid
 import conflict_resolver
 import promotion_boundary
 import visual_approval
+import hold_ledger
 from check_pr_identity import InvalidTestSource, TestRemoval, validate
 from check_version_history import RECOVERY_SUBJECT, recovery_version, validate_recovery, VersionHistoryError
 from tmp_clean import disk_hint
@@ -634,6 +635,27 @@ def required_check_failures(number, candidate):
     return []
 
 
+_heads = {}  # PR number -> head last inspected this process, so a refusal can be filed under it
+
+
+def _holds_path():
+    state = _conflicts_path()
+    return state.with_name(hold_ledger.HOLDS_NAME) if state else None
+
+
+def note_hold(number, reason):
+    """File an author-only refusal (#8387); tell the PR owner once it keeps repeating."""
+    head, path = _heads.get(number), _holds_path()
+    entry = hold_ledger.record(path, number, head, reason, time.time()) if head else None
+    if not hold_ledger.needs_owner(entry):
+        return
+    try:
+        gh("pr", "comment", str(number), "--body", hold_ledger.owner_comment(number, entry))
+        hold_ledger.mark_notified(path, number, head)
+    except (Refused, OSError, subprocess.SubprocessError) as exc:
+        print(f"PR #{number}: owner notice not posted ({exc})", flush=True)
+
+
 def remembered_conflict(number, head, memo=None):
     """True while PR *number* at *head* still meets the same develop blobs that conflicted."""
     if memo is None and _conflicts_path() is None:
@@ -800,6 +822,10 @@ def integrate(number, apply, holder=None, *, wait=0.0, while_waiting=None):
         # later publication/readback retains its existing handling.
         raise HandoffRefused(str(exc)) from exc
     branch, head = row["headRefName"], row["headRefOid"]
+    _heads[number] = head
+    held = hold_ledger.suppressed(_holds_path(), number, head, time.time())
+    if held:
+        raise Unchanged(f"refused {held['count']} times at this head ({held['reason'][:120]}); backing off")
     if remembered_conflict(number, head):
         review_handoff.report_test_impact(number, head, row.get("body"))
         if apply:
@@ -1481,6 +1507,8 @@ def sweep(apply, limit, holder=None, rows=None, *, wait=0.0, boundary=None):
             continue
         except (Refused, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
             print(f"PR #{number}: preserved; {exc}", flush=True)
+            if apply and isinstance(exc, VersionHistoryError):
+                note_hold(number, str(exc))  # test removal, unregistered suite: only the author can fix
             attempted += 1
         else:
             attempted += 1
@@ -1495,7 +1523,7 @@ def sweep(apply, limit, holder=None, rows=None, *, wait=0.0, boundary=None):
 
 REFRESH_INTERVAL = 120.0
 RUNTIME_HELPERS = tuple("scripts/ci/" + name for name in (
-    "integration_queue.py", "check_pr_identity.py", "check_version_history.py",
+    "integration_queue.py", "hold_ledger.py", "check_pr_identity.py", "check_version_history.py",
     "ship_patch.py", "tmp_clean.py", "temp_base.py",
     "review_handoff.py", "review_tripwires.py", "test_impact_gate.py",
     "promotion_boundary.py", "promotion_mailbox.py", "promotion_handoff.py", "visual_approval.py"))

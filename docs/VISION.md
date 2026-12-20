@@ -120,10 +120,12 @@ What this means in practice:
 What we still do — **because they are engineering correctness, not distrust of
 residents**, and because each one is invisible to users:
 
-1. **Never reachable from outside the home.** Bind only to private, link-local
-   and loopback interfaces; refuse requests whose source is a public address;
-   never open router ports (no UPnP port mapping). The trust model is "the LAN",
-   so the LAN must be the boundary.
+1. **LAN-only by default.** Existing portal, mesh and media listeners bind only
+   to private, link-local and loopback interfaces and refuse public sources.
+   They never open router ports. Owner-approved 2.9 exception (#8442): an
+   explicitly enabled pnode may use a dedicated authenticated TCP 6666
+   federation gateway, with independent security and reachability gates.
+   See [Federated Rooms](FEDERATED_ROOMS.md); no existing LAN guard is relaxed.
 2. **Defend against hostile web pages, not hostile people.** A guest's browser
    may have a malicious website open in another tab. Such a page can make the
    browser send requests to LAN services (CSRF) or trick DNS into pointing at
@@ -141,7 +143,7 @@ residents**, and because each one is invisible to users:
    or undefined state. Fuzz tests stay.
 
 Out of scope by design: hostile LAN members, shared office or dorm networks,
-internet exposure, multi-tenant use. If you need those, put SmoothCast on its
+unauthenticated internet exposure, multi-tenant use. If you need those, put SmoothCast on its
 own VLAN or don't run it there; we say so in the UI and in
 [SECURITY.md](../SECURITY.md).
 
@@ -359,7 +361,8 @@ Every feature above ships with:
 
 ## What we will not build
 
-- Cloud accounts, remote access over the internet, or relay servers.
+- Cloud accounts or unapproved relay servers. Authenticated opt-in Federated
+  Rooms are the narrowly scoped exception to LAN-only remote access (#8442).
 - DRM, piracy automation, or scraping of commercial streaming sites.
 - A native mobile app **for now**. The web client must first be good enough
   (budgets above, WCAG 2.2 AA). Native apps may be revisited later if the web

@@ -15,6 +15,27 @@ import subprocess
 import tempfile
 
 
+BUILD_TARGETS = {"debian-13": ("debian", "13"), "ubuntu-24.04": ("ubuntu", "24.04"),
+                 "ubuntu-26.04": ("ubuntu", "26.04")}
+
+
+def validate_build_target(target: str, release_text: str, architecture: str) -> None:
+    """Never treat a native build on one distribution as another target."""
+    if target not in BUILD_TARGETS:
+        raise ValueError("unsupported native package target")
+    if architecture != "amd64":
+        raise ValueError("native amd64 builder required")
+    fields = {}
+    for line in release_text.splitlines():
+        key, sep, value = line.partition("=")
+        if sep and key in ("ID", "VERSION_ID"):
+            if key in fields:
+                raise ValueError("ambiguous builder OS identity")
+            fields[key] = value.strip('"')
+    if (fields.get("ID"), fields.get("VERSION_ID")) != BUILD_TARGETS[target]:
+        raise ValueError(f"native {target} builder required")
+
+
 DESKTOP_ENTRY = (
     "[Desktop Entry]\nType=Application\nName=SmoothCast\n"
     "Comment=Play media on compatible TVs and room screens\n"
@@ -70,7 +91,8 @@ def _write_md5sums(root: Path) -> None:
 
 
 def build(payload: Path, output: Path, *, version: str, dependencies: str,
-          copyright_notice: Path, maintainer: str, source_sha: str | None = None) -> Path:
+          copyright_notice: Path, maintainer: str, source_sha: str | None = None,
+          target: str = "debian-13") -> Path:
     """Stage a native amd64 package without installing or modifying the source."""
     if not re.fullmatch(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)", version):
         raise ValueError("expected canonical three-part version")
@@ -82,11 +104,8 @@ def build(payload: Path, output: Path, *, version: str, dependencies: str,
         raise ValueError("expected a full lowercase Git commit SHA")
     if not copyright_notice.is_file() or not copyright_notice.stat().st_size:
         raise ValueError("reviewed copyright notice is required")
-    if subprocess.check_output(["dpkg", "--print-architecture"], text=True).strip() != "amd64":
-        raise ValueError("Debian amd64 builder required")
-    release = Path("/etc/os-release").read_text(encoding="utf-8").splitlines()
-    if "ID=debian" not in release or 'VERSION_ID="13"' not in release:
-        raise ValueError("Debian 13 builder required")
+    validate_build_target(target, Path("/etc/os-release").read_text(encoding="utf-8"),
+                          subprocess.check_output(["dpkg", "--print-architecture"], text=True).strip())
     payload = payload.absolute()
     _validate_payload(payload)
     output = output.resolve()
@@ -106,7 +125,7 @@ def build(payload: Path, output: Path, *, version: str, dependencies: str,
         (control / "control").write_text(
             f"Package: smoothcast\nVersion: {version}\nArchitecture: amd64\n"
             f"Section: video\nPriority: optional\nMaintainer: {maintainer}\n"
-            f"Depends: {dependencies}\nDescription: SmoothCast media player and mesh\n"
+            f"Depends: {dependencies}\nBuild-Target: {target}\nDescription: SmoothCast media player and mesh\n"
             + (f"Source-Sha: {source_sha}\n" if source_sha else ""),
             encoding="utf-8",
         )

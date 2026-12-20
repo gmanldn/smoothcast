@@ -207,6 +207,7 @@ class ReceiverDirectory:
                 error_log.log("Headless receiver scan failed", code="discovery.failed")
             else:
                 self._restore()
+                self._refresh_saved_name()
             self._changed()
         except Exception:  # noqa: BLE001 - publication failure must not strand scan reservations
             error_log.log("Receiver catalogue publication failed", code="discovery.failed")
@@ -292,6 +293,29 @@ class ReceiverDirectory:
         with self._lock:
             return list(self._cast), list(self._dlna)
 
+    def bound_name(self) -> str:
+        """The bound receiver's current friendly name (the port only knows its address)."""
+        bound = self._bound()
+        with self._lock:
+            for device in self._cast:
+                if device.host and cast_address(device.host, device.port) == bound:
+                    return device.name
+            for renderer in self._dlna:
+                if renderer.key == bound:
+                    return renderer.name
+        return ""
+
+    def _refresh_saved_name(self) -> None:
+        """A receiver keeps its UUID when renamed (Living Room TV -> Google TV): follow it."""
+        targets = self._targets()
+        name = self.bound_name()
+        if not (name and targets.device_uuid and name != targets.device and self.owner.has_receiver):
+            return
+        with self._lock:
+            same = any(d.name == name and d.uuid == targets.device_uuid for d in self._cast)
+        if same:
+            self._persist(name, targets.device_uuid)
+
     def default_view(self) -> dict:
         """The saved default receiver and, when its identity vanished, one same-named candidate.
 
@@ -304,7 +328,7 @@ class ReceiverDirectory:
         if not saved:
             return {"state": "none", "name": ""}
         if self.owner.has_receiver:
-            return {"state": "bound", "name": saved}
+            return {"state": "bound", "name": self.bound_name() or saved}
         candidate = None
         if targets.device_uuid:
             with self._lock:

@@ -60,6 +60,9 @@ PATHS: dict[str, dict] = {
         "get": _op("Read the host's safe appearance settings", tag="settings"),
         "post": _op("Update one allowlisted host appearance setting", csrf=True,
                      method_body="HostSetting", tag="settings")},
+    "/api/settings/shared": {
+        "get": _op("Read the shared media and appearance settings; host-only admin keys are never included",
+                    tag="settings")},
     "/api/settings/magnets": {
         "get": _op("Read host magnet discovery policy and provider health", tag="settings"),
         "post": _op("Save host magnet discovery policy", csrf=True, method_body="MagnetSettings", tag="settings")},
@@ -326,6 +329,7 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str | None] = {
     ("/api/settings", "get"): "room:host",
     ("/api/settings", "post"): "room:host",
     ("/api/import", "post"): "room:host",
+    ("/api/settings/shared", "get"): "room:read",
     ("/api/settings/magnets", "get"): "room:host",
     ("/api/settings/magnets", "post"): "room:host",
     ("/api/settings/tmdb", "get"): "room:host",

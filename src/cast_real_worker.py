@@ -50,6 +50,7 @@ class RealWorker:
                     "state": "open", "generation": 0}
         self.identity = None
         self.uncertain = False
+        self.fenced = False
         self._dispatch = threading.Lock()
         self._receipts = OrderedDict()
 
@@ -87,7 +88,19 @@ class RealWorker:
                 self._receipts.popitem(last=False)
         return deepcopy(reply)
 
+    def _fence(self):
+        """Latch off for good once the reservation or target identity is lost."""
+        if self.fenced:
+            raise proto.ProtocolError("busy", "Real worker was fenced; a replacement must own the target.")
+        try:
+            self.port._require_reserved_target()
+        except PermissionError:
+            self.fenced = True
+            raise proto.ProtocolError("busy", "Real worker was fenced; a replacement must own the target.") from None
+
     def _execute(self, agent, command, args):
+        if command in {"load", "pause", "resume", "stop"} or self.fenced:
+            self._fence()
         if self.uncertain:
             raise proto.ProtocolError("busy", "Real worker requires explicit reconciliation.")
         if command == "sessions":
@@ -115,7 +128,7 @@ class RealWorker:
     def _observe(self, expected=None):
         if self.row["state"] not in {"playing", "paused"}:
             return
-        self.port._require_reserved_target()
+        self._fence()
         self._readback(expected)
 
     def _readback(self, expected=None):
@@ -136,7 +149,8 @@ class RealWorker:
             raise proto.ProtocolError("busy", "Explicit confirmed STOP required before replacement.")
         media = Path(args["media"])
         start = args.get("start", 0.0)
-        if not media.is_absolute() or not media.is_file() or start < 0 or args.get("options"):
+        if (type(start) not in (int, float) or not math.isfinite(start) or start < 0
+                or not media.is_absolute() or not media.is_file() or args.get("options")):
             raise proto.ProtocolError("bad_arguments", "Only local files and explicit start are qualified.")
         self.uncertain = True
         if self.port.load(str(media), start) is not True:

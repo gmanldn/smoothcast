@@ -126,7 +126,7 @@ def test_audio_reference_module_hierarchy_and_instruments():
     assert "grid-area:master" in css
     assert "grid-area:tone" in css and "grid-area:voice" in css and "grid-area:settings" in css
     for ident in ("audioToneHeading", "audioVoiceHeading", "audioNowHeading",
-                  "audioEqPlot", "audioDynNeedle", "audioTrackL", "audioTrackR", "audioMeterB"):
+                  "audioEqPlot", "audioDynNeedle", "audioTrackL", "audioTrackR"):
         assert PANEL.count(f'id="{ident}"') == 1, ident
     assert PANEL.index('id="audioToneHeading"') < PANEL.index('id="audioVoiceHeading"')
     assert PANEL.index('id="audioVoiceHeading"') < PANEL.index('id="audioNowHeading"')
@@ -367,11 +367,11 @@ def test_number_settings_get_exactly_one_slider_with_the_same_bounds():
 
 def test_every_setting_sits_in_one_named_card_with_a_takes_effect_badge(monkeypatch):
     keys = audio.shaping_keys()
-    carded = [key for _id, _title, _why, wanted in audio.CARDS for key in wanted]
+    carded = [key for _id, _title, _why, wanted in (*audio.CARDS, *audio.ADVANCED) for key in wanted]
     assert len(carded) == len(set(carded)) and set(carded) <= set(keys)
-    for heading, title, _why, _wanted in audio.CARDS:
+    for heading, title, _why, _wanted in (*audio.CARDS, *audio.ADVANCED):
         assert PANEL.count(f'id="{heading}"') == 1 and f"<span>{title}</span>" in PANEL
-    rows = re.findall(r'<div class="audio-row"><div class="audio-row-head">.*?</div>', PANEL, re.S)
+    rows = re.findall(r'<div class="audio-row"[^>]*><div class="audio-row-head">.*?</div>', PANEL, re.S)
     assert sum("audio-when" in row for row in rows) >= len(keys)
     for key in keys:
         label, now = audio.when(settings_catalog.HOST_CONTROLS[key])
@@ -395,18 +395,18 @@ def test_every_setting_sits_in_one_named_card_with_a_takes_effect_badge(monkeypa
     assert '<span class="audio-when now">Straight away</span>' in card
 
 
+@pytest.mark.unit
 def test_master_a_is_labelled_and_bus_b_is_honestly_unavailable_not_a_copy():
-    """#6226: one real output bus is Master A; B never shares A's ids, bars or values."""
+    """One real output stream: there is no Master B, and the meter rises fast, falls slowly, holds peaks."""
     html = PANEL
-    assert 'id="audioMeterLabel">Master A<' in html and 'id="audioMeterBLabel">Master B<' in html
-    assert ">PEAK</span>" in html
-    b = html.split('id="audioMeterB"', 1)[1].split('id="audioLevelsB"', 1)[0]
-    assert "audioMeterL" not in b and "audioMeterPeak" not in b and "levelsL" not in b
-    assert "aria-valuenow" not in b
-    assert "no separate bus B" in html
-    # The script never paints bus B, so a duplicated stream can not appear there.
-    script = audio.SCRIPT
-    assert "audioMeterB" not in script and "audioLevelsB" not in script
+    assert 'id="audioMeterLabel">Master A<' in html and ">PEAK</span>" in html
+    assert "Master B" not in html and "audioMeterB" not in html and "audio-secondary-bus" not in html
+    assert "audioMeterB" not in audio.SCRIPT and "audioLevelsB" not in audio.SCRIPT
+    assert '.audio-meter-fill[data-motion=fall]{transition:height 420ms' in audio.STYLE
+    assert '.audio-meter-peak[data-motion=fall]{transition:inset 700ms linear 1.5s}' in audio.STYLE
+    assert 'mine.dataset.motion=after<before?"fall":"rise"' in audio.SCRIPT
+    for ident in ("audioVolume", "audioMute", "audioMeter", "audioClip"):
+        assert re.search(rf'id="{ident}" title="[^"]+', html) or re.search(rf'id="{ident}"[^>]* title="[^"]+', html), ident
 
 
 def test_master_a_channels_speak_their_own_decibel_reading():
@@ -414,7 +414,7 @@ def test_master_a_channels_speak_their_own_decibel_reading():
     script = audio.SCRIPT
     assert 'side==="L"?"left ' in script and '"right ' in script
     assert script.count('role="meter"') == 0
-    assert PANEL.count('role="meter"') == 4 and 'id="audioTrackL" role="meter"' in PANEL and 'id="audioTrackR" role="meter"' in PANEL
+    assert PANEL.count('role="meter"') == 2 and 'id="audioTrackL" role="meter"' in PANEL and 'id="audioTrackR" role="meter"' in PANEL
 
 
 def test_eq_editor_is_a_fixed_numeric_form_with_bounds_matching_the_model():
@@ -482,7 +482,7 @@ def test_custom_dynamics_are_in_the_compressor_card_with_individual_help():
 
     assert audio.COMPRESSOR_KEYS == tuple(dialogue_compressor.config_key(name) for name in dialogue_compressor.RANGES)
     assert set(audio.COMPRESSOR_KEYS) == set(audio.COMPRESSOR_USAGE)
-    card = PANEL.split('aria-labelledby="audioVoiceHeading"', 1)[1].split("</section>", 1)[0]
+    card = PANEL.split('aria-labelledby="audioAdvVoiceHeading"', 1)[1].split("</section>", 1)[0]
     assert 'Custom compressor controls' in card
     assert 'id="audioCustomCompressorStatus"' in card
     for key in audio.COMPRESSOR_KEYS:
@@ -963,7 +963,6 @@ def test_audio_frames_outrank_the_pane_border_rule():
 @pytest.mark.unit
 def test_master_rail_and_legacy_tone_disclosures_are_compact_by_default():
     assert 'class="audio-legacy-tone"><summary>Three-band tone graph (legacy)</summary>' in PANEL
-    assert 'class="audio-secondary-bus"><summary>Master B — unavailable</summary>' in PANEL
     assert "justify-content:flex-start;gap:var(--sc-space-md);align-self:start" in audio.STYLE
     assert "position:sticky;top:calc(var(--bar-h,64px) + var(--sc-space-md))" in audio.STYLE
     assert "settings master" in audio.STYLE
@@ -1009,3 +1008,30 @@ def test_double_click_resets_every_slider_and_knob_to_the_catalogue_default():
     assert 'range.addEventListener("dblclick",resetToDefault)' in script
     assert 'knob?.addEventListener("dblclick",resetToDefault)' in script
     assert 'fire(b,"change")' in script.split("resetToDefault=()=>")[1].split("};")[0]
+
+
+@pytest.mark.unit
+def test_every_audio_setting_tooltip_says_what_it_does_and_why_you_would_use_it():
+    """#8362: every Audio setting row and its control carries a tooltip with a "Why use it" sentence."""
+    for key in audio.shaping_keys():
+        assert audio.why(key).startswith("Why use it: "), key
+        row = re.search(rf'<div class="audio-row" title="([^"]*)">(?:(?!<div class="audio-row").)*?id="audioSetting-{key}"',
+                        PANEL, re.S)
+        assert row and "Why use it:" in row.group(1) and settings_catalog.HOST_CONTROLS[key]["description"][:20] in row.group(1), key
+
+
+@pytest.mark.unit
+def test_artisan_controls_sit_behind_one_advanced_disclosure_and_nothing_is_lost():
+    """#8362: the closed pane stays short; every setting keeps its id inside Advanced or the visible cards."""
+    advanced = PANEL.split('id="audioAdvanced"', 1)[1]
+    assert '<summary>Advanced…</summary>' in advanced and 'id="audioShapingAdvanced" hidden' in advanced
+    visible = PANEL.split('id="audioAdvanced"', 1)[0]
+    shown = {key for _id, _title, _why, wanted in audio.CARDS for key in wanted}
+    tucked = {key for _id, _title, _why, wanted in audio.ADVANCED for key in wanted}
+    assert not shown & tucked and shown | tucked == set(audio.shaping_keys())
+    for key in shown:
+        assert f'id="audioSetting-{key}"' in visible
+    for key in tucked:
+        assert f'id="audioSetting-{key}"' in advanced and f'id="audioSetting-{key}"' not in visible
+    assert 'class="audio-help"' not in PANEL and "Not in the browser yet" in advanced
+    assert 'get("audioShapingAdvanced")' in audio.SCRIPT

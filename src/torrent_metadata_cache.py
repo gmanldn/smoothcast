@@ -9,12 +9,14 @@ from __future__ import annotations
 import hashlib
 import threading
 import time
+from concurrent.futures import Future
 from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
 from magnet_catalogue import identity
+import task_runtime
 from store import replace_bytes
 
 MAX_INFO_BYTES = 8 * 1024 * 1024
@@ -73,6 +75,7 @@ class MetadataCache:
         self._info: OrderedDict[str, bytes] = OrderedDict()
         self._peers: dict[str, dict[tuple, tuple[float, str]]] = {}
         self._inflight: dict[str, dict] = {}
+        self._flights: dict[str, Future] = {}
         self._lock = threading.Lock()
 
     @staticmethod
@@ -218,6 +221,40 @@ class MetadataCache:
                 self._inflight.pop(key, None)
             slot["done"].set()
         return slot["info"]
+
+    def discover(self, value: object, fetch, *, runtime: task_runtime.Runtime | None = None,
+                 wait: float = 30.0, work_class: str = "network") -> bytes | None:
+        """Resolve off-thread; concurrent callers for one infohash share one runtime task.
+
+        The first caller submits ``resolve`` to the task runtime under a ``wait``-second scope;
+        later callers join that future and give up (``None``) at their own deadline without
+        cancelling it. A closed runtime yields ``None``.
+        """
+        key = canonical(value)
+        if key is None:
+            return None
+        info = self.get(key)
+        if info is not None:
+            return info
+        rt = runtime or task_runtime.shared()
+        with self._lock:
+            future = self._flights.get(key)
+            if future is None:
+                future = rt.submit(work_class, rt.scope(wait),
+                                   lambda scope: self.resolve(key, fetch, wait=wait))
+                if future is None:
+                    return None
+                self._flights[key] = future
+                future.add_done_callback(lambda f: self._end_flight(key, f))
+        try:
+            return future.result(wait)
+        except Exception:  # noqa: BLE001 - timeout, cancel or fetch error all mean no verified metadata
+            return None
+
+    def _end_flight(self, key: str, future: Future) -> None:
+        with self._lock:
+            if self._flights.get(key) is future:
+                del self._flights[key]
 
     def observe_peers(self, value: object, peers, provenance: str) -> int:
         key = canonical(value)

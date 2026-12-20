@@ -335,3 +335,15 @@ def cached_results(text: str, policy: dict) -> list[dict]:
         error_log.log_throttled("magnet-catalogue-read", "Magnet catalogue retrieval unavailable",
                                 code="magnet_catalogue_read")
         return []
+
+
+def has_observation(provider: str, digest: str) -> bool | None:
+    """Exact durable publisher receipt; None means storage could not be checked."""
+    if provider not in _PROVIDERS or identity(digest) is None:
+        return None
+    try:
+        catalogue = Catalogue(paths.state_dir() / "magnet-catalogue" / "catalogue.sqlite",
+                              timeout=0.15)
+        return any(row["provider"] == provider for row in catalogue.lookup(digest))
+    except (OSError, sqlite3.Error):
+        return None

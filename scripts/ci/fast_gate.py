@@ -70,8 +70,10 @@ EARLY_WARNING_TESTS = tuple("tests/" + name for name in (
     # A generated HLS URL, not cached receiver state, establishes LOAD ownership.
     "test_ring1_cast_load_identity.py",
     # #7851: the Projects pane help copy drifted from its static page contract on merge.
-    "test_portal_mix_projects_ui.py"))
-MAX_EARLY_WARNING_TESTS = 43
+    "test_portal_mix_projects_ui.py",
+    # #8460: compact offline matrix for cast, upload and Find.
+    "test_ring1_core_functionality.py"))
+MAX_EARLY_WARNING_TESTS = 44
 REQUIRED_HOSTED_CHECKS = ("Fresh develop and release identity",)
 REQUIRED_CHECK_MAX_MINUTES = 5
 _PROMOTION_WORDS = ("qualify", "promot", "reserv", "ci_blocked")
