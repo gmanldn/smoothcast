@@ -65,7 +65,13 @@ using an unauthenticated source-address/forwarded-header exception.
   display name, stable room ID, endpoint host, port 6666 and SSH host-key
   SHA-256 fingerprint. Reject duplicate/unknown critical parameters, malformed
   hosts, userinfo, alternate schemes/ports and unsupported versions. Native
-  app must treat URI fields as data, never shell arguments. Browser invite:
+  app must treat URI fields as data, never shell arguments. The native v1
+  wire format is `smoothcast://join?v=1&room_id=<id>&name=<name>&host=<host>&port=6666&fingerprint=<fingerprint>`
+  with canonical percent-encoding for values, no fragments or extra fields.
+  `federation_invite.py` owns the codec and public-only egress check. Parsing
+  does not establish trust or resolve DNS. Transport must dial a checked
+  numeric address without re-resolving and verify the SSH fingerprint before
+  sending any credential. Browser invite:
   https://<certified-host>:6666/join with room identity/name, no PIN in URL.
   Fingerprint must be delivered via trusted owner channel; an untrusted invite
   cannot establish owner identity. QR encodes the same invitation; PIN entered

@@ -213,6 +213,8 @@ py-modules = [
     "external_rank",
     "failure_boundary",
     "federated_search",
+    "federation_invite",
+    "federation_policy",
     "ffmpeg_compat",
     "ffmpeg_version",
     "find_availability",
