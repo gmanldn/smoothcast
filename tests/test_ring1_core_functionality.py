@@ -2,10 +2,16 @@
 from itertools import permutations, product
 from pathlib import PurePosixPath
 from types import SimpleNamespace
+from threading import Lock
+
+import pytest
 
 import cast_intent as ci
 import find_query
 import find_schema as fs
+import link_acquisition as links
+import mp4_index
+import portal_uploads
 from magnet_cache import Cache
 from portal_upload_activity import room_queue_receipts, room_transfers, upload_summary
 from queue_metadata import portal_queue_id
@@ -130,3 +136,135 @@ def test_find_cache_is_policy_scoped_isolated_and_expires_at_boundary():
     assert cache.lookup("a" * 40) is None
     cache.put(key, [])
     assert cache.get(key) is None
+
+
+def test_replacement_cast_is_not_cancelled_by_old_session_controls():
+    reducer = ci.IntentReducer()
+    old = _intent(1, session="old")
+    replacement = _intent(2)
+    reducer.propose(old)
+    assert reducer.dispatched(old)
+    assert reducer.settled(old)
+    reducer.propose(replacement)
+    for sequence, kind in enumerate((ci.SEEK, ci.VOLUME), 3):
+        assert reducer.propose(_intent(sequence, kind, session="old")).action == ci.BLOCKED
+        assert reducer.preparation_is_current(replacement)
+    assert reducer.dispatched(replacement)
+    assert reducer.settled(replacement)
+    seek = _intent(5, ci.SEEK)
+    assert reducer.propose(seek).action == ci.DISPATCH
+    assert reducer.dispatched(seek)
+
+
+@pytest.mark.parametrize("byte_range,length,received,cancelled,complete,status", [
+    ("invalid", 2, 0, False, False, 400),
+    ("bytes 0-1/11", 2, 0, False, False, 400),
+    ("bytes 0-1/10", 1, 0, False, False, 400),
+    ("bytes 0-1/10", 2, 2, False, False, 409),
+    ("bytes 3-4/10", 2, 2, False, False, 409),
+    ("bytes 0-1/10", 2, 0, True, False, 404),
+    ("bytes 0-1/10", 2, 0, False, True, 409),
+])
+def test_invalid_upload_chunk_never_opens_file_or_reads_body(
+        byte_range, length, received, cancelled, complete, status):
+    class Unreadable:
+        def read(self, _length):
+            pytest.fail("invalid upload consumed request body")
+
+    class NoDisk:
+        def __fspath__(self):
+            pytest.fail("invalid upload accessed disk")
+
+    upload = SimpleNamespace(size=10, received=received, lock=Lock(),
+                             cancelled=cancelled, complete_path="done" if complete else None,
+                             partial_path=NoDisk())
+    manager = SimpleNamespace(_get=lambda owner, uid: upload)
+    with pytest.raises(portal_uploads.UploadError) as error:
+        portal_uploads.UploadManager.append(manager, "owner", "upload", byte_range,
+                                           length, Unreadable())
+    assert error.value.status == status
+    assert upload.received == received
+
+
+def test_mp4_index_maps_and_verified_sparse_reads_agree():
+    for boxes, expected in (
+        ([("ftyp", 0, 8), ("moov", 8, 8), ("mdat", 16, 1024)], "faststart"),
+        ([("ftyp", 0, 8), ("mdat", 8, 1024), ("moov", 1032, 8)], "tail"),
+    ):
+        size = sum(length for _, _, length in boxes)
+        plan = mp4_index.plan(boxes, size)
+        assert plan.kind == expected
+        headers = {offset: length.to_bytes(4, "big") + kind.encode()
+                   for kind, offset, length in boxes}
+        reads = []
+
+        def read(offset, length):
+            reads.append((offset, length))
+            return headers.get(offset)
+
+        found = mp4_index.discover_index(read, size)
+        assert found == mp4_index.IndexDiscovery("index", plan.moov_offset, plan.moov_size)
+        assert reads == [(offset, 8) for _, offset, _ in boxes if offset <= plan.moov_offset]
+        headers.pop(plan.moov_offset)
+        assert mp4_index.discover_index(read, size) == mp4_index.IndexDiscovery(
+            "need_header", plan.moov_offset, 8)
+
+
+def test_mp4_uuid_header_cannot_be_smaller_than_its_required_bytes():
+    for uuid_size in (8, 16, 23, 24, 32):
+        boxes = [("uuid", 0, uuid_size), ("mdat", uuid_size, 8),
+                 ("moov", uuid_size + 8, 8)]
+        plan = mp4_index.plan(boxes, uuid_size + 16)
+        headers = {offset: length.to_bytes(4, "big") + kind.encode()
+                   for kind, offset, length in boxes}
+        result = mp4_index.discover_index(lambda offset, length: headers.get(offset),
+                                         uuid_size + 16)
+        assert (plan.kind == "tail") is (uuid_size >= 24)
+        assert (result.state == "index") is (uuid_size >= 24)
+
+
+def test_find_partial_catalogue_preserves_identity_and_source_coverage():
+    rows = links.MagnetSearchResults(
+        [{"id": "a" * 40, "title": "Example Film", "kind": "film"}],
+        unavailable_sources=("archive", "unknown"), partial_sources=("webtorrent",))
+    lookup = lambda name: [{"kind": "film", "title": name}]
+    result = links.magnet_discovery_response(lambda: rows, "Example Film", None,
+                                             lookup, lambda: False)
+    assert result["results"] == rows
+    assert result["work"]["title"] == "Example Film"
+    assert result["title_matches"] == {"a" * 40: 2}
+    assert result["unavailable_sources"] == ["archive"]
+    assert result["partial_sources"] == ["webtorrent"]
+    assert "discovery_error" not in result
+
+
+@pytest.mark.parametrize("status", [400, 403, 429, 503])
+def test_find_errors_never_hide_admission_or_invent_availability(status):
+    def search():
+        raise links.LinkError(status, "fixture error")
+
+    def lookup(name):
+        return [{"kind": "film", "title": name}]
+
+    if status == 503:
+        result = links.magnet_discovery_response(search, "Example Film", None,
+                                                 lookup, lambda: False)
+        assert result["work"]["title"] == "Example Film"
+        assert result["results"] == [] and result["discovery_error"]
+    else:
+        with pytest.raises(links.LinkError) as error:
+            links.magnet_discovery_response(search, "Example Film", None, lookup, lambda: False)
+        assert error.value.status == status
+
+
+def test_find_revocation_after_discovery_discards_results():
+    revoked = False
+
+    def search():
+        nonlocal revoked
+        revoked = True
+        return [{"id": "a" * 40, "title": "Example Film"}]
+
+    with pytest.raises(links.LinkError) as error:
+        links.magnet_discovery_response(search, "Example Film", None, None, lambda: revoked)
+    assert error.value.status == 403
