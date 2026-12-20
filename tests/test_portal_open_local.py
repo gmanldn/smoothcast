@@ -341,7 +341,7 @@ assert.equal(elements.subtitlesDialog.open,true);
 renderSmartSubtitles({...state,session_id:"b".repeat(32)});assert.equal(elements.subtitlesDialog.closed,1);
 renderSmartSubtitles({active:false});assert.equal(elements.subtitlesOpen.hidden,true);
 """
-    subprocess.run([node, "-"], input=harness + JS[start:end] + checks, text=True,
+    subprocess.run(["node", "-"], input=harness + JS[start:end] + checks, text=True,
                    check=True, timeout=10)
 
 
@@ -399,5 +399,5 @@ OpenLocalHelpers.decode=x=>x; // inject decoded fixture text, exercise actual VT
   assert.deepEqual(revoked,created);
 })().catch(e=>{console.error(e);process.exitCode=1});
 """
-    subprocess.run([node, "-"], input=local.HELPERS + harness + SCRIPT[start:end] + checks,
+    subprocess.run(["node", "-"], input=local.HELPERS + harness + SCRIPT[start:end] + checks,
                    text=True, check=True, timeout=10)

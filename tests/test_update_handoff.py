@@ -92,3 +92,22 @@ def test_peer_source_loss_and_inflight_uploads_abort_before_ready_and_commit():
     assert uh.ready(uh.prepare(uh.Handoff(), redundant, 1.0, 20.0),
                     redundant, 2.0).state == uh.READY
     assert uh.ready(prepared(), redundant, 2.0).reason == "source_quorum_changed"
+
+
+def test_contiguous_buffer_from_ranges_fails_closed():
+    f = uh.contiguous_buffer_s
+    assert f([(0, 10), (10, 25)], 5) == 20
+    assert f([(0, 10), (12, 25)], 5) == 5      # gap stops the chain
+    assert f([(0, 10), (8, 25)], 9) == 16      # overlap joins
+    assert f([(0, 10)], 10) == 0.0             # at end of range
+    assert f([(5, 10)], 2) == 0.0              # position not buffered
+    assert f([(0, float("nan"))], 1) == 0.0
+    assert f([(3, 1)], 2) == 0.0
+    assert f("x", 1) == 0.0 and f([(0, 9)], float("inf")) == 0.0
+
+
+def test_stale_or_future_receipts_rejected():
+    assert uh.receipt_fresh(10.0, 12.0)
+    assert not uh.receipt_fresh(10.0, 20.0)
+    assert not uh.receipt_fresh(12.0, 10.0)
+    assert not uh.receipt_fresh(float("nan"), 10.0)
