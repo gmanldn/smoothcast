@@ -4068,7 +4068,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     const byRow=new Map();for(const [id,entry] of rows)byRow.set(entry.row,id);
     const left=new Set(showRows),out_=[],live=new Set();
     const section=(label,ids)=>{
-      const list=ids.map(id=>rows.get(id)).filter(e=>e&&left.has(e.row)).map(e=>e.row);
+      const list=[...new Set(ids)].map(id=>rows.get(id)).filter(e=>e&&left.has(e.row)).map(e=>e.row);
       if(!list.length)return;
       for(const r of list)left.delete(r);
       let s=seasonItems.get(label);
@@ -4085,7 +4085,9 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     };
     for(const g of seasons){
       if(!g||typeof g.label!=="string"||g.label==="Other")continue;
-      section(g.label,[g.pack,...(Array.isArray(g.episodes)?g.episodes.map(e=>e&&e.id):[])].filter(x=>typeof x==="string"));
+      const packs=Array.isArray(g.pack_variants)?g.pack_variants:[g.pack];
+      const episodes=Array.isArray(g.episodes)?g.episodes.flatMap(e=>e?(Array.isArray(e.variants)?e.variants:[e.id]):[]):[];
+      section(g.label,[...packs,...episodes].filter(x=>typeof x==="string"));
     }
     const named=seasons.find(g=>g&&g.label==="Other");
     section("Other",[...(named&&Array.isArray(named.other)?named.other:[]),...[...left].map(r=>byRow.get(r))].filter(x=>typeof x==="string"));
