@@ -170,7 +170,9 @@ def classify_with_works(query, lookup=None, override=None):
             attempted = True
             try:
                 rows = lookup(name)
-                candidates = rows[:MAX_WORK_CANDIDATES] if isinstance(rows, list) else []
+                candidates = [row for row in rows[:MAX_WORK_CANDIDATES]
+                              if isinstance(row, dict) and isinstance(row.get("kind"), str)
+                              ] if isinstance(rows, list) else []
             except (OSError, ValueError, TypeError, KeyError, TimeoutError):
                 candidates = []
         return candidates
