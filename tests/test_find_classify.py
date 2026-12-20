@@ -248,6 +248,13 @@ assert.equal(workBox.children[0].children[0].textContent,"Movies · recognised w
 assert.equal(workBox.children[0].children[1].children[0].textContent,"No matching works from the checked metadata sources.");
 kindFilter="film";applyWorkKind();
 assert.deepEqual(workBox.children.filter(x=>!x.hidden).map(x=>x.dataset.kind),["film"]);
+kindFilter="";showWorks([]);
+showWorks([{kind:"film",title:"Example Film",year:1999}],{film:"searched",show:"searched",music:"searched",book:"partial"});
+assert.equal(workBox.children.length,4);
+assert.equal(workBox.children[0].children[0].textContent,"Movies · recognised works (1)");
+assert.equal(workBox.children[0].open,true);
+assert.equal(workBox.children[1].open,false);
+assert.equal(workBox.children[3].children[0].textContent,"Books · recognised works (0) · partial coverage");
 showWorks([]);
 assert.ok(workBox.hidden&&workBox.children.length===0);
 """
