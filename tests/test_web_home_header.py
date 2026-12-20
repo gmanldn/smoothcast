@@ -264,7 +264,7 @@ def test_bold_room_masthead_preserves_visible_controls_at_phone_and_desktop_widt
                     if width > 960 or (width > 760 and not (update or transfer)):
                         assert abs(result["bar"]["height"] - 92) <= 1, case
                     assert result["taglineFont"] < result["font"]
-                    assert result["tagline"]["left"] >= result["title"]["right"] - 1
+                    assert result["tagline"]["left"] >= result["title"]["right"] - 1, (case, result["tagline"], result["title"])
                     assert result["tagline"]["width"] > 0
                     assert result["tagline"]["top"] >= result["bar"]["top"] - 1
                     assert result["tagline"]["bottom"] <= result["bar"]["bottom"] + 1
