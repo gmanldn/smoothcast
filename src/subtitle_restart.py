@@ -68,11 +68,7 @@ def validate_restart(state: Any, media: streamer.MediaInfo,
             # This is an internal, privately staged path, not a remote path parameter.
             # Validate again before any receiver teardown. No file contents in errors.
             try:
-                if path.suffix != ".srt":
-                    raise subtitle_encoding.SubtitleEncodingError("Expected canonical SRT")
-                raw = subtitle_encoding._read_regular(path, subtitle_encoding.MAX_UPLOAD_BYTES + 1)
-                if subtitle_encoding.normalize_uploaded_sidecar(raw, ".srt") != raw:
-                    raise subtitle_encoding.SubtitleEncodingError("Noncanonical uploaded subtitles")
+                subtitle_encoding.validate_staged_upload(path)
             except (OSError, subtitle_encoding.SubtitleEncodingError) as exc:
                 raise streamer.StreamError(
                     "Uploaded subtitle file is no longer valid; original playback was preserved"
