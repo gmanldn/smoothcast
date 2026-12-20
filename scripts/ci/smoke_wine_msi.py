@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 from msi_install_contract import InstallerError, verify_candidate
 from smoke_windows_msi import (
@@ -66,7 +67,29 @@ def wine_environment(root: Path, parent: dict[str, str]) -> dict[str, str]:
     return env
 
 
+_WRAP: list[str] = []
+_DEADLINE: list[float] = []
+
+
+def bwrap_prefix(root: Path, report_dir: Path) -> list[str]:
+    """Read-only host with only the disposable root and report dir writable."""
+    return ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc",
+            "--bind", str(root), str(root), "--bind", str(report_dir), str(report_dir),
+            "--unshare-pid", "--unshare-ipc", "--new-session", "--die-with-parent", "--"]
+
+
+def _budget(timeout: int) -> int:
+    if not _DEADLINE:
+        return timeout
+    remaining = int(_DEADLINE[0] - time.monotonic())
+    if remaining <= 0:
+        raise InstallerError("local Wine time budget exhausted (UNVERIFIED, not a pass)")
+    return min(timeout, remaining)
+
+
 def run(args: list[str], env: dict[str, str], cwd: Path, timeout: int = 120) -> str:
+    timeout = _budget(timeout)
+    args = [*_WRAP, *args]
     result = subprocess.run(args, env=env, cwd=cwd, stdin=subprocess.DEVNULL,
                             capture_output=True, text=True, errors="replace",
                             timeout=timeout, check=False)
@@ -86,10 +109,10 @@ def run(args: list[str], env: dict[str, str], cwd: Path, timeout: int = 120) -> 
 
 def stop_wine_server(env: dict[str, str], cwd: Path) -> dict[str, int]:
     """Stop the prefix server and confirm it has exited, including an idle prefix."""
-    stopped = subprocess.run(["wineserver", "-k"], env=env, cwd=cwd,
+    stopped = subprocess.run([*_WRAP, "wineserver", "-k"], env=env, cwd=cwd,
                              stdin=subprocess.DEVNULL, capture_output=True,
                              text=True, errors="replace", timeout=30, check=False)
-    waited = subprocess.run(["wineserver", "-w"], env=env, cwd=cwd,
+    waited = subprocess.run([*_WRAP, "wineserver", "-w"], env=env, cwd=cwd,
                             stdin=subprocess.DEVNULL, capture_output=True,
                             text=True, errors="replace", timeout=30, check=False)
     if waited.returncode:
@@ -124,13 +147,23 @@ def appdata(name: str, env: dict[str, str], cwd: Path) -> Path:
     return result
 
 
-def smoke(directory: Path, report: Path) -> None:
+def smoke(directory: Path, report: Path, local: bool = False,
+          time_budget: int = 900) -> None:
     steps: dict[str, str] = {}
     evidence = {"source_commit": os.environ.get("GITHUB_SHA"), "target": "Wine / hosted Linux",
                 "steps": steps, "result": "fail", "physical_gui_cast": "untested"}
     report.parent.mkdir(parents=True, exist_ok=True)
+    _WRAP.clear()
+    _DEADLINE.clear()
     try:
-        require_hosted(dict(os.environ))
+        if local:
+            sha = require_local_isolated(dict(os.environ))
+            evidence.update(source_commit=sha, target="Wine / local isolated bwrap",
+                            origin="local-isolated", candidate_dir=str(directory),
+                            time_budget_s=time_budget)
+            _DEADLINE.append(time.monotonic() + time_budget)
+        else:
+            require_hosted(dict(os.environ))
         msi, digest, version = candidate_from(directory)
         manifest = _verified_payload_manifest(directory, version)
         evidence.update(version=version, sha256=digest)
@@ -138,6 +171,8 @@ def smoke(directory: Path, report: Path) -> None:
         with tempfile.TemporaryDirectory(prefix="smoothcast-wine-") as temp:
             root = Path(temp)
             env = wine_environment(root, dict(os.environ))
+            if local:
+                _WRAP.extend(bwrap_prefix(root, report.parent))
             try:
                 evidence["wine_version"] = run(["wine", "--version"], env, root)
                 run(["wineboot", "-u"], env, root)
@@ -197,6 +232,8 @@ def smoke(directory: Path, report: Path) -> None:
         evidence["error"] = str(exc)
         raise
     finally:
+        _WRAP.clear()
+        _DEADLINE.clear()
         report.write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
 
 
@@ -204,9 +241,14 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--candidate-dir", type=Path, required=True)
     parser.add_argument("--report", type=Path, required=True)
+    parser.add_argument("--local", action="store_true",
+                        help="Ring3 outer-cycle local isolated mode (bwrap, exact SHA, headroom)")
+    parser.add_argument("--time-budget", type=int, default=900,
+                        help="total seconds for --local before refusing (default 900)")
     args = parser.parse_args()
     try:
-        smoke(args.candidate_dir.resolve(), args.report.resolve())
+        smoke(args.candidate_dir.resolve(), args.report.resolve(), args.local,
+              args.time_budget)
     except (InstallerError, OSError, RuntimeError, subprocess.SubprocessError) as exc:
         print(f"Wine MSI lifecycle failed: {exc}", file=sys.stderr)
         return 1
