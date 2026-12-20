@@ -18,15 +18,15 @@ from unittest import mock
 import pytest
 
 hypothesis = pytest.importorskip("hypothesis")
-from hypothesis import HealthCheck, given, settings, strategies as st  # noqa: E402
+from hypothesis import HealthCheck, given, settings, strategies as st
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-import dlna  # noqa: E402
-import media_probe_runner  # noqa: E402
-import playlist_control  # noqa: E402
-import streamer  # noqa: E402
-import subtitle_encoding  # noqa: E402
+import dlna
+import media_probe_runner
+import playlist_control
+import streamer
+import subtitle_encoding
 
 FUZZ = settings(
     max_examples=150, deadline=None, derandomize=True,
