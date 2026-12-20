@@ -175,3 +175,55 @@ def test_work_projection_rejects_unrelated_and_bounds_each_category():
     assert len([w for w in rows if w["kind"] == "film"]) == MAX_WORKS_PER_KIND
     assert [w["kind"] for w in rows[-1:]] == ["music"]
     assert not any(w["kind"] == "show" for w in rows)
+
+
+def test_recognised_work_browser_helpers_keep_categories_independent():
+    """Exercise the production UI helper without provider or download traffic."""
+    import shutil
+    import subprocess
+
+    from portal_page_js import JS
+
+    if not shutil.which("node"):
+        pytest.skip("node is not installed")
+    start = JS.index("  function showWorks(works){")
+    end = JS.index("  function catalogueId(result){", start)
+    harness = r"""
+const assert=require("node:assert/strict");
+class Element {
+  constructor(tag){
+    this.tag=tag;this.children=[];this.dataset={};this.open=false;
+    this.hidden=false;this.textContent="";
+  }
+  setAttribute(){}
+  append(...items){this.children.push(...items)}
+  replaceChildren(...items){this.children=items}
+  querySelectorAll(){return this.children.filter(e=>e.tag==="details"&&e.dataset.kind)}
+}
+const document={createElement:tag=>new Element(tag)},out={before(){}};
+let workBox=null,kindFilter="";
+"""
+    scenario = r"""
+const entries=[
+  {kind:"film",title:"Example",year:2012,match_rank:2},
+  {kind:"show",title:"Example",year:1961},
+  {kind:"music",title:"Example theme",artist:"Artist"},
+  {kind:"book",title:"Example companion"},
+  {kind:"film",title:""},{kind:"invalid",title:"Example"}
+];
+showWorks(entries);
+assert.equal(workBox.children.length,4);
+assert.deepEqual(workBox.children.map(x=>x.dataset.kind),["film","show","music","book"]);
+assert.equal(workBox.children[0].children[1].children.length,1);
+assert.equal(workBox.children[0].children[1].children[0].children[0].textContent,"Example (2012)");
+assert.ok(workBox.children[2].children[1].children[0].children[1].textContent.includes("Artist"));
+workBox.children[0].open=false;
+showWorks(entries);
+assert.equal(workBox.children[0].open,false);
+kindFilter="music";applyWorkKind();
+assert.deepEqual(workBox.children.filter(x=>!x.hidden).map(x=>x.dataset.kind),["music"]);
+showWorks([]);
+assert.ok(workBox.hidden&&workBox.children.length===0);
+"""
+    subprocess.run(["node", "-"], input=harness + JS[start:end] + scenario,
+                   check=True, text=True, timeout=10)
