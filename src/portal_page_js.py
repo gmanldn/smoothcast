@@ -1728,8 +1728,18 @@ function renderLevels(levels){
   monitorText("levelsText",l?(l.provenance==="sender_estimate"?"Estimated source level · ":"")+"Left "+db(l.l)+", right "+db(l.r)+((l.clip)?" · clipping":""):"Metering unavailable");
 }
 
+// App presence is separate from actual playback and never changes transport.
+function externalAppPresenceText(s){
+  const p=s?.external_app_presence;
+  if(s?.active||s?.preparing||s?.external_view||!p||p.provenance!=="receiver_app"||
+    p.playback_confirmed!==false||typeof p.app!=="string"||!p.app.trim()||p.app.length>80)return "";
+  const receiver=typeof p.receiver==="string"&&p.receiver.trim()? " on "+p.receiver.trim().slice(0,120):"";
+  return p.app.trim()+" is open"+receiver+" · Playback not confirmed";
+}
 // #2076: app name and same-origin artwork for an EXTERNAL cast; the poster keeps its title card otherwise.
 function renderExternalCast(s){
+  const presence=$("externalAppPresence");
+  if(presence){const text=externalAppPresenceText(s);if(presence.textContent!==text)presence.textContent=text;presence.hidden=!text}
   const line=$("nowApp"),art=$("nowArt"),poster=$("livePoster"),ext=!!(s&&s.external_view);
   if(line){const text=ext?"From "+(s.external_app||"another app"):"";if(line.textContent!==text)line.textContent=text;line.hidden=!ext}
   if(!art)return;const src=ext?s.external_art:"";
