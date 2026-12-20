@@ -142,19 +142,22 @@ def matching_works(name, candidates):
         year = row.get("year")
         year = year if type(year) is int and 1800 <= year <= 2199 else None
         artist = _work_text(row.get("artist")) if kind == "music" else None
-        key = (kind, actual, year, external_identify._normal(artist))
+        author = _work_text(row.get("author")) if kind == "book" else None
+        key = (kind, actual, year, external_identify._normal(artist or author))
         work = {"kind": kind, "title": title, "match_rank": rank}
         if year is not None:
             work["year"] = year
         if artist:
             work["artist"] = artist
+        if author:
+            work["author"] = author
         unique.setdefault(key, work)
     output = []
     for kind in ("film", "show", "music", "book"):
         ordered = sorted((work for work in unique.values() if work["kind"] == kind),
                          key=lambda work: (-work["match_rank"], -work.get("year", 0),
                                            external_identify._normal(work["title"]),
-                                           external_identify._normal(work.get("artist"))))
+                                           external_identify._normal(work.get("artist") or work.get("author"))))
         output.extend(ordered[:MAX_WORKS_PER_KIND])
     return output
 
