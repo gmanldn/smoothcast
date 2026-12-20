@@ -262,6 +262,8 @@ def test_one_subtitles_button_adds_switches_and_hides(viewport, media):
             state = journey.playing()
             assert state["subs"] == "Add subtitles…" and state["subsPressed"] == "false" and not state["subAdd"]
             assert state["tracks"] == []
+            journey.page.locator("#openLocalSmartSubs").click()
+            assert journey.page.locator("#openLocalSubtitleDialog").evaluate("el => el.open")
 
             with journey.page.expect_file_chooser() as chooser:   # nothing yet: the button asks for a file
                 journey.page.locator("#openLocalSubs").click()
@@ -287,15 +289,23 @@ def test_one_subtitles_button_adds_switches_and_hides(viewport, media):
             journey.page.locator("#openLocalSubs").click()        # first -> second
             journey.wait(f"s.showing === {french!r}", "the button did not move to the second subtitles")
 
-            journey.page.locator("#openLocalSubs").focus()
+            journey.page.locator("#openLocalSubPosition").select_option("top")
+            journey.page.locator("#openLocalSubSize").select_option("large")
+            journey.page.locator("#openLocalSubBackground").select_option("transparent")
+            assert journey.page.locator("#openLocalVideo").evaluate("v => v.dataset.subSize === 'large' && v.dataset.subBackground === 'transparent'")
+            journey.page.wait_for_function("() => [...document.getElementById('openLocalVideo').textTracks].some(t => t.mode === 'showing' && t.activeCues?.[0]?.line === 0)")
+            journey.page.locator("#openLocalSubtitleDialog button[type=submit]").click()
+            journey.page.locator("#openLocalSmartSubs").focus()
             journey.page.keyboard.press("c")                      # the same step from the keyboard
             journey.wait("s.subs === 'Subtitles: Off'", "C did not switch subtitles")
 
+            journey.page.locator("#openLocalSmartSubs").click()
             with journey.page.expect_file_chooser() as chooser:   # a file that is not subtitles is refused
                 journey.page.locator("#openLocalSubAdd").click()
             chooser.value.set_files(str(media["notes"]))
             state = journey.wait("s.tone === 'error'", "an unreadable subtitle file was not reported")
             assert len(state["tracks"]) == 2 and not state["paused"]
+            journey.page.locator("#openLocalSubtitleDialog button[type=submit]").click()
             journey.finish()
         finally:
             journey.close()
