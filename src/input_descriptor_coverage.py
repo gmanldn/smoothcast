@@ -16,6 +16,7 @@ _DESCRIPTOR = {
     "nfs": "input_network_share_descriptor",
     "dvd": "input_disc_navigation_descriptor",
     "bluray": "input_disc_navigation_descriptor",
+    "dvdsimple": "input_disc_navigation_descriptor",
     "cdda": "input_disc_navigation_descriptor",
     "vcd": "input_disc_navigation_descriptor",
     "v4l2": "input_capture_descriptor",
