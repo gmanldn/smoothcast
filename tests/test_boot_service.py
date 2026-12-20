@@ -517,6 +517,7 @@ def test_agent_launcher_verifies_real_staged_manifest_before_manager(world, tmp_
     import managed_generations as mg
 
     root, _, calls, run = world
+    root.chmod(0o700)  # staging demands a private root; the fixture's mkdir follows the umask
     source = tmp_path / "candidate"
     source.mkdir()
     commit = "c" * 40
