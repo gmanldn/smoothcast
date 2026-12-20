@@ -42,6 +42,7 @@ EXTERNAL_STATES = frozenset({"PLAYING", "PAUSED", "BUFFERING"})
 OWN_GRACE = 4.0          # seconds a content-less sample after our own playback stays ours
 ACTIVE_INTERVAL = 1.5    # observation cadence while external media plays (DLNA poller's)
 IDLE_INTERVAL = 5.0      # cadence while the receiver shows nothing external
+APP_PRESENCE_TTL = 15.0  # app-only evidence is never a playback clock
 # #4000: after a transport command, read sooner and follow the receiver while it settles
 # (a bounded burst: these are real reads); near a track's end, read just after it ends.
 COMMAND_SETTLE = 0.25
@@ -192,6 +193,23 @@ def _continuous_metadata(previous, current):
     return result
 
 
+def reported_app_presence(info, label: str) -> dict | None:
+    """Recognised receiver app is open, not evidence of media playback."""
+    if not isinstance(info, dict) or castctl.player_state(info) not in {"IDLE", "UNKNOWN"}:
+        return None
+    if info.get("is_stand_by") is True or info.get("is_active_input") is False:
+        return None
+    app_id = info.get("app_id")
+    if not isinstance(app_id, str) or not 0 < len(app_id) <= 128 or not app_id.isprintable():
+        return None
+    from external_media_harvest import _reported_provider
+    if not _reported_provider(info):
+        return None
+    return {"app": info["display_name"].strip()[:80],
+            "receiver": label[:120], "provenance": "receiver_app",
+            "playback_confirmed": False}
+
+
 def _acquisition_identity(info):
     """Only validated public video IDs and parsed catalogue queries leave the owner."""
     video = None if playback_state.external_is_mirroring(info) else playback_state.external_video_identity(info)
@@ -242,6 +260,8 @@ class ExternalPlayback:
         self._sender_catalogue_retry_at = 0.0
         self._manual: dict | None = None
         self._info: dict | None = None
+        self._app_presence: dict | None = None
+        self._app_seen = -math.inf
         self._receiver = ""
         self._receiver_label = ""
         self._state = ""
@@ -265,11 +285,18 @@ class ExternalPlayback:
     def clear(self) -> bool:
         """Forget external playback; True when that changed what is published."""
         with self._lock:
-            was = self._info is not None
+            was = self._info is not None or self._app_presence is not None
             self._reset()
             if self._observer is not None:
                 self._observer.reset()
             return was
+
+    def app_presence(self) -> dict | None:
+        """Read-only app hint; never enters active(), receiver() or snapshot()."""
+        with self._lock:
+            if self._app_presence is None or not 0 <= self._clock() - self._app_seen < APP_PRESENCE_TTL:
+                return None
+            return dict(self._app_presence)
 
     def receiver(self) -> str | None:
         """The observed receiver's key (port name) while external media plays."""
@@ -501,7 +528,13 @@ class ExternalPlayback:
             if state == "IDLE":
                 self._own_content = None  # our last stream is over on the receiver
             if state not in EXTERNAL_STATES or not isinstance(info, dict):
-                return self.clear()
+                presence = reported_app_presence(info, label or receiver)
+                previous = self.app_presence()
+                had_media = self._info is not None
+                self.clear()
+                if presence is not None and now >= self._own_until:
+                    self._app_presence, self._app_seen = presence, now
+                return had_media or previous != self._app_presence
             content = info.get("content_id")
             content = content if isinstance(content, str) and content else None
             if (self._own_content is not None and content == self._own_content) or (
@@ -509,6 +542,8 @@ class ExternalPlayback:
                 return self.clear()  # still our stream, seen after our own stop or finish
             self._own_content = None
             before = self.snapshot()
+            self._app_presence = None
+            self._app_seen = -math.inf
             if self._manual is not None and self._manual["key"] != self._stream_key(receiver, info):
                 self._manual = None  # other media: a confirmed title never carries over
             elif self._manual is not None and (state == "PLAYING") != (self._manual["since"] is not None):
@@ -912,6 +947,7 @@ class ExternalWatch:
     def _observe_discovered(self) -> bool:
         observers = self._sync_observers()
         current = self.model.receiver()
+        app_only = None
         for key in sorted(observers, key=lambda k: k != current):
             port, label = observers[key]
             info = self._read(port)
@@ -919,6 +955,11 @@ class ExternalWatch:
                 changed = self.model.observe(key, info, ours=False, label=label)
                 self._sweep_knowledge(observers, exclude=key)
                 return changed
+            if app_only is None and reported_app_presence(info, label) is not None:
+                app_only = (key, info, label)
+        if app_only is not None:
+            key, info, label = app_only
+            return self.model.observe(key, info, ours=False, label=label)
         return self.model.clear()
 
     def _sweep_knowledge(self, observers, *, exclude):
