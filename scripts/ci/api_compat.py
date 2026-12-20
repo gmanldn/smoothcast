@@ -8,6 +8,7 @@ No I/O except the optional CLI, which compares two JSON files.
 """
 from __future__ import annotations
 
+import datetime
 import json
 import sys
 from typing import Any
@@ -127,20 +128,31 @@ SPEC = "docs/api/openapi.json"
 WAIVERS = "docs/api/compat-waivers.json"
 
 
-def load_waivers(text: str | None) -> set[tuple[str, str]]:
-    """Parse reviewed waivers: [{kind, location, reason, ticket}]; incomplete entries are refused."""
+def load_waivers(text: str | None, today: datetime.date | None = None) -> set[tuple[str, str]]:
+    """Parse reviewed waivers: [{kind, location, reason, ticket, expires}].
+
+    Incomplete entries and malformed ``expires`` (ISO date) are refused. A waiver
+    excuses a breaking change only through its expiry day; afterwards it is
+    ignored, so the change blocks again until it is renewed or properly negotiated.
+    """
     if not text:
         return set()
     entries = json.loads(text)
     if not isinstance(entries, list):
         raise ValueError("waivers must be a JSON list")
+    today = today or datetime.date.today()
     out = set()
     for entry in entries:
         if not isinstance(entry, dict) or not all(
-            str(entry.get(k, "")).strip() for k in ("kind", "location", "reason", "ticket")
+            str(entry.get(k, "")).strip() for k in ("kind", "location", "reason", "ticket", "expires")
         ):
-            raise ValueError("each waiver needs kind, location, reason and ticket")
-        out.add((entry["kind"], entry["location"]))
+            raise ValueError("each waiver needs kind, location, reason, ticket and expires")
+        try:
+            expires = datetime.date.fromisoformat(str(entry["expires"]))
+        except ValueError as exc:
+            raise ValueError("waiver expires must be an ISO date (YYYY-MM-DD)") from exc
+        if expires >= today:
+            out.add((entry["kind"], entry["location"]))
     return out
 
 
