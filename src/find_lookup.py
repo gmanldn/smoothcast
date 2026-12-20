@@ -84,6 +84,7 @@ def with_live_fallback(cached, live, cancelled, *, broad=False):
             return fallback
         if not _LIVE_SLOTS.acquire(blocking=False):
             return fallback
+        unavailable = dict.fromkeys(_FIND_KINDS, "unavailable")
         try:
             deadline = time.monotonic() + LIVE_SECONDS
 
@@ -96,9 +97,9 @@ def with_live_fallback(cached, live, cancelled, *, broad=False):
             if isinstance(found, list) and not stopped():
                 return MetadataMatches([*found[:LIVE_LIMIT], *retained][:100],
                                        getattr(found, "coverage", None)) if broad else found
-            return fallback if broad else []
+            return MetadataMatches(retained, unavailable) if broad else []
         except (OSError, ValueError, TypeError, KeyError, TimeoutError):
-            return fallback if broad and not cancelled() else []
+            return MetadataMatches(retained, unavailable) if broad and not cancelled() else []
         finally:
             _LIVE_SLOTS.release()
     return lookup
@@ -133,15 +134,16 @@ def live_candidates(name, fetch, cancelled, deadline):
                 if stopped():
                     failed = True
                     return None
+                valid = False
                 try:
                     result = fetch(url)
                     valid = external_identify.valid_catalogue(url, result)
-                except Exception:  # noqa: BLE001 - provider failure is not an empty catalogue
-                    failed = True
-                    return None
-                succeeded = succeeded or valid
-                failed = failed or not valid
-                return result if valid else None
+                    return result if valid else None
+                finally:
+                    # The existing catalogue adapter catches provider failures.
+                    # Record the failed attempt even when that adapter returns [].
+                    succeeded = succeeded or valid
+                    failed = failed or not valid
 
             found = external_identify.find_title_candidates(name, kind, observed_fetch, stopped)
             if stopped():
