@@ -148,7 +148,11 @@ def magnet_search_response(results: list[dict], query: object = None, kind: obje
             for row in results if isinstance(row, dict) and isinstance(row.get("id"), str)
         }
     if query is not None or kind is not None:
-        classification, work, works = find_classify.classify_with_works(query, lookup, kind)
+        coverage = {}
+        classification, work, works = find_classify.classify_with_works(
+            query, lookup, kind, coverage=coverage)
+        if coverage:
+            payload["metadata_coverage"] = coverage
         if works:
             payload["works"] = works
         payload["classification"] = classification
