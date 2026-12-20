@@ -4112,9 +4112,11 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     const limited=sources.filter(([id])=>partial.includes(id)&&!unavailable.includes(id)).map(([,name])=>name);
     const metadata=response.metadata_coverage;
     const kinds=[["film","Movies"],["show","TV"],["music","Music"],["book","Books"]];
-    const missing=metadata&&typeof metadata==="object"?kinds.filter(([id])=>metadata[id]==="unavailable"||metadata[id]==="not_searched").map(([,label])=>label):[];
+    const unavailableMetadata=metadata&&typeof metadata==="object"?kinds.filter(([id])=>metadata[id]==="unavailable").map(([,label])=>label):[];
+    const missing=metadata&&typeof metadata==="object"?kinds.filter(([id])=>metadata[id]==="not_searched").map(([,label])=>label):[];
     const incomplete=metadata&&typeof metadata==="object"?kinds.filter(([id])=>metadata[id]==="partial").map(([,label])=>label):[];
-    return [missing.length?"Live metadata not checked: "+missing.join(", ")+". Cached matches may still be shown.":"",
+    return [unavailableMetadata.length?"Live metadata unavailable: "+unavailableMetadata.join(", ")+". Cached matches may still be shown.":"",
+      missing.length?"Live metadata not checked: "+missing.join(", ")+". Cached matches may still be shown.":"",
       incomplete.length?"Partial live metadata: "+incomplete.join(", ")+". More titles may exist.":"",
       typeof response.discovery_error==="string"&&response.discovery_error?"Incomplete search: "+response.discovery_error:"",names.length?"Incomplete search: "+names.join(" and ")+" unavailable. Other sources may have more results.":"",
       limited.length?"Partial catalogue coverage: "+limited.join(" and ")+". More candidates may exist.":""].filter(Boolean).join(" ");
