@@ -7,11 +7,11 @@
   "panes": [
     "homePanel",
     "queuePanel",
+    "findPanel",
     "mediaPanel",
     "audioPanel",
     "videoPanel",
     "peoplePanel",
-    "findPanel",
     "meshPanel",
     "projectsPanel",
     "advancedPanel"
