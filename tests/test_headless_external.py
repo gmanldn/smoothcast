@@ -1295,3 +1295,52 @@ def test_equivalent_partial_alias_retains_metadata_without_shadowing():
     assert "episode" not in result["media_metadata"]
     assert result["media_metadata"]["episodeNumber"] == "01"
     assert he.playback_state.external_title_query(result) == he.playback_state.external_title_query(first)
+
+
+@pytest.mark.parametrize("warm", [True, False])
+def test_paired_sender_public_catalogue_uses_receiver_durable_cache(tmp_path, monkeypatch, warm):
+    import link_acquisition
+    from external_metadata_cache import MetadataCache
+    from media_knowledge import MediaKnowledge
+
+    path = tmp_path / "external.sqlite3"
+    query = ("film", "example film", 2020, 0)
+    record = {"kind": "film", "title": "Example Film", "year": 2020,
+              "provider": "Apple", "provider_id": 801, "confidence": 0.99,
+              "match_basis": "exact_title_year_unique", "runtime": 5400,
+              "description": "Catalogue description."}
+    if warm:
+        assert MetadataCache(path).put(query, record)
+    calls = []
+
+    def lookup(q, cancelled, *, provider=None):
+        calls.append(q)
+        return record
+
+    monkeypatch.setattr(link_acquisition, "catalogue_title_metadata", lookup)
+    jobs = []
+
+    def submit(work, *, done):
+        jobs.append((work, done))
+        return True
+
+    model = he.ExternalPlayback(clock=Clock(), submit=submit,
+                                cfg=lambda: {"external_duration_lookup": False,
+                                             "external_title_duration_lookup": True})
+    model.duration_cache = MediaKnowledge(path)
+    mirror = {"display_name": "Chrome Mirroring", "app_id": "mirror",
+              "receiver_session_id": "session-a", "player_state": "PLAYING",
+              "title": "Chrome tab casting", "current_time": 5, "stream_type": "LIVE"}
+    model.observe("tv", mirror, ours=False)
+    token = model.bind_sender()
+    assert token
+    assert model.report_sender(token, 0, {"title": "Example Film (2020)", "duration": 5400,
+                                          "position": 100, "paused": False, "rate": 1})
+    while jobs:
+        work, done = jobs.pop(0)
+        work()
+        done()
+    assert model.snapshot()["rich_metadata"]["description"] == "Catalogue description."
+    assert MetadataCache(path).get(query)["runtime"] == 5400
+    assert calls == ([] if warm else [query])
+    assert model._public_metadata_cache() is model._metadata_cache

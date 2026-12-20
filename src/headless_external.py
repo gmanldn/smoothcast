@@ -392,6 +392,16 @@ class ExternalPlayback:
         from settings import ExternalLookupSettings
         return ExternalLookupSettings.from_config(self.cfg() or {}).title
 
+    def _public_metadata_cache(self):
+        """Receiver and sender workers use the same durable public cache."""
+        cache_path = getattr(self.duration_cache, "path", None)
+        if cache_path is None:
+            self._metadata_cache = None
+        elif self._metadata_cache is None or self._metadata_cache.path != cache_path:
+            from external_metadata_cache import MetadataCache
+            self._metadata_cache = MetadataCache(cache_path)
+        return self._metadata_cache
+
     def _schedule_sender_catalogue(self, token):
         with self._lock:
             key, query = self._sender_catalogue_identity()
@@ -411,6 +421,7 @@ class ExternalPlayback:
                     self._sender_catalogue_key = None
                     self._sender_catalogue_record = None
                 return
+            cache = self._public_metadata_cache()
             attempt = self._sender_catalogue_inflight = object()
             self._sender_catalogue_key = identity
             self._sender_catalogue_record = None
@@ -433,9 +444,14 @@ class ExternalPlayback:
                 if row is not None:
                     result[:] = [dict(row, remembered=True), epoch]
                     return
-            from external_metadata_cache import clean_record
+            from external_metadata_cache import resolve_public_catalogue
             from link_acquisition import catalogue_title_metadata
-            result[0] = clean_record(catalogue_title_metadata(query, cancelled, provider=self.provider()))
+
+            def lookup(title_query, is_cancelled):
+                return catalogue_title_metadata(title_query, is_cancelled, provider=self.provider())
+
+            result[0] = resolve_public_catalogue(query, cache=cache, lookup=lookup,
+                                                 cancelled=cancelled, network=True)
 
         def done():
             with self._lock:
@@ -654,11 +670,7 @@ class ExternalPlayback:
         if self._wrapper is None or self._wrapper.base is not base:
             from library_runtime import LibraryDurationProvider
             self._wrapper = LibraryDurationProvider(base, self.indexer)
-        cache_path = getattr(self.duration_cache, "path", None)
-        if cache_path is not None and (self._metadata_cache is None
-                                       or getattr(self._metadata_cache, "path", None) != cache_path):
-            from external_metadata_cache import MetadataCache
-            self._metadata_cache = MetadataCache(cache_path)
+        self._public_metadata_cache()
         if (self._observer is None or self._observer.provider is not self._wrapper
                 or self._observer.knowledge is not self.duration_cache
                 or self._observer.metadata_cache is not self._metadata_cache):
