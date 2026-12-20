@@ -602,6 +602,7 @@ py-modules = [
     "position_tracker",
     "power_port",
     "preference_choices",
+    "prefetch_loop",
     "prefetch_scheduler",
     "preflight",
     "presence",
