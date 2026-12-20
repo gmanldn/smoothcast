@@ -26,3 +26,9 @@ def test_range_and_type_rejected():
 def test_unsupported_kind():
     for k in ("", None, "hddvd", "../dvd"):
         assert not d(k, consent=True).ok
+
+
+def test_dvdsimple_uses_dvd_model_and_still_needs_consent():
+    from input_disc_navigation_descriptor import describe_disc_navigation as d
+    assert d("dvdsimple", 2, 3, consent=True).navigation.label() == "dvdsimple title 2 chapter 3 angle 1"
+    assert not d("dvdsimple").ok and not d("dvdsimple", consent=True, encrypted=True).ok

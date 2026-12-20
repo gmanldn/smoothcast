@@ -12,6 +12,7 @@ _KINDS = {
     # kind: (has_chapters, has_angles, max_title, max_chapter, max_angle)
     "dvd": (True, True, 99, 999, 9),
     "bluray": (True, True, 999, 999, 9),
+    "dvdsimple": (True, True, 99, 999, 9),  # DVD without menus, same title/chapter model
     "cdda": (False, False, 99, 1, 1),
     "vcd": (False, False, 99, 1, 1),
 }
