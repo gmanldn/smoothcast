@@ -44,7 +44,7 @@ class WineGuardTests(unittest.TestCase):
         self.assertEqual(prefix[0], "bwrap")
         self.assertEqual(prefix[1:4], ["--ro-bind", "/", "/"])
         self.assertEqual([prefix[i + 1] for i, a in enumerate(prefix) if a == "--bind"],
-                         ["/r", "/rep"])
+                         [str(Path("/r")), str(Path("/rep"))])
         self.assertEqual(prefix[-1], "--")
 
     def test_local_run_wraps_commands_and_enforces_time_budget(self):

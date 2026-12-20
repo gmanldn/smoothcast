@@ -225,6 +225,16 @@ def _agent_feed_cache_off(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _update_admission_not_left_reserved():
+    """A successful bounce keeps the process-wide gate reserved until exit; a test that drives one
+    must not make later tests in the same worker see an update restart (503 draining)."""
+    yield
+    admission = sys.modules.get("update_admission")
+    if admission is not None:
+        admission.shared.release()
+
+
+@pytest.fixture(autouse=True)
 def _agent_viewer_login_forgotten():
     """The per-process signed-in login memo must not leak between tests (#5804)."""
     agent = sys.modules.get("agent")
