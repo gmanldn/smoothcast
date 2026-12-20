@@ -62,7 +62,7 @@ class AgentReceiverPort:
 
     def _command(self, command, *, state=None, **args):
         with self._lock:
-            if self._uncertain:
+            if self._uncertain or (self._row["state"] == "ended" and command != "load"):
                 return False
             generation = self._row["generation"]
             try:
@@ -161,7 +161,10 @@ class RealAgentReceiverPort(AgentReceiverPort):
     def __init__(self, checkpoint: dict, *, path=None, timeout=5.0):
         if not isinstance(checkpoint, dict) or set(checkpoint) != _CHECKPOINT:
             raise ipc.AgentUnavailable("incomplete reattach checkpoint")
-        expected = ipc._observation(checkpoint["agent"], {"seq": checkpoint["seq"], "sessions": []})
+        try:
+            expected = ipc._observation(checkpoint["agent"], {"seq": checkpoint["seq"], "sessions": []})
+        except ValueError as exc:
+            raise ipc.AgentUnavailable("invalid reattach checkpoint identity") from exc
         receiver, url = checkpoint["receiver"], checkpoint["stream_url"]
         generation = checkpoint["generation"]
         if (not isinstance(receiver, str) or not _REAL_RECEIVER.fullmatch(receiver)
@@ -190,8 +193,10 @@ class RealAgentReceiverPort(AgentReceiverPort):
         self._audio = {"volume": None, "muted": None}
 
     def checkpoint(self) -> dict:
-        """Current trusted observation, suitable for a later explicit reattach."""
+        """Export only a still-trusted live binding, never a stale recovery guess."""
         with self._lock:
+            if self._uncertain or self._row["state"] not in ("playing", "paused"):
+                raise ipc.AgentUnavailable("live checkpoint unavailable; reconcile explicitly")
             return {"agent": deepcopy(self._agent), "seq": self._agent["seq"],
                     "receiver": self.name, "session": self._row["session"],
                     "generation": self._row["generation"],
@@ -218,7 +223,10 @@ class RealAgentReceiverPort(AgentReceiverPort):
             if self._uncertain:
                 return None
             try:
-                return deepcopy(self._observe(self._row["generation"], url=self._row["stream_url"]))
+                row = self._observe(self._row["generation"], url=self._row["stream_url"])
+                if row["state"] not in ("playing", "paused"):
+                    raise ipc.AgentUnavailable("session is no longer live")
+                return deepcopy(row)
             except (ipc.AgentUnavailable, ValueError):
                 self._uncertain = True
                 return None
