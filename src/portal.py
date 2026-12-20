@@ -2507,7 +2507,7 @@ class _Handler(BaseHTTPRequestHandler):
                             import external_identify
                             fetch = portal_external_identify._fetcher(provider, stopped, deadline)
                             return external_identify.candidates(name, fetch, stopped, limit=50)
-                        lookup = find_lookup.with_live_fallback(lookup, live_identity, cancelled)
+                        lookup = find_lookup.with_live_fallback(lookup, live_identity, cancelled, broad=True)
                     payload = link_acquisition.magnet_discovery_response(
                         discover, body.get("q"), body.get("kind"), lookup, cancelled)
                 else:
