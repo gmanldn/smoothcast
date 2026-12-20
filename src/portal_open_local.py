@@ -29,6 +29,12 @@ CSS = """
 #openLocalVideo{display:block;width:100%;max-height:min(56vh,560px);aspect-ratio:16/9;background:#000;border-radius:var(--sc-radius-sm,10px);cursor:pointer}
 #openLocalStage[data-kind=audio] #openLocalVideo{aspect-ratio:auto;height:0;max-height:0}
 #openLocalVideo::cue{font-size:clamp(1rem,2.6vw,1.6rem);background:rgba(0,0,0,.72);color:#fff}
+#openLocalVideo[data-sub-size="small"]::cue{font-size:clamp(.8rem,1.8vw,1.2rem)}
+#openLocalVideo[data-sub-size="large"]::cue{font-size:clamp(1.2rem,3.5vw,2.2rem)}
+#openLocalVideo[data-sub-background="transparent"]::cue{background:transparent;text-shadow:0 1px 3px #000,0 0 2px #000}
+#openLocalSmartSubs{margin-inline-start:auto}
+#openLocalSubtitleDialog .subtitle-style-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr));gap:var(--sc-space-sm)}
+#openLocalSubtitleDialog .subtitle-style-grid label{display:grid;gap:4px}
 #openLocalStage:fullscreen{background:#000;padding:0;gap:0;justify-content:center}
 #openLocalStage:fullscreen #openLocalVideo{flex:1 1 auto;min-height:0;max-height:none;aspect-ratio:auto;border-radius:0}
 #openLocalStage:fullscreen #openLocalControls{flex:0 0 auto;background:rgba(12,16,22,.92);color:#fff;border:0;border-radius:0}
@@ -58,17 +64,28 @@ HTML = f"""
 <video id="openLocalVideo" playsinline disableremoteplayback preload="metadata" aria-label="Local player on this device, not the television"></video>
 <div id="openLocalControls" role="group" aria-label="Local player controls, TV unchanged">
 <div class="open-local-timeline"><output id="openLocalElapsed" for="openLocalSeek" title="Position in this file">0:00</output><input id="openLocalSeek" type="range" min="0" max="1" step="0.1" value="0" disabled aria-label="Position in this file" title="Drag to any point in the file; playback continues from there"><output id="openLocalDuration" for="openLocalSeek" title="Length of this file">—</output></div>
-<button id="openLocalToggle" type="button" aria-label="Play" title="Play or pause here (Space or K)">Play</button>
-<button id="openLocalBack" type="button" class="secondary" aria-label="Back 10 seconds" title="Back 10 seconds (Left arrow)" disabled>−10s</button>
-<button id="openLocalForward" type="button" class="secondary" aria-label="Forward 10 seconds" title="Forward 10 seconds (Right arrow)" disabled>+10s</button>
-<button id="openLocalSubs" type="button" class="secondary" aria-pressed="false" title="Subtitles (C): add a subtitle file, then press again to switch between subtitles and off">Add subtitles…</button>
-<button id="openLocalSubAdd" type="button" class="secondary" title="Add another .srt or .vtt subtitle file from this device" hidden>Add subtitle file</button>
-<button id="openLocalFullscreen" type="button" class="secondary" aria-pressed="false" title="Full screen (F or double-click the picture)">Full screen</button>
+<button id="openLocalToggle" data-entry-action="true" type="button" aria-label="Play" title="Play or pause here (Space or K)">Play</button>
+<button id="openLocalBack" data-entry-action="true" type="button" class="secondary" aria-label="Back 10 seconds" title="Back 10 seconds (Left arrow)" disabled>−10s</button>
+<button id="openLocalForward" data-entry-action="true" type="button" class="secondary" aria-label="Forward 10 seconds" title="Forward 10 seconds (Right arrow)" disabled>+10s</button>
+
+<button id="openLocalFullscreen" data-entry-action="true" type="button" class="secondary" aria-pressed="false" title="Full screen (F or double-click the picture)">Full screen</button>
 <span class="open-local-gap" aria-hidden="true"></span>
-<button id="openLocalMute" type="button" class="secondary" aria-pressed="false" title="Mute this device only (M)">Mute</button>
+<button id="openLocalMute" data-entry-action="true" type="button" class="secondary" aria-pressed="false" title="Mute this device only (M)">Mute</button>
 <label for="openLocalVolume">Volume <input id="openLocalVolume" type="range" min="0" max="100" step="1" value="100" title="Volume on this device only"></label>
 <label for="openLocalRate">Speed <select id="openLocalRate" title="Playback speed on this device only"><option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option></select></label>
+<button id="openLocalSmartSubs" data-entry-action="true" type="button" class="secondary" aria-haspopup="dialog" aria-controls="openLocalSubtitleDialog" title="Manage captions on this device only" disabled>Smart Subtitles…</button>
 </div>
+<dialog id="openLocalSubtitleDialog" aria-labelledby="openLocalSubtitleHeading">
+<h3 id="openLocalSubtitleHeading">Smart Subtitles</h3>
+<p class="field-hint">This device only. Subtitle files never leave your browser.</p>
+<div class="actions"><button id="openLocalSubs" data-entry-action="true" type="button" class="secondary" aria-pressed="false" title="Subtitles (C): add a subtitle file, then press again to switch between subtitles and off">Add subtitles…</button>
+<button id="openLocalSubAdd" data-entry-action="true" type="button" class="secondary" title="Add another .srt or .vtt subtitle file from this device" hidden>Add subtitle file</button></div>
+<div class="subtitle-style-grid"><label for="openLocalSubPosition">Position<select id="openLocalSubPosition"><option value="original">Original</option><option value="top">Top</option><option value="bottom">Bottom</option></select></label>
+<label for="openLocalSubSize">Size<select id="openLocalSubSize"><option value="small">Small</option><option value="normal" selected>Normal</option><option value="large">Large</option></select></label>
+<label for="openLocalSubBackground">Background<select id="openLocalSubBackground"><option value="shaded">Shaded</option><option value="transparent">Transparent</option></select></label></div>
+<p class="field-hint">Appearance changes are live on this device and do not alter the file. Burn-in and automatic speech transcription are not available here yet.</p>
+<form method="dialog"><button type="submit" class="secondary">Done</button></form>
+</dialog>
 </div>
 <p id="openLocalStatus" class="field-hint" role="status" aria-live="polite"></p>
 </div>
@@ -198,6 +215,22 @@ function spoken(seconds){
   return [part(h,"hour"),part(m,"minute"),part(s,"second")].filter(Boolean).join(" ")||"0 seconds";
 }
 // Off -> first -> ... -> last -> Off. ``current`` is -1 when subtitles are off.
+function captionAppearance(position,size,background){
+  return {position:["top","bottom"].includes(position)?position:"original",
+    size:["small","large"].includes(size)?size:"normal",
+    background:background==="transparent"?"transparent":"shaded"};
+}
+// Only active cues need updating. Preserve authored placement when Original is selected.
+function positionCue(cue,position,originals){
+  if(!cue||!["top","bottom","original"].includes(position))return;
+  if(position==="original"){
+    const original=originals.get(cue);
+    if(original){cue.snapToLines=original.snapToLines;cue.line=original.line;originals.delete(cue)}
+  }else{
+    if(!originals.has(cue))originals.set(cue,{snapToLines:cue.snapToLines,line:cue.line});
+    cue.snapToLines=true;cue.line=position==="top"?0:-1;
+  }
+}
 function nextSubtitle(current,count){
   if(!(count>0))return -1;
   return current+1>=count?-1:Math.max(-1,current)+1;
@@ -223,7 +256,7 @@ function movePlayer(parent,player,before=null){
   parent.insertBefore(player,before);
 }
 return {isMedia,isSubtitle,kindOf,sortFiles,languageOf,subtitleLabel,toVtt,clampOffset,OFFSET_MAX,decode,clock,spoken,
-        nextSubtitle,resumeKey,resumeAt,movePlayer,MAX_SUB_BYTES,MAX_SUBS};
+        nextSubtitle,captionAppearance,positionCue,resumeKey,resumeAt,movePlayer,MAX_SUB_BYTES,MAX_SUBS};
 })();
 """
 
@@ -238,6 +271,9 @@ const open=$("openLocalNow"),input=$("openLocalFile"),subInput=$("openLocalSubFi
       full=$("openLocalFullscreen"),mute=$("openLocalMute"),volume=$("openLocalVolume"),rate=$("openLocalRate"),
       another=$("openLocalAnother"),close=$("openLocalClose");
 if(!open||!root||!video)return;
+const smart=$("openLocalSmartSubs"),subDialog=$("openLocalSubtitleDialog"),subPosition=$("openLocalSubPosition"),
+      subSize=$("openLocalSubSize"),subBackground=$("openLocalSubBackground");
+const cueOriginals=new WeakMap(),styledTracks=new WeakSet();
 const recovery=$("localFileRecovery");
 let originalSlot=null;
 function relocate(parent,before=null){
@@ -283,13 +319,27 @@ function captionTracks(){
 function activeSubtitle(){return chosen?captionTracks().indexOf(chosen):-1}
 // Exactly the chosen track shows. A browser's own track selection may switch others on
 // as they load; two sets of subtitles must never overlap.
+function applyCaptionAppearance(){
+  const style=H.captionAppearance(subPosition.value,subSize.value,subBackground.value);
+  video.dataset.subSize=style.size;video.dataset.subBackground=style.background;
+  if(chosen){
+    for(const cue of Array.from(chosen.activeCues||[])){
+      H.positionCue(cue,style.position,cueOriginals);
+    }
+  }
+}
 function enforceSubtitles(){
   const tracks=captionTracks();
   if(chosen&&!tracks.includes(chosen))chosen=null;
   for(const track of tracks){
     const want=track===chosen?"showing":"disabled";
     if(track.mode!==want)track.mode=want;
+    if(!styledTracks.has(track)){
+      styledTracks.add(track);
+      track.addEventListener("cuechange",()=>{if(track===chosen)applyCaptionAppearance()});
+    }
   }
+  applyCaptionAppearance();
 }
 function fullscreenElement(){return document.fullscreenElement||document.webkitFullscreenElement||null}
 function canFullscreen(){
@@ -313,7 +363,7 @@ function sync(){
   set(toggle,"textContent",playing?"Pause":video.ended?"Replay":"Play");
   toggle.setAttribute("aria-label",playing?"Pause":video.ended?"Replay from the start":"Play");
   const tracks=captionTracks(),active=chosen?tracks.indexOf(chosen):-1;
-  set(subs,"disabled",!loaded());
+  set(subs,"disabled",!loaded());set(smart,"disabled",!loaded());
   set(subs,"textContent",!tracks.length?"Add subtitles…":active<0?"Subtitles: Off":"Subtitles: "+(tracks[active].label||"On"));
   subs.setAttribute("aria-pressed",String(active>=0));
   subs.setAttribute("aria-label",!tracks.length?"Add a subtitle file from this device"
@@ -355,6 +405,7 @@ function dropTracks(){
 }
 function release(){
   saveResume(true);epoch++;
+  if(subDialog.open)subDialog.close();
   if(fullscreenElement()===stage)void (document.exitFullscreen||document.webkitExitFullscreen)?.call(document)?.catch?.(()=>{});
   video.pause();dropTracks();
   if(video.hasAttribute("src")){video.removeAttribute("src");video.load()}
@@ -456,6 +507,8 @@ input.addEventListener("change",()=>choose(Array.from(input.files||[])));
 subInput.addEventListener("change",()=>{void addSubtitles(Array.from(subInput.files||[]),true)});
 subAdd.addEventListener("click",()=>{subInput.value="";subInput.click()});
 subs.addEventListener("click",cycleSubtitles);
+smart.addEventListener("click",()=>{if(loaded())subDialog.showModal()});
+for(const control of [subPosition,subSize,subBackground])control.addEventListener("change",applyCaptionAppearance);
 close.addEventListener("click",shut);
 function togglePlay(){
   if(!loaded())return;
@@ -533,7 +586,7 @@ if(video.textTracks){for(const name of ["addtrack","removetrack","change"])video
 const preview=$("localPreviewVideo");
 if(preview)preview.addEventListener("play",()=>{if(loaded()&&!video.paused)video.pause()});
 root.addEventListener("keydown",event=>{
-  if(!loaded()||event.defaultPrevented||event.isComposing||event.ctrlKey||event.metaKey||event.altKey)return;
+  if(!loaded()||subDialog.open||event.defaultPrevented||event.isComposing||event.ctrlKey||event.metaKey||event.altKey)return;
   const target=event.target,tag=target&&target.tagName,key=event.key.length===1?event.key.toLowerCase():event.key;
   if(tag==="SELECT"||tag==="INPUT"&&target!==seek)return;
   if(tag==="INPUT"&&["ArrowLeft","ArrowRight","ArrowUp","ArrowDown","Home","End","PageUp","PageDown"].includes(key))return;
