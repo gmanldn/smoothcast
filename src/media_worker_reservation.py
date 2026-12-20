@@ -158,5 +158,5 @@ def reconcile_orphan(target_uuid: str, verify: Callable[[Receipt], bool], *,
             return False
         path.unlink()
         return True
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
         return False
