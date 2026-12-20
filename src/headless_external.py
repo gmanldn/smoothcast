@@ -114,6 +114,34 @@ def capabilities(info: dict, provenance: str) -> tuple[bool, bool]:
     return True, seekable
 
 
+_IDENTITY_METADATA_GROUPS = (
+    ("seriesTitle", "series_title"),
+    ("season", "seasonNumber"),
+    ("episode", "episodeNumber"),
+    ("metadataType",),
+    ("releaseDate",),
+)
+
+
+def _identity_metadata_conflicts(previous: dict, current: dict) -> bool:
+    """Explicit partial identity evidence wins over inherited metadata."""
+    for group in _IDENTITY_METADATA_GROUPS:
+        old = [previous[key] for key in group if key in previous]
+        new = [current[key] for key in group if key in current]
+        if group[0] in {"season", "episode"}:
+            # The protocol accepts both integer and decimal-string episode fields.
+            def normalize(value):
+                if type(value) is int:
+                    return value
+                if isinstance(value, str) and re.fullmatch(r"[0-9]{1,3}", value):
+                    return int(value)
+                return value
+            old, new = list(map(normalize, old)), list(map(normalize, new))
+        if any(type(a) is not type(b) or a != b for a in old for b in new):
+            return True
+    return False
+
+
 def _continuous_metadata(previous, current):
     """Retain identity evidence across partial samples of a proven media session.
 
@@ -155,9 +183,14 @@ def _continuous_metadata(previous, current):
     next_meta = current.get("media_metadata")
     meta = dict(next_meta) if isinstance(next_meta, dict) else {}
     if isinstance(prior_meta, dict):
-        for key in ("subtitle", "artist", "seriesTitle", "albumName", "season", "episode",
-                    "seasonNumber", "episodeNumber", "width", "height", "images",
-                    "metadataType", "releaseDate"):
+        if _identity_metadata_conflicts(prior_meta, meta):
+            return current
+        for group in _IDENTITY_METADATA_GROUPS:
+            if not any(key in meta for key in group):
+                for key in group:
+                    if key in prior_meta:
+                        meta[key] = prior_meta[key]
+        for key in ("subtitle", "artist", "albumName", "width", "height", "images"):
             if key not in meta and key in prior_meta:
                 meta[key] = prior_meta[key]
         if "genre" not in meta and "genre" in prior_meta:
