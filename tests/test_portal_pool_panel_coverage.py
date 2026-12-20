@@ -248,16 +248,12 @@ for(const selected of ["music","other","video"]){
                    text=True, check=True, timeout=30)
 
 
-def test_destructive_media_action_retains_semantic_palette_in_both_schemes():
+def test_destructive_media_action_retains_semantic_palette_in_both_schemes(html):
     import design_tokens
     from portal_pool_style import STYLE
 
-    assert 'el("button","tiny secondary media-delete","Delete")' in html_source()
+    assert 'el("button","tiny secondary media-delete","Delete")' in html
     assert '#mediaPanel .media-action>button.media-delete:not(:disabled){background:var(--card);color:var(--danger);border:1px solid var(--danger)}' in STYLE
     for palette in design_tokens.SCHEMES.values():
         assert design_tokens.contrast_ratio(palette["danger"], palette["card"]) >= 4.5
 
-
-def html_source():
-    from portal_pool_panel import panel_html
-    return panel_html()
