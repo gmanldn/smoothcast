@@ -29,7 +29,7 @@ const run = async (work) => {
 """
 
 
-def _node(scenario):
+def _node_checked(scenario):
     if not shutil.which("node"):
         pytest.skip("requires Node.js")
     result = subprocess.run(["node", "-"], input=HARNESS + sender_companion_files.WORKER_JS
@@ -40,7 +40,7 @@ def _node(scenario):
 
 @pytest.mark.parametrize("features", [None, [], "levels_v1", {"levels_v1": True}, ["future_feature"]])
 def test_legacy_or_unrecognised_host_receives_baseline_report(features):
-    _node("""
+    _node_checked("""
 enqueue(200, {csrf: "old", sender_features: %s});
 enqueue(200, {});
 assert.equal((await post(HOST, reportPath, payload)).status, 200);
@@ -51,7 +51,7 @@ assert.ok(payload.levels);
 
 
 def test_supported_levels_and_downgrade_on_authentication_retry():
-    _node("""
+    _node_checked("""
 enqueue(200, {csrf: "new", sender_features: ["levels_v1"]});
 enqueue(200, {});
 assert.equal((await post(HOST, reportPath, payload)).status, 200);
@@ -68,7 +68,7 @@ assert.equal(requests[4].headers["X-CSRF-Token"], "old");
 
 
 def test_new_bind_renegotiates_without_changing_lease_expectation():
-    _node("""
+    _node_checked("""
 enqueue(200, {csrf: "old"});
 enqueue(200, {});
 assert.equal((await post(HOST, reportPath, payload)).status, 200);
@@ -83,7 +83,7 @@ assert.deepEqual(requests[4].body.levels, payload.levels);
 
 
 def test_malformed_authentication_never_posts_a_report():
-    _node("""
+    _node_checked("""
 enqueue(200, {csrf: null, sender_features: ["levels_v1"]});
 assert.equal((await post(HOST, reportPath, payload)).status, 0);
 assert.equal(requests.length, 1);

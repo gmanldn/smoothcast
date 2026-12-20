@@ -44,7 +44,7 @@ CSS = """
 #localPreviewVideo:fullscreen{width:100%;height:100%;max-height:none;aspect-ratio:auto}
 
 #localPreviewStatus{flex:1 1 10rem;min-width:0;margin:0;overflow-wrap:anywhere}
-#localPreviewPath{flex:0 0 auto;padding:2px 8px;border:1px solid var(--sc-border,#364454);border-radius:999px;font-size:.8rem;font-weight:650;white-space:nowrap}
+#localPreviewPath{flex:0 0 auto;padding:2px var(--sc-space-sm);border:1px solid var(--sc-border,#364454);border-radius:var(--sc-radius-pill);font-size:.8rem;font-weight:650;white-space:nowrap}
 #localPreviewPath[hidden]{display:none}
 #localPreviewVideo{display:block;width:100%;max-height:min(55vh,480px);aspect-ratio:16/9;background:#101720;border-radius:var(--sc-radius-sm);object-fit:contain}
 #dashboard #homePanel #playback .np-overview:has(#localPreviewVideo:not([hidden])){grid-template-columns:minmax(0,1fr)}

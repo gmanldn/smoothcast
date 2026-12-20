@@ -11,7 +11,7 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from urllib.parse import unquote, urlsplit
 
-from src.input_url_policy import check_input_url
+from input_url_policy import check_input_url
 
 MAX_PLAYLIST_BYTES = 256 * 1024
 MAX_ENTRIES = 1000
