@@ -225,11 +225,16 @@ def test_media_pane_browses_a_large_library_with_reachable_44px_controls(viewpor
             assert page.locator(".media-tabs button.secondary[aria-selected=false]").count() == 3
             assert page.locator(".media-tabs button[data-entry-action=true][aria-selected=true]").count() == 1
             assert page.evaluate("""() => {
-                const ref=getComputedStyle(document.getElementById('youtubeSearch'));
-                return [...document.querySelectorAll('.media-tabs button.secondary')].every(el=>{
-                    const s=getComputedStyle(el);
-                    return ['backgroundImage','backgroundColor','color'].every(key=>s[key]===ref[key]);
-                });
+                const reference=document.getElementById('youtubeSearch');
+                const original=reference.disabled;
+                try {
+                    reference.disabled=false;
+                    const ref=getComputedStyle(reference);
+                    return [...document.querySelectorAll('.media-tabs button.secondary')].every(el=>{
+                        const s=getComputedStyle(el);
+                        return ['backgroundImage','backgroundColor','color'].every(key=>s[key]===ref[key]);
+                    });
+                } finally { reference.disabled=original; }
             }""")
             assert page.evaluate(same_primary, '#mediaList button[aria-label="Request Track 00000 when Den PC is back"]')
             assert "does not start a background download" in page.locator(
