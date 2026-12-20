@@ -4066,8 +4066,10 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
   }
   // Metadata works are independent of acquisition rows. A work has no
   // queue action until an authorised variant has been bound to its identity.
-  function showWorks(works){
-    if(!Array.isArray(works)||!works.length){if(workBox){workBox.replaceChildren();workBox.hidden=true}return}
+  function showWorks(works,coverage=null){
+    const searched=coverage!==null&&typeof coverage==="object";
+    const records=Array.isArray(works)?works:[];
+    if(!records.length&&!searched){if(workBox){workBox.replaceChildren();workBox.hidden=true}return}
     if(!workBox){
       if(typeof out.before!=="function")return;
       workBox=document.createElement("div");workBox.className="find-work-catalogue";
@@ -4078,12 +4080,20 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     const categories=[["film","Movies"],["show","TV"],["music","Music"],["book","Books"]];
     const sections=[];
     for(const [kind,label] of categories){
-      const entries=works.slice(0,80).filter(w=>w&&w.kind===kind&&typeof w.title==="string"&&w.title.trim()&&w.title.length<=200).slice(0,20);
-      if(!entries.length)continue;
+      const entries=records.slice(0,80).filter(w=>w&&w.kind===kind&&typeof w.title==="string"&&w.title.trim()&&w.title.length<=200).slice(0,20);
+      if(!entries.length&&!searched)continue;
       const group=document.createElement("details"),head=document.createElement("summary"),list=document.createElement("ul");
-      group.className="find-work-group";group.dataset.kind=kind;group.open=previous.get(kind)??true;
-      head.className="find-group-head";head.textContent=label+" · recognised works ("+entries.length+")";
+      group.className="find-work-group";group.dataset.kind=kind;group.open=previous.get(kind)??Boolean(entries.length);
+      const observed=searched?coverage[kind]:null;
+      const note=observed==="searched"?(entries.length?"":" · no matches"):
+        observed==="partial"?" · partial coverage":observed==="unavailable"?" · live lookup unavailable":searched?" · live lookup not checked":"";
+      head.className="find-group-head";head.textContent=label+" · recognised works ("+entries.length+")"+note;
       list.className="find-list";list.setAttribute("aria-label",label+" recognised works");
+      if(!entries.length){
+        const empty=document.createElement("li");empty.className="find-work-empty muted";
+        empty.textContent=observed==="searched"?"No matching works from the checked metadata sources.":"No recognised works returned; metadata coverage is incomplete.";
+        list.append(empty);
+      }
       for(const work of entries){
         const item=document.createElement("li"),title=document.createElement("strong"),meta=document.createElement("div");
         item.className="queue-item";meta.className="muted";
@@ -4293,7 +4303,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       if(job.q!==shownQuery||job.session!==shownSession)forget();
       shownQuery=job.q;shownSession=job.session;
       showKind(response.classification);
-      showWorks(response.works);
+      showWorks(response.works,response.metadata_coverage||{});
       void showWatch(response,job,current);
       const groups={book:[],film:[],music:[],show:[],other:[],related:[]},seen=new Set();
       for(const result of results){
