@@ -1828,13 +1828,14 @@ function applyStatus(d){
     {const al=$("activityLog"),a=Array.isArray(s.activity)?s.activity:[],sig=a.map(x=>x.seq+":"+x.text).join("|");if(al&&al.dataset.sig!==sig){al.dataset.sig=sig;const stick=al.scrollTop+al.clientHeight>=al.scrollHeight-4;al.replaceChildren(...a.map(x=>{const li=document.createElement("li");li.dataset.level=x.level;li.textContent=new Date(x.at*1000).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit",second:"2-digit"})+"  "+x.text;return li}));if(stick)al.scrollTop=al.scrollHeight}}
     {const rc=$("recoverCast"),o=s.cast_recovery;if(rc){const on=!!(o&&typeof o.token==="number"&&o.label);rc.hidden=!on;rc.disabled=!on;rc.dataset.token=on?String(o.token):"";const text=on?String(o.label):"";if(rc.textContent!==text)rc.textContent=text;rc.title=on&&o.reason?String(o.reason):""}}
     {const rb=$("recoveryBanner"),r=s.recovery;if(rb){const on=!!(r&&r.show);rb.hidden=!on;rb.dataset.level=on?r.level:"";rb.textContent=on?r.title+" — "+r.detail:""}}
-    monitorText("state",playbackFeedback(s)||(!s.active&&s.preparing?"Preparing playback":s.state_label||"State unavailable"));
-    const titleCopy=s.active?(s.title||"Media title unavailable"):s.preparing?"Preparing playback…":"Nothing playing";
+    const appPresence=externalAppPresenceText(s);
+    monitorText("state",appPresence?"External app · Playback unconfirmed":playbackFeedback(s)||(!s.active&&s.preparing?"Preparing playback":s.state_label||"State unavailable"));
+    const titleCopy=appPresence?"External app":s.active?(s.title||"Media title unavailable"):s.preparing?"Preparing playback…":"Nothing playing";
     renderNowIdentity(s,titleCopy);
     const mirrorView=String(s.external_app||"").trim().toLowerCase()==="chrome mirroring",sourceClock=s.external_provenance==="sender"&&s.source_position_known,manualClock=s.external_provenance!=="sender"&&s.manual_position_explicit===true;
     $("playback").dataset.mirror=mirrorView?"true":"false";
     $("playback").dataset.sourceClock=mirrorView&&(sourceClock||manualClock)?"true":"false";
-    {const h=$("idleHint");if(h)h.hidden=!!(s.active||s.preparing)||["OFFLINE","ERROR","UNKNOWN","EXTERNAL"].includes(String(s.state||"").toUpperCase());
+    {const h=$("idleHint");if(h)h.hidden=!!(appPresence||s.active||s.preparing)||["OFFLINE","ERROR","UNKNOWN","EXTERNAL"].includes(String(s.state||"").toUpperCase());
       const start=upNextStart(s),text=start&&Array.isArray(s.queue)&&s.queue.length?start.why:"Nothing is playing yet. Choose something under Find & Play.";
       if(h&&h.textContent!==text)h.textContent=text}
     {const d=$("nowDetails"),parts=[];if(s.active&&typeof s.media_details==="string"&&s.media_details)parts.push(s.media_details);if(s.active&&typeof s.media_size==="string"&&s.media_size)parts.push(s.media_size);const t=parts.join(" · ");if(d){d.textContent=t;d.hidden=!t}}
