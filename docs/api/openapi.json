@@ -193,6 +193,7 @@
               "portal_screens",
               "preferred_audio_languages",
               "preferred_subtitle_languages",
+              "prefetch_next_item",
               "quality",
               "quality_auto",
               "release_check_verify",

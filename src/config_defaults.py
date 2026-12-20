@@ -66,6 +66,7 @@ DEFAULTS: dict = {
     "survey_scan": True,  # Room site survey light LAN sweep (#710); passive reads always run
     "library_folders": [],
     "keep_streaming": True,
+    "prefetch_next_item": False,  # host-only; speculative next-item prefetch (#8193)
     "color_scheme": "prefer-dark",
     "accent": "default",  # Accent preset; "default" = no override (#135).
     "density": "comfortable",  # compact | comfortable | spacious (#136).
