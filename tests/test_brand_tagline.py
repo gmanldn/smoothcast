@@ -379,7 +379,7 @@ def test_media_primary_actions_reuse_the_app_wide_entry_component():
                  "mediaMore", "mediaTabMusic", "mediaTabPictures", "mediaTabOther"}
     assert all(controls.rows[key].get("data-entry-action") == "true" for key in primary)
     assert all("data-entry-action" not in controls.rows[key] for key in secondary)
-    shared = re.search(r"#dashboard :is\(\[data-entry-action\][^\n]+\)\{([^}]+)\}", CSS)
+    shared = re.search(r"#dashboard :is\(\[data-entry-action\][^\n]+\{([^}]+)\}", CSS)
     assert shared and "var(--entry-fill)" in shared.group(1)
     assert "border:2px solid var(--entry-outline)" in shared.group(1)
     assert "var(--entry-text)" in shared.group(1)

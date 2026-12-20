@@ -82,7 +82,10 @@ def test_the_page_uses_the_shared_labels_and_one_status_region():
         assert f'"{label}"' in local.SCRIPT or f"{label}:" in local.SCRIPT, label
     chip = local.HTML.split('id="localPreviewPath"', 1)[1].split(">", 1)[0]
     assert "hidden" in chip and "role=\"status\"" not in chip and "aria-live" not in chip
-    assert local.HTML.count('role="status"') == 1
+    # The Smart Subtitles dialog owns its own status line; the player has exactly one.
+    player = local.HTML.split('<dialog id="localPreviewSubtitleDialog"', 1)[0]
+    player += local.HTML.split("</dialog>", 1)[1]
+    assert player.count('role="status"') == 1
     assert "#localPreviewPath[hidden]{display:none}" in local.CSS
     assert "white-space:nowrap" in local.CSS.split("#localPreviewPath{", 1)[1].split("}", 1)[0]
     block = local.SCRIPT.split("function showPath", 1)[1].split("function select(s){", 1)[0]

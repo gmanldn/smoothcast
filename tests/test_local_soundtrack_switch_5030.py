@@ -54,6 +54,8 @@ Object.defineProperty(video,"src",{get(){return this.attrs.src||""},set(v){this.
 function localReady(){return running&&video.hasAttribute("src")&&!video.hidden}
 function localTransportLive(){return localReady()&&!video.ended&&!video.error}
 function endDialogue(){}
+function syncPreviewSubtitleEntry(){}
+function clearPreviewSubtitles(){}
 const GENERATION="a".repeat(64),RENDITION="b".repeat(64);
 const urls=[],replies=[];
 function reply(status,data){return {status,json:async()=>data}}
