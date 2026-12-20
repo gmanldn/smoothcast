@@ -148,6 +148,31 @@ def clean_record(value):
     return record if len(encoded.encode("utf-8")) <= MAX_PAYLOAD else None
 
 
+def _merge_sparse_record(previous, incoming):
+    """Preserve missing display facts for the same unambiguous public identity."""
+    if any(previous.get(key) != incoming.get(key) for key in (
+            "identity_id", "kind", "provider", "provider_id", "season", "episode")):
+        return incoming
+    if _search_text(previous["title"]) != _search_text(incoming["title"]):
+        return incoming
+    for key in ("year", "imdb_id", "collection_id"):
+        if previous.get(key) is not None and incoming.get(key) is not None:
+            if previous[key] != incoming[key]:
+                return incoming
+    merged = dict(incoming)
+    provenance = dict(incoming["provenance"])
+    for key in ("year", "runtime", "description", "genres", "artist", "album",
+                "imdb_id", "artwork", "collection_id"):
+        if incoming.get(key) in (None, [], "") and previous.get(key) not in (None, [], ""):
+            merged[key] = previous[key]
+            provenance.pop(key, None)
+            if key in previous["provenance"]:
+                provenance[key] = previous["provenance"][key]
+    merged["provenance"] = provenance
+    # Revalidate merged content and size; never create an unpublishable record.
+    return clean_record(merged) or incoming
+
+
 def _schema(db):
     db.execute("""CREATE TABLE IF NOT EXISTS external_metadata_v2 (
         identity_id TEXT PRIMARY KEY, metadata TEXT NOT NULL, title_key TEXT NOT NULL,
@@ -370,22 +395,34 @@ class MetadataCache:
         if alias is None or record is None or self.path.is_symlink():
             return False
         identity_id = record["identity_id"]
-        now = self.clock() if observed_at is None else observed_at
-        if (type(now) not in (int, float) or not math.isfinite(now) or now > self.clock()
+        clock_now = self.clock()
+        now = clock_now if observed_at is None else observed_at
+        if (type(now) not in (int, float) or not math.isfinite(now)
+                or not 0 <= clock_now - now < TTL
                 or type(metadata_revision) is not int or metadata_revision not in {1, 2}):
             return False
         expires_at = now + TTL
-        encoded = json.dumps(record, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
-        if len(encoded.encode("utf-8")) > MAX_PAYLOAD:
-            return False
         try:
             cache_privacy.ensure_private_directory(self.path.parent)
             with closing(sqlite_busy.connect_bounded(self.path, "interactive")) as db, db:
+                # Serialize read/merge/write across independent cache instances.
+                db.execute("BEGIN IMMEDIATE")
                 _schema(db)
-                # An expired record no longer owns the identity. Remove it
-                # before a legacy promotion can be considered.
                 db.execute("DELETE FROM external_metadata_v2 WHERE identity_id=? AND expires_at<=?",
-                           (identity_id, now))
+                           (identity_id, clock_now))
+                previous_row = db.execute(
+                    "SELECT metadata, observed_at, expires_at, metadata_revision "
+                    "FROM external_metadata_v2 WHERE identity_id=?", (identity_id,)).fetchone()
+                if previous_row and previous_row[3] == metadata_revision:
+                    previous = _with_times(*previous_row)
+                    if previous is not None:
+                        if now < previous_row[1] or record["confidence"] < previous["confidence"]:
+                            # A delayed/weaker sample must not roll back facts or their TTL.
+                            return True
+                        record = _merge_sparse_record(previous, record)
+                encoded = json.dumps(record, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
+                if len(encoded.encode("utf-8")) > MAX_PAYLOAD:
+                    return False
                 db.execute("""INSERT INTO external_metadata_v2
                     (identity_id, metadata, title_key, provider, provider_id, kind, year,
                      confidence, metadata_revision, observed_at, expires_at)
@@ -396,7 +433,10 @@ class MetadataCache:
                     confidence=excluded.confidence, metadata_revision=excluded.metadata_revision,
                     observed_at=excluded.observed_at,
                     expires_at=excluded.expires_at
-                    WHERE external_metadata_v2.metadata_revision<=excluded.metadata_revision""",
+                    WHERE external_metadata_v2.metadata_revision<excluded.metadata_revision
+                    OR (external_metadata_v2.metadata_revision=excluded.metadata_revision
+                        AND external_metadata_v2.observed_at<=excluded.observed_at
+                        AND external_metadata_v2.confidence<=excluded.confidence)""",
                            (identity_id, encoded, _search_text(record["title"]), record["provider"],
                             str(record["provider_id"] or record["imdb_id"] or ""), record["kind"],
                             record["year"], record["confidence"], metadata_revision, now, expires_at))

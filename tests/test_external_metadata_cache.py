@@ -170,3 +170,61 @@ def test_description_drops_bare_hosts_emails_opaque_schemes_and_tokens_but_keeps
     record = clean_record(_film(603, "Plain", description=text) | {"match_basis": "exact_title_year_unique"})
     assert record["description"] == ("Kept one. two mail three four five six seven eight. "
                                      "Rated 8.5/10, and/or 24/7. Chapter 1: Pilot.")
+
+
+def test_cumulative_sparse_update_preserves_rich_facts_and_provenance(tmp_path):
+    now = [NOW]
+    path = tmp_path / "external.sqlite3"
+    query = ("film", "Night Crossing", 2024, 0)
+    first = MetadataCache(path, clock=lambda: now[0])
+    assert first.put(query, _film(801, "Night Crossing", description="An alpine lantern.") |
+                     {"runtime": 5400, "provenance": {"runtime": "Wikidata", "description": "Apple"}})
+    now[0] += 60
+    second = MetadataCache(path, clock=lambda: now[0])
+    assert second.put(query, _film(801, "Night Crossing", description=None) |
+                      {"genres": [], "imdb_id": "tt1234567"})
+    result = MetadataCache(path, clock=lambda: now[0]).get(query)
+    assert result["description"] == "An alpine lantern."
+    assert result["runtime"] == 5400
+    assert result["genres"] == ["Drama"]
+    assert result["imdb_id"] == "tt1234567"
+    assert result["provenance"]["runtime"] == "Wikidata"
+    assert result["provenance"]["description"] == "Apple"
+    assert result["observed_at"] == now[0]
+
+
+def test_delayed_or_weaker_same_revision_cannot_rollback_record(tmp_path):
+    now = [NOW]
+    path = tmp_path / "external.sqlite3"
+    query = ("film", "Night Crossing", 2024, 0)
+    cache = MetadataCache(path, clock=lambda: now[0])
+    assert cache.put(query, _film(801, "Night Crossing", description="Current evidence."))
+    now[0] += 60
+    assert cache.put(query, _film(801, "Night Crossing", description="Delayed evidence."),
+                     observed_at=NOW - 10)
+    assert cache.put(query, _film(801, "Night Crossing", description="Weaker evidence.") |
+                     {"confidence": 0.93})
+    result = MetadataCache(path, clock=lambda: now[0]).get(query)
+    assert result["description"] == "Current evidence."
+    assert result["observed_at"] == NOW
+    assert result["expires_at"] == NOW + TTL
+
+
+def test_expired_or_conflicting_edition_never_supplies_inherited_fields(tmp_path):
+    now = [NOW]
+    path = tmp_path / "external.sqlite3"
+    cache = MetadataCache(path, clock=lambda: now[0])
+    first = ("film", "Night Crossing", 2024, 0)
+    second = ("film", "Night Crossing", 1990, 0)
+    assert cache.put(first, _film(801, "Night Crossing") | {"runtime": 5400})
+    now[0] += 1
+    assert cache.put(second, _film(801, "Night Crossing", year=1990, description=None) | {"genres": []})
+    result = MetadataCache(path, clock=lambda: now[0]).get(second)
+    assert result["runtime"] is None
+    assert result["description"] is None
+    now[0] += TTL
+    assert not cache.put(first, _film(801, "Night Crossing"), observed_at=NOW)
+    assert cache.put(first, _film(801, "Night Crossing", description=None) | {"genres": []})
+    result = MetadataCache(path, clock=lambda: now[0]).get(first)
+    assert result["description"] is None
+    assert result["genres"] == []
