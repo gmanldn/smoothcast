@@ -233,7 +233,10 @@ def test_guest_upload_real_browser_smoke(guest_room, monkeypatch, tmp_path):
             expect(page.locator("#uploadButton")).to_be_disabled()
             assert deliveries[-1] == ("cast_upload", video.name,
                                       hashlib.sha256(video.read_bytes()).hexdigest())
-            assert len(deliveries) == 2
+            # A tail-index MP4 may be cast early (#7784) from the growing file
+            # before the final dispatch; both are this one video.
+            assert len(deliveries) in {2, 3}
+            assert {d[:2] for d in deliveries[1:]} == {("cast_upload", video.name)}
             assert not errors, errors
         finally:
             context.close()
