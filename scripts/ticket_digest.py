@@ -1,22 +1,17 @@
 #!/usr/bin/env python3
 """Bounded, read-only GitHub Issue digest for SmoothCast agents.
 
-GitHub Issues are the sole backlog authority. Compact metadata helps select
-one issue without downloading all bodies and comments. Read-only; no committed
-backlog cache or issue mutations.
+GitHub Issues are the sole backlog authority; this prints compact metadata
+only, with no committed cache or mutations.
 
-Typical use:
     python3 scripts/ticket_digest.py --next
     python3 scripts/ticket_digest.py --priority P0 --limit 20
     python3 scripts/ticket_digest.py --show 23 --history 6
     python3 scripts/ticket_digest.py --show 23 [--comments]  # diagnostic, unbounded
 
-`--history KEEP` is the sanctioned cold-start read: the newest durable records,
-byte-capped, with explicit kept/omitted counts. `--comments` prints every
-comment and grows with each receipt, so prefer `--history` for agent context.
-
-`--next` skips tickets with a live claim or open ticket PR (#2433).
-Sizes are characters/bytes, not measured model tokens.
+`--history KEEP` is the bounded cold-start read (newest durable records,
+byte-capped, explicit omitted counts); prefer it to `--comments`.
+`--next` skips live claims and open ticket PRs (#2433). Sizes are characters.
 """
 from __future__ import annotations
 
@@ -46,8 +41,7 @@ SKIP_LABELS = {"epic", "icebox", "needs-human", "in-flight", "needs-split", "ver
                "awaiting-verification"}
 LIST_FIELDS = "number,title,state,labels,assignees,updatedAt,url"
 VIEW_FIELDS = "number,title,state,labels,assignees,updatedAt,url,body"
-# Cold-start history budget (#1749). A fresh session needs the newest durable
-# records, not the whole receipt log; the issue page keeps the full history.
+# Cold-start history budget (#1749): newest durable records only.
 HISTORY_MAX_BYTES = 4096
 HISTORY_RECORD_BYTES = 512
 HISTORY_FIELDS = ("Progress", "Implementation", "Handover", "Remaining",
@@ -126,13 +120,12 @@ _MERGED_SUBJECT = re.compile(r"\(#\d+\)\s*$")
 
 
 def landed_numbers(subjects: Iterable[str]) -> set[int]:
-    """Issue numbers named by merged-PR subjects (``... Refs #N ... (#PR)``)."""
     found: set[int] = set()
     for subject in subjects:
         if _MERGED_SUBJECT.search(subject):
             body = _MERGED_SUBJECT.sub("", subject)
-            found.update(int(n) for n in re.findall(r"Refs #(\d+)", body))  # primary ticket only
-            # "fix(ui): thing (#ticket) (#pr)": the first of two trailing refs is the ticket.
+            found.update(int(n) for n in re.findall(r"Refs #(\d+)", body))
+            # "thing (#ticket) (#pr)": the first trailing ref is the ticket.
             pair = re.search(r"\(#(\d+)\)\s*$", body)
             if pair:
                 found.add(int(pair.group(1)))
@@ -140,7 +133,6 @@ def landed_numbers(subjects: Iterable[str]) -> set[int]:
 
 
 def recently_landed(days: int = 14) -> set[int]:
-    """Best effort: tickets already referenced by merged develop work."""
     try:
         out = subprocess.run(
             ["git", "log", "origin/develop", f"--since={days}.days", "--format=%s"],
@@ -151,7 +143,6 @@ def recently_landed(days: int = 14) -> set[int]:
 
 
 def deprioritise_landed(issues: list[dict[str, Any]], landed: set[int]) -> list[dict[str, Any]]:
-    """Stable: tickets with merged work go last, so fresh work is picked first."""
     return ([i for i in issues if i["number"] not in landed]
             + [i for i in issues if i["number"] in landed])
 
@@ -168,8 +159,7 @@ def sort_for_next(issues: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def _descending(text: str) -> tuple[int, ...]:
-    # ISO-8601 UTC timestamps sort lexicographically. Negating ordinals keeps
-    # the same key type without reversing the whole sort.
+    # ISO-8601 UTC sorts lexicographically; negated ordinals reverse it.
     return tuple(-ord(char) for char in text)
 
 
@@ -438,11 +428,7 @@ def _print_issue(issue: dict[str, Any], comments: bool) -> None:
 
 
 def durable_records(comments: Iterable[Any]) -> list[tuple[str, str]]:
-    """Return ``(created, text)`` for comments carrying a durable field.
-
-    Only the durable lines survive; receipt bookkeeping and long narrative stay
-    on the issue page so a fresh session never downloads the whole log.
-    """
+    """``(created, text)`` for comments with durable fields; the rest stays on the issue page."""
     records: list[tuple[str, str]] = []
     for comment in comments:
         if not isinstance(comment, dict):
@@ -456,12 +442,7 @@ def durable_records(comments: Iterable[Any]) -> list[tuple[str, str]]:
 
 def render_history(issue: dict[str, Any], keep: int, *,
                    max_bytes: int = HISTORY_MAX_BYTES) -> dict[str, Any]:
-    """Newest-first durable history, byte-capped, with explicit omission counts.
-
-    The result never contains a raw comment body and reports how many records
-    and bytes were left on the issue page, so a bounded read is never mistaken
-    for the complete history.
-    """
+    """Newest-first durable history, byte-capped, with explicit omission counts (no raw bodies)."""
     records = durable_records(issue.get("comments") or [])
     wanted = records[-keep:] if keep and keep > 0 else []
     omitted = len(records) - len(wanted)
@@ -616,17 +597,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                 print(f"Cannot check claims/PRs: {exc}; use agent.py next", file=sys.stderr)
                 return 2
             if not args.include_skipped:
-                eligible = [
-                    issue for issue in candidates
-                    if SKIP_LABELS.isdisjoint(label.casefold() for label in issue["labels"])
-                ]
+                eligible = [i for i in candidates
+                            if SKIP_LABELS.isdisjoint(x.casefold() for x in i["labels"])]
                 skipped = len(candidates) - len(eligible)
                 if skipped:
-                    print(
-                        f"Skipped {skipped} issue(s) with excluded labels. "
-                        "Use --include-skipped to include them.",
-                        file=sys.stderr,
-                    )
+                    print(f"Skipped {skipped} issue(s) with excluded labels. "
+                          "Use --include-skipped to include them.", file=sys.stderr)
                 candidates = eligible
             ordered = sort_for_next(candidates)
             landed = recently_landed()
@@ -636,64 +612,31 @@ def main(argv: Sequence[str] | None = None) -> int:
                       "work were ranked last; verify before coding.", file=sys.stderr)
             selected = deprioritise_landed(ordered, landed)[:1]
             if args.json:
-                print(
-                    json.dumps(
-                        {
-                            "repository": args.repo,
-                            "state": args.state,
-                            "generated_at": dt.datetime.now(
-                                dt.timezone.utc
-                            ).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                            "scanned": len(scanned),
-                            "matched": len(matched),
-                            "issues": selected,
-                        },
-                        ensure_ascii=False,
-                        separators=(",", ":"),
-                    )
-                )
+                now = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                print(json.dumps({"repository": args.repo, "state": args.state, "generated_at": now,
+                                  "scanned": len(scanned), "matched": len(matched),
+                                  "issues": selected}, ensure_ascii=False, separators=(",", ":")))
             elif selected:
                 print(format_issue(selected[0]))
-                print(
-                    f"Read it with: python3 scripts/ticket_digest.py --show "
-                    f"{selected[0]['number']}"
-                )
+                print(f"Read it with: python3 scripts/ticket_digest.py --show {selected[0]['number']}")
             else:
                 print("next=none unclaimed=0")
             return 0
 
         shown = sort_for_listing(matched)[: clamp_limit(args.limit)]
         if args.json:
-            print(
-                json.dumps(
-                    {
-                        "repository": args.repo,
-                        "state": args.state,
-                        "generated_at": dt.datetime.now(dt.timezone.utc).strftime(
-                            "%Y-%m-%dT%H:%M:%SZ"
-                        ),
-                        "scanned": len(scanned),
-                        "matched": len(matched),
-                        "counts": priority_counts(matched),
-                        "issues": shown,
-                    },
-                    ensure_ascii=False,
-                    separators=(",", ":"),
-                )
-            )
+            now = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            print(json.dumps({"repository": args.repo, "state": args.state, "generated_at": now,
+                              "scanned": len(scanned), "matched": len(matched),
+                              "counts": priority_counts(matched), "issues": shown},
+                             ensure_ascii=False, separators=(",", ":")))
             return 0
 
-        print(
-            summary_line(
-                args.repo, args.state, len(scanned), len(matched), matched
-            )
-        )
+        print(summary_line(args.repo, args.state, len(scanned), len(matched), matched))
         for issue in shown:
             print(format_issue(issue))
         if len(shown) < len(matched):
-            print(
-                f"… {len(matched) - len(shown)} more; use --limit or --priority"
-            )
+            print(f"… {len(matched) - len(shown)} more; use --limit or --priority")
         return 0
     except DigestError as exc:
         print(f"ticket_digest: {exc}", file=sys.stderr)

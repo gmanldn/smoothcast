@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from urllib.parse import parse_qs, urlsplit
 
-from src.input_url_policy import check_input_url
+from input_url_policy import check_input_url
 
 LIVE_SCHEMES = frozenset({"rtsp", "rtp", "udp"})
 _DEFAULT_PORTS = {"rtsp": 554}

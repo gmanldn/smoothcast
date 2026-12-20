@@ -532,7 +532,7 @@ CSS += r"""
 CSS += r"""
 #dashboard #homePanel #playback[data-mirror="true"] .np-overview:has(#livePoster[data-external="true"][data-idle="false"]:not([hidden]),#nowArt:not([hidden])){grid-template-columns:minmax(0,clamp(100px,18%,144px)) minmax(0,1fr);gap:var(--sc-space-sm);align-items:center;justify-items:stretch}
 #dashboard #homePanel #playback[data-mirror="true"] .np-overview #livePoster[data-external="true"][data-idle="false"],#dashboard #homePanel #playback[data-mirror="true"] .np-overview #nowArt{width:100%;max-width:144px;max-height:none;height:auto;aspect-ratio:16/10;justify-self:start}
-#dashboard #homePanel #playback[data-mirror="true"] #livePoster[data-kind="placeholder"] .lp-card{box-sizing:border-box;padding:8px;display:flex;align-items:center;justify-content:center}
+#dashboard #homePanel #playback[data-mirror="true"] #livePoster[data-kind="placeholder"] .lp-card{box-sizing:border-box;padding:var(--sc-space-sm);display:flex;align-items:center;justify-content:center}
 #dashboard #homePanel #playback[data-mirror="true"] #livePoster[data-kind="placeholder"] .lp-brand-mark{width:clamp(34px,40%,52px);max-height:52px;flex:none}
 #dashboard #homePanel #playback[data-mirror="true"] #livePoster[data-kind="placeholder"] .lp-brand-mark svg{display:block;width:100%;height:auto;max-height:52px}
 #dashboard #homePanel #playback[data-mirror="true"] .np-overview>.np-description{padding:var(--sc-space-xs);border:0;background:transparent;text-align:left}
@@ -565,7 +565,7 @@ SETTINGS_ROWS_CSS = r"""
 #magnetSettingsPanel .host-setting>textarea{grid-column:1;width:100%}
 #magnetSettingsPanel .tracker-manager{margin-top:var(--sc-space-md);padding-top:var(--sc-space-sm);border-top:var(--hair)}
 #magnetSettingsPanel .queue-actions{margin:var(--sc-space-sm) 0}
-#hostMaintenance .host-setting,#hostTransfer .host-setting{display:grid;gap:4px;padding:10px 0;border-top:var(--hair)}
+#hostMaintenance .host-setting,#hostTransfer .host-setting{display:grid;gap:var(--sc-space-xs);padding:10px 0;border-top:var(--hair)}
 #hostMaintenance>h4+.host-setting,#hostTransfer>h4+.host-setting{border-top:0}
 #hostMaintenance .host-setting>strong,#hostTransfer .host-setting>strong{font-size:.88rem;font-weight:650}
 #hostMaintenance .host-setting>.field-hint,#hostTransfer .host-setting>.field-hint{margin:0;font-size:.78rem;line-height:1.4}

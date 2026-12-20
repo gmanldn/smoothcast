@@ -11,7 +11,7 @@ Stable ids: ``receiverChip`` (button), ``receiverDialog`` (modal), ``receiverMen
 from __future__ import annotations
 
 CSS = """
-#appBar .receiver-chip{margin-left:auto;order:99;font:inherit;font-size:.8rem;padding:4px 10px;border-radius:999px;border:1px solid var(--room-glow);background:transparent;color:inherit;cursor:pointer;max-width:16em;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#appBar .receiver-chip{margin-left:auto;order:99;font:inherit;font-size:.8rem;padding:var(--sc-space-xs) 10px;border-radius:var(--sc-radius-pill);border:1px solid var(--room-glow);background:transparent;color:inherit;cursor:pointer;max-width:16em;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #appBar .receiver-chip[data-state="missing"]{border-style:dashed}
 #receiverDialog{position:fixed;inset:0;margin:auto;box-sizing:border-box;width:min(92vw,30rem);max-width:none;max-height:calc(100vh - 2rem);max-height:calc(100dvh - 2rem);overflow:auto;padding:var(--sc-space-lg);border-radius:var(--sc-radius-md);border:1px solid var(--line);background:var(--card);color:var(--text)}
 #receiverDialog::backdrop{background:var(--scrim)}
@@ -20,7 +20,7 @@ CSS = """
 #receiverDialog .receiver-dialog-head button{flex:none;min-height:44px}
 #receiverMenu{margin:var(--sc-space-sm) 0 0;padding:0;list-style:none;display:grid;gap:var(--sc-space-xs)}
 #receiverMenu button{width:100%;min-height:44px;text-align:left;white-space:normal;overflow-wrap:anywhere}
-#receiverDefaultBanner{display:flex;gap:10px;flex-wrap:wrap;align-items:center;padding:8px 14px;border-bottom:1px solid var(--room-glow)}
+#receiverDefaultBanner{display:flex;gap:10px;flex-wrap:wrap;align-items:center;padding:var(--sc-space-sm) 14px;border-bottom:1px solid var(--room-glow)}
 """
 
 SCRIPT = r"""
