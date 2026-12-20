@@ -6,7 +6,8 @@ from torrent_bench import Scenario, gate, report, run
 
 def test_deterministic():
     s = Scenario(seed=7)
-    assert run(s, "demand") == run(s, "demand")
+    first, second = run(s, "demand"), run(s, "demand")
+    assert first == second
     assert run(s, "demand") != run(Scenario(seed=8), "demand")
 
 

@@ -21,7 +21,7 @@ CSS = """
 #openLocal .open-local-head button{flex:0 0 auto;min-height:44px;min-width:44px;padding:0 12px}
 #openLocal .open-local-gap{flex:1 1 0;min-width:0}
 #openLocalTitle{flex:1 1 8rem;min-width:0;margin:0;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#openLocal .open-local-badge{flex:0 0 auto;padding:2px 8px;border-radius:999px;border:1px solid var(--accent);font-size:.75rem;font-weight:650;white-space:nowrap}
+#openLocal .open-local-badge{flex:0 0 auto;padding:2px var(--sc-space-sm);border-radius:var(--sc-radius-pill);border:1px solid var(--accent);font-size:.75rem;font-weight:650;white-space:nowrap}
 #openLocalStage{display:flex;flex-direction:column;gap:8px;min-width:0;background:transparent}
 #openLocalVideo{display:block;width:100%;max-height:min(56vh,560px);aspect-ratio:16/9;background:#000;border-radius:var(--sc-radius-sm,10px);cursor:pointer}
 #openLocalStage[data-kind=audio] #openLocalVideo{aspect-ratio:auto;height:0;max-height:0}

@@ -42,7 +42,7 @@ def test_read_blocks_until_bytes_arrive_instead_of_eof(served):
     g.append(DATA[:100_000], 0, "id")
 
     def feed():
-        time.sleep(0.4)  # upload pauses; the reader must wait, not see EOF
+        threading.Event().wait(0.4)  # upload pauses; the reader must wait, not see EOF
         g.append(DATA[100_000:], 100_000, "id")
     threading.Thread(target=feed, daemon=True).start()
     assert _get(url).read() == DATA
@@ -174,7 +174,7 @@ def test_reader_survives_an_upload_pause_shorter_than_its_wait(tmp_path):
     try:
         with _get(url) as response:
             assert response.read(1000) == DATA[:1000]
-            time.sleep(0.6)
+            threading.Event().wait(0.6)
             g.append(DATA[1000:], 1000, "id")
             assert response.read() == DATA[1000:]
     finally:
@@ -200,7 +200,7 @@ def test_partial_file_fails_far_ahead_probe_at_once_but_waits_near_frontier(tmp_
     assert time.monotonic() - started < 4.0  # well under the 5 s wait: proves the early exit, load-tolerant (#699)
 
     def arrive():
-        time.sleep(0.3)
+        threading.Event().wait(0.3)
         with path.open("ab") as f:
             f.write(b"y" * 1000)
         if cond is None:
@@ -272,7 +272,7 @@ def test_index_read_waits_briefly_for_the_pages_first_poll(tmp_path):
     src.index = session
 
     def late_page():
-        time.sleep(0.5)
+        threading.Event().wait(0.5)
         while True:
             request = session.poll("b" * 64)
             if request is not None:
@@ -381,7 +381,7 @@ def test_verified_sparse_http_simultaneous_readers_wake_independently():
     try:
         for t in threads:
             t.start()
-        time.sleep(0.3)
+        threading.Event().wait(0.3)
         assert results == {}                     # both block; no sparse zeros, no EOF
         with condition:
             snapshot = Control(4, 24, b"\xa4")   # piece 2 arrives first

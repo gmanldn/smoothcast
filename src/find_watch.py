@@ -7,15 +7,14 @@ with a scope deadline; the HTTP getter is injectable so tests never go online.
 """
 from __future__ import annotations
 
-import http.client
 import locale
 import re
-import ssl
 import threading
 import time
 from urllib.parse import urlsplit
 
 import cache_privacy
+import catalogue_https
 import external_identify
 import find_availability
 import find_availability_tmdb as tmdb
@@ -39,8 +38,8 @@ def https_get(url, *, timeout=4.0, max_bytes=tmdb.MAX_BYTES):
     parts = urlsplit(url)
     if parts.scheme != "https" or parts.hostname != tmdb.TMDB_HOST:
         raise ValueError("TMDB only")
-    conn = http.client.HTTPSConnection(parts.hostname, timeout=timeout,
-                                       context=ssl.create_default_context())
+    # Public-only pinned DNS (link_egress.resolve_public), as the catalogue transport does.
+    conn = catalogue_https._PinnedHTTPS(parts.hostname, time.monotonic() + timeout, lambda: False)
     try:
         conn.request("GET", parts.path + "?" + parts.query, headers={"Accept": "application/json"})
         response = conn.getresponse()

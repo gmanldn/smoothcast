@@ -93,7 +93,7 @@ def _mp4(data: bytes) -> None:
             assert 0 <= result.offset and 8 <= result.size <= claimed - result.offset
 
 
-def _plan(boxes) -> None:
+def _check_plan(boxes) -> None:
     result = mp4_index.plan(boxes, 1 << 20)
     assert result.kind in {"faststart", "tail", "unusable"}
     if result.kind != "unusable":
@@ -243,7 +243,7 @@ def test_byte_parsers_hold_contract_under_mutation(kind, target, seed_kind):
 
 def test_plan_holds_contract_under_mutation():
     for boxes in _plan_inputs():
-        _plan(boxes)
+        _check_plan(boxes)
 
 
 def test_harness_controls_detect_violations():

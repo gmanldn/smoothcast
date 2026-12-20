@@ -4,7 +4,8 @@ from torrent_swarm_sim import Swarm, report, run
 
 
 def test_deterministic():
-    assert run(Swarm(), "dup") == run(Swarm(), "dup")
+    first, second = run(Swarm(), "dup"), run(Swarm(), "dup")
+    assert first == second
 
 
 def test_duplicate_critical_requests_remove_slow_peer_stalls():

@@ -46,6 +46,8 @@ XDG_ALLOWLIST = {
     "src/demo_mode.py": 2,
     # Demo sandbox: writes the isolated profile's XDG_* env for the child.
     "src/demo_session.py": 2,
+    # Launcher pins the core's resolved roots into the worker unit env (values come from paths.py).
+    "setup/cast_agent_service.py": 2,
     # Env scrub list naming the variables to clear in GUI tests (not a path).
     # Leftovers: bare XDG root (no cast-control suffix) for non-app locations.
     "src/portal_uploads.py": 1,  # held by another lease (#2819); migrate later

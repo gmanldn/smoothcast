@@ -62,7 +62,7 @@ CSS = r"""/* The tagline is a sibling of the unchanged wordmark/version group. I
 #appBar .brand .site-mark svg{width:51px;height:51px}
 @media(max-width:560px){:root:has(#appBar){--bar-h:76px}#appBar .brand .site-mark{width:57px;height:57px}#appBar .brand .site-mark svg{width:42px;height:42px}}
 /* Version and build name ride inside the update button, above its status. */
-#appBar #updateBtn[data-build]:not([data-build=""])::before{content:attr(data-build);display:block;font-size:.67rem;font-weight:500;opacity:.85;margin-bottom:2px}
+#appBar #updateBtn[data-build]:not([data-build=""])::before{content:attr(data-build);display:block;font-size:.7rem;font-weight:500;opacity:.85;margin-bottom:2px}
 """
 
 import portal_receiver_chip

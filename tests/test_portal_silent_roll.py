@@ -74,7 +74,7 @@ async function syncRemoteWakeLock(){}
 """
 
 
-def _run(checks):
+def _run_checked(checks):
     if not shutil.which("node"):
         pytest.skip("requires Node.js")
     source = portal_page_js.JS
@@ -83,7 +83,7 @@ def _run(checks):
 
 
 def test_unchanged_viewed_pane_rolls_silently_without_notice_or_splash():
-    _run(r"""
+    _run_checked(r"""
 blade="videoPanel";
 const data={build:"new",client_schema:1,pane_builds:{"*":"c1",audioPanel:"CHANGED",videoPanel:"v1"}};
 assert.equal(reloadForChangedBuild(data),true);
@@ -95,12 +95,12 @@ assert.equal(reloadForChangedBuild(data),true);assert.equal(reloads,1); // once
 
 
 def test_changed_viewed_pane_or_core_keeps_the_notice():
-    _run(r"""
+    _run_checked(r"""
 blade="audioPanel";
 assert.equal(reloadForChangedBuild({build:"new",client_schema:1,pane_builds:{"*":"c1",audioPanel:"CHANGED",videoPanel:"v1"}}),true);
 assert.equal(stalePage,true);assert.equal(flag,"sc_silent_roll=1");
 """)
-    _run(r"""
+    _run_checked(r"""
 blade="videoPanel";
 assert.equal(reloadForChangedBuild({build:"new",client_schema:1,pane_builds:{"*":"c2",audioPanel:"a1",videoPanel:"v1"}}),true);
 assert.equal(stalePage,true);assert.equal(flag,"sc_silent_roll=1");
@@ -108,7 +108,7 @@ assert.equal(stalePage,true);assert.equal(flag,"sc_silent_roll=1");
 
 
 def test_missing_or_partial_fingerprints_are_treated_as_changed():
-    _run(r"""
+    _run_checked(r"""
 blade="videoPanel";
 for(const bad of [undefined,null,{},{"*":"c1"},{"*":"c1",videoPanel:5}]){
   stalePage=false;flag=null;
@@ -119,7 +119,7 @@ for(const bad of [undefined,null,{},{"*":"c1"},{"*":"c1",videoPanel:5}]){
 
 
 def test_pane_without_its_own_fingerprint_follows_the_shared_page():
-    _run(r"""
+    _run_checked(r"""
 blade="peoplePanel";
 assert.equal(reloadForChangedBuild({build:"new",client_schema:1,pane_builds:{"*":"c1"}}),true);
 assert.equal(flag,"sc_silent_roll=1");assert.equal(stalePage,false);
@@ -127,7 +127,7 @@ assert.equal(flag,"sc_silent_roll=1");assert.equal(stalePage,false);
 
 
 def test_silent_roll_waits_for_uploads_and_drafts_without_a_notice():
-    _run(r"""
+    _run_checked(r"""
 blade="videoPanel";uploading=true;
 reloadForChangedBuild({build:"new",client_schema:1,pane_builds:{"*":"c1",videoPanel:"v1"}});
 assert.equal(reloads,0);assert.equal(stalePage,false);assert.equal(watches.length,1);
@@ -137,7 +137,7 @@ assert.equal(reloads,1);assert.equal(flag,"sc_silent_roll=1");
 
 
 def test_blocked_silent_roll_shows_a_reload_prompt_without_freezing_controls():
-    _run(r"""
+    _run_checked(r"""
 blade="audioPanel";
 // Audio pane markup unchanged (only scripts changed) while a cast is running.
 casting=true;
@@ -149,7 +149,7 @@ timers[0][0]();
 assert.equal(notice.hidden,false);assert.match(noticeLine.textContent,/out of date/);
 assert.equal(stalePage,false); // controls keep working while the prompt is up
 """)
-    _run(r"""
+    _run_checked(r"""
 blade="audioPanel";casting=true;
 reloadForChangedBuild({build:"new",client_schema:1,pane_builds:{"*":"c1",audioPanel:"a1"}});
 casting=false;watches[0]();assert.equal(reloads,1);
@@ -169,7 +169,7 @@ def test_boot_script_hides_the_splash_for_a_silent_roll_but_not_a_slow_load():
 def test_candidate_fingerprints_announced_ahead_decide_the_not_joined_splash():
     # Before the host flips, the old host may publish the staged build's
     # fingerprints. Not joined = no pane viewed, so only the shared page counts.
-    _run(r"""
+    _run_checked(r"""
 const ok={schema:1,panes:{"*":"c1",audioPanel:"CHANGED"}};
 assert.equal(aheadUnchanged({candidate_panes:ok}),true);
 for(const bad of [undefined,{},{candidate_panes:null},{candidate_panes:{schema:2,panes:{"*":"c1"}}},
@@ -214,7 +214,7 @@ def test_portal_registers_its_template_at_import():
 
 @pytest.mark.parametrize("changed", [False, True], ids=["silent-roll", "incompatible-build"])
 def test_retained_private_file_blocks_automatic_roll_until_closed(changed):
-    _run(("const changed=" + json.dumps(changed) + ";\n") + r"""
+    _run_checked(("const changed=" + json.dumps(changed) + ";\n") + r"""
 blade="videoPanel";
 const root=document.getElementById("openLocal"),video=document.getElementById("openLocalVideo");
 let source="blob:private-file";root.hidden=false;
@@ -239,7 +239,7 @@ watches[0]();assert.equal(reloads,1);assert.equal(flag,"sc_silent_roll=1");
 
 
 def test_only_retained_private_file_or_queued_playback_blocks_local_roll():
-    _run(r"""
+    _run_checked(r"""
 const root=document.getElementById("openLocal"),video=document.getElementById("openLocalVideo");
 let src="";video.getAttribute=()=>src;
 root.hidden=false;
