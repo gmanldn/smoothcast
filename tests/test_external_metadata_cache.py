@@ -491,3 +491,83 @@ def test_catalogue_flights_are_scoped_to_database_and_network_permission(tmp_pat
         finally:
             release.set()
         assert leader.result(5)["identity_id"] == "apple:movie:801"
+
+
+def test_sparse_updates_do_not_extend_individual_field_lifetime(tmp_path):
+    now = [NOW]
+    path = tmp_path / "external.sqlite3"
+    query = ("film", "Night Crossing", 2024, 0)
+    cache = MetadataCache(path, clock=lambda: now[0])
+    assert cache.put(query, _film(801, "Night Crossing", description="An alpine lantern.") |
+                     {"runtime": 5400, "provenance": {"runtime": "Wikidata", "description": "Apple"}})
+    now[0] += TTL - 10
+    assert cache.put(query, _film(801, "Night Crossing", description=None) |
+                     {"genres": []})
+    record = cache.get(query)
+    assert record["runtime"] == 5400
+    assert record["field_observed_at"]["runtime"] == NOW
+    assert record["field_observed_at"]["description"] == NOW
+    assert record["observed_at"] == now[0]
+    now[0] += 10
+    reopened = MetadataCache(path, clock=lambda: now[0])
+    for record in (reopened.get(query), reopened.get_identity("apple:movie:801")):
+        assert record["runtime"] is None
+        assert record["description"] is None
+        assert record["genres"] == []
+        assert "runtime" not in record["provenance"]
+        assert "runtime" not in record["field_observed_at"]
+        assert record["refresh_required"] is True
+    assert reopened.search("alpine lantern") == []
+    assert reopened.search("night")[0]["runtime"] is None
+    assert reopened.put(query, _film(801, "Night Crossing", description=None) |
+                        {"runtime": 5500, "genres": []})
+    result = reopened.get(query)
+    assert result["runtime"] == 5500
+    assert result["field_observed_at"]["runtime"] == now[0]
+    assert result["description"] is None
+
+
+def test_legacy_field_timestamps_default_to_original_observation(tmp_path):
+    now = [NOW]
+    path = tmp_path / "external.sqlite3"
+    query = ("film", "Night Crossing", 2024, 0)
+    cache = MetadataCache(path, clock=lambda: now[0])
+    assert cache.put(query, _film(801, "Night Crossing") | {"runtime": 5400})
+    with sqlite3.connect(path) as db:
+        raw, = db.execute("SELECT metadata FROM external_metadata_v2").fetchone()
+        payload = json.loads(raw)
+        payload.pop("field_observed_at")
+        db.execute("UPDATE external_metadata_v2 SET metadata=?", (json.dumps(payload),))
+    now[0] += TTL - 1
+    assert cache.put(query, _film(801, "Night Crossing", description=None))
+    assert cache.get(query)["field_observed_at"]["runtime"] == NOW
+    now[0] += 1
+    assert cache.get(query)["runtime"] is None
+
+
+def test_provider_cannot_supply_internal_field_timestamps(tmp_path):
+    cache = MetadataCache(tmp_path / "external.sqlite3", clock=lambda: NOW)
+    query = ("film", "Night Crossing", 2024, 0)
+    assert cache.put(query, _film(801, "Night Crossing") |
+                     {"runtime": 5400, "field_observed_at": {"runtime": NOW + TTL}})
+    assert cache.get(query)["field_observed_at"]["runtime"] == NOW
+
+
+def test_malformed_stored_field_timestamp_fails_closed(tmp_path):
+    path = tmp_path / "external.sqlite3"
+    cache = MetadataCache(path, clock=lambda: NOW)
+    query = ("film", "Night Crossing", 2024, 0)
+    assert cache.put(query, _film(801, "Night Crossing") | {"runtime": 5400})
+    with sqlite3.connect(path) as db:
+        raw, = db.execute("SELECT metadata FROM external_metadata_v2").fetchone()
+        payload = json.loads(raw)
+        payload["field_observed_at"]["runtime"] = NOW + 1
+        db.execute("UPDATE external_metadata_v2 SET metadata=?", (json.dumps(payload),))
+    result = cache.get(query)
+    assert result["runtime"] is None
+    assert result["refresh_required"] is True
+
+    with sqlite3.connect(path) as db:
+        payload["field_observed_at"]["runtime"] = -(10 ** 400)
+        db.execute("UPDATE external_metadata_v2 SET metadata=?", (json.dumps(payload),))
+    assert cache.get(query)["runtime"] is None
