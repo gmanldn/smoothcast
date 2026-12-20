@@ -15,7 +15,7 @@ from __future__ import annotations
 import difflib
 from html.parser import HTMLParser
 import re
-from urllib.parse import urlencode
+from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
 
 from external_identity import _EPISODE_MARKER
 
@@ -89,6 +89,52 @@ def canonical_identity(record):
                 return f"tvmaze:episode:{provider_id}:s{season:02d}e{episode:03d}"
     imdb_id = _imdb(record.get("imdb_id"))
     return f"imdb:title:{imdb_id}" if imdb_id else None
+
+
+
+def catalogue_page(identity, value):
+    """Return an identity-checked public catalogue page, never a media URL.
+
+    Strip affiliate/tracking parameters; preserve only a song selector on an
+    album page. Do not follow redirects, infer availability or fetch the URL.
+    """
+    if (not isinstance(identity, str) or not isinstance(value, str)
+            or not 0 < len(value) <= 1024 or not value.isascii()
+            or any(ord(c) <= 32 or ord(c) >= 127 for c in value)):
+        return None
+    match = re.fullmatch(r"(apple:(?:movie|song|ebook)|tvmaze:show):([1-9][0-9]{0,15})", identity)
+    if not match:
+        return None
+    kind, ident = match.groups()
+    if int(ident) > 2**53 - 1:
+        return None
+    try:
+        parts = urlsplit(value)
+        if parts.scheme != "https":
+            return None
+        host = parts.netloc
+        if kind == "tvmaze:show":
+            if host == "www.tvmaze.com" and re.fullmatch(
+                    rf"/shows/{ident}(?:/[A-Za-z0-9_-]+)?/?", parts.path):
+                return urlunsplit(("https", host, parts.path, "", ""))
+            return None
+        allowed = {"apple:movie": ("itunes.apple.com",),
+                   "apple:song": ("music.apple.com", "itunes.apple.com"),
+                   "apple:ebook": ("books.apple.com", "itunes.apple.com")}
+        if host not in allowed[kind]:
+            return None
+        route = {"apple:movie": "movie", "apple:song": "song",
+                 "apple:ebook": "book"}[kind]
+        params = parse_qs(parts.query, keep_blank_values=True, max_num_fields=32)
+        if re.fullmatch(rf"/[a-z]{{2}}/{route}(?:/[A-Za-z0-9_-]+)?/id{ident}/?", parts.path):
+            if "i" not in params:
+                return urlunsplit(("https", host, parts.path, "", ""))
+        if (kind == "apple:song" and params.get("i") == [ident]
+                and re.fullmatch(r"/[a-z]{2}/album(?:/[A-Za-z0-9_-]+)?/id[1-9][0-9]{0,15}/?", parts.path)):
+            return urlunsplit(("https", host, parts.path, urlencode({"i": ident}), ""))
+    except ValueError:
+        return None
+    return None
 
 
 def _normal(value) -> str:
@@ -197,6 +243,8 @@ def _films(name, year, fetch, cancelled, *, distinct=False) -> list[tuple[float,
                      "provider": "Apple", "provider_id": provider_id,
                      "description": _summary(row.get("longDescription") or row.get("shortDescription")),
                      "genres": _genres(row.get("genres") or row.get("primaryGenreName"))}
+            if distinct:
+                entry["catalogue_url"] = catalogue_page(canonical_identity(entry), row.get("trackViewUrl"))
             entry["artwork"] = (row.get("artworkUrl600") or row.get("artworkUrl512")
                                 or row.get("artworkUrl100"))
             if not isinstance(entry["artwork"], str):
@@ -219,7 +267,7 @@ def _films(name, year, fetch, cancelled, *, distinct=False) -> list[tuple[float,
     return list(found.values())
 
 
-def _shows(name, year, season, episode, fetch, cancelled) -> list[tuple[float, dict]]:
+def _shows(name, year, season, episode, fetch, cancelled, *, find_links=False) -> list[tuple[float, dict]]:
     wanted, out = _normal(name), []
     rows = _get(fetch, "https://api.tvmaze.com/search/shows?" + urlencode({"q": name}))
     for order, row in enumerate(rows[:10] if isinstance(rows, list) else ()):
@@ -242,6 +290,9 @@ def _shows(name, year, season, episode, fetch, cancelled) -> list[tuple[float, d
             "provider": "TVmaze", "provider_id": ident, "imdb_id": _imdb(externals.get("imdb")),
             "description": _summary(show.get("summary")), "genres": _genres(show.get("genres")),
             "query": None, "artwork": art if isinstance(art, str) else None}))
+        if find_links:
+            entry = out[-1][1]
+            entry["catalogue_url"] = catalogue_page(canonical_identity(entry), show.get("url"))
     if season is None or episode is None:
         return out
     out.sort(key=lambda pair: -pair[0])
@@ -526,6 +577,7 @@ def _find_store_titles(name, kind, fetch, cancelled):
                 and re.fullmatch(r"(?:18|19|20|21)\d{2}", released[:4]) else None)
         entry = {"kind": kind, "title": title, "year": year, "provider": "Apple",
                  "provider_id": ident, "artist" if kind == "music" else "author": creator}
+        entry["catalogue_url"] = catalogue_page(canonical_identity(entry), row.get("trackViewUrl"))
         if kind == "music":
             entry["runtime"] = _seconds(row.get("trackTimeMillis"), 0.001)
         out.append(entry)
@@ -541,7 +593,7 @@ def find_title_candidates(name, kind, fetch, cancelled=lambda: False):
     if kind == "film":
         rows = [entry for _, entry in _films(title, year, fetch, cancelled, distinct=True)]
     elif kind == "show":
-        rows = [entry for _, entry in _shows(title, year, season, episode, fetch, cancelled)]
+        rows = [entry for _, entry in _shows(title, year, season, episode, fetch, cancelled, find_links=True)]
     elif kind in ("music", "book"):
         rows = _find_store_titles(title, kind, fetch, cancelled)
     else:

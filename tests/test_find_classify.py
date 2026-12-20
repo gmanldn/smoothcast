@@ -198,14 +198,18 @@ class Element {
   setAttribute(){}
   append(...items){this.children.push(...items)}
   replaceChildren(...items){this.children=items}
-  querySelectorAll(){return this.children.filter(e=>e.tag==="details"&&e.dataset.kind)}
+  querySelectorAll(selector){
+    const key=selector.includes("data-work-id")?"workId":"kind",found=[];
+    function walk(node){for(const e of node.children){if(e.tag==="details"&&e.dataset[key])found.push(e);walk(e)}}
+    walk(this);return found;
+  }
 }
 const document={createElement:tag=>new Element(tag)},out={before(){}};
 let workBox=null,kindFilter="";
 """
     scenario = r"""
 const entries=[
-  {kind:"film",title:"Example",year:2012,match_rank:2},
+  {kind:"film",title:"Example",year:2012,match_rank:2,identity_id:"apple:movie:123",catalogue_url:"https://itunes.apple.com/gb/movie/example/id123"},
   {kind:"show",title:"Example",year:1961},
   {kind:"music",title:"Example theme",artist:"Artist"},
   {kind:"book",title:"Example companion"},
@@ -215,11 +219,20 @@ showWorks(entries);
 assert.equal(workBox.children.length,4);
 assert.deepEqual(workBox.children.map(x=>x.dataset.kind),["film","show","music","book"]);
 assert.equal(workBox.children[0].children[1].children.length,1);
-assert.equal(workBox.children[0].children[1].children[0].children[0].textContent,"Example (2012)");
-assert.ok(workBox.children[2].children[1].children[0].children[1].textContent.includes("Artist"));
+const film=workBox.children[0].children[1].children[0].children[0];
+assert.equal(film.children[0].children[0].textContent,"Example (2012)");
+assert.equal(film.children[2].href,"https://itunes.apple.com/gb/movie/example/id123");
+assert.equal(film.children[2].rel,"noopener noreferrer");
+assert.ok(workBox.children[2].children[1].children[0].children[0].children[0].children[0].textContent.includes("Artist"));
+film.open=true;
 workBox.children[0].open=false;
 showWorks(entries);
 assert.equal(workBox.children[0].open,false);
+assert.equal(workBox.children[0].children[1].children[0].children[0].open,true);
+assert.equal(workCataloguePage({identity_id:"apple:movie:123",catalogue_url:"https://itunes.apple.com/gb/movie/example/id124"}),"");
+assert.equal(workCataloguePage({identity_id:"apple:song:123",catalogue_url:"https://music.apple.com/gb/album/example/id4?i=123"}),"https://music.apple.com/gb/album/example/id4?i=123");
+assert.equal(workCataloguePage({identity_id:"apple:song:123",catalogue_url:"https://music.apple.com/gb/album/example/id4?i=123&next=https://example.invalid"}),"");
+assert.equal(workCataloguePage({identity_id:"apple:movie:123",catalogue_url:"https://itunes.apple.com.evil/gb/movie/example/id123"}),"");
 kindFilter="music";applyWorkKind();
 assert.deepEqual(workBox.children.filter(x=>!x.hidden).map(x=>x.dataset.kind),["music"]);
 showWorks([]);
@@ -292,3 +305,58 @@ def test_live_movie_candidates_preserve_same_year_catalogue_ids():
     assert all(not r.get("ambiguous") for r in rows)
     legacy = external_identify._films("Example", None, fetch, lambda: False)
     assert len(legacy) == 1 and legacy[0][1]["ambiguous"]
+
+
+@pytest.mark.parametrize("identity,url,expected", [
+    ("apple:movie:123", "https://itunes.apple.com/gb/movie/example/id123?uo=4&at=affiliate",
+     "https://itunes.apple.com/gb/movie/example/id123"),
+    ("apple:song:123", "https://music.apple.com/gb/album/example/id44?i=123&at=affiliate",
+     "https://music.apple.com/gb/album/example/id44?i=123"),
+    ("apple:ebook:123", "https://books.apple.com/gb/book/example/id123#details",
+     "https://books.apple.com/gb/book/example/id123"),
+    ("tvmaze:show:123", "https://www.tvmaze.com/shows/123/example",
+     "https://www.tvmaze.com/shows/123/example"),
+    ("apple:movie:123", "https://itunes.apple.com/gb/movie/example/id124", None),
+    ("apple:movie:123", "https://itunes.apple.com.evil/gb/movie/example/id123", None),
+    ("apple:movie:123", "https://itunes.apple.com@evil/gb/movie/example/id123", None),
+    ("apple:movie:123", "http://itunes.apple.com/gb/movie/example/id123", None),
+    ("apple:song:123", "https://music.apple.com/gb/album/example/id44?i=123&i=124", None),
+    ("apple:song:123", "https://music.apple.com/gb/album/example/id44?i=124", None),
+    ("apple:movie:123", "https://itunes.apple.com/gb/movie/../id123", None),
+    ("apple:movie:9007199254740992", "https://itunes.apple.com/gb/movie/id9007199254740992", None),
+    ("tvmaze:episode:123:s01e001", "https://www.tvmaze.com/shows/123/example", None),
+])
+def test_catalogue_page_requires_matching_reviewed_identity(identity, url, expected):
+    from external_identify import catalogue_page
+
+    assert catalogue_page(identity, url) == expected
+
+
+def test_catalogue_link_survives_live_film_projection_without_changing_legacy():
+    from external_identify import find_title_candidates, _films
+    from find_classify import matching_works
+
+    def fetch(url):
+        return {"results": [
+            {"kind": "feature-movie", "trackName": "Example", "releaseDate": "2012-01-01",
+             "trackId": 123, "trackViewUrl": "https://itunes.apple.com/gb/movie/example/id123?uo=4"},
+            {"kind": "feature-movie", "trackName": "Example", "releaseDate": "2012-01-01",
+             "trackId": 456, "trackViewUrl": "https://itunes.apple.com/gb/movie/example/id123"},
+        ]}
+
+    candidates = find_title_candidates("Example", "film", fetch)
+    works = matching_works("Example", candidates)
+    assert works[0]["catalogue_url"] == "https://itunes.apple.com/gb/movie/example/id123"
+    assert "catalogue_url" not in works[1]
+    assert "catalogue_url" not in _films("Example", None, fetch, lambda: False)[0][1]
+
+
+def test_duplicate_identity_only_adds_matching_catalogue_link():
+    from find_classify import matching_works
+
+    film = {"kind": "film", "title": "Example", "provider": "Apple", "provider_id": 123}
+    works = matching_works("Example", [film,
+        {**film, "catalogue_url": "https://itunes.apple.com/gb/movie/example/id124"},
+        {**film, "catalogue_url": "https://itunes.apple.com/gb/movie/example/id123"}])
+    assert len(works) == 1
+    assert works[0]["catalogue_url"].endswith("/id123")
