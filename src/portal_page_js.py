@@ -4026,6 +4026,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       workBox.setAttribute("aria-label","Recognised media");out.before(workBox);
     }
     const previous=new Map([...workBox.querySelectorAll("details[data-kind]")].map(group=>[group.dataset.kind,group.open]));
+    const previousWorks=new Map([...workBox.querySelectorAll("details[data-work-id]")].map(row=>[row.dataset.workId,row.open]));
     const categories=[["film","Movies"],["show","TV"],["music","Music"],["book","Books"]];
     const sections=[];
     for(const [kind,label] of categories){
@@ -4043,6 +4044,9 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
         meta.textContent=[typeof work.artist==="string"?work.artist:typeof work.author==="string"?work.author:"",work.match_rank===2?"Exact title":"Title match","Catalogue metadata · file availability not established"].filter(Boolean).join(" · ");
         const details=document.createElement("details"),summary=document.createElement("summary");
         details.className="find-work-details";
+        if(typeof work.identity_id==="string"&&work.identity_id.length<=80){
+          details.dataset.workId=work.identity_id;details.open=previousWorks.get(work.identity_id)===true;
+        }
         const creator=typeof work.artist==="string"?work.artist:typeof work.author==="string"?work.author:"";
         if(creator)title.textContent+=" · "+creator;
         summary.append(title);details.append(summary,meta);
@@ -4061,6 +4065,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
   }
   function workCataloguePage(work){
     if(!work||typeof work.identity_id!=="string"||typeof work.catalogue_url!=="string"||work.catalogue_url.length>1024)return "";
+    if(/[^\x21-\x7e]/.test(work.identity_id)||/[^\x21-\x7e]/.test(work.catalogue_url))return "";
     const match=/^(apple:(?:movie|song|ebook)|tvmaze:show):([1-9][0-9]{0,15})$/.exec(work.identity_id);
     if(!match||Number(match[2])>Number.MAX_SAFE_INTEGER)return "";
     const [,kind,id]=match,page=work.catalogue_url;
