@@ -3889,9 +3889,10 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
   const rows=new Map(),groupItems=new Map();let shownQuery="",shownSession="",searchNote="";
   const seasonItems=new Map(),seasonOpen={};  // #8070 season sections; declared with the other row maps
   let kindOverride="",kindSession="",kindBox=null,kindChip=null,kindMenu=null;
+  let workBox=null;
   function closeKindMenu(refocus){if(!kindMenu||!kindChip)return;kindMenu.hidden=true;kindChip.setAttribute("aria-expanded","false");if(refocus)kindChip.focus()}
   function syncKindSession(session){if(kindSession!==session){kindSession=session;kindOverride="";if(kindBox)kindBox.hidden=true;closeKindMenu(false)}}
-  function forget(){rows.clear();groupItems.clear();seasonItems.clear();shownQuery="";shownSession="";staleNote="";searchNote="";out.replaceChildren();if(kindBox)kindBox.hidden=true;closeKindMenu(false)}
+  function forget(){rows.clear();groupItems.clear();seasonItems.clear();shownQuery="";shownSession="";staleNote="";searchNote="";out.replaceChildren();if(workBox){workBox.replaceChildren();workBox.hidden=true}if(kindBox)kindBox.hidden=true;closeKindMenu(false)}
   function invalidate(event){
     syncKindSession(csrf);
     generation++;pending=null;searchNote="";
@@ -3929,6 +3930,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
   const groupOpen={};
   let kindFilter="",lastStatus="",staleNote="";
   function applyKind(){
+    applyWorkKind();
     let shown=0;
     for(const group of out.querySelectorAll(".find-group")){
       group.hidden=Boolean(kindFilter)&&group.dataset.kind!==kindFilter;
@@ -3989,6 +3991,46 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     const year=Number.isInteger(work.year)&&work.year>=1800&&work.year<=2199?" ("+work.year+")":"";
     const runtime=Number.isFinite(work.runtime)&&work.runtime>0&&work.runtime<=604800?" · "+Math.round(work.runtime/60)+" min (catalogue estimate)":"";
     return "Identified work: "+work.title+year+" · "+kindNames[work.kind]+runtime+". ";
+  }
+  // Metadata works are independent of acquisition rows. A work has no
+  // queue action until an authorised variant has been bound to its identity.
+  function showWorks(works){
+    if(!Array.isArray(works)||!works.length){if(workBox){workBox.replaceChildren();workBox.hidden=true}return}
+    if(!workBox){
+      if(typeof out.before!=="function")return;
+      workBox=document.createElement("div");workBox.className="find-work-catalogue";
+      workBox.setAttribute("aria-label","Recognised media");out.before(workBox);
+    }
+    const previous=new Map([...workBox.querySelectorAll("details[data-kind]")].map(group=>[group.dataset.kind,group.open]));
+    const categories=[["film","Movies"],["show","TV"],["music","Music"],["book","Books"]];
+    const sections=[];
+    for(const [kind,label] of categories){
+      const entries=works.slice(0,80).filter(w=>w&&w.kind===kind&&typeof w.title==="string"&&w.title.trim()&&w.title.length<=200).slice(0,20);
+      if(!entries.length)continue;
+      const group=document.createElement("details"),head=document.createElement("summary"),list=document.createElement("ul");
+      group.className="find-work-group";group.dataset.kind=kind;group.open=previous.get(kind)??true;
+      head.className="find-group-head";head.textContent=label+" · recognised works ("+entries.length+")";
+      list.className="find-list";list.setAttribute("aria-label",label+" recognised works");
+      for(const work of entries){
+        const item=document.createElement("li"),title=document.createElement("strong"),meta=document.createElement("div");
+        item.className="queue-item";meta.className="muted";
+        const year=Number.isInteger(work.year)&&work.year>=1800&&work.year<=2199?" ("+work.year+")":"";
+        title.textContent=work.title+year;
+        meta.textContent=[typeof work.artist==="string"?work.artist:"",work.match_rank===2?"Exact title":"Title match","Catalogue metadata · file availability not established"].filter(Boolean).join(" · ");
+        item.append(title,meta);list.append(item);
+      }
+      group.append(head,list);sections.push(group);
+    }
+    workBox.replaceChildren(...sections);applyWorkKind();
+  }
+  function applyWorkKind(){
+    if(!workBox)return;
+    let shown=false;
+    for(const group of workBox.querySelectorAll("details[data-kind]")){
+      group.hidden=Boolean(kindFilter)&&group.dataset.kind!==kindFilter;
+      shown=shown||!group.hidden;
+    }
+    workBox.hidden=!shown;
   }
   function catalogueId(result){
     if(result.source==="Internet Archive"||(result.provider==="archive"&&result.source==="Cached archive"))return "archive";
@@ -4139,6 +4181,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       if(job.q!==shownQuery||job.session!==shownSession)forget();
       shownQuery=job.q;shownSession=job.session;
       showKind(response.classification);
+      showWorks(response.works);
       void showWatch(response,job,current);
       const groups={book:[],film:[],music:[],show:[],other:[],related:[]},seen=new Set();
       for(const result of results){

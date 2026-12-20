@@ -11,7 +11,7 @@ import time
 
 import external_identify
 
-LIMIT = 8
+LIMIT = 50
 
 
 def cache_lookup(get_path, *, factory=None):
@@ -32,7 +32,7 @@ def cache_lookup(get_path, *, factory=None):
                     state["path"], state["cache"] = path, make(path)
                 cache = state["cache"]
             records = cache.search(name, limit=LIMIT)
-            return [{key: r.get(key) for key in ("kind", "title", "year", "runtime")}
+            return [{key: r.get(key) for key in ("kind", "title", "year", "runtime", "artist")}
                     for r in records if isinstance(r, dict)]
         except Exception:  # noqa: BLE001 - a bad cache must only mean "unknown"
             return []
@@ -49,8 +49,8 @@ LIVE_SECONDS = 6.0
 _KINDS = frozenset(("series", "episode", "programme", "film", "music", "book"))
 
 
-def with_live_fallback(cached, live, cancelled):
-    """Use exact cached identities first; a fuzzy hit is not a cache hit.
+def with_live_fallback(cached, live, cancelled, *, broad=False):
+    """Exact classification uses cached identities first; broad Find also searches live.
 
     The live callback is metadata-only and uses a reviewed, bounded transport.
     Do not substitute a related torrent title for a work identity.
@@ -61,12 +61,15 @@ def with_live_fallback(cached, live, cancelled):
         rows = cached(name) if callable(cached) else []
         wanted = external_identify._normal(name)
         exact = [row for row in rows if isinstance(row, dict)
-                 and row.get("kind") in _KINDS
+                 and isinstance(row.get("kind"), str) and row["kind"] in _KINDS
                  and external_identify._normal(row.get("title")) == wanted] if isinstance(rows, list) else []
-        if exact or not callable(live) or cancelled():
-            return exact
-        if not _LIVE_SLOTS.acquire(blocking=False):
+        retained = rows[:LIMIT] if broad and isinstance(rows, list) else exact
+        if cancelled():
             return []
+        if (exact and not broad) or not callable(live):
+            return retained
+        if not _LIVE_SLOTS.acquire(blocking=False):
+            return retained
         try:
             deadline = time.monotonic() + LIVE_SECONDS
 
@@ -74,9 +77,13 @@ def with_live_fallback(cached, live, cancelled):
                 return cancelled() or time.monotonic() >= deadline
 
             found = live(name, stopped, deadline)
-            return found if isinstance(found, list) and not stopped() else []
+            if cancelled():
+                return []
+            if isinstance(found, list) and not stopped():
+                return [*found[:LIMIT], *retained] if broad else found
+            return retained if broad else []
         except (OSError, ValueError, TypeError, KeyError, TimeoutError):
-            return []
+            return retained if broad and not cancelled() else []
         finally:
             _LIVE_SLOTS.release()
     return lookup
