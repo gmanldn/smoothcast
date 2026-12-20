@@ -126,10 +126,16 @@ _ROOM_GLOW = {"dark": "#6FE08F", "light": "#1F9A4F"}
 # The splash remains cinematic in both schemes. Rebrand these semantic roles
 # independently of user accent and ordinary pane-title glow.
 _CINEMATIC.update(scene_wordmark=_ROOM_GLOW["dark"], scene_wordmark_halo=DARK["entry_outline"])
-_ENTRY_ACTION = {"entry_fill": "#B4DE9C", "entry_fill_end": "#93C985",
-                 "entry_text": "#102128"}
+# Signature Sweep / Electric Glass (owner approval #8595). The brighter
+# blue endpoint preserves the existing 7:1 contrast requirement.
+_ENTRY_ACTION = {"entry_fill": "#24E3ED", "entry_fill_end": "#50ADFF",
+                 "entry_text": "#071B2D", "button_glass_from": "#102D49",
+                 "button_glass_to": "#153F66", "button_glass_text": "#FFFFFF",
+                 "button_glow": "#2685F3", "button_disabled": "#40566B",
+                 "button_disabled_text": "#F4F7FB"}
 for _palette in (DARK, LIGHT):
     _palette.update(_ENTRY_ACTION)
+    _palette["button_focus"] = "#67DFFF" if _palette is DARK else "#1469BC"
     _palette["room_glow"] = _ROOM_GLOW["dark" if _palette is DARK else "light"]
     _palette.update(_CINEMATIC)
     _palette.update(_MASTHEAD)
@@ -176,6 +182,10 @@ FORCED = {
     "brand_mark_edge": "ButtonBorder", "brand_mark_glow": "Canvas",
     "entry_fill": "ButtonFace", "entry_fill_end": "ButtonFace",
     "entry_text": "ButtonText", "entry_outline": "ButtonBorder",
+    "button_glass_from": "ButtonFace", "button_glass_to": "ButtonFace",
+    "button_glass_text": "ButtonText", "button_glow": "Canvas",
+    "button_disabled": "ButtonFace", "button_disabled_text": "GrayText",
+    "button_focus": "Highlight",
 }
 
 
@@ -191,7 +201,7 @@ _TOKEN_GROUPS = {
     "status": ("danger", "warn", "ok", "info", "accent", "vote_on"),
     "effect": ("scrim", "shadow", "room_glow", "boot_glow_from", "boot_glow_to",
                "brand_mark_from", "brand_mark_to", "brand_mark_edge", "brand_mark_glow"),
-    "entry": ("entry_fill", "entry_fill_end", "entry_text"),
+    "entry": tuple(_ENTRY_ACTION) + ("button_focus",),
     "scene": tuple(_CINEMATIC),
 }
 

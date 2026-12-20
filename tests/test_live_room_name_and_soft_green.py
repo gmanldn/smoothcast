@@ -1,4 +1,4 @@
-"""Live room name glows instead of sitting in a box; entry green is softer; update rollover stays quiet."""
+"""Live room name glows instead of sitting in a box; entry actions use Signature Sweep; update rollover stays quiet."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -62,21 +62,27 @@ def test_room_glow_token_is_green_and_served(scheme):
 
 
 def test_entry_green_is_softer_but_still_green_and_readable():
-    old = ("#CFF9A8", "#A7E991")
-    for fill, was in zip((dt.DARK["entry_fill"], dt.DARK["entry_fill_end"]), old):
-        def lum(c):
-            return sum(int(c[i:i + 2], 16) for i in (1, 3, 5))
-        assert lum(fill) < lum(was)
-        r, g, b = (int(fill[i:i + 2], 16) for i in (1, 3, 5))
-        assert g > r and g > b
-        assert dt.contrast_ratio(dt.DARK["entry_text"], fill) >= 7
+    """Stable historical test ID; owner-approved #8595 replaces green with blue.
+
+    Preserve the readability and cross-scheme contract; pin the new identity.
+    """
+    assert (dt.DARK["entry_fill"], dt.DARK["entry_fill_end"]) == ("#24E3ED", "#50ADFF")
+    for scheme in dt.SCHEMES.values():
+        for fill in (scheme["entry_fill"], scheme["entry_fill_end"]):
+            r, g, b = (int(fill[i:i + 2], 16) for i in (1, 3, 5))
+            assert b > r and b > g
+            assert dt.contrast_ratio(scheme["entry_text"], fill) >= 7
     assert dt.LIGHT["entry_fill"] == dt.DARK["entry_fill"]
 
 
 def test_entry_action_background_is_soft_and_translucent():
-    assert "color-mix(in srgb,var(--entry-fill) 74%,transparent)" in finish.CSS
-    assert "color-mix(in srgb,var(--entry-fill-end) 74%,transparent)" in finish.CSS
-    assert "background:var(--entry-fill);box-shadow:none" in finish.CSS  # solid in high contrast
+    """Stable historical test ID; #8595 explicitly replaces translucency."""
+    assert "color-mix(in srgb,var(--entry-fill) 74%,transparent)" not in finish.CSS
+    assert "color-mix(in srgb,var(--entry-fill-end) 74%,transparent)" not in finish.CSS
+    assert "linear-gradient(135deg,var(--entry-fill),var(--entry-fill-end))" in finish.CSS
+    assert "background:var(--entry-fill);box-shadow:none" in finish.CSS
+    assert "var(--button-disabled)" in finish.CSS
+    assert "var(--button-focus)" in finish.CSS
 
 
 def test_rollover_snapshot_survives_failed_poll_and_window_is_long():
@@ -113,13 +119,13 @@ window.scUpdateSnapshot=null;assert.equal(updateRolloverExpected(),false);
 
 @pytest.mark.parametrize("scheme", ["dark", "light"])
 def test_soft_green_composited_text_stays_legible(scheme):
+    """Stable historical test ID; sample the new opaque gradient at 101 points."""
     colors = dt.SCHEMES[scheme]
-    for fill in ("entry_fill", "entry_fill_end"):
-        for surface in ("bg", "card", "input"):
-            composite = "#" + "".join(
-                f"{round(.74 * int(colors[fill][i:i+2], 16) + .26 * int(colors[surface][i:i+2], 16)):02x}"
-                for i in (1, 3, 5))
-            assert dt.contrast_ratio(colors["entry_text"], composite) >= 4.5
+    for fraction in range(101):
+        composite = "#" + "".join(
+            f"{round((1 - fraction / 100) * int(colors['entry_fill'][i:i+2], 16) + fraction / 100 * int(colors['entry_fill_end'][i:i+2], 16)):02x}"
+            for i in (1, 3, 5))
+        assert dt.contrast_ratio(colors["entry_text"], composite) >= 7
 
 
 def test_static_heading_focus_does_not_draw_a_box_but_rename_focus_does():

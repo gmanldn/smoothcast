@@ -11,6 +11,8 @@ import re
 from html import escape
 
 RADIUS = {"sm": 10, "md": 14, "lg": 22, "pill": 999}
+# Action radius is explicit, without changing legacy GTK geometry snapping.
+BUTTON_RADIUS = 12
 SPACING = {"xs": 4, "sm": 8, "md": 12, "lg": 16, "xl": 22}
 TYPE = {"body": "16px", "caption": ".9em", "eyebrow": ".8em", "hero": "1.65rem"}
 FONT_FAMILY = 'system-ui,-apple-system,"Segoe UI Variable Text","Segoe UI",sans-serif'
@@ -121,6 +123,7 @@ def web_css() -> str:
               *( (f"--sc-type-{name}", value) for name, value in TYPE.items()),
               *( (f"--sc-color-{name}", f"var({value['web']})")
                  for name, value in COLOR.items()),
+              ("--sc-radius-button", f"{BUTTON_RADIUS}px"),
               ("--sc-font-family", FONT_FAMILY)]
     return ":root{" + "".join(f"{name}:{value};" for name, value in values) + "}"
 

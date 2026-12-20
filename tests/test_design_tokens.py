@@ -59,7 +59,7 @@ def test_served_page_follows_light_dark_and_contrast_preferences():
     # against declarations only; issue references such as /* #5490 */ are not colours.
     declarations = re.sub(r"/\*.*?\*/", "", rest, flags=re.DOTALL)
     assert re.findall(r"#[0-9a-fA-F]{3,8}\b", declarations) == [], "hard-coded colour outside the token block"
-    assert "button.secondary{background:var(--secondary);color:var(--on-secondary)}" in style
+    assert "button.secondary{background:linear-gradient(135deg,var(--button-glass-from),var(--button-glass-to));color:var(--button-glass-text)" in style
 
 
 def test_forced_colors_maps_every_surface_to_system_colours():
@@ -172,3 +172,20 @@ def test_token_registry_classifies_every_palette_token_once():
         assert meta["group"] and meta["label"]
     assert registry["accent"]["scope"] == "user-accent"
     assert registry["muted"]["high_contrast"] == "text"
+
+
+@pytest.mark.parametrize("scheme", ["dark", "light"])
+def test_signature_sweep_and_electric_glass_button_contrast(scheme):
+    c = dt.SCHEMES[scheme]
+    assert c["entry_fill"] == "#24E3ED" and c["entry_fill_end"] == "#50ADFF"
+    assert c["entry_text"] == "#071B2D"
+    assert c["button_glass_from"] == "#102D49" and c["button_glass_to"] == "#153F66"
+    for endpoint in ("button_glass_from", "button_glass_to"):
+        assert dt.contrast_ratio(c["button_glass_text"], c[endpoint]) >= 7
+    assert dt.contrast_ratio(c["button_disabled_text"], c["button_disabled"]) >= 4.5
+    for surface in ("bg", "card", "input"):
+        assert dt.contrast_ratio(c["button_focus"], c[surface]) >= 3
+    assert dt.FORCED["button_focus"] == "Highlight"
+    assert dt.FORCED["button_disabled_text"] == "GrayText"
+    assert dt.FORCED["button_glass_from"] == dt.FORCED["button_glass_to"] == "ButtonFace"
+    assert dt.FORCED["button_glass_text"] == "ButtonText"
