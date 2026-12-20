@@ -305,7 +305,8 @@ assert.equal(coverageNote({metadata_coverage:{film:"searched",show:"searched",
   music:"searched",book:"searched"}}),"");
 const note=coverageNote({metadata_coverage:{film:"searched",show:"partial",
   music:"unavailable",book:"not_searched"},unavailable_sources:["archive"]});
-assert.ok(note.includes("Live metadata not checked: Music, Books"));
+assert.ok(note.includes("Live metadata unavailable: Music"));
+assert.ok(note.includes("Live metadata not checked: Books"));
 assert.ok(note.includes("Partial live metadata: TV"));
 assert.ok(note.includes("Internet Archive unavailable"));
 assert.ok(!note.includes("Movies"));
