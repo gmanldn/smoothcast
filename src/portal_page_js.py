@@ -4002,6 +4002,9 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       :provider==="webtorrent"?"https://webtorrent.io/free-torrents":"";
     anchor.href=url;anchor.hidden=!url;
   }
+  function boundedMagnetRows(response){
+    return Array.isArray(response.results)?response.results.slice(0,magnetResultLimit):[];
+  }
   function retainUnavailableRows(rows,seen,groups,response){
     const unavailable=Array.isArray(response.unavailable_sources)?response.unavailable_sources:[];
     let retained=0;
@@ -4128,7 +4131,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       if(!current())return;
       const seedRank=r=>Number.isSafeInteger(r.seeders)&&r.seeders>=0&&r.seeders_observed_at?r.seeders:-1;
       const ranks=response.title_matches&&typeof response.title_matches==="object"?response.title_matches:{};
-      const results=(Array.isArray(response.results)?response.results.slice(0,magnetResultLimit):[]).map((r,i)=>{
+      const results=boundedMagnetRows(response).map((r,i)=>{
         const rank=r&&Object.prototype.hasOwnProperty.call(ranks,r.id)?ranks[r.id]:null;
         return [r&&[0,1,2].includes(rank)?{...r,title_match_rank:rank}:r,i];
       }).sort((a,b)=>(a[0]&&b[0]?((b[0].title_match_rank||0)-(a[0].title_match_rank||0))||seedRank(b[0])-seedRank(a[0]):0)||a[1]-b[1]).map(x=>x[0]);
