@@ -182,3 +182,6 @@ existing coverage. If a cheap equivalent is not feasible, record a concrete
 reason and the retained check in the ticket and use the existing `Fast-gate:`
 commit declaration for CI_BLOCKED fixes. A missing or unverified result is not
 an exception or a pass. Full qualification retains the complete test inventory.
+
+- **Ring3 local Wine MSI (#8201):** `SMOOTHCAST_WINE_LOCAL_ISOLATED=1 SMOOTHCAST_WINE_EXPECTED_SHA=<40-hex> DISPLAY=:N python3 scripts/ci/smoke_wine_msi.py --local --candidate-dir D --report R [--time-budget 900]`
+  runs every wine command under `bwrap` (read-only host, only prefix and report dir writable), needs a dedicated Xvfb and 2 GiB headroom, and records origin, expected SHA, MSI SHA-256 and wine version. Refusal or budget expiry is UNVERIFIED, never a pass.
