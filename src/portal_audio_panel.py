@@ -193,7 +193,7 @@ STYLE = r"""<style>
 #audioPanel .audio-eq-band{flex-wrap:nowrap}
 @media (max-width:620px){#audioPanel .audio-eq-band{flex-wrap:wrap}}
 #audioPanel .audio-eq-band .audio-eq-band-label{font-weight:650;font-variant-numeric:tabular-nums}
-#audioPanel .audio-power{min-width:44px;min-height:44px;border-radius:var(--sc-radius-pill);border:1px solid var(--line);font-weight:700}
+#audioPanel .audio-power{background:var(--input);color:var(--text);min-width:44px;min-height:44px;border-radius:var(--sc-radius-pill);border:1px solid var(--line);font-weight:700}
 #audioPanel .audio-power[aria-pressed=true]{border-color:var(--entry-outline);color:var(--entry-outline);box-shadow:0 0 .5rem color-mix(in srgb,var(--entry-outline) 45%,transparent)}
 #audioPanel .audio-dynamics-track span{transition:height 40ms linear}
 #audioPanel .audio-dynamics-track span[data-motion=fall]{transition:height 420ms cubic-bezier(.2,.6,.4,1)}
