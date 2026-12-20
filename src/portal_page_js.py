@@ -1926,6 +1926,8 @@ function paintLiveSnapshot(s){
   const card=$("playback");if(!card)return false;
   card.classList.add("is-stale");card.dataset.stale="1";
   monitorText("state","Last known"+(s.state_label?" · "+s.state_label:"")+" · updating…");
+  // Same toggle as renderSmartSubtitles, so the heading does not reflow on reconcile.
+  const captions=$("subtitlesOpen");if(captions){captions.hidden=!s.active;captions.disabled=true}
   const titleCopy=s.active?(s.title||"Media title unavailable"):s.preparing?"Preparing playback…":"Nothing playing";
   renderNowIdentity(s,titleCopy);
     const app=$("nowApp");if(app){app.textContent=s.external_view?"From "+(s.external_app||"another app"):"";app.hidden=!s.external_view}
@@ -2821,7 +2823,7 @@ function renderSmartSubtitles(state){
   const button=$("subtitlesOpen"),dialog=$("subtitlesDialog"),hint=$("subtitleAvailability");
   if(!button||!dialog||!hint)return;
   const view=smartSubtitleState(state);
-  button.hidden=!view.active;
+  button.hidden=!view.active;button.disabled=false;
   hint.textContent=view.available?"Caption controls for the current cast. Some changes may restart the stream.":
     "This playback does not currently expose editable captions. Local subtitle controls are independent.";
   if(dialog.open&&(!view.active||view.session!==subtitleSession))dialog.close();
