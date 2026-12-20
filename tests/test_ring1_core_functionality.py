@@ -11,6 +11,9 @@ import pytest
 
 import cast_intent as ci
 from cast_real_worker import RealWorker
+import cast_agent_client as agent_ipc
+from cast_agent_port import RealAgentReceiverPort
+import cast_agent_protocol as agent_proto
 import early_cast_policy
 import find_query
 import find_schema as fs
@@ -691,3 +694,67 @@ def test_real_worker_observation_fences_reservation_lost_during_readback():
     owned = True
     with pytest.raises(ProtocolError):
         worker._observe()
+
+
+def _reattach_fixture(monkeypatch):
+    from copy import deepcopy
+
+    hello = {"proto": agent_proto.PROTO_VERSION, "min": agent_proto.MIN_SUPPORTED,
+             "max": agent_proto.MAX_SUPPORTED, "build": "fixture", "agent_pid": 10,
+             "started_at": 1.0, "seq": 4, "generation_fence": True}
+    row = {"session": "s1", "receiver": "cast:" + "a" * 32, "state": "playing",
+           "generation": 1, "stream_url": "http://fixture.invalid/media.m3u8",
+           "position": 10.0, "duration": 120.0}
+    checkpoint = {"agent": deepcopy(hello), "seq": 4, "receiver": row["receiver"],
+                  "session": "s1", "generation": 1, "stream_url": row["stream_url"]}
+    observations, commands = [], []
+
+    def observe(*args, **kwargs):
+        observations.append(True)
+        return agent_ipc._observation(hello, {"seq": 4, "sessions": [deepcopy(row)]})
+
+    def dispatch(command, args, **kwargs):
+        commands.append(command)
+        if command == "stop":
+            row["state"] = "ended"
+            return deepcopy(row)
+        raise agent_ipc.AgentUnavailable("acknowledgement lost")
+
+    monkeypatch.setattr(agent_ipc, "observe_sessions", observe)
+    monkeypatch.setattr(agent_ipc, "session_command", dispatch)
+    return checkpoint, row, observations, commands
+
+
+@pytest.mark.parametrize("damage", ["closed", "lost-ack", "ended", "confirmed-stop"])
+def test_reattach_cannot_export_uncertain_or_terminal_checkpoint(monkeypatch, damage):
+    checkpoint, row, observations, commands = _reattach_fixture(monkeypatch)
+    port = RealAgentReceiverPort(checkpoint)
+    prior = port.checkpoint()
+    assert prior == checkpoint and not commands
+    if damage == "closed":
+        port.close()
+    elif damage == "lost-ack":
+        assert not port.pause() and port.uncertain
+    elif damage == "ended":
+        row["state"] = "ended"
+        assert port.refresh() is None and port.uncertain
+    else:
+        assert port.stop()
+    sent = commands[:]
+    with pytest.raises(agent_ipc.AgentUnavailable):
+        port.checkpoint()
+    assert not port.pause() and not port.resume() and not port.stop()
+    assert commands == sent
+    assert prior == checkpoint  # historical evidence is not silently rewritten
+
+
+@pytest.mark.parametrize("field,value", [
+    ("agent_pid", True), ("started_at", float("nan")), ("proto", "1"),
+    ("build", ""), ("generation_fence", "true"),
+])
+def test_malformed_reattach_identity_fails_before_ipc(monkeypatch, field, value):
+    checkpoint, _row, observations, commands = _reattach_fixture(monkeypatch)
+    checkpoint["agent"][field] = value
+    with pytest.raises(agent_ipc.AgentUnavailable):
+        RealAgentReceiverPort(checkpoint)
+    assert not observations and not commands
