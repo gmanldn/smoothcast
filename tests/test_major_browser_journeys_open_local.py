@@ -579,3 +579,61 @@ def test_private_file_survives_pane_changes_and_blocks_roll_during_cast(viewport
             journey.finish()
         finally:
             journey.close()
+
+
+@VIEWPORTS
+@pytest.mark.parametrize("atomic", [True, False], ids=["native-move", "connected-fallback"])
+def test_private_file_remains_accessible_during_room_reconnection(viewport, media, atomic):
+    with chromium() as browser:
+        journey = Journey(browser, viewport)
+        try:
+            room, page = journey.room, journey.page
+            room.app._cast_path(QUEUED, 120)
+            page.evaluate("refresh()")
+            page.wait_for_function("() => document.getElementById('title').textContent.includes('Queued')")
+            journey.before = (room.app.now_playing, room.app.state, len(room.app.queue))
+            journey.sent.clear()
+            journey.choose(media["film"])
+            source = journey.playing()["src"]
+            if not atomic:
+                page.evaluate("() => Object.defineProperty(Element.prototype,'moveBefore',{value:undefined,configurable:true})")
+            page.evaluate("() => {window.localFixture=document.getElementById('openLocalVideo');}")
+            journey.scrub(12)
+            journey.wait("s.time >= 12.2 && !s.paused", "local file never reached seek")
+            page.evaluate("expireSession()")
+            page.locator("#dashboard").wait_for(state="hidden")
+            page.locator("#login").wait_for(state="visible")
+            page.locator("#localFileRecovery #openLocal").wait_for(state="visible")
+            journey.wait("s.time>12.5 && !s.paused", "room expiry interrupted private playback")
+            assert journey.state()["src"] == source
+            assert page.evaluate("() => localFixture===document.getElementById('openLocalVideo')")
+            page.locator("#openLocalToggle").click()
+            journey.wait("s.paused", "local pause unavailable while disconnected")
+            journey.scrub(25)
+            journey.wait("s.paused && Math.abs(s.time-25)<0.5", "disconnected scrub failed")
+            assert room.app.position == 120
+            journey.finish()
+
+            # Rejoin through the real login form; local playback is not an upload.
+            page.locator("#name").fill("Ann")
+            page.locator("#loginForm button").click()
+            page.locator("#dashboard").wait_for(state="visible")
+            page.locator("#localFileRecovery").wait_for(state="hidden")
+            journey.guest.open("homePanel")
+            assert page.locator("#playback #openLocal").is_visible()
+            assert page.evaluate("() => localFixture===document.getElementById('openLocalVideo')")
+            assert journey.state()["src"] == source
+            journey.wait("s.paused && Math.abs(s.time-25)<0.5", "rejoin changed local pause or position")
+            journey.sent.clear()
+            page.locator("#openLocalToggle").click()
+            journey.wait("!s.paused && s.time>25.2", "local resume after reconnect failed")
+            # Closing during another expiry must also remove the recovery surface.
+            page.evaluate("expireSession()")
+            page.locator("#localFileRecovery #openLocal").wait_for(state="visible")
+            page.locator("#openLocalClose").click()
+            page.locator("#localFileRecovery").wait_for(state="hidden")
+            assert not page.evaluate("retainedLocalFile()")
+            assert room.app.position == 120
+            journey.finish()
+        finally:
+            journey.close()
