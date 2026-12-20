@@ -446,7 +446,8 @@ def test_concurrent_activations_are_serialised_by_the_lease(world):
             result["txn"] = managed_activation.activate(world.root, first, probe=slow_probe,
                                                         runtime=world.runtime)
         except BaseException as exc:  # noqa: BLE001
-            result["error"] = exc
+            result["error"] = exc  # asserted on the main thread below
+            raise
 
     thread = threading.Thread(target=first_launcher)
     thread.start()
