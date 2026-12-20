@@ -93,3 +93,20 @@ def selective_unavailable(plan: Iterable[tuple]) -> str | None:
     if "copy" not in actions:
         return "no stream can be copied; full transcode covers this"
     return None
+
+
+def plan_step(streams: Iterable[Mapping[str, object]],
+              supported: Mapping[str, Iterable[str]], failed: Iterable[str] = (),
+              *, unavailable: Mapping[str, str] | None = None) -> tuple:
+    """Ladder consumer for a probed stream mix: ``(FallbackStep, plan)``.
+
+    Builds the per-stream plan, marks the selective rung unavailable when it
+    would be degenerate, then picks the next rung. When the chosen rung is
+    ``selective`` the plan says which streams are copied and which converted.
+    """
+    plan = plan_selective(streams, supported)
+    blocked = dict(unavailable or {})
+    why = selective_unavailable(plan)
+    if why and "selective" not in blocked:
+        blocked["selective"] = why
+    return next_step(failed, unavailable=blocked), plan
