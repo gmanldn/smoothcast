@@ -111,3 +111,22 @@ def test_stale_or_future_receipts_rejected():
     assert not uh.receipt_fresh(10.0, 20.0)
     assert not uh.receipt_fresh(12.0, 10.0)
     assert not uh.receipt_fresh(float("nan"), 10.0)
+
+
+def test_collect_evidence_fails_closed_and_commits_only_with_real_buffer():
+    kw = dict(process_id=10, source_lease="lease-a", candidate="cand-1", worker="w1", epoch=3,
+              endpoint="http://h:1/m", expires_at=100.0)
+    rx = {"owner": "rx-1", "position": 10.0, "ranges": [(0, 25), (25, 45)], "received_at": 9.0}
+    ev = uh.collect_evidence(rx, 10.0, **kw)
+    assert ev is not None and ev.contiguous_buffer_s == 35.0
+    h = uh.commit(uh.ready(uh.prepare(uh.Handoff(), ev, 10.0, 20.0), ev, 10.5), ev, 11.0)
+    assert h.state == uh.COMMITTED
+    assert uh.collect_evidence(dict(rx, received_at=1.0), 10.0, **kw) is None  # stale
+    assert uh.collect_evidence(dict(rx, received_at=50.0), 10.0, **kw) is None  # future
+    assert uh.collect_evidence(None, 10.0, **kw) is None
+    gap = uh.collect_evidence(dict(rx, ranges=[(0, 12), (30, 60)]), 10.0, **kw)
+    assert gap.contiguous_buffer_s == 2.0
+    assert uh.prepare(uh.Handoff(), gap, 10.0, 20.0).state == uh.PREPARING
+    assert uh.ready(uh.prepare(uh.Handoff(), gap, 10.0, 20.0), gap, 10.5).reason == "buffer_short"
+    bad = uh.collect_evidence(dict(rx, owner=None), 10.0, **kw)
+    assert uh.prepare(uh.Handoff(), bad, 10.0, 20.0).reason == "invalid_prepare"
