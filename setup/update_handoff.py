@@ -93,6 +93,40 @@ def _mismatch(bound: Evidence, ev: Evidence, now: float, need: float,
     return ""
 
 
+def contiguous_buffer_s(ranges: object, position: object) -> float:
+    """Real contiguous playable seconds ahead of ``position`` from buffered ranges.
+
+    ``ranges`` is a sequence of ``(start, end)`` receiver-reported intervals. Only
+    the chain of touching/overlapping intervals that contains ``position`` counts;
+    a gap, a position outside every range, or any malformed input yields 0.0
+    (fail closed), never duration minus position.
+    """
+    if not _finite(position) or position < 0 or not isinstance(ranges, (list, tuple)):
+        return 0.0
+    spans = []
+    for r in ranges:
+        if (not isinstance(r, (list, tuple)) or len(r) != 2
+                or not _finite(r[0]) or not _finite(r[1]) or r[0] < 0 or r[1] < r[0]):
+            return 0.0
+        spans.append((r[0], r[1]))
+    end = None
+    for lo, hi in sorted(spans):
+        if end is None:
+            if lo <= position < hi:
+                end = hi
+        elif lo <= end:
+            end = max(end, hi)
+        else:
+            break
+    return 0.0 if end is None else end - position
+
+
+def receipt_fresh(received_at: object, now: object, max_age_s: float = 5.0) -> bool:
+    """A receiver receipt is usable only if recent and not from the future."""
+    return (_finite(received_at) and _finite(now) and _finite(max_age_s)
+            and 0 <= now - received_at <= max_age_s)
+
+
 def _abort(h: Handoff, reason: str) -> Handoff:
     if h.state in (COMMITTED, ABORTED):
         return h  # idempotent; a committed handoff is never rolled back here
