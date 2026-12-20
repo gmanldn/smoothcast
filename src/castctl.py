@@ -668,8 +668,15 @@ class _StatusMirror:
         cast_status = cc.status
         media = cc.media_controller
         app_id = getattr(cast_status, "app_id", None)
+        identity = (app_id, getattr(cast_status, "session_id", None))
+        previous = getattr(cc, "_sc_observed_app_session", None)
         no_session = getattr(media.status, "media_session_id", None) is None
         namespaces = getattr(client, "app_namespaces", None) or ()
+        if (reused and previous is not None and previous != identity
+                and app_id and _MEDIA_NAMESPACE in namespaces):
+            # A live socket is not proof its cached media belongs to the new app.
+            # Rejoin through the existing bounded recovery before publishing it.
+            return None
         if app_id and no_session and _MEDIA_NAMESPACE in namespaces:
             # A freshly joined media app reports its session shortly after. Apps
             # without a media channel (backdrop, launcher) never will: do not wait.
@@ -708,6 +715,10 @@ class _StatusMirror:
             value = getattr(media_status, key, None)
             if value is not None and key not in status:
                 status[key] = value  # type: ignore[literal-required]
+        current = cc.status
+        if (getattr(current, "app_id", None), getattr(current, "session_id", None)) != identity:
+            return None  # app changed during observation; never publish a mixed sample
+        cc._sc_observed_app_session = identity
         return status
 
     @staticmethod
