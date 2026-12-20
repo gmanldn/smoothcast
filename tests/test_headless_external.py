@@ -1223,3 +1223,40 @@ assert.equal(externalAppPresenceText({...s,external_app_presence:{...s.external_
 assert.equal(externalAppPresenceText({}),"");
 """
     subprocess.run(["node", "-"], input=JS[start:end]+script, text=True, check=True, timeout=10)
+
+
+@pytest.mark.parametrize("old_fields,new_fields,expected_kind", [
+    ({"metadataType": 1, "releaseDate": "1950"}, {"metadataType": 1, "releaseDate": "1990"}, "film"),
+    ({"seriesTitle": "Example Show", "season": 1, "episode": 1},
+     {"seriesTitle": "Example Show", "season": 1, "episode": 2}, "episode"),
+])
+def test_same_title_changed_structured_identity_never_inherits_old_metadata(
+        old_fields, new_fields, expected_kind):
+    first = {"player_state": "PLAYING", "current_time": 20, "duration": 5400,
+             "app_id": "app", "media_session_id": 1, "content_id": "opaque",
+             "receiver_session_id": "app-a",
+             "media_metadata": {"title": "Example", **old_fields,
+                                "images": [{"url": "https://image.tmdb.org/old.jpg"}]}}
+    current = {**first, "duration": None,
+               "media_metadata": {"title": "Example", **new_fields}}
+    old_query = he.playback_state.external_title_query(first)
+    new_query = he.playback_state.external_title_query(current)
+    assert old_query[0] == new_query[0] == expected_kind
+    assert old_query != new_query
+    assert he._continuous_metadata(first, current) == current
+
+
+def test_same_title_sparse_episode_still_inherits_known_metadata():
+    first = {"player_state": "PLAYING", "current_time": 20, "duration": 1800,
+             "app_id": "app", "media_session_id": 1, "content_id": "opaque",
+             "receiver_session_id": "app-a",
+             "media_metadata": {"title": "Example", "seriesTitle": "Example Show",
+                                "season": 1, "episode": 1,
+                                "images": [{"url": "https://image.tmdb.org/old.jpg"}]}}
+    current = {**first, "duration": None, "media_metadata": {"title": "Example"}}
+    assert he.playback_state.external_title_query(first)[0] == "episode"
+    assert he.playback_state.external_title_query(current)[0] == "programme"
+    result = he._continuous_metadata(first, current)
+    assert result["duration"] == 1800
+    assert result["media_metadata"] == first["media_metadata"]
+    assert current["duration"] is None

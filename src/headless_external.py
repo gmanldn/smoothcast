@@ -137,15 +137,16 @@ def _continuous_metadata(previous, current):
     new_title = playback_state._sender_media_title(current)
     old_query = playback_state.external_title_query(previous)
     new_query = playback_state.external_title_query(current)
-    # A bare title in a sparse sample may be missing the prior release date.
-    same_bare_film = bool(old_query and new_query and old_query[0] == "film"
-                          and new_query == ("programme", old_query[1], 0, 0)
-                          and old_title == new_title)
-    # The same sender title under the same session fence is the same media even when
-    # a sparse push omits the series fields that shaped the earlier query.
-    same_titled = bool(old_title and old_title == new_title)
+    # A sparse same-title sample can lose structured episode/year fields.
+    # A different structured query, however, is positive identity evidence:
+    # even a receiver that reuses its session/content ID must not inherit the
+    # old programme's artwork or measured length in that case.
+    same_titled_sparse = bool(old_query and new_query and old_title
+                             and old_title == new_title
+                             and old_query[0] in {"film", "episode"}
+                             and new_query[0] == "programme")
     if (new_title and new_title != old_title) or (
-            new_query and new_query != old_query and not same_bare_film and not same_titled):
+            new_query and new_query != old_query and not same_titled_sparse):
         return current
     if not old_title and not old_query:
         return current
