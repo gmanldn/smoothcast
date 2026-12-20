@@ -235,7 +235,7 @@ class UploadedSubtitleTests(unittest.TestCase):
     def test_srt_and_vtt_normalize_to_same_idempotent_utf8(self):
         expected = "1\n00:00:01,000 --> 00:00:02,500\nBonjour 世界\n\n".encode()
         for raw, suffix in (
-            ("9\r\n00:00:01,000 --> 00:00:02,500\r\n<i>Bonjour 世界</i>\r\n".encode("utf-16"), ".srt"),
+            ("9\r\n00:00:01,000 --> 00:00:02,500\r\n<i> Bonjour 世界 </i>\r\n".encode("utf-16"), ".srt"),
             ("WEBVTT\n\nintro\n00:01.000 --> 00:02.500 line:0\n<v Speaker>Bonjour 世界\n".encode(), ".vtt"),
         ):
             with self.subTest(suffix=suffix):
