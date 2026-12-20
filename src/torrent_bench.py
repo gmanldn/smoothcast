@@ -153,6 +153,8 @@ SCENARIOS = {
     # multi-file torrent: only the playing file's piece range is modelled; the
     # other files' pieces are never requested, so no bytes are wasted on them
     "multi_file": Scenario(pieces=80, seeks=(0.5,)),
+    # tail/displaced moov: the player jumps to the end for the index, then back
+    "tail_moov": Scenario(seeks=(0.98, 0.01), seek_after=5.0),
     "seek_burst": Scenario(seeks=(0.3, 0.6, 0.8, 0.95), seek_after=3.0),
 }
 

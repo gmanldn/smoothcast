@@ -78,3 +78,10 @@ def test_seek_burst_profile_has_no_regression_and_recovers_seeks_faster():
     assert len(r["scenario"]["seeks"]) == 4
     assert r["candidate"]["seek_recovery_p95_s"] < r["baseline"]["seek_recovery_p95_s"]
     assert r["candidate"]["rebuffers"] < r["baseline"]["rebuffers"]
+
+
+def test_tail_moov_profile_has_no_regression_and_recovers_tail_seek_faster():
+    r = torrent_bench.matrix()["profiles"]["tail_moov"]
+    assert r["failures"] == []
+    assert r["scenario"]["seeks"] == (0.98, 0.01)
+    assert r["candidate"]["seek_recovery_p95_s"] < r["baseline"]["seek_recovery_p95_s"]
