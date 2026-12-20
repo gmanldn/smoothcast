@@ -26,6 +26,9 @@ class Evidence:
     endpoint: str          # endpoint actually serving the media
     contiguous_buffer_s: float  # real contiguous playable seconds, not duration-position
     expires_at: float      # monotonic deadline of this proof
+    sources_live: int = 1       # live media sources (peers/origin) still serving
+    sources_required: int = 1   # quorum needed to keep redundancy
+    uploads_in_progress: int = 0  # in-progress uploads/peer-sourced transfers
 
 
 @dataclass(frozen=True)
@@ -40,6 +43,10 @@ class Handoff:
 def _mismatch(bound: Evidence, ev: Evidence, now: float, need: float) -> str:
     if type(ev.contiguous_buffer_s) not in (int, float) or ev.contiguous_buffer_s != ev.contiguous_buffer_s:
         return "buffer_uncertain"
+    if ev.uploads_in_progress:
+        return "upload_in_progress"
+    if ev.sources_live < max(ev.sources_required, 1):
+        return "source_quorum_lost"
     for name in ("process_id", "source_lease", "candidate", "worker", "epoch",
                  "receiver_owner", "endpoint"):
         if getattr(bound, name) != getattr(ev, name):

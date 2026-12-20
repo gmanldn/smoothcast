@@ -78,3 +78,14 @@ def test_consecutive_updates_start_clean_and_epoch_is_bound_per_update():
     # stale first-update evidence cannot satisfy the second handoff
     stale = uh.ready(uh.prepare(uh.Handoff(), ev2, 5.0, 20.0), EV, 6.0)
     assert stale.state == uh.ABORTED
+
+
+def test_peer_source_loss_and_inflight_uploads_abort_before_ready_and_commit():
+    lost = replace(EV, sources_live=1, sources_required=2)
+    h = uh.ready(prepared(), lost, 2.0)
+    assert h.state == uh.ABORTED and h.reason == "source_quorum_lost" and h.rollback_required
+    busy = replace(EV, uploads_in_progress=1)
+    assert uh.ready(prepared(), busy, 2.0).reason == "upload_in_progress"
+    c = uh.commit(uh.ready(prepared(), EV, 2.0), lost, 3.0)
+    assert c.state == uh.ABORTED and c.reason == "source_quorum_lost"
+    assert uh.ready(prepared(), replace(EV, sources_live=2, sources_required=2), 2.0).state == uh.READY
