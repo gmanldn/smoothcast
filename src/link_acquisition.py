@@ -13,6 +13,7 @@ from concurrent.futures import wait
 from dataclasses import dataclass, field
 import error_log
 import find_query
+import find_schema
 import find_classify
 import find_seasons
 import guest_messages
@@ -101,24 +102,36 @@ class MagnetSearchResults(list):
 
 
 def season_groups(results: list[dict]) -> list[dict]:
-    """Additive season view of show rows (#8070): ids only, no new data or sources.
+    """Additive season coordinates, preserving distinct releases and old pointers.
 
-    Empty unless at least one show row parses as a season, episode or pack. The
-    legacy ``results`` list is untouched, and rows a group drops (duplicates)
-    are simply absent so clients file them under Other.
+    A filename's season marker is not proof of work identity. Only fresh,
+    measured seed counts may rank a release above its alternatives.
     """
     rows = []
+    seen = set()
+    now = time.time()
     for r in results:
-        if not isinstance(r, dict) or r.get("kind") != "show" or not isinstance(r.get("id"), str):
+        if not isinstance(r, dict) or r.get("kind") != "show":
             continue
-        seeds = r.get("seeders") if r.get("seeders_observed_at") else 0
-        rows.append({"name": str(r.get("title") or ""), "seeds": seeds, "id": r["id"]})
+        identity = r.get("id")
+        if (not isinstance(identity, str)
+                or find_schema.canonical_infohash(identity) != identity or identity in seen):
+            continue
+        seen.add(identity)
+        seeds, observed, _ = find_schema.seed_observation(
+            r.get("seeders"), r.get("seeders_observed_at"), r.get("seed_provenance"))
+        if observed is None or not 0 <= now - observed <= find_schema.FRESH_SECONDS:
+            seeds = None
+        rows.append({"name": str(r.get("title") or ""), "seeds": seeds, "id": identity})
     groups = find_seasons.group_results(rows)
     if not any(g.label != find_seasons.OTHER for g in groups):
         return []
     return [{"label": g.label, "season": g.season,
              "pack": g.pack["id"] if g.pack else None,
-             "episodes": [{"episode": n, "id": row["id"]} for n, row in g.episodes],
+             "pack_variants": [row["id"] for row in g.pack_variants],
+             "episodes": [{"episode": n, "id": row["id"],
+                           "variants": [v["id"] for v in g.episode_variants[n]]}
+                          for n, row in g.episodes],
              "other": [row["id"] for row in g.others]}
             for g in groups]
 
