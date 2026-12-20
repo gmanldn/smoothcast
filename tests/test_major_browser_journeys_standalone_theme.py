@@ -34,7 +34,11 @@ def test_standalone_button_roles_and_accessibility(width, scheme):
             try:
                 page.emulate_media(color_scheme=scheme)
                 page.route("**/*", lambda route: route.abort())
-                page.set_content(re.sub(r"<script\\b[^>]*>.*?</script>", "", markup, flags=re.S | re.I))
+                # Remove attributed and plain script tags before the browser sees them.
+                inert = re.sub(r"<script\b[^>]*>.*?</script\s*>", "", markup, flags=re.S | re.I)
+                assert not re.search(r"<script\b", inert, flags=re.I)
+                page.set_content(inert)
+                assert page.locator("script").count() == 0
                 secondary = page.locator(secondary_id)
                 assert secondary.evaluate("e => getComputedStyle(e).borderTopLeftRadius") == "12px"
                 assert "rgb(16, 45, 73)" in secondary.evaluate("e => getComputedStyle(e).backgroundImage")
