@@ -1301,6 +1301,7 @@ class _Handler(BaseHTTPRequestHandler):
             for n in nodes if isinstance(n, dict) and str(n.get("url", "")).startswith("http://"))
         mine = html.escape(self.server.hostname_label or "This computer")
         body = (_NODES_HTML.replace("/*TOKENS*/", design_tokens.css() + ui_tokens.web_css())
+                .replace("/*STANDALONE_BUTTONS*/", portal_screen_page.STANDALONE_BUTTON_CSS)
                 .replace("__SC_NODES_BRAND__", smoothcast_assets.brand_svg("scNodes"))
                 .replace("__MINE__", mine).replace("__ROWS__", rows)
                 .replace("__SC_VERSION__", _display_version())
@@ -2996,6 +2997,7 @@ li a:hover{border-color:var(--accent)}
 :focus-visible{outline:3px solid var(--focus);outline-offset:2px}
 @media(max-width:560px){.app-bar{gap:var(--sc-space-sm);padding:0 var(--sc-space-md)}.home-btn{padding:0 15px 0 11px}.app-bar strong{display:none}}
 @media(forced-colors:active){.home-btn{border:2px solid ButtonText}}
+/*STANDALONE_BUTTONS*/
 </style></head><body>
 <header class="app-bar"><span class="nodes-mark" aria-hidden="true">__SC_NODES_BRAND__</span><a class="home-btn" href="/" title="Back to this computer's room"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M12 3.2 2.6 11a1 1 0 0 0 1.3 1.5l.8-.7V20a1 1 0 0 0 1 1h4.3v-5.5h4v5.5h4.3a1 1 0 0 0 1-1v-8.2l.8.7a1 1 0 1 0 1.3-1.5z"/></svg><span>Home</span></a><strong>SmoothCast</strong><span class="sc-version" id="scVersion" aria-label="Host version __SC_VERSION__">__SC_VERSION__</span><!--SC_DEMO--></header>
 <main><h1>SmoothCast in this house</h1><p>Open any computer to join its room.</p>
