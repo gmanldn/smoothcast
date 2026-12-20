@@ -1,8 +1,9 @@
 """Ring1 core product invariants; no I/O, devices, network or sleeps."""
+from collections import OrderedDict
 from itertools import permutations, product
 from pathlib import PurePosixPath
 from types import SimpleNamespace
-from threading import Lock
+from threading import Lock, RLock
 
 import pytest
 
@@ -268,3 +269,148 @@ def test_find_revocation_after_discovery_discards_results():
     with pytest.raises(links.LinkError) as error:
         links.magnet_discovery_response(search, "Example Film", None, None, lambda: revoked)
     assert error.value.status == 403
+
+
+def _verified_delivery():
+    """Only persistence and owner lookup are simulated; execute production finalisation."""
+    upload = _upload(lock=Lock(), recovered_final_digest=None, media_validated=True,
+                     queue_only=True, receipt_saved=False, dispatch_queue_only=None,
+                     cast_submitted=False)
+    manager = object.__new__(portal_uploads.UploadManager)
+    manager._get = lambda owner, uid: upload
+    manager._clock = lambda: 20.0
+    return manager, upload
+
+
+@pytest.mark.parametrize("queue_only", [False, True])
+def test_accepted_upload_receipt_failure_is_repaired_without_redispatch(queue_only):
+    manager, upload = _verified_delivery()
+    upload.queue_only = queue_only
+    attempts, saved = [], []
+
+    def checkpoint(item):
+        attempts.append((item.cast_submitted, item.dispatch_queue_only))
+        if len(attempts) == 1:
+            raise OSError("fixture receipt write failed")
+        saved.append(attempts[-1])
+
+    manager._write_metadata = checkpoint
+    args = ("owner", "upload")
+    path, name, dispatch = manager.finalize(*args)
+    assert (path, name, dispatch) == (upload.complete_path, upload.name, True)
+    with pytest.raises(portal_uploads.UploadError) as pending:
+        manager.finalize(*args)
+    assert pending.value.status == 409
+    with pytest.raises(portal_uploads.UploadError) as receipt_failure:
+        manager.finish_dispatch(*args, accepted=True)
+    assert receipt_failure.value.status == 507
+    assert upload.cast_submitted and not upload.dispatch_pending and not upload.receipt_saved
+    assert manager.finalize(*args) == (path, name, False)
+    assert upload.receipt_saved and saved == [(True, queue_only)]
+    assert manager.finalize(*args) == (path, name, False)
+    manager.finish_dispatch(*args, accepted=True)
+    assert attempts == [(True, queue_only), (True, queue_only)]
+
+
+def test_rejected_upload_dispatch_can_retry_but_accepted_action_cannot_change():
+    manager, upload = _verified_delivery()
+    upload.queue_only = False
+    receipts = []
+    manager._write_metadata = lambda item: receipts.append(item.dispatch_queue_only)
+    args = ("owner", "upload")
+    assert manager.finalize(*args)[2]
+    manager.finish_dispatch(*args, accepted=False)
+    assert not upload.cast_submitted and not upload.dispatch_pending
+    assert upload.dispatch_queue_only is None and receipts == []
+    assert manager.finalize(*args, queue_only=True)[2]
+    manager.finish_dispatch(*args, accepted=True)
+    assert receipts == [True]
+    with pytest.raises(portal_uploads.UploadError) as mismatch:
+        manager.finalize(*args, queue_only=False)
+    assert mismatch.value.status == 409
+    assert manager.finalize(*args, queue_only=True)[2] is False
+
+
+def test_revoked_upload_receipt_is_not_published():
+    manager, upload = _verified_delivery()
+    removed = []
+    manager._remove_metadata = removed.append
+
+    def checkpoint(item):
+        item.cancelled = True
+
+    manager._write_metadata = checkpoint
+    args = ("owner", "upload")
+    assert manager.finalize(*args)[2]
+    with pytest.raises(portal_uploads.UploadError) as revoked:
+        manager.finish_dispatch(*args, accepted=True)
+    assert revoked.value.status == 404
+    assert not upload.receipt_saved
+    assert removed == [upload.upload_id]
+
+
+def _link_room(*, fail_save=False):
+    """Actual room admission and journal transaction, with no native worker."""
+    room = object.__new__(links.LinkJobs)
+    room._lock = RLock()
+    room._jobs = OrderedDict()
+    room._requests = OrderedDict()
+    room._closed = False
+    room._journal_error = False
+    room._worker = None
+    room._revision = 0
+    room.owner_active = lambda owner: owner in {"owner", "guest"}
+    room.provider = SimpleNamespace(capabilities=lambda: {"magnet": True, "youtube": True})
+    records, scheduled = [], []
+
+    def save(jobs):
+        if fail_save:
+            raise OSError("fixture journal write failed")
+        records.append(tuple((job.id, job.source, job.stage) for job in jobs))
+
+    room._journal = SimpleNamespace(save=save)
+    room._start_worker = scheduled.append
+    return room, records, scheduled
+
+
+def test_link_aliases_join_one_durable_admission_and_request_conflicts_fail(monkeypatch):
+    monkeypatch.setattr(links, "_MAGNET_CACHE", Cache())
+    room, records, scheduled = _link_room()
+    digest = "a" * 40
+    url = "magnet:?xt=urn:btih:" + digest
+    alias = url.upper().replace("MAGNET:", "magnet:").replace("XT=", "xt=") + "&dn=Fixture"
+    receipt = room.submit("owner", url, "request-one")
+    assert room.submit("owner", alias, "request-one") == receipt
+    assert room.submit("guest", alias, "request-two") == receipt
+    assert room.submit("guest", url, "request-two") == receipt
+    assert len(records) == len(scheduled) == len(room._jobs) == 1
+    assert records[0] == ((receipt, links.Source("magnet", digest), "pending"),)
+    assert scheduled[0].id == receipt
+    with pytest.raises(links.LinkError) as conflict:
+        room.submit("owner", "magnet:?xt=urn:btih:" + "b" * 40, "request-one")
+    assert conflict.value.status == 409
+    assert len(records) == len(scheduled) == 1
+
+
+def test_link_journal_failure_never_schedules_or_leaves_replay_alias(monkeypatch):
+    monkeypatch.setattr(links, "_MAGNET_CACHE", Cache())
+    room, records, scheduled = _link_room(fail_save=True)
+    for request in ("request-one", "request-two"):
+        with pytest.raises(links.LinkError) as error:
+            room.submit("owner", "magnet:?xt=urn:btih:" + "a" * 40, request)
+        assert error.value.status == 503
+        assert not room._jobs and not room._requests
+        assert not records and not scheduled
+        assert room._journal_error
+
+
+def test_link_submission_checks_authority_and_worker_before_admission(monkeypatch):
+    monkeypatch.setattr(links, "_MAGNET_CACHE", Cache())
+    room, records, scheduled = _link_room()
+    room.provider.capabilities = lambda: {"magnet": False, "youtube": True}
+    url = "magnet:?xt=urn:btih:" + "a" * 40
+    for owner, status in (("revoked", 401), ("owner", 503)):
+        with pytest.raises(links.LinkError) as error:
+            room.submit(owner, url, "request-one")
+        assert error.value.status == status
+    assert not room._jobs and not room._requests and not records and not scheduled
