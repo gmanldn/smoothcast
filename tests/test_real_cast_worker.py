@@ -336,3 +336,37 @@ def test_real_port_reattaches_exact_worker_without_load_or_stop(tmp_path):
             if fd is not None:
                 ipc_platform.release_lock(fd)
         sandbox.close()
+
+
+def test_real_worker_fenced_after_reservation_loss_never_acts_again(tmp_path):
+    file = tmp_path / "film.mp4"
+    file.touch()
+    port = Port()
+    agent = cast_agent.Agent(real_worker=RealWorker(port, TARGET))
+    assert call(agent, "load", "load", 0, media=str(file))["ok"]
+
+    def lost():
+        raise PermissionError("receiver reservation changed")
+
+    port._require_reserved_target = lost
+    assert not call(agent, "pause", "pause", 1)["ok"]
+    port._require_reserved_target = lambda: None  # even a restored check never re-arms it
+    for command, extra in (("pause", {}), ("resume", {}), ("stop", {"send_stop": True}),
+                           ("load", {"media": str(file)})):
+        assert not call(agent, command, command + "-after", 1, **extra)["ok"]
+    assert not agent.handle("sessions", {})["ok"]
+    assert port.calls == ["load"]
+
+
+def test_real_worker_load_checks_reservation_before_any_receiver_effect(tmp_path):
+    file = tmp_path / "film.mp4"
+    file.touch()
+    port = Port()
+
+    def lost():
+        raise PermissionError("receiver reservation changed")
+
+    port._require_reserved_target = lost
+    agent = cast_agent.Agent(real_worker=RealWorker(port, TARGET))
+    assert not call(agent, "load", "load", 0, media=str(file))["ok"]
+    assert port.calls == []
