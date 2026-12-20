@@ -313,3 +313,15 @@ assert.ok(!note.includes("Movies"));
 """
     subprocess.run(["node", "-"], input=JS[start:end]+scenario, text=True,
                    check=True, timeout=10)
+
+
+def test_cache_lookup_preserves_catalogue_identity_without_forwarding_arbitrary_fields():
+    row = {"kind": "episode", "title": "Example S01E02", "provider": "TVmaze",
+           "provider_id": 12, "season": 1, "episode": 2, "imdb_id": "tt1234567",
+           "identity_id": "untrusted", "url": "https://example.invalid/file"}
+    found = lookup_for([row])("Example")[0]
+    assert found["provider_id"] == 12 and found["provider"] == "TVmaze"
+    assert found["season"] == 1 and found["episode"] == 2
+    assert "identity_id" not in found and "url" not in found
+    from find_classify import matching_works
+    assert matching_works("Example", [found])[0]["identity_id"] == "tvmaze:episode:12:s01e002"
