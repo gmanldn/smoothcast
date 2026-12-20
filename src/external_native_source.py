@@ -1,0 +1,72 @@
+"""Read-only, capability-gated normalisation of native TV source metadata (#8574).
+
+Pure: no I/O, no clock, no observer loop. A device adapter hands raw status plus
+an explicit enrollment; the result feeds the existing ExternalPlayback model.
+Never grants control, never invents a title, never outlives revocation/expiry.
+"""
+from __future__ import annotations
+
+import math
+import re
+
+from external_identity import _sender_media_title
+
+# Only fields each adapter is known to expose; consumer models may expose less.
+ADAPTERS = {
+    "bravia_pro_rest": {"title": ("title", "programTitle"), "app": ("appTitle",),
+                        "duration": ("durationSec",), "position": ()},
+    "android_media_session": {"title": ("title",), "app": ("appName",),
+                              "duration": ("duration",), "position": ("position",)},
+}
+MAX_AGE = 15.0  # seconds a report may be older than "now" before it is stale
+_COUNTER = re.compile(r"[\d\s.,:/#-]+|(?:ch|channel|input|hdmi)\s*\d+", re.I)
+
+
+def _seconds(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if math.isfinite(value) and value >= 0 else None
+
+
+def _enrolled(enrollment, device_id, now):
+    return (isinstance(enrollment, dict) and enrollment.get("device_id") == device_id
+            and enrollment.get("revoked") is not True
+            and enrollment.get("audience") in {"household", "host"}
+            and isinstance(enrollment.get("expires_at"), (int, float))
+            and now < enrollment["expires_at"])
+
+
+def normalise_native_status(raw, *, adapter, device_id, enrollment, now):
+    """Return a read-only record, an app-only record, or None.
+
+    None for unsupported adapters, unenrolled/revoked/expired devices, stale or
+    malformed reports. Control flags are always False.
+    """
+    spec = ADAPTERS.get(adapter)
+    if spec is None or not isinstance(raw, dict) or not _enrolled(enrollment, device_id, now):
+        return None
+    seen = _seconds(raw.get("observed_at"))
+    if seen is None or not 0 <= now - seen <= MAX_AGE:
+        return None  # no stale artwork, clock or title
+    pick = lambda keys: next((raw[k] for k in keys if isinstance(raw.get(k), str)
+                              and raw[k].strip()), None)
+    app = pick(spec["app"])
+    if app is None or len(app) > 80 or not app.isprintable():
+        return None
+    title = pick(spec["title"])
+    if title is not None and (_COUNTER.fullmatch(title.strip())
+                              or _sender_media_title({"title": title, "display_name": app}) is None):
+        title = None
+    record = {"app": app.strip(), "provenance": "native", "device_id": device_id,
+              "can_pause": False, "can_seek": False, "can_stop": False,
+              "playback_confirmed": title is not None}
+    if title is None:
+        return record  # app-only presence, no false title
+    from headless_external import _public_https
+    record["title"] = title.strip()
+    record["art"] = _public_https(raw.get("artworkUrl"))
+    duration = next((d for d in (_seconds(raw.get(k)) for k in spec["duration"]) if d), None)
+    position = next((p for p in (_seconds(raw.get(k)) for k in spec["position"]) if p is not None), None)
+    record["duration"] = duration
+    record["position"] = position if duration is None or position is None or position <= duration else None
+    return record
