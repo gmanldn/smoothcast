@@ -31,3 +31,30 @@ assert.equal(meshRoomPlaybackSummary({...app,external_app_presence:{...app.exter
 """
     subprocess.run(["node", "-"], input=page[start:end]+script, text=True,
                    check=True, timeout=10)
+
+
+def test_mesh_external_device_row():
+    if shutil.which("node") is None:
+        pytest.skip("Node is required for browser helper assertions")
+    page = panel_html()
+    start = page.index("function meshExternalRow(state){")
+    end = page.index("  window.scRenderMeshRoom=function(state){", start)
+    assert '<ul id="meshExternalRows"' in page and "meshExternalRow(state)" in page
+    script = r"""
+const assert=require('node:assert/strict');
+const timing=n=>n+'s';
+const ext={state:'EXTERNAL',external:{title:'Show',receiver:'TV',app:'Tubi',paused:false,position:5,duration_provenance:'receiver'}};
+let r=meshExternalRow(ext);
+assert.equal(r.status,'Playing');assert.equal(r.title,'Show');assert.equal(r.pos,'5s');
+assert.equal(meshExternalRow({state:'EXTERNAL',external:{...ext.external,duration_provenance:'estimate'}}).pos,'');
+assert.equal(meshExternalRow({...ext,snapshot_age_ms:15000}).title,'');
+assert.equal(meshExternalRow({...ext,snapshot_age_ms:15000}).status,'Out of date');
+const app={external_app_presence:{app:'Tubi',receiver:'TV',provenance:'receiver_app',playback_confirmed:false}};
+r=meshExternalRow(app);assert.equal(r.status,'App open');assert.equal(r.title,'');
+assert.equal(meshExternalRow({...app,starting:true}),null);
+assert.equal(meshExternalRow({}),null);
+assert.equal(meshExternalRow({active:true,title:'Own'}),null);
+assert.equal(meshExternalRow(ext).sig,meshExternalRow(JSON.parse(JSON.stringify(ext))).sig);
+"""
+    subprocess.run(["node", "-"], input=page[start:end]+script, text=True,
+                   check=True, timeout=10)
