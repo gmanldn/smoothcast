@@ -433,7 +433,7 @@ def test_room_text_meets_aa_contrast_in_every_section_and_state(scheme, viewport
             _contrast(page, "#findPanel", f"{scheme} {viewport} find status", problems, used)
             page.locator("#findInput").fill("sherlock homes")
             page.locator("#magnetSearch").click()
-            page.locator("#magnetSearchStatus").filter(has_text="catalogue matches").wait_for(timeout=8000)
+            page.locator("#magnetSearchStatus").filter(has_text="catalogue results").wait_for(timeout=8000)
             page.locator("#findChips button[data-kind='film']").click()
             assert page.locator("#findChips button[aria-pressed='true']").count() == 1
             _contrast(page, "#findPanel", f"{scheme} {viewport} find results", problems, used)

@@ -7,8 +7,8 @@ CSS = """
 #localPreview{grid-column:1/-1;min-width:0;display:grid;gap:8px}
 #localPreview[hidden],#localPreviewVideo[hidden],#localPreviewStop[hidden],#localPreviewPlay[hidden]{display:none}
 #localPreview:not([open])>.local-preview-bar,#localPreview:not([open])>#localPreviewControls,#localPreview:not([open])>#localPreviewVideo{display:none}
-#localPreview>summary{display:none;cursor:pointer;font-weight:650;padding:6px 0;min-height:36px;list-style:revert}
-#localPreview[data-external="true"]>summary{display:list-item}
+#dashboard #localPreview>summary{display:none;cursor:pointer;font-weight:650;padding:6px 0;min-height:36px;list-style:revert}
+#dashboard #localPreview[data-external="true"]>summary{display:flex}
 #localPreview .local-preview-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 #localPreview .local-preview-bar button{min-height:44px}
 #localPreview .local-preview-bar select{flex:1 1 12rem;max-width:100%;min-width:0;min-height:44px}
