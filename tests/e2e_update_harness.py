@@ -66,7 +66,8 @@ class _Response(io.BytesIO):
         super().__init__(data)
         self.headers: dict[str, str] = {}
         self.status = 200
-        self._reset_after = reset_after
+        # a reset always lands mid-body, even when the fake archive is smaller than the requested offset
+        self._reset_after = None if reset_after is None else min(reset_after, max(len(data) // 2, 1))
         self._exc = exc or ConnectionResetError(errno.ECONNRESET, "connection reset by peer")
 
     def read(self, size: int = -1) -> bytes:
@@ -75,6 +76,9 @@ class _Response(io.BytesIO):
         if self._reset_after is not None:
             size = min(size if size >= 0 else self._reset_after, self._reset_after - self.tell())
         return super().read(size)
+
+    def read1(self, size: int = -1) -> bytes:       # the archive reader prefers read1; faults must apply to it too
+        return self.read(size)
 
 
 class FakeRelease:
