@@ -170,3 +170,28 @@ assert.equal(reads,7);
     denied = harness.replace('denied=false', 'denied=true')
     subprocess.run(["node", "-"], input=denied + script + "\nassert.equal(attrs.size,0);",
                    text=True, check=True, timeout=10)
+
+
+def test_standalone_buttons_reuse_one_canonical_role_stylesheet():
+    import portal
+    import ui_tokens
+
+    css = portal_screen_page.STANDALONE_BUTTON_CSS
+    html = portal_screen_page.screen_page().decode()
+    assert css in html and "/*STANDALONE_BUTTONS*/" not in html
+    assert "/*STANDALONE_BUTTONS*/" in portal._NODES_HTML
+    assert '.replace("/*STANDALONE_BUTTONS*/", portal_screen_page.STANDALONE_BUTTON_CSS)' in Path(portal.__file__).read_text()
+    assert not _literal_css_colours(css)
+    assert "linear-gradient(135deg,var(--entry-fill),var(--entry-fill-end))" in css
+    assert "linear-gradient(135deg,var(--button-glass-from),var(--button-glass-to))" in css
+    assert ":is(button.ghost,.home-link,.home-btn,.update-btn)" in css
+    assert "border-radius:var(--sc-radius-button)" in css
+    assert ui_tokens.BUTTON_RADIUS == 12
+    assert "outline:3px solid var(--button-focus)" in css
+    assert "background:var(--button-disabled);color:var(--button-disabled-text)" in css
+    assert "forced-colors:active" in css and "prefers-reduced-motion:reduce" in css
+    assert "html[data-sc-reduce-motion]" in css
+    assert not re.search(r"(?:display|visibility|pointer-events)\s*:", css)
+    for scheme in design_tokens.SCHEMES.values():
+        assert design_tokens.contrast_ratio(scheme["entry_text"], scheme["entry_fill_end"]) >= 7
+        assert design_tokens.contrast_ratio(scheme["button_glass_text"], scheme["button_glass_to"]) >= 7
