@@ -112,6 +112,14 @@ protection and the separate handshake concurrency limit must be implemented
 and verified before WAN activation. Return a generic rejection for name/PIN
 mismatch. Record aggregate
 failures without secrets; show owner useful denial-of-service status.
+`PinGate` implements the in-memory verification lifecycle: the local owner
+receives a generated PIN once, while a process-local random HMAC key and
+fixed-size verifier are retained. Exact room name and PIN are checked only
+within the shared attempt budget. Pending success carries a local generation;
+it is not a credential, cannot be accepted from a peer, and must be bound to
+transport identity and device-key proof. Credential issuance must serialize
+with rotation/close, and restart protection and owner-side protected PIN
+storage/reveal remain required before enabling ingress.
 Initial PIN expires after 24 hours or rotation; rotation invalidates
 outstanding enrolments but not previously admitted devices; revoke or close
 to invalidate existing credentials/sessions. Owner can explicitly revoke
