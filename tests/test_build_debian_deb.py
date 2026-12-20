@@ -8,7 +8,7 @@ import subprocess
 
 import pytest
 
-from scripts.ci.build_debian_deb import build, validate_build_target
+from scripts.ci.build_debian_deb import build
 
 _OS_RELEASE = Path("/etc/os-release")
 _OS_TEXT = _OS_RELEASE.read_text(encoding="utf-8") if _OS_RELEASE.is_file() else ""
