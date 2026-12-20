@@ -94,9 +94,12 @@ def frame_step_delta(fps: object) -> float:
     """
     try:
         value = float(fps)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return 1.0
-    return 1.0 / value if value > 0 else 1.0
+    if not math.isfinite(value) or value <= 0:
+        return 1.0
+    delta = 1.0 / value
+    return delta if math.isfinite(delta) and delta > 0 else 1.0
 
 
 def sleep_deadline(now: float, minutes: int) -> float:

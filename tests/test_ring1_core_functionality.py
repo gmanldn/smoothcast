@@ -8,11 +8,14 @@ from threading import Lock, RLock
 import pytest
 
 import cast_intent as ci
+import early_cast_policy
 import find_query
 import find_schema as fs
 import link_acquisition as links
 import mp4_index
+import playback_state
 import portal_uploads
+import update_admission
 from magnet_cache import Cache
 from portal_upload_activity import room_queue_receipts, room_transfers, upload_summary
 from queue_metadata import portal_queue_id
@@ -414,3 +417,140 @@ def test_link_submission_checks_authority_and_worker_before_admission(monkeypatc
             room.submit(owner, url, "request-one")
         assert error.value.status == status
     assert not room._jobs and not room._requests and not records and not scheduled
+
+
+def test_idle_update_reservation_never_interrupts_admitted_work():
+    gate = update_admission.Admission()
+    events = []
+
+    @gate.wrap(lambda: "fenced")
+    def operation(*, fail=False):
+        events.append("entered")
+        assert not gate.reserve(lambda: False)
+        if fail:
+            raise RuntimeError("fixture operation failed")
+        return "finished"
+
+    assert operation() == "finished"
+    with pytest.raises(RuntimeError, match="fixture operation failed"):
+        operation(fail=True)
+    assert gate.reserve(lambda: False)
+    assert operation() == "fenced"
+    assert events == ["entered", "entered"]
+    assert not gate.reserve(lambda: False)
+    gate.release()
+    assert operation() == "finished"
+
+
+def test_update_reservation_requires_idle_proof_from_every_service(monkeypatch):
+    gate = update_admission.Admission()
+
+    class Service:
+        def __init__(self):
+            self.busy = False
+
+        def activity(self):
+            return self.busy
+
+    playback, transfers = Service(), Service()
+    gate.register_probe(playback.activity)
+    gate.register_probe(transfers.activity)
+    work = gate.wrap(lambda: "fenced")(lambda: "admitted")
+    for service in (playback, transfers):
+        for state in (True, None, 0, "", "unknown"):
+            service.busy = state
+            assert not gate.reserve(lambda: False)
+            assert work() == "admitted"
+        service.busy = False
+
+    def unavailable():
+        raise OSError("fixture activity unavailable")
+
+    diagnostics = []
+    monkeypatch.setattr(update_admission, "_write_diagnostic",
+                        lambda *args, **kwargs: diagnostics.append(kwargs["code"]) or False)
+    assert not gate.reserve(unavailable)
+    assert gate.diagnostic_failed
+    assert diagnostics == ["runtime.background_job_failed"]
+    assert work() == "admitted"
+    assert gate.reserve(lambda: False)
+    assert work() == "fenced"
+    gate.release()
+    assert work() == "admitted"
+
+
+def test_prepared_update_identity_is_invalidated_by_baseline_change_or_uncertainty():
+    baseline = ["previous-source"]
+    candidate = "prepared-source"
+
+    def current():
+        return baseline[0]
+
+    prepared = update_admission.prepared_key(candidate, current)
+    assert prepared == update_admission.prepared_key(candidate, current)
+    baseline[0] = "new-source"
+    assert prepared != update_admission.prepared_key(candidate, current)
+    assert prepared != update_admission.prepared_key("different-candidate", current)
+
+    def unreadable():
+        raise OSError("fixture unreadable baseline")
+
+    assert update_admission.prepared_key(candidate, unreadable) != prepared
+    assert (update_admission.prepared_key(candidate, unreadable)
+            != update_admission.prepared_key(candidate, unreadable))
+
+
+def test_receiver_identity_and_playback_confirmation_are_separate():
+    owned = "https://example.invalid/owned/index.m3u8"
+    title = "Fixture"
+    for state, exact_id, exact_title in product(
+            ("PLAYING", "PAUSED", "BUFFERING", "IDLE"), (False, True), (False, True)):
+        info = {"player_state": state, "content_id": owned if exact_id else owned + "?other",
+                "title": title if exact_title else "Unrelated work"}
+        expected = exact_id and exact_title and state in {"PLAYING", "PAUSED", "BUFFERING"}
+        assert playback_state.direct_owned_matches(info, title, owned) is expected
+        assert playback_state.hls_session_matches(info, owned, title) is expected
+        assert playback_state.hls_start_confirmed(info, owned, title) is (
+            expected and state in {"PLAYING", "PAUSED"})
+    assert not playback_state.hls_start_confirmed(None, owned, title)
+
+
+def test_progressive_upload_admission_respects_rate_and_buffer_boundaries():
+    mib = early_cast_policy.MIB
+    size = 128 * mib
+    floor = 16 * mib
+    cap = 64 * mib
+    # 8 Mbit/s media = 1 MB/s; at 16/128 MiB buffered, the remaining
+    # fraction is 7/8 and the safety margin is 1.5.
+    assert not early_cast_policy.decide(floor - 1, size, 10**8, 8_000_000).start
+    assert not early_cast_policy.decide(floor, size, 1_312_499, 8_000_000).start
+    assert early_cast_policy.decide(floor, size, 1_312_500, 8_000_000).start
+    assert not early_cast_policy.decide(cap, size, 499_999, 8_000_000).start
+    assert early_cast_policy.decide(cap, size, 500_000, 8_000_000).start
+    for rate in (None, 0, float("inf"), float("nan")):
+        assert not early_cast_policy.decide(cap, size, rate, 8_000_000).start
+    assert not early_cast_policy.decide(size, size, 10**8, 8_000_000).start
+
+
+def test_source_clock_resume_and_queue_advance_preserve_playback_intent():
+    assert playback_state.absolute_encoded_position(100, 10, 200, 2) == 120
+    assert playback_state.absolute_encoded_position(190, 10, 200, 2) == 200
+    assert playback_state.absolute_encoded_position(100, None, 200, 2) is None
+    assert playback_state.start_offset(None, 120) == 120
+    assert playback_state.start_offset(0, 120) == 0
+    assert not playback_state.playback_ended("PLAYING", "IDLE", has_session=True, busy=True)
+    assert not playback_state.playback_ended("PLAYING", "IDLE", has_session=False, busy=False)
+    assert playback_state.playback_ended("PLAYING", "IDLE", has_session=True, busy=False)
+    assert playback_state.next_media("removed", ["successor", "other"],
+                                    repeat_current=False, auto_next=True, successor="successor") == "successor"
+    assert playback_state.next_media("removed", ["other"],
+                                    repeat_current=False, auto_next=True, successor="successor") is None
+
+
+@pytest.mark.parametrize("fps,expected", [
+    (float("inf"), 1.0), (float("nan"), 1.0), (5e-324, 1.0),
+    pytest.param(10**1000, 1.0, id="overflowing-integer"),
+    (25, 0.04), (0.5, 2.0), (None, 1.0), (0, 1.0), ("bad", 1.0),
+])
+def test_frame_step_never_uses_nonfinite_or_zero_interval(fps, expected):
+    assert playback_state.frame_step_delta(fps) == expected
