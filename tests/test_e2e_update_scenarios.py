@@ -17,14 +17,14 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import e2e_update_harness as h  # noqa: E402
-from e2e_update_harness import FakeRelease, make_history  # noqa: E402
+import e2e_update_harness as h
+from e2e_update_harness import FakeRelease, make_history
 
-import auto_update  # noqa: E402
-import installed_update  # noqa: E402
-import managed_activation  # noqa: E402
-import managed_fetch  # noqa: E402
-import managed_generations  # noqa: E402
+import auto_update
+import installed_update
+import managed_activation
+import managed_fetch
+import managed_generations
 
 
 def _no_git(*_args, **_kwargs):
