@@ -139,6 +139,7 @@ SETTING_WHY: dict[str, str] = {
     "auto_update_installed": "this computer should stay current without you running updates.",
     "lower_ffmpeg_priority": "converting video makes the computer sluggish.",
     "jank_watchdog": "you are chasing a stall and want it recorded for a diagnostics bundle.",
+    "prefetch_next_item": "you want the next queued item to start sooner; it spends bandwidth and disk, and only while the playback buffer is healthy.",
 }
 
 
@@ -658,6 +659,14 @@ HOST_CONTROLS: dict[str, HostControl] = {
         "kind": "boolean", "web_only": True, "default": False,
         "apply_timing": "Applies on the next launch.",
     },
+    "prefetch_next_item": {
+        "group": "Queue behaviour",
+        "title": "Prepare the next queued item early",
+        "description": "Off by default. Speeds up the start of the next item, but uses bandwidth and disk, "
+                       "and only while the playback buffer is healthy.",
+        "kind": "boolean", "web_only": True, "default": False,
+        "apply_timing": "Applies to the next queued item.",
+    },
 }
 
 # First step of splitting the mixed /api/settings route (#7615): keys that stay
@@ -671,7 +680,7 @@ HOST_ADMIN_KEYS: frozenset[str] = frozenset({
     "cache_cap_mb", "auto_shutdown", "lower_ffmpeg_priority",
     "update_channel", "check_release_updates", "release_check_verify",
     "auto_update_installed", "external_duration_lookup",
-    "external_title_duration_lookup",
+    "external_title_duration_lookup", "prefetch_next_item",
 })
 SHARED_MEDIA_KEYS: frozenset[str] = frozenset(HOST_CONTROLS) - HOST_ADMIN_KEYS
 
