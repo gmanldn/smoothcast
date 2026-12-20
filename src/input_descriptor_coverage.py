@@ -24,6 +24,20 @@ _DESCRIPTOR = {
     "screen": "input_capture_descriptor",
 }
 
+SIMULATED, HARDWARE, NONE = "simulated", "hardware", "none"
+# Evidence kind per scheme. Descriptors are pure/offline, so every described
+# scheme is at best simulated; "hardware" needs a recorded real-device run.
+_EVIDENCE = {s: SIMULATED for s in _DESCRIPTOR}
+
+
+def evidence_kind(scheme: str) -> str:
+    return _EVIDENCE.get(scheme, NONE)
+
+
+def parity_claimed(scheme: str) -> bool:
+    """Parity may be claimed only with hardware evidence (#8199 rule)."""
+    return evidence_kind(scheme) == HARDWARE
+
 
 def coverage_report() -> dict:
     """Return {'described': {scheme: module}, 'undescribed': [scheme, ...]}.
@@ -34,4 +48,5 @@ def coverage_report() -> dict:
     described = {s: _DESCRIPTOR[s] for s in gaps if s in _DESCRIPTOR}
     undescribed = [s for s in gaps if s not in _DESCRIPTOR]
     return {"described": described, "undescribed": undescribed,
-            "supported": sorted(s for s, c in _SCHEMES.items() if c.status == SUPPORTED)}
+            "supported": sorted(s for s, c in _SCHEMES.items() if c.status == SUPPORTED),
+            "evidence": {s: evidence_kind(s) for s in sorted(_SCHEMES)}}
