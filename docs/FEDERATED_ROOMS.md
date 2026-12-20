@@ -180,6 +180,25 @@ length-prefixed messages or the equivalent bounded WSS framing; typed
 schemas, never arbitrary method/path/URL forwarding. A message carries
 protocol version, room ID, authenticated origin site/node, operation ID,
 authority epoch and payload; bind origin to credential, not caller claims.
+
+The native request codec (`federation_wire.py`) starts with a four-byte
+unsigned big-endian body length, then strict UTF-8 JSON. The initial request
+limit is 4096 bytes and the total header/body deadline is five seconds.
+A hello object has exactly `type: "hello"`, `min` and `max` integer version
+fields. The reader selects version 1 only when offered. The initial
+`room.snapshot` request has exactly `type`, `v`, `room_id`, `site_id`,
+`node_id`, `operation_id`, `authority_epoch`, and an empty `payload`
+object. IDs are 32 lowercase hexadecimal characters; the epoch is a
+nonnegative signed-64-bit-range integer. The reader binds all three
+identity fields to the already authenticated transport identity. Unknown
+operations/fields, duplicate JSON keys, noninteger numeric values, invalid
+lengths and malformed input are rejected. Any protocol failure fences the
+reader and requires transport teardown; it never resynchronizes untrusted
+bytes. This slice reads scoped requests only: no snapshot data is served,
+no authorization/epoch decision is delegated to the parser, and no
+mutation, generic RPC or listener is introduced. The actual encrypted
+gateway must send the selected version, check membership capabilities at
+dispatch, implement bounded replies, and close failed channels.
 RPC families: room snapshot and ordered events; shared queue/control;
 site-scoped receiver inventory; authorised media/range capability; membership
 and revocation notices from authority. Explicit allowlist per role; default
