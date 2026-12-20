@@ -362,3 +362,132 @@ def test_warm_alias_and_identity_lookup_use_one_authoritative_read_each(tmp_path
     assert len(calls) == 1
     assert cache.get_identity("apple:movie:801") is not None
     assert len(calls) == 2
+
+
+def test_concurrent_catalogue_workers_share_one_lookup(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    import external_metadata_cache as metadata
+
+    path = tmp_path / "external.sqlite3"
+    query = ("film", "Night Crossing", 2024, 0)
+    entered, joined, release = Event(), Event(), Event()
+    calls = []
+    real_wait = metadata._wait_for_catalogue_flight
+
+    def wait(event, cancelled):
+        joined.set()
+        return real_wait(event, cancelled)
+
+    monkeypatch.setattr(metadata, "_wait_for_catalogue_flight", wait)
+
+    def lookup(q, cancelled):
+        calls.append(q)
+        entered.set()
+        assert release.wait(5)
+        return _film(801, "Night Crossing") | {"runtime": 5400}
+
+    def resolve(q):
+        return metadata.resolve_public_catalogue(
+            q, cache=MetadataCache(path, clock=lambda: NOW), lookup=lookup,
+            cancelled=lambda: False, network=True)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        leader = pool.submit(resolve, query)
+        try:
+            assert entered.wait(5)
+            follower = pool.submit(resolve, ("film", "NIGHT CROSSING", 2024, 0))
+            assert joined.wait(5)
+        finally:
+            release.set()
+        first, second = leader.result(5), follower.result(5)
+    assert first == second
+    assert first["runtime"] == 5400
+    assert calls == [query]
+
+
+def test_catalogue_follower_timeout_and_cancellation_do_not_duplicate_or_cancel_leader(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    import external_metadata_cache as metadata
+
+    path = tmp_path / "external.sqlite3"
+    query = ("film", "Night Crossing", 2024, 0)
+    entered, release = Event(), Event()
+    calls = []
+
+    def lookup(q, cancelled):
+        calls.append(q)
+        entered.set()
+        assert release.wait(5)
+        assert not cancelled()
+        return _film(801, "Night Crossing")
+
+    def resolve(cancelled=lambda: False):
+        return metadata.resolve_public_catalogue(
+            query, cache=MetadataCache(path, clock=lambda: NOW), lookup=lookup,
+            cancelled=cancelled, network=True)
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        leader = pool.submit(resolve)
+        try:
+            assert entered.wait(5)
+            monkeypatch.setattr(metadata, "_FLIGHT_WAIT", 0.0)
+            assert resolve() is None
+            assert resolve(lambda: True) is None
+        finally:
+            release.set()
+        assert leader.result(5)["title"] == "Night Crossing"
+    assert resolve()["title"] == "Night Crossing"
+    assert calls == [query]
+
+
+def test_failed_catalogue_attempt_releases_flight_for_retry(tmp_path):
+    import external_metadata_cache as metadata
+
+    query = ("film", "Night Crossing", 2024, 0)
+    cache = MetadataCache(tmp_path / "external.sqlite3", clock=lambda: NOW)
+    calls = []
+
+    def lookup(q, cancelled):
+        calls.append(q)
+        if len(calls) == 1:
+            raise TimeoutError("provider unavailable")
+        return _film(801, "Night Crossing")
+
+    assert metadata.resolve_public_catalogue(query, cache=cache, lookup=lookup,
+                                              cancelled=lambda: False, network=True) is None
+    assert metadata.resolve_public_catalogue(query, cache=cache, lookup=lookup,
+                                              cancelled=lambda: False, network=True)["title"] == "Night Crossing"
+    assert calls == [query, query]
+
+
+def test_catalogue_flights_are_scoped_to_database_and_network_permission(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    import external_metadata_cache as metadata
+
+    query = ("film", "Night Crossing", 2024, 0)
+    entered, release = Event(), Event()
+    first = MetadataCache(tmp_path / "one.sqlite3", clock=lambda: NOW)
+    second = MetadataCache(tmp_path / "two.sqlite3", clock=lambda: NOW)
+
+    def lookup(q, cancelled):
+        entered.set()
+        assert release.wait(5)
+        return _film(801, "Night Crossing")
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        leader = pool.submit(metadata.resolve_public_catalogue, query, cache=first,
+                             lookup=lookup, cancelled=lambda: False, network=True)
+        try:
+            assert entered.wait(5)
+            assert metadata.resolve_public_catalogue(query, cache=first, lookup=lookup,
+                                                      cancelled=lambda: False, network=False) is None
+            result = metadata.resolve_public_catalogue(
+                query, cache=second, lookup=lambda q, cancelled: _film(802, "Night Crossing"),
+                cancelled=lambda: False, network=True)
+            assert result["identity_id"] == "apple:movie:802"
+        finally:
+            release.set()
+        assert leader.result(5)["identity_id"] == "apple:movie:801"

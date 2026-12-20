@@ -7,6 +7,7 @@ import math
 from pathlib import Path
 import re
 import sqlite3
+import threading
 import time
 
 import cache_privacy
@@ -144,26 +145,32 @@ def clean_record(value):
     return record if len(encoded.encode("utf-8")) <= MAX_PAYLOAD else None
 
 
-def resolve_public_catalogue(query, *, cache, lookup, cancelled, network):
-    """Shared cache-first resolution for public catalogue facts, on a worker.
+_FLIGHT_LIMIT = 64
+_FLIGHT_WAIT = 2.0
+_FLIGHT_POLL = 0.05
+_flight_lock = threading.Lock()
+_flights: dict[tuple[str, str], threading.Event] = {}
 
-    A successful write returns the cumulative durable projection, not the
-    provider's possibly sparse response. Private session confirmations must
-    never enter this boundary.
-    """
-    if query is None or cancelled():
-        return None
-    previous = cache.get(query) if cache is not None else None
+
+def _wait_for_catalogue_flight(event, cancelled):
+    """Wait only on a background worker, without retaining the registry lock."""
+    deadline = time.monotonic() + _FLIGHT_WAIT
+    while not cancelled():
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        if event.wait(min(_FLIGHT_POLL, remaining)):
+            return not cancelled()
+    return False
+
+
+def _read_or_lookup_catalogue(query, cache, lookup, cancelled, previous):
     if cancelled():
         return None
-    if previous is not None and not previous.get("refresh_required"):
-        return previous
-    rich = None
-    if network and not cancelled():
-        try:
-            rich = clean_record(lookup(query, cancelled))
-        except (OSError, ValueError, TimeoutError):
-            rich = None
+    try:
+        rich = clean_record(lookup(query, cancelled))
+    except (OSError, ValueError, TimeoutError):
+        rich = None
     if cancelled():
         return None
     if rich is not None:
@@ -174,6 +181,61 @@ def resolve_public_catalogue(query, *, cache, lookup, cancelled, network):
     if previous is not None:
         return {key: value for key, value in previous.items() if key != "refresh_required"}
     return None
+
+
+def resolve_public_catalogue(query, *, cache, lookup, cancelled, network):
+    """Shared cache-first resolution for public catalogue facts, on a worker.
+
+    A successful write returns the cumulative durable projection. Concurrent
+    authorised callers for the same database and query share one provider
+    attempt, then independently reread SQLite. No session data is shared.
+    """
+    if query is None or cancelled():
+        return None
+    previous = cache.get(query) if cache is not None else None
+    if cancelled():
+        return None
+    if previous is not None and not previous.get("refresh_required"):
+        return previous
+    if not network:
+        return ({key: value for key, value in previous.items() if key != "refresh_required"}
+                if previous is not None else None)
+    if not isinstance(cache, MetadataCache):
+        return _read_or_lookup_catalogue(query, cache, lookup, cancelled, previous)
+    alias = _identity(query)
+    if alias is None:
+        return None
+    try:
+        flight_key = (str(cache.path.resolve()), alias)
+    except (OSError, RuntimeError):
+        return None
+    with _flight_lock:
+        event = _flights.get(flight_key)
+        if event is None:
+            if len(_flights) >= _FLIGHT_LIMIT:
+                return None
+            event = threading.Event()
+            _flights[flight_key] = event
+            leader = True
+        else:
+            leader = False
+    if not leader:
+        if not _wait_for_catalogue_flight(event, cancelled):
+            return None
+        rich = cache.get(query)
+        return None if cancelled() else rich
+    try:
+        # A writer may have completed between the initial miss and admission.
+        previous = cache.get(query)
+        if cancelled():
+            return None
+        if previous is not None and not previous.get("refresh_required"):
+            return previous
+        return _read_or_lookup_catalogue(query, cache, lookup, cancelled, previous)
+    finally:
+        with _flight_lock:
+            _flights.pop(flight_key, None)
+            event.set()
 
 
 def _merge_sparse_record(previous, incoming):
