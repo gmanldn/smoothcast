@@ -368,28 +368,36 @@ CSS += r"""
 #dashboard :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action]),#localFileRecovery [data-entry-action]{
   display:inline-flex;align-items:center;justify-content:center;min-height:44px;
   padding:var(--sc-space-sm) var(--sc-space-md);text-align:center;text-decoration:none;
-  background:linear-gradient(180deg,color-mix(in srgb,var(--entry-fill) 74%,transparent),color-mix(in srgb,var(--entry-fill-end) 74%,transparent));
+  background:linear-gradient(135deg,var(--entry-fill),var(--entry-fill-end));
   color:var(--entry-text);border:2px solid var(--entry-outline);
-  border-radius:var(--sc-radius-md);font-weight:750;font-size:.85rem;line-height:1.15;
-  box-shadow:0 0 0 1px color-mix(in srgb,var(--entry-outline) 42%,transparent),
-             0 0 10px color-mix(in srgb,var(--entry-outline) 45%,transparent);
-  cursor:pointer;transition:none;
+  border-radius:12px;font-weight:750;font-size:.85rem;line-height:1.15;
+  box-shadow:0 0 0 1px color-mix(in srgb,var(--button-glow) 22%,transparent),
+             0 0 10px color-mix(in srgb,var(--button-glow) 28%,transparent);
+  cursor:pointer;transition:filter 160ms ease,transform 160ms ease,box-shadow 160ms ease;
 }
 #dashboard :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action]):hover:not(:disabled):not([aria-disabled="true"]),#localFileRecovery [data-entry-action]:hover:not(:disabled):not([aria-disabled="true"]){
-  filter:brightness(1.04);border-color:var(--entry-outline);
+  filter:brightness(1.07);border-color:var(--entry-outline);
+  box-shadow:0 0 12px color-mix(in srgb,var(--button-glow) 40%,transparent);
 }
-#dashboard :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action]):active,#localFileRecovery [data-entry-action]:active{transform:none}
+#dashboard :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action]):active:not(:disabled):not([aria-disabled="true"]),#localFileRecovery [data-entry-action]:active:not(:disabled):not([aria-disabled="true"]){transform:scale(.99);filter:brightness(.98)}
+@media(prefers-reduced-motion:reduce){
+ #dashboard :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action]):active,#localFileRecovery [data-entry-action]:active{transform:none}
+}
 /* Explicitly preserve hidden host-only entry controls despite inline-flex styling. */
 #dashboard :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action])[hidden],#localFileRecovery [data-entry-action][hidden]{display:none}
 #dashboard :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action]):focus-visible,#localFileRecovery [data-entry-action]:focus-visible{
-  outline:3px solid var(--focus);outline-offset:2px;
+  outline:3px solid var(--button-focus);outline-offset:2px;
 }
 #dashboard :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action]):is(:disabled,[aria-disabled="true"]),#localFileRecovery [data-entry-action]:is(:disabled,[aria-disabled="true"]){
-  box-shadow:none;opacity:.55;cursor:default;filter:none;
+  background:var(--button-disabled);color:var(--button-disabled-text);
+  box-shadow:none;opacity:1;cursor:default;filter:none;
 }
 @media(prefers-contrast:more),(forced-colors:active),(prefers-reduced-transparency:reduce){
   #dashboard :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action]),#localFileRecovery [data-entry-action]{
     background:var(--entry-fill);box-shadow:none;
+  }
+  #dashboard :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action]):is(:disabled,[aria-disabled="true"]),#localFileRecovery [data-entry-action]:is(:disabled,[aria-disabled="true"]){
+    background:var(--button-disabled);color:var(--button-disabled-text);box-shadow:none;
   }
 }
 """
@@ -407,7 +415,7 @@ CSS += r"""
 }
 """
 
-# Compact Find actions: shared entry-action green for SmartFind.
+# Compact Find actions: shared Signature Sweep for SmartFind.
 CSS += r"""
 #dashboard #findPanel .find-source{padding:0;border:0;background:transparent;box-shadow:none;min-width:0}
 #dashboard #findPanel .find-source button{width:100%;min-height:44px;padding-inline:var(--sc-space-xs);white-space:normal;overflow-wrap:anywhere}
