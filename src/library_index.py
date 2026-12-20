@@ -15,8 +15,9 @@ import sqlite3
 import stat
 import subprocess
 import sys
-import tempfile
+import threading
 import uuid
+import media_probe_runner
 import media_tools
 import paths
 import sqlite_busy
@@ -138,21 +139,20 @@ def _probe(path: Path) -> tuple[dict, bool]:
             "-show_entries", "format=duration,format_name:stream=codec_type,codec_name,width,height,channels",
             "-of", "json", "-i", str(path)]
     try:
-        with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
-            result = subprocess.run(args, stdin=subprocess.DEVNULL, stdout=stdout,
-                                    stderr=stderr, check=False, timeout=12)
-            if result.returncode:
-                return {"probe_error": "decoder did not recognise this file"}, False
-            stdout.seek(0)
-            raw = stdout.read(MAX_PROBE_BYTES + 1)
-            if len(raw) > MAX_PROBE_BYTES:
-                return {"probe_error": "decoder metadata exceeded output limit"}, False
-            decoded = json.loads(raw.decode("utf-8"))
-            if not isinstance(decoded, dict):
-                raise ValueError("expected an object")
-            return {"format": decoded.get("format", {}),
-                    "streams": decoded.get("streams", [])}, True
-    except (OSError, subprocess.TimeoutExpired, UnicodeError, ValueError, TypeError):
+        result = media_probe_runner._ffprobe_cancellable(
+            args, threading.Event(), timeout=12, max_stdout=MAX_PROBE_BYTES)
+        if result.returncode:
+            return {"probe_error": "decoder did not recognise this file"}, False
+        decoded = json.loads(result.stdout)
+        if not isinstance(decoded, dict):
+            raise ValueError("expected an object")
+        return {"format": decoded.get("format", {}),
+                "streams": decoded.get("streams", [])}, True
+    except media_probe_runner.StreamPreparationError as exc:
+        if getattr(exc, "code", "") == "media.probe_limit":
+            return {"probe_error": "decoder metadata exceeded output limit"}, False
+        return {"probe_error": "decoder metadata unavailable"}, False
+    except (OSError, media_probe_runner.StreamError, subprocess.TimeoutExpired, UnicodeError, ValueError, TypeError):
         return {"probe_error": "decoder metadata unavailable"}, False
 
 

@@ -9,12 +9,14 @@ import math
 import shutil
 import stat
 import subprocess
+import threading
 import time
 import uuid
 
 import art_source
 import aspect_override
 import picture_adjustments
+import media_probe_runner
 import media_tools
 
 
@@ -223,13 +225,13 @@ def cover_art(source: Path, *, timeout: int = 8) -> bytes:
         raise CaptureError(f"Source is not a regular file: {source.name}")
     deadline = time.monotonic() + timeout
     try:
-        probe = subprocess.run([
+        probe = media_probe_runner._ffprobe_cancellable([
             media_tools.resolve_media_tool("ffprobe"), "-v", "error",
             "-protocol_whitelist", "file", "-select_streams", "v",
             "-show_entries", "stream=index,codec_type:stream_disposition=attached_pic",
             "-of", "json", "-i", str(source),
-        ], capture_output=True, timeout=timeout, check=False)
-        if probe.returncode or len(probe.stdout) > 128 * 1024:
+        ], threading.Event(), timeout=timeout, max_stdout=128 * 1024)
+        if probe.returncode:
             raise CaptureError("No embedded cover art")
         index = art_source.embedded_art_index(json.loads(probe.stdout))
         if type(index) is not int or not 0 <= index <= 65535:
@@ -247,6 +249,8 @@ def cover_art(source: Path, *, timeout: int = 8) -> bytes:
         result = subprocess.run(command, capture_output=True, timeout=remaining, check=False)
     except subprocess.TimeoutExpired as exc:
         raise CaptureError("Cover art extraction timed out") from exc
+    except media_probe_runner.StreamError as exc:
+        raise CaptureError("No embedded cover art") from exc
     except (OSError, ValueError, RecursionError) as exc:
         raise CaptureError("Embedded cover art unavailable") from exc
     data = result.stdout
