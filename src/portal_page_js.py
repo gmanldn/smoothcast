@@ -2629,7 +2629,7 @@ const extraTransportControls=[["seekBackThirty","seek_back30"],["seekBackTen","s
   if(!back||!forward||$("seekBackThirty"))return;
   const make=(id,label,spoken)=>{
     const b=document.createElement("button");
-    b.id=id;b.type="button";b.className="secondary";b.disabled=true;
+    b.id=id;b.type="button";b.className="secondary";b.dataset.entryAction="true";b.disabled=true;
     b.textContent=label;b.setAttribute("aria-label",spoken);return b;
   };
   back.before(make("seekBackThirty","\u221230 s","Seek back 30 seconds"));
@@ -2639,6 +2639,7 @@ function renderExtraTransport(state){
   renderChapters(state);
   renderAudioTracks(state);
   renderSubtitleTracks(state);
+  renderSmartSubtitles(state);
   renderPicture(state);
   const valid=state&&typeof state.session_id==="string"&&/^[a-f0-9]{32}$/.test(state.session_id)&&
     Number.isSafeInteger(state.revision)&&state.revision>=0;
@@ -2808,12 +2809,36 @@ window.addEventListener("keydown",event=>{
   act(command.action,command.value);
 });
 
-$("subtitlesOpen").addEventListener("click",()=>$("subtitlesDialog").showModal());
+let subtitleSession=null;
+function smartSubtitleState(state){
+  const active=Boolean(state&&state.active);
+  const valid=active&&typeof state.session_id==="string"&&/^[a-f0-9]{32}$/.test(state.session_id)&&
+    Number.isSafeInteger(state.revision)&&state.revision>=0;
+  const available=valid&&!state.busy&&(state.can_toggle_subtitles||state.can_delay_subtitles||state.can_select_subtitle_track);
+  return {active,available:Boolean(available),session:valid?state.session_id:null};
+}
+function renderSmartSubtitles(state){
+  const button=$("subtitlesOpen"),dialog=$("subtitlesDialog"),hint=$("subtitleAvailability");
+  if(!button||!dialog||!hint)return;
+  const view=smartSubtitleState(state);
+  button.hidden=!view.active;
+  hint.textContent=view.available?"Caption controls for the current cast. Some changes may restart the stream.":
+    "This playback does not currently expose editable captions. Local subtitle controls are independent.";
+  if(dialog.open&&(!view.active||view.session!==subtitleSession))dialog.close();
+}
+$("subtitlesOpen").addEventListener("click",()=>{
+  const view=smartSubtitleState(shortcutState);
+  if(!view.active||stalePage||!csrf)return;
+  subtitleSession=view.session;
+  $("subtitleFeedback").textContent="";
+  $("subtitlesDialog").showModal();
+});
 let subtitlePending=false;
 async function changeSubtitles(action,payload){
   const state=shortcutState;
   const feedback=$("subtitleFeedback");
-  if(subtitlePending||!state||!csrf||stalePage)return;
+  if(subtitlePending||!state||!csrf||stalePage||!subtitleSession||state.session_id!==subtitleSession||
+      !smartSubtitleState(state).available)return;
   subtitlePending=true;
   try{
     const response=await post("/api/action",{
