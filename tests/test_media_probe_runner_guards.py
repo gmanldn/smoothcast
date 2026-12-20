@@ -226,3 +226,19 @@ def test_matroska_peer_sources_get_one_fixed_demuxer_and_no_sniffing():
         assert mpr._browser_demuxer_args(suffix) == [
             "-protocol_whitelist", "http,tcp", *RECONNECT, "-f", "matroska,webm"]
     assert mpr._browser_demuxer_args(".mp4") == mpr._browser_demuxer_args()
+
+
+def test_json_shape_guard_accepts_real_depth_and_refuses_deep_or_wide_documents():
+    from media_probe_runner import check_json_shape
+
+    check_json_shape({"streams": [{"tags": {"title": "x"}, "disposition": {"default": 1}}], "format": {}})
+    deep = cur = {}
+    for _ in range(40):
+        cur["k"] = {}
+        cur = cur["k"]
+    with pytest.raises(ValueError):
+        check_json_shape(deep)
+    with pytest.raises(ValueError):
+        check_json_shape({"streams": [0] * 50}, max_nodes=20)
+    with pytest.raises(ValueError):
+        check_json_shape([[[[1]]]], max_depth=3)
