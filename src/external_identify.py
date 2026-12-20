@@ -106,6 +106,8 @@ def catalogue_page(identity, value):
     if not match:
         return None
     kind, ident = match.groups()
+    if int(ident) > 2**53 - 1:
+        return None
     try:
         parts = urlsplit(value)
         if parts.scheme != "https":
