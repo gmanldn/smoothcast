@@ -4016,7 +4016,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
         item.className="queue-item";meta.className="muted";
         const year=Number.isInteger(work.year)&&work.year>=1800&&work.year<=2199?" ("+work.year+")":"";
         title.textContent=work.title+year;
-        meta.textContent=[typeof work.artist==="string"?work.artist:"",work.match_rank===2?"Exact title":"Title match","Catalogue metadata · file availability not established"].filter(Boolean).join(" · ");
+        meta.textContent=[typeof work.artist==="string"?work.artist:typeof work.author==="string"?work.author:"",work.match_rank===2?"Exact title":"Title match","Catalogue metadata · file availability not established"].filter(Boolean).join(" · ");
         item.append(title,meta);list.append(item);
       }
       group.append(head,list);sections.push(group);
