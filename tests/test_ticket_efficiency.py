@@ -113,6 +113,7 @@ class NextIssueTests(unittest.TestCase):
         live = lambda: ("me", list(claims), dict(pending or {}))  # noqa: E731 - no network
         with (mock.patch.object(digest, "fetch_issues", return_value=rows),
               mock.patch.object(agent_pick, "live_availability", side_effect=live),
+              mock.patch.object(digest, "recently_landed", return_value=set()),  # no git in tests
               redirect_stdout(stdout), redirect_stderr(stderr)):
             self.assertEqual(digest.main(args), code)
         return stdout.getvalue(), stderr.getvalue()

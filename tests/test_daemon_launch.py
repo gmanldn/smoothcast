@@ -378,7 +378,8 @@ def test_attach_never_announces_an_endpoint_naming_an_unrelated_live_pid(endpoin
     assert "50002" not in out.getvalue()
 
 
-def test_attach_still_follows_a_verified_daemon(endpoint):
+def test_attach_still_follows_a_verified_daemon(endpoint, monkeypatch):
+    monkeypatch.delenv(dl.BROWSER_FREE_ENV, raising=False)  # a runner may export it
     dl.write_endpoint("http://127.0.0.1:50003/", None, path=endpoint)
     out, opened = io.StringIO(), []
     assert dl.attach(out=out, timeout=0.2, opener=lambda u: opened.append(u) or True,
