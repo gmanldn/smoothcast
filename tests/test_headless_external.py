@@ -1260,3 +1260,38 @@ def test_same_title_sparse_episode_still_inherits_known_metadata():
     assert result["duration"] == 1800
     assert result["media_metadata"] == first["media_metadata"]
     assert current["duration"] is None
+
+
+@pytest.mark.parametrize("old_fields,partial_fields", [
+    ({"seriesTitle": "Example Show", "season": 1, "episode": 1}, {"episode": 2}),
+    ({"seriesTitle": "Example Show", "season": 1, "episode": 1}, {"episodeNumber": 2}),
+    ({"seriesTitle": "Example Show", "season": 1, "episode": 1}, {"episode": None}),
+    ({"seriesTitle": "Example Show", "season": 1, "episode": 1}, {"series_title": "Another Show"}),
+    ({"metadataType": 1, "releaseDate": "1950"}, {"releaseDate": "1990"}),
+])
+def test_partial_identity_change_does_not_inherit_stale_metadata(old_fields, partial_fields):
+    first = {"player_state": "PLAYING", "current_time": 20, "duration": 1800,
+             "app_id": "app", "media_session_id": 1, "content_id": "opaque",
+             "receiver_session_id": "app-a",
+             "media_metadata": {"title": "Example", **old_fields,
+                                "images": [{"url": "https://image.tmdb.org/old.jpg"}]}}
+    current = {**first, "duration": None,
+               "media_metadata": {"title": "Example", **partial_fields}}
+    assert he._continuous_metadata(first, current) == current
+
+
+def test_equivalent_partial_alias_retains_metadata_without_shadowing():
+    first = {"player_state": "PLAYING", "current_time": 20, "duration": 1800,
+             "app_id": "app", "media_session_id": 1, "content_id": "opaque",
+             "receiver_session_id": "app-a",
+             "media_metadata": {"title": "Example", "seriesTitle": "Example Show",
+                                "season": 1, "episode": 1,
+                                "images": [{"url": "https://image.tmdb.org/old.jpg"}]}}
+    current = {**first, "duration": None,
+               "media_metadata": {"title": "Example", "episodeNumber": "01"}}
+    result = he._continuous_metadata(first, current)
+    assert result["duration"] == 1800
+    assert result["media_metadata"]["images"] == first["media_metadata"]["images"]
+    assert "episode" not in result["media_metadata"]
+    assert result["media_metadata"]["episodeNumber"] == "01"
+    assert he.playback_state.external_title_query(result) == he.playback_state.external_title_query(first)
