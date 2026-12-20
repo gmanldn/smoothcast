@@ -894,7 +894,8 @@ function renderQueue(items,revision=queueRevision){
     Array.from(buttons).forEach((button,i)=>{
       set(button,"textContent",captions[i]);
       attr(button,"aria-label",labels[i]);
-      attr(button,"data-entry-action","true");
+      if(i===1)attr(button,"data-entry-action","true");
+      else if(button.getAttribute("data-entry-action"))button.removeAttribute("data-entry-action");
       if(i===0)attr(button,"aria-pressed",String(!!item.voted));
       set(button,"title",tips[i]);
       set(button,"className","tiny"+(i===0?" vote"+(item.voted?" on":""):"")

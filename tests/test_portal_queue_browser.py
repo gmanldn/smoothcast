@@ -1099,7 +1099,9 @@ def test_accepted_queue_classic_rail_geometry_and_theme(scheme, tmp_path):
                           const s = getComputedStyle(b), box = b.getBoundingClientRect();
                           return {action:b.dataset.queueAction, classic:b.dataset.entryAction,
                             label:b.getAttribute('aria-label'), tip:b.title, disabled:b.disabled,
-                            pressed:b.getAttribute('aria-pressed'), height:box.height, width:box.width,
+                            pressed:b.getAttribute('aria-pressed'), secondary:b.classList.contains('secondary'),
+                            dangerContrast:b.dataset.queueAction==='remove'?contrast(s.color,s.backgroundColor):null,
+                            height:box.height, width:box.width,
                             y:box.y, left:box.left, right:box.right,
                             inside:box.left >= bounds.left - 1 && box.right <= bounds.right + 1,
                             styleMatches:props.filter(p => s[p] !== toolbar[p])};
@@ -1117,9 +1119,12 @@ def test_accepted_queue_classic_rail_geometry_and_theme(scheme, tmp_path):
                         assert row["textContrast"] >= 4.5 and row["metadataContrast"] >= 4.5
                         assert [b["action"] for b in buttons] == [
                             "vote", "play", "move-earlier", "move-later", "next", "remove"]
-                        assert all(b["classic"] == "true" and b["label"] and b["tip"] for b in buttons)
+                        assert [b["classic"] == "true" for b in buttons] == [False, True, False, False, False, False]
+                        assert [b["secondary"] for b in buttons] == [False, False, True, True, True, True]
+                        assert all(b["label"] and b["tip"] for b in buttons)
+                        assert buttons[-1]["dangerContrast"] >= 4.5
                         assert all(b["height"] >= 44 and b["width"] >= 44 and b["inside"] for b in buttons)
-                        assert all(not b["styleMatches"] for b in buttons if not b["disabled"])
+                        assert not buttons[1]["styleMatches"], "Play must match the canonical primary component"
                         if row["wrap"] == "nowrap":
                             assert max(b["y"] for b in buttons) - min(b["y"] for b in buttons) <= 1
                             assert all(a["right"] <= b["left"] for a, b in zip(buttons, buttons[1:]))
@@ -1137,8 +1142,9 @@ def test_accepted_queue_classic_rail_geometry_and_theme(scheme, tmp_path):
                 page.reload(wait_until="domcontentloaded")
                 page.locator('nav a[href="#queuePanel"]').first.click()
                 expect(rows).to_have_count(3)
-                expect(rows.nth(1).locator('[data-queue-action="remove"]')).to_have_attribute(
+                expect(rows.nth(1).locator('[data-queue-action="play"]')).to_have_attribute(
                     "data-entry-action", "true")
+                assert rows.nth(1).locator('[data-queue-action="remove"]').get_attribute("data-entry-action") is None
                 selection = rows.nth(1).locator(".queue-select")
                 selection.check()
                 expect(selection).to_be_checked()
