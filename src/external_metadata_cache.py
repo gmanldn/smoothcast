@@ -211,12 +211,14 @@ def resolve_public_catalogue(query, *, cache, lookup, cancelled, network):
         return None
     with _flight_lock:
         event = _flights.get(flight_key)
-        leader = event is None
-        if leader:
+        if event is None:
             if len(_flights) >= _FLIGHT_LIMIT:
                 return None
             event = threading.Event()
             _flights[flight_key] = event
+            leader = True
+        else:
+            leader = False
     if not leader:
         if not _wait_for_catalogue_flight(event, cancelled):
             return None
