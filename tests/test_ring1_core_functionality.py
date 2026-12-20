@@ -231,7 +231,9 @@ def test_find_partial_catalogue_preserves_identity_and_source_coverage():
     rows = links.MagnetSearchResults(
         [{"id": "a" * 40, "title": "Example Film", "kind": "film"}],
         unavailable_sources=("archive", "unknown"), partial_sources=("webtorrent",))
-    lookup = lambda name: [{"kind": "film", "title": name}]
+    def lookup(name):
+        return [{"kind": "film", "title": name}]
+
     result = links.magnet_discovery_response(lambda: rows, "Example Film", None,
                                              lookup, lambda: False)
     assert result["results"] == rows
