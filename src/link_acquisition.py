@@ -141,7 +141,10 @@ def magnet_search_response(results: list[dict], query: object = None, kind: obje
     payload = {"results": results}
     if isinstance(query, str):
         payload["title_matches"] = {
-            row["id"]: find_query.title_identity_rank(query, row.get("title"))
+            row["id"]: max(
+                find_query.title_identity_rank(query, row.get("title")),
+                int(row.get("kind") == "show"
+                    and find_seasons.possible_series_release(query, row.get("title"))))
             for row in results if isinstance(row, dict) and isinstance(row.get("id"), str)
         }
     if query is not None or kind is not None:
