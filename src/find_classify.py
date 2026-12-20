@@ -172,7 +172,12 @@ def matching_works(name, candidates):
             work["identity_id"] = identity
             if row["kind"] == "episode":
                 work["season"], work["episode"] = row["season"], row["episode"]
-            unique.setdefault(identity, work)
+            page = external_identify.catalogue_page(identity, row.get("catalogue_url"))
+            if page:
+                work["catalogue_url"] = page
+            previous = unique.setdefault(identity, work)
+            if page and "catalogue_url" not in previous:
+                previous["catalogue_url"] = page
             identified_signatures.add(signature)
         else:
             anonymous.setdefault(signature, work)
