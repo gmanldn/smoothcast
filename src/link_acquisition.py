@@ -2061,8 +2061,8 @@ class LinkJobs:
                 raise LinkError(503, "The room is shutting down.")
             if self._journal_error:
                 raise LinkError(503, "The SmoothCast computer could not save the download. Try again shortly.")
-            if not self.capabilities().get(source.kind):
-                raise LinkError(503, guest_messages.LINK_DOWNLOADS_UNAVAILABLE)
+            # Replaying a recorded receipt is not admission of new work.
+            # A transient worker failure must not obscure an accepted request.
             receipt = self._requests.get((owner, request))
             if receipt is not None:
                 job = self._jobs.get(receipt)
@@ -2070,6 +2070,8 @@ class LinkJobs:
                     if job.source != source:
                         raise LinkError(409, "Submission identifier was already used for another link.")
                     return job.id
+            if not self.capabilities().get(source.kind):
+                raise LinkError(503, guest_messages.LINK_DOWNLOADS_UNAVAILABLE)
             return self._enqueue(owner, source, request)
 
     @staticmethod

@@ -276,3 +276,34 @@ def test_expired_catalogue_row_not_used_at_admission(mock_torrent, monkeypatch):
     pending = fixture.jobs.snapshot(OWNER)[0]
     assert pending["title"] == "BitTorrent media"
     assert pending["catalogue_size"] is None
+
+
+def test_mock_torrent_replays_accepted_receipt_after_worker_identity_changes(mock_torrent):
+    fixture = mock_torrent
+    url = _search(fixture)
+    jobs = fixture.jobs
+    receipt = jobs.submit(OWNER, url, "fixture-request")
+    before = jobs.revision()
+    Path(fixture.provider.tools["magnet"]).write_text("replaced engine", encoding="utf-8")
+    assert not jobs.capabilities()["magnet"]
+
+    assert jobs.submit(OWNER, url, "fixture-request") == receipt
+    assert jobs.revision() == before
+    (pending,) = jobs.snapshot(OWNER)
+    assert pending["id"] == receipt and pending["stage"] == "pending"
+    assert len(fixture.scheduled) == 1 and not fixture.commands and not fixture.delivered
+
+    with pytest.raises(links.LinkError) as error:
+        jobs.submit(OWNER, url, "new-request")
+    assert error.value.status == 503
+
+    different = "magnet:?xt=urn:btih:" + "f" * 40
+    with pytest.raises(links.LinkError) as error:
+        jobs.submit(OWNER, different, "fixture-request")
+    assert error.value.status == 409
+
+    fixture.active = False
+    with pytest.raises(links.LinkError) as error:
+        jobs.submit(OWNER, url, "fixture-request")
+    assert error.value.status == 401
+    assert len(fixture.scheduled) == 1 and not fixture.commands and not fixture.delivered
