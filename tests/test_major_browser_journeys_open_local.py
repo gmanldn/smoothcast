@@ -546,3 +546,36 @@ def test_open_file_scrub_and_room_cast_are_independent_in_both_directions(viewpo
             journey.finish()
         finally:
             journey.close()
+
+
+@VIEWPORTS
+def test_private_file_survives_pane_changes_and_blocks_roll_during_cast(viewport, media):
+    with chromium() as browser:
+        journey = Journey(browser, viewport)
+        try:
+            room, page = journey.room, journey.page
+            room.app._cast_path(QUEUED, 120)
+            page.evaluate("refresh()")
+            page.wait_for_function("() => document.getElementById('title').textContent.includes('Queued')")
+            journey.before = (room.app.now_playing, room.app.state, len(room.app.queue))
+            journey.sent.clear()
+            journey.choose(media["film"])
+            source = journey.playing()["src"]
+            journey.scrub(12)
+            journey.wait("s.time >= 12.2 && !s.paused", "local file never reached seek")
+            assert page.evaluate("reloadBlocked()")
+            journey.guest.open("queuePanel")
+            assert page.evaluate("retainedLocalFile() && reloadBlocked()")
+            journey.wait("s.time > 12.5 && !s.paused", "pane change interrupted decoder")
+            assert journey.state()["src"] == source
+            journey.guest.open("homePanel")
+            page.locator("#openLocalToggle").click()
+            journey.wait("s.paused", "local pause failed")
+            assert page.evaluate("retainedLocalFile() && reloadBlocked()")
+            assert room.app.position == 120
+            page.locator("#openLocalClose").click()
+            journey.wait("!s.open && !s.src", "local file not released")
+            assert not page.evaluate("retainedLocalFile()")
+            journey.finish()
+        finally:
+            journey.close()
