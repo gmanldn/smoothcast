@@ -88,3 +88,96 @@ def test_portal_find_pane_renders_season_sections():
     assert ".find-season-head" in html
     seg = html.partition("function seasonRows")[2].partition("function coverageNote")[0]
     assert "innerHTML" not in seg and 'section("Other"' in seg
+
+
+@pytest.mark.parametrize("query,title,expected", [
+    ("Show Name", "Show.Name.S01E02.1080p", True),
+    ("Show Name", "Show Name (2019) S02E05", True),
+    ("Show Name (2019)", "Show Name (2020) S02E05", False),
+    ("Show Name S01E02", "Show Name S01E03", False),
+    ("Show Name S01E02", "Show Name S01E02 720p", True),
+    ("Show Name", "Other Show S01E02", False),
+    ("Show Name", "Show Name Trailer", False),
+    ("Show Name", "Show Name Complete Series", True),
+    ("Show Name", "Show Name Trailer S01E02", False),
+])
+def test_possible_series_release_is_advisory_and_title_scoped(query, title, expected):
+    from src.find_seasons import possible_series_release
+
+    assert possible_series_release(query, title) is expected
+
+
+def test_every_release_stays_in_its_season_and_episode():
+    rows = [
+        {"name": "Show S01E01 720p", "seeds": None, "id": "unknown"},
+        {"name": "Show S01E01 1080p", "seeds": 4, "id": "four"},
+        {"name": "Show S01E01 2160p", "seeds": 12, "id": "twelve"},
+        {"name": "Show S01E01 DVD", "seeds": 0, "id": "zero"},
+        {"name": "Show S01 Complete", "seeds": 3, "id": "pack-one"},
+        {"name": "Show S01 Complete HD", "seeds": 9, "id": "pack-two"},
+        {"name": "Show S01E02", "seeds": 7, "id": "next"},
+    ]
+    g = group_results(rows)[0]
+    assert [r["id"] for r in g.pack_variants] == ["pack-two", "pack-one"]
+    assert [r["id"] for r in g.episode_variants[1]] == ["twelve", "four", "zero", "unknown"]
+    assert [r["id"] for r in g.episode_variants[2]] == ["next"]
+    assert g.pack["id"] == "pack-two"
+    assert g.episodes[0][1]["id"] == "twelve"
+
+
+def test_season_payload_keeps_distinct_hashes_and_ranks_only_fresh_measured_seeds(monkeypatch):
+    import link_acquisition as la
+
+    monkeypatch.setattr(la.time, "time", lambda: 10000.0)
+
+    def row(i, seeds, observed, provenance="observed"):
+        return {"id": f"{i:040x}", "title": "Show S01E01", "kind": "show",
+                "seeders": seeds, "seeders_observed_at": observed, "seed_provenance": provenance}
+
+    rows = [row(1, 99, 1), row(2, 100, 9999, "provider"), row(3, 0, 9999),
+            row(4, 5, 9999), row(5, 90, 10001), row(4, 5, 9999)]
+    payload = la.magnet_search_response(rows, "Show")
+    episode = payload["seasons"][0]["episodes"][0]
+    assert episode["id"] == f"{4:040x}"
+    assert episode["variants"] == [f"{i:040x}" for i in (4, 3, 1, 2, 5)]
+    assert payload["title_matches"][f"{4:040x}"] == 1
+    assert payload["results"] is rows
+
+
+def test_season_variant_browser_order_and_legacy_fallback():
+    import shutil
+    import subprocess
+    from portal_page_js import JS
+
+    if not shutil.which("node"):
+        pytest.skip("node is not installed")
+    start = JS.index("  function seasonRows(showRows,seasons){")
+    end = JS.index("  function coverageNote(", start)
+    harness = r"""
+const assert=require("node:assert/strict");
+class Element {
+  constructor(){this.children=[];this.parent=null;this.open=false;this.textContent=""}
+  setAttribute(){} addEventListener(){}
+  remove(){if(this.parent){this.parent.children=this.parent.children.filter(e=>e!==this);this.parent=null}}
+  append(...items){for(const e of items){e.remove();this.children.push(e);e.parent=this}}
+}
+const document={createElement:()=>new Element()},seasonItems=new Map(),seasonOpen={};
+const ids=["p1","p2","e1","e2","e3","other"],rows=new Map(ids.map(id=>[id,{row:new Element()}]));
+"""
+    scenario = r"""
+const group={label:"Season 1",pack:"p1",pack_variants:["p1","p2"],episodes:[
+  {episode:1,id:"e1",variants:["e1","e2","e2"]},{episode:2,id:"e3",variants:["e3"]}]};
+const input=ids.map(id=>rows.get(id).row);
+const out=seasonRows(input,[group,{label:"Other",other:["other"]}]);
+assert.equal(out.length,2);
+assert.deepEqual(seasonItems.get("Season 1").ul.children,input.slice(0,5));
+assert.equal(seasonItems.get("Other").ul.children.length,1);
+assert.equal(seasonItems.get("Other").head.textContent,"Other (1)");
+const legacy=seasonRows(input,[{label:"Season 1",pack:"p1",episodes:[{episode:1,id:"e1"}]},
+  {label:"Other",other:["other"]}]);
+assert.equal(legacy.length,2);
+assert.equal(seasonItems.get("Season 1").ul.children.length,2);
+assert.equal(seasonItems.get("Other").ul.children.length,4);
+"""
+    subprocess.run(["node", "-"], input=harness + JS[start:end] + scenario,
+                   check=True, text=True, timeout=10)
