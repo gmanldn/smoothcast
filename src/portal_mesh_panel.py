@@ -113,6 +113,21 @@ _PANEL = r"""
   let lastMeshAt=0;
   function markMesh(state){put("meshFeedState",state)}
   function updateFreshness(){if(lastMeshAt)put("meshFreshness","Last mesh change / snapshot received at "+new Date(lastMeshAt).toLocaleTimeString()+". Quiet meshes may have no changes.")}
+function meshRoomPlaybackSummary(state){
+  const text=(value,limit)=>typeof value==="string"?value.trim().slice(0,limit):"";
+  const selected="Selected: "+(text(state.receiver,120)||"No receiver selected")+" · "+(text(state.state_label||state.state,80)||"State unavailable");
+  if(state.active)return [text(state.title,256)||"Media title unavailable",selected];
+  const x=state.external,p=state.external_app_presence;
+  if((x||p)&&Number.isFinite(state.snapshot_age_ms)&&state.snapshot_age_ms>=15000)
+    return ["External observation out of date",selected];
+  if(state.state==="EXTERNAL"&&x&&typeof x==="object"&&!Array.isArray(x)){
+    const status=x.buffering===true?"Buffering":x.paused===true?"Paused":x.paused===false?"Playing":"Playback reported";
+    return [text(x.title,256)||"Media title unavailable",[text(x.receiver,120)||"External receiver",text(x.app,80),"External playback",status].filter(Boolean).join(" · ")];
+  }
+  if(!state.starting&&!state.preparing&&p?.provenance==="receiver_app"&&p.playback_confirmed===false&&text(p.app,80))
+    return [text(p.app,80)+" is open",[text(p.receiver,120)||"External receiver","Playback not confirmed"].join(" · ")];
+  return ["Nothing playing",selected];
+}
   window.scRenderMeshRoom=function(state){
     if(!state||typeof state!=="object")return;
     // The room snapshot carries a host-owned display label independently of the mesh.
@@ -120,8 +135,9 @@ _PANEL = r"""
     put("homeHeading",roomName);
     put("meshRoomHeading",roomName+" · room control");
     put("localLiveHeading",roomName+" · live activity");
-    put("meshRoomTitle",state.active?(state.title||"Media title unavailable"):"Nothing playing");
-    put("meshRoomReceiver","Selected: "+(state.receiver||"No receiver selected")+" · "+(state.state_label||state.state||"State unavailable"));
+    const [playbackTitle,playbackDetail]=meshRoomPlaybackSummary(state);
+    put("meshRoomTitle",playbackTitle);
+    put("meshRoomReceiver",playbackDetail);
     const queued=Array.isArray(state.queue)?state.queue.length:null;
     put("meshRoomQueue",queued===null?"Queue status unavailable":plural(queued,"waiting item")+(state.busy?" · Playback command pending":""));
     const streams=Array.isArray(state.network_activity)?state.network_activity.length:null;
