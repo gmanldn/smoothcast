@@ -365,7 +365,7 @@ CSS += r"""
 # Shared, opt-in invitation controls (#5874). The scoped alternative overrides
 # legacy quick-cast selectors; new panes need only data-entry-action="true".
 CSS += r"""
-:is(#dashboard,#localFileRecovery) :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action]){
+#dashboard :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action]),#localFileRecovery [data-entry-action]{
   display:inline-flex;align-items:center;justify-content:center;min-height:44px;
   padding:var(--sc-space-sm) var(--sc-space-md);text-align:center;text-decoration:none;
   background:linear-gradient(180deg,color-mix(in srgb,var(--entry-fill) 74%,transparent),color-mix(in srgb,var(--entry-fill-end) 74%,transparent));
@@ -375,20 +375,20 @@ CSS += r"""
              0 0 10px color-mix(in srgb,var(--entry-outline) 45%,transparent);
   cursor:pointer;transition:none;
 }
-:is(#dashboard,#localFileRecovery) :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action]):hover:not(:disabled):not([aria-disabled="true"]){
+#dashboard :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action]):hover:not(:disabled):not([aria-disabled="true"]),#localFileRecovery [data-entry-action]:hover:not(:disabled):not([aria-disabled="true"]){
   filter:brightness(1.04);border-color:var(--entry-outline);
 }
-:is(#dashboard,#localFileRecovery) :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action]):active{transform:none}
+#dashboard :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action]):active,#localFileRecovery [data-entry-action]:active{transform:none}
 /* Explicitly preserve hidden host-only entry controls despite inline-flex styling. */
-:is(#dashboard,#localFileRecovery) :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action])[hidden]{display:none}
-:is(#dashboard,#localFileRecovery) :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action]):focus-visible{
+#dashboard :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action])[hidden],#localFileRecovery [data-entry-action][hidden]{display:none}
+#dashboard :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action]):focus-visible,#localFileRecovery [data-entry-action]:focus-visible{
   outline:3px solid var(--focus);outline-offset:2px;
 }
-:is(#dashboard,#localFileRecovery) :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action]):is(:disabled,[aria-disabled="true"]){
+#dashboard :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action]):is(:disabled,[aria-disabled="true"]),#localFileRecovery [data-entry-action]:is(:disabled,[aria-disabled="true"]){
   box-shadow:none;opacity:.55;cursor:default;filter:none;
 }
 @media(prefers-contrast:more),(forced-colors:active),(prefers-reduced-transparency:reduce){
-  :is(#dashboard,#localFileRecovery) :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action]){
+  #dashboard :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action]),#localFileRecovery [data-entry-action]{
     background:var(--entry-fill);box-shadow:none;
   }
 }
@@ -403,7 +403,7 @@ CSS += r"""
   font-size:.8rem;line-height:1.1;white-space:normal;text-wrap:balance;
 }
 @media(max-width:480px){
- :is(#dashboard,#localFileRecovery) :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action]){font-size:.8rem;line-height:1.1}
+ #dashboard :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action]),#localFileRecovery [data-entry-action]{font-size:.8rem;line-height:1.1}
 }
 """
 
@@ -615,8 +615,6 @@ CSS += r"""
 }
 """
 
-# The queue fragment stays last: tests pin that the finish CSS ends with it.
-CSS += QUEUE_FINISH_CSS
 
 CSS += r"""
 /* Live transport shares the canonical entry-action tokens; no copied colours. */
@@ -624,6 +622,7 @@ CSS += r"""
 #dashboard #playback #subtitlesOpen{margin-inline-start:auto;flex:0 0 auto;min-height:44px;max-width:100%;white-space:normal;font-size:.8rem}
 #dashboard #playback #subtitlesOpen[hidden]{display:none}
 #dashboard #playback .np-transport [data-entry-action],#dashboard #playback .np-secondary [data-entry-action]{min-width:0;overflow-wrap:anywhere}
-#dashboard #homePanel #playback .np-secondary button[data-entry-action]{background:linear-gradient(180deg,color-mix(in srgb,var(--entry-fill) 74%,transparent),color-mix(in srgb,var(--entry-fill-end) 74%,transparent))}
-@media(prefers-contrast:more),(forced-colors:active),(prefers-reduced-transparency:reduce){#dashboard #homePanel #playback .np-secondary button[data-entry-action]{background:var(--entry-fill)}}
 """
+
+# The queue fragment stays last: tests pin that the finish CSS ends with it.
+CSS += QUEUE_FINISH_CSS
