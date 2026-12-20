@@ -19,6 +19,7 @@ RAW_CONNECT_ALLOWED = {
     "sqlite_backup.py": 2,          # online backup source (read-only) and staged copy
     "sqlite_backup_restore.py": 1,  # read-only verification of a backup
     "replica_freshness.py": 1,      # read-only freshness probe: mode=ro, 0.05 s budget
+    "magnet_catalogue.py": 1,       # catalogue store owns its connect and timeout
     "sqlite_busy.py": 1,            # the bounded helper itself
 }
 
