@@ -16,9 +16,11 @@ from __future__ import annotations
 import json
 import pathlib
 import subprocess
+import threading
 from dataclasses import dataclass
 
 import cache_privacy
+import media_probe_runner
 import media_tools
 
 FONT_EXTENSIONS = frozenset({".ttf", ".otf", ".ttc", ".otc"})
@@ -63,13 +65,13 @@ def list_fonts(path: pathlib.Path) -> list[FontAttachment]:
     probe yields no fonts instead of breaking the cast.
     """
     try:
-        result = subprocess.run(
+        result = media_probe_runner._ffprobe_cancellable(
             [
                 media_tools.resolve_media_tool("ffprobe"), "-v", "error",
                 "-show_entries", "stream=index,codec_type:stream_tags=filename,mimetype",
                 "-of", "json", str(path),
             ],
-            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30, check=False,
+            threading.Event(),
         )
     except Exception:  # noqa: BLE001 - a probe failure must never break a cast
         return []
