@@ -133,6 +133,23 @@ to invalidate existing credentials/sessions. Owner can explicitly revoke
 each site/device immediately. Re-enrolment required after close/reopen;
 do not resurrect stale sessions or mappings from a cloned config.
 
+`RoomMembership` owns the PIN gate and membership under one room-local
+lock. The transport must verify device-key possession before providing the
+32-byte SHA-256 key fingerprint; an untrusted peer cannot supply a proof
+flag or membership handle. Admission is always as a guest; only a local
+owner may approve a site. Approval replaces the local handle, requiring
+fresh authentication for elevated privileges. Every dispatch checks the
+current handle by object identity and the role capability table. Revocation
+blocks the same key until close/reopen, even across PIN rotation. The
+initial cap is 256 distinct admitted keys per open-room lifetime, counting
+revoked keys; reopening clears this ledger but requires new enrolment.
+Rotate the PIN when excluding someone who may know it: revoking a key does
+not prevent the holder creating another key. Closing clears all handles
+and retains the attempt budget. These in-memory policies are not a live
+authentication service. Session cancellation, key proof, scoped site
+identity binding, restart protection and fencing of queued operations must
+be implemented by the gateway before exposure.
+
 ## Network lifecycle
 
 Off -> Preparing -> Reachable or Blocked/Unverified -> Off. Runtime enable
