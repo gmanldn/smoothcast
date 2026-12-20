@@ -105,7 +105,12 @@ conservative defaults: 5 attempts per source per minute (bounded source table),
 30 per room per 10 minutes, and bounded global concurrent unauthenticated
 handshakes. Use monotonic deadlines, bounded expiry and shared room-wide
 budget at the admitting pnode; no unlimited reset on reconnect or source IP
-rotation. Return a generic rejection for name/PIN mismatch. Record aggregate
+rotation. The shared `EnrolmentBudget` reserves attempts atomically before
+credential verification and keeps at most 30 events per room, normalising
+IPv4-mapped IPv6 addresses. Keep it across connection and PIN changes. Restart
+protection and the separate handshake concurrency limit must be implemented
+and verified before WAN activation. Return a generic rejection for name/PIN
+mismatch. Record aggregate
 failures without secrets; show owner useful denial-of-service status.
 Initial PIN expires after 24 hours or rotation; rotation invalidates
 outstanding enrolments but not previously admitted devices; revoke or close
