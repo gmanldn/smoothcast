@@ -195,7 +195,7 @@ class RangeRegistry:
         for key, session in snapshot:
             try:
                 keep = active(session.owner_key)
-            except Exception as exc:  # fail closed: unknown liveness is retired
+            except Exception as exc:  # noqa: BLE001 - fail closed: unknown liveness is retired
                 error = error or exc
                 keep = False
             if not keep:
