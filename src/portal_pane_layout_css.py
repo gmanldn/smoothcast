@@ -9,8 +9,9 @@ CSS = r"""/* The tagline is a sibling of the unchanged wordmark/version group. I
 /* Optical alignment with the larger wordmark, without changing flex layout or bar height. */
 @media(min-width:761px){#appBar .site-tagline{position:relative;top:.2em}}
 /* On phones the wordmark group may shrink so the tagline never pushes the page wider than the viewport. */
-/* The wordmark keeps its own width: only the tagline wraps, so it can never overlap the title. */
-@media(max-width:560px){#appBar .brand-text{flex-shrink:1;min-width:min-content}}
+@media(max-width:560px){#appBar .brand-text{flex-shrink:1;min-width:0}}
+/* On narrow phones the wordmark keeps its width and only the tagline wraps, so it cannot overlap the title. */
+@media(max-width:379px){#appBar .brand-text{flex-shrink:0}}
 /* A two-line version at 361 px must still fit inside the bar (#7621). */
 @media(max-width:560px){#appBar .brand .sc-version{line-height:1.05}}
 /* Keep the visible now-playing control on its own row on narrow screens
