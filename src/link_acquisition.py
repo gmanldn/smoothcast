@@ -13,6 +13,7 @@ from concurrent.futures import wait
 from dataclasses import dataclass, field
 import error_log
 import find_query
+import find_schema
 import find_classify
 import find_seasons
 import guest_messages
@@ -101,24 +102,36 @@ class MagnetSearchResults(list):
 
 
 def season_groups(results: list[dict]) -> list[dict]:
-    """Additive season view of show rows (#8070): ids only, no new data or sources.
+    """Additive season coordinates, preserving distinct releases and old pointers.
 
-    Empty unless at least one show row parses as a season, episode or pack. The
-    legacy ``results`` list is untouched, and rows a group drops (duplicates)
-    are simply absent so clients file them under Other.
+    A filename's season marker is not proof of work identity. Only fresh,
+    measured seed counts may rank a release above its alternatives.
     """
     rows = []
+    seen = set()
+    now = time.time()
     for r in results:
-        if not isinstance(r, dict) or r.get("kind") != "show" or not isinstance(r.get("id"), str):
+        if not isinstance(r, dict) or r.get("kind") != "show":
             continue
-        seeds = r.get("seeders") if r.get("seeders_observed_at") else 0
-        rows.append({"name": str(r.get("title") or ""), "seeds": seeds, "id": r["id"]})
+        identity = r.get("id")
+        if (not isinstance(identity, str)
+                or find_schema.canonical_infohash(identity) != identity or identity in seen):
+            continue
+        seen.add(identity)
+        seeds, observed, _ = find_schema.seed_observation(
+            r.get("seeders"), r.get("seeders_observed_at"), r.get("seed_provenance"))
+        if observed is None or not 0 <= now - observed <= find_schema.FRESH_SECONDS:
+            seeds = None
+        rows.append({"name": str(r.get("title") or ""), "seeds": seeds, "id": identity})
     groups = find_seasons.group_results(rows)
     if not any(g.label != find_seasons.OTHER for g in groups):
         return []
     return [{"label": g.label, "season": g.season,
              "pack": g.pack["id"] if g.pack else None,
-             "episodes": [{"episode": n, "id": row["id"]} for n, row in g.episodes],
+             "pack_variants": [row["id"] for row in g.pack_variants],
+             "episodes": [{"episode": n, "id": row["id"],
+                           "variants": [v["id"] for v in g.episode_variants[n]]}
+                          for n, row in g.episodes],
              "other": [row["id"] for row in g.others]}
             for g in groups]
 
@@ -128,11 +141,16 @@ def magnet_search_response(results: list[dict], query: object = None, kind: obje
     payload = {"results": results}
     if isinstance(query, str):
         payload["title_matches"] = {
-            row["id"]: find_query.title_identity_rank(query, row.get("title"))
+            row["id"]: max(
+                find_query.title_identity_rank(query, row.get("title")),
+                int(row.get("kind") == "show"
+                    and find_seasons.possible_series_release(query, row.get("title"))))
             for row in results if isinstance(row, dict) and isinstance(row.get("id"), str)
         }
     if query is not None or kind is not None:
-        classification, work = find_classify.classify_with_identity(query, lookup, kind)
+        classification, work, works = find_classify.classify_with_works(query, lookup, kind)
+        if works:
+            payload["works"] = works
         payload["classification"] = classification
         if work is not None:
             payload["work"] = work
@@ -161,7 +179,7 @@ def magnet_discovery_response(search, query, kind, lookup, cancelled):
         payload = magnet_search_response([], query, kind, lookup)
         if cancelled():
             raise LinkError(403, guest_messages.ACCESS_REMOVED) from exc
-        if "work" not in payload:
+        if "work" not in payload and not payload.get("works"):
             raise
         payload["discovery_error"] = "Magnet discovery could not complete. Try again."
         return payload
@@ -372,7 +390,10 @@ def verified_container_duration(media: TorrentMedia, read_at, *, budget=32 * 102
                 if (not isinstance(data, bytes) or len(data) != count
                         or hashlib.sha1(data).digest() != expected):
                     # Optional #8195 hook: re-request from other peers, hash-verified.
-                    data = recover(piece, count, expected) if recover else None
+                    try:
+                        data = recover(piece, count, expected) if recover else None
+                    except (OSError, ValueError):  # a failing peer fetch must not abort the probe
+                        data = None
                     if not isinstance(data, bytes) or len(data) != count or hashlib.sha1(data).digest() != expected:
                         return None
                 cache[piece] = data
@@ -1003,7 +1024,7 @@ def _archive_search_command(launcher: str, curl: str, text: str, cancelled,
         if not unique and failure is not None:
             raise failure
         return MagnetSearchResults(
-            sorted(unique.values(), key=lambda row: -find_query.title_identity_rank(text, row.get("title")))[:min(ARCHIVE_RESULT_LIMIT, policy["result_limit"])],
+            sorted(unique.values(), key=lambda row: -find_query.title_identity_rank(text, row.get("title")))[:policy["result_limit"]],
             unavailable_sources=failures, partial_sources=partial_sources,
         )
     finally:
@@ -1426,6 +1447,8 @@ class CommandProvider:
         key = (" ".join(re.findall(r"[^\W_]+", text.casefold())), json.dumps(policy, sort_keys=True))
         cached = _MAGNET_CACHE.get(key)
         if cached is not None:
+            if cancelled():
+                raise LinkError(403, guest_messages.ACCESS_REMOVED)
             self._warm_public_catalogue(policy)
             return MagnetSearchResults(cached)
         found = _archive_search_command(self.launcher, str(self.archive_curl), text, cancelled,
@@ -1433,6 +1456,8 @@ class CommandProvider:
                                         observe=magnet_catalogue.commit_observations,
                                         cached=magnet_catalogue.cached_results)
         self._measure_seeds(found, policy, cancelled)
+        if cancelled():
+            raise LinkError(403, guest_messages.ACCESS_REMOVED)
         found.sort(key=lambda row: -find_query.title_identity_rank(text, row.get("title")))
         if not found.unavailable_sources and not found.partial_sources:
             _MAGNET_CACHE.put(key, found)
@@ -1460,28 +1485,53 @@ class CommandProvider:
             return
         launcher, curl = self.launcher, str(self.archive_curl)
 
-        def fetch(url: str, limit: int) -> bytes:
-            return _archive_fetch(launcher, curl, url, limit, cancelled, time.monotonic() + 3)
-
         runtime = task_runtime.shared()
         scope = runtime.scope(deadline=5.0)
+        deadline = time.monotonic() + 5.0
 
-        def measure(row: dict):
+        def measure(identity):
             def work(worker_scope):
-                if worker_scope.revoked or cancelled():
+                def stopped():
+                    return worker_scope.cancelled or cancelled()
+
+                def fetch(url: str, limit: int) -> bytes:
+                    if stopped():
+                        raise LinkError(504, "Seed observation expired.")
+                    return _archive_fetch(launcher, curl, url, limit, stopped,
+                                          min(deadline, time.monotonic() + 3))
+
+                if stopped():
                     return None
-                count = tracker_probe.seeders(fetch, ranked, row["id"])
-                if count is not None:
-                    row.update(seeders=count, seeders_observed_at=time.time(), seed_provenance="observed")
-                return None
+                count = tracker_probe.seeders(fetch, ranked, identity)
+                if stopped() or type(count) is not int or count < 0:
+                    return None
+                return count, time.time()
+
             return runtime.submit("catalogue", scope, work)
 
+        futures = {}
         try:
-            futures = [future for future in map(measure, rows) if future is not None]
-            wait(futures, timeout=5.0)
+            for row in rows:
+                if scope.cancelled or cancelled():
+                    break
+                future = measure(row["id"])
+                if future is not None:
+                    futures[future] = row
+            done, _ = wait(futures, timeout=max(0.0, deadline - time.monotonic()))
+            # Workers never own a result row. Only completed observations from
+            # this request can be published, even if a tracker ignores cancellation.
+            if not cancelled():
+                for future in done:
+                    if future.cancelled():
+                        continue
+                    observation = future.result()
+                    if observation is not None:
+                        count, observed_at = observation
+                        futures[future].update(seeders=count, seeders_observed_at=observed_at,
+                                               seed_provenance="observed")
         finally:
             scope.cancel()
-        rows.sort(key=lambda row: -(row["seeders"] if row.get("seed_provenance") == "observed" else 0))
+        rows.sort(key=lambda row: -(row["seeders"] if row.get("seed_provenance") == "observed" else -1))
 
     def _refresh_trackers(self) -> None:
         """Lazily re-harvest the tracker book (at most daily) without delaying the search."""
@@ -1587,7 +1637,8 @@ class CommandProvider:
     supports_early_metadata = True
 
     def acquire(self, source: Source, directory: Path, stage, progress, cancelled, frontier=None,
-                metadata=None) -> Path:
+                metadata=None, byte_cap=None) -> Path:
+        # byte_cap is accepted for speculative jobs (#8193); enforcement lands with the wiring slice.
         if not self.capabilities().get(source.kind):
             raise LinkError(503, guest_messages.LINK_DOWNLOADS_UNAVAILABLE)
         deadline = time.monotonic() + MAX_SECONDS
@@ -1735,6 +1786,8 @@ class _Job:
     digest: str = ""
     home: str = ""  # id of the job whose directory holds the media (reuse jobs)
     interrupted: bool = False  # stopped by room shutdown, not by a user (#3900)
+    speculative: bool = False  # idle-time prefetch (#8193): never queued, yields to any user job
+    byte_cap: int | None = None  # speculative transfer ceiling handed to the provider
     cancel: threading.Event = field(default_factory=threading.Event)
 
 
@@ -2082,11 +2135,51 @@ class LinkJobs:
                 raise LinkError(503, "The failed download could not be removed. Try again shortly.")
             self._revision += 1
 
-    def _enqueue(self, owner: str, source: Source, request: str) -> str:
+    def submit_speculative(self, owner: str, value: object, byte_cap: int) -> str | None:
+        """Prefetch *value* only while the room is wholly idle; None when it is not.
+
+        One speculative job at most, never queued to Up Next, and a user job
+        cancels it (see _enqueue), so it can neither preempt nor delay user work.
+        """
+        source = parse_link(value)
+        if type(byte_cap) is not int or not 0 < byte_cap <= MAX_BYTES:
+            raise LinkError(400, "Prefetch byte cap is invalid.")
+        if not self.owner_active(owner):
+            raise LinkError(401, guest_messages.ACCESS_REMOVED)
+        with self._lock:
+            if self._closed or self._journal_error or not self.capabilities().get(source.kind):
+                return None
+            if any(j.stage not in TERMINAL for j in self._jobs.values()):
+                return None  # any live job (user or speculative) occupies the single lane
+            return self._enqueue(owner, source, secrets.token_hex(12),
+                                 speculative=True, byte_cap=byte_cap)
+
+    def cancel_speculative(self) -> int:
+        """Cancel speculative jobs only; user jobs are never touched."""
+        with self._lock:
+            return self._cancel_speculative()
+
+    def _cancel_speculative(self) -> int:
+        count = 0
+        for job in self._jobs.values():
+            if job.speculative and job.stage not in TERMINAL and job.stage != "queueing":
+                job.cancel.set()
+                count += 1
+                if job.stage == "pending":
+                    self._change(job, stage="cancelled", error=guest_messages.DOWNLOAD_CANCELLED)
+        if count:
+            self._save()
+        return count
+
+    def _enqueue(self, owner: str, source: Source, request: str, *,
+                 speculative: bool = False, byte_cap: int | None = None) -> str:
         """Caller holds _lock: create or join the one attempt for *source*."""
         same = [j for j in self._jobs.values() if j.source == source]
         for job in same:
             if job.stage not in {"failed", "cancelled", "ready", "delivery_uncertain"}:
+                if job.speculative and not speculative:
+                    job.speculative = False  # a user wants it: promote, keep the transfer
+                    self._revision += 1
                 self._remember_request(owner, request, job.id)
                 return job.id  # still working: one external download per source
         retained = next((j for j in reversed(same) if j.stage == "ready" and j.digest), None)
@@ -2095,7 +2188,9 @@ class LinkJobs:
                 if job.stage not in {"failed", "cancelled"}:
                     self._remember_request(owner, request, job.id)
                     return job.id
-        if sum(j.stage not in TERMINAL for j in self._jobs.values()) >= MAX_PENDING:
+        if not speculative:
+            self._cancel_speculative()  # user work always outranks prefetch
+        if sum(j.stage not in TERMINAL and not j.speculative for j in self._jobs.values()) >= MAX_PENDING:
             raise LinkError(429, "The download queue is full. Try again when one of the current downloads finishes.")
         previous_jobs = self._jobs.copy()
         previous_requests = self._requests.copy()
@@ -2109,7 +2204,8 @@ class LinkJobs:
             for key, value in tuple(self._requests.items()):
                 if value == expired.id:
                     self._requests.pop(key)
-        job = _Job(secrets.token_hex(12), owner, request, source, title=source.label)
+        job = _Job(secrets.token_hex(12), owner, request, source, title=source.label,
+                   speculative=speculative, byte_cap=byte_cap)
         if source.kind == "magnet":
             # Advisory display facts only: never trust them for worker admission,
             # file selection, progress denominators or playback eligibility.
@@ -2282,6 +2378,8 @@ class LinkJobs:
                     directory.mkdir(mode=0o700)
                     extra = ({"frontier": lambda n, tail, job=job: self._frontier(job, n, tail)}
                              if getattr(self.provider, "supports_frontier", False) is True else {})
+                    if job.byte_cap is not None:
+                        extra["byte_cap"] = job.byte_cap
                     if getattr(self.provider, "supports_early_metadata", False) is True:
                         extra["metadata"] = lambda seconds, job=job: self._early_duration(job, seconds)
                     path = self.provider.acquire(job.source, directory, stage,
@@ -2307,7 +2405,8 @@ class LinkJobs:
                     delivered = True
                 # Keep the file if a dispatch may have happened. A lost
                 # response must not remove media already in the queue.
-                self.deliver(job.owner, path)
+                if not job.speculative:  # prefetch only retains the verified file
+                    self.deliver(job.owner, path)
                 with self._lock:
                     self._change(job, stage="ready")
                     if not self._save():
@@ -2389,7 +2488,7 @@ class LinkJobs:
                      "container_duration": j.container_duration,
                      "catalogue_size": j.catalogue_size, "search_seeds": j.search_seeds,
                      "search_seeds_at": j.search_seeds_at,
-                     "executor": "room host", "interrupted": j.interrupted and j.stage == "cancelled",
+                     "speculative": j.speculative, "executor": "room host", "interrupted": j.interrupted and j.stage == "cancelled",
                      "cancelling": j.cancel.is_set() and j.stage not in TERMINAL,
                      "can_cancel": adopter and bool(j.owner) and j.owner == owner and j.stage not in TERMINAL | {"queueing"},
                      "can_retry": adopter and ((j.owner == owner and j.stage in {"failed", "cancelled"})

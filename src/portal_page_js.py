@@ -3481,14 +3481,20 @@ function mediaClear(){
   navigator.mediaSession.playbackState="none";navigator.mediaSession.metadata=null;mediaPosition();
 }
 function mediaRoomActive(s){return !!s?.title&&s.active!==false&&["PLAYING","PAUSED","BUFFERING"].includes(s.state)}
+// Only one local player owns OS media keys; neither can command the room.
+function mediaLocalKind(){
+  if(window.scLocalPreview?.active())return "local";
+  const root=$("openLocal"),video=$("openLocalVideo");
+  return root&&!root.hidden&&video&&video.getAttribute("src")?"file":null;
+}
 function bindMediaSession(kind,key,video=null){
   const previous=MEDIA.owner;
   if(previous?.kind===kind&&previous.key===key&&previous.session===csrf&&previous.video===video)return;
   const owner=MEDIA.owner={kind,key,session:csrf,video},state=()=>shortcutState||{};
   const current=()=>MEDIA.owner===owner&&!!csrf&&csrf===owner.session&&!stalePage&&lockControlsOn();
-  const local=()=>current()&&window.scLocalPreview?.active()&&video&&!video.hidden&&!!key&&video.getAttribute("src")===key&&!video.error;
+  const local=()=>current()&&mediaLocalKind()===kind&&video&&!video.hidden&&!!key&&video.getAttribute("src")===key&&!video.error;
   const set=(name,fn)=>mediaAction(name,fn);
-  if(kind==="local"){
+  if(kind==="local"||kind==="file"){
     const seek=t=>{if(local()&&video.readyState>=1&&Number.isFinite(video.duration)&&video.duration>0&&Number.isFinite(t)){
       try{video.currentTime=Math.min(video.duration,Math.max(0,t))}catch(_){}
     }};
@@ -3496,14 +3502,15 @@ function bindMediaSession(kind,key,video=null){
     const offset=d=>Number.isFinite(d?.seekOffset)&&d.seekOffset>0?d.seekOffset:10;
     set("play",()=>{if(local()&&video.paused)void video.play().catch(()=>{})});
     set("pause",()=>{if(local()&&!video.paused)video.pause()});
-    set("nexttrack",()=>move("localPreviewNext"));set("previoustrack",()=>move("localPreviewPrevious"));
+    set("nexttrack",kind==="local"?()=>move("localPreviewNext"):null);
+    set("previoustrack",kind==="local"?()=>move("localPreviewPrevious"):null);
     set("seekto",d=>seek(d?.seekTime));
     set("seekbackward",d=>{if(local())seek(video.currentTime-offset(d))});
     set("seekforward",d=>{if(local())seek(video.currentTime+offset(d))});
     return;
   }
   // Room callbacks are invalid once local playback, a new session or opt-out takes over.
-  const ok=a=>{if(!current()||window.scLocalPreview?.active())return false;const s=state();
+  const ok=a=>{if(!current()||mediaLocalKind())return false;const s=state();
     return mediaRoomActive(s)&&(s.session_id||null)===key&&(!s.external_view||(a==="play_pause"?!!s.can_play_pause:a==="seek"?!!s.can_seek:false))};
   set("play",()=>{if(ok("play_pause")&&state().state==="PAUSED")act("play_pause")});
   set("pause",()=>{if(ok("play_pause")&&["PLAYING","BUFFERING"].includes(state().state))act("play_pause")});
@@ -3514,10 +3521,12 @@ function bindMediaSession(kind,key,video=null){
   set("seekforward",d=>{if(ok("seek"))act("seek",(Number(state().position)||0)+((d&&d.seekOffset)||10))});
 }
 window.addEventListener("sc-local-preview-change",()=>syncMediaSession(shortcutState));
+window.addEventListener("sc-open-local-change",()=>syncMediaSession(shortcutState));
 // Local events update the OS view; no extra audio element, timer or network request.
-const localSessionVideo=$("localPreviewVideo");
-for(const event of ["loadedmetadata","durationchange","play","playing","pause","waiting","seeked","ratechange","ended","emptied","error"])
-  localSessionVideo?.addEventListener(event,()=>{if(window.scLocalPreview?.active())syncMediaSession(shortcutState)});
+const localSessionVideo=$("localPreviewVideo"),fileSessionVideo=$("openLocalVideo");
+for(const [kind,video] of [["local",localSessionVideo],["file",fileSessionVideo]])
+  for(const event of ["loadedmetadata","durationchange","play","playing","pause","waiting","seeked","ratechange","ended","emptied","error"])
+    video?.addEventListener(event,()=>{if(mediaLocalKind()===kind)syncMediaSession(shortcutState)});
 function mediaAudio(){
   if(!MEDIA.audio){const a=new Audio();a.setAttribute("disableremoteplayback","");a.src="/silence.wav";a.loop=true;a.volume=0.0001;a.setAttribute("aria-hidden","true");MEDIA.audio=a}
   return MEDIA.audio;
@@ -3526,11 +3535,12 @@ function syncMediaSession(s){
   if(!mediaSupported())return;
   if(!lockControlsOn()||!csrf||stalePage){mediaClear();return}
   const ms=navigator.mediaSession;
-  if(window.scLocalPreview?.active()){
+  const localKind=mediaLocalKind();
+  if(localKind){
     if(MEDIA.audio&&!MEDIA.audio.paused)MEDIA.audio.pause();
-    const video=localSessionVideo,key=video?.getAttribute("src")||null;
-    bindMediaSession("local",key,video);
-    const title=$("localPreviewItem")?.selectedOptions?.[0]?.textContent||"Local media";
+    const video=localKind==="file"?fileSessionVideo:localSessionVideo,key=video?.getAttribute("src")||null;
+    bindMediaSession(localKind,key,video);
+    const title=(localKind==="file"?$("openLocalTitle")?.textContent:$("localPreviewItem")?.selectedOptions?.[0]?.textContent)||"Local media";
     if(ms.metadata?.title!==title||ms.metadata?.album!=="SmoothCast - This device"){
       try{ms.metadata=new MediaMetadata({title,album:"SmoothCast - This device"})}catch(_){}
     }
@@ -3883,14 +3893,16 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     status=$("magnetSearchStatus"),out=$("magnetResults");
   if(!input||!button||!panel||!status||!out)return;
   let generation=0,busy=false,pending=null;
+  const magnetResultLimit=50; // Match the server policy maximum; retained rows share this cap.
   // #2070: rows keyed by validated infohash, so a repeat search for the shown query
   // updates seed counts in place (focus, collapse and filter survive) instead of re-rendering.
   const rows=new Map(),groupItems=new Map();let shownQuery="",shownSession="",searchNote="";
   const seasonItems=new Map(),seasonOpen={};  // #8070 season sections; declared with the other row maps
   let kindOverride="",kindSession="",kindBox=null,kindChip=null,kindMenu=null;
+  let workBox=null;
   function closeKindMenu(refocus){if(!kindMenu||!kindChip)return;kindMenu.hidden=true;kindChip.setAttribute("aria-expanded","false");if(refocus)kindChip.focus()}
   function syncKindSession(session){if(kindSession!==session){kindSession=session;kindOverride="";if(kindBox)kindBox.hidden=true;closeKindMenu(false)}}
-  function forget(){rows.clear();groupItems.clear();seasonItems.clear();shownQuery="";shownSession="";staleNote="";searchNote="";out.replaceChildren();if(kindBox)kindBox.hidden=true;closeKindMenu(false)}
+  function forget(){rows.clear();groupItems.clear();seasonItems.clear();shownQuery="";shownSession="";staleNote="";searchNote="";out.replaceChildren();if(workBox){workBox.replaceChildren();workBox.hidden=true}if(kindBox)kindBox.hidden=true;closeKindMenu(false)}
   function invalidate(event){
     syncKindSession(csrf);
     generation++;pending=null;searchNote="";
@@ -3928,6 +3940,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
   const groupOpen={};
   let kindFilter="",lastStatus="",staleNote="";
   function applyKind(){
+    applyWorkKind();
     let shown=0;
     for(const group of out.querySelectorAll(".find-group")){
       group.hidden=Boolean(kindFilter)&&group.dataset.kind!==kindFilter;
@@ -3989,6 +4002,46 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     const runtime=Number.isFinite(work.runtime)&&work.runtime>0&&work.runtime<=604800?" · "+Math.round(work.runtime/60)+" min (catalogue estimate)":"";
     return "Identified work: "+work.title+year+" · "+kindNames[work.kind]+runtime+". ";
   }
+  // Metadata works are independent of acquisition rows. A work has no
+  // queue action until an authorised variant has been bound to its identity.
+  function showWorks(works){
+    if(!Array.isArray(works)||!works.length){if(workBox){workBox.replaceChildren();workBox.hidden=true}return}
+    if(!workBox){
+      if(typeof out.before!=="function")return;
+      workBox=document.createElement("div");workBox.className="find-work-catalogue";
+      workBox.setAttribute("aria-label","Recognised media");out.before(workBox);
+    }
+    const previous=new Map([...workBox.querySelectorAll("details[data-kind]")].map(group=>[group.dataset.kind,group.open]));
+    const categories=[["film","Movies"],["show","TV"],["music","Music"],["book","Books"]];
+    const sections=[];
+    for(const [kind,label] of categories){
+      const entries=works.slice(0,80).filter(w=>w&&w.kind===kind&&typeof w.title==="string"&&w.title.trim()&&w.title.length<=200).slice(0,20);
+      if(!entries.length)continue;
+      const group=document.createElement("details"),head=document.createElement("summary"),list=document.createElement("ul");
+      group.className="find-work-group";group.dataset.kind=kind;group.open=previous.get(kind)??true;
+      head.className="find-group-head";head.textContent=label+" · recognised works ("+entries.length+")";
+      list.className="find-list";list.setAttribute("aria-label",label+" recognised works");
+      for(const work of entries){
+        const item=document.createElement("li"),title=document.createElement("strong"),meta=document.createElement("div");
+        item.className="queue-item";meta.className="muted";
+        const year=Number.isInteger(work.year)&&work.year>=1800&&work.year<=2199?" ("+work.year+")":"";
+        title.textContent=work.title+year;
+        meta.textContent=[typeof work.artist==="string"?work.artist:typeof work.author==="string"?work.author:"",work.match_rank===2?"Exact title":"Title match","Catalogue metadata · file availability not established"].filter(Boolean).join(" · ");
+        item.append(title,meta);list.append(item);
+      }
+      group.append(head,list);sections.push(group);
+    }
+    workBox.replaceChildren(...sections);applyWorkKind();
+  }
+  function applyWorkKind(){
+    if(!workBox)return;
+    let shown=false;
+    for(const group of workBox.querySelectorAll("details[data-kind]")){
+      group.hidden=Boolean(kindFilter)&&group.dataset.kind!==kindFilter;
+      shown=shown||!group.hidden;
+    }
+    workBox.hidden=!shown;
+  }
   function catalogueId(result){
     if(result.source==="Internet Archive"||(result.provider==="archive"&&result.source==="Cached archive"))return "archive";
     if(result.source==="WebTorrent · Blender Foundation"||(result.provider==="webtorrent"&&result.source==="Cached webtorrent"))return "webtorrent";
@@ -4001,6 +4054,9 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       :provider==="webtorrent"?"https://webtorrent.io/free-torrents":"";
     anchor.href=url;anchor.hidden=!url;
   }
+  function boundedMagnetRows(response){
+    return Array.isArray(response.results)?response.results.slice(0,magnetResultLimit):[];
+  }
   function retainUnavailableRows(rows,seen,groups,response){
     const unavailable=Array.isArray(response.unavailable_sources)?response.unavailable_sources:[];
     let retained=0;
@@ -4008,7 +4064,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     // the same bounded result set; never treat old seed counts as fresh.
     for(const [id,entry] of rows){
       if(seen.has(id))continue;
-      if(seen.size<8&&entry.provider&&(typeof response.discovery_error==="string"||unavailable.includes(entry.provider)||(Array.isArray(response.partial_sources)&&response.partial_sources.includes(entry.provider)))){
+      if(seen.size<magnetResultLimit&&entry.provider&&(typeof response.discovery_error==="string"||unavailable.includes(entry.provider)||(Array.isArray(response.partial_sources)&&response.partial_sources.includes(entry.provider)))){
         entry.meta.textContent=entry.freshMeta+" · Previous result; seed count not refreshed";
         groups[entry.kind].push(entry.row);seen.add(id);retained++;
       }else{entry.row.remove();rows.delete(id)}
@@ -4022,7 +4078,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     const byRow=new Map();for(const [id,entry] of rows)byRow.set(entry.row,id);
     const left=new Set(showRows),out_=[],live=new Set();
     const section=(label,ids)=>{
-      const list=ids.map(id=>rows.get(id)).filter(e=>e&&left.has(e.row)).map(e=>e.row);
+      const list=[...new Set(ids)].map(id=>rows.get(id)).filter(e=>e&&left.has(e.row)).map(e=>e.row);
       if(!list.length)return;
       for(const r of list)left.delete(r);
       let s=seasonItems.get(label);
@@ -4039,7 +4095,9 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     };
     for(const g of seasons){
       if(!g||typeof g.label!=="string"||g.label==="Other")continue;
-      section(g.label,[g.pack,...(Array.isArray(g.episodes)?g.episodes.map(e=>e&&e.id):[])].filter(x=>typeof x==="string"));
+      const packs=Array.isArray(g.pack_variants)?g.pack_variants:[g.pack];
+      const episodes=Array.isArray(g.episodes)?g.episodes.flatMap(e=>e?(Array.isArray(e.variants)?e.variants:[e.id]):[]):[];
+      section(g.label,[...packs,...episodes].filter(x=>typeof x==="string"));
     }
     const named=seasons.find(g=>g&&g.label==="Other");
     section("Other",[...(named&&Array.isArray(named.other)?named.other:[]),...[...left].map(r=>byRow.get(r))].filter(x=>typeof x==="string"));
@@ -4127,7 +4185,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       if(!current())return;
       const seedRank=r=>Number.isSafeInteger(r.seeders)&&r.seeders>=0&&r.seeders_observed_at?r.seeders:-1;
       const ranks=response.title_matches&&typeof response.title_matches==="object"?response.title_matches:{};
-      const results=(Array.isArray(response.results)?response.results.slice(0,8):[]).map((r,i)=>{
+      const results=boundedMagnetRows(response).map((r,i)=>{
         const rank=r&&Object.prototype.hasOwnProperty.call(ranks,r.id)?ranks[r.id]:null;
         return [r&&[0,1,2].includes(rank)?{...r,title_match_rank:rank}:r,i];
       }).sort((a,b)=>(a[0]&&b[0]?((b[0].title_match_rank||0)-(a[0].title_match_rank||0))||seedRank(b[0])-seedRank(a[0]):0)||a[1]-b[1]).map(x=>x[0]);
@@ -4135,6 +4193,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       if(job.q!==shownQuery||job.session!==shownSession)forget();
       shownQuery=job.q;shownSession=job.session;
       showKind(response.classification);
+      showWorks(response.works);
       void showWatch(response,job,current);
       const groups={book:[],film:[],music:[],show:[],other:[],related:[]},seen=new Set();
       for(const result of results){
@@ -4172,7 +4231,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       if(hadFocus&&active.isConnected&&document.activeElement!==active)active.focus({preventScroll:true});
       staleNote=coverageNote(response)+(retained?" "+retained+" previous "+(retained===1?"result retained.":"results retained."):"");searchNote="";
       const shown=out.querySelectorAll(".queue-item").length;
-      const scope="Search limited to reviewed Internet Archive and curated WebTorrent catalogues (up to 8 results). Trackers discover peers, not titles.";
+      const scope="Search limited to reviewed Internet Archive and curated WebTorrent catalogues, not the entire internet. Up to 50 combined results, subject to host settings and provider coverage. Trackers discover peers, not titles.";
       const relatedOnly=results.length>0&&results.every(r=>r&&r.title_match_rank===0)?"No exact or possible title matches; related results only. ":"";
       status.textContent=lastStatus=workSummary(response.work)+relatedOnly+(response.discovery_error?"No fresh catalogue results.":shown?shown+" catalogue results. "+(linkCapabilities.magnet?"Check source and licence before requesting a download.":"Copy a magnet; no qualified download worker available."):"No matches in the reviewed catalogues.")+" "+scope;
       if(!shown&&staleNote)status.textContent=lastStatus+" "+staleNote;

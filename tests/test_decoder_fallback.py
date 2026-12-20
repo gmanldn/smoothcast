@@ -51,3 +51,13 @@ def test_never_transcodes_while_a_lossless_or_partial_rung_remains():
         assert next_step(failed).rung != "transcode"
     s = next_step([], unavailable={"direct": "x", "remux": "y"})
     assert s.rung == "selective"
+
+
+def test_plan_selective_copies_supported_and_converts_only_the_rest():
+    from decoder_fallback import plan_selective
+    plan = plan_selective(
+        [{"kind": "video", "codec": "H264"}, {"kind": "audio", "codec": "dts"},
+         {"kind": "subtitle", "codec": "subrip"}, {"kind": "audio"}],
+        {"video": ["h264"], "audio": ["aac"], "subtitle": ["subrip"]})
+    assert [p[3] for p in plan] == ["copy", "convert", "copy", "convert"]
+    assert plan_selective([], {}) == ()

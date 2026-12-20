@@ -43,7 +43,8 @@ def plan(boxes: object, file_size: int) -> IndexPlan:
         kind, offset, size = entry
         if (not isinstance(kind, str) or len(kind) != 4 or kind not in KNOWN
                 or type(offset) is not int or type(size) is not int
-                or offset != position or size < 8 or offset + size > file_size):
+                or offset != position or size < (24 if kind == "uuid" else 8)
+                or offset + size > file_size):
             return UNUSABLE
         if kind == "moov":
             if moov is not None or size > MAX_MOOV_BYTES:

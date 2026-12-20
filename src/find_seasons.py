@@ -44,6 +44,36 @@ def parse_release(name: str) -> Release:
     return Release()
 
 
+def possible_series_release(query: object, title: object) -> bool:
+    """Advisory title-prefix and season evidence, never a verified work match."""
+    if not isinstance(query, str) or not isinstance(title, str):
+        return False
+
+    def split(value):
+        marker = next((pattern.search(value) for pattern in
+                       (_SXXEYY, _NXNN, _COMPLETE, _SEASON_WORD, _SXX_ONLY)
+                       if pattern.search(value)), None)
+        prefix = value[:marker.start()] if marker else value
+        return tuple(re.findall(r"[^\W_]+", prefix.casefold())), parse_release(value)
+
+    wanted, requested = split(query)
+    actual, release = split(title)
+    if not wanted or not actual or not release.parsed:
+        return False
+    # A year in the release can qualify an otherwise exact series title;
+    # a user-supplied year must not be silently discarded.
+    if wanted != actual and not (len(actual) == len(wanted) + 1
+            and actual[:-1] == wanted and re.fullmatch(r"(?:18|19|20)\d{2}", actual[-1])
+            and not re.fullmatch(r"(?:18|19|20)\d{2}", wanted[-1])):
+        return False
+    if requested.parsed:
+        if requested.season is not None and requested.season != release.season:
+            return False
+        if requested.episode is not None and requested.episode != release.episode:
+            return False
+    return True
+
+
 @dataclass
 class SeasonGroup:
     label: str
@@ -51,20 +81,20 @@ class SeasonGroup:
     pack: dict | None = None
     episodes: list[tuple[int, dict]] = field(default_factory=list)
     others: list[dict] = field(default_factory=list)
+    pack_variants: list[dict] = field(default_factory=list)
+    episode_variants: dict[int, list[dict]] = field(default_factory=dict)
 
 
-def _seeds(row: dict) -> int:
-    try:
-        return int(row.get("seeds") or 0)
-    except (TypeError, ValueError):
-        return 0
+def _seed_rank(row: dict) -> tuple[bool, int]:
+    value = row.get("seeds")
+    return (True, value) if type(value) is int and value >= 0 else (False, 0)
 
 
 def group_results(rows: list[dict]) -> list[SeasonGroup]:
-    """Season groups ascending (complete series first), then 'Other' for the unparseable.
+    """Retain every release; keep best pack/episode pointers for older clients.
 
-    Each season keeps one pack row and one row per episode, the best seeded of any
-    duplicates; episodes are sorted by number.
+    These are filename-derived season coordinates, not verified work identity.
+    Different shows with the same season numbers require separate work binding.
     """
     groups: dict[int | None, SeasonGroup] = {}
     other = SeasonGroup(OTHER, None)
@@ -78,20 +108,17 @@ def group_results(rows: list[dict]) -> list[SeasonGroup]:
             label = "Complete series" if rel.season is None else f"Season {rel.season}"
             g = groups[rel.season] = SeasonGroup(label, rel.season)
         if rel.episode is None:
-            if g.pack is None or _seeds(row) > _seeds(g.pack):
-                g.pack = row
-            continue
-        for i, (num, old) in enumerate(g.episodes):
-            if num == rel.episode:
-                if _seeds(row) > _seeds(old):
-                    g.episodes[i] = (num, row)
-                break
+            g.pack_variants.append(row)
         else:
-            g.episodes.append((rel.episode, row))
+            g.episode_variants.setdefault(rel.episode, []).append(row)
     for g in groups.values():
-        g.episodes.sort(key=lambda e: e[0])
+        g.pack_variants.sort(key=_seed_rank, reverse=True)
+        g.pack = g.pack_variants[0] if g.pack_variants else None
+        for number, variants in sorted(g.episode_variants.items()):
+            variants.sort(key=_seed_rank, reverse=True)
+            g.episodes.append((number, variants[0]))
     out = [groups[k] for k in sorted(groups, key=lambda s: (s is not None, s or 0))]
-    other.others.sort(key=_seeds, reverse=True)
+    other.others.sort(key=_seed_rank, reverse=True)
     if other.others:
         out.append(other)
     return out

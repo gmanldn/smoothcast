@@ -343,17 +343,32 @@ def test_idle_preview_stays_visible_and_playback_precedes_onboarding(pane):
         layout = pane.page.evaluate("""() => {
           const rect = id => document.getElementById(id).getBoundingClientRect();
           const p = rect('playback'), art = rect('livePoster'), first = rect('getStarted');
-          const overview=document.querySelector('#playback .np-overview').getBoundingClientRect();
+          const surface=document.querySelector('#playback .np-overview');
+          const overview=surface.getBoundingClientRect();
+          const description=surface.querySelector('.np-description');
+          const ds=getComputedStyle(description), ps=getComputedStyle(document.getElementById('livePoster'));
           return {player:p.top, art:art.top, artBottom:art.bottom, setup:first.top,
                   width:art.width,height:art.height,overview:overview.width,
+                  descriptionTop:description.getBoundingClientRect().top,
+                  descriptionBorder:parseFloat(ds.borderTopWidth),descriptionBackground:ds.backgroundColor,
+                  posterBorder:parseFloat(ps.borderTopWidth),surfaceBorder:parseFloat(getComputedStyle(surface).borderTopWidth),
+                  columns:getComputedStyle(surface).gridTemplateColumns.split(' ').length,
                   pageWidth:document.documentElement.scrollWidth, inner:innerWidth,
                   timeline:document.querySelector('#playback .np-timeline').getBoundingClientRect().top};
         }""")
         widths.append(layout["width"])
         assert 100 < layout["width"] <= layout["overview"], layout
-        assert abs(layout["width"] / layout["height"] - 16 / 9) < .08, layout
-        if width <= 640:
-            assert abs(layout["width"] - layout["overview"]) < 2, layout
+        # Owner supersedes idle 16:9 with a compact, full-width unified hero.
+        # Active cover and scrub-frame geometry remain protected above.
+        assert abs(layout["width"] - layout["overview"]) <= 2.1, layout
+        assert 140 <= layout["height"] <= 200, layout
+        assert layout["columns"] == 1 and layout["artBottom"] <= layout["descriptionTop"] + 1, layout
+        assert layout["descriptionBorder"] == layout["posterBorder"] == 0, layout
+        assert layout["descriptionBackground"] == "rgba(0, 0, 0, 0)", layout
+        assert layout["surfaceBorder"] > 0, layout
+        assert pane.page.locator("#title").inner_text() == "Nothing playing"
+        assert pane.page.locator("#receiver").is_visible()
+        assert pane.page.locator("#idleHint").is_visible()
         if layout["pageWidth"] > layout["inner"]:  # name the culprits so a CI-only overflow is actionable
             layout["overflowing"] = pane.page.evaluate("""() => [...document.querySelectorAll('body *')].filter(e => {
               if (getComputedStyle(e).position === 'fixed' || e.getBoundingClientRect().right <= innerWidth + .5) return false;

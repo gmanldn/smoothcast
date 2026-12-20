@@ -325,6 +325,7 @@ function release(){
 function shut(){
   release();set(root,"hidden",true);note("");sync();
   open.setAttribute("aria-expanded","false");
+  window.dispatchEvent(new Event("sc-open-local-change"));
   try{open.focus({preventScroll:true})}catch(_){}
 }
 function showSubtitle(index){
@@ -388,6 +389,7 @@ async function start(next,subtitles){
   url=URL.createObjectURL(next);
   video.playbackRate=1;video.defaultPlaybackRate=1;
   video.src=url;
+  window.dispatchEvent(new Event("sc-open-local-change"));
   note("Opening on this device…");sync();
   try{root.scrollIntoView({block:"nearest",behavior:matchMedia("(prefers-reduced-motion: reduce)").matches?"auto":"smooth"})}catch(_){}
   try{toggle.focus({preventScroll:true})}catch(_){}

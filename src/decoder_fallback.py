@@ -59,3 +59,20 @@ def next_step(failed: Iterable[str], *, unavailable: Mapping[str, str] | None = 
                             f"Trying {rung} after {len(done)} failed attempt(s).", REASONS[rung])
     return FallbackStep(UNRESOLVED, FIDELITY[UNRESOLVED], tuple(skipped),
                         "Every permitted rung failed or was unavailable; recorded as an unresolved gap.", REASONS[UNRESOLVED])
+
+
+def plan_selective(streams: Iterable[Mapping[str, object]],
+                   supported: Mapping[str, Iterable[str]]) -> tuple:
+    """Per-stream copy/convert plan for the selective rung (pure).
+
+    *streams*: dicts with ``kind`` (video/audio/subtitle) and ``codec``.
+    *supported*: kind -> codecs the target decodes. Supported streams are
+    copied untouched (fidelity preserved); only the rest are converted.
+    Returns ((index, kind, codec, "copy"|"convert"), ...) in input order.
+    """
+    plan = []
+    for i, s in enumerate(streams):
+        kind, codec = str(s.get("kind", "")), str(s.get("codec", "")).lower()
+        ok = codec in {str(c).lower() for c in supported.get(kind, ())}
+        plan.append((i, kind, codec, "copy" if ok else "convert"))
+    return tuple(plan)

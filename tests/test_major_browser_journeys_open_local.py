@@ -496,3 +496,53 @@ def test_queue_and_smart_upload_share_live_entry_style(viewport):
                 assert result["neutral"] != result["entry"]
         finally:
             journey.close()
+
+
+@VIEWPORTS
+def test_open_file_scrub_and_room_cast_are_independent_in_both_directions(viewport, media):
+    """Real local decoder + portal transport; only the remote receiver is simulated."""
+    with chromium() as browser:
+        journey = Journey(browser, viewport)
+        try:
+            room, page = journey.room, journey.page
+            room.app._cast_path(QUEUED, 120)
+            page.evaluate("refresh()")
+            page.wait_for_function("() => document.getElementById('title').textContent.includes('Queued')")
+            journey.before = (room.app.now_playing, room.app.state, len(room.app.queue))
+            journey.sent.clear()
+            journey.choose(media["film"])
+            state = journey.playing()
+            local_src = state["src"]
+            journey.scrub(12)
+            journey.wait("s.time >= 12.2 && !s.paused", "local seek did not continue during cast")
+            page.locator("#openLocalToggle").click()
+            journey.wait("s.paused", "local pause failed")
+            journey.scrub(20)
+            journey.wait("s.paused && Math.abs(s.time-20)<0.5", "local paused seek failed")
+            assert room.app.position == 120
+            journey.finish()  # no local commands or uploads escaped to the room
+
+            page.locator('[data-action="play_pause"]').first.click()
+            page.wait_for_function("() => document.getElementById('state').textContent.includes('Paused')")
+            assert room.app.state == "PAUSED"
+            assert journey.state()["src"] == local_src and journey.state()["paused"]
+            assert abs(journey.state()["time"] - 20) < 0.5
+            page.locator("#openLocalToggle").click()
+            journey.wait("!s.paused && s.time>20.2", "local playback did not resume")
+            page.locator('[data-action="stop"]').first.click()
+            page.wait_for_function("() => document.getElementById('title').textContent === 'Nothing playing'")
+            assert room.app.now_playing is None
+            journey.wait("s.time>20.5 && !s.paused", "room stop interrupted local playback")
+            assert journey.state()["src"] == local_src
+
+            room.app._cast_path(QUEUED, 30)
+            page.evaluate("refresh()")
+            page.wait_for_function("() => document.getElementById('title').textContent.includes('Queued')")
+            journey.before = (room.app.now_playing, room.app.state, len(room.app.queue))
+            journey.sent.clear()
+            page.locator("#openLocalClose").click()
+            journey.wait("!s.open && !s.src", "local close failed")
+            assert room.app.position == 30
+            journey.finish()
+        finally:
+            journey.close()

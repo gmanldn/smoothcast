@@ -51,6 +51,10 @@ def test_fast_gate_covers_mock_torrent_find_and_queue_contract():
     assert "tests/test_ring1_mock_torrent.py" in fast_gate.EARLY_WARNING_TESTS
 
 
+def test_fast_gate_retains_core_functionality_matrix():
+    assert "tests/test_ring1_core_functionality.py" in fast_gate.EARLY_WARNING_TESTS
+
+
 def test_fast_gate_retains_queue_action_category_contract():
     assert "tests/test_ring1_queue_actions.py" in fast_gate.EARLY_WARNING_TESTS
 
