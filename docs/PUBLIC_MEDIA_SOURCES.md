@@ -80,7 +80,15 @@ file bindings. Episode identities require validated season and episode
 coordinates. Legacy playback identification still treats ambiguous movie
 editions conservatively. A provider ID identifies a catalogue entry, not
 necessarily a distinct creative work, and never proves a file contains it.
-Live provider qualification, additional independent metadata providers,
-verified franchise associations, per-work variant binding,
-per-work watch links and automatic source selection remain outstanding.
+Recognised work rows expand independently and preserve their expanded state
+across refreshes by catalogue identity. Live provider-returned catalogue page
+links are exposed only when the HTTPS host, route and numeric ID match the
+reviewed identity; tracking parameters and fragments are removed. An Apple
+song's album-page selector must match the song ID exactly. These links are
+optional, opened only by the user, and do not imply file, rental, purchase or
+streaming availability. Cached records may lack links. TVmaze episode links
+are not inferred from series IDs. No new remote fetch or acquisition authority
+is introduced. Live provider qualification, additional independent metadata
+providers, verified franchise associations, per-work variant binding,
+verified per-work watch offers and automatic source selection remain outstanding.
 Refs #8372 #8376 #7985 #7379 #7708 #2070.
