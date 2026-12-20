@@ -24,6 +24,30 @@ class StreamPreparationError(StreamError, UserFacingError):
     """An expected playback preparation failure with copy safe to display."""
 
 
+MAX_JSON_DEPTH = 16
+MAX_JSON_NODES = 200_000
+
+
+def check_json_shape(data: object, max_depth: int = MAX_JSON_DEPTH,
+                     max_nodes: int = MAX_JSON_NODES) -> None:
+    """Refuse hostile ffprobe JSON by nesting depth and node count, without recursion.
+
+    Real ffprobe output is a few levels deep; the byte cap bounds size but not
+    shape, so a small deeply nested or very wide document is rejected here.
+    """
+    stack = [(data, 1)]
+    nodes = 0
+    while stack:
+        value, depth = stack.pop()
+        nodes += 1
+        if depth > max_depth or nodes > max_nodes:
+            raise ValueError("ffprobe JSON is too deeply nested or too large")
+        if isinstance(value, dict):
+            stack.extend((child, depth + 1) for child in value.values())
+        elif isinstance(value, list):
+            stack.extend((child, depth + 1) for child in value)
+
+
 def _env_limit(name: str, default: int) -> int:
     try:
         return max(1024, int(os.environ.get(name, default)))
@@ -206,6 +230,7 @@ def _run_ffprobe_json(input_name: str, *, cancel: threading.Event | None,
         data = json.loads(result.stdout or "{}")
         if not isinstance(data, dict):
             raise ValueError("ffprobe JSON is not an object")
+        check_json_shape(data)
     except (ValueError, TypeError, AttributeError, ArithmeticError, RecursionError) as exc:
         # ffprobe output is untrusted (damaged file, replaced binary): any
         # malformed shape is one clear error, never a crash in the GTK thread.
