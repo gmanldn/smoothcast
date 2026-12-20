@@ -279,3 +279,67 @@ def test_private_recovery_host_is_outside_authenticated_dashboard(page):
     assert re.search(r'<section id="localFileRecovery"[^>]* hidden>', html)
     assert html.count('id="openLocalVideo"') == 1
     assert 'window.scParkOpenLocal?.()' in html and 'window.scRestoreOpenLocal?.()' in html
+
+
+def test_smart_subtitle_appearance_preserves_authored_cue_coordinates():
+    assert _node(r"""(()=>{
+      const originals=new WeakMap(),cue={line:10,snapToLines:false};
+      const result=[H.captionAppearance("top","large","transparent"),
+                    H.captionAppearance("invalid","invalid","invalid")];
+      H.positionCue(cue,"top",originals);result.push({...cue});
+      H.positionCue(cue,"bottom",originals);result.push({...cue});
+      H.positionCue(cue,"original",originals);result.push({...cue});
+      H.positionCue(cue,"invalid",originals);result.push({...cue});
+      H.positionCue(Object.freeze({line:5,snapToLines:false}),"top",originals);
+      return result;
+    })()""") == [
+        {"position": "top", "size": "large", "background": "transparent"},
+        {"position": "original", "size": "normal", "background": "shaded"},
+        {"line": 0, "snapToLines": True}, {"line": -1, "snapToLines": True},
+        {"line": 10, "snapToLines": False}, {"line": 10, "snapToLines": False},
+    ]
+
+
+def test_live_smart_subtitle_entry_and_transport_share_brand_tokens(page):
+    html, _ = page
+    for ident in ("subtitlesOpen", "openLocalSmartSubs", "localPreviewSmartSubs",
+                  "openLocalToggle", "openLocalBack", "openLocalForward",
+                  "localPreviewBack", "localPreviewForward", "localPreviewMute"):
+        tag = re.search(r'<button\b[^>]*\bid="%s"[^>]*>' % ident, html)
+        assert tag and 'data-entry-action="true"' in tag.group(0), ident
+    transport = html.split('class="actions np-transport"', 1)[1].split("</div>", 1)[0]
+    assert len(re.findall(r'<button\b[^>]*\bdata-entry-action="true"', transport)) == 4
+    assert html.count('id="subtitlesOpen"') == 1
+    assert 'aria-controls="subtitlesDialog"' in html
+    assert 'aria-controls="openLocalSubtitleDialog"' in html
+    assert 'aria-controls="localPreviewSubtitleDialog"' in html
+
+
+def test_cast_smart_subtitles_closes_when_session_changes():
+    from portal_page_js import JS
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    start = JS.index("function smartSubtitleState(")
+    end = JS.index('$("subtitlesOpen").addEventListener("click"', start)
+    harness = r"""
+const assert=require("node:assert/strict");
+let subtitleSession="a".repeat(32);
+const elements={subtitlesOpen:{},subtitlesDialog:{open:false,closed:0,close(){this.open=false;this.closed++}},subtitleAvailability:{}};
+const $=id=>elements[id];
+"""
+    checks = r"""
+const state={active:true,session_id:"a".repeat(32),revision:1,can_select_subtitle_track:true,busy:false};
+assert.equal(smartSubtitleState(state).available,true);
+assert.equal(smartSubtitleState({...state,busy:true}).available,false);
+assert.equal(smartSubtitleState({...state,session_id:"bad"}).available,false);
+assert.equal(smartSubtitleState({...state,can_select_subtitle_track:false}).available,false);
+renderSmartSubtitles(state);assert.equal(elements.subtitlesOpen.hidden,false);
+elements.subtitlesDialog.open=true;renderSmartSubtitles({...state,revision:2});
+assert.equal(elements.subtitlesDialog.open,true);
+renderSmartSubtitles({...state,session_id:"b".repeat(32)});assert.equal(elements.subtitlesDialog.closed,1);
+renderSmartSubtitles({active:false});assert.equal(elements.subtitlesOpen.hidden,true);
+"""
+    subprocess.run([node, "-"], input=harness + JS[start:end] + checks, text=True,
+                   check=True, timeout=10)
