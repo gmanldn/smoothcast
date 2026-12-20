@@ -38,7 +38,7 @@ CARD = r"""() => {
       .map(el => [el.id || el.dataset.action || el.textContent.trim().slice(0, 24),
                   Math.round(el.getBoundingClientRect().width), Math.round(el.getBoundingClientRect().height)])
       .filter(([, w, h]) => w < 44 || h < 44),
-    openDiagnostics: [...card.querySelectorAll('details')].filter(d => d.open && shown(d))
+    openDiagnostics: [...card.querySelectorAll('details')].filter(d => d.open && shown(d) && shown(d.querySelector('summary')))
       .map(d => d.querySelector('summary').textContent),
     volumeInTransport: !!card.querySelector('.np-transport #volume'),
     transport: shown(card.querySelector('.np-transport')), volume: shown(document.getElementById('volume')),
