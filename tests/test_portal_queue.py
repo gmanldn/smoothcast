@@ -421,7 +421,6 @@ def test_play_key_enqueues_then_plays_the_local_result_and_hides_paths(tmp_path)
 
 
 def test_play_key_without_a_local_copy_reports_unavailable_and_does_not_play():
-    from play_from_search import UNAVAILABLE
     host = QueueHost()
     cast, before = [], list(host.queue)
 
@@ -432,7 +431,8 @@ def test_play_key_without_a_local_copy_reports_unavailable_and_does_not_play():
     host._cast_path = lambda p, start: cast.append(p)
     with pytest.raises(portal.PortalRequestError) as error:
         host._portal_queue_action("play_key", {"key": "opaque"})
-    assert (error.value.status, error.value.message) == (409, UNAVAILABLE)
+    assert (error.value.status, error.value.message) == (
+        404, "That item isn't available right now; its computer may be asleep.")  # #7893 remote path
     assert cast == [] and host.queue == before
 
 

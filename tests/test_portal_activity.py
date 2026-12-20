@@ -65,7 +65,7 @@ def _build_window(tmp_path, *, idle_add=None):
     methods = main_window_methods()
     code = "\n".join(textwrap.indent(methods[name], "    ") for name in (
         "_portal_upload_path", "_portal_queue_action", "_portal_handle",
-        "_portal_note_display_name",
+        "_portal_note_display_name", "_portal_queue_unannounce",
         "_portal_dispatch"))
     idle: list = []
     namespace = {

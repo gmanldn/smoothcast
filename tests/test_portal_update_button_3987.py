@@ -332,7 +332,7 @@ def test_update_wait_keeps_existing_usable_surface_visible(surface):
     harness = HARNESS.replace("BLOCK", _block()).split("(async()=>{")[0] + """
 (async()=>{
   if(SURFACE==="room"){dashboard.hidden=false}
-  else {csrf="";login.hidden=false}
+  else {login.hidden=false}  // a sign-in shown with a session: usable, so no splash (no session never reads /api/update)
   await tick({state:"restarting",needs_restart:true,casting:false,home:{state:"restarting",headline:"Restarting",busy:true}});
   assert.deepEqual(events,["drafts"]);
   assert.equal(waits,1);

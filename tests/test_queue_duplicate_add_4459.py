@@ -194,7 +194,7 @@ const tick=()=>new Promise(r=>setImmediate(r));
 
 def _find_row_script() -> str:
     html = portal._HTML
-    return html[html.index("  function item(it,type){"):html.index("  function render(d){\n    out.replaceChildren();")]
+    return html[html.index("  function item(it,type){"):html.index("  function render(d,settled=false){\n    out.replaceChildren();")]
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="requires Node.js")

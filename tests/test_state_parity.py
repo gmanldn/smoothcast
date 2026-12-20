@@ -47,7 +47,7 @@ def desktop_published_keys() -> set[str]:
                          if isinstance(key, ast.Constant) and isinstance(key.value, str)}
     # The document itself is assembled by portal_status_view (build + the two
     # helper dicts it spreads in); scan those top-level dict literals too.
-    view = source_scan.function("build", containing="recovery").tree
+    view = source_scan.function("build", containing="cast_recovery").tree
     for node in ast.walk(view):
         if isinstance(node, ast.FunctionDef) and node.name in {"build", "_controls", "_tracks"}:
             for inner in ast.walk(node):

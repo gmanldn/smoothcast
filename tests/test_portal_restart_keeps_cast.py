@@ -27,7 +27,8 @@ class _FakePortal:
 
     def __init__(self, uploads=None, thread_alive=True):
         self.thread = SimpleNamespace(is_alive=lambda: thread_alive)
-        self.server = SimpleNamespace(uploads=uploads, link_readiness_provider=None)
+        self.server = SimpleNamespace(uploads=uploads, link_readiness_provider=None,
+                                  host_session_key=lambda: None)
         self.stop_calls = 0
 
     def stop(self):
