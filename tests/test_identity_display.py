@@ -77,7 +77,9 @@ def test_web_pages_carry_the_full_identity_and_no_placeholder():
     import version
     label = version.identity_label()
     page = portal._page().decode()
-    assert label in page and "__SC_VERSION__" not in page
+    # The room page shows version and codename without the commit date (portal._build_label).
+    import commit_identity
+    assert commit_identity.without_date(label) in page and "__SC_VERSION__" not in page
     if version.RUNNING_REVISION:
         assert FULL.match(label), label
 

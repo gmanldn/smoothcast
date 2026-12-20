@@ -201,12 +201,15 @@ def test_audio_reference_console_rendered_geometry(width, height, theme):
                 assert abs(tone["x"] - voice["x"]) <= 2, measured
                 assert abs(tone["right"] - voice["right"]) <= 2, measured
                 assert master["x"] >= tone["right"] - 2, measured
-                assert abs(master["y"] - tone["y"]) <= 2, measured
-                assert abs(master["bottom"] - voice["bottom"]) <= 2, measured
+                # Master is a sticky sidebar (top = bar height + space-md, #8362): it
+                # starts level with the Tone card or is pinned up to 16px below it.
+                assert -2 <= master["y"] - tone["y"] <= 16, measured
+                assert master["bottom"] <= settings["bottom"] + 2, measured
                 assert abs(settings["x"] - tone["x"]) <= 2, measured
-                assert abs(settings["right"] - master["right"]) <= 2, measured
+                assert abs(settings["right"] - tone["right"]) <= 2, measured
+                assert settings["y"] >= voice["bottom"] - 2, measured
             else:
                 assert master["y"] >= voice["bottom"] - 2, measured
-            assert settings["y"] >= master["bottom"] - 2, measured
+                assert settings["y"] >= master["bottom"] - 2, measured
         finally:
             browser.close()

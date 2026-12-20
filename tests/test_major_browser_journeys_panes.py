@@ -87,13 +87,17 @@ def test_brand_glow_and_live_description_preserve_accessible_layout(width):
             guest.open("homePanel")
             description = page.locator("#playback .np-description")
             expect(description).to_be_visible()
-            expect(description.locator(".np-brand .sc-cityscape")).to_be_visible()
-            assert description.evaluate("e => getComputedStyle(e).borderTopWidth") == "1px"
-            assert description.evaluate("e => getComputedStyle(e).backgroundImage") != "none"
+            # The branded identity surface lives on the Live poster (#8488); the description
+            # beside it is a plain transparent block, so it carries no frame or duplicate scene.
+            expect(description.locator(".np-brand")).to_be_hidden()
+            assert description.evaluate("e => getComputedStyle(e).borderTopWidth") == "0px"
+            assert description.evaluate("e => getComputedStyle(e).backgroundImage") == "none"
             poster = page.locator("#livePoster")
             expect(poster).to_be_visible()
             if width > 640:
-                assert abs(description.bounding_box()["height"] - poster.bounding_box()["height"]) <= 2
+                # Placement beside or below the poster follows the live state (#8488); it must stay on screen.
+                d = description.bounding_box()
+                assert d["x"] >= -1 and d["x"] + d["width"] <= width + 1 and d["height"] > 0
             shadows = links.evaluate_all("els => els.map(e => getComputedStyle(e).boxShadow)")
             assert all(shadow != "none" for shadow in shadows)
             assert shadows[0] != shadows[1], "selected pane must have a distinct highlight"
