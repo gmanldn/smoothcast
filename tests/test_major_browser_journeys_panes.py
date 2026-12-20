@@ -113,3 +113,64 @@ def test_brand_glow_and_live_description_preserve_accessible_layout(width):
             guest.assert_clean()
     finally:
         room.close()
+
+
+@pytest.mark.parametrize("width", [320, 1440])
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_signature_sweep_entry_actions_across_room_panes(width, scheme):
+    """Computed style, not a screenshot assumption; no live media or receiver."""
+    room = Room([])
+    try:
+        with chromium() as browser:
+            guest = Guest(browser, room, "Button theme", (width, 900))
+            page = guest.page
+            page.emulate_media(color_scheme=scheme, reduced_motion="reduce")
+            checked = 0
+            for pane in PANE_IDS:
+                guest.open(pane)
+                controls = page.locator(f"#{pane} [data-entry-action]:visible")
+                for control in controls.all():
+                    state = control.evaluate("""e => {
+                      const s = getComputedStyle(e);
+                      return {disabled:e.matches(':disabled,[aria-disabled=true]'),
+                              bg:s.backgroundImage, ink:s.color, fill:s.backgroundColor,
+                              radius:s.borderTopLeftRadius, shadow:s.boxShadow};
+                    }""")
+                    assert state["radius"] == "12px", (pane, state)
+                    if state["disabled"]:
+                        assert state["bg"] == "none" and state["shadow"] == "none", (pane, state)
+                        assert state["fill"] == "rgb(64, 86, 107)", (pane, state)
+                    else:
+                        assert "linear-gradient(135deg" in state["bg"], (pane, state)
+                        assert "rgb(36, 227, 237)" in state["bg"], (pane, state)
+                        assert "rgb(80, 173, 255)" in state["bg"], (pane, state)
+                        assert state["ink"] == "rgb(7, 27, 45)", (pane, state)
+                    checked += 1
+                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            assert checked >= 5
+            guest.open("findPanel")
+            primary = page.locator("#findSubmit")
+            secondary = page.locator("#youtubeSearch")
+            assert "rgb(16, 45, 73)" in secondary.evaluate("e => getComputedStyle(e).backgroundImage")
+            assert secondary.evaluate("e => getComputedStyle(e).color") == "rgb(255, 255, 255)"
+            page.keyboard.press("Tab")
+            primary.focus()
+            assert primary.evaluate("e => e.matches(':focus-visible') && getComputedStyle(e).outlineWidth === '3px'")
+            primary.hover()
+            page.mouse.down()
+            try:
+                assert primary.evaluate("e => getComputedStyle(e).transform") == "none"
+            finally:
+                # Move off before releasing so the test does not submit a real search.
+                page.mouse.move(0, 0)
+                page.mouse.up()
+            page.emulate_media(contrast="more", reduced_motion="reduce")
+            primary.hover()
+            assert primary.evaluate("e => getComputedStyle(e).boxShadow") == "none"
+            assert primary.evaluate("e => getComputedStyle(e).backgroundImage") == "none"
+            page.emulate_media(forced_colors="active", reduced_motion="reduce")
+            assert primary.evaluate("e => getComputedStyle(e).backgroundImage") == "none"
+            assert primary.evaluate("e => getComputedStyle(e).boxShadow") == "none"
+            guest.assert_clean()
+    finally:
+        room.close()
