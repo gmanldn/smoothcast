@@ -83,6 +83,7 @@ HTML = f"""
 <div class="subtitle-style-grid"><label for="openLocalSubPosition">Position<select id="openLocalSubPosition"><option value="original">Original</option><option value="top">Top</option><option value="bottom">Bottom</option></select></label>
 <label for="openLocalSubSize">Size<select id="openLocalSubSize"><option value="small">Small</option><option value="normal" selected>Normal</option><option value="large">Large</option></select></label>
 <label for="openLocalSubBackground">Background<select id="openLocalSubBackground"><option value="shaded">Shaded</option><option value="transparent">Transparent</option></select></label></div>
+<p id="openLocalSubtitleStatus" class="field-hint" role="status" aria-live="polite"></p>
 <p class="field-hint">Appearance changes are live on this device and do not alter the file. Burn-in and automatic speech transcription are not available here yet.</p>
 <form method="dialog"><button type="submit" class="secondary">Done</button></form>
 </dialog>
@@ -222,14 +223,19 @@ function captionAppearance(position,size,background){
 }
 // Only active cues need updating. Preserve authored placement when Original is selected.
 function positionCue(cue,position,originals){
-  if(!cue||!["top","bottom","original"].includes(position))return;
-  if(position==="original"){
-    const original=originals.get(cue);
-    if(original){cue.snapToLines=original.snapToLines;cue.line=original.line;originals.delete(cue)}
-  }else{
-    if(!originals.has(cue))originals.set(cue,{snapToLines:cue.snapToLines,line:cue.line});
-    cue.snapToLines=true;cue.line=position==="top"?0:-1;
-  }
+  if(!cue||typeof cue.snapToLines!=="boolean"||!["top","bottom","original"].includes(position))return;
+  // Unsupported native cue types must not disrupt playback.
+  try{
+    if(position==="original"){
+      const original=originals.get(cue);
+      if(original){cue.snapToLines=original.snapToLines;cue.line=original.line;originals.delete(cue)}
+    }else{
+      if(!originals.has(cue))originals.set(cue,{snapToLines:cue.snapToLines,line:cue.line});
+      const line=position==="top"?0:-1;
+      if(!cue.snapToLines)cue.snapToLines=true;
+      if(cue.line!==line)cue.line=line;
+    }
+  }catch(_){}
 }
 function nextSubtitle(current,count){
   if(!(count>0))return -1;
@@ -272,7 +278,7 @@ const open=$("openLocalNow"),input=$("openLocalFile"),subInput=$("openLocalSubFi
       another=$("openLocalAnother"),close=$("openLocalClose");
 if(!open||!root||!video)return;
 const smart=$("openLocalSmartSubs"),subDialog=$("openLocalSubtitleDialog"),subPosition=$("openLocalSubPosition"),
-      subSize=$("openLocalSubSize"),subBackground=$("openLocalSubBackground");
+      subSize=$("openLocalSubSize"),subBackground=$("openLocalSubBackground"),subStatus=$("openLocalSubtitleStatus");
 const cueOriginals=new WeakMap(),styledTracks=new WeakSet();
 const recovery=$("localFileRecovery");
 let originalSlot=null;
@@ -306,6 +312,7 @@ let file=null,url="",kind="video",scrubbing=false,failed=false,trackUrls=[],epoc
 const set=(element,property,value)=>{if(element[property]!==value)element[property]=value};
 function note(text,tone){
   if(status.textContent!==text)status.textContent=text;
+  if(subDialog.open&&subStatus.textContent!==text)subStatus.textContent=text;
   if(tone)status.dataset.tone=tone;else delete status.dataset.tone;
 }
 function loaded(){return !!file&&!failed&&video.hasAttribute("src")}
@@ -441,7 +448,7 @@ async function addSubtitles(files,show){
     let text=null;
     try{text=H.toVtt(H.decode(await item.arrayBuffer()))}catch(_){text=null}
     if(token!==epoch||file!==owner)return added;
-    if(!text){refused++;continue}
+    if(!text||video.querySelectorAll("track").length>=H.MAX_SUBS){refused++;continue}
     const index=video.querySelectorAll("track").length;
     const track=document.createElement("track"),code=H.languageOf(item.name,owner.name);
     const blob=URL.createObjectURL(new Blob([text],{type:"text/vtt"}));
@@ -507,7 +514,7 @@ input.addEventListener("change",()=>choose(Array.from(input.files||[])));
 subInput.addEventListener("change",()=>{void addSubtitles(Array.from(subInput.files||[]),true)});
 subAdd.addEventListener("click",()=>{subInput.value="";subInput.click()});
 subs.addEventListener("click",cycleSubtitles);
-smart.addEventListener("click",()=>{if(loaded())subDialog.showModal()});
+smart.addEventListener("click",()=>{if(loaded()){subStatus.textContent="";subDialog.showModal()}});
 for(const control of [subPosition,subSize,subBackground])control.addEventListener("change",applyCaptionAppearance);
 close.addEventListener("click",shut);
 function togglePlay(){
