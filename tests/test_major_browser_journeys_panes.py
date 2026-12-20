@@ -153,8 +153,9 @@ def test_signature_sweep_entry_actions_across_room_panes(width, scheme):
             secondary = page.locator("#youtubeSearch")
             assert "rgb(16, 45, 73)" in secondary.evaluate("e => getComputedStyle(e).backgroundImage")
             assert secondary.evaluate("e => getComputedStyle(e).color") == "rgb(255, 255, 255)"
+            page.keyboard.press("Tab")
             primary.focus()
-            assert primary.evaluate("e => getComputedStyle(e).outlineWidth") == "3px"
+            assert primary.evaluate("e => e.matches(':focus-visible') && getComputedStyle(e).outlineWidth === '3px'")
             page.emulate_media(forced_colors="active", reduced_motion="reduce")
             assert primary.evaluate("e => getComputedStyle(e).backgroundImage") == "none"
             assert primary.evaluate("e => getComputedStyle(e).boxShadow") == "none"
