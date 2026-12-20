@@ -47,6 +47,21 @@ FORMATS: tuple[Format, ...] = (
     Format("container", "libopenmpt", "tracker", ("mod", "xm", "s3m", "it")),
     Format("container", "gif", "image"), Format("container", "mxf", "specialist"),
     Format("container", "nut", "specialist"), Format("container", "swf", "specialist"),
+    Format("codec", "vc1", "asf"), Format("codec", "wmv3", "asf"),
+    Format("codec", "indeo3", "legacy_video", ("indeo5",)),
+    Format("codec", "cinepak", "legacy_video"), Format("codec", "svq1", "legacy_video"),
+    Format("codec", "svq3", "legacy_video"), Format("codec", "flv1", "legacy_video"),
+    Format("codec", "vp6", "legacy_video"), Format("codec", "theora", "legacy_video"),
+    Format("codec", "musepack8", "lossless", ("musepack7",)),
+    Format("codec", "alac", "lossless"), Format("codec", "amr_nb", "speech"),
+    Format("codec", "amr_wb", "speech"), Format("codec", "qcelp", "speech"),
+    Format("codec", "truespeech", "speech"),
+    Format("codec", "dsd_lsbf", "lossless", ("dsd_msbf",)),
+    Format("container", "voc", "legacy_audio"), Format("container", "au", "legacy_audio"),
+    Format("container", "aiff", "legacy_audio"), Format("container", "caf", "legacy_audio"),
+    Format("container", "w64", "legacy_audio"), Format("container", "amr", "speech"),
+    Format("container", "mpc8", "lossless", ("mpc",)), Format("container", "flv", "legacy_video"),
+    Format("container", "ivf", "specialist"), Format("container", "yuv4mpegpipe", "raw"),
 )
 
 # Formats VLC opens that FFmpeg cannot: never reported as covered.

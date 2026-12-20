@@ -63,3 +63,10 @@ def test_queue_report_shows_the_real_reason_instead_of_not_established(tmp_path)
           "base": {"ref": "develop", "sha": OTHER}}
     out, _, _ = q._recovery_snapshot(lambda path: [pr] if "page=1" in path else [], now, memo)
     assert "needs owner fix x3" in out[1] and REASON in out[1] and "not established" not in out[1]
+
+
+def test_report_reads_the_installed_coordinators_state_when_it_exists(tmp_path, monkeypatch):
+    monkeypatch.setattr(q, "SERVICE_STATE_DIR", tmp_path)
+    assert q._memo_path() != tmp_path / q.CONFLICTS_NAME  # absent: falls back to this checkout
+    (tmp_path / q.CONFLICTS_NAME).write_text("{}")
+    assert q._memo_path() == tmp_path / q.CONFLICTS_NAME

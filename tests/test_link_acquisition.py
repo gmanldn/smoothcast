@@ -361,7 +361,7 @@ def test_torrent_adapter_authenticates_metadata_before_downloading_and_probes(mo
     calls = []
     stages = []
 
-    def fake_run(tool, args, directory, cancelled, progress, deadline):
+    def fake_run(tool, args, directory, cancelled, progress, deadline, watch=None):
         calls.append((tool, args))
         if "--bt-metadata-only=true" in args:
             assert args[-1] == source.url
@@ -1743,3 +1743,111 @@ def test_catalogue_prewarm_rejection_releases_admission(monkeypatch):
     assert not acquisition._warm_reviewed_catalogue("launcher", "curl", lambda: True)
     assert acquisition._WEBTORRENT_WARM_LOCK.acquire(blocking=False)
     acquisition._WEBTORRENT_WARM_LOCK.release()
+
+
+class _CapProvider(FakeProvider):
+    def __init__(self):
+        super().__init__()
+        self.caps = []
+
+    def acquire(self, source, root, stage, progress, cancelled, **extra):
+        self.caps.append(extra.get("byte_cap"))
+        return super().acquire(source, root, stage, progress, cancelled)
+
+
+def _spec_jobs(tmp_path, deliveries=None):
+    provider = _CapProvider()
+    sink = deliveries if deliveries is not None else []
+    return provider, sink, acquisition.LinkJobs(
+        tmp_path, provider, lambda owner, path: sink.append((owner, path)), lambda owner: True)
+
+
+def test_speculative_job_carries_byte_cap_tag_and_is_never_delivered(tmp_path):
+    provider, deliveries, jobs = _spec_jobs(tmp_path)
+    try:
+        job_id = jobs.submit_speculative("owner-key", YOUTUBE, 1234)
+        assert job_id and provider.started.wait(2)
+        assert provider.caps == [1234]
+        assert jobs.snapshot()[0]["speculative"] is True
+        provider.resume.set()
+        _wait_for(lambda: jobs.snapshot()[0]["stage"] == "ready")
+        assert deliveries == []
+        with pytest.raises(acquisition.LinkError):
+            jobs.submit_speculative("owner-key", MAGNET, 0)
+    finally:
+        provider.resume.set()
+        jobs.close()
+
+
+def test_speculative_lane_holds_one_in_flight_and_yields_when_busy(tmp_path):
+    provider, _, jobs = _spec_jobs(tmp_path)
+    try:
+        assert jobs.submit_speculative("owner-key", YOUTUBE, 10)
+        assert jobs.submit_speculative("owner-key", MAGNET, 10) is None
+        assert sum(r["speculative"] for r in jobs.snapshot()) == 1
+    finally:
+        provider.resume.set()
+        jobs.close()
+
+
+def test_speculative_refused_while_a_user_job_is_live(tmp_path):
+    provider, _, jobs = _spec_jobs(tmp_path)
+    try:
+        jobs.submit("owner-key", YOUTUBE, "request-1")
+        assert provider.started.wait(2)
+        assert jobs.submit_speculative("owner-key", MAGNET, 10) is None
+        assert [r["speculative"] for r in jobs.snapshot()] == [False]
+        assert provider.caps == [None]
+    finally:
+        provider.resume.set()
+        jobs.close()
+
+
+def test_user_submit_cancels_speculative_and_is_not_counted_against_queue(tmp_path):
+    provider, _, jobs = _spec_jobs(tmp_path)
+    try:
+        spec = jobs.submit_speculative("owner-key", YOUTUBE, 10)
+        assert provider.started.wait(2)
+        user = jobs.submit("owner-key", MAGNET, "request-1")
+        by_id = {r["id"]: r for r in jobs.snapshot()}
+        assert by_id[spec]["cancelling"] or by_id[spec]["stage"] == "cancelled"
+        assert by_id[user]["speculative"] is False and not by_id[user]["cancelling"]
+    finally:
+        provider.resume.set()
+        jobs.close()
+
+
+def test_cancel_speculative_touches_only_speculative_jobs(tmp_path):
+    provider, _, jobs = _spec_jobs(tmp_path)
+    try:
+        user = jobs.submit("owner-key", YOUTUBE, "request-1")
+        assert provider.started.wait(2)
+        assert jobs.cancel_speculative() == 0
+        assert not next(r for r in jobs.snapshot() if r["id"] == user)["cancelling"]
+        provider.resume.set()
+        _wait_for(lambda: jobs.snapshot()[0]["stage"] == "ready")
+        provider.resume.clear()
+        spec = jobs.submit_speculative("owner-key", MAGNET, 10)
+        assert spec
+        assert jobs.cancel_speculative() == 1
+        _wait_for(lambda: {r["id"]: r["stage"] for r in jobs.snapshot()}[spec] == "cancelled")
+        assert {r["id"]: r["stage"] for r in jobs.snapshot()}[user] == "ready"
+    finally:
+        provider.resume.set()
+        jobs.close()
+
+
+def test_user_submit_promotes_matching_speculative_job(tmp_path):
+    provider, deliveries, jobs = _spec_jobs(tmp_path)
+    try:
+        spec = jobs.submit_speculative("owner-key", YOUTUBE, 10)
+        assert provider.started.wait(2)
+        assert jobs.submit("owner-key", YOUTUBE, "request-1") == spec
+        assert jobs.snapshot()[0]["speculative"] is False
+        assert jobs.cancel_speculative() == 0
+        provider.resume.set()
+        _wait_for(lambda: jobs.snapshot()[0]["stage"] == "ready")
+        assert len(deliveries) == 1
+    finally:
+        provider.resume.set()
+        jobs.close()

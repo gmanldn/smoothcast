@@ -578,3 +578,41 @@ SETTINGS_ROWS_CSS = r"""
 CSS += SETTINGS_ROWS_CSS
 
 CSS += QUEUE_FINISH_CSS
+
+
+# #8488: a single Live surface, with a wide, shallow branded idle scene.
+# Keep the active poster's cover/frame geometry and the independent local player.
+CSS += r"""
+#dashboard #homePanel #playback .np-overview{
+  border:var(--hair);border-color:var(--header-line);border-radius:var(--sc-radius-sm);
+  background:var(--card);gap:var(--sc-space-xs);min-width:0
+}
+#dashboard #homePanel #playback .np-overview>.np-description{
+  border:0;border-radius:0;background:transparent;box-shadow:none;min-width:0;
+  padding:var(--sc-space-sm);overflow-wrap:anywhere
+}
+#dashboard #homePanel #playback .np-overview>.np-description .np-brand{display:none}
+#dashboard #homePanel #playback .np-overview:has(>#livePoster[data-idle="true"]:not([hidden])):not(:has(#localPreviewVideo:not([hidden]))){
+  grid-template-columns:minmax(0,1fr);gap:0;align-items:stretch;justify-items:stretch;
+  background:var(--scene-card)
+}
+#dashboard #homePanel #playback .np-overview:has(>#livePoster[data-idle="true"]:not([hidden])):not(:has(#localPreviewVideo:not([hidden])))>#livePoster{
+  order:-1;width:100%;max-width:none;max-height:none;height:clamp(144px,15vw,196px);
+  aspect-ratio:auto;border:0;border-radius:var(--sc-radius-sm) var(--sc-radius-sm) 0 0;
+  justify-self:stretch;margin:0
+}
+#dashboard #homePanel #playback .np-overview:has(>#livePoster[data-idle="true"]:not([hidden])):not(:has(#localPreviewVideo:not([hidden])))>.np-description{
+  text-align:center;align-items:center;padding:var(--sc-space-xs) var(--sc-space-md) var(--sc-space-md);
+  color:var(--scene-text)
+}
+#dashboard #homePanel #playback .np-overview:has(>#livePoster[data-idle="true"]:not([hidden])):not(:has(#localPreviewVideo:not([hidden])))>.np-description :is(#receiver,#idleHint){
+  color:var(--scene-muted)
+}
+#playback #livePoster[data-idle="true"] .lp-brand-mark{width:clamp(56px,11vw,88px)}
+#playback #livePoster[data-idle="true"] .lp-card strong{font-size:clamp(1.35rem,3vw,2.1rem)}
+#playback #livePoster[data-idle="true"] .lp-card span{font-size:.86rem}
+#dashboard #homePanel #playback .np-overview>#localPreview{padding-inline:var(--sc-space-sm);box-sizing:border-box}
+@media(prefers-contrast:more),(forced-colors:active){
+  #dashboard #homePanel #playback .np-overview{border-color:var(--text)}
+}
+"""

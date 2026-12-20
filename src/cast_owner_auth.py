@@ -21,7 +21,7 @@ import process_identity
 MAX_LOCK_BYTES = 1024 * 1024
 
 
-MAX_FDS = 4096
+MAX_FDS = 1 << 16  # kernel fd ceiling; a busy core holds thousands of sockets
 
 
 def _lock_identity(path: Path) -> tuple[int, int]:
@@ -39,7 +39,7 @@ def _owned_inodes(raw: bytes, pid: int) -> set[int]:
     The device field is deliberately ignored: /proc prints the superblock
     device, stat() may report a per-subvolume one (btrfs), and the two never
     compare. Callers pin the device by stat()ing the very fd the record is
-    read from (see ``_holds_exclusive_lock``).
+    read from (see ``_holds_exclusive_locks``).
     """
     inodes = set()
     for line in raw.splitlines():
@@ -51,22 +51,29 @@ def _owned_inodes(raw: bytes, pid: int) -> set[int]:
     return inodes
 
 
-def _holds_exclusive_lock(pid: int, identity: tuple[int, int]) -> bool:
-    """True when ``pid`` holds a whole-file exclusive flock on ``identity``.
+def _holds_exclusive_locks(pid: int, identities: set[tuple[int, int]]) -> bool:
+    """True when ``pid`` holds a whole-file exclusive flock on every identity.
 
-    Walk the PID's open fds; an fd names the lock file when its stat() equals
+    Walk the PID's open fds once; an fd names a lock file when its stat() equals
     the path's lstat() (same device namespace, so exact on every filesystem).
     That fd's own fdinfo ``lock:`` lines are the kernel's record of locks held
     through that open file, so no cross-namespace device compare is needed.
     """
-    fd_dir = f"/proc/{pid}/fd"
-    with os.scandir(fd_dir) as entries:
+    pending = set(identities)
+    try:
+        entries = os.scandir(f"/proc/{pid}/fd")
+    except OSError:
+        return False
+    with entries:
         for count, entry in enumerate(entries):
+            if not pending:
+                break
             if count >= MAX_FDS:
                 return False
             try:
                 info = os.stat(entry.path)
-                if (info.st_dev, info.st_ino) != identity:
+                identity = (info.st_dev, info.st_ino)
+                if identity not in pending:
                     continue
                 with Path(f"/proc/{pid}/fdinfo/{entry.name}").open("rb") as stream:
                     raw = stream.read(MAX_LOCK_BYTES + 1)
@@ -78,8 +85,8 @@ def _holds_exclusive_lock(pid: int, identity: tuple[int, int]) -> bool:
                 line.split(b":", 1)[1].strip() for line in raw.splitlines()
                 if line.startswith(b"lock:"))
             if identity[1] in _owned_inodes(lines, pid):
-                return True
-    return False
+                pending.discard(identity)
+    return not pending
 
 
 def is_profile_core_owner(pid: int, started: float) -> bool:
@@ -96,7 +103,7 @@ def is_profile_core_owner(pid: int, started: float) -> bool:
         identities = {_lock_identity(profile), _lock_identity(core)}
         if len(identities) != 2:
             return False
-        if not all(_holds_exclusive_lock(pid, ident) for ident in identities):
+        if not _holds_exclusive_locks(pid, identities):
             return False
         birth = process_identity.start_time(pid)
         return (identities == {_lock_identity(profile), _lock_identity(core)}

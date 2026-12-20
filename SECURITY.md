@@ -15,8 +15,14 @@ documented in [docs/PORTAL_THREAT_MODEL.md](docs/PORTAL_THREAT_MODEL.md).
 
 In scope (please report):
 
-- Anything that makes SmoothCast reachable from **outside** the LAN (public
-  interfaces, port mapping, relays).
+- Any unintended exposure **outside** the LAN, including public bindings,
+  port mappings, relays or a bypass of LAN listener guards.
+- The owner-approved 2.9 [Federated Rooms](docs/FEDERATED_ROOMS.md) design
+  (#8442) allows only an explicitly enabled, independently qualified,
+  authenticated gateway on TCP 6666. Report authentication/authorization
+  bypass, credential disclosure, arbitrary forwarding, public access to
+  existing LAN services and unsafe NAT/firewall lifecycle. This policy
+  amendment does not enable the gateway. Existing local trust is unchanged.
 - Attacks by **web pages** in a LAN user's browser: CSRF, DNS rebinding,
   missing `Host`/`Origin` validation.
 - Serving files **outside** configured library and upload roots (path

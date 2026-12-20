@@ -393,6 +393,9 @@ body:has(#dashboard:not([hidden])) .invite{max-width:none}
 #magnetSettingsPanel .tracker-manager .tracker-row-actions button{min-height:28px;padding:2px 10px;font-size:.78rem}
 #magnetSettingsPanel .tracker-manager #magnetTrackerImport{min-height:0;height:56px;font-size:.84rem}
 #magnetSettingsPanel .tracker-manager .queue-actions button{min-height:32px;padding:4px 12px;font-size:.84rem}
+#magnetSettingsPanel fieldset.host-setting{display:block;min-width:0;margin:0;padding:0;border:0;border-top:1px solid var(--line)}
+#magnetSettingsPanel fieldset.host-setting>legend{float:left;width:100%;padding:6px 0 4px;font-size:.88rem;font-weight:650}
+#magnetSettingsPanel fieldset.host-setting>legend+*{clear:both}
 .tracker-manager details{min-width:0}
 .tracker-manager details>summary{cursor:pointer;padding:6px 0}
 #magnetManagedRows{max-height:320px;overflow:auto;overscroll-behavior:contain}
@@ -679,6 +682,12 @@ input[type="file"]::file-selector-button{font:inherit;font-weight:650;min-height
 #advancedPanel .preference-map>h4{font-size:.72rem;font-weight:750;letter-spacing:.08em;text-transform:uppercase;color:var(--dim);margin:0 0 var(--sc-space-sm)}
 #advancedPanel .preference-map li{font-size:.84rem}
 #advancedPanel .preference-map li span{font-size:.76rem;line-height:1.4}
+#advancedPanel .preference-map>p{margin:0 0 6px;font-size:.84rem;line-height:1.4;color:var(--muted)}
+#advancedPanel .preference-map :is(.queue-actions,p)>button{min-height:32px;padding:4px 12px;font-size:.84rem}
+#advancedPanel .preference-map form>input:not([type="checkbox"]){min-height:34px;padding:4px 10px;font-size:.84rem}
+#roomAccessPanel>ul,#hostReceiversPanel>ul{list-style:none;margin:0 0 6px;padding:0;display:block}
+#roomAccessPanel>ul>li,#hostReceiversPanel>ul>li{display:flex;align-items:center;justify-content:space-between;gap:var(--sc-space-md);min-height:40px;padding:4px 0;border-top:var(--hair)}
+#hostReceiversPanel>ul>li>button{flex:1;justify-content:flex-start;text-align:left;min-height:32px;padding:4px 12px;font-size:.84rem}
 /* The host has the real controls, so the read-only map of the same pages would only repeat them. */
 #advancedPanel .preference-catalog:has(#hostSettingsControls:not([hidden]))>section[aria-label$=" preferences"],
 #advancedPanel:has(#hostSettingsControls:not([hidden])) .preference-note{display:none}

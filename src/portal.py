@@ -2504,10 +2504,9 @@ class _Handler(BaseHTTPRequestHandler):
                     verified = getattr(provider, "_read_only_verified", None)
                     if callable(verified) and verified("curl", getattr(provider, "archive_curl", None)):
                         def live_identity(name, stopped, deadline):
-                            import external_identify
                             fetch = portal_external_identify._fetcher(provider, stopped, deadline)
-                            return external_identify.candidates(name, fetch, stopped, limit=50)
-                        lookup = find_lookup.with_live_fallback(lookup, live_identity, cancelled)
+                            return find_lookup.live_candidates(name, fetch, stopped, deadline)
+                        lookup = find_lookup.with_live_fallback(lookup, live_identity, cancelled, broad=True)
                     payload = link_acquisition.magnet_discovery_response(
                         discover, body.get("q"), body.get("kind"), lookup, cancelled)
                 else:

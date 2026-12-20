@@ -1095,10 +1095,14 @@ def test_superblock_dev_uses_mountinfo_when_stat_dev_is_anonymous(tmp_path):
     held = ipc_platform.acquire_lock(lock)
     try:
         ident = auth._lock_identity(lock)
-        assert auth._holds_exclusive_lock(os.getpid(), ident)
+        assert auth._holds_exclusive_locks(os.getpid(), {ident})
         # Same inode on a different (fake) device is not our file.
-        assert not auth._holds_exclusive_lock(os.getpid(), (ident[0] + 1, ident[1]))
-        assert not auth._holds_exclusive_lock(os.getpid(), (ident[0], ident[1] + 1))
+        assert not auth._holds_exclusive_locks(os.getpid(), {(ident[0] + 1, ident[1])})
+        assert not auth._holds_exclusive_locks(os.getpid(), {(ident[0], ident[1] + 1)})
+        # One held lock plus one not held: all-or-nothing, single pass.
+        assert not auth._holds_exclusive_locks(
+            os.getpid(), {ident, (ident[0], ident[1] + 1)})
+        assert auth._holds_exclusive_locks(os.getpid(), {ident})
     finally:
         ipc_platform.release_lock(held)
-    assert not auth._holds_exclusive_lock(os.getpid(), ident)
+    assert not auth._holds_exclusive_locks(os.getpid(), {ident})

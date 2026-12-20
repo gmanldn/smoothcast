@@ -155,3 +155,26 @@ def test_verified_container_duration_recover_hook_default_unchanged():
     assert la.verified_container_duration(
         m, lambda s, c: b"q" * c, recover=lambda *a: calls.append(a) or piece) is None
     assert calls == [(0, 100, hashlib.sha1(piece).digest())]
+
+
+def test_verified_container_duration_survives_a_raising_recover_hook():
+    from pathlib import Path
+    from src import link_acquisition as la
+    piece = b"z" * 100
+    m = la.TorrentMedia(b"", Path("a.mp4"), 0, 100, 0, 100, 100, hashlib.sha1(piece).digest())
+
+    def boom(*_args):
+        raise OSError("peer fetch failed")
+
+    assert la.verified_container_duration(m, lambda s, c: b"q" * c, recover=boom) is None
+
+
+def test_repeated_protocol_violations_quarantine_only_the_offender():
+    r = PieceRecovery(1024, 256, max_violations=3)
+    assert r.request("good", 0)
+    for _ in range(2):
+        assert r.receive("spam", 9, b"x") == "out-of-range"
+    assert "spam" not in r.quarantined
+    assert r.receive("spam", 1, b"x") == "unsolicited"
+    assert r.quarantined == {"spam"} and not r.request("spam", 2)
+    assert r.receive("good", 0, blk(GOOD, 0)) == "ok"

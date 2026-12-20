@@ -45,7 +45,7 @@ jobs:
           case "$TARGET" in ubuntu-24.04|ubuntu-26.04) ;; *) exit 1 ;; esac
           [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
           test "$GITHUB_SHA" = "$EXPECTED_SHA"
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Native build prerequisites
@@ -98,7 +98,7 @@ jobs:
           printf 'source=%s\nversion=%s\ntarget=%s-amd64\ninstall=pass\nheadless=pass\nrepair=pass\nremove=pass\n' "$GITHUB_SHA" "$version" "$TARGET" > dist/ubuntu-test/smoke.txt
           trap - EXIT
           rm -rf -- "$smoke"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: smoothcast-${{ inputs.target }}-amd64-test-${{ github.sha }}
           path: dist/ubuntu-test/

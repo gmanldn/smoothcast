@@ -82,6 +82,7 @@ class FakeReceiver:
         self.media: str | None = None
         self.state = "idle"
         self.duration = FAKE_DEFAULT_DURATION
+        self.delivered: float | None = None  # media seconds the endpoint has served; None = all
         self.volume = 1.0
         self.muted = False
         self._base = 0.0
@@ -91,8 +92,15 @@ class FakeReceiver:
         pos = self._base + ((now - self._since) * self.rate if self.state == "playing" else 0.0)
         return min(max(pos, 0.0), self.duration)
 
-    def load(self, media: str, start: float, duration: float, now: float) -> None:
+    def buffered_ahead(self, now: float) -> float:
+        """Contiguous playable seconds past the position: bounded by what was delivered."""
+        edge = self.duration if self.delivered is None else min(self.delivered, self.duration)
+        return max(edge - self.position(now), 0.0)
+
+    def load(self, media: str, start: float, duration: float, now: float,
+             delivered: float | None = None) -> None:
         self.calls.append("load")
+        self.delivered = delivered
         self.media, self.duration, self.state = media, duration, "playing"
         self._base, self._since = min(max(start, 0.0), duration), now
 
@@ -375,9 +383,20 @@ class Agent:
             raise proto.ProtocolError("bad_arguments", "options.duration must be positive.")
         return float(value)
 
-    def _play(self, s: Session, media: str, start: float, duration: float) -> None:
+    @staticmethod
+    def _delivered(options: dict | None) -> float | None:
+        value = (options or {}).get("delivered")
+        if value is None:
+            return None
+        if isinstance(value, bool) or not isinstance(value, (int, float)) \
+                or not 0 <= value <= 7 * 24 * 3600:
+            raise proto.ProtocolError("bad_arguments", "options.delivered must be non-negative.")
+        return float(value)
+
+    def _play(self, s: Session, media: str, start: float, duration: float,
+              delivered: float | None = None) -> None:
         s.generation += 1
-        s.fake.load(media, start, duration, self.clock())
+        s.fake.load(media, start, duration, self.clock(), delivered)
         s.state, s.ended_reason = "playing", None
         s.stream_url = f"fake://{s.fake.name}/g{s.generation}"
         self.emit("loaded", {"session": s.id, "generation": s.generation,
@@ -390,13 +409,15 @@ class Agent:
             others = [o for o in self.sessions.values() if o is not s and o.state != "ended"]
             if any(o.receiver == s.receiver for o in others) or len(others) >= MAX_LIVE_SESSIONS:
                 raise proto.ProtocolError("busy", "That receiver has a newer session.")
-        self._play(s, args["media"], args.get("start", 0.0), self._duration(args.get("options")))
+        options = args.get("options")
+        self._play(s, args["media"], args.get("start", 0.0), self._duration(options),
+                   self._delivered(options))
         s.item_id = None
         return {"generation": s.generation, "stream_url": s.stream_url}
 
     def _cmd_restart_at(self, args: dict) -> dict:  # watchdog/track change: allowed while draining
         s = self._live(args)
-        self._play(s, s.fake.media or "", args["position"], s.fake.duration)
+        self._play(s, s.fake.media or "", args["position"], s.fake.duration, s.fake.delivered)
         return {"generation": s.generation, "stream_url": s.stream_url}
 
     def _cmd_pause(self, args: dict) -> dict:
@@ -490,7 +511,7 @@ class Agent:
         # The agent's sessions do not depend on the daemon or a mesh peer, so it is ready
         # for their bounce; it is never ready to bounce itself while a cast is live.
         ready = not (handoff["service"] == AGENT_SERVICE and live)
-        buffered = min((s.fake.duration - s.fake.position(now) for s in live), default=0.0)
+        buffered = min((s.fake.buffered_ahead(now) for s in live), default=0.0)
         return {"handoff": handoff, "ready": ready, "sampled_at": now,
                 "expires_at": now + READY_TTL_S, "buffered_s": max(buffered, 0.0)}
 
