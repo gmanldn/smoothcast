@@ -195,6 +195,7 @@ def test_live_catalogue_timeout_keeps_completed_categories_and_fences_late_resul
     try:
         rows = find_lookup.live_candidates("Example", None, lambda: False, time.monotonic() + 6)
         assert [row["kind"] for row in rows] == ["show", "music", "book"]
+        assert rows.coverage["film"] == "unavailable"
     finally:
         release.set()
         runtime.shutdown(budget=5)
@@ -211,3 +212,103 @@ def test_cancelled_live_metadata_does_not_submit_catalogue_work(monkeypatch):
 
     assert find_lookup.live_candidates("Example", no_fetch, lambda: True,
                                        time.monotonic() + 1) == []
+
+
+def test_metadata_coverage_distinguishes_empty_failed_and_partial_catalogues(monkeypatch):
+    import time
+    from urllib.parse import parse_qs, urlsplit
+
+    import find_lookup
+    import task_runtime
+
+    runtime = task_runtime.Runtime()
+    monkeypatch.setattr(task_runtime, "shared", lambda: runtime)
+
+    def fetch(url):
+        params = parse_qs(urlsplit(url).query)
+        media = params.get("media", ["tv"])[0]
+        if media == "tv":
+            return []  # successful empty response
+        if media == "music":
+            raise OSError("provider unavailable")
+        if media == "ebook":
+            return {"error": "invalid reply"}
+        if params.get("country") == ["GB"]:
+            raise OSError("second storefront unavailable")
+        return {"results": [{"kind": "feature-movie", "trackName": "Example Finale",
+                              "trackId": 1, "releaseDate": "2012-01-01"}]}
+
+    try:
+        rows = find_lookup.live_candidates("Example", fetch, lambda: False,
+                                           time.monotonic() + 6)
+        assert [row["title"] for row in rows] == ["Example Finale"]
+        assert rows.coverage == {"film": "partial", "show": "searched",
+                                 "music": "unavailable", "book": "unavailable"}
+    finally:
+        runtime.shutdown()
+
+
+def test_metadata_coverage_survives_cache_fallback_and_acquisition_outage():
+    from find_lookup import MetadataMatches, with_live_fallback
+
+    cached = lookup_for(SHOW)
+    lookup = with_live_fallback(cached, None, lambda: False, broad=True)
+    payload = la.magnet_search_response([], "Black Books", lookup=lookup)
+    assert payload["works"][0]["title"] == "Black Books"
+    assert set(payload["metadata_coverage"].values()) == {"not_searched"}
+
+    coverage = {"film": "searched", "show": "searched", "music": "unavailable",
+                "book": "partial"}
+
+    def live(*args):
+        return MetadataMatches([], coverage)
+
+    def search():
+        raise la.LinkError(503, "fixture outage")
+
+    lookup = with_live_fallback(None, live, lambda: False, broad=True)
+    payload = la.magnet_discovery_response(search, "Example", None, lookup, lambda: False)
+    assert payload["results"] == []
+    assert payload["metadata_coverage"] == coverage
+    assert payload["discovery_error"]
+    assert "works" not in payload
+
+
+def test_metadata_coverage_does_not_leak_between_requests():
+    from find_lookup import MetadataMatches, with_live_fallback
+
+    def live(name, stopped, deadline):
+        return MetadataMatches([], {"film": "searched" if name == "One" else "unavailable"})
+
+    lookup = with_live_fallback(None, live, lambda: False, broad=True)
+    first, second = lookup("One"), lookup("Two")
+    assert first.coverage["film"] == "searched"
+    assert second.coverage["film"] == "unavailable"
+    first.coverage["book"] = "searched"
+    assert second.coverage["book"] == "not_searched"
+
+
+def test_metadata_coverage_browser_note_only_warns_for_unchecked_categories():
+    import shutil
+    import subprocess
+    import pytest
+    from portal_page_js import JS
+
+    if not shutil.which("node"):
+        pytest.skip("node is not installed")
+    start = JS.index("  function coverageNote(response){")
+    end = JS.index("  // #8070:", start)
+    scenario = r"""
+const assert=require("node:assert/strict");
+assert.equal(coverageNote({}),"");
+assert.equal(coverageNote({metadata_coverage:{film:"searched",show:"searched",
+  music:"searched",book:"searched"}}),"");
+const note=coverageNote({metadata_coverage:{film:"searched",show:"partial",
+  music:"unavailable",book:"not_searched"},unavailable_sources:["archive"]});
+assert.ok(note.includes("Live metadata not checked: Music, Books"));
+assert.ok(note.includes("Partial live metadata: TV"));
+assert.ok(note.includes("Internet Archive unavailable"));
+assert.ok(!note.includes("Movies"));
+"""
+    subprocess.run(["node", "-"], input=JS[start:end]+scenario, text=True,
+                   check=True, timeout=10)
