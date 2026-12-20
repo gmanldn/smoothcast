@@ -14,6 +14,7 @@ from pathlib import Path
 import re
 import stat
 import subprocess
+import tempfile
 import media_tools
 import store
 
@@ -148,6 +149,7 @@ def normalize_uploaded_sidecar(data: bytes, suffix: str) -> bytes:
         body = re.sub(r"<[^<>\n]*>|\{[^{}\n]*\}", "", body)
         if (not body.strip() or "-->" in body or "<" in body or ">" in body
                 or "{" in body or "}" in body
+                or any(not line.strip() for line in body.split("\n"))
                 or any((ord(ch) < 32 and ch not in "\t\n") or 127 <= ord(ch) <= 159 for ch in body)):
             raise SubtitleEncodingError("Subtitle cue contains unsupported markup")
         if len(output) >= MAX_UPLOAD_CUES:
@@ -157,6 +159,37 @@ def normalize_uploaded_sidecar(data: bytes, suffix: str) -> bytes:
     if not output or len(result) > MAX_UPLOAD_BYTES:
         raise SubtitleEncodingError("Normalised subtitle upload is empty or too large")
     return result
+
+
+def stage_uploaded_sidecar(data: bytes, suffix: str, directory: Path) -> Path:
+    """Create a private, uniquely named canonical SRT in an owner-managed directory.
+
+    The caller must supply an existing private directory, never a client path,
+    and own its lifetime through restart, replacement, failure and teardown.
+    Validation precedes file creation. No client filename is used.
+    """
+    normalized = normalize_uploaded_sidecar(data, suffix)
+    directory = Path(directory)
+    path = None
+    try:
+        info = directory.lstat()
+        if not stat.S_ISDIR(info.st_mode) or (
+                os.name != "nt" and stat.S_IMODE(info.st_mode) & 0o077):
+            raise SubtitleEncodingError("Subtitle upload storage is not private")
+        with tempfile.NamedTemporaryFile(mode="wb", prefix="caption-", suffix=".srt",
+                                         dir=directory, delete=False) as handle:
+            path = Path(handle.name)
+            handle.write(normalized)
+            handle.flush()
+            os.fsync(handle.fileno())
+        return path
+    except OSError as exc:
+        if path is not None:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass
+        raise SubtitleEncodingError("Could not stage subtitle upload") from exc
 
 
 def _read_regular(source: Path, limit: int) -> bytes:
