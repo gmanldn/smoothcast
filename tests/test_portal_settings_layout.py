@@ -90,14 +90,14 @@ def test_room_access_and_receivers_lists_are_compact_hairline_rows():
     css = portal_page_css.CSS
     assert "#roomAccessPanel>ul,#hostReceiversPanel>ul{list-style:none;margin:0 0 6px;padding:0" in css
     assert "#roomAccessPanel>ul>li,#hostReceiversPanel>ul>li{display:flex;align-items:center" in css
-    assert "min-height:40px;padding:4px 0;border-top:var(--hair)}" in css
+    assert "min-height:40px;padding:var(--sc-space-xs) 0;border-top:var(--hair)}" in css
 
 
 def test_my_trackers_rows_and_magnet_fieldset_are_compact():
     import portal_page_css
 
     css = portal_page_css.CSS
-    assert "#magnetSettingsPanel .tracker-manager .tracker-row{padding:2px 8px" in css
+    assert "#magnetSettingsPanel .tracker-manager .tracker-row{padding:2px var(--sc-space-sm)" in css
     assert "#magnetSettingsPanel .tracker-manager #magnetTrackerImport{min-height:0;height:56px" in css
     assert "#magnetSettingsPanel fieldset.host-setting{display:block;min-width:0;margin:0;padding:0;border:0" in css
     assert "#magnetSettingsPanel fieldset.host-setting>legend{float:left;width:100%" in css
@@ -107,5 +107,5 @@ def test_my_trackers_rows_and_add_area_are_compact():
     import portal_page_css
 
     css = portal_page_css.CSS
-    assert "#magnetSettingsPanel .tracker-manager .tracker-row{padding:2px 8px" in css
+    assert "#magnetSettingsPanel .tracker-manager .tracker-row{padding:2px var(--sc-space-sm)" in css
     assert "#magnetSettingsPanel .tracker-manager #magnetTrackerImport{min-height:0;height:56px" in css

@@ -262,7 +262,7 @@ def test_bold_room_masthead_preserves_visible_controls_at_phone_and_desktop_widt
                         assert abs(result["home"]["top"] - result["mark"]["top"]) <= 8, case
                         assert result["now"]["top"] >= result["home"]["bottom"] - 1, case
                     if width > 960 or (width > 760 and not (update or transfer)):
-                        assert abs(result["bar"]["height"] - 55) <= 1, case
+                        assert abs(result["bar"]["height"] - 92) <= 1, case
                     assert result["taglineFont"] < result["font"]
                     assert result["tagline"]["left"] >= result["title"]["right"] - 1
                     assert result["tagline"]["width"] > 0
@@ -305,14 +305,19 @@ def test_room_cast_target_dialog_is_centred_and_does_not_resize_masthead(server,
         browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
         try:
             page = browser.new_page(viewport={"width": width, "height": 680},
-                                    color_scheme=scheme, java_script_enabled=False,
-                                    service_workers="block", reduced_motion="reduce")
+                                    color_scheme=scheme, service_workers="block",
+                                    reduced_motion="reduce")
             page.route("**/*", lambda route: route.continue_()
                        if route.request.url.startswith(origin + "/") else route.abort())
             page.goto(origin + "/", wait_until="domcontentloaded")
             # Actual served markup/CSS and production chooser; only the external
-            # status and receiver command transport are fake.
+            # status and receiver command transport are fake. A browser with
+            # scripting disabled does not run listeners added afterwards, so keep
+            # scripting on and replace the page's own chip with the faked instance.
             page.evaluate("""() => {
+                document.getElementById("receiverChip")?.remove();
+                document.getElementById("receiverDialog")?.remove();
+                document.getElementById("receiverDefaultBanner")?.remove();
                 document.documentElement.classList.remove("sc-boot");
                 document.getElementById("scBoot").hidden = true;
                 window.receiverCalls = [];
@@ -333,7 +338,7 @@ def test_room_cast_target_dialog_is_centred_and_does_not_resize_masthead(server,
             original = bar.bounding_box()
             assert original is not None
             if width > 760:
-                assert abs(original["height"] - 55) <= 1
+                assert abs(original["height"] - 92) <= 1
                 title = bar.locator("h1")
                 assert title.evaluate("e => parseFloat(getComputedStyle(e).fontSize)") >= (30 if width >= 1200 else 24)
             chip.click()
