@@ -1144,6 +1144,7 @@ files = [
     "src/peer_protocol.py",
     "src/pid_probe.py",
     "src/pip_support.py",
+    "src/playback_state.py",
     "src/playback_status_state.py",
     "src/playlist_control.py",
     "src/portal_accents.py",

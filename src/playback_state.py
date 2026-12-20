@@ -6,6 +6,7 @@ import random
 import re
 from dataclasses import dataclass
 from collections.abc import Callable
+from typing import Any, cast
 
 from external_identity import (
     _external_title as _external_title,
@@ -85,7 +86,7 @@ def shuffle_order(queue: list[str], seed: int) -> list[str]:
     return items
 
 
-def frame_step_delta(fps: object) -> float:
+def frame_step_delta(fps: Any) -> float:
     """Seconds for one source frame, or 1.0 s when the frame rate is unknown.
 
     Uses the average frame duration (1/fps), which is the documented
@@ -107,7 +108,7 @@ def sleep_deadline(now: float, minutes: int) -> float:
     return now + minutes * 60 if minutes > 0 else 0.0
 
 
-def timer_expired(deadline: object, now: float) -> bool:
+def timer_expired(deadline: Any, now: float) -> bool:
     """Treat invalid config values and disabled timers as unarmed."""
     try:
         value = float(deadline)
@@ -196,7 +197,7 @@ def url_cast_matches(info: dict | None, saved_url: str) -> bool:
     return str(info.get("content_id") or "").strip() == str(saved_url).strip()
 
 
-def start_offset(requested: float | None, saved: object = None) -> float:
+def start_offset(requested: float | None, saved: Any = None) -> float:
     """Resolve source timeline start without confusing explicit 0 with resume.
 
     None requests a remembered resume position; any explicit number, including
@@ -250,8 +251,8 @@ def _hint_quantity(info: dict, meta: dict, field: str, maximum: float) -> float 
     carry only one; booleans and non-finite or out-of-range values are refused.
     """
     for value in (info.get(field), meta.get(field)):
-        if type(value) in (int, float) and 0 < value <= maximum:
-            return float(value)
+        if type(value) in (int, float) and 0 < cast(float, value) <= maximum:
+            return float(cast(float, value))
     return None
 
 
@@ -327,7 +328,7 @@ def external_display_duration(info: dict | None, metadata: ExternalDuration | No
     if total and (position is None or position <= total):
         return total, "estimate"
     if str(info.get("stream_type") or "").upper() != "LIVE":
-        total = _EXTERNAL_FILM_RUNTIME_SECONDS.get(query)
+        total = _EXTERNAL_FILM_RUNTIME_SECONDS.get(query) if query is not None else None
         if total and (position is None or position <= total):
             return total, "estimate"
     # LIVE is a weak transport hint: a finite identity may still resolve.
@@ -403,7 +404,7 @@ def external_display_clock(info: dict | None, state: str,
     position = _display_seconds(info.get("current_time")) if isinstance(info, dict) else None
     if position is not None:
         raw_rate = info.get("playback_rate") if isinstance(info, dict) else None
-        rate = float(raw_rate) if type(raw_rate) in (int, float) and 0.05 <= raw_rate <= 4 else 1.0
+        rate = float(cast(float, raw_rate)) if type(raw_rate) in (int, float) and 0.05 <= cast(float, raw_rate) <= 4 else 1.0
         tracker.start(min(position, total) if total else position, total,
                       playing=state == "PLAYING", rate=rate)
     else:
