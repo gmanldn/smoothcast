@@ -136,3 +136,14 @@ def test_cancelled_request_never_resolves_dns(monkeypatch):
                         lambda *a: pytest.fail("cancelled request performed DNS"))
     with pytest.raises(TimeoutError):
         transport.fetch_json(APPLE, lambda: True, time.monotonic() + 10)
+
+
+def test_find_ebook_endpoint_is_narrow_and_read_only():
+    params = {"term": "Example", "media": "ebook", "entity": "ebook",
+              "limit": 50, "country": "GB"}
+    base = "https://itunes.apple.com/search?"
+    assert transport.endpoint(base + urlencode(params))[0] == "itunes.apple.com"
+    for patch in ({"entity": "song"}, {"media": "music"}, {"limit": 51},
+                  {"country": "XX"}, {"term": "https://private"}, {"callback": "x"}):
+        with pytest.raises(ValueError):
+            transport.endpoint(base + urlencode({**params, **patch}))

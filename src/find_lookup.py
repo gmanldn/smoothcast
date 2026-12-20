@@ -6,12 +6,15 @@ a missing cache or any cache fault returns ``[]`` (unknown) and never raises.
 """
 from __future__ import annotations
 
+from concurrent.futures import wait
 import threading
 import time
 
 import external_identify
+import task_runtime
 
 LIMIT = 50
+LIVE_LIMIT = 80
 
 
 def cache_lookup(get_path, *, factory=None):
@@ -32,7 +35,7 @@ def cache_lookup(get_path, *, factory=None):
                     state["path"], state["cache"] = path, make(path)
                 cache = state["cache"]
             records = cache.search(name, limit=LIMIT)
-            return [{key: r.get(key) for key in ("kind", "title", "year", "runtime", "artist")}
+            return [{key: r.get(key) for key in ("kind", "title", "year", "runtime", "artist", "author")}
                     for r in records if isinstance(r, dict)]
         except Exception:  # noqa: BLE001 - a bad cache must only mean "unknown"
             return []
@@ -80,10 +83,67 @@ def with_live_fallback(cached, live, cancelled, *, broad=False):
             if cancelled():
                 return []
             if isinstance(found, list) and not stopped():
-                return [*found[:LIMIT], *retained] if broad else found
+                return [*found[:LIVE_LIMIT], *retained][:100] if broad else found
             return retained if broad else []
         except (OSError, ValueError, TypeError, KeyError, TimeoutError):
             return retained if broad and not cancelled() else []
         finally:
             _LIVE_SLOTS.release()
     return lookup
+
+
+_FIND_KINDS = ("film", "show", "music", "book")
+# Bound queued plus running work, including after a caller's deadline. A
+# stalled DNS or provider must not create an unbounded backlog.
+_KIND_SLOTS = {kind: threading.BoundedSemaphore(2) for kind in _FIND_KINDS}
+
+
+def live_candidates(name, fetch, cancelled, deadline):
+    """Fan out independent metadata lanes; only publish completed observations."""
+    runtime = task_runtime.shared()
+    scope = runtime.scope(deadline=max(0.0, deadline - time.monotonic()))
+    futures = {}
+
+    def submit(kind):
+        slot = _KIND_SLOTS[kind]
+        if cancelled() or scope.cancelled or not slot.acquire(blocking=False):
+            return None
+
+        def work(worker_scope):
+            def stopped():
+                return worker_scope.cancelled or cancelled()
+
+            if stopped():
+                return []
+            return external_identify.find_title_candidates(name, kind, fetch, stopped)
+
+        future = None
+        try:
+            future = runtime.submit("find_metadata", scope, work)
+            if future is not None:
+                future.add_done_callback(lambda _: slot.release())
+            return future
+        finally:
+            if future is None:
+                slot.release()
+
+    try:
+        for kind in _FIND_KINDS:
+            future = submit(kind)
+            if future is not None:
+                futures[kind] = future
+        # Reserve a small return margin within the caller's absolute budget.
+        done, _ = wait(futures.values(), timeout=max(0.0, deadline - time.monotonic() - 0.1))
+        if cancelled():
+            return []
+        rows = []
+        for kind in _FIND_KINDS:
+            future = futures.get(kind)
+            if future is None or future not in done or future.cancelled():
+                continue
+            found = future.result()
+            if isinstance(found, list):
+                rows.extend(found[:20])
+        return rows
+    finally:
+        scope.cancel()
