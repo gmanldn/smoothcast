@@ -61,7 +61,12 @@ def test_room_glow_token_is_green_and_served(scheme):
     assert "--room-glow" in dt.css()
 
 
-def test_entry_blue_is_logo_derived_and_readable():
+def test_entry_green_is_softer_but_still_green_and_readable():
+    """Stable historical test ID; owner-approved #8595 replaces green with blue.
+
+    Preserve the readability and cross-scheme contract; pin the new identity.
+    """
+    assert (dt.DARK["entry_fill"], dt.DARK["entry_fill_end"]) == ("#24E3ED", "#50ADFF")
     for scheme in dt.SCHEMES.values():
         for fill in (scheme["entry_fill"], scheme["entry_fill_end"]):
             r, g, b = (int(fill[i:i + 2], 16) for i in (1, 3, 5))
@@ -70,7 +75,10 @@ def test_entry_blue_is_logo_derived_and_readable():
     assert dt.LIGHT["entry_fill"] == dt.DARK["entry_fill"]
 
 
-def test_entry_action_background_is_opaque_diagonal_sweep():
+def test_entry_action_background_is_soft_and_translucent():
+    """Stable historical test ID; #8595 explicitly replaces translucency."""
+    assert "color-mix(in srgb,var(--entry-fill) 74%,transparent)" not in finish.CSS
+    assert "color-mix(in srgb,var(--entry-fill-end) 74%,transparent)" not in finish.CSS
     assert "linear-gradient(135deg,var(--entry-fill),var(--entry-fill-end))" in finish.CSS
     assert "background:var(--entry-fill);box-shadow:none" in finish.CSS
     assert "var(--button-disabled)" in finish.CSS
@@ -110,7 +118,8 @@ window.scUpdateSnapshot=null;assert.equal(updateRolloverExpected(),false);
 
 
 @pytest.mark.parametrize("scheme", ["dark", "light"])
-def test_signature_sweep_text_stays_legible_at_every_gradient_sample(scheme):
+def test_soft_green_composited_text_stays_legible(scheme):
+    """Stable historical test ID; sample the new opaque gradient at 101 points."""
     colors = dt.SCHEMES[scheme]
     for fraction in range(101):
         composite = "#" + "".join(
