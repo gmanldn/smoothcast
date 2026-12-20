@@ -475,6 +475,7 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
     def _restart_at(self, session, target: float, *, speed_override: float | None = None,
                     audio_track_override: int | None = None,
                     embedded_subtitle_override: int | None = None,
+                    uploaded_subtitle: tuple[bytes, str] | None = None,
                     resume_after_pause: bool = False,
                     feedback_label: str | None = None) -> None:
         if getattr(self, "external", False):
@@ -483,6 +484,10 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
             return
         if session.mode == "dlna":
             self.busy = False
+            if uploaded_subtitle is not None:
+                self.toast("This receiver does not support uploaded subtitles", error=True)
+                self._refresh_controls()
+                return
             self._cast_path(pathlib.Path(session.state.file), target)
             return
         restart_token = object()
@@ -539,14 +544,36 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
                       (self.device_state == "PAUSED" or
                        (self.tracker.known and not self.tracker.playing)))
 
+        import subtitle_encoding
+        sidecars = getattr(session, "uploaded_sidecars", None)
+        if not isinstance(sidecars, subtitle_encoding.CastSidecars):
+            sidecars = None
+
         def work():
+            if not restart_is_current():
+                return None
+            if uploaded_subtitle is None:
+                return restart_work(None)
+            if sidecars is None or embedded_subtitle_override is not None or state is None:
+                raise streamer.StreamError("Uploaded subtitles require an active cast and one selection")
+            pending = sidecars.stage(*uploaded_subtitle)
+            try:
+                return restart_work(pending)
+            finally:
+                sidecars.discard_pending(pending)
+
+        def restart_work(pending):
             nonlocal media
             if not restart_is_current():
                 return None
             if media is None:
                 media = streamer.ffprobe(file_path)
             captions = subtitle_restart.validate_restart(
-                state, media, delay, embedded_subtitle_override)
+                state, media, delay, embedded_subtitle_override,
+                **({"uploaded_override": pending} if pending is not None else {}))
+            retained = captions.external if sidecars is not None and sidecars.owns(captions.external) else None
+            if retained is not None:
+                subtitle_encoding.validate_staged_upload(retained)
             streamer.require_compatible_ffmpeg()
             enhancement_filters: tuple[str, ...] = ()
             if enhancement != "off":
@@ -560,8 +587,11 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
                 enhancement_filters = plan.filters
             if not restart_is_current():
                 return None
-            session.stop(device, send_stop=False)
+            session.stop(device, send_stop=False,
+                         **({"preserve_uploaded_subtitle": retained} if retained is not None else {}))
             if not restart_is_current():
+                if retained is not None:
+                    sidecars.discard_active(retained)
                 return None
             try:
                 session.start_transcode(
