@@ -15,6 +15,7 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+import media_probe_runner
 import streamer
 import screenshot
 import dlna
@@ -31,7 +32,7 @@ class StreamSelectionTests(unittest.TestCase):
                 [], 0, json.dumps({"format": {"duration": "12"},
                                    "streams": streams}), "",
             )
-            with mock.patch.object(streamer.subprocess, "run", return_value=result):
+            with mock.patch.object(media_probe_runner, "_ffprobe_cancellable", return_value=result):
                 return streamer.ffprobe(path)
 
     def test_attached_cover_before_motion_video_is_skipped(self):

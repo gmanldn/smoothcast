@@ -556,6 +556,14 @@ Codes are never translated. See [UX copy](UX_COPY.md) for the voice.
   1. No action is needed.
   2. Use Copy diagnostics if it keeps happening.
 
+<a id="errors-media-probe-limit"></a>
+## `media.probe_limit`
+
+- Severity: warning; retryable: no
+- Message: This file reports more media information than SmoothCast can safely read. Choose a different file.
+- Try:
+  1. Choose a different file.
+
 <a id="errors-media-probe-failed"></a>
 ## `media.probe_failed`
 

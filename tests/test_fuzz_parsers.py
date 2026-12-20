@@ -23,6 +23,7 @@ from hypothesis import HealthCheck, given, settings, strategies as st  # noqa: E
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 import dlna  # noqa: E402
+import media_probe_runner  # noqa: E402
 import playlist_control  # noqa: E402
 import streamer  # noqa: E402
 import subtitle_encoding  # noqa: E402
@@ -177,7 +178,7 @@ class FfprobeFuzz(unittest.TestCase):
         completed = subprocess.CompletedProcess(
             ["ffprobe"], 0, stdout=payload if isinstance(payload, str) else json.dumps(payload),
             stderr="")
-        with mock.patch.object(streamer.subprocess, "run", return_value=completed):
+        with mock.patch.object(media_probe_runner, "_ffprobe_cancellable", return_value=completed):
             return streamer.ffprobe(Path("/nonexistent/film.mkv"))
 
     @FUZZ
