@@ -24,7 +24,7 @@ from portal_upload_activity import room_queue_receipts, room_transfers, upload_s
 from queue_metadata import portal_queue_id
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "setup"))
-import update_handoff as handoff  # noqa: E402
+import update_handoff as handoff
 
 
 def _intent(sequence, kind=ci.CAST_NOW, target="tv", session="new"):
