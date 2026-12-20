@@ -370,7 +370,7 @@ CSS += r"""
   padding:var(--sc-space-sm) var(--sc-space-md);text-align:center;text-decoration:none;
   background:linear-gradient(135deg,var(--entry-fill),var(--entry-fill-end));
   color:var(--entry-text);border:2px solid var(--entry-outline);
-  border-radius:12px;font-weight:750;font-size:.85rem;line-height:1.15;
+  border-radius:var(--sc-radius-button);font-weight:750;font-size:.85rem;line-height:1.15;
   box-shadow:0 0 0 1px color-mix(in srgb,var(--button-glow) 22%,transparent),
              0 0 10px color-mix(in srgb,var(--button-glow) 28%,transparent);
   cursor:pointer;transition:filter 160ms ease,transform 160ms ease,box-shadow 160ms ease;
