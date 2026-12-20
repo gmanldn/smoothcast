@@ -28,7 +28,7 @@ CSS = r"""
 #queuePanel #queue>.queue-item[data-queue-id]:not(.pinned)>.queue-actions{
   max-width:none;min-width:0;padding:0;gap:var(--sc-space-xs);flex-wrap:wrap;justify-content:flex-start;
 }
-#dashboard #queuePanel #queue>[data-queue-id]:not(.pinned) .queue-actions>[data-entry-action]{
+#dashboard #queuePanel #queue>[data-queue-id]:not(.pinned) .queue-actions>[data-queue-action]{
   box-sizing:border-box;min-width:44px;min-height:44px;padding:var(--sc-space-xs) var(--sc-space-xs);
   margin:0;white-space:normal;overflow-wrap:anywhere;
 }
@@ -49,7 +49,7 @@ CSS = r"""
   #queuePanel #queue>.queue-item[data-queue-id]:not(.pinned)>.queue-actions{
     flex-wrap:nowrap;justify-content:flex-end;
   }
-  #dashboard #queuePanel #queue>[data-queue-id]:not(.pinned) .queue-actions>[data-entry-action]{
+  #dashboard #queuePanel #queue>[data-queue-id]:not(.pinned) .queue-actions>[data-queue-action]{
     white-space:nowrap;
   }
 }
@@ -109,4 +109,14 @@ CSS += r"""
 CSS += r"""
 #queuePanel #queue .queue-watch-links{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sc-space-xs);min-width:0;overflow:hidden}
 #queuePanel #queue .queue-watch-link{min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere}
+"""
+
+# Keep semantic actions independent of the primary paint; row layout is action-based.
+CSS += r"""
+#dashboard #queuePanel #queue>[data-queue-id]:not(.pinned) .queue-actions>[data-queue-action]:not([data-entry-action]){
+  border-radius:var(--sc-radius-button,var(--sc-radius-sm));
+}
+#dashboard #queuePanel #queue>[data-queue-id]:not(.pinned) .queue-actions>button[data-queue-action="remove"]:not(:disabled){
+  background:var(--card);color:var(--danger);border:1px solid var(--danger);
+}
 """
