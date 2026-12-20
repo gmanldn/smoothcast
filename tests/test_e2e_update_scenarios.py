@@ -6,6 +6,7 @@ Refs #3003, #2985, #3002.
 """
 from __future__ import annotations
 
+import json
 import os
 import socket
 import sys
@@ -17,14 +18,14 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import e2e_update_harness as h
-from e2e_update_harness import FakeRelease, make_history
+import e2e_update_harness as h  # noqa: E402
+from e2e_update_harness import Killed, FakeRelease, make_history  # noqa: E402
 
-import auto_update
-import installed_update
-import managed_activation
-import managed_fetch
-import managed_generations
+import auto_update  # noqa: E402
+import installed_update  # noqa: E402
+import managed_activation  # noqa: E402
+import managed_fetch  # noqa: E402
+import managed_generations  # noqa: E402
 
 
 def _no_git(*_args, **_kwargs):
@@ -90,6 +91,10 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
     monkeypatch.delenv("SMOOTHCAST_LATEST_DEVELOP_TIP", raising=False)
+    # process-wide caches would let one scenario's proofs and answers short-cut another's
+    monkeypatch.setattr(auto_update, "_FORWARD_PROVEN", set())
+    monkeypatch.setattr(auto_update, "_activation_refused", {})
+    monkeypatch.setattr(managed_fetch, "_CACHE", type(managed_fetch._CACHE)())
 
     def blocked(*_a, **_k):
         raise AssertionError("real network use in a hermetic update test")
@@ -134,6 +139,11 @@ def test_oversized_tip_answer_is_refused(world):
     assert any("could not resolve develop" in m for m in world.logs)
 
 
+def test_oversized_history_page_means_not_provably_forward(world):
+    world.web.fail("/commits?sha=", "oversize")
+    assert world.cycle() == "wait"
+    assert world.applied == []
+    assert max(world.web.sizes) < 4 * managed_fetch.MAX_PAGE_JSON     # the fake served it; the reader capped it
 
 
 @pytest.mark.parametrize("kind", ["garbage", "wrong_commit"])
@@ -156,7 +166,7 @@ def test_offline_or_throttled_then_recovers(world, kind):
     assert world.cycle() == "start"                       # next cycle simply works
 
 
-@pytest.mark.parametrize("kind", ["503", "429", "timeout", "truncate", "corrupt"])
+@pytest.mark.parametrize("kind", ["503", "429", "timeout", "reset", "truncate", "corrupt"])
 def test_failed_archive_download_keeps_build_and_leaks_nothing(world, kind):
     world.web.fail("tar.gz/", kind, after=2000)
     assert world.cycle() == "none"
@@ -267,6 +277,22 @@ def test_stale_flat_updater_delegates_to_the_active_generation(world, monkeypatc
 
 # ---- kill during staging ------------------------------------------------------------------------------------
 
+def test_kill_during_download_leaves_only_aged_scratch_and_next_cycle_succeeds(world, monkeypatch):
+    world.web.fail("tar.gz/", "reset", after=1500, exc=Killed("SIGKILL"), times=1)
+    # a SIGKILL runs no finally blocks: emulate it by making the cleanup a no-op
+    monkeypatch.setattr(managed_fetch, "shutil", types.SimpleNamespace(rmtree=lambda *a, **k: None))
+    with pytest.raises(Killed):
+        world.cycle()
+    monkeypatch.undo()
+    monkeypatch.setattr(managed_fetch, "default_open", world.web)
+    monkeypatch.setattr(auto_update, "stage_candidate", world._no_clone)
+    assert [d for d in world.stage_dirs() if d.startswith(".fetch-")]      # the orphan a kill leaves
+    assert world.tip[:12] not in world.stage_dirs()                         # never a half stage under its name
+    assert world.active()["current"] == world.running
+    assert world.cycle() == "start"                                         # retry is clean
+    managed_fetch.verify_stage(world.stage_root / world.tip[:12], world.tip)
+    auto_update.prune(world.stage_root, now=time.time() + 2 * auto_update.ORPHAN_SCRATCH_AGE_S)
+    assert [d for d in world.stage_dirs() if d.startswith(".")] == []       # orphan scratch is reaped
 
 
 def test_half_written_stage_is_never_reused(world):
@@ -292,8 +318,43 @@ def _activation_steps(world, new) -> list[str]:
     return seen
 
 
+def test_activation_hook_steps_are_the_known_set(world):
+    new = _staged_world(world)
+    assert len(_activation_steps(world, new)) == 15      # update STEPS when activation gains a step
 
 
+@pytest.mark.parametrize("index", range(15))
+def test_kill_at_every_activation_step_recovers_to_the_previous_generation(world, index):
+    new = _staged_world(world)
+    seen = 0
+
+    def hook(_name):
+        nonlocal seen
+        seen += 1
+        if seen == index + 1:
+            raise Killed(f"step {index}")
+
+    with pytest.raises(Killed):
+        managed_activation.activate(world.root, new, probe=lambda _r: True, runtime=world.runtime,
+                                    hook=hook)
+    # a concurrent launcher must not steal the half-finished transaction inside its lease
+    during = managed_activation.recover(world.root)
+    # a kill before the new journal lands leaves the previous (terminal) transaction visible
+    assert during in {"busy", "idle", "awaiting_launch"} | managed_activation.TERMINAL
+    later = time.time() + managed_activation.DEFAULT_ACK_SECONDS + 60
+    managed_activation.recover(world.root, clock=lambda: later)
+    active = world.active()
+    assert active["current"] == world.running            # never acknowledged -> previous build stays
+    managed_activation.verify_release(world.root, world.running)
+    managed_activation.verify_release(world.root, new)   # the staged generation itself is intact
+    assert managed_activation.pending_transaction(world.root) is None
+    lease = world.root / managed_activation.LEASE      # an expired lease may linger; it must never be live
+    assert not lease.exists() or json.loads(lease.read_text())["expires"] <= later
+    # and the update can simply be retried
+    txn = managed_activation.activate(world.root, new, probe=lambda _r: True, runtime=world.runtime,
+                                      clock=lambda: later)
+    managed_activation.acknowledge(world.root, txn, new, clock=lambda: later)
+    assert world.active()["current"] == new
 
 
 def test_failed_probe_leaves_the_active_reference_untouched(world):
@@ -446,8 +507,7 @@ def test_concurrent_activations_are_serialised_by_the_lease(world):
             result["txn"] = managed_activation.activate(world.root, first, probe=slow_probe,
                                                         runtime=world.runtime)
         except BaseException as exc:  # noqa: BLE001
-            result["error"] = exc  # asserted on the main thread below
-            raise
+            result["error"] = exc
 
     thread = threading.Thread(target=first_launcher)
     thread.start()
@@ -466,6 +526,13 @@ def test_concurrent_activations_are_serialised_by_the_lease(world):
 
 # ---- repeated retries do not leak ---------------------------------------------------------------------------------------------------
 
+def test_repeated_failed_cycles_do_not_leak_stage_directories(world):
+    for i in range(25):
+        world.web.clear_faults()
+        world.web.fail("tar.gz/", ["503", "reset", "truncate", "corrupt", "timeout"][i % 5], after=1000)
+        assert world.cycle() == "none"
+    assert world.stage_dirs() == []
+    assert not [p for p in world.stage_root.rglob(".fetch-*")]
 
 
 def test_repeated_successful_cycles_across_new_tips_stay_bounded(tmp_path, monkeypatch):
