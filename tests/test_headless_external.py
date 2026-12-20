@@ -1108,3 +1108,118 @@ def test_injected_clock_is_independent_of_process_monotonic(monkeypatch):
     assert model.snapshot()["position"] == pytest.approx(61.0)
     now[0] += 4
     assert model.snapshot()["position"] == pytest.approx(65.0)
+
+
+# #8559: receiver app status alone is not evidence of media playback.
+APP_ONLY = {"player_state": "UNKNOWN", "app_id": "1234ABCD", "display_name": "Netflix"}
+
+
+@pytest.mark.parametrize("patch", [
+    {"app_id": ""}, {"app_id": None}, {"display_name": "Default Media Receiver"},
+    {"display_name": "Unknown application"}, {"is_stand_by": True},
+    {"is_active_input": False}, {"player_state": "PLAYING"},
+])
+def test_app_presence_requires_recognised_receiver_evidence(patch):
+    assert he.reported_app_presence({**APP_ONLY, **patch}, "TV") is None
+
+
+def test_app_presence_never_acquires_media_and_expires_or_clears():
+    clock = Clock()
+    model = he.ExternalPlayback(clock=clock)
+    assert model.observe("tv", APP_ONLY, ours=False)
+    assert model.app_presence() == {"app": "Netflix", "receiver": "tv",
+                                    "provenance": "receiver_app", "playback_confirmed": False}
+    assert model.snapshot() is None and not model.active() and not model.playing()
+    assert model.receiver() is None and model.media_key() is None
+    assert not model.observe("tv", APP_ONLY, ours=False)
+    clock.now += he.APP_PRESENCE_TTL
+    assert model.app_presence() is None
+    # Publish the removal even when the previous observation has already expired.
+    assert model.observe("tv", None, ours=False)
+    assert model.observe("tv", APP_ONLY, ours=False)
+    assert model.observe("tv", YOUTUBE, ours=False)
+    assert model.app_presence() is None and model.active()
+    assert model.observe("tv", APP_ONLY, ours=True)
+    assert model.app_presence() is None and not model.active()
+    assert not model.observe("tv", APP_ONLY, ours=False)
+    clock.now += he.OWN_GRACE + 0.01
+    assert model.observe("tv", APP_ONLY, ours=False)
+
+
+def test_app_presence_is_read_only_in_portal_status():
+    host, port = _host(info=APP_ONLY)
+    assert host.external_watch.tick()
+    status = host.status()
+    assert status["external"] is None and status["external_app_presence"]["app"] == "Netflix"
+    assert not status["active"] and not status["can_seek"] and not status["can_play_pause"]
+    assert not port.sent
+    with pytest.raises(PortalRequestError):
+        host._portal_handle("seek", {"value": 15})
+    assert not port.sent
+    port.info = {"player_state": "IDLE"}
+    assert host.external_watch.tick()
+    assert host.status()["external_app_presence"] is None
+
+
+def test_discovered_confirmed_media_takes_precedence_over_open_app():
+    kitchen = Observer("k", dict(APP_ONLY))
+    lounge = Observer("l", dict(YOUTUBE))
+    ports = {"192.168.1.20:8009": kitchen, "192.168.1.21:8009": lounge,
+             "DLNA · Bedroom · 192.168.1.30": Observer("b", {"player_state": "IDLE"})}
+    host, _ = _unconfigured_host(ports)
+    assert host.external_watch.tick()
+    assert host.status()["external"]["app"] == "YouTube"
+    assert host.status()["external_app_presence"] is None
+    lounge.info = {"player_state": "IDLE"}
+    assert host.external_watch.tick()
+    status = host.status()
+    assert status["external"] is None
+    assert status["external_app_presence"]["receiver"] == "Kitchen"
+    assert not kitchen.sent and not lounge.sent
+
+
+@pytest.mark.parametrize("app_id,namespaces", [
+    (None, ["urn:x-cast:com.google.cast.media"]),
+    ("1234ABCD", ["urn:x-cast:com.google.cast.receiver"]),
+])
+def test_kept_cast_mirror_drops_old_media_without_app_or_media_channel(app_id, namespaces):
+    import time
+    from castctl import _StatusMirror
+
+    media = SimpleNamespace(player_state="PLAYING", duration=600.0, media_session_id=1,
+                            title="Old movie", content_id="old", current_time=100.0,
+                            media_metadata={"title": "Old movie"},
+                            media_custom_data={"private": "old"}, supported_media_commands=3)
+    receiver = SimpleNamespace(app_id=app_id, display_name="Netflix", volume_level=.5)
+    cc = SimpleNamespace(wait=lambda **kwargs: None, status=receiver,
+                         media_controller=SimpleNamespace(status=media),
+                         socket_client=SimpleNamespace(app_namespaces=namespaces))
+    status = _StatusMirror._observe(cc, time.monotonic() + 1, reused=False)
+    assert status["player_state"] == "UNKNOWN"
+    assert not ({"content_id", "current_time", "duration", "media_session_id", "title",
+                 "media_metadata", "media_custom_data", "supported_media_commands"} & status.keys())
+    assert status["display_name"] == "Netflix"
+
+
+def test_app_presence_browser_message_is_honest_and_not_restored_from_cache():
+    import shutil
+    import subprocess
+    from portal_page_js import JS
+
+    if not shutil.which("node"):
+        pytest.skip("node is not installed")
+    start = JS.index("function externalAppPresenceText(")
+    end = JS.index("// #2076:", start)
+    script = r"""
+const assert=require("node:assert/strict");
+const s={active:false,external_app_presence:{app:"Netflix",receiver:"TV",
+  provenance:"receiver_app",playback_confirmed:false}};
+assert.equal(externalAppPresenceText(s),"Netflix is open on TV · Playback not confirmed");
+assert.equal(externalAppPresenceText({...s,active:true}),"");
+assert.equal(externalAppPresenceText({...s,preparing:true}),"");
+assert.equal(externalAppPresenceText({...s,external_view:true}),"");
+assert.equal(externalAppPresenceText({...s,snapshot_age_ms:15000}),"");
+assert.equal(externalAppPresenceText({...s,external_app_presence:{...s.external_app_presence,playback_confirmed:true}}),"");
+assert.equal(externalAppPresenceText({}),"");
+"""
+    subprocess.run(["node", "-"], input=JS[start:end]+script, text=True, check=True, timeout=10)

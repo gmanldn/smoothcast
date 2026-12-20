@@ -690,19 +690,22 @@ class _StatusMirror:
                     # fresh connection can recover it.
                     return None
                 cc._sc_idle_app = app_id  # a fresh join that found no session
+        # Receiver app evidence wins over stale media-controller cache. Do not
+        # reinsert raw CATT fields after the status adapter invalidated media.
+        media_status = media.status
+        no_app = cast_status is not None and hasattr(cast_status, "app_id") and not app_id
+        no_channel = client is not None and hasattr(client, "app_namespaces") and _MEDIA_NAMESPACE not in namespaces
+        if no_app or no_channel:
+            media_status = None
         status = PyChromecastBackend._status_dict(
-            cast(Any, None), media.status, cast_status)
+            cast(Any, None), media_status, cast_status)
         # A kept connection's last report ages; extrapolate like the receiver.
-        adjusted = getattr(media.status, "adjusted_current_time", None)
+        adjusted = getattr(media_status, "adjusted_current_time", None)
         if isinstance(adjusted, (int, float)) and "current_time" in status:
             status["current_time"] = adjusted
-        for key in ("display_name", "status_text"):
-            value = getattr(cast_status, key, None)
-            if value:
-                status[key] = value  # type: ignore[literal-required]
         # Same media keys as `catt info -j`, so every caller sees one shape.
         for key in _CATT_MEDIA_KEYS:
-            value = getattr(media.status, key, None)
+            value = getattr(media_status, key, None)
             if value is not None and key not in status:
                 status[key] = value  # type: ignore[literal-required]
         return status

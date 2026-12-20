@@ -302,6 +302,8 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
                 "queue_playing_id": playing_queue_id(self.queue, room["item"]) if active else None,
                 "external": None, "loopback_notice": getattr(self, "loopback_notice", None)}
         external = self._external_status(active)
+        doc["external_app_presence"] = (self.owner.external.app_presence()
+                                        if not active and external is None else None)
         if external is not None:
             # Another app plays on our receiver (#3920): show it, never as our session
             # (``active`` stays False so uploads, the fence and recovery keep off it).
