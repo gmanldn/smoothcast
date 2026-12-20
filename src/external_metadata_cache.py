@@ -9,6 +9,7 @@ import re
 import sqlite3
 import threading
 import time
+import unicodedata
 
 import cache_privacy
 import sqlite_busy
@@ -18,6 +19,9 @@ from external_identify import MIN_IDENTITY_CONFIDENCE, canonical_identity
 TTL = 30 * 86400
 LIMIT = 10_000
 MAX_PAYLOAD = 4096
+# Bounded internal timestamps are additional to the public payload budget.
+MAX_STORED_PAYLOAD = MAX_PAYLOAD + 512
+_TIMED_FIELDS = ("runtime", "description", "genres", "artist", "album", "artwork")
 _PROVIDERS = frozenset({"Apple", "TVmaze", "Wikidata"})
 _PROVENANCE_FIELDS = frozenset({"title", "year", "runtime", "description", "genres", "imdb_id",
                                "artist", "album", "artwork"})
@@ -250,17 +254,24 @@ def _merge_sparse_record(previous, incoming):
             if previous[key] != incoming[key]:
                 return incoming
     merged = dict(incoming)
+    inherited_times = {}
     provenance = dict(incoming["provenance"])
     for key in ("year", "runtime", "description", "genres", "artist", "album",
                 "imdb_id", "artwork", "collection_id"):
         if incoming.get(key) in (None, [], "") and previous.get(key) not in (None, [], ""):
             merged[key] = previous[key]
+            if key in _TIMED_FIELDS:
+                inherited_times[key] = previous["field_observed_at"][key]
             provenance.pop(key, None)
             if key in previous["provenance"]:
                 provenance[key] = previous["provenance"][key]
     merged["provenance"] = provenance
     # Revalidate merged content and size; never create an unpublishable record.
-    return clean_record(merged) or incoming
+    validated = clean_record(merged)
+    if validated is None:
+        return incoming
+    validated["field_observed_at"] = inherited_times
+    return validated
 
 
 def _schema(db):
@@ -292,19 +303,51 @@ def _has_fts(db):
     return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='external_metadata_fts'").fetchone() is not None
 
 
-def _with_times(raw, observed_at, expires_at, metadata_revision=2):
+def _with_times(raw, observed_at, expires_at, metadata_revision=2, *, now):
+    """Project only live fields; legacy rows use their original row timestamp."""
     try:
-        record = clean_record(json.loads(raw))
+        payload = json.loads(raw)
+        record = clean_record(payload)
     except (ValueError, TypeError, RecursionError):
         # A damaged stored row is a cache miss, not a failure of the caller.
         return None
     if record is None:
         return None
+    stamps = payload.get("field_observed_at")
+    legacy = "field_observed_at" not in payload
+    live_times, expired = {}, []
+    for key in _TIMED_FIELDS:
+        if record[key] in (None, [], ""):
+            continue
+        stamp = observed_at if legacy else stamps.get(key) if isinstance(stamps, dict) else None
+        if (type(stamp) in (int, float) and math.isfinite(stamp)
+                and stamp <= observed_at and 0 <= now - stamp < TTL):
+            live_times[key] = float(stamp)
+            continue
+        record[key] = [] if key == "genres" else None
+        record["provenance"].pop(key, None)
+        expired.append(key)
+    record["field_observed_at"] = live_times
     record["observed_at"] = float(observed_at)
     record["expires_at"] = float(expires_at)
-    if metadata_revision < 2:
+    if expired:
+        record["expired_fields"] = expired
+    if metadata_revision < 2 or expired:
         record["refresh_required"] = True
     return record
+
+
+def _visible_search_match(record, tokens):
+    """Reject FTS hits that match only fields expired since the last index write."""
+    def folded(value):
+        return "".join(ch for ch in unicodedata.normalize("NFD", _search_text(value))
+                       if not unicodedata.combining(ch))
+    fields = [record.get(key) for key in ("title", "artist", "album", "description",
+                                         "provider", "imdb_id")]
+    fields += record["genres"]
+    fields.append(str(record["provider_id"] or ""))
+    words = [word for field in fields for word in folded(field).split()]
+    return all(any(word.startswith(folded(token)) for word in words) for token in tokens)
 
 
 class MetadataCache:
@@ -357,7 +400,7 @@ class MetadataCache:
                 upgraded["refresh_required"] = True
                 return upgraded
             return self.get_identity(upgraded["identity_id"])
-        return _with_times(*row[1:]) if row[1] is not None else None
+        return _with_times(*row[1:], now=now) if row[1] is not None else None
 
     @staticmethod
     def _upgrade_legacy(query, raw):
@@ -407,11 +450,12 @@ class MetadataCache:
     def get_identity(self, identity_id):
         if not isinstance(identity_id, str) or len(identity_id) > 96 or self.path.is_symlink():
             return None
+        now = self.clock()
         row = self._read("SELECT metadata, observed_at, expires_at, metadata_revision FROM external_metadata_v2 "
-                         "WHERE identity_id=? AND expires_at>?", (identity_id, self.clock()))
+                         "WHERE identity_id=? AND expires_at>?", (identity_id, now))
         if row is None:
             return None
-        return _with_times(*row)
+        return _with_times(*row, now=now)
 
     def search(self, text, *, limit=20):
         """Search title, people, album, description, genres and public provider IDs."""
@@ -438,7 +482,8 @@ class MetadataCache:
                         FROM external_metadata_v2 WHERE title_key>=? AND title_key<? AND expires_at>?
                         ORDER BY confidence DESC, observed_at DESC, identity_id LIMIT ?""",
                                       (prefix, prefix + "\uffff", now, limit)).fetchall()
-            return [record for row in rows if (record := _with_times(*row)) is not None]
+            return [record for row in rows if (record := _with_times(*row, now=now)) is not None
+                    and (not record.get("expired_fields") or _visible_search_match(record, tokens))]
         except (sqlite3.Error, OSError, ValueError, TypeError):
             return []
 
@@ -467,14 +512,19 @@ class MetadataCache:
                     "SELECT metadata, observed_at, expires_at, metadata_revision "
                     "FROM external_metadata_v2 WHERE identity_id=?", (identity_id,)).fetchone()
                 if previous_row and previous_row[3] == metadata_revision:
-                    previous = _with_times(*previous_row)
+                    previous = _with_times(*previous_row, now=clock_now)
                     if previous is not None:
                         if now < previous_row[1] or record["confidence"] < previous["confidence"]:
                             # A delayed/weaker sample must not roll back facts or their TTL.
                             return True
                         record = _merge_sparse_record(previous, record)
+                inherited_times = record.get("field_observed_at", {})
+                record["field_observed_at"] = {
+                    key: inherited_times.get(key, now) for key in _TIMED_FIELDS
+                    if record[key] not in (None, [], "")
+                }
                 encoded = json.dumps(record, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
-                if len(encoded.encode("utf-8")) > MAX_PAYLOAD:
+                if len(encoded.encode("utf-8")) > MAX_STORED_PAYLOAD:
                     return False
                 db.execute("""INSERT INTO external_metadata_v2
                     (identity_id, metadata, title_key, provider, provider_id, kind, year,
@@ -495,7 +545,7 @@ class MetadataCache:
                             record["year"], record["confidence"], metadata_revision, now, expires_at))
                 stored_row = db.execute("SELECT metadata, observed_at, expires_at, metadata_revision "
                                         "FROM external_metadata_v2 WHERE identity_id=?", (identity_id,)).fetchone()
-                stored_record = _with_times(*stored_row) if stored_row else None
+                stored_record = _with_times(*stored_row, now=clock_now) if stored_row else None
                 if stored_record is None:
                     return False
                 conflict = db.execute("SELECT expires_at FROM external_metadata_alias_conflicts_v1 "
