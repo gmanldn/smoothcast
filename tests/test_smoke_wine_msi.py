@@ -21,6 +21,23 @@ class WineGuardTests(unittest.TestCase):
                 with self.subTest(key=key), self.assertRaises(wine.InstallerError):
                     wine.require_hosted({k: v for k, v in env.items() if k != key})
 
+    def test_local_isolated_mode_refuses_missing_guards(self):
+        env = {"SMOOTHCAST_WINE_LOCAL_ISOLATED": "1", "DISPLAY": ":99",
+               "SMOOTHCAST_WINE_EXPECTED_SHA": "b" * 40}
+        ok = dict(available_mb=lambda: 4096, which=lambda _n: "/usr/bin/bwrap")
+        with patch.object(sys, "platform", "linux"):
+            self.assertEqual(wine.require_local_isolated(env, **ok), "b" * 40)
+            for key in env:
+                with self.subTest(key=key), self.assertRaises(wine.InstallerError):
+                    wine.require_local_isolated(
+                        {k: v for k, v in env.items() if k != key}, **ok)
+            with self.assertRaises(wine.InstallerError):
+                wine.require_local_isolated(env, available_mb=lambda: 4096,
+                                            which=lambda _n: None)
+            with self.assertRaises(wine.InstallerError):
+                wine.require_local_isolated(env, available_mb=lambda: 100,
+                                            which=ok["which"])
+
     def test_rejects_nonzero_exit(self):
         with patch.object(wine.subprocess, "run") as call:
             call.return_value.returncode = 1

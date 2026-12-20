@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -25,6 +26,32 @@ def require_hosted(env: dict[str, str]) -> None:
             or not env.get("DISPLAY", "").startswith(":")
             or not re.fullmatch(r"[0-9a-f]{40}", env.get("GITHUB_SHA", ""))):
         raise InstallerError("Wine test requires isolated hosted Linux with Xvfb and exact SHA")
+
+
+def mem_available_mb(meminfo: Path = Path("/proc/meminfo")) -> int:
+    for line in meminfo.read_text(encoding="utf-8").splitlines():
+        if line.startswith("MemAvailable:"):
+            return int(line.split()[1]) // 1024
+    raise InstallerError("MemAvailable is unreadable; refusing local Wine run")
+
+
+def require_local_isolated(env: dict[str, str], min_headroom_mb: int = 2048,
+                           available_mb=mem_available_mb, which=shutil.which) -> str:
+    """Gate the explicit outer-cycle local Linux mode; returns the exact expected SHA.
+
+    Never fabricates hosted variables. A missing candidate SHA, isolation tool or
+    memory headroom is a refusal (UNVERIFIED), never a pass.
+    """
+    sha = env.get("SMOOTHCAST_WINE_EXPECTED_SHA", "")
+    if (sys.platform != "linux" or env.get("SMOOTHCAST_WINE_LOCAL_ISOLATED") != "1"
+            or not env.get("DISPLAY", "").startswith(":")
+            or not re.fullmatch(r"[0-9a-f]{40}", sha)):
+        raise InstallerError("local Wine mode needs Linux, opt-in, dedicated Xvfb and exact SHA")
+    if not which("bwrap"):
+        raise InstallerError("local Wine mode needs bwrap isolation (prefix is not a sandbox)")
+    if available_mb() < min_headroom_mb:
+        raise InstallerError(f"local Wine mode deferred: under {min_headroom_mb} MiB available")
+    return sha
 
 
 def wine_environment(root: Path, parent: dict[str, str]) -> dict[str, str]:
