@@ -79,23 +79,23 @@ HTML = """
 <video id="localPreviewVideo" controls playsinline disableremoteplayback preload="none" tabindex="0" aria-label="Local media player, not the television" hidden></video>
 <div class="local-preview-bar">
 <select id="localPreviewItem" aria-label="Choose an item to play locally" title="Choose a local playlist item"></select>
-<button id="localPreviewPlay" type="button" class="secondary" title="Play this queued media in your browser, independently of the TV">Play Locally</button>
-<button id="localPreviewDevice" type="button" class="secondary" title="Ask before playing this item on the selected TV or speaker" disabled>Play to Device</button>
-<button id="localPreviewStop" type="button" class="secondary" title="Stop only the local browser player" hidden>Stop local</button>
+<button id="localPreviewPlay" data-entry-action="true" type="button" class="secondary" title="Play this queued media in your browser, independently of the TV">Play Locally</button>
+<button id="localPreviewDevice" data-entry-action="true" type="button" class="secondary" title="Ask before playing this item on the selected TV or speaker" disabled>Play to Device</button>
+<button id="localPreviewStop" data-entry-action="true" type="button" class="secondary" title="Stop only the local browser player" hidden>Stop local</button>
 <span id="localPreviewPath" role="note" hidden></span>
 <p id="localPreviewStatus" class="field-hint" role="status"></p>
 </div>
 <div id="localPreviewControls" role="group" aria-label="Local playback controls, TV unchanged" hidden>
 <div id="localPreviewPlaylist" role="group" aria-label="Independent local playlist">
-<button id="localPreviewPrevious" type="button" class="secondary" title="Play the previous available queue item here, without changing the room queue">Previous</button>
-<button id="localPreviewNext" type="button" class="secondary" title="Play the next available queue item here, without changing the room queue">Next</button>
+<button id="localPreviewPrevious" data-entry-action="true" type="button" class="secondary" title="Play the previous available queue item here, without changing the room queue">Previous</button>
+<button id="localPreviewNext" data-entry-action="true" type="button" class="secondary" title="Play the next available queue item here, without changing the room queue">Next</button>
 </div>
-<button id="localPreviewBack" type="button" class="secondary" title="Seek back 10 seconds locally (Left arrow)" aria-label="Local seek back 10 seconds">−10s</button>
-<button id="localPreviewForward" type="button" class="secondary" title="Seek forward 10 seconds locally (Right arrow)" aria-label="Local seek forward 10 seconds">+10s</button>
-<button id="localPreviewFramePrev" type="button" class="secondary" title="Seek back 33 milliseconds on this device (comma). Exact frame timing is unavailable." aria-label="Local fine seek backward" disabled>−33 ms</button>
-<button id="localPreviewFrameNext" type="button" class="secondary" title="Seek forward 33 milliseconds on this device (period). Exact frame timing is unavailable." aria-label="Local fine seek forward" disabled>+33 ms</button>
-<button id="localDialogueReplay" type="button" class="secondary" title="Rewind missed dialogue here (R); temporarily show an available subtitle track, without changing playback or the TV" disabled>Replay dialogue</button>
-<button id="localPreviewMute" type="button" class="secondary" aria-pressed="false" title="Mute only this device (M)">Mute</button>
+<button id="localPreviewBack" data-entry-action="true" type="button" class="secondary" title="Seek back 10 seconds locally (Left arrow)" aria-label="Local seek back 10 seconds">−10s</button>
+<button id="localPreviewForward" data-entry-action="true" type="button" class="secondary" title="Seek forward 10 seconds locally (Right arrow)" aria-label="Local seek forward 10 seconds">+10s</button>
+<button id="localPreviewFramePrev" data-entry-action="true" type="button" class="secondary" title="Seek back 33 milliseconds on this device (comma). Exact frame timing is unavailable." aria-label="Local fine seek backward" disabled>−33 ms</button>
+<button id="localPreviewFrameNext" data-entry-action="true" type="button" class="secondary" title="Seek forward 33 milliseconds on this device (period). Exact frame timing is unavailable." aria-label="Local fine seek forward" disabled>+33 ms</button>
+<button id="localDialogueReplay" data-entry-action="true" type="button" class="secondary" title="Rewind missed dialogue here (R); temporarily show an available subtitle track, without changing playback or the TV" disabled>Replay dialogue</button>
+<button id="localPreviewMute" data-entry-action="true" type="button" class="secondary" aria-pressed="false" title="Mute only this device (M)">Mute</button>
 <label for="localPreviewVolume">Volume <input id="localPreviewVolume" type="range" min="0" max="100" step="1" value="100" title="Local volume only"><output id="localPreviewVolumeText" for="localPreviewVolume">100%</output></label>
 <label for="localPreviewAudio" id="localPreviewAudioRow" hidden>Soundtrack <select id="localPreviewAudio" title="Choose which soundtrack plays on this device; the TV and the room queue are unchanged"></select></label>
 <details id="localPlaybackOptions"><summary>Playback options</summary>
