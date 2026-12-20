@@ -343,3 +343,61 @@ renderSmartSubtitles({active:false});assert.equal(elements.subtitlesOpen.hidden,
 """
     subprocess.run([node, "-"], input=harness + JS[start:end] + checks, text=True,
                    check=True, timeout=10)
+
+
+def test_queued_local_subtitles_fence_late_reads_and_revoke_sidecars():
+    from portal_local_preview import SCRIPT
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    start = SCRIPT.index("const captionTracks=")
+    end = SCRIPT.index("function dialogueOwns(", start)
+    harness = r"""
+const assert=require("node:assert/strict");
+const mk=()=>({value:"",open:false,addEventListener(){},replaceChildren(){this.options=[]},
+  append(o){(this.options??=[]).push(o)},close(){this.open=false},showModal(){this.open=true}});
+const elements=new Map(),video={dataset:{},textTracks:[],append(t){this.textTracks.push(t.track)}};
+video.textTracks.addEventListener=()=>{};
+const document={getElementById(id){if(!elements.has(id))elements.set(id,mk());return elements.get(id)},
+  createElement(tag){
+    if(tag!=="track")return mk();
+    const track={kind:"subtitles",label:"",mode:"disabled",activeCues:[],addEventListener(){}};
+    return {track,set label(v){track.label=v},remove(){video.textTracks.splice(video.textTracks.indexOf(track),1)}};
+  }};
+const revoked=[],created=[];
+const URL={createObjectURL(){const u="blob:fixture-"+created.length;created.push(u);return u},
+  revokeObjectURL(u){revoked.push(u)}};
+class Blob{}
+let source={id:"a",title:"Film"},active=true;
+const localReady=()=>active;
+const endDialogue=()=>{};
+OpenLocalHelpers.decode=x=>x; // inject decoded fixture text, exercise actual VTT parsing
+"""
+    checks = r"""
+(async()=>{
+  const file={name:"Film.en.srt",size:50,arrayBuffer:async()=> "1\n00:00:01,000 --> 00:00:02,000\nHello\n"};
+  syncPreviewSubtitleEntry(true);
+  assert.equal(subButton.hidden,false);
+  await loadPreviewSubtitles([file]);
+  assert.equal(video.textTracks.length,1);
+  assert.equal(video.textTracks[0].mode,"showing");
+  assert.equal(created.length,1);
+  assert.equal(subPick.value,"0");
+  let finish;
+  const late={...file,arrayBuffer:()=>new Promise(resolve=>{finish=resolve})};
+  const old=loadPreviewSubtitles([late]);
+  clearPreviewSubtitles();source={id:"b",title:"Next"};
+  finish(await file.arrayBuffer());await old;
+  assert.equal(video.textTracks.length,0);
+  assert.deepEqual(revoked,created);
+  assert.equal(created.length,1);
+  await loadPreviewSubtitles([file]);
+  assert.equal(video.textTracks.length,1);
+  clearPreviewSubtitles();active=false;syncPreviewSubtitleEntry(false);
+  assert.equal(subButton.hidden,true);
+  assert.deepEqual(revoked,created);
+})().catch(e=>{console.error(e);process.exitCode=1});
+"""
+    subprocess.run([node, "-"], input=local.HELPERS + harness + SCRIPT[start:end] + checks,
+                   text=True, check=True, timeout=10)
