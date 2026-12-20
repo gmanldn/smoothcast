@@ -69,6 +69,14 @@ def test_every_tickbox_host_setting_says_why_to_use_it():
     assert "Why use it:" in settings_catalog.host_controls_html()
 
 
+def test_published_tracker_lists_fieldset_is_a_plain_full_width_group():
+    import portal_page_css
+
+    css = portal_page_css.CSS
+    assert "#magnetSettingsPanel fieldset.host-setting{display:block;min-width:0;margin:0;padding:0;border:0" in css
+    assert "#magnetSettingsPanel fieldset.host-setting>legend{float:left;width:100%" in css
+
+
 def test_room_cards_use_the_same_compact_text_buttons_and_inputs():
     import portal_page_css
 
