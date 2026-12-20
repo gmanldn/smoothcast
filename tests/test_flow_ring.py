@@ -148,3 +148,107 @@ def test_aggregate_counter_retains_only_latest_baseline_and_rate():
         assert window.sample(i * 1000, now=i)
     assert window._baseline == (9999, 9999000)
     assert window.snapshot(now=9999)["bits_per_s"] == 8000
+
+
+def test_counter_registry_requires_both_consents_and_matching_capability():
+    from flow_ring import AggregateCounterRegistry
+
+    now = [1.0]
+    registry = AggregateCounterRegistry(lambda: now[0])
+    assert registry.enrol("tv", device_consent=True, network_consent=False) is None
+    assert registry.enrol("tv", device_consent=False, network_consent=True) is None
+    assert registry.enrol("tv", device_consent=1, network_consent=True) is None
+    grant = registry.enrol("tv", device_consent=True, network_consent=True)
+    other = registry.enrol("other", device_consent=True, network_consent=True)
+    assert grant is not None and other is not None and grant is not other
+    assert not registry.sample("other", grant, 100)
+    assert not registry.sample("tv", other, 100)
+    assert not registry.sample("tv", object(), 100)
+    assert registry.sample("tv", grant, 100)
+    now[0] += 1
+    assert registry.sample("tv", grant, 1100)
+    assert registry.snapshot("tv") == {"bits_per_s": 8000,
+                                       "provenance": "aggregate_counter",
+                                       "playback_confirmed": False}
+    assert registry.snapshot("other") is None
+
+
+def test_counter_registry_rotation_and_revocation_fence_late_reports():
+    from flow_ring import AggregateCounterRegistry
+
+    now = [1.0]
+    registry = AggregateCounterRegistry(lambda: now[0])
+    first = registry.enrol("tv", device_consent=True, network_consent=True)
+    assert registry.sample("tv", first, 100)
+    now[0] += 1
+    assert registry.sample("tv", first, 1100)
+    second = registry.enrol("tv", device_consent=True, network_consent=True)
+    assert second is not None and second is not first
+    assert registry.snapshot("tv") is None
+    assert not registry.sample("tv", first, 1200)
+    assert registry.sample("tv", second, 500)
+    now[0] += 1
+    assert registry.sample("tv", second, 1500)
+    registry.revoke("tv")
+    assert registry.snapshot("tv") is None
+    assert not registry.sample("tv", second, 1600)
+    assert "tv" not in registry._grants
+
+
+def test_counter_registry_expiry_does_not_renew_on_activity():
+    from flow_ring import AggregateCounterRegistry, COUNTER_GRANT_TTL_S
+
+    now = [1.0]
+    registry = AggregateCounterRegistry(lambda: now[0])
+    grant = registry.enrol("tv", device_consent=True, network_consent=True)
+    now[0] += COUNTER_GRANT_TTL_S - 2
+    assert registry.sample("tv", grant, 100)
+    now[0] += 1
+    assert registry.sample("tv", grant, 1100)
+    assert registry.snapshot("tv")["bits_per_s"] == 8000
+    now[0] += 1
+    assert registry.snapshot("tv") is None
+    assert not registry.sample("tv", grant, 1200)
+    assert not registry._grants
+
+
+def test_counter_registry_fixed_capacity_prunes_and_shutdown_is_final():
+    from flow_ring import AggregateCounterRegistry, COUNTER_GRANT_TTL_S, MAX_COUNTER_SOURCES
+
+    now = [1.0]
+    registry = AggregateCounterRegistry(lambda: now[0])
+    for index in range(MAX_COUNTER_SOURCES):
+        assert registry.enrol(str(index), device_consent=True, network_consent=True) is not None
+    assert registry.enrol("extra", device_consent=True, network_consent=True) is None
+    assert len(registry._grants) == MAX_COUNTER_SOURCES
+    now[0] += COUNTER_GRANT_TTL_S
+    registry.prune()
+    assert not registry._grants
+    grant = registry.enrol("extra", device_consent=True, network_consent=True)
+    assert grant is not None
+    registry.close()
+    assert registry.enrol("new", device_consent=True, network_consent=True) is None
+    assert not registry.sample("extra", grant, 100)
+    assert registry.snapshot("extra") is None and not registry._grants
+
+
+def test_counter_registry_denial_and_clock_rollback_fail_closed():
+    from flow_ring import AggregateCounterRegistry
+
+    now = [10.0]
+    registry = AggregateCounterRegistry(lambda: now[0])
+    grant = registry.enrol("tv", device_consent=True, network_consent=True)
+    assert registry.sample("tv", grant, 100)
+    assert registry.enrol("tv", device_consent=False, network_consent=True) is None
+    assert not registry.sample("tv", grant, 200)
+    grant = registry.enrol("tv", device_consent=True, network_consent=True)
+    now[0] = 9.0
+    assert not registry.sample("tv", grant, 300)
+    assert registry.snapshot("tv") is None and not registry._grants
+    now[0] = float("nan")
+    assert registry.enrol("tv", device_consent=True, network_consent=True) is None
+    for bad in ("", "\n", "x" * 129, None, []):
+        assert registry.enrol(bad, device_consent=True, network_consent=True) is None
+        assert not registry.sample(bad, grant, 1)
+        assert registry.snapshot(bad) is None
+        registry.revoke(bad)
