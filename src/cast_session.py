@@ -568,6 +568,8 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
                 return None
             if media is None:
                 media = streamer.ffprobe(file_path)
+            if pending is not None and (media.is_audio_only or not media.has_video):
+                raise streamer.StreamError("Uploaded captions require video playback")
             captions = subtitle_restart.validate_restart(
                 state, media, delay, embedded_subtitle_override,
                 **({"uploaded_override": pending} if pending is not None else {}))
@@ -587,8 +589,15 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
                 enhancement_filters = plan.filters
             if not restart_is_current():
                 return None
-            session.stop(device, send_stop=False,
-                         **({"preserve_uploaded_subtitle": retained} if retained is not None else {}))
+            if retained is None:
+                session.stop(device, send_stop=False)
+            else:
+                try:
+                    session.stop(device, send_stop=False, preserve_uploaded_subtitle=retained)
+                except Exception:  # noqa: BLE001 - preserve primary teardown failure
+                    if session.state is None:
+                        sidecars.discard_active(retained)
+                    raise
             if not restart_is_current():
                 if retained is not None:
                     sidecars.discard_active(retained)
