@@ -142,3 +142,42 @@ def test_season_payload_keeps_distinct_hashes_and_ranks_only_fresh_measured_seed
     assert episode["variants"] == [f"{i:040x}" for i in (4, 3, 1, 2, 5)]
     assert payload["title_matches"][f"{4:040x}"] == 1
     assert payload["results"] is rows
+
+
+def test_season_variant_browser_order_and_legacy_fallback():
+    import shutil
+    import subprocess
+    from portal_page_js import JS
+
+    if not shutil.which("node"):
+        pytest.skip("node is not installed")
+    start = JS.index("  function seasonRows(showRows,seasons){")
+    end = JS.index("  function coverageNote(", start)
+    harness = r"""
+const assert=require("node:assert/strict");
+class Element {
+  constructor(){this.children=[];this.parent=null;this.open=false;this.textContent=""}
+  setAttribute(){} addEventListener(){}
+  remove(){if(this.parent){this.parent.children=this.parent.children.filter(e=>e!==this);this.parent=null}}
+  append(...items){for(const e of items){e.remove();this.children.push(e);e.parent=this}}
+}
+const document={createElement:()=>new Element()},seasonItems=new Map(),seasonOpen={};
+const ids=["p1","p2","e1","e2","e3","other"],rows=new Map(ids.map(id=>[id,{row:new Element()}]));
+"""
+    scenario = r"""
+const group={label:"Season 1",pack:"p1",pack_variants:["p1","p2"],episodes:[
+  {episode:1,id:"e1",variants:["e1","e2","e2"]},{episode:2,id:"e3",variants:["e3"]}]};
+const input=ids.map(id=>rows.get(id).row);
+const out=seasonRows(input,[group,{label:"Other",other:["other"]}]);
+assert.equal(out.length,2);
+assert.deepEqual(seasonItems.get("Season 1").ul.children,input.slice(0,5));
+assert.equal(seasonItems.get("Other").ul.children.length,1);
+assert.equal(seasonItems.get("Other").head.textContent,"Other (1)");
+const legacy=seasonRows(input,[{label:"Season 1",pack:"p1",episodes:[{episode:1,id:"e1"}]},
+  {label:"Other",other:["other"]}]);
+assert.equal(legacy.length,2);
+assert.equal(seasonItems.get("Season 1").ul.children.length,2);
+assert.equal(seasonItems.get("Other").ul.children.length,4);
+"""
+    subprocess.run(["node", "-"], input=harness + JS[start:end] + scenario,
+                   check=True, text=True, timeout=10)
