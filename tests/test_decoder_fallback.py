@@ -61,3 +61,15 @@ def test_plan_selective_copies_supported_and_converts_only_the_rest():
         {"video": ["h264"], "audio": ["aac"], "subtitle": ["subrip"]})
     assert [p[3] for p in plan] == ["copy", "convert", "copy", "convert"]
     assert plan_selective([], {}) == ()
+
+
+def test_selective_unavailable_only_for_degenerate_plans():
+    from decoder_fallback import plan_selective, selective_unavailable
+    sup = {"video": ["h264"], "audio": ["aac"]}
+    mixed = plan_selective([{"kind": "video", "codec": "h264"}, {"kind": "audio", "codec": "dts"}], sup)
+    assert selective_unavailable(mixed) is None
+    assert "remux" in selective_unavailable(plan_selective([{"kind": "video", "codec": "h264"}], sup))
+    assert "transcode" in selective_unavailable(plan_selective([{"kind": "audio", "codec": "dts"}], sup))
+    assert selective_unavailable(()) == "no streams to plan"
+    s = next_step(["direct", "remux"], unavailable={"selective": selective_unavailable(())})
+    assert s.rung == "transcode" and s.skipped[0][0] == "selective"
