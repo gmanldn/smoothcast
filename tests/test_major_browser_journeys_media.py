@@ -163,13 +163,17 @@ def test_media_pane_browses_a_large_library_with_reachable_44px_controls(viewpor
             # Compare the actual cascade against SmartFind, not hard-coded colours.
             # All primary Media controls must inherit the same paint and border.
             same_primary = """selector => {
-                const ref = getComputedStyle(document.getElementById('findSubmit'));
+                const reference = document.getElementById('findSubmit');
                 const el = document.querySelector(selector);
                 if (!el || el.getAttribute('data-entry-action') !== 'true') return false;
-                const css = getComputedStyle(el);
-                return ['backgroundImage','backgroundColor','color','borderTopColor',
-                        'borderTopWidth','borderTopStyle','borderRadius']
-                    .every(key => css[key] === ref[key]);
+                const original = reference.disabled;
+                try {
+                    reference.disabled = el.matches(':disabled,[aria-disabled=true]');
+                    const ref = getComputedStyle(reference), css = getComputedStyle(el);
+                    return ['backgroundImage','backgroundColor','color','borderTopColor',
+                            'borderTopWidth','borderTopStyle','borderRadius','opacity']
+                        .every(key => css[key] === ref[key]);
+                } finally { reference.disabled = original; }
             }"""
             for selector in (".media-upload-trigger", "#mediaBrowseFolders",
                              "#mediaTabVideo", "#mediaList button[data-entry-action]"):
@@ -218,6 +222,15 @@ def test_media_pane_browses_a_large_library_with_reachable_44px_controls(viewpor
             assert pane["selected"] == "mediaTabMusic"
             assert page.evaluate(same_primary, "#mediaTabMusic")
             assert page.locator("#mediaTabVideo").get_attribute("data-entry-action") is None
+            assert page.locator(".media-tabs button.secondary[aria-selected=false]").count() == 3
+            assert page.locator(".media-tabs button[data-entry-action=true][aria-selected=true]").count() == 1
+            assert page.evaluate("""() => {
+                const ref=getComputedStyle(document.getElementById('youtubeSearch'));
+                return [...document.querySelectorAll('.media-tabs button.secondary')].every(el=>{
+                    const s=getComputedStyle(el);
+                    return ['backgroundImage','backgroundColor','color'].every(key=>s[key]===ref[key]);
+                });
+            }""")
             assert page.evaluate(same_primary, '#mediaList button[aria-label="Request Track 00000 when Den PC is back"]')
             assert "does not start a background download" in page.locator(
                 '#mediaList button[aria-label="Request Track 00000 when Den PC is back"]'
@@ -326,6 +339,21 @@ def test_media_primary_and_delete_slots_do_not_shift_for_mixed_rows():
                        for i in range(3)]
             deletes = [actions.nth(i).locator(".media-delete").bounding_box() for i in (1, 2)]
             assert actions.first.locator(".media-delete").count() == 0
+            assert page.locator(".media-delete[data-entry-action]").count() == 0
+            for scheme in ("dark", "light"):
+                page.emulate_media(color_scheme=scheme)
+                assert page.evaluate("""() => [...document.querySelectorAll('.media-delete')].every(el=>{
+                    const s=getComputedStyle(el), token=getComputedStyle(document.documentElement);
+                    const probe=document.createElement('span');
+                    probe.style.color=token.getPropertyValue('--danger');
+                    probe.style.backgroundColor=token.getPropertyValue('--card');
+                    document.body.append(probe);
+                    try {
+                        const expected=getComputedStyle(probe);
+                        return s.color===expected.color && s.backgroundColor===expected.backgroundColor
+                            && s.backgroundImage==='none';
+                    } finally { probe.remove(); }
+                })""")
             for boxes in (primary, deletes):
                 assert max(b["x"] for b in boxes) - min(b["x"] for b in boxes) <= 1
                 assert max(b["width"] for b in boxes) - min(b["width"] for b in boxes) <= 1
