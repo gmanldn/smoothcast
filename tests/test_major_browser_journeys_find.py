@@ -27,12 +27,12 @@ def _row(n: int, title: str, kind: str, seeders: int | None) -> dict:
 
 # Provider order is deliberately not the display order: the page must group and seed-rank.
 FIXTURE = [
-    _row(1, "Sherlock Holmes film, unknown seeds", "film", None),
-    _row(2, "Sherlock Holmes show", "show", 12),
-    _row(3, "Sherlock Holmes music", "music", 7),
-    _row(4, "Sherlock Holmes film, 100 seeds", "film", 100),
-    _row(5, "Sherlock Holmes book", "book", 5),
-    _row(6, "Sherlock Holmes film, zero seeds", "film", 0),
+    _row(1, "Sherlock Holmes 1939", "film", None),
+    _row(2, "Sherlock Holmes 2010", "show", 12),
+    _row(3, "Sherlock Holmes 1990", "music", 7),
+    _row(4, "Sherlock Holmes 1945", "film", 100),
+    _row(5, "Sherlock Holmes 1892", "book", 5),
+    _row(6, "Sherlock Holmes 1950", "film", 0),
 ]
 
 
@@ -69,7 +69,7 @@ def _group(page, name: str):
 
 def _search(ann: Guest) -> None:
     ann.page.locator("#magnetSearch").click()
-    ann.page.locator("#magnetSearchStatus").filter(has_text="catalogue matches").wait_for(timeout=8000)
+    ann.page.locator("#magnetSearchStatus").filter(has_text="catalogue results").wait_for(timeout=8000)
     assert "Search limited to reviewed Internet Archive and curated WebTorrent catalogues" in ann.page.locator("#magnetSearchStatus").inner_text()
 
 
@@ -98,12 +98,12 @@ def test_find_torrent_groups_work_by_keyboard_on_a_320px_phone():
             # All four owner categories, in owner order, each with its count.
             assert _heads(page) == ["Books (1)", "Films (3)", "Music (1)", "TV Shows (1)"]
             films = page.locator("#magnetResults ul[aria-label='Films'] .queue-item strong")
-            assert films.all_inner_texts() == ["Sherlock Holmes film, 100 seeds",
-                                               "Sherlock Holmes film, zero seeds",
-                                               "Sherlock Holmes film, unknown seeds"]
-            unknown = page.locator("#magnetResults .queue-item").filter(has_text="unknown seeds")
+            assert films.all_inner_texts() == ["Sherlock Holmes 1945",
+                                               "Sherlock Holmes 1950",
+                                               "Sherlock Holmes 1939"]
+            unknown = page.locator("#magnetResults .queue-item").filter(has_text="1939")
             assert unknown.get_by_text("Seeds not measured").is_visible()
-            zero = page.locator("#magnetResults .queue-item").filter(has_text="zero seeds")
+            zero = page.locator("#magnetResults .queue-item").filter(has_text="1950")
             assert zero.get_by_text("0 seeds (tracker-reported)").is_visible(), "a measured zero is not unknown"
 
             # Mobile: nothing in the Find pane spills sideways at 320 px.
@@ -187,7 +187,7 @@ def test_find_kind_chips_filter_loaded_torrent_groups_without_a_new_query():
 
             page.locator("#findChips button[data-kind='video']").click()  # off again: All
             assert _visible_heads(page) == ["Books (1)", "Films (3)", "Music (1)", "TV Shows (1)"]
-            status.filter(has_text="6 compatible open torrents").wait_for(timeout=8000)
+            status.filter(has_text="6 catalogue results").wait_for(timeout=8000)
             assert _group(page, "Music").evaluate("el => el.open") is False, "filtering keeps collapse state"
             assert provider.queries == ["sherlock homes"], "a filter change must not query providers again"
             assert local, "the local library search still ran"
@@ -236,9 +236,9 @@ def test_repeat_search_updates_seed_counts_in_place_without_losing_focus_or_stat
             page.locator("#findInput").fill("sherlock homes")
             _search(ann)
             films = page.locator("#magnetResults ul[aria-label='Films'] .queue-item strong")
-            assert films.all_inner_texts() == ["Sherlock Holmes film, 100 seeds",
-                                               "Sherlock Holmes film, zero seeds",
-                                               "Sherlock Holmes film, unknown seeds"]
+            assert films.all_inner_texts() == ["Sherlock Holmes 1945",
+                                               "Sherlock Holmes 1950",
+                                               "Sherlock Holmes 1939"]
             _group(page, "Music").locator("summary").click()  # collapsed by the user
             page.locator("#findChips button[data-kind='film']").click()  # filtered by the user
             assert _visible_heads(page) == ["Films (3)"]
@@ -261,20 +261,20 @@ def test_repeat_search_updates_seed_counts_in_place_without_losing_focus_or_stat
             assert "Searching" in pending_status or "Waiting" in pending_status
             assert "previous results" in pending_status
             zero_copy = page.locator("#magnetResults .queue-item").filter(
-                has_text="zero seeds").get_by_role("button", name="Copy magnet")
+                has_text="1950").get_by_role("button", name="Copy magnet")
             zero_copy.focus()
             page.evaluate("document.activeElement.dataset.probe = 'focused'")
             provider.release.set()
-            page.locator("#magnetResults .queue-item").filter(has_text="zero seeds") \
+            page.locator("#magnetResults .queue-item").filter(has_text="1950") \
                 .get_by_text("250 seeds").wait_for(timeout=8000)
 
             assert provider.queries == ["sherlock homes", "sherlock homes"]
-            assert films.all_inner_texts() == ["Sherlock Holmes film, zero seeds",
-                                               "Sherlock Holmes film, 100 seeds",
-                                               "Sherlock Holmes film, unknown seeds"], \
+            assert films.all_inner_texts() == ["Sherlock Holmes 1950",
+                                               "Sherlock Holmes 1945",
+                                               "Sherlock Holmes 1939"], \
                 "rows re-rank by the fresh counts"
             assert page.locator("#magnetResults .queue-item").filter(
-                has_text="film, 100 seeds").get_by_text("3 seeds").is_visible()
+                has_text="1945").get_by_text("3 seeds").is_visible()
             assert page.evaluate("document.activeElement.dataset.probe") == "focused", \
                 "the focused control survives a count update"
             assert page.evaluate("document.querySelector('#magnetResults .find-group[data-kind=film]')"
