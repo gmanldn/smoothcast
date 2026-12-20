@@ -1638,7 +1638,7 @@ class CommandProvider:
 
     def acquire(self, source: Source, directory: Path, stage, progress, cancelled, frontier=None,
                 metadata=None, byte_cap=None) -> Path:
-        # byte_cap is accepted for speculative jobs (#8193); enforcement lands with the wiring slice.
+        limit = MAX_BYTES if byte_cap is None else min(MAX_BYTES, byte_cap)  # speculative ceiling (#8193)
         if not self.capabilities().get(source.kind):
             raise LinkError(503, guest_messages.LINK_DOWNLOADS_UNAVAILABLE)
         deadline = time.monotonic() + MAX_SECONDS
@@ -1648,7 +1648,7 @@ class CommandProvider:
             self._run(tool, [
                 "--ignore-config", "--no-cache-dir", "--no-playlist", "--no-cookies",
                 "--no-cookies-from-browser", "--match-filter", "!is_live",
-                "--max-filesize", str(MAX_BYTES), "--socket-timeout", "20",
+                "--max-filesize", str(limit), "--socket-timeout", "20",
                 "--retries", "2", "--format", "best[ext=mp4]/best",
                 "--restrict-filenames", "--output", "%(title).100B.%(ext)s",
                 "--newline", "--progress", "--progress-template",
@@ -1691,6 +1691,8 @@ class CommandProvider:
             if not metadata.is_file() or metadata.is_symlink() or metadata.stat().st_size > 2 * 1024**2:
                 raise LinkError(422, "No valid BitTorrent metadata was received.")
             selected = inspect_torrent(metadata.read_bytes(), source.identity)
+            if selected.size > limit:
+                raise LinkError(413, "The download is larger than its allowance.")
             clean = directory / "verified-source.torrent"
             clean.write_bytes(b"d4:info" + selected.info + b"e")
             payload = directory / "payload"

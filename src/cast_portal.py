@@ -109,7 +109,14 @@ class PortalController:
             w._portal = None
             w._portal_ip = None
             return True
-        service = portal_service.PortalService(lambda: w._portal, log=_status_log)
+        import link_playback_feed
+        import prefetch_loop
+        feed = link_playback_feed.PlaybackFeed(lambda: getattr(w, "_stream_watchdog", None))
+        service = portal_service.PortalService(lambda: w._portal, log=_status_log, prefetch_inputs={
+            "playback": feed,
+            "consent": lambda: prefetch_loop.host_consent(w.cfg),
+            "next_source": lambda: prefetch_loop.next_remote_item(
+                tuple(w.queue), w.now_playing, getattr(w, "_portal_queue_provenance", {}))})
         service.start()
         w._portal_service = service
         import app_supervisor
@@ -275,9 +282,13 @@ class PortalController:
                 getattr(current, "server", None), session_key, portal_host_ops.HOST_ONLY_SETTINGS)
             if operation == "settings_read":
                 return portal_host_ops.settings_read(w.cfg)
-            return portal_host_ops.settings_update(
+            result = portal_host_ops.settings_update(
                 w.cfg, payload, save=save_config,
                 effects=w.settings_effects)
+            service = getattr(w, "_portal_service", None)
+            if service is not None:
+                service.prefetch_sync()  # the host setting may have changed
+            return result
         if operation == "upload_target":
             return w._portal_upload_target()
         if operation == "music_autogain":
