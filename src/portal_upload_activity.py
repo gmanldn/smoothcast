@@ -82,8 +82,9 @@ def upload_summary(upload: _UploadSummary, now: float) -> dict:
     agree. Authoritative status, cancellation and mutations retain locks.
     """
     received = upload.received
-    committed = min(received, upload.committed)
-    complete = (received == committed == upload.size
+    durable = upload.committed
+    committed = min(received, durable)
+    complete = (received == durable == upload.size
                 and upload.complete_path is not None and upload.media_catalogued
                 and upload.directory_synced
                 and (not upload.storage_only or upload.receipt_saved))
@@ -157,8 +158,10 @@ def room_transfers(uploads, announced, now: float, partial_ttl: float) -> list[d
         elif upload.early_cast in {"requested", "active"} and received < upload.size:
             stage = "buffering"
         elif received >= upload.size:
-            stage = ("verifying" if not upload.directory_synced or not upload.media_catalogued
-                     else "awaiting_acceptance")
+            durable = (received == upload.committed == upload.size
+                       and upload.complete_path is not None and upload.directory_synced
+                       and upload.media_catalogued)
+            stage = "awaiting_acceptance" if durable else "verifying"
         else:
             stage = "receiving"
         rows.append({
