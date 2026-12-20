@@ -46,6 +46,7 @@ def test_receiver_port_external_seek_refuses_hostile_position(value):
     port = object.__new__(cast_receiver_port.CastReceiverPort)
     port._device = object()
     port._loaded = threading.Event()
+    port._reservation = None  # object.__new__ skips __init__ (#8269 added the attribute)
     try:
         assert port.control_external("seek", value) is False
     except OverflowError:
