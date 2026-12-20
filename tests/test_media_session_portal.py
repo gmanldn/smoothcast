@@ -42,6 +42,13 @@ const video={src:"local",paused:false,hidden:false,ended:false,error:null,readyS
 const nodes={localPreviewVideo:video,localPreviewItem:{selectedOptions:[{textContent:"Episode"}]},
  localPreviewNext:{click:()=>localCalls.push("next")},
  localPreviewPrevious:{click:()=>localCalls.push("previous")}};
+const fileEvents={},fileCalls=[];
+const fileVideo={...video,src:"",currentTime:4,
+ addEventListener(n,f){fileEvents[n]=f},
+ play(){this.paused=false;fileCalls.push("play");return Promise.resolve()},
+ pause(){this.paused=true;fileCalls.push("pause")}};
+nodes.openLocal={hidden:true};nodes.openLocalVideo=fileVideo;
+nodes.openLocalTitle={textContent:"Private file"};
 const $=id=>nodes[id];
 const act=(a,v)=>calls.push([a,v]);
 global.localStorage={getItem:k=>store[k]??null,setItem:(k,v)=>{store[k]=v}};
@@ -313,3 +320,33 @@ def test_expiry_and_update_paths_release_media_session_in_the_page():
         start = html.index(name)
         body = html[start:html.index("\n}\n", start)]
         assert "window.scReleaseMediaSession?.()" in body, name
+
+
+def test_open_file_owns_media_keys_while_room_cast_continues():
+    out = run("""
+shortcutState={state:"PLAYING",title:"Room film",session_id:"room-a",duration:600,position:120};
+syncMediaSession(shortcutState);const oldRoom=handlers.pause;
+nodes.openLocal.hidden=false;fileVideo.src="blob:private-a";
+oldRoom(); // guard already closes before the ownership event
+windowEvents["sc-open-local-change"]();
+const local={title:navigator.mediaSession.metadata.title,owner:MEDIA.owner.kind,
+             silentPaused:MEDIA.audio.paused,next:handlers.nexttrack};
+handlers.pause();handlers.seekto({seekTime:45});handlers.play();
+shortcutState={...shortcutState,session_id:"room-b",title:"Replacement"};
+syncMediaSession(shortcutState);handlers.seekforward({seekOffset:5});
+const oldFile=handlers.seekto;fileVideo.src="blob:private-b";
+oldFile({seekTime:90});fileEvents.loadedmetadata();
+const replacementPosition=fileVideo.currentTime;
+handlers.seekto({seekTime:12});
+const retired=handlers.pause;
+nodes.openLocal.hidden=true;fileVideo.src="";windowEvents["sc-open-local-change"]();
+retired();oldRoom();handlers.pause();
+const out={local,replacementPosition,position:fileVideo.currentTime,fileCalls,calls,
+           remote:navigator.mediaSession.metadata.title};
+""")
+    assert out["local"] == {"title": "Private file", "owner": "file",
+                            "silentPaused": True, "next": None}
+    assert out["replacementPosition"] == 50 and out["position"] == 12
+    assert out["fileCalls"] == ["pause", "play"]
+    assert out["calls"] == [["play_pause", None]]
+    assert out["remote"] == "Replacement"
