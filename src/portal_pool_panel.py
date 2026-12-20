@@ -41,9 +41,9 @@ _PANEL = STYLE + r"""
 <div id="mediaNodes" class="media-nodes" role="list" aria-label="Computers sharing media"></div>
 <div class="media-bar"><div class="media-tabs" role="tablist" aria-label="Media type">
 <button type="button" role="tab" id="mediaTabVideo" title="Show films and videos matching the current catalogue search." data-kind="video" aria-selected="true" data-entry-action="true" aria-controls="mediaList">Video <span class="n" id="mediaCountVideo">0</span></button>
-<button type="button" role="tab" id="mediaTabMusic" title="Show music matching the current catalogue search." data-kind="music" aria-selected="false" aria-controls="mediaList" tabindex="-1">Music <span class="n" id="mediaCountMusic">0</span></button>
-<button type="button" role="tab" id="mediaTabPictures" title="Show known picture uploads matching the current search." data-kind="pictures" aria-selected="false" aria-controls="mediaList" tabindex="-1">Pictures <span class="n" id="mediaCountPictures">0</span></button>
-<button type="button" role="tab" id="mediaTabOther" title="Show other known media matching the current search." data-kind="other" aria-selected="false" aria-controls="mediaList" tabindex="-1">Other <span class="n" id="mediaCountOther">0</span></button>
+<button type="button" role="tab" class="secondary" id="mediaTabMusic" title="Show music matching the current catalogue search." data-kind="music" aria-selected="false" aria-controls="mediaList" tabindex="-1">Music <span class="n" id="mediaCountMusic">0</span></button>
+<button type="button" role="tab" class="secondary" id="mediaTabPictures" title="Show known picture uploads matching the current search." data-kind="pictures" aria-selected="false" aria-controls="mediaList" tabindex="-1">Pictures <span class="n" id="mediaCountPictures">0</span></button>
+<button type="button" role="tab" class="secondary" id="mediaTabOther" title="Show other known media matching the current search." data-kind="other" aria-selected="false" aria-controls="mediaList" tabindex="-1">Other <span class="n" id="mediaCountOther">0</span></button>
 </div><input id="mediaSearch" type="search" placeholder="Search media by title" aria-label="Filter media by title" title="Search the catalogue by title across media types; counts update to match." autocomplete="off" maxlength="80" enterkeyhint="search"></div>
 <div class="media-filters">
 <label>Sort loaded files<select id="mediaSort" title="Sort files already loaded in this list. Show more to include additional files."><option value="title">Title A–Z</option><option value="title-desc">Title Z–A</option><option value="size-desc">Largest first</option><option value="size">Smallest first</option><option value="duration-desc">Longest first</option><option value="duration">Shortest first</option><option value="from">Source A–Z</option></select></label>
@@ -304,6 +304,7 @@ _PANEL = STYLE + r"""
     for(const tab of tabs){
       const on=tab.dataset.kind===kind;
       tab.setAttribute("aria-selected",on?"true":"false");tab.tabIndex=on?0:-1;
+      tab.classList.toggle("secondary",!on);
       if(on)tab.setAttribute("data-entry-action","true");else tab.removeAttribute("data-entry-action");
       if(on){list.setAttribute("aria-labelledby",tab.id);if(focus)tab.focus()}
     }
