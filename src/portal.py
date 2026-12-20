@@ -2508,11 +2508,12 @@ class _Handler(BaseHTTPRequestHandler):
                 if handler_name == "search_magnets":
                     lookup = getattr(self.server, "find_lookup", None)
                     verified = getattr(provider, "_read_only_verified", None)
+                    live_identity = None
                     if callable(verified) and verified("curl", getattr(provider, "archive_curl", None)):
                         def live_identity(name, stopped, deadline):
                             fetch = portal_external_identify._fetcher(provider, stopped, deadline)
                             return find_lookup.live_candidates(name, fetch, stopped, deadline)
-                        lookup = find_lookup.with_live_fallback(lookup, live_identity, cancelled, broad=True)
+                    lookup = find_lookup.with_live_fallback(lookup, live_identity, cancelled, broad=True)
                     payload = link_acquisition.magnet_discovery_response(
                         discover, body.get("q"), body.get("kind"), lookup, cancelled)
                 else:
