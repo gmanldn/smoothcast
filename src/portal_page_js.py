@@ -3481,14 +3481,20 @@ function mediaClear(){
   navigator.mediaSession.playbackState="none";navigator.mediaSession.metadata=null;mediaPosition();
 }
 function mediaRoomActive(s){return !!s?.title&&s.active!==false&&["PLAYING","PAUSED","BUFFERING"].includes(s.state)}
+// Only one local player owns OS media keys; neither can command the room.
+function mediaLocalKind(){
+  if(window.scLocalPreview?.active())return "local";
+  const root=$("openLocal"),video=$("openLocalVideo");
+  return root&&!root.hidden&&video&&video.getAttribute("src")?"file":null;
+}
 function bindMediaSession(kind,key,video=null){
   const previous=MEDIA.owner;
   if(previous?.kind===kind&&previous.key===key&&previous.session===csrf&&previous.video===video)return;
   const owner=MEDIA.owner={kind,key,session:csrf,video},state=()=>shortcutState||{};
   const current=()=>MEDIA.owner===owner&&!!csrf&&csrf===owner.session&&!stalePage&&lockControlsOn();
-  const local=()=>current()&&window.scLocalPreview?.active()&&video&&!video.hidden&&!!key&&video.getAttribute("src")===key&&!video.error;
+  const local=()=>current()&&mediaLocalKind()===kind&&video&&!video.hidden&&!!key&&video.getAttribute("src")===key&&!video.error;
   const set=(name,fn)=>mediaAction(name,fn);
-  if(kind==="local"){
+  if(kind==="local"||kind==="file"){
     const seek=t=>{if(local()&&video.readyState>=1&&Number.isFinite(video.duration)&&video.duration>0&&Number.isFinite(t)){
       try{video.currentTime=Math.min(video.duration,Math.max(0,t))}catch(_){}
     }};
@@ -3496,14 +3502,15 @@ function bindMediaSession(kind,key,video=null){
     const offset=d=>Number.isFinite(d?.seekOffset)&&d.seekOffset>0?d.seekOffset:10;
     set("play",()=>{if(local()&&video.paused)void video.play().catch(()=>{})});
     set("pause",()=>{if(local()&&!video.paused)video.pause()});
-    set("nexttrack",()=>move("localPreviewNext"));set("previoustrack",()=>move("localPreviewPrevious"));
+    set("nexttrack",kind==="local"?()=>move("localPreviewNext"):null);
+    set("previoustrack",kind==="local"?()=>move("localPreviewPrevious"):null);
     set("seekto",d=>seek(d?.seekTime));
     set("seekbackward",d=>{if(local())seek(video.currentTime-offset(d))});
     set("seekforward",d=>{if(local())seek(video.currentTime+offset(d))});
     return;
   }
   // Room callbacks are invalid once local playback, a new session or opt-out takes over.
-  const ok=a=>{if(!current()||window.scLocalPreview?.active())return false;const s=state();
+  const ok=a=>{if(!current()||mediaLocalKind())return false;const s=state();
     return mediaRoomActive(s)&&(s.session_id||null)===key&&(!s.external_view||(a==="play_pause"?!!s.can_play_pause:a==="seek"?!!s.can_seek:false))};
   set("play",()=>{if(ok("play_pause")&&state().state==="PAUSED")act("play_pause")});
   set("pause",()=>{if(ok("play_pause")&&["PLAYING","BUFFERING"].includes(state().state))act("play_pause")});
@@ -3514,10 +3521,12 @@ function bindMediaSession(kind,key,video=null){
   set("seekforward",d=>{if(ok("seek"))act("seek",(Number(state().position)||0)+((d&&d.seekOffset)||10))});
 }
 window.addEventListener("sc-local-preview-change",()=>syncMediaSession(shortcutState));
+window.addEventListener("sc-open-local-change",()=>syncMediaSession(shortcutState));
 // Local events update the OS view; no extra audio element, timer or network request.
-const localSessionVideo=$("localPreviewVideo");
-for(const event of ["loadedmetadata","durationchange","play","playing","pause","waiting","seeked","ratechange","ended","emptied","error"])
-  localSessionVideo?.addEventListener(event,()=>{if(window.scLocalPreview?.active())syncMediaSession(shortcutState)});
+const localSessionVideo=$("localPreviewVideo"),fileSessionVideo=$("openLocalVideo");
+for(const [kind,video] of [["local",localSessionVideo],["file",fileSessionVideo]])
+  for(const event of ["loadedmetadata","durationchange","play","playing","pause","waiting","seeked","ratechange","ended","emptied","error"])
+    video?.addEventListener(event,()=>{if(mediaLocalKind()===kind)syncMediaSession(shortcutState)});
 function mediaAudio(){
   if(!MEDIA.audio){const a=new Audio();a.setAttribute("disableremoteplayback","");a.src="/silence.wav";a.loop=true;a.volume=0.0001;a.setAttribute("aria-hidden","true");MEDIA.audio=a}
   return MEDIA.audio;
@@ -3526,11 +3535,12 @@ function syncMediaSession(s){
   if(!mediaSupported())return;
   if(!lockControlsOn()||!csrf||stalePage){mediaClear();return}
   const ms=navigator.mediaSession;
-  if(window.scLocalPreview?.active()){
+  const localKind=mediaLocalKind();
+  if(localKind){
     if(MEDIA.audio&&!MEDIA.audio.paused)MEDIA.audio.pause();
-    const video=localSessionVideo,key=video?.getAttribute("src")||null;
-    bindMediaSession("local",key,video);
-    const title=$("localPreviewItem")?.selectedOptions?.[0]?.textContent||"Local media";
+    const video=localKind==="file"?fileSessionVideo:localSessionVideo,key=video?.getAttribute("src")||null;
+    bindMediaSession(localKind,key,video);
+    const title=(localKind==="file"?$("openLocalTitle")?.textContent:$("localPreviewItem")?.selectedOptions?.[0]?.textContent)||"Local media";
     if(ms.metadata?.title!==title||ms.metadata?.album!=="SmoothCast - This device"){
       try{ms.metadata=new MediaMetadata({title,album:"SmoothCast - This device"})}catch(_){}
     }
