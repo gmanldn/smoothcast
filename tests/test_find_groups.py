@@ -31,7 +31,7 @@ def test_room_page_groups_results_by_kind_and_labels_unmeasured_seeds():
     assert "find-group-head" in html and "Seeds not measured" in html
     # Unknown or missing kinds land in Other, never dropped (rows are keyed by infohash since
     # counts update in place, so the kind is resolved once per row).
-    assert 'const groupKind=result=>["book","film","music","show"].includes(result.kind)?result.kind:"other"' in html
+    assert 'const groupKind=result=>result.title_match_rank===0?"related":(["book","film","music","show"].includes(result.kind)?result.kind:"other")' in html
     assert "groups[entry.kind].push(entry.row)" in html and "Add to queue" in html
 
 
