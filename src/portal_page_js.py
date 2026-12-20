@@ -3497,15 +3497,18 @@ function mediaClear(){
 function mediaRoomActive(s){return !!s?.title&&s.active!==false&&["PLAYING","PAUSED","BUFFERING"].includes(s.state)}
 // Only one local player owns OS media keys; neither can command the room.
 function mediaLocalKind(){
-  if(window.scLocalPreview?.active())return "local";
+  // Queued preview depends on room authority; private blob playback does not.
+  if(csrf&&!stalePage&&window.scLocalPreview?.active())return "local";
   const root=$("openLocal"),video=$("openLocalVideo");
-  return root&&!root.hidden&&video&&video.getAttribute("src")?"file":null;
+  return root&&!root.hidden&&video?.getAttribute("src")?.startsWith("blob:")?"file":null;
 }
 function bindMediaSession(kind,key,video=null){
-  const previous=MEDIA.owner;
-  if(previous?.kind===kind&&previous.key===key&&previous.session===csrf&&previous.video===video)return;
-  const owner=MEDIA.owner={kind,key,session:csrf,video},state=()=>shortcutState||{};
-  const current=()=>MEDIA.owner===owner&&!!csrf&&csrf===owner.session&&!stalePage&&lockControlsOn();
+  const previous=MEDIA.owner,session=kind==="file"?null:csrf;
+  if(previous?.kind===kind&&previous.key===key&&previous.session===session&&previous.video===video)return;
+  const owner=MEDIA.owner={kind,key,session,video},state=()=>shortcutState||{};
+  // Only a browser-owned private file can keep its controls without room authority.
+  const current=()=>MEDIA.owner===owner&&lockControlsOn()&&
+    (kind==="file"||!!csrf&&csrf===owner.session&&!stalePage);
   const local=()=>current()&&mediaLocalKind()===kind&&video&&!video.hidden&&!!key&&video.getAttribute("src")===key&&!video.error;
   const set=(name,fn)=>mediaAction(name,fn);
   if(kind==="local"||kind==="file"){
@@ -3547,9 +3550,9 @@ function mediaAudio(){
 }
 function syncMediaSession(s){
   if(!mediaSupported())return;
-  if(!lockControlsOn()||!csrf||stalePage){mediaClear();return}
-  const ms=navigator.mediaSession;
   const localKind=mediaLocalKind();
+  if(!lockControlsOn()||(localKind!=="file"&&(!csrf||stalePage))){mediaClear();return}
+  const ms=navigator.mediaSession;
   if(localKind){
     if(MEDIA.audio&&!MEDIA.audio.paused)MEDIA.audio.pause();
     const video=localKind==="file"?fileSessionVideo:localSessionVideo,key=video?.getAttribute("src")||null;
@@ -3572,7 +3575,7 @@ function syncMediaSession(s){
   const rate=typeof s.rate==="number"&&Number.isFinite(s.rate)&&s.rate>=0.05&&s.rate<=4?s.rate:1;
   mediaPosition(Number(s.duration)||0,projectPosition(s,s.snapshot_age_ms,0),rate);
 }
-// Logout, expiry and update-notice paths drop OS media ownership immediately.
+// Logout, expiry and update-notice paths revoke room ownership immediately; private files survive.
 window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}};
 (()=>{
   const box=$("lockControls");if(!box)return;
