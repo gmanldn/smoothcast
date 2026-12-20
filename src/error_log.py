@@ -199,7 +199,7 @@ BACKGROUND_SITES = frozenset({
     "library_stop", "library_repoint_abandoned", "library_repoint", "queue_crawl_sync",
     "external_watch", "link_delivery", "link_download", "local_verify", "rendition_cleanup",
     "rendition_prepare", "update_admission", "host_subscriber", "queue_crawl_observer",
-    "queue_crawl_prepare",
+    "queue_crawl_prepare", "prefetch_step",
 })
 _SITE_RE = re.compile(r"\[site:([a-z0-9_]{1,32})\]")
 BACKGROUND_CODE = "runtime.background_job_failed"
