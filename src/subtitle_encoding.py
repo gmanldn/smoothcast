@@ -148,7 +148,7 @@ def normalize_uploaded_sidecar(data: bytes, suffix: str) -> bytes:
         body = html.unescape(body)
         body = re.sub(r"<[^<>\n]*>|\{[^{}\n]*\}", "", body)
         if (not body.strip() or "-->" in body or "<" in body or ">" in body
-                or "{" in body or "}" in body
+                or "{" in body or "}" in body or html.unescape(body) != body
                 or any(not line.strip() for line in body.split("\n"))
                 or any((ord(ch) < 32 and ch not in "\t\n") or 127 <= ord(ch) <= 159 for ch in body)):
             raise SubtitleEncodingError("Subtitle cue contains unsupported markup")
@@ -210,6 +210,15 @@ def _read_regular(source: Path, limit: int) -> bytes:
 
 
 _PREVIEW_BYTES = 64 * 1024
+
+
+def validate_staged_upload(path: Path) -> None:
+    """Require an intact canonical upload before selecting it for a restart."""
+    if path.suffix != ".srt":
+        raise SubtitleEncodingError("Expected canonical SRT")
+    raw = _read_regular(path, MAX_UPLOAD_BYTES + 1)
+    if normalize_uploaded_sidecar(raw, ".srt") != raw:
+        raise SubtitleEncodingError("Noncanonical uploaded subtitles")
 
 
 def _whole_characters(raw: bytes) -> bytes:
