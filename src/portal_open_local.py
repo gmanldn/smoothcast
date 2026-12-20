@@ -17,6 +17,9 @@ MEDIA_ACCEPT = "video/*,audio/*,.mkv,.mp4,.m4v,.mov,.webm,.avi,.mp3,.m4a,.flac,.
 CSS = """
 #openLocal{display:grid;gap:8px;min-width:0;margin:0 0 var(--sc-space-sm,8px);padding:10px;border:1px solid var(--sc-border,#364454);border-radius:var(--r-md,14px);background:var(--card,transparent)}
 #openLocal[hidden],#openLocal [hidden]{display:none}
+#localFileRecovery{min-width:0;grid-column:1/-1;margin-block:var(--sc-space-sm,8px)}
+#localFileRecovery>p{margin:0 0 var(--sc-space-sm,8px)}
+#localFileRecovery #openLocal{margin:0}
 #openLocal .open-local-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}
 #openLocal .open-local-head button{flex:0 0 auto;min-height:44px;min-width:44px;padding:0 12px}
 #openLocal .open-local-gap{flex:1 1 0;min-width:0}
@@ -210,8 +213,17 @@ function resumeAt(saved,duration){
   if(!Number.isFinite(saved)||!Number.isFinite(duration)||duration<60)return 0;
   return saved>=10&&saved<=duration-15?saved:0;
 }
+// Move the existing player, never reconstruct it or assign its media source.
+function movePlayer(parent,player,before=null){
+  if(typeof parent.moveBefore==="function"){
+    try{parent.moveBefore(player,before);return}catch(_){}
+  }
+  // Older browsers lack atomic DOM moves. Reinsert synchronously in this
+  // document; do not call load(), pause() or play() as part of relocation.
+  parent.insertBefore(player,before);
+}
 return {isMedia,isSubtitle,kindOf,sortFiles,languageOf,subtitleLabel,toVtt,clampOffset,OFFSET_MAX,decode,clock,spoken,
-        nextSubtitle,resumeKey,resumeAt,MAX_SUB_BYTES,MAX_SUBS};
+        nextSubtitle,resumeKey,resumeAt,movePlayer,MAX_SUB_BYTES,MAX_SUBS};
 })();
 """
 
@@ -226,6 +238,33 @@ const open=$("openLocalNow"),input=$("openLocalFile"),subInput=$("openLocalSubFi
       full=$("openLocalFullscreen"),mute=$("openLocalMute"),volume=$("openLocalVolume"),rate=$("openLocalRate"),
       another=$("openLocalAnother"),close=$("openLocalClose");
 if(!open||!root||!video)return;
+const recovery=$("localFileRecovery");
+let originalSlot=null;
+function relocate(parent,before=null){
+  const focused=root.contains(document.activeElement)?document.activeElement:null;
+  H.movePlayer(parent,root,before);
+  if(focused&&document.activeElement!==focused){
+    try{focused.focus({preventScroll:true})}catch(_){}
+  }
+}
+// Room access can expire while the browser owns a private file. The room's
+// authenticated UI remains hidden; only the existing local player is parked.
+window.scParkOpenLocal=()=>{
+  if(!recovery||root.hidden||!video.getAttribute("src")?.startsWith("blob:"))return false;
+  if(root.parentNode!==recovery){
+    originalSlot={parent:root.parentNode,before:root.nextSibling};
+    recovery.hidden=false;
+    relocate(recovery);
+  }
+  return true;
+};
+window.scRestoreOpenLocal=()=>{
+  if(!originalSlot)return false;
+  const {parent,before}=originalSlot;
+  relocate(parent,before?.parentNode===parent?before:null);
+  originalSlot=null;recovery.hidden=true;
+  return true;
+};
 const RESUME_STORE="sc-open-local-resume",RESUME_MAX=24;
 let file=null,url="",kind="video",scrubbing=false,failed=false,trackUrls=[],epoch=0,savedAt=0,resumed=false,chosen=null;
 const set=(element,property,value)=>{if(element[property]!==value)element[property]=value};
@@ -325,8 +364,9 @@ function release(){
 function shut(){
   release();set(root,"hidden",true);note("");sync();
   open.setAttribute("aria-expanded","false");
+  const parked=window.scRestoreOpenLocal();
   window.dispatchEvent(new Event("sc-open-local-change"));
-  try{open.focus({preventScroll:true})}catch(_){}
+  try{(parked?$("name"):open)?.focus({preventScroll:true})}catch(_){}
 }
 function showSubtitle(index){
   chosen=captionTracks()[index]||null;

@@ -370,6 +370,7 @@ function expireSession(){
   window.scReleaseMediaSession?.();
   pendingControls.clear();
   statusFailures=0;
+  window.scParkOpenLocal?.();
   $("dashboard").hidden=true;
   $("uploadCard").hidden=true;
   $("login").hidden=false;
@@ -1042,7 +1043,8 @@ function showJoinedRoom(){
   if(entering)$("dashboard").hidden=false;
   if(entering)$("login").hidden=true;
   if($("uploadCard").hidden)$("uploadCard").hidden=false;
-  if(entering&&!location.hash)$("homeHeading").focus({preventScroll:true});
+  const restored=entering&&window.scRestoreOpenLocal?.();
+  if(entering&&!restored&&!location.hash)$("homeHeading").focus({preventScroll:true});
   window.scRestoreDrafts?.();
   if(window.scBootReady)window.scBootReady();
 }

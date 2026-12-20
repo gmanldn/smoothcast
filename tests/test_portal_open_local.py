@@ -256,3 +256,26 @@ def test_local_subtitle_offset_shifts_clamps_and_drops_cues_before_zero():
     )
     assert _node("H.toVtt(%s, 0)" % json.dumps(srt)) == _node("H.toVtt(%s)" % json.dumps(srt))
     assert _node("[H.clampOffset(99999), H.clampOffset(-99999), H.clampOffset('x'), H.clampOffset(1.2345)]") == [600, -600, 0, 1.235]
+
+
+def test_player_relocation_uses_same_node_and_exact_insertion_point():
+    assert _node(r"""(()=>{
+      const player={identity:"private player"},before={identity:"original slot"},calls=[];
+      const parent={moveBefore:(p,b)=>calls.push(["atomic",p===player,b===before]),
+                    insertBefore:(p,b)=>calls.push(["fallback",p===player,b===before])};
+      H.movePlayer(parent,player,before);
+      parent.moveBefore=()=>{throw Error("atomic unavailable")};
+      H.movePlayer(parent,player,before);
+      delete parent.moveBefore;
+      H.movePlayer(parent,player,before);
+      return calls;
+    })()""") == [["atomic", True, True], ["fallback", True, True], ["fallback", True, True]]
+
+
+def test_private_recovery_host_is_outside_authenticated_dashboard(page):
+    html, _headers = page
+    assert html.count('id="localFileRecovery"') == 1
+    assert html.index('id="login"') < html.index('id="localFileRecovery"') < html.index('id="dashboard"')
+    assert re.search(r'<section id="localFileRecovery"[^>]* hidden>', html)
+    assert html.count('id="openLocalVideo"') == 1
+    assert 'window.scParkOpenLocal?.()' in html and 'window.scRestoreOpenLocal?.()' in html
