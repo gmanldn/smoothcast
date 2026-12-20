@@ -4041,11 +4041,36 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
         const year=Number.isInteger(work.year)&&work.year>=1800&&work.year<=2199?" ("+work.year+")":"";
         title.textContent=work.title+year;
         meta.textContent=[typeof work.artist==="string"?work.artist:typeof work.author==="string"?work.author:"",work.match_rank===2?"Exact title":"Title match","Catalogue metadata · file availability not established"].filter(Boolean).join(" · ");
-        item.append(title,meta);list.append(item);
+        const details=document.createElement("details"),summary=document.createElement("summary");
+        details.className="find-work-details";
+        const creator=typeof work.artist==="string"?work.artist:typeof work.author==="string"?work.author:"";
+        if(creator)title.textContent+=" · "+creator;
+        summary.append(title);details.append(summary,meta);
+        const page=workCataloguePage(work);
+        if(page){
+          const link=document.createElement("a");
+          link.className="find-watch-chip";link.href=page;link.target="_blank";link.rel="noopener noreferrer";
+          link.textContent=work.identity_id.startsWith("apple:")?"View in Apple catalogue":"View on TVmaze";
+          details.append(link);
+        }
+        item.append(details);list.append(item);
       }
       group.append(head,list);sections.push(group);
     }
     workBox.replaceChildren(...sections);applyWorkKind();
+  }
+  function workCataloguePage(work){
+    if(!work||typeof work.identity_id!=="string"||typeof work.catalogue_url!=="string"||work.catalogue_url.length>1024)return "";
+    const match=/^(apple:(?:movie|song|ebook)|tvmaze:show):([1-9][0-9]{0,15})$/.exec(work.identity_id);
+    if(!match||Number(match[2])>Number.MAX_SAFE_INTEGER)return "";
+    const [,kind,id]=match,page=work.catalogue_url;
+    if(kind==="tvmaze:show")return new RegExp("^https://www\\.tvmaze\\.com/shows/"+id+"(?:/[A-Za-z0-9_-]+)?/?$").test(page)?page:"";
+    const rules={"apple:movie":["itunes\\.apple\\.com","movie"],"apple:song":["(?:music|itunes)\\.apple\\.com","song"],"apple:ebook":["(?:books|itunes)\\.apple\\.com","book"]};
+    const [host,route]=rules[kind],prefix="^https://"+host+"/[a-z]{2}/";
+    const direct=new RegExp(prefix+route+"(?:/[A-Za-z0-9_-]+)?/id"+id+"/?$");
+    if(direct.test(page))return page;
+    if(kind==="apple:song"&&new RegExp(prefix+"album(?:/[A-Za-z0-9_-]+)?/id[1-9][0-9]{0,15}/?\\?i="+id+"$").test(page))return page;
+    return "";
   }
   function applyWorkKind(){
     if(!workBox)return;
