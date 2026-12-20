@@ -92,7 +92,17 @@ LIB = r"""
       const text = walker.currentNode, el = text.parentElement;
       if (!text.textContent.trim() || !el || seen.has(el) || !shown(el) || disabled(el)) continue;
       seen.add(el);
-      const s = getComputedStyle(el), w = worst(parse(s.color), el);
+      const s = getComputedStyle(el);
+      // Gradient-clipped text (background-clip:text, transparent fill) is painted BY its own
+      // gradient: the ink is each stop, the backdrop is what lies behind the element.
+      const clipped = (s.webkitBackgroundClip === 'text' || s.backgroundClip === 'text') && /gradient/.test(s.backgroundImage)
+        && parse(s.webkitTextFillColor) && parse(s.webkitTextFillColor)[3] === 0;
+      let w;
+      if (clipped) {
+        const stops = (s.backgroundImage.match(/(rgba?\([^)]*\)|color\(srgb [^)]*\))/g) || []).map(parse).filter(Boolean);
+        const bgs = el.parentElement && backdrops(el.parentElement);
+        w = (stops.length && bgs) ? Math.min(...stops.flatMap(st => bgs.map(b => ratio(over(st, b), b)))) : null;
+      } else w = worst(parse(s.color), el);
       if (w === null) { unknown.push(where(el) + ': ' + s.color); continue; }
       checked++;
       if (w < need(s)) failures.push({where: where(el), ratio: Math.round(w*100)/100, need: need(s), text: text.textContent.trim().slice(0, 50)});

@@ -518,7 +518,7 @@ CSS += r"""
 #playback .np-timeline>*{grid-column:1/-1}
 #playback .np-time-labels{display:contents}
 #playback .np-time-labels>span{display:block;min-width:0;font-variant-numeric:tabular-nums}
-#playback .np-time-labels>span:first-child{grid-column:1;grid-row:1;opacity:.6;font-size:.82em}
+#playback .np-time-labels>span:first-child{grid-column:1;grid-row:1;font-size:.82em}
 #playback .np-time-labels>span:nth-child(2){grid-column:2;grid-row:1;text-align:left}
 #playback .np-time-labels>span:last-child{grid-column:4;grid-row:1;text-align:right}
 #playback .np-time-labels small{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
