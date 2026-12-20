@@ -10,6 +10,7 @@ from threading import Lock, RLock
 import pytest
 
 import cast_intent as ci
+from cast_real_worker import RealWorker
 import early_cast_policy
 import find_query
 import find_schema as fs
@@ -636,3 +637,57 @@ def test_handoff_revalidates_ready_and_never_weakens_quorum_or_extends_deadline(
         assert handoff.prepare(handoff.Handoff(), good, invalid, 20).state == handoff.ABORTED
         assert handoff.prepare(handoff.Handoff(), good, 1, invalid).state == handoff.ABORTED
         assert handoff.commit(ready, good, invalid).state == handoff.ABORTED
+
+
+def test_real_worker_readback_never_reuses_missing_clock_evidence():
+    url = "http://fixture.invalid/movie.m3u8"
+    values = {"position": 10.0, "duration": 120.0}
+    info = {"content_id": url, "receiver_session_id": "app",
+            "media_session_id": 7, "player_state": "PLAYING"}
+    port = SimpleNamespace(_require_reserved_target=lambda: None,
+                           external_info=lambda: dict(info),
+                           observe=lambda *_: None,
+                           position=lambda: values["position"],
+                           duration=lambda: values["duration"])
+    worker = RealWorker(port, "12345678123442348234123456789abc")
+    worker.row.update(state="playing", generation=1, stream_url=url)
+    worker.identity = (url, "app", 7)
+    for bad in (None, float("nan"), float("inf"), -1, True, "120", 10**1000):
+        values.update(position=10.0, duration=120.0)
+        worker._readback()
+        assert worker.row["position"] == 10.0 and worker.row["duration"] == 120.0
+        values.update(position=bad, duration=bad)
+        worker._readback()
+        assert "position" not in worker.row and "duration" not in worker.row
+
+
+def test_real_worker_observation_fences_reservation_lost_during_readback():
+    from cast_agent_protocol import ProtocolError
+
+    url = "http://fixture.invalid/movie.m3u8"
+    info = {"content_id": url, "receiver_session_id": "app",
+            "media_session_id": 7, "player_state": "PAUSED"}
+    owned = True
+
+    def require():
+        if not owned:
+            raise PermissionError("lost reservation")
+
+    def read():
+        nonlocal owned
+        owned = False
+        return info
+
+    port = SimpleNamespace(_require_reserved_target=require, external_info=read,
+                           observe=lambda *_: None, position=lambda: 30.0,
+                           duration=lambda: 120.0)
+    worker = RealWorker(port, "12345678123442348234123456789abc")
+    worker.row.update(state="playing", generation=1, stream_url=url, position=10.0)
+    worker.identity = (url, "app", 7)
+    before = worker.row.copy()
+    with pytest.raises(ProtocolError):
+        worker._observe()
+    assert worker.fenced and worker.row == before
+    owned = True
+    with pytest.raises(ProtocolError):
+        worker._observe()

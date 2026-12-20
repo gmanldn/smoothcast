@@ -438,3 +438,46 @@ def test_real_worker_load_checks_reservation_before_any_receiver_effect(tmp_path
     agent = cast_agent.Agent(real_worker=RealWorker(port, TARGET))
     assert not call(agent, "load", "load", 0, media=str(file))["ok"]
     assert port.calls == []
+
+
+@pytest.mark.parametrize("command", ["load", "pause", "resume", "stop"])
+def test_real_worker_cannot_confirm_command_after_reservation_loss(tmp_path, command):
+    file = tmp_path / "film.mp4"
+    file.touch()
+    port = Port()
+    worker = RealWorker(port, TARGET)
+    agent = cast_agent.Agent(real_worker=worker)
+    generation = 0
+    if command != "load":
+        assert call(agent, "load", "setup-load", 0, media=str(file))["ok"]
+        generation = 1
+    if command == "resume":
+        assert call(agent, "pause", "setup-pause", 1)["ok"]
+    original = getattr(port, command)
+    owned = True
+
+    def require():
+        if not owned:
+            raise PermissionError("lost reservation")
+
+    def effect(*args):
+        nonlocal owned
+        result = original(*args)
+        owned = False
+        return result
+
+    port._require_reserved_target = require
+    setattr(port, command, effect)
+    args = {"media": str(file)} if command == "load" else (
+        {"send_stop": True} if command == "stop" else {})
+    seq = agent.seq
+    reply = call(agent, command, "lost-during-confirmation", generation, **args)
+    assert not reply["ok"]
+    assert worker.fenced and worker.uncertain
+    assert agent.seq == seq
+    effects = port.calls[:]
+    owned = True
+    assert call(agent, command, "lost-during-confirmation", generation, **args) == reply
+    assert not call(agent, command, "new-operation", generation, **args)["ok"]
+    assert not agent.handle("sessions", {})["ok"]
+    assert port.calls == effects

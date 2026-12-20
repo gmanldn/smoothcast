@@ -139,10 +139,20 @@ class RealWorker:
         if state not in {"PLAYING", "PAUSED"} or (expected is not None and state != expected):
             raise OSError("Receiver state unconfirmed")
         self.port.observe(info, True)
+        samples = (("position", self.port.position()), ("duration", self.port.duration()))
+        # The receiver or reservation may have changed during the readback.
+        # Do not publish a new observation under a lost reservation.
+        self._fence()
         self.row["state"] = state.lower()
-        for key, value in (("position", self.port.position()), ("duration", self.port.duration())):
-            if type(value) in (float, int) and math.isfinite(value) and value >= 0:
+        for key, value in samples:
+            try:
+                valid = type(value) in (float, int) and math.isfinite(value) and value >= 0
+            except OverflowError:
+                valid = False
+            if valid:
                 self.row[key] = value
+            else:
+                self.row.pop(key, None)
 
     def _load(self, agent, args):
         if self.row["state"] not in {"open", "ended"}:
@@ -202,7 +212,10 @@ class RealWorker:
                 if not isinstance(info, dict) or info.get("player_state") != "IDLE":
                     raise OSError("STOP unconfirmed")
             self._await(stopped)
+            self._fence()
             self.row["state"] = "ended"
+            self.row.pop("position", None)
+            self.row.pop("duration", None)
             self.identity = None
             agent.emit("ended", {"session": "s1", "reason": "stopped"})
         else:
