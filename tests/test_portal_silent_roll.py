@@ -210,3 +210,42 @@ def test_pane_builds_use_the_registered_template_and_refuse_without_one(monkeypa
 def test_portal_registers_its_template_at_import():
     import portal_page_template
     assert portal_page_template.page_template() == portal._page_template()
+
+
+@pytest.mark.parametrize("changed", [False, True], ids=["silent-roll", "incompatible-build"])
+def test_retained_private_file_blocks_automatic_roll_until_closed(changed):
+    _run(("const changed=" + json.dumps(changed) + ";\n") + r"""
+blade="videoPanel";
+const root=document.getElementById("openLocal"),video=document.getElementById("openLocalVideo");
+let source="blob:private-file";root.hidden=false;
+video.getAttribute=name=>name==="src"?source:null;
+video.paused=false;video.ended=false;
+let resets=0;
+window.scLocalPreview={active:()=>false,reset:()=>{resets++}};
+const data={build:"new",client_schema:1,pane_builds:{"*":changed?"c2":"c1",videoPanel:"v1"}};
+assert.equal(reloadForChangedBuild(data),true);
+assert.equal(reloads,0);assert.equal(stalePage,changed);
+assert.equal(watches.length,1);
+assert.equal(resets,changed?1:0);
+assert.equal(retainedLocalFile(),true);
+for(const state of [[true,false],[true,true],[false,false]]){
+  [video.paused,video.ended]=state;
+  watches[0]();assert.equal(reloads,0);
+}
+assert.equal(source,"blob:private-file");
+source="";root.hidden=true;
+watches[0]();assert.equal(reloads,1);assert.equal(flag,"sc_silent_roll=1");
+""")
+
+
+def test_only_retained_private_file_or_queued_playback_blocks_local_roll():
+    _run(r"""
+const root=document.getElementById("openLocal"),video=document.getElementById("openLocalVideo");
+let src="";video.getAttribute=()=>src;
+root.hidden=false;
+assert.equal(localWatching(),false);
+src="https://example.invalid/other";assert.equal(localWatching(),false);
+src="blob:private";assert.equal(localWatching(),true);
+root.hidden=true;assert.equal(localWatching(),false);
+window.scLocalPreview={active:()=>true};assert.equal(localWatching(),true);
+""")

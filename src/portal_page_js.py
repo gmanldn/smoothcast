@@ -18,12 +18,16 @@ function showUpdateNotice(){
   const queueEntry=document.getElementById("openUploadEntry");
   if(queueEntry)queueEntry.disabled=true;
   // #5600: a guest watching on this device keeps their film; the page moves on when it ends.
-  if(!localWatching())window.scLocalPreview?.reset();
+  if(!window.scLocalPreview?.active?.())window.scLocalPreview?.reset();
   window.scReleaseMediaSession?.();
   stopPlayhead();
   roomEvents.stop();
   void syncRemoteWakeLock();
   document.getElementById("updateNotice").hidden=false;
+  if(retainedLocalFile()){
+    const line=document.getElementById("updateNotice").querySelector?.("p");
+    if(line)line.textContent="This page is out of date. Your local file can keep playing. Close it to allow the automatic reload, or reload now.";
+  }
   document.getElementById("login").hidden=true;
   // A new build cannot recreate File objects or safely replay draft writes.
   // Keep the old page available for copying input and explicit recovery.
@@ -33,7 +37,13 @@ function showUpdateNotice(){
   // #5512: flip forward unprompted as soon as nothing unsaved is in the way.
   const watch=setInterval(()=>{if(flipForward())clearInterval(watch)},1000);
 }
-function localWatching(){return !!window.scLocalPreview?.active?.()}
+// A directly opened file is not recoverable after navigation. Even a paused or
+// finished file may be scrubbed or replayed, including when another pane is open.
+function retainedLocalFile(){
+  const root=document.getElementById("openLocal"),video=document.getElementById("openLocalVideo");
+  return !!(root&&!root.hidden&&video?.getAttribute?.("src")?.startsWith("blob:"));
+}
+function localWatching(){return !!window.scLocalPreview?.active?.()||retainedLocalFile()}
 function reloadBlocked(){return !!(uploading||casting||localWatching()||document.getElementById("queueAddDialog")?.open||document.getElementById("videoFile")?.files?.length||window.scHasDrafts?.())}
 function reloadWithGrace(){
   window.scSaveDrafts?.();
@@ -77,7 +87,7 @@ function showReloadPrompt(){
   const notice=document.getElementById("updateNotice");
   if(!notice)return;
   const line=notice.querySelector?.("p");
-  if(line)line.textContent="This page is out of date. It reloads by itself when playback, uploads or unsaved changes finish, or reload now.";
+  if(line)line.textContent="This page is out of date. It reloads by itself when playback and uploads finish, local files are closed and edits are saved. Or reload now."
   notice.hidden=false;
 }
 @@PAGE_BUILD_JS@@
@@ -2349,6 +2359,10 @@ window.scSavePictureDefaults=async (entries)=>{
   form.addEventListener("submit",async event=>{
     event.preventDefault();
     if(!local||submit.disabled||stalePage||!csrf)return;
+    if(retainedLocalFile()){
+      status.textContent="Close your local file before signing in again. Signing in reloads this page.";
+      return;
+    }
     if(uploading||window.scHasDrafts?.()){
       status.textContent="Finish the active upload or save your edits before signing in again.";
       return;
