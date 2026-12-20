@@ -88,4 +88,7 @@ def test_peer_source_loss_and_inflight_uploads_abort_before_ready_and_commit():
     assert uh.ready(prepared(), busy, 2.0).reason == "upload_in_progress"
     c = uh.commit(uh.ready(prepared(), EV, 2.0), lost, 3.0)
     assert c.state == uh.ABORTED and c.reason == "source_quorum_lost"
-    assert uh.ready(prepared(), replace(EV, sources_live=2, sources_required=2), 2.0).state == uh.READY
+    redundant = replace(EV, sources_live=2, sources_required=2)
+    assert uh.ready(uh.prepare(uh.Handoff(), redundant, 1.0, 20.0),
+                    redundant, 2.0).state == uh.READY
+    assert uh.ready(prepared(), redundant, 2.0).reason == "source_quorum_changed"
