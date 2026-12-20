@@ -18,6 +18,7 @@ import tempfile
 import time
 
 import cache_policy
+import paths
 import streamer
 import process_identity
 
@@ -28,6 +29,7 @@ class Process:
     kind: str
     start_ticks: int
     argv: tuple[str, ...]
+    scope: str | None = None  # launch-time media worker namespace (#8265)
 
 
 @dataclass
@@ -58,6 +60,15 @@ def process_kind(argv: tuple[str, ...]) -> str | None:
     )
     return kind if kind in {"server", "encoder", "monitor", "local"} else None
 
+def _scope_from_environ(raw: bytes) -> str | None:
+    """Read the inherited worker namespace; absent or unreadable means legacy."""
+    prefix = (paths.MEDIA_WORKER_ENV + "=").encode()
+    for item in raw.split(b"\0"):
+        if item.startswith(prefix):
+            return item[len(prefix):].decode("utf-8", "replace")
+    return None
+
+
 def _start_ticks(stat_text: str) -> int:
     # /proc/<pid>/stat field 2 (comm) can contain whitespace/parentheses.
     # Fields following the final ')' start at field 3. Starttime is field 22.
@@ -79,7 +90,11 @@ def inspect_process(pid: int, proc_root: Path = Path("/proc")) -> Process | None
         if kind is None:
             return None
         start_ticks = _start_ticks((location / "stat").read_text())
-        return Process(pid, kind, start_ticks, argv)
+        try:
+            scope = _scope_from_environ((location / "environ").read_bytes())
+        except OSError:
+            scope = None
+        return Process(pid, kind, start_ticks, argv, scope)
     except (OSError, ValueError, IndexError):
         return None
 
@@ -92,8 +107,13 @@ def inspect_portable(pid: int) -> Process | None:
     kind = process_kind(identity.argv)
     if kind is None:
         return None
+    ps = process_identity.psutil
+    try:
+        scope = ps.Process(pid).environ().get(paths.MEDIA_WORKER_ENV)
+    except (OSError, AttributeError, getattr(ps, "Error", OSError)):
+        scope = None  # unreadable environment keeps the historical (unscoped) path
     return Process(identity.pid, kind, round(identity.created_at * 1_000_000),
-                   identity.argv)
+                   identity.argv, scope)
 
 
 def discover_portable() -> list[Process]:
@@ -194,7 +214,16 @@ def cleanup_before_window(
     # signal arbitrary saved PIDs with Windows os.kill semantics.
     if platform.system() != "Linux" and process_identity.psutil is None:
         return report
-    processes = discover(proc_root)
+    try:
+        own_scope = paths.media_worker_id()
+    except ValueError:
+        return report  # malformed namespace: never guess which helpers are ours
+    discovered = discover(proc_root)
+    # Helpers launched under another media worker namespace belong to that
+    # worker: never stop them, and keep their scratch (monitor) directories.
+    foreign = [p for p in discovered if p.scope != own_scope]
+    processes = [p for p in discovered if p.scope == own_scope]
+    report.preserved = sorted(p.pid for p in foreign)
     state = streamer.load_session()
     by_pid = {p.pid: p for p in processes}
     saved_server = by_pid.get(state.server_pid) if state else None
@@ -216,7 +245,7 @@ def cleanup_before_window(
         protected.update(p.pid for p in processes if p.kind == "server")
         if (saved_encoder := by_pid.get(state.ffmpeg_pid)) and saved_encoder.kind == "encoder":
             protected.add(saved_encoder.pid)
-    report.preserved = sorted(protected)
+    report.preserved = sorted(protected | set(report.preserved))
     _stop_orphans([p for p in processes if p.pid not in protected],
                   proc_root, report, grace)
 
@@ -268,6 +297,7 @@ def cleanup_before_window(
     )
     surviving = [p for p in processes if p.kind == "monitor"
                  and p.pid not in report.stopped]
+    surviving += [p for p in foreign if p.kind == "monitor"]
     try:
         # DLNA conversions leave a multi-GB scratch MP4 if the app is killed;
         # sweep those too, but only once old enough not to be in preparation.
