@@ -59,8 +59,14 @@ a synthetic catalogue alone does not qualify the peer worker.
 First implementation slice: additive `works` metadata list and independent
 recognised-work sections, up to 20 title matches per category from a bounded
 lookup. Existing exact-title classification and magnet rows remain compatible.
-Whole-phrase title matches are not asserted franchise membership. Live metadata
-currently covers film/TV, with other kinds available from the metadata cache.
-Live music/books, verified associations, per-work variant binding, per-work
-watch links and automatic source selection are separate outstanding work.
+Whole-phrase title matches are not asserted franchise membership. Live metadata now searches film, TV, Apple song and Apple Books ebook titles
+in four independent bounded tasks, with a shared deadline and per-kind
+admission limit. The Apple song/ebook queries use the GB storefront; returned
+metadata is not availability or acquisition authority. Completed categories
+survive a slow category; cached works supplement live rows. No provider URLs,
+previews or artwork from these new lookups are fetched or played. Apple API
+reference: https://performance-partners.apple.com/search-api. Live provider
+qualification, additional independent metadata providers, explicit metadata
+coverage status, verified franchise associations, per-work variant binding,
+per-work watch links and automatic source selection remain outstanding.
 Refs #8372 #8376 #7985 #7379 #7708 #2070.
