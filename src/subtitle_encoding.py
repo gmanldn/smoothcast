@@ -15,6 +15,7 @@ import re
 import stat
 import subprocess
 import tempfile
+import threading
 import media_tools
 import store
 
@@ -191,6 +192,98 @@ def stage_uploaded_sidecar(data: bytes, suffix: str, directory: Path) -> Path:
             except OSError:
                 pass
         raise SubtitleEncodingError("Could not stage subtitle upload") from exc
+
+
+class CastSidecars:
+    """Session-owned upload lifetime: one active and one pending subtitle.
+
+    A stop invalidates an in-flight stage without waiting for disk I/O. Only
+    internally generated paths are ever removed. Restart explicitly retains
+    the selected path; normal teardown retains nothing. No client paths or
+    credentials enter this object.
+    """
+
+    def __init__(self, root: Path):
+        self._root = Path(root)
+        self._lock = threading.Lock()
+        self._epoch = 0
+        self._staging = False
+        self._pending: Path | None = None
+        self._active: Path | None = None
+
+    @staticmethod
+    def _remove(path: Path) -> None:
+        try:
+            path.unlink(missing_ok=True)
+            path.parent.rmdir()
+        except OSError:
+            # Never mask a playback failure or remove unrelated directory data.
+            pass
+
+    def stage(self, data: bytes, suffix: str) -> Path:
+        with self._lock:
+            if self._staging or self._pending is not None:
+                raise SubtitleEncodingError("A subtitle selection is already pending")
+            self._staging = True
+            epoch = self._epoch
+        directory = None
+        path = None
+        published = False
+        try:
+            self._root.mkdir(parents=True, exist_ok=True, mode=0o700)
+            info = self._root.lstat()
+            if not stat.S_ISDIR(info.st_mode) or (
+                    os.name != "nt" and stat.S_IMODE(info.st_mode) & 0o077):
+                raise SubtitleEncodingError("Subtitle upload storage is not private")
+            directory = Path(tempfile.mkdtemp(prefix="cast-caption-", dir=self._root))
+            path = stage_uploaded_sidecar(data, suffix, directory)
+            with self._lock:
+                if epoch != self._epoch:
+                    raise SubtitleEncodingError("Playback changed during subtitle preparation")
+                self._pending = path
+                published = True
+            return path
+        finally:
+            if not published:
+                if path is not None:
+                    self._remove(path)
+                elif directory is not None:
+                    try:
+                        directory.rmdir()
+                    except OSError:
+                        pass
+            with self._lock:
+                self._staging = False
+
+    def owns(self, path: Path | None) -> bool:
+        with self._lock:
+            return path is not None and path in (self._pending, self._active)
+
+    def retain(self, path: Path | None = None) -> None:
+        """After receiver teardown, retire every owned file except this choice."""
+        with self._lock:
+            if path is not None and path not in (self._pending, self._active):
+                raise SubtitleEncodingError("Subtitle selection is no longer owned")
+            retired = [p for p in (self._pending, self._active)
+                       if p is not None and p != path]
+            self._epoch += 1
+            self._active, self._pending = path, None
+        for old in retired:
+            self._remove(old)
+
+    def discard_pending(self, path: Path) -> None:
+        with self._lock:
+            if self._pending != path:
+                return
+            self._pending = None
+        self._remove(path)
+
+    def discard_active(self, path: Path) -> None:
+        with self._lock:
+            if self._active != path:
+                return
+            self._active = None
+        self._remove(path)
 
 
 def _read_regular(source: Path, limit: int) -> bytes:
