@@ -350,3 +350,60 @@ const out={local,replacementPosition,position:fileVideo.currentTime,fileCalls,ca
     assert out["fileCalls"] == ["pause", "play"]
     assert out["calls"] == [["play_pause", None]]
     assert out["remote"] == "Replacement"
+
+
+@pytest.mark.parametrize("change", ['csrf=""', "stalePage=true", 'csrf="renewed"'])
+def test_private_file_controls_survive_room_authority_changes(change):
+    out = run("""
+shortcutState={state:"PLAYING",title:"Room film",session_id:"room-a",duration:600,position:120};
+syncMediaSession(shortcutState);const retiredRoom=handlers.pause;
+nodes.openLocal.hidden=false;fileVideo.src="blob:private";
+windowEvents["sc-open-local-change"]();
+const privateSeek=handlers.seekto;
+""" + change + """;
+window.scReleaseMediaSession();
+retiredRoom();privateSeek({seekTime:31});
+handlers.pause();handlers.play();handlers.seekforward({seekOffset:4});
+const privateState={owner:MEDIA.owner.kind,position:fileVideo.currentTime,
+                    title:navigator.mediaSession.metadata.title,paused:MEDIA.audio.paused};
+const retiredFile=handlers.seekto;
+nodes.openLocal.hidden=true;fileVideo.src="";
+windowEvents["sc-open-local-change"]();
+retiredFile({seekTime:90});
+const out={privateState,position:fileVideo.currentTime,calls,fileCalls,
+           finalOwner:MEDIA.owner?.kind||null};
+""")
+    assert out["privateState"] == {"owner": "file", "position": 35,
+                                   "title": "Private file", "paused": True}
+    assert out["position"] == 35
+    assert out["calls"] == [] and out["fileCalls"] == ["pause", "play"]
+    assert out["finalOwner"] == ("room" if change == 'csrf="renewed"' else None)
+
+
+def test_private_file_does_not_grant_authority_to_queued_preview_or_nonblob_source():
+    out = run("""
+nodes.openLocal.hidden=false;fileVideo.src="blob:private";
+csrf="";previewActive=true;syncMediaSession(null);
+const assertKind=MEDIA.owner.kind;
+handlers.seekto({seekTime:40});
+fileVideo.src="https://example.invalid/other";
+const retired=handlers.seekto;retired({seekTime:80});syncMediaSession(null);
+const out={assertKind,position:fileVideo.currentTime,owner:MEDIA.owner,calls,localCalls};
+""")
+    assert out == {"assertKind": "file", "position": 40, "owner": None,
+                   "calls": [], "localCalls": []}
+
+
+def test_private_file_opt_out_and_replacement_revoke_old_media_callbacks():
+    out = run("""
+nodes.openLocal.hidden=false;fileVideo.src="blob:private";csrf="";
+syncMediaSession(null);const original=handlers.seekto;
+fileVideo.src="blob:replacement";original({seekTime:90});
+fileEvents.loadedmetadata();handlers.seekto({seekTime:24});
+const replacement=handlers.seekto;
+store.sc_lockscreen="0";replacement({seekTime:75});syncMediaSession(null);
+delete store.sc_lockscreen;syncMediaSession(null);
+replacement({seekTime:90});handlers.seekto({seekTime:28});
+const out={position:fileVideo.currentTime,calls,owner:MEDIA.owner.kind};
+""")
+    assert out == {"position": 28, "calls": [], "owner": "file"}
