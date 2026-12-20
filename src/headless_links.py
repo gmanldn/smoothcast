@@ -99,19 +99,36 @@ class DaemonLinks:
 
         self._spawn("room-search-qualification", work)
 
-    def refresh_readiness(self) -> None:
-        """Reconnect a newly qualified worker, without replacing a live job journal."""
+    def refresh_readiness(self) -> str:
+        """Reconnect a newly qualified worker, without replacing a live job journal.
+
+        Returns the actual room state: ``ready`` (downloads admitted),
+        ``owner_off`` (no link kind allowed), ``restart_needed`` (a live journal
+        predates the worker), ``search_only`` or ``unavailable``.
+        """
+        factory = self._factory or link_acquisition.CommandProvider
         with self._lock:
             stopping = getattr(self.server, "stopping", None)
-            if (self._closed or self.server.link_jobs is not None
-                    or (stopping is not None and stopping.is_set())):
-                return
+            if self._closed or (stopping is not None and stopping.is_set()):
+                return "unavailable"
+            kinds = self.provider.kinds if self.provider is not None else link_kinds(self.cfg)
+            jobs = self.server.link_jobs
+            if jobs is not None:
+                if not kinds:
+                    return "owner_off"
+                if any(jobs.capabilities().values()):
+                    return "ready"
+                # Never replace a live journal; say a restart is needed instead.
+                return "restart_needed" if any(factory(kinds).capabilities().values()) else "search_only"
             # Re-read executable paths and the newly qualified wrapper. Retain
             # the permissions of this room, not the setup utility's permissions.
-            factory = self._factory or link_acquisition.CommandProvider
-            provider = factory(self.provider.kinds if self.provider is not None else link_kinds(self.cfg))
+            provider = factory(kinds)
             self.provider = self.server.link_readiness_provider = provider
         self._publish()
+        if not provider.kinds:
+            return "owner_off"
+        jobs = self.server.link_jobs
+        return "ready" if jobs is not None and any(jobs.capabilities().values()) else "search_only"
 
     def _publish(self) -> None:
         server = self.server
