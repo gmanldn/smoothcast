@@ -113,6 +113,20 @@ def _work_text(value, limit=200):
                              and value.isprintable() and value.strip()) else None
 
 
+def _catalogue_identity(row):
+    """Use reviewed provider IDs, never a caller-supplied identity string."""
+    if row.get("ambiguous"):
+        return None
+    kind, provider = row.get("kind"), row.get("provider")
+    if ((provider == "Apple" and kind in ("film", "music", "book"))
+            or (provider == "TVmaze" and kind in ("series", "episode"))):
+        # Episode identity must include coordinates, not a series IMDb ID.
+        identity = external_identify.canonical_identity(row)
+        if identity and (identity.startswith("apple:") or identity.startswith("tvmaze:")):
+            return identity
+    return None
+
+
 def matching_works(name, candidates):
     """Project reviewed title candidates, without making any availability claim.
 
@@ -125,6 +139,8 @@ def matching_works(name, candidates):
     if not wanted or not isinstance(candidates, list):
         return []
     unique = {}
+    identified_signatures = set()
+    anonymous = {}
     for row in candidates[:MAX_WORK_CANDIDATES]:
         if not isinstance(row, dict) or not isinstance(row.get("kind"), str):
             continue
@@ -143,7 +159,7 @@ def matching_works(name, candidates):
         year = year if type(year) is int and 1800 <= year <= 2199 else None
         artist = _work_text(row.get("artist")) if kind == "music" else None
         author = _work_text(row.get("author")) if kind == "book" else None
-        key = (kind, actual, year, external_identify._normal(artist or author))
+        signature = (kind, row["kind"], actual, year, external_identify._normal(artist or author))
         work = {"kind": kind, "title": title, "match_rank": rank}
         if year is not None:
             work["year"] = year
@@ -151,13 +167,27 @@ def matching_works(name, candidates):
             work["artist"] = artist
         if author:
             work["author"] = author
-        unique.setdefault(key, work)
+        identity = _catalogue_identity(row)
+        if identity:
+            work["identity_id"] = identity
+            if row["kind"] == "episode":
+                work["season"], work["episode"] = row["season"], row["episode"]
+            unique.setdefault(identity, work)
+            identified_signatures.add(signature)
+        else:
+            anonymous.setdefault(signature, work)
+    # An anonymous observation may repeat a known work's display facts.
+    # It must never replace a provider identity or merge distinct IDs.
+    for signature, work in anonymous.items():
+        if signature not in identified_signatures:
+            unique[signature] = work
     output = []
     for kind in ("film", "show", "music", "book"):
         ordered = sorted((work for work in unique.values() if work["kind"] == kind),
                          key=lambda work: (-work["match_rank"], -work.get("year", 0),
                                            external_identify._normal(work["title"]),
-                                           external_identify._normal(work.get("artist") or work.get("author"))))
+                                           external_identify._normal(work.get("artist") or work.get("author")),
+                                           work.get("identity_id", "")))
         output.extend(ordered[:MAX_WORKS_PER_KIND])
     return output
 
