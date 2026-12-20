@@ -89,3 +89,17 @@ def test_forged_or_corrupt_memo_is_ignored(tmp_path):
     (tmp_path / "stage" / A.PRECHECK_FILE).write_text("not json")
     r.cycle()
     assert r.count("probe") == 1
+
+
+def test_playback_handoff_gates_cycle(tmp_path):
+    """#8233: with live playback a bound handoff must be COMMITTED before the cycle proceeds."""
+    import update_handoff as uh
+    assert A.playback_handoff_blocks({"playback": True}) is False  # legacy: no handoff fact
+    assert A.playback_handoff_blocks({"playback": False, "handoff": uh.Handoff()}) is False
+    for bad in (uh.Handoff(), uh.Handoff(state=uh.READY), uh.Handoff(state=uh.ABORTED), object(), None):
+        assert A.playback_handoff_blocks({"playback": True, "handoff": bad}) is True
+    assert A.playback_handoff_blocks(
+        {"playback": True, "handoff": uh.Handoff(state=uh.COMMITTED)}) is False
+    rec = Rec(tmp_path, facts={"primaries": 1, "playback": True, "handoff": uh.Handoff(state=uh.READY)})
+    assert rec.cycle() == "wait"
+    assert "apply" not in rec.calls
