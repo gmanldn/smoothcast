@@ -5,8 +5,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-import portal_upload_mp4  # noqa: E402
-import portal_uploads  # noqa: E402
+import portal_upload_mp4
+import portal_uploads
 
 
 def _box(kind: bytes, payload: bytes = b"") -> bytes:

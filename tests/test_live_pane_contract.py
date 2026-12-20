@@ -361,7 +361,7 @@ def test_idle_preview_stays_visible_and_playback_precedes_onboarding(pane):
         # Owner supersedes idle 16:9 with a compact, full-width unified hero.
         # Active cover and scrub-frame geometry remain protected above.
         assert abs(layout["width"] - layout["overview"]) <= 2.1, layout
-        assert 140 <= layout["height"] <= 200, layout
+        assert 140 <= layout["height"] <= 200, layout  # layout-limit: wide shallow idle scene (#8488), +-30px slack
         assert layout["columns"] == 1 and layout["artBottom"] <= layout["descriptionTop"] + 1, layout
         assert layout["descriptionBorder"] == layout["posterBorder"] == 0, layout
         assert layout["descriptionBackground"] == "rgba(0, 0, 0, 0)", layout
