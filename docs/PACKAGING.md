@@ -231,7 +231,7 @@ main or tag a release for this test workflow.
 
 The manually dispatched **Debian 13 test .deb** workflow mirrors the Ubuntu lane
 inside a disposable `debian:13` container. Dispatch only from integrated
-`develop`, pin the full SHA, and supply the reviewed Debian 13 `Depends` list and
+`develop`, pin the full SHA, and use the reviewed Debian 13 `Depends` default (`DEBIAN_13_DEPENDS` in `scripts/ci/build_debian_deb.py`, pending native linkage audit) and supply
 the owner-approved maintainer. It verifies the SHA256 sidecar, `Source-Sha`,
 `Build-Target: debian-13`, amd64, then runs install, headless checks, reinstall
 and purge, and uploads `smoothcast-debian-13-amd64-test-<sha>` for 30 days.

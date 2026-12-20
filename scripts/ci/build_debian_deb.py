@@ -90,13 +90,19 @@ def _write_md5sums(root: Path) -> None:
     (root / "DEBIAN" / "md5sums").write_text("".join(lines), encoding="utf-8")
 
 
+# Debian 13 runtime Depends: the frozen payload bundles Python and modules, so only
+# the external ffmpeg/ffprobe binaries and glibc-level libraries are declared.
+DEBIAN_13_DEPENDS = "ffmpeg, libc6 (>= 2.41), libgcc-s1, libstdc++6, zlib1g"
+_DEPENDS_RE = r"[A-Za-z0-9.+:(), |<>=~\-]+"
+
+
 def build(payload: Path, output: Path, *, version: str, dependencies: str,
           copyright_notice: Path, maintainer: str, source_sha: str | None = None,
           target: str = "debian-13") -> Path:
     """Stage a native amd64 package without installing or modifying the source."""
     if not re.fullmatch(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)", version):
         raise ValueError("expected canonical three-part version")
-    if not dependencies.strip() or not re.fullmatch(r"[A-Za-z0-9.+:(), |<>=~\-]+", dependencies):
+    if not dependencies.strip() or not re.fullmatch(_DEPENDS_RE, dependencies):
         raise ValueError("expected audited single-line Debian dependencies")
     if not re.fullmatch(r"[^<>\r\n]+ <[^<>\s@]+@[^<>\s@]+>", maintainer):
         raise ValueError("expected reviewed maintainer name and email")
