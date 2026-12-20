@@ -228,3 +228,72 @@ def test_expired_or_conflicting_edition_never_supplies_inherited_fields(tmp_path
     result = MetadataCache(path, clock=lambda: now[0]).get(first)
     assert result["description"] is None
     assert result["genres"] == []
+
+
+def test_public_catalogue_resolution_reuses_durable_metadata_across_workers(tmp_path):
+    from external_metadata_cache import resolve_public_catalogue
+
+    path = tmp_path / "external.sqlite3"
+    query = ("film", "Night Crossing", 2024, 0)
+    calls = []
+
+    def lookup(q, cancelled):
+        calls.append(q)
+        assert not cancelled()
+        return _film(801, "Night Crossing") | {"runtime": 5400}
+
+    first = resolve_public_catalogue(query, cache=MetadataCache(path, clock=lambda: NOW),
+                                     lookup=lookup, cancelled=lambda: False, network=True)
+    assert first["runtime"] == 5400
+    second = resolve_public_catalogue(query, cache=MetadataCache(path, clock=lambda: NOW),
+                                      lookup=lookup, cancelled=lambda: False, network=True)
+    assert second == first
+    assert calls == [query]
+
+
+def test_public_catalogue_cancelled_lookup_does_not_write(tmp_path):
+    from external_metadata_cache import resolve_public_catalogue
+
+    path = tmp_path / "external.sqlite3"
+    query = ("film", "Night Crossing", 2024, 0)
+    cancelled = [False]
+
+    def lookup(q, is_cancelled):
+        cancelled[0] = True
+        return _film(801, "Night Crossing")
+
+    cache = MetadataCache(path, clock=lambda: NOW)
+    assert resolve_public_catalogue(query, cache=cache, lookup=lookup,
+                                    cancelled=lambda: cancelled[0], network=True) is None
+    assert cache.get(query) is None
+
+
+def test_public_catalogue_refresh_returns_cumulative_projection(tmp_path):
+    from external_metadata_cache import resolve_public_catalogue
+
+    cache = MetadataCache(tmp_path / "external.sqlite3", clock=lambda: NOW)
+    query = ("film", "Night Crossing", 2024, 0)
+    original = _film(801, "Night Crossing") | {"runtime": 5400}
+    assert cache.put(query, original)
+    # Simulate a cache miss followed by another writer publishing rich evidence
+    # before the provider's sparse result is committed.
+    class ConcurrentCache:
+        def __init__(self):
+            self.first = True
+
+        def get(self, q):
+            if self.first:
+                self.first = False
+                return None
+            return cache.get(q)
+
+        def put(self, q, record):
+            return cache.put(q, record)
+
+    result = resolve_public_catalogue(
+        query, cache=ConcurrentCache(),
+        lookup=lambda q, cancelled: _film(801, "Night Crossing", description=None) | {"genres": []},
+        cancelled=lambda: False, network=True)
+    assert result["runtime"] == 5400
+    assert result["description"] == original["description"]
+    assert result["genres"] == ["Drama"]
