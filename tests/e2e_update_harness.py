@@ -28,9 +28,9 @@ from urllib.parse import parse_qs, urlsplit
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "setup"))
 sys.path.insert(0, str(ROOT / "src"))
-import managed_activation  # noqa: E402
-import managed_fetch  # noqa: E402
-import managed_generations  # noqa: E402
+import managed_activation
+import managed_fetch
+import managed_generations
 
 DATE = "2026-12-03T09:00:00Z"
 FILES = {
